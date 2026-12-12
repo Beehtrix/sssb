@@ -33,7 +33,7 @@ import { setDriverSpeed } from './pace'
 import { useSpotlight } from './spotlight'
 import { barClearance } from './tokens'
 import { TourOverlay } from './tour-overlay'
-import { type StageCardView, TOUR_CONTROL_ATTR } from './tour-stage'
+import { isAccessKeyChord, type StageCardView, TOUR_CONTROL_ATTR } from './tour-stage'
 
 /**
  * The tour ENGINE — step state, spotlights, advance-on-Next, the derail guard, and the run report —
@@ -250,18 +250,21 @@ function atTourControl(event: Event): boolean {
  * - Esc offers to leave.
  * - Tab passes, and so do the keys that scroll, while focus is on the page itself (on a control they would act: an
  *   arrow moves a tab list or a radio group).
+ * - An accesskey chord (Alt, with a key some element declares as its `accesskey`) is held: the browser would press it.
  * - A key held with Ctrl, Meta or Alt passes (a reload, a zoom, a copy), but for the ones that act on a control as
  *   their plain key would: Enter and Space anywhere, an arrow or the like on a control. Whatever a modified key
  *   would write into a field (a paste, a cut, an undo, an AltGr character) is held by the input guard instead.
  * - Everything else, which would type into the app or press its buttons, is held.
  */
 function guardKey(
-    event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'target' | 'repeat' | 'isComposing'>,
+    event: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'target' | 'repeat' | 'isComposing'>,
 ): 'next' | 'prompt' | 'pass' | 'hold' {
     const target = event.target instanceof Element ? event.target : null
     if (target?.closest(`[${TOUR_CONTROL_ATTR}]`)) return 'pass'
     // An input method's keys are never the page's.
     if (event.isComposing || event.key === 'Process') return 'hold'
+    // An accesskey chord is the browser's own way past the shield (safeinsights/sssb#581): held, unlike a reload or a zoom.
+    if (isAccessKeyChord(event)) return 'hold'
     const onPage = target === null || target === document.body || target === document.documentElement
     // A modified key is a browser shortcut (a reload, a zoom, a copy), and passes, unless it is one that acts on the
     // focused control as its plain key would: Enter or Space (Ctrl+Space presses a button) anywhere, or an arrow or

@@ -108,12 +108,70 @@ function scrollerAt(x: number, y: number, axis: 'x' | 'y', delta: number, shield
     return null
 }
 
+/** Nodes that render nothing, which `aria-hidden` has no use on. */
+const NOT_RENDERED = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'TEMPLATE', 'NOSCRIPT', 'TITLE', 'HEAD'])
+
+/**
+ * While the shield guards, the app (and the Simulator panel) is hidden from assistive technology: an activation
+ * from a screen reader does not hit-test, so the shield alone would let it press an app control (safeinsights/sssb#581).
+ * Every sibling of the path to the tour's own controls (the bar, the report, a dialog) gets `aria-hidden`, so the controls
+ * stay outside what is hidden wherever the host mounts them. Never `inert`: that would refuse the driver's `focus()`
+ * before it types. A node the page adds later is hidden too; what this hid is shown again when the guard goes.
+ */
+function useHiddenFromAssistiveTech() {
+    useEffect(() => {
+        const made = new Set<Element>()
+        const settle = () => {
+            const kept = new Set<Element>()
+            for (const control of document.querySelectorAll(`[${TOUR_CONTROL_ATTR}]`))
+                for (let node: Element | null = control; node && node !== document.body; node = node.parentElement)
+                    kept.add(node)
+            for (const node of kept) {
+                for (const sibling of node.parentElement?.children ?? []) {
+                    if (kept.has(sibling) || NOT_RENDERED.has(sibling.tagName) || sibling.hasAttribute('aria-hidden'))
+                        continue
+                    // Focus left inside what is about to be hidden would sit in a subtree no reader can reach.
+                    const focused = document.activeElement
+                    if (focused instanceof HTMLElement && sibling.contains(focused)) focused.blur()
+                    sibling.setAttribute('aria-hidden', 'true')
+                    made.add(sibling)
+                }
+            }
+        }
+        settle()
+        const observer = new MutationObserver(settle)
+        observer.observe(document.body, { childList: true, subtree: true })
+        return () => {
+            observer.disconnect()
+            for (const node of made) node.removeAttribute('aria-hidden')
+        }
+    }, [])
+}
+
+/**
+ * Whether a key is an element's `accesskey` chord (Alt, or Ctrl+Option on a Mac, with the key), which the browser
+ * activates on its own, past the shield. The guard holds it while a tour runs (safeinsights/sssb#581). Only a key some
+ * element on the page declares counts: every other chord is still the browser's own (a reload, a zoom).
+ */
+export function isAccessKeyChord(event: Pick<KeyboardEvent, 'altKey' | 'key' | 'code'>): boolean {
+    if (!event.altKey) return false
+    const keys = new Set([event.key.toLowerCase()])
+    // A Mac's Option writes another character with the letter, so the physical key says which one was pressed.
+    const physical = /^(?:Key|Digit)(.)$/.exec(event.code ?? '')
+    if (physical?.[1]) keys.add(physical[1].toLowerCase())
+    for (const element of document.querySelectorAll('[accesskey]'))
+        for (const declared of (element.getAttribute('accesskey') ?? '').split(/\s+/))
+            if (declared !== '' && keys.has(declared.toLowerCase())) return true
+    return false
+}
+
 /**
  * The shield. `onPoint` hears where a viewer clicked, in viewport coordinates, so the engine can tell a click on the
  * step's own advance target (it counts as Next) from a stray one (it opens the prompt).
  */
 export function TourShield({ onPoint }: { onPoint: (x: number, y: number) => void }) {
     const ref = useRef<HTMLDivElement | null>(null)
+    useHiddenFromAssistiveTech()
     useEffect(() => {
         // The wheel still reads: a scroll box under the shield (the Simulator panel's list, an app's own) scrolls as
         // it would, and the page scrolls when there is none. Non-passive, so a scroll the shield hands on is not
@@ -275,7 +333,7 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
  * An address (or anything with an `@` and dots) with a break opportunity before each `@` and `.`, so a narrow tile
  * wraps at a place a reader would. The text is the address, unchanged: `<wbr>` adds no character.
  */
-export function withBreakOpportunities(text: string): ReactNode[] {
+function withBreakOpportunities(text: string): ReactNode[] {
     return text.split(/(?=[@.])/).flatMap((part, index) => (index === 0 ? [part] : [<wbr key={index} />, part]))
 }
 
@@ -390,14 +448,24 @@ export function Field({ label, children }: { label: ReactNode; children: ReactNo
     )
 }
 
+/** The Jobs tab's own labels for a job's status (`jobTimeline`, as the timeline below it says them). */
+const JOB_STATUS_LABELS: Record<string, string> = {
+    queued: 'statusQueued',
+    running: 'statusRunning',
+    completed: 'statusCompleted',
+    failed: 'statusFailed',
+}
+
 /** A job as the job card shows it, and the actor card under its log: its kind, team, status and timeline. */
 export function StageJob({ job }: { job: WorldJobLike }) {
     const t = useTranslations('simulator')
+    const tStatus = useTranslations('jobTimeline')
+    const statusKey = JOB_STATUS_LABELS[job.status]
     return (
         <Stack gap={6} data-testid="tour-stage-job" data-status={job.status}>
             <Field label={t('tourJobKind')}>{job.kind}</Field>
             <Field label={t('tourJobTeam')}>{job.orgSlug ?? job.tenantSlug}</Field>
-            <Field label={t('tourJobStatus')}>{job.status}</Field>
+            <Field label={t('tourJobStatus')}>{statusKey ? tStatus(statusKey) : job.status}</Field>
             <Box
                 style={{
                     color: tourToken('dialog-fg'),

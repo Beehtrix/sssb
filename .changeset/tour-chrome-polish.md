@@ -2,13 +2,13 @@
 '@sssb/kit': patch
 ---
 
-### Tour chrome: step-scoped misses, theme tokens, a fixed-height bar and a steady cast switcher
+### Tour chrome: step-scoped misses, theme tokens, a fixed-height bar, a steady cast switcher and a guarded page
 
 **Kind.** seam
 
 **Action.** optional
 
-**What changed.** Four fixes to the guided tour's overlay.
+**What changed.** Fixes to the guided tour's overlay.
 
 - A viewer no longer sees a tour's misses (a target it did not find). The bar names only the current step's, and only
   while the Tours tab's new "Show tour problems" switch is on (off by default, kept in the browser like Fast); the run
@@ -20,6 +20,9 @@
   simulated-email banner (`banner-bg`, `banner-fg`).
 - The bar has one height, `--sssb-tour-bar-height` (76px): a longer narration scrolls inside it, the derail hint and
   the author's miss lines sit in a strip above it, and the page keeps that much clear under it, plus 24px.
+- While a tour runs, the app and the Simulator panel are hidden from assistive technology (`aria-hidden`, the tour's own
+  controls outside it), and an `accesskey` chord the page declares is held, as other keys are.
+- The job card says a job's status in the Jobs tab's words.
 - The cast switcher's tiles keep their size when the cursor picks one, and an address wraps at its `@` and dots rather
   than mid-word.
 

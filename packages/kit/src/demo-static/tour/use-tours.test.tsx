@@ -731,6 +731,68 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
         }
     })
 
+    it("hides the app from assistive technology while the tour runs, the tour's own controls outside it, and shows it again after (#581)", async () => {
+        const hidden = document.createElement('main')
+        hidden.setAttribute('aria-hidden', 'false')
+        const root = document.createElement('div')
+        document.body.append(hidden, root)
+        try {
+            await mountGuarded()
+            const app = byTestId('app-go')!
+            expect(app.getAttribute('aria-hidden')).toBe('true')
+            // The bar, and everything it sits in, stays reachable.
+            for (
+                let node: Element | null = byTestId('tour-bar');
+                node && node !== document.body;
+                node = node.parentElement
+            )
+                expect(node.getAttribute('aria-hidden')).not.toBe('true')
+            // What the page put there itself is left as it was, and so is a node it adds later (hidden too).
+            expect(hidden.getAttribute('aria-hidden')).toBe('false')
+            const late = document.createElement('section')
+            document.body.append(late)
+            await act(() => sleep(20))
+            expect(late.getAttribute('aria-hidden')).toBe('true')
+            await act(async () => {
+                byTestId('tour-exit')!.click()
+            })
+            expect(app.hasAttribute('aria-hidden')).toBe(false)
+            expect(late.hasAttribute('aria-hidden')).toBe(false)
+            expect(hidden.getAttribute('aria-hidden')).toBe('false')
+            late.remove()
+        } finally {
+            hidden.remove()
+            root.remove()
+        }
+    })
+
+    it('holds an accesskey chord the page declares, and lets other Alt chords through (#581)', async () => {
+        await mountGuarded()
+        const target = document.createElement('button')
+        target.setAttribute('accesskey', 's x')
+        document.body.append(target)
+        try {
+            const chord = (key: string, code: string, altKey = true) =>
+                new KeyboardEvent('keydown', { key, code, altKey, bubbles: true, cancelable: true })
+            const declared = chord('s', 'KeyS')
+            const secondOfTwo = chord('x', 'KeyX')
+            // A Mac's Option+S writes another character: the physical key still says which was pressed.
+            const optioned = chord('ß', 'KeyS')
+            const undeclared = chord('q', 'KeyQ')
+            const plain = chord('s', 'KeyS', false)
+            await act(async () => {
+                for (const event of [declared, secondOfTwo, optioned, undeclared, plain])
+                    document.body.dispatchEvent(event)
+            })
+            expect([declared, secondOfTwo, optioned].map((event) => event.defaultPrevented)).toEqual([true, true, true])
+            expect(undeclared.defaultPrevented).toBe(false)
+            // 's' alone is a typed letter, held by the guard as any key that would type into the app.
+            expect(plain.defaultPrevented).toBe(true)
+        } finally {
+            target.remove()
+        }
+    })
+
     it("cancels a spotlight's halo, as the step moves on, without an unhandled rejection", async () => {
         // Cancelling an animation rejects its `finished` promise; the tour must expect that, in every host.
         const unhandled: unknown[] = []
@@ -1234,6 +1296,10 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         const card = () => byTestId('tour-stage-job')
         await until(() => card() !== null)
         expect(card()!.getAttribute('data-status')).toBe('queued')
+        // The status is said in the Jobs tab's words (the attribute stays the raw value), and the kind as it is (#582).
+        expect(card()!.textContent).toContain('StatusQueued')
+        expect(card()!.textContent).not.toContain('queued')
+        expect(card()!.textContent).toContain('fixture-sweep')
         // The job runs on, and a newer one of the kind starts above it: the card stays with its own.
         await act(async () => {
             world.jobs[1] = { ...job('j-mine', 'completed') }

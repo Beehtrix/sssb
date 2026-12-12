@@ -13621,6 +13621,17 @@ break-all`, which broke a word anywhere.
   field for each wait (`clickBeforeMs`, `typeCharMs`, `cardDwellMs` and the rest), `setTourPace()` to override them (the
   engine does not call it yet) and `scrollSettle`, the real-time cap for waiting on a scroll, which nothing reads yet.
   The driver reads the table when it waits, never at import, so a pace set while a tour runs is the next wait's.
+- **The shield hides the app from assistive technology, and holds `accesskey` (#581).** While the shield guards, every
+  sibling of the path to the tour's own controls (the bar, the report, a dialog) gets `aria-hidden="true"`, a node the
+  page adds meanwhile too, and what the guard hid is shown again when it goes; focus left inside a node about to be hidden
+  is blurred first. The key guard holds an Alt chord whose key (or physical key, since a Mac's Option writes another
+  character) is some element's declared `accesskey`; every other Alt chord is still the browser's own. Rejected:
+  `inert`, which refuses the driver's `focus()` before it types; naming an "app root" in each host, which the hosts
+  (and an adopter's own shell) would each have to wrap.
+- **The job card says a status in the Jobs tab's words (#582, the first of three).** The card's status uses the labels
+  the timeline under it already uses (`jobTimeline.status*`), and a status with none shows as it is; its `data-status` is
+  still the raw value. The kind stays raw: no catalog names a kind, which is the app's word. The other two of #582 (an
+  unmount's pending switch, the `inert` handover between two engines) are the lifecycle slice's.
 - **A gate left to a later slice.** The destructive (server host) tours spec still asserts `tour-miss` has no matches;
   with problems off that is true whatever happens, so it no longer proves the tour found everything there. It belongs
   to the slices that own that file, which move it to `data-step-misses`; until then the report's `data-misses="0"`
