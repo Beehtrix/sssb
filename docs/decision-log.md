@@ -13636,6 +13636,7 @@ break-all`, which broke a word anywhere.
   with problems off that is true whatever happens, so it no longer proves the tour found everything there. It belongs
   to the slices that own that file, which move it to `data-step-misses`; until then the report's `data-misses="0"`
   in the same spec is what holds. Filed as safeinsights/sssb#630.
+
 ## An app's own notification email HTML (2026-12-12, `tour/s2-email-seam`)
 
 safeinsights/sssb#623: an app could not change what its notification emails look like, on the server (`notify.ts`
