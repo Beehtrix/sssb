@@ -119,6 +119,12 @@ export interface DemoShellProps {
      * always has. The server's Simulator takes the same prop on `SimulatorHost`, with the page's pathname for a route.
      */
     coachmark?: CoachmarkSetting
+    /**
+     * Who the app's email comes from, as `Name <address>`: the From line of the email card a tour shows (`showEmail`).
+     * The static world sends from no configured address, so the app says who its email would come from. Left out, the
+     * card has no From line. The server's Simulator takes the same prop on `SimulatorHost`.
+     */
+    mailFrom?: string | undefined
 }
 
 /**
@@ -144,6 +150,7 @@ export function DemoShell({
     appRoute,
     notificationHref,
     coachmark,
+    mailFrom,
 }: DemoShellProps) {
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
@@ -246,6 +253,7 @@ export function DemoShell({
             // Rebuilt each render, and read by the engine through the latest one: the world as it is now.
             mail: async () => world.mail.all,
             jobs: async () => world.jobs,
+            mailFrom,
         },
     })
 

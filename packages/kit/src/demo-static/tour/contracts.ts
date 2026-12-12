@@ -56,6 +56,9 @@ export type TourAction =
      * switches; in an `advance`, a switch that did not happen (that, or the host refusing it) also stops the rest of the
      * script and keeps the tour on the step, so Next tries again. A quick switch with no tiles stays a `click` on the
      * People tab's row.
+     *
+     * This is the QUICK switch, inside an `advance` beside other work. A switch the viewer should understand (who they
+     * become, and why) is better told as a step of its own: `TourStep.switchTo`, the switch scene.
      */
     | ['switchTo', string]
     /**
@@ -81,12 +84,33 @@ export type TourAction =
      */
     | ['showActor', TourActorCard]
 
-/** Which email `showEmail` shows. */
+/**
+ * How a card that shows something OUTSIDE the product (an email in someone's mail client, an outside system at work) is
+ * framed as outside it: a badge (the kit's "Outside the app", which an app may reword by overriding that key in its own
+ * catalog), the place it happens, and one line on what plays that part in the demo. The email and actor cards are framed
+ * by default; `false` on the action drops the frame, and each key here replaces one default.
+ */
+export interface TourOutside {
+    /** A fully-qualified key into the APP's catalog (see TourStep.textKey): where it happens. The email card's default
+     *  is the kit's "Email"; the actor card's is the card's own title. */
+    placeKey?: string
+    /** A fully-qualified key into the APP's catalog: what plays it in the demo. Default: the kit's generic line. */
+    playedByKey?: string
+}
+
+/** Which email `showEmail` shows, and how its card shows it. */
 export interface TourEmailMatch {
     /** Who it went to: a seed person id (resolved to their address through the world's people), or an address. */
     to: string
     /** A piece of its subject. Simulated content the tour's own world wrote (a ticket's reference), never UI copy. */
     subject?: string
+    /**
+     * Which of the card's extras show. `sent`, the time it was sent, and `banner`, the "simulated email" cue a viewer
+     * reads as "this was not really sent"; both show unless set to `false`.
+     */
+    show?: { sent?: boolean; banner?: boolean }
+    /** The outside-the-app frame (`TourOutside`): on unless `false`. */
+    outside?: TourOutside | false
 }
 
 /** Which actor `showActor` shows. */
@@ -97,6 +121,33 @@ export interface TourActorCard {
     titleKey: string
     /** A job kind: the card also shows the job of the kind the step's Next started, found as `showJob` finds it, live. */
     job?: string
+    /** The outside-the-app frame (`TourOutside`): on unless `false`. An actor that plays the app's own work may turn it off. */
+    outside?: TourOutside | false
+}
+
+/**
+ * A step that is a SWITCH SCENE: becoming someone, told as a beat of its own. On entry the cast switcher comes up with
+ * `person` marked as next and the tour's reason under it, and waits; nothing moves until the viewer presses Next (the
+ * switcher's Continue, or the bar's). Then the cursor picks the tile and the switch runs, exactly as the
+ * `['switchTo', person]` action does, as the step's first `advance` action; the step's own `advance`, if it has one,
+ * follows. The person must be in the tour's `cast`. A switch step has no `spotlight` and shows no card: either is a miss.
+ */
+export interface TourSwitchScene {
+    /** A seed person id in the tour's `cast`. */
+    person: string
+    /** A fully-qualified key into the APP's catalog (see TourStep.textKey): why the story becomes them now. */
+    reasonKey: string
+}
+
+/**
+ * A tour's OPENING PAGE. After the tour's start world is built, a card shows the tour's title and summary, its cast with
+ * their parts, its length, this text, and a line from the kit on how a tour works; it waits for the viewer's Start (the
+ * bar's Next). Back from the first step comes back to it, and so does a reload or a remount while it is up.
+ */
+export interface TourIntro {
+    /** A fully-qualified key into the APP's catalog (see TourStep.textKey): what the viewer is about to watch. `<b>` is
+     *  supported, as in narration. */
+    textKey: string
 }
 
 /** One beat of the story: what the viewer reads, and what the cursor does while they read it. */
@@ -116,8 +167,15 @@ export interface TourStep {
      * person watching decides it is time.
      */
     advance?: TourAction[]
-    /** A selector to vignette: the page dims and the target haloes. One target per step, at most. */
+    /**
+     * A selector to vignette: the page dims and the target haloes. One target per step, at most. It lights after the
+     * step's `script`, which is usually what brings the target on screen; when the target is already there and every
+     * element the script touches is inside it, it lights before the script instead, so the viewer watches the typing in
+     * the light.
+     */
     spotlight?: string
+    /** Make this step a switch scene (`TourSwitchScene`): the viewer becomes `person` when they press Next. */
+    switchTo?: TourSwitchScene
 }
 
 /** One person a tour uses: the cast switcher's tile, and a row the People tab keeps while the tour runs. */
@@ -160,6 +218,8 @@ export interface TourDefinition {
      * bar's Simulator button stays as the way in, and a `panel` action opens the panel through it.
      */
     hideSimulator?: boolean
+    /** An opening page (`TourIntro`), shown before the first step. Omit it and the tour opens on its first step. */
+    intro?: TourIntro
     steps: TourStep[]
 }
 
