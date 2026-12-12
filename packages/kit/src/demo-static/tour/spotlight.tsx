@@ -1,28 +1,109 @@
 'use client'
 
 import { Box } from '@mantine/core'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { TourMiss } from './contracts'
 import { cancellable } from './driver'
+import { driverSpeed } from './pace'
+import { inBand, freeBand, isTourLayer, reveal } from './reveal'
 import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
 
 /**
- * The SPOTLIGHT: what a step's `spotlight` selector does to the page. `useSpotlight` is the engine's effect (it finds
- * the target, haloes it and reports whether it is lit); `SpotlightScrim` is the dimming layer the overlay draws while
- * it is. Both were moved out of ./use-tours.tsx and ./tour-overlay.tsx without change (the commit that did it changed
- * nothing else), so the slice that changes how a target is lit has a file of its own; the theme tokens (./tokens.ts)
- * came after.
+ * The SPOTLIGHT: what a step's `spotlight` selector does to the page (safeinsights/sssb#616).
+ *
+ * `useSpotlight` is the engine's effect: it finds the target and asks for it to be lit. `SpotlightScrim` is the light
+ * itself, ONE element the overlay keeps mounted while a tour runs: a dim over the whole page with a hole cut where the
+ * target is (`clip-path`), and a halo, the hole's own ring, around it. The hole follows the target's live rect every
+ * frame. Nothing about the app is restyled and nothing is lifted, so a target inside a stacking context of its own (a
+ * modal, a sticky header, a transformed card) is never under the dim: the dim simply is not there.
+ *
+ * MOTION. Moving the light from one target to the next FADES: the hole fades out, the new target is revealed (./reveal.ts:
+ * scrolled to only if it needs to be, and settled), and the hole fades in on it, so no frame shows a flash and none shows
+ * a hole sliding across the page. It GLIDES instead (the hole travels from one target to the other) only when all three
+ * hold: the new target needs no scroll, both targets are in view, and their centres are no more than a third of the
+ * viewport's diagonal apart. A light that has already faded out (the step between them ran a script, or an advance that
+ * changed the page) always fades in. The fade is about 180 ms and the glide about 300 ms, both scaled by the speed
+ * control; with reduced motion there is neither, and the light just moves.
+ *
+ * Once the hole is up on its target it checks that the viewer can see it: the first element at the target's middle,
+ * past the tour's own layers, must be the target, inside it, or one of its ancestors (a target that takes no pointer
+ * lets its parent answer). Anything else covers it, which is a miss (`… (covered)`), and so is a target the tour bar
+ * still covers after its reveal (`… (under the tour bar)`).
  */
 
 /** How long the spotlight effect waits for its target before calling it a miss. */
 const SPOTLIGHT_TIMEOUT_MS = 1_500
 const SPOTLIGHT_POLL_MS = 60
 
+/** The fade, out and in, and the glide, at presentation speed. */
+const FADE_MS = 180
+const GLIDE_MS = 300
+/** The farthest apart two targets' centres may be for the light to glide between them, as a share of the diagonal. */
+const GLIDE_REACH = 1 / 3
+/** The room between the target and the hole's edge, and the hole's corner radius. */
+const HOLE_PAD = 6
+const HOLE_RADIUS = 10
+
+/** Whether the viewer asked for less motion, read when it is needed. */
+export function prefersReducedMotion(): boolean {
+    return (
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    )
+}
+
 /**
- * The vignette: dim the page, halo the target. Answers whether the target is lit. The backdrop renders only once the
- * target is actually there, so a stale selector never leaves the page dimmed with nothing lit — and it
- * is recorded as a miss, because a spotlight that stopped pointing at anything is exactly the
- * rot this gate exists to catch.
+ * A duration at the current speed, or 0 where it would not be seen: reduced motion, or under one frame (Fast). The card
+ * fades in ./tour-overlay.tsx share this, so the dim and a card come and go together.
+ */
+export function motionMs(base: number): number {
+    if (prefersReducedMotion()) return 0
+    const ms = base * driverSpeed()
+    return ms < 17 ? 0 : ms
+}
+
+/** The fade a card and the light share. */
+export const TOUR_FADE_MS = FADE_MS
+
+/** What is asked to be lit: the target, and where the light reports what kept the viewer from seeing it. */
+interface LightRequest {
+    target: HTMLElement
+    report: (why: string) => void
+}
+
+// ONE light per page, as there is one driver (safeinsights/sssb#516): the engine holding the driver lights, and the scrim
+// the overlay mounts shows it.
+let request: LightRequest | null = null
+const listeners = new Set<() => void>()
+
+function setRequest(next: LightRequest | null) {
+    request = next
+    for (const listener of listeners) listener()
+}
+
+/** Ask for `target` to be lit. Answers the request, so only its owner can put it out. */
+export function lightTarget(target: HTMLElement, report: (why: string) => void): LightRequest {
+    const mine = { target, report }
+    setRequest(mine)
+    return mine
+}
+
+/** Put a light out, if it is still the one lit (a later request is not this one's to put out). */
+export function releaseLight(mine: LightRequest) {
+    if (request === mine) setRequest(null)
+}
+
+/** What is lit now (for the scrim, and for tests). */
+export function currentLight(): HTMLElement | null {
+    return request?.target ?? null
+}
+
+/**
+ * Light the step's target. Answers whether it is lit (asked for: the scrim then fades the light in). The light is asked
+ * for only once the target is actually there, so a stale selector never leaves the page dimmed with nothing lit — and it
+ * is recorded as a miss, because a spotlight that stopped pointing at anything is exactly the rot this gate exists to
+ * catch.
  */
 export function useSpotlight({
     spotlight,
@@ -37,15 +118,13 @@ export function useSpotlight({
 
     useEffect(() => {
         if (!spotlight || !touring) {
-            // Syncing an external system (the DOM styles this effect owns) back to "nothing lit" — the
-            // legitimate case the set-state-in-effect rule carves out.
+            // Syncing an external system (the light this effect owns) back to "nothing lit" — the legitimate case the
+            // set-state-in-effect rule carves out.
             // eslint-disable-next-line react-hooks/set-state-in-effect
             setSpotlit(false)
             return
         }
-        let target: HTMLElement | null = null
-        let halo: Animation | undefined
-        let previous: { position: string; zIndex: string } | null = null
+        let mine: LightRequest | null = null
         const deadline = Date.now() + SPOTLIGHT_TIMEOUT_MS
         const poll = setInterval(() => {
             const el = document.querySelector<HTMLElement>(spotlight)
@@ -57,40 +136,12 @@ export function useSpotlight({
                 return
             }
             clearInterval(poll)
-            target = el
-            previous = { position: el.style.position, zIndex: el.style.zIndex }
-            // Lift the target above the backdrop. `static` cannot take a z-index, so it becomes
-            // relative — the smallest change that makes stacking work on an arbitrary element.
-            if (getComputedStyle(el).position === 'static') el.style.position = 'relative'
-            el.style.zIndex = '1150'
-            // Keyframes take literal values, never a `var()`: the halo token is read as the browser computes it here.
-            const color = resolvedTourToken('halo', el)
-            const glow = (ring: number, ringPercent: number, blur: number, spread: number, glowPercent: number) =>
-                `0 0 0 ${ring}px ${colorAlpha(color, ringPercent)}, 0 0 ${blur}px ${spread}px ${colorAlpha(color, glowPercent)}`
-            halo = cancellable(
-                el.animate(
-                    [
-                        { boxShadow: glow(6, 75, 60, 10, 35) },
-                        { boxShadow: glow(11, 50, 70, 16, 22) },
-                        { boxShadow: glow(6, 75, 60, 10, 35) },
-                    ],
-                    { duration: 1500, iterations: Infinity },
-                ),
-            )
+            mine = lightTarget(el, (why) => addMiss({ action: 'spotlight', target: `${spotlight} (${why})` }))
             setSpotlit(true)
-            try {
-                el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-            } catch {
-                // no layout engine (unit tests) — the halo is still attached
-            }
         }, SPOTLIGHT_POLL_MS)
         return () => {
             clearInterval(poll)
-            halo?.cancel()
-            if (target && previous) {
-                target.style.position = previous.position
-                target.style.zIndex = previous.zIndex
-            }
+            if (mine) releaseLight(mine)
             setSpotlit(false)
         }
     }, [addMiss, spotlight, touring])
@@ -98,21 +149,274 @@ export function useSpotlight({
     return spotlit
 }
 
+interface Rect {
+    left: number
+    top: number
+    width: number
+    height: number
+}
+
+const holeOf = (el: Element): Rect => {
+    const r = el.getBoundingClientRect()
+    return {
+        left: r.left - HOLE_PAD,
+        top: r.top - HOLE_PAD,
+        width: r.width + HOLE_PAD * 2,
+        height: r.height + HOLE_PAD * 2,
+    }
+}
+
+const n = (value: number) => Math.round(value * 10) / 10
+
+/** The dim's shape: the whole page, less a rounded hole at `rect` (even-odd, so the inner path cuts the outer). */
+export function holePath(rect: Rect): string {
+    const { left: x, top: y, width: w, height: h } = rect
+    const r = Math.max(0, Math.min(HOLE_RADIUS, w / 2, h / 2))
+    const inner =
+        `M${n(x + r)} ${n(y)}H${n(x + w - r)}A${n(r)} ${n(r)} 0 0 1 ${n(x + w)} ${n(y + r)}` +
+        `V${n(y + h - r)}A${n(r)} ${n(r)} 0 0 1 ${n(x + w - r)} ${n(y + h)}` +
+        `H${n(x + r)}A${n(r)} ${n(r)} 0 0 1 ${n(x)} ${n(y + h - r)}` +
+        `V${n(y + r)}A${n(r)} ${n(r)} 0 0 1 ${n(x + r)} ${n(y)}Z`
+    return `path(evenodd, "M-10 -10H100000V100000H-10Z ${inner}")`
+}
+
+const centre = (rect: Rect) => ({ x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 })
+
+/** Whether the light may glide from `from` to `to` (see the header): both in view, no scroll needed, and close. */
+export function mayGlide(from: Element, to: Element): boolean {
+    if (!from.isConnected || prefersReducedMotion()) return false
+    const a = from.getBoundingClientRect()
+    const b = to.getBoundingClientRect()
+    if (a.width + a.height === 0 || b.width + b.height === 0) return false
+    if (!inBand(a, freeBand(from)) || !inBand(b, freeBand(to))) return false
+    const p = centre(a)
+    const q = centre(b)
+    const diagonal = Math.hypot(window.innerWidth, window.innerHeight)
+    return Math.hypot(p.x - q.x, p.y - q.y) <= diagonal * GLIDE_REACH
+}
+
 /**
- * The vignette. Pointer-events off: it dims, it never intercepts. The shield above it takes a viewer's
- * clicks, and one on the step's advance target counts as Next.
+ * Whether something of the app covers `target` at its middle: the first element there past the tour's own layers is
+ * neither the target, inside it, nor one of its ancestors. False where there is no layout to ask.
  */
-export function SpotlightScrim() {
+export function isCovered(target: Element): boolean {
+    if (typeof document.elementsFromPoint !== 'function') return false
+    const r = target.getBoundingClientRect()
+    if (r.width === 0 || r.height === 0) return false
+    const x = Math.min(Math.max(r.left + r.width / 2, 0), window.innerWidth - 1)
+    const y = Math.min(Math.max(r.top + r.height / 2, 0), window.innerHeight - 1)
+    const first = document.elementsFromPoint(x, y).find((element) => !isTourLayer(element))
+    if (!first) return false
+    return !(target.contains(first) || first.contains(target))
+}
+
+const ease = (t: number) => 1 - (1 - t) ** 3
+
+const frame = () =>
+    new Promise<void>((resolve) => {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve())
+        else setTimeout(resolve, 16)
+    })
+
+/** Keyframes take literal values, never a `var()`: the halo token is read as the browser computes it on the target. */
+function haloKeyframes(target: Element): Keyframe[] {
+    const color = resolvedTourToken('halo', target)
+    const glow = (ring: number, ringPercent: number, blur: number, spread: number, glowPercent: number) =>
+        `0 0 0 ${ring}px ${colorAlpha(color, ringPercent)}, 0 0 ${blur}px ${spread}px ${colorAlpha(color, glowPercent)}`
+    return [
+        { boxShadow: glow(4, 75, 50, 8, 35) },
+        { boxShadow: glow(9, 50, 60, 14, 22) },
+        { boxShadow: glow(4, 75, 50, 8, 35) },
+    ]
+}
+
+/**
+ * The light: the dim with its hole, and the halo around the hole. Mounted for as long as a tour runs; hidden while
+ * nothing is lit. Pointer-events off: it dims, it never intercepts. The shield above it takes a viewer's clicks, and one
+ * on the step's advance target counts as Next.
+ */
+export function SpotlightScrim({ lit }: { lit: boolean }) {
+    const scrimRef = useRef<HTMLDivElement | null>(null)
+    const haloRef = useRef<HTMLDivElement | null>(null)
+
+    useEffect(() => {
+        const scrim = scrimRef.current
+        const halo = haloRef.current
+        if (!scrim || !halo) return
+        let alive = true
+        // What the hole is on, and what it shows: its opacity, and the glide under way (from where, since when).
+        let holeTarget: Element | null = null
+        let opacity = 0
+        let glide: { from: Rect; start: number; ms: number } | null = null
+        // Where the hole was last drawn: a glide starts from there, so one that overtakes another carries on from its frame.
+        let shownRect: Rect | null = null
+        let drawn = ''
+        let pulse: Animation | undefined
+        // Bumped by every change of request: a sequence a later one overtook stops at its next step.
+        let generation = 0
+
+        const paint = () => {
+            if (!holeTarget || opacity === 0) {
+                if (scrim.style.visibility !== 'hidden') {
+                    scrim.style.visibility = 'hidden'
+                    halo.style.visibility = 'hidden'
+                    scrim.removeAttribute('data-shown')
+                }
+                return
+            }
+            let rect = holeOf(holeTarget)
+            if (glide) {
+                const t = glide.ms <= 0 ? 1 : Math.min(1, (performance.now() - glide.start) / glide.ms)
+                const k = ease(t)
+                const from = glide.from
+                rect = {
+                    left: from.left + (rect.left - from.left) * k,
+                    top: from.top + (rect.top - from.top) * k,
+                    width: from.width + (rect.width - from.width) * k,
+                    height: from.height + (rect.height - from.height) * k,
+                }
+                if (t >= 1) glide = null
+            }
+            shownRect = rect
+            const path = holePath(rect)
+            const key = `${path}|${opacity}`
+            if (key === drawn) return
+            drawn = key
+            scrim.style.visibility = 'visible'
+            halo.style.visibility = 'visible'
+            scrim.style.clipPath = path
+            scrim.style.opacity = String(opacity)
+            halo.style.opacity = String(opacity)
+            halo.style.transform = `translate(${n(rect.left)}px, ${n(rect.top)}px)`
+            halo.style.width = `${n(rect.width)}px`
+            halo.style.height = `${n(rect.height)}px`
+            if (opacity === 1) scrim.setAttribute('data-shown', 'true')
+            else scrim.removeAttribute('data-shown')
+        }
+
+        // The frame loop: the hole follows its target's live rect, whatever moves it (a scroll, a layout change).
+        let raf = 0
+        const loop = () => {
+            if (!alive) return
+            paint()
+            raf = typeof requestAnimationFrame === 'function' ? requestAnimationFrame(loop) : 0
+        }
+        loop()
+
+        /** Tween the opacity to `to` over the fade, scaled by how far it has to go. False when overtaken. */
+        const fadeTo = async (to: number, mine: number): Promise<boolean> => {
+            const from = opacity
+            const ms = motionMs(FADE_MS) * Math.abs(to - from)
+            const start = performance.now()
+            while (ms > 0 && alive && mine === generation) {
+                const t = Math.min(1, (performance.now() - start) / ms)
+                opacity = from + (to - from) * t
+                paint()
+                if (t >= 1) break
+                await frame()
+            }
+            if (!alive || mine !== generation) return false
+            opacity = to
+            paint()
+            return true
+        }
+
+        const setHalo = (target: Element | null) => {
+            pulse?.cancel()
+            pulse = undefined
+            if (!target || prefersReducedMotion() || typeof halo.animate !== 'function') return
+            pulse = cancellable(halo.animate(haloKeyframes(target), { duration: 1500, iterations: Infinity }))
+        }
+
+        /** Once the hole is up on its target: can the viewer see it? */
+        const check = (asked: LightRequest, underBar: boolean) => {
+            if (request !== asked) return
+            if (underBar) asked.report('under the tour bar')
+            else if (isCovered(asked.target)) asked.report('covered')
+        }
+
+        const follow = async () => {
+            const mine = (generation += 1)
+            const asked = request
+            if (!asked) {
+                // The light goes out: fade, then let go of the target.
+                if (await fadeTo(0, mine)) {
+                    holeTarget = null
+                    setHalo(null)
+                }
+                return
+            }
+            const target = asked.target
+            if (holeTarget === target) {
+                if (await fadeTo(1, mine)) check(asked, false)
+                return
+            }
+            // Still showing the last target (lit, or fading out) and close by: travel there.
+            if (holeTarget && opacity > 0 && motionMs(GLIDE_MS) > 0 && mayGlide(holeTarget, target)) {
+                glide = { from: shownRect ?? holeOf(holeTarget), start: performance.now(), ms: motionMs(GLIDE_MS) }
+                holeTarget = target
+                setHalo(target)
+                if (!(await fadeTo(1, mine))) return
+                while (glide && alive && mine === generation) await frame()
+                if (alive && mine === generation) check(asked, false)
+                return
+            }
+            // Otherwise: out, reveal, in.
+            if (opacity > 0 && !(await fadeTo(0, mine))) return
+            holeTarget = null
+            setHalo(null)
+            const { underBar } = await reveal(target)
+            if (!alive || mine !== generation) return
+            glide = null
+            holeTarget = target
+            setHalo(target)
+            if (await fadeTo(1, mine)) check(asked, underBar)
+        }
+
+        void follow()
+        const onRequest = () => void follow()
+        listeners.add(onRequest)
+        return () => {
+            alive = false
+            listeners.delete(onRequest)
+            if (raf && typeof cancelAnimationFrame === 'function') cancelAnimationFrame(raf)
+            pulse?.cancel()
+        }
+    }, [])
+
     return (
-        <Box
-            data-testid="tour-spotlight"
-            style={{
-                position: 'fixed',
-                inset: 0,
-                zIndex: 1100,
-                background: tourToken('scrim'),
-                pointerEvents: 'none',
-            }}
-        />
+        <>
+            <Box
+                ref={scrimRef}
+                data-testid="tour-spotlight"
+                data-lit={lit ? 'true' : undefined}
+                aria-hidden
+                style={{
+                    position: 'fixed',
+                    inset: 0,
+                    zIndex: 1100,
+                    background: tourToken('scrim'),
+                    pointerEvents: 'none',
+                    visibility: 'hidden',
+                    opacity: 0,
+                }}
+            />
+            <Box
+                ref={haloRef}
+                data-testid="tour-spotlight-halo"
+                aria-hidden
+                style={{
+                    position: 'fixed',
+                    top: 0,
+                    left: 0,
+                    zIndex: 1100,
+                    borderRadius: HOLE_RADIUS,
+                    boxShadow: `0 0 0 4px ${colorAlpha(tourToken('halo'), 75)}`,
+                    pointerEvents: 'none',
+                    visibility: 'hidden',
+                    opacity: 0,
+                }}
+            />
+        </>
     )
 }
