@@ -1640,7 +1640,9 @@ describe('useTours, what a miss shows and what the bar is (safeinsights/sssb#615
         expect(byTestId('tour-spotlight')!.style.background).toContain('var(--sssb-tour-scrim, rgba(16,30,42,0.66))')
         expect(byTestId('tour-strip')).toBeNull()
 
-        // The viewer wanders off: the hint is in the strip, never in the narration's box, and the bar is as it was.
+        // The viewer wanders off: the hint is in the strip, never in the narration's box, and the bar is as it was. Past
+        // the poll after the step's script ended, so the move is the viewer's, never the tour's own (#527).
+        await act(() => sleep(900))
         window.location.hash = '#elsewhere'
         await until(() => byTestId('tour-derailed') !== null)
         const hint = byTestId('tour-derailed')!
