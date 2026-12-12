@@ -565,7 +565,9 @@ a lint fence enforces the direction. Each module there is the app-side half of o
 An app with no extra subject fields writes `export type AppSubjectFields = Record<never, never>` in `abilities.ts`, as
 `apps/starter` does: the framework's `AbilitySubject` intersects it, so it may be an interface, a type alias or a mapped type.
 `audit.ts` may also export the audit list's `auditVerbGroups` and, under a fixed org source, `auditListSubject`
-("Showing the audit trail").
+("Showing the audit trail"). `notifications.ts` may also export `notificationChannels`, the channels the app delivers
+on, and `notificationEmailHtml`, the app's own HTML for every notification email (SSSB's kinds included), which it is
+handed already translated and escaped and which serves the server and the static demo alike (the app guide, "UI").
 
 **Tours** (`tours.ts`, `/sssb:new-tour`) drive your real screens with a ghost cursor; the actions are
 `@sssb/kit/demo-static/tour/contracts`'s `TourAction`. Beyond clicks, typing and waits, a tour can put a card over the

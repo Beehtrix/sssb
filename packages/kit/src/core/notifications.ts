@@ -6,6 +6,7 @@ import {
     type AppNotificationPayloadMap,
 } from '@sssb/app-config/notifications'
 import { personalData } from '@sssb/app-config/personal-data'
+import type { Locale } from './locale'
 
 /**
  * The notification registry. PURE TypeScript — imports only the app-config seam (ADR-0006/
@@ -47,6 +48,106 @@ export const NOTIFICATION_CHANNELS_IN_USE: readonly NotificationChannel[] = (() 
     }
     return NOTIFICATION_CHANNELS.filter((channel) => declared.includes(channel))
 })()
+
+/**
+ * What an app's notification email template is handed (`notificationEmailHtml`, safeinsights/sssb#623): the kind, the
+ * recipient's locale, and the email's copy, already translated. **Every label is already HTML-escaped**, for text and
+ * for a quoted attribute alike (`&`, `<`, `>`, `"` and `'`), and `action.href` is an absolute `http:` or `https:` URL,
+ * escaped the same way, so a template interpolates them as they are and never escapes them again. The copy carries what
+ * people typed (an invited address, a ticket's subject), and this is the only form of it a template is ever given.
+ */
+export interface NotificationEmailInput {
+    readonly kind: NotificationKind
+    readonly locale: Locale
+    readonly labels: {
+        readonly preview: string
+        readonly heading: string
+        readonly body: string
+        readonly footer: string
+    }
+    /** The email's one link, for a kind whose copy has one (`personal-data.export-ready`). Absent: no link. */
+    readonly action?: { readonly href: string; readonly label: string }
+}
+
+/**
+ * An app's notification email template: the notifications seam's optional `notificationEmailHtml` export
+ * (`export const notificationEmailHtml: NotificationEmailHtml = (input) => \`...\``). It returns the whole HTML document
+ * of the email, and it is pure: no React, no DOM, no I/O, because the server's send and the static demo both call it.
+ * The plain-text part stays SSSB's. Notifications only: invitations and the digest keep SSSB's templates.
+ */
+export type NotificationEmailHtml = (input: NotificationEmailInput) => string
+
+/** The copy of one notification email before escaping: what the server's send and the static demo hold. */
+export interface NotificationEmailCopy {
+    kind: NotificationKind
+    locale: Locale
+    labels: { preview: string; heading: string; body: string; footer: string }
+    action?: { href: string; label: string }
+}
+
+const HTML_ESCAPES: Readonly<Record<string, string>> = {
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;',
+}
+
+/** Escapes text for HTML element content and for a quoted attribute value, single or double. */
+function escapeHtml(value: string): string {
+    return value.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char] ?? char)
+}
+
+/** An absolute `http:` or `https:` URL, escaped; anything else (a relative path, `javascript:`) is no link. */
+function emailHref(href: string): string | undefined {
+    let url: URL
+    try {
+        url = new URL(href)
+    } catch {
+        return undefined
+    }
+    return url.protocol === 'https:' || url.protocol === 'http:' ? escapeHtml(url.href) : undefined
+}
+
+/**
+ * The app's HTML for one notification email (safeinsights/sssb#623), or `undefined` where the sender keeps SSSB's own
+ * template: the seam declares no `notificationEmailHtml` (read through the namespace, as `notificationChannels` is, so
+ * an app without the export still builds), or the app's function threw or answered something other than a string, which
+ * `onError` hears of. Falling back keeps the notice delivered: an operator's alarm is never lost to a template's bug.
+ *
+ * This is the ONLY place that calls the app's function, and it hands it nothing but escaped copy: each label escaped,
+ * the link dropped unless it is an absolute http(s) URL, and the input frozen. The server's send
+ * (`server-lib/notify.ts`) and the static demo's (`demo-static/world.ts`) both come through here, so the same copy gives
+ * the same HTML on both.
+ */
+export function appNotificationEmailHtml(
+    copy: NotificationEmailCopy,
+    onError?: (error: unknown) => void,
+): string | undefined {
+    const template = (notificationsSeam as Record<string, unknown>)['notificationEmailHtml']
+    if (typeof template !== 'function') return undefined
+    const href = copy.action ? emailHref(copy.action.href) : undefined
+    const input: NotificationEmailInput = Object.freeze({
+        kind: copy.kind,
+        locale: copy.locale,
+        labels: Object.freeze({
+            preview: escapeHtml(copy.labels.preview),
+            heading: escapeHtml(copy.labels.heading),
+            body: escapeHtml(copy.labels.body),
+            footer: escapeHtml(copy.labels.footer),
+        }),
+        ...(copy.action &&
+            href !== undefined && { action: Object.freeze({ href, label: escapeHtml(copy.action.label) }) }),
+    })
+    try {
+        const html: unknown = (template as NotificationEmailHtml)(input)
+        if (typeof html === 'string') return html
+        onError?.(new TypeError('notificationEmailHtml did not return a string'))
+    } catch (error) {
+        onError?.(error)
+    }
+    return undefined
+}
 
 /**
  * The FRAMEWORK's own notification kinds:

@@ -13573,3 +13573,32 @@ three release-note corrections and the erasure-stuck alarm going quiet. Decision
   `deferAfterResponse` swallows, `sms` in real mode). Rejected: writing the mark only once a notice was delivered, which
   needs delivery receipts no channel gives; and a second notice on each run, which repeats an alarm the log already
   repeats.
+
+## An app's own notification email HTML (2026-12-12, `tour/s2-email-seam`)
+
+safeinsights/sssb#623: an app could not change what its notification emails look like, on the server (`notify.ts`
+called SSSB's react-email template directly) or in the static demo (a hand-built twin of it). Decisions made here:
+
+- **An optional `notificationEmailHtml` export on the existing notifications seam** (the maintainer's decision J2 on the
+  `int-tour-polish` plan). It is a pure function from escaped copy to the email's HTML, serving the server's send and the
+  static demo alike, read through the seam's namespace as `notificationChannels` is. It covers notifications only.
+  Rejected: a new seam module, `@sssb/app-config/email` (a new specifier in every app, the fixture and the generator);
+  and a react-email component pre-rendered at build time (a more complex build, and react-dom/server is what the static
+  demo's size budget already refused).
+- **The kit escapes, in one place, and the app's function sees nothing else.** `appNotificationEmailHtml` in
+  `core/notifications.ts` escapes every label (`&`, `<`, `>`, `"` and `'`, so a label is safe in element content and in
+  a quoted attribute alike), drops the link unless it is an absolute `http:` or `https:` URL and escapes it too, freezes
+  the input, and is the only caller of the app's function. `core/notification-email-html.test.ts` pins that no other
+  shipped kit module imports the notifications seam. Rejected: handing the app raw labels and asking it to escape, where
+  one forgotten escape is markup injected by whoever typed an address or a subject, in every recipient's mail client and
+  in the demo.
+- **A template that throws or returns something other than a string sends SSSB's template**, with a warning in the
+  server's log naming the kind. Rejected: letting the failure stand, which `deferAfterResponse` would swallow, losing the
+  email, the operators' erasure alarm among them.
+- **The plain-text part is still SSSB's template, rendered from the same raw copy**, so an app that opts in sends the
+  same text part as before. `sendTemplate` (`email/send.ts`, outside the slice's planned files but touched by no other
+  slice) takes an optional `html` that replaces only the template's HTML part. Rejected: a second, hand-built text
+  renderer, which would change the text part for any app that opts in; and calling the email port from `notify.ts`,
+  which would copy the subject's line-break rule.
+- **The demo's notification email still carries no link**, as before: the twin never passed the copy-ready link, and
+  this change does not add one.
