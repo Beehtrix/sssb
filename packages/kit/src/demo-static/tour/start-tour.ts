@@ -12,7 +12,8 @@ import { currentTourStarter, subscribeTourStarter } from './start-registry'
  * so a button shown only when it answers `true` never shows in a real deployment.
  *
  * A start does what the Simulator Tours tab's Start does: it builds the tour's start world, and a tour already running
- * gives way to it. This module is the only one an app needs for it: importing it pulls in no part of the engine.
+ * is replaced by the new one once that world is built. This module is the only one an app needs for it: importing it
+ * pulls in no part of the engine.
  */
 
 /** Start the tour with this id. Answers whether a tour engine took the start (false: none on this page, or no such tour). */

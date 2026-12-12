@@ -13726,7 +13726,7 @@ second addendum gave it after a second round of watching the tours: nothing open
 
 - **The opening page is engine state on step 1, not a step.** `introUp` holds while `idx` is 0 and the step has not
   begun (no script, nothing lit); the resume marker carries `intro: true`, so a reload or a remount comes back to it,
-  and Back from step 1 returns to it. The bar names the tour while it is up and counts "1 of N"; Exit from it reports 0
+  and Back from step 1 returns to it. The bar names the tour while it is up and counts "0 of N" (its button says Next, never Finish); Exit from it reports 0
   steps. Rejected: the intro as a step of its own (an index before 0, or a step prepended to the list), which would
   renumber every step, the bar's `data-step` and the CI walkthrough's reading of it, and give an app's `steps` a member
   it never wrote. It is opt-in per tour (the maintainer's answer to Addendum 2's first open item).

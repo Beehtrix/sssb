@@ -142,7 +142,8 @@ export interface TourSwitchScene {
 /**
  * A tour's OPENING PAGE. After the tour's start world is built, a card shows the tour's title and summary, its cast with
  * their parts, its length, this text, and a line from the kit on how a tour works; it waits for the viewer's Start (the
- * bar's Next). Back from the first step comes back to it, and so does a reload or a remount while it is up.
+ * bar's Next). Back from the first step comes back to it, and so does a reload or a remount while it is up. While it is
+ * up the bar counts no step begun (0 of N).
  */
 export interface TourIntro {
     /** A fully-qualified key into the APP's catalog (see TourStep.textKey): what the viewer is about to watch. `<b>` is
