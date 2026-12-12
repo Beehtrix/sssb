@@ -13718,3 +13718,50 @@ Left out, nothing changes. Decisions:
   around the app's function, which would hide an app's bug behind the default.
 - **The demo's size:** 1,086,114 of 1,092,000 bytes (+1,521 over 0.24.0's 1,084,593), the budget unchanged. The guide
   does not describe the coachmark, so it gains no line; the changeset's "To adopt" holds the call shapes.
+
+## Tour light, motion and reach (2026-12-12, `tour/s3-light`)
+
+safeinsights/sssb#616, #618, #632 and #634, as the tour-polish plan's Addendum 2 and the maintainer's "fade, and glide
+if close" decision shape them. Each call below names what was rejected.
+
+- **The dim is one full-viewport element with a hole cut by `clip-path: path(evenodd, …)`**, the scrim token as its
+  background, and the halo a second element on the hole's rect. Rejected: the plan's `box-shadow: 0 0 0 100vmax` on an
+  element at the target's rect, which works too but makes the dim a shadow rather than the element's background, so the
+  scrim token, a spec's `toBeVisible` on `tour-spotlight` and the engine test that reads its `background` would all
+  change meaning for no gain.
+- **The light is a module-level request in `spotlight.tsx`** (one per page, as the driver is), which `useSpotlight`
+  sets and the overlay's `SpotlightScrim` follows; a release only puts out its own request. Rejected: returning the
+  target from the hook, which would change `use-tours.tsx`, owned by S4 in this wave.
+- **When the light glides.** The maintainer's three conditions (no scroll needed, both targets in view, centres within a
+  third of the viewport's diagonal: the threshold is this slice's) are checked only while the last light is still
+  showing, lit or fading out, when the next is asked for. A light that already faded out (the step between ran a script
+  or an advance, which takes longer than the fade) fades in. That is how the scrim tells "the Next changed nothing on the
+  page" without the engine telling it. Rejected: a field on the tour (`spotlightMotion`), which the maintainer ruled out.
+- **Fades and the glide scale by the speed control and drop to nothing under one frame**, so Fast (and the CI
+  walkthrough, and the engine's unit tests) never sees a card or a dim on its way out; reduced motion has neither.
+- **Under the bar is "mostly under"**: a target counts as covered when less than half of it shows above the bar (half
+  the band for one taller than it). A press is held to its exact point. Rejected: any overlap, which made the People
+  tab's list (its last rows under the bar in the panel's viewport-high scroll box) a miss on every `expectText` that
+  reads it.
+- **A target taller than the band is in view when its top is in the band and it fills half of it**; revealing one aligns
+  its start. Rejected: centring it (the reader starts at its top) and always aligning its start (it would move a target
+  the viewer is already reading).
+- **Every action's reveal is a miss under the bar**, `expect`, `expectText` and `scrollTo` included, not only a press:
+  a tour that points the viewer at something they cannot see has rotted as much as one that presses it.
+- **A smooth scroll only at presentation speed.** Fast (scale under 0.25) and reduced motion jump, since a smooth
+  scroll takes the browser's own time whatever the speed control says. `moveSettleMs` is waited only after a move that
+  scrolled. Rejected: the fixed wait before every cursor move.
+- **The covered check passes an ancestor only for a target hit testing passes through** (`pointer-events: none`, or
+  inert); otherwise an ancestor's own overlay (a `::after`) would count as the target. The tour's layers are skipped by
+  their existing test ids and `data-tour-control`.
+- **Card presence keeps the same instance mounted, inert, while it fades** (state adjusted during render), so the
+  dialog neither plays its entrance again nor hands focus back before it goes. Rejected: re-mounting a copy for the
+  fade-out. A new card while one goes replaces it at once, so two cards never share a test id.
+- **The clearance is published only while a tour runs**, not while its report shows, as #634 says; the body's padding
+  still covers the report.
+- **The Simulator panel's scroll box keeps `--sssb-tour-clearance` free at its foot**, one style block in
+  `simulator-panel.tsx` (outside this slice's files; no running slice owns it, and the manager agreed). Without it the
+  invite tour's People row sat under the bar and could not scroll clear, which the old driver had clicked unseen. The
+  box's padding moved from Mantine's `p` prop to the style, which `p` would otherwise override.
+- **The demo's size:** 1,102,118 of 1,126,000 bytes, +8,808 over int-tour-polish's 1,093,310, above the plan's
+  2.5 KB estimate (the reveal maths, the scrim's motion and the card presence); the budget is unchanged.
