@@ -17,7 +17,8 @@ router holds it (`/en/dashboard`, locale prefix included, no query), and the sta
 query included (`dashboard`, `tickets/T-7?tab=notes`). The function is called while the panel renders, so it takes no
 hooks. Without the prop the coachmark sits where it always has, above the pill with the right edges level. Opening the
 panel or dismissing the bubble still ends it for good, wherever it sat. The pill sits at the viewport's bottom-right
-corner, so `top`, `bottom` and `left` placements have room; a placement that would leave the screen is moved back on.
+corner, 76 px up from the bottom edge, so `top` and `left` placements have room; a placement that would leave the screen
+(every `right` one, and a `bottom` one) is moved back on, over the pill.
 
 **To adopt.** Nothing, unless the coachmark covers part of your layout. Then pass the prop where you mount the
 Simulator: `<SimulatorHost locale={locale} coachmark={{ placement: 'left' }}>` in your locale layout, and

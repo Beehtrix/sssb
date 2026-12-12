@@ -91,8 +91,9 @@ function readCoachDismissed(): boolean {
 /**
  * Where the first-visit coachmark sits, as a side of the pill and an alignment along it (Mantine's floating positions:
  * `'top'`, `'top-start'`, `'top-end'`, `'left'`, and so on). The default is `'top-end'`: above the pill, right edges
- * level. The pill is fixed at the viewport's bottom-right corner, so the sides with room are `top`, `bottom` and `left`;
- * a placement that would put the coachmark off the screen (every `right` one) is moved back on, over the pill.
+ * level. The pill is fixed at the viewport's bottom-right corner, 76 px up from the bottom edge, so the sides with room
+ * are `top` and `left`; a placement that would put the coachmark off the screen (every `right` one, and a `bottom` one,
+ * which has less than 76 px under the pill) is moved back on, over the pill.
  */
 export type CoachmarkPlacement = FloatingPosition
 

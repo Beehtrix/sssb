@@ -13600,9 +13600,9 @@ Left out, nothing changes. Decisions:
   the pill's width). Rejected: measuring the default too, which would move it by a pixel or two and hide it for the
   first frame for every app.
 - **A placement with no room is moved back on the screen, not flipped.** The pill is fixed at the bottom-right corner,
-  so every `right` placement, and a `top-start` or `top` whose box is wider than the room, would leave the viewport; the
-  position is clamped to 8 px from the edge, which puts a `right` bubble over the pill. The doc names `top`, `bottom`
-  and `left` as the sides with room. Rejected: Mantine's `Popover` or `Tooltip` anchored to the pill, which flips and
+  so every `right` placement, a `bottom` one (76 px below the pill is less than the bubble needs), and a `top-start` or
+  `top` whose box is wider than the room, would leave the viewport; the position is clamped to 8 px from the edge, which
+  puts a `right` or `bottom` bubble over the pill. The doc names `top` and `left` as the sides with room. Rejected: Mantine's `Popover` or `Tooltip` anchored to the pill, which flips and
   shifts by itself but changes the bubble's DOM and the demo's weight, which has 6 KB of its budget left.
 - **`false` hides the bubble; it does not dismiss it.** The viewer has not seen it, so it shows again on a route where
   the app allows it. Opening the panel still dismisses it for good, wherever the viewer is: they have found the pill.
