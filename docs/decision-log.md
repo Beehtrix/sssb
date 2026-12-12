@@ -13605,6 +13605,7 @@ called SSSB's react-email template directly) or in the static demo (a hand-built
   which would copy the subject's line-break rule.
 - **The demo's notification email still carries no link**, as before: the twin never passed the copy-ready link, and
   this change does not add one.
+
 ## An app places the Simulator's coachmark, or turns it off per route (2026-12-12, `tour/s7-coachmark`)
 
 safeinsights/sssb#544: the first-visit bubble that points at the Simulator pill sat over an app's own layout (a sidebar,
