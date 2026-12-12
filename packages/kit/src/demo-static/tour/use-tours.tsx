@@ -260,11 +260,12 @@ function guardKey(
     event: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'target' | 'repeat' | 'isComposing'>,
 ): 'next' | 'prompt' | 'pass' | 'hold' {
     const target = event.target instanceof Element ? event.target : null
+    // An accesskey chord is the browser's own way past the shield (safeinsights/sssb#581): held, unlike a reload or a
+    // zoom, and wherever focus is, the tour's own controls included (the browser presses the app's element, not them).
+    if (isAccessKeyChord(event)) return 'hold'
     if (target?.closest(`[${TOUR_CONTROL_ATTR}]`)) return 'pass'
     // An input method's keys are never the page's.
     if (event.isComposing || event.key === 'Process') return 'hold'
-    // An accesskey chord is the browser's own way past the shield (safeinsights/sssb#581): held, unlike a reload or a zoom.
-    if (isAccessKeyChord(event)) return 'hold'
     const onPage = target === null || target === document.body || target === document.documentElement
     // A modified key is a browser shortcut (a reload, a zoom, a copy), and passes, unless it is one that acts on the
     // focused control as its plain key would: Enter or Space (Ctrl+Space presses a button) anywhere, or an arrow or

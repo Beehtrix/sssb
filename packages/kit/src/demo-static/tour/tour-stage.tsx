@@ -118,23 +118,34 @@ const NOT_RENDERED = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'TEMPLATE', 'NO
  * stay outside what is hidden wherever the host mounts them. Never `inert`: that would refuse the driver's `focus()`
  * before it types. A node the page adds later is hidden too; what this hid is shown again when the guard goes.
  */
-function useHiddenFromAssistiveTech() {
+function useHiddenFromAssistiveTech(shield: { current: Element | null }) {
     useEffect(() => {
-        const made = new Set<Element>()
+        // What was there before, by node: an `aria-hidden="false"` the page wrote is put back as it was.
+        const made = new Map<Element, string | null>()
         const settle = () => {
             const kept = new Set<Element>()
-            for (const control of document.querySelectorAll(`[${TOUR_CONTROL_ATTR}]`))
+            // The shield is up before the bar is (while a start builds its world), so it anchors the path too.
+            const anchors = [
+                ...document.querySelectorAll(`[${TOUR_CONTROL_ATTR}]`),
+                ...(shield.current ? [shield.current] : []),
+            ]
+            for (const control of anchors)
                 for (let node: Element | null = control; node && node !== document.body; node = node.parentElement)
                     kept.add(node)
             for (const node of kept) {
                 for (const sibling of node.parentElement?.children ?? []) {
-                    if (kept.has(sibling) || NOT_RENDERED.has(sibling.tagName) || sibling.hasAttribute('aria-hidden'))
+                    // Hidden already (by the page, or a modal's hide-the-rest): not ours to touch or to undo.
+                    if (
+                        kept.has(sibling) ||
+                        NOT_RENDERED.has(sibling.tagName) ||
+                        sibling.getAttribute('aria-hidden') === 'true'
+                    )
                         continue
                     // Focus left inside what is about to be hidden would sit in a subtree no reader can reach.
                     const focused = document.activeElement
                     if (focused instanceof HTMLElement && sibling.contains(focused)) focused.blur()
+                    made.set(sibling, sibling.getAttribute('aria-hidden'))
                     sibling.setAttribute('aria-hidden', 'true')
-                    made.add(sibling)
                 }
             }
         }
@@ -143,9 +154,14 @@ function useHiddenFromAssistiveTech() {
         observer.observe(document.body, { childList: true, subtree: true })
         return () => {
             observer.disconnect()
-            for (const node of made) node.removeAttribute('aria-hidden')
+            for (const [node, before] of made) {
+                // Only what is still ours: a page that has since hidden the node itself keeps its say.
+                if (node.getAttribute('aria-hidden') !== 'true') continue
+                if (before === null) node.removeAttribute('aria-hidden')
+                else node.setAttribute('aria-hidden', before)
+            }
         }
-    }, [])
+    }, [shield])
 }
 
 /**
@@ -153,8 +169,9 @@ function useHiddenFromAssistiveTech() {
  * activates on its own, past the shield. The guard holds it while a tour runs (safeinsights/sssb#581). Only a key some
  * element on the page declares counts: every other chord is still the browser's own (a reload, a zoom).
  */
-export function isAccessKeyChord(event: Pick<KeyboardEvent, 'altKey' | 'key' | 'code'>): boolean {
-    if (!event.altKey) return false
+export function isAccessKeyChord(event: Pick<KeyboardEvent, 'altKey' | 'metaKey' | 'key' | 'code'>): boolean {
+    // Cmd+Option is the browser's (developer tools, say), never an accesskey chord.
+    if (!event.altKey || event.metaKey) return false
     const keys = new Set([event.key.toLowerCase()])
     // A Mac's Option writes another character with the letter, so the physical key says which one was pressed.
     const physical = /^(?:Key|Digit)(.)$/.exec(event.code ?? '')
@@ -171,7 +188,7 @@ export function isAccessKeyChord(event: Pick<KeyboardEvent, 'altKey' | 'key' | '
  */
 export function TourShield({ onPoint }: { onPoint: (x: number, y: number) => void }) {
     const ref = useRef<HTMLDivElement | null>(null)
-    useHiddenFromAssistiveTech()
+    useHiddenFromAssistiveTech(ref)
     useEffect(() => {
         // The wheel still reads: a scroll box under the shield (the Simulator panel's list, an app's own) scrolls as
         // it would, and the page scrolls when there is none. Non-passive, so a scroll the shield hands on is not

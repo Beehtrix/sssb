@@ -405,9 +405,10 @@ export function TourOverlay({
                                         })}
                             </Text>
                             {showProblems
-                                ? report.misses.map((miss) => (
+                                ? report.misses.map((miss, index) => (
                                       <Text
-                                          key={`${miss.action}:${miss.target}`}
+                                          // The same target can miss on two steps.
+                                          key={`${index}:${miss.action}:${miss.target}`}
                                           size="xs"
                                           c="red.4"
                                           data-testid="tour-report-miss"

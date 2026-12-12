@@ -747,8 +747,8 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
                 node = node.parentElement
             )
                 expect(node.getAttribute('aria-hidden')).not.toBe('true')
-            // What the page put there itself is left as it was, and so is a node it adds later (hidden too).
-            expect(hidden.getAttribute('aria-hidden')).toBe('false')
+            // An `aria-hidden="false"` the page wrote is hidden too, and put back as it was; a node it adds later is hidden.
+            expect(hidden.getAttribute('aria-hidden')).toBe('true')
             const late = document.createElement('section')
             document.body.append(late)
             await act(() => sleep(20))
@@ -780,10 +780,25 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
             const optioned = chord('ß', 'KeyS')
             const undeclared = chord('q', 'KeyQ')
             const plain = chord('s', 'KeyS', false)
+            // Focus on one of the tour's own controls does not let it through, and Cmd+Option is the browser's.
+            const fromControl = chord('s', 'KeyS')
+            const withMeta = new KeyboardEvent('keydown', {
+                key: 's',
+                code: 'KeyS',
+                altKey: true,
+                metaKey: true,
+                bubbles: true,
+                cancelable: true,
+            })
             await act(async () => {
                 for (const event of [declared, secondOfTwo, optioned, undeclared, plain])
                     document.body.dispatchEvent(event)
+                byTestId('tour-next')!.dispatchEvent(fromControl)
+                document.body.dispatchEvent(withMeta)
             })
+            expect(fromControl.defaultPrevented).toBe(true)
+            // 's' with Cmd+Option is not an accesskey chord, and is a modified key: the browser's, so it passes.
+            expect(withMeta.defaultPrevented).toBe(false)
             expect([declared, secondOfTwo, optioned].map((event) => event.defaultPrevented)).toEqual([true, true, true])
             expect(undeclared.defaultPrevented).toBe(false)
             // 's' alone is a typed letter, held by the guard as any key that would type into the app.
@@ -928,7 +943,12 @@ describe('useTours, the guard while a start builds its world', () => {
             })
         function Probe() {
             handle.current = useTours({ onSnapshot })
-            return <>{handle.current.overlay}</>
+            return (
+                <>
+                    <button type="button" data-testid="app-go" />
+                    {handle.current.overlay}
+                </>
+            )
         }
         const container = document.createElement('div')
         document.body.append(container)
@@ -949,6 +969,9 @@ describe('useTours, the guard while a start builds its world', () => {
             handle.current.tab!.onStart('staged')
         })
         expect(shield()).not.toBeNull()
+        // No bar yet, and the app is already out of assistive technology's reach (#581).
+        expect(document.querySelector('[data-testid="tour-bar"]')).toBeNull()
+        expect(document.querySelector('[data-testid="app-go"]')!.getAttribute('aria-hidden')).toBe('true')
         const typed = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true })
         await act(async () => {
             document.body.dispatchEvent(typed)

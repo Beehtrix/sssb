@@ -200,6 +200,11 @@ for (const tour of tours) {
             expect(new Set(frames.map(([width]) => width)).size, `${id} keeps its width`).toBe(1)
             expect(new Set(frames.map(([, height]) => height)).size, `${id} keeps its height`).toBe(1)
         }
+        // The pick happened with the stage up: some tile was not current, then was (or the other way round).
+        expect(
+            people.some((id) => new Set(tiles[id]!.map(([, , current]) => current)).size === 2),
+            'a tile became current while the cast was on stage',
+        ).toBe(true)
         // And the tiles are as tall as each other.
         expect(new Set(people.map((id) => tiles[id]![0]![1])).size).toBe(1)
     })
