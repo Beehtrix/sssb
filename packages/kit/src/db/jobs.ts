@@ -1,7 +1,7 @@
 import type { Kysely, Transaction } from 'kysely'
 import { exportKeyPrefix, jobRetryFor, type JobStatus, jobStatusMachine, retryDelayMs } from '../core/jobs'
 import { InvalidTransitionError } from '../core/state-machine'
-import type { DbPort } from '../ports/db'
+import type { Alongside, DbPort } from '../ports/db'
 import { DatabaseUnavailableError, NotFoundError } from '../ports/errors'
 import { type JobsPort, mayHaveStarted } from '../ports/jobs'
 import {
@@ -50,11 +50,14 @@ export function toIso(value: unknown): string {
  * so the handler (fake: in-process; real: CodeBuild) can never observe a job that isn't durable yet.
  * `requestedBy` is the user id of the person submitting it, when a person is: their job's end reaches them when
  * the org has no admin to tell (../server-lib/notify.ts `notifyJobTerminal`).
+ * `alongside` runs in that transaction, after the job is written and before it is started: the place for the
+ * submission's audit row. If it throws, there is no job and nothing starts.
  */
 export async function submitJob(
     db: DbPort,
     jobs: JobsPort,
     input: { tenantId: string; orgId: string | null; kind: string; payload: unknown; requestedBy?: string | null },
+    alongside?: Alongside<{ id: string }>,
 ): Promise<{ id: string }> {
     const { id } = await db.withTenant(input.tenantId, async (trx) => {
         const job = await trx
@@ -74,6 +77,7 @@ export async function submitJob(
             .insertInto('job_status_changes')
             .values({ tenant_id: input.tenantId, job_id: job.id, status: 'queued', message: null })
             .execute()
+        await alongside?.(trx, job)
         return job
     })
     await jobs.start({ id, kind: input.kind, tenantId: input.tenantId, orgId: input.orgId, payload: input.payload })

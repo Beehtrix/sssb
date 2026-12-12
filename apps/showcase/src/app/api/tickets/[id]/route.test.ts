@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { InvalidTransitionError } from '@sssb/kit/core/state-machine'
 import type { AuthUser } from '@sssb/kit/ports/auth'
 import { DELETE, PATCH } from './route'
+import { commits, TRX } from '../../../../../tests/alongside'
 
 // Real authorize (pure abilities) and the real ticket machine's status vocabulary run — only the
 // adapters and data modules are faked. Low-entropy fixture ids/slugs (gitleaks); the path id is a low-entropy uuid, the shape the route checks.
@@ -14,7 +15,7 @@ const h = vi.hoisted(() => ({
     ticketForOrg: vi.fn(),
     updateTicket: vi.fn(),
     deleteTicket: vi.fn(),
-    recordAuditEvent: vi.fn(),
+    recordAuditEventIn: vi.fn(),
     notifyMember: vi.fn(),
     makeNotifyDeps: vi.fn(),
 }))
@@ -24,7 +25,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({
 }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
 vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
-vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEvent: h.recordAuditEvent }))
+vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEventIn: h.recordAuditEventIn }))
 vi.mock('@/domain/db/tickets', () => ({
     ticketForOrg: h.ticketForOrg,
     updateTicket: h.updateTicket,
@@ -83,8 +84,8 @@ beforeEach(() => {
     h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
     h.orgIdForSlug.mockImplementation(async (_db: unknown, _tenantId: string, slug: string) => ORG_IDS[slug] ?? null)
     h.ticketForOrg.mockResolvedValue(TICKET)
-    h.updateTicket.mockResolvedValue({ ...TICKET, status: 'pending' })
-    h.deleteTicket.mockResolvedValue(1)
+    h.updateTicket.mockImplementation(commits({ ...TICKET, status: 'pending' }))
+    h.deleteTicket.mockImplementation(commits(1))
     h.notifyMember.mockResolvedValue(true)
     h.makeNotifyDeps.mockResolvedValue({})
 })
@@ -129,7 +130,7 @@ describe('PATCH /api/tickets/[id] — authorization and scoping', () => {
 
         expect(response.status).toBe(403)
         expect(h.updateTicket).not.toHaveBeenCalled()
-        expect(h.recordAuditEvent).not.toHaveBeenCalled()
+        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
     })
 
     // safeinsights/sssb#137: authorize comes before the lookup, so a person who may not change a ticket learns
@@ -171,8 +172,13 @@ describe('PATCH /api/tickets/[id] — the edit itself', () => {
             {
                 status: 'pending',
             },
+            expect.any(Function),
         )
-        expect(h.recordAuditEvent).toHaveBeenCalledWith({}, expect.objectContaining({ action: 'ticket.updated' }))
+        expect(h.recordAuditEventIn).toHaveBeenCalledWith(
+            {},
+            TRX,
+            expect.objectContaining({ action: 'ticket.updated' }),
+        )
         expect(h.notifyMember).not.toHaveBeenCalled()
     })
 
@@ -183,16 +189,20 @@ describe('PATCH /api/tickets/[id] — the edit itself', () => {
 
         expect(response.status).toBe(409)
         expect(await response.json()).toEqual({ error: 'invalid-transition', from: 'open', to: 'open' })
-        expect(h.recordAuditEvent).not.toHaveBeenCalled()
+        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
     })
 
     test('handing a ticket to someone audits it as an assignment and notifies THEM', async () => {
-        h.updateTicket.mockResolvedValue({ ...TICKET, assigneeUserId: 'person-staff' })
+        h.updateTicket.mockImplementation(commits({ ...TICKET, assigneeUserId: 'person-staff' }))
 
         const response = await patch({ assigneeUserId: 'person-staff' })
 
         expect(response.status).toBe(200)
-        expect(h.recordAuditEvent).toHaveBeenCalledWith({}, expect.objectContaining({ action: 'ticket.assigned' }))
+        expect(h.recordAuditEventIn).toHaveBeenCalledWith(
+            {},
+            TRX,
+            expect.objectContaining({ action: 'ticket.assigned' }),
+        )
         expect(h.notifyMember).toHaveBeenCalledWith(
             {},
             expect.objectContaining({
@@ -206,22 +216,30 @@ describe('PATCH /api/tickets/[id] — the edit itself', () => {
 
     test('unassigning notifies nobody — there is no recipient to tell', async () => {
         h.ticketForOrg.mockResolvedValue({ ...TICKET, assigneeUserId: 'person-staff' })
-        h.updateTicket.mockResolvedValue({ ...TICKET, assigneeUserId: null })
+        h.updateTicket.mockImplementation(commits({ ...TICKET, assigneeUserId: null }))
 
         const response = await patch({ assigneeUserId: null })
 
         expect(response.status).toBe(200)
-        expect(h.recordAuditEvent).toHaveBeenCalledWith({}, expect.objectContaining({ action: 'ticket.assigned' }))
+        expect(h.recordAuditEventIn).toHaveBeenCalledWith(
+            {},
+            TRX,
+            expect.objectContaining({ action: 'ticket.assigned' }),
+        )
         expect(h.notifyMember).not.toHaveBeenCalled()
     })
 
     test('re-sending the assignee it already has is an update, not an assignment, and notifies nobody', async () => {
         h.ticketForOrg.mockResolvedValue({ ...TICKET, assigneeUserId: 'person-staff' })
-        h.updateTicket.mockResolvedValue({ ...TICKET, assigneeUserId: 'person-staff' })
+        h.updateTicket.mockImplementation(commits({ ...TICKET, assigneeUserId: 'person-staff' }))
 
         await patch({ assigneeUserId: 'person-staff' })
 
-        expect(h.recordAuditEvent).toHaveBeenCalledWith({}, expect.objectContaining({ action: 'ticket.updated' }))
+        expect(h.recordAuditEventIn).toHaveBeenCalledWith(
+            {},
+            TRX,
+            expect.objectContaining({ action: 'ticket.updated' }),
+        )
         expect(h.notifyMember).not.toHaveBeenCalled()
     })
 
@@ -229,7 +247,7 @@ describe('PATCH /api/tickets/[id] — the edit itself', () => {
         h.updateTicket.mockResolvedValue(null)
 
         expect((await patch({ status: 'pending' })).status).toBe(404)
-        expect(h.recordAuditEvent).not.toHaveBeenCalled()
+        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
     })
 })
 
@@ -244,9 +262,11 @@ describe('DELETE /api/tickets/[id]', () => {
             'tenant-northwind',
             'org-frontline',
             'b0000000-0000-4000-8000-000000000001',
+            expect.any(Function),
         )
-        expect(h.recordAuditEvent).toHaveBeenCalledWith(
+        expect(h.recordAuditEventIn).toHaveBeenCalledWith(
             {},
+            TRX,
             expect.objectContaining({ action: 'ticket.deleted', subjectId: 'b0000000-0000-4000-8000-000000000001' }),
         )
     })
@@ -263,14 +283,14 @@ describe('DELETE /api/tickets/[id]', () => {
 
         expect((await del()).status).toBe(403)
         expect(h.deleteTicket).not.toHaveBeenCalled()
-        expect(h.recordAuditEvent).not.toHaveBeenCalled()
+        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
     })
 
     test('404 when the row is already gone by the time the delete lands', async () => {
         h.deleteTicket.mockResolvedValue(0)
 
         expect((await del()).status).toBe(404)
-        expect(h.recordAuditEvent).not.toHaveBeenCalled()
+        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
     })
 })
 
@@ -320,7 +340,7 @@ describe('PATCH: the assignee must be a member of the active org', () => {
     })
 
     test('unassigning (null) asks no one', async () => {
-        h.updateTicket.mockResolvedValue({ ...TICKET, assigneeUserId: null })
+        h.updateTicket.mockImplementation(commits({ ...TICKET, assigneeUserId: null }))
         h.ticketForOrg.mockResolvedValue({ ...TICKET, assigneeUserId: 'person-staff' })
         expect((await patch({ assigneeUserId: null })).status).toBe(200)
         expect(h.getMember).not.toHaveBeenCalled()

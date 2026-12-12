@@ -1,6 +1,6 @@
 import { auth, db, storage } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
-import { recordAuditEvent } from '@sssb/kit/db/audit'
+import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { ATTACHMENT_MAX_BYTES } from '@/domain/attachments'
 import { attachmentForOrg, confirmAttachment } from '@/domain/db/attachments'
 import { resolveOrgContext } from '../../../org-context'
@@ -49,21 +49,21 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
             return Response.json({ error: 'too-large' }, { status: 400 })
         }
 
-        const updated = await confirmAttachment(db, tenantId, orgId, id, stored.size)
+        const updated = await confirmAttachment(db, tenantId, orgId, id, stored.size, (trx) =>
+            // Audit trail: the finalize, in the transaction that flips the row.
+            recordAuditEventIn(db, trx, {
+                orgId,
+                actorUserId: user.id,
+                action: 'attachment.confirmed',
+                subjectType: 'Attachment',
+                subjectId: id,
+            }),
+        )
         if (updated === 0) {
             // Became ready between the status read above and this write (two confirms at once): idempotent — and the
             // audit trail records only what actually happened, so NO second confirmed event.
             return Response.json({ attachmentId: id, idempotent: true }, { status: 200 })
         }
-        // Audit trail: record the finalize immediately after the authorized write.
-        await recordAuditEvent(db, {
-            tenantId,
-            orgId,
-            actorUserId: user.id,
-            action: 'attachment.confirmed',
-            subjectType: 'Attachment',
-            subjectId: id,
-        })
         return Response.json({ attachmentId: id }, { status: 200 })
     })
 }

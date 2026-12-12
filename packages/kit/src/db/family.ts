@@ -14,7 +14,7 @@ import { runWithTenant } from './with-tenant'
  * A family owns:
  *
  *  - its DIALECT HELPERS, the few places the framework's runtime logic needs engine SQL: encoding a JSON value, locking
- *    a row for the rest of the transaction, the database's own clock, and the keyset ordering. The framework's data
+ *    a row for the rest of the transaction, the database's own clock, the tenant in scope, and the keyset ordering. The framework's data
  *    modules (`./jobs.ts`, `./schedules.ts`, `./webhooks.ts`, `./audit.ts`, `./notifications.ts`, `./keyset.ts`) call
  *    these and write no engine SQL of their own; `tests/lint/db-family-fence.test.ts` holds them to it;
  *  - its ISOLATION, the guarantee every one of its transports declares as `DbPort.isolation`;
@@ -43,6 +43,16 @@ export interface DbFamily {
     lockRow<D, TB extends keyof D, O>(query: SelectQueryBuilder<D, TB, O>): SelectQueryBuilder<D, TB, O>
     /** The database's own clock, as a value to write (`now()` in Postgres: the transaction's start). */
     currentTime(): RawBuilder<string>
+    /**
+     * The instant the statement runs, on the database's own clock (`clock_timestamp()` in Postgres), where
+     * `currentTime` is the same for the whole transaction: two rows written one after the other keep their order.
+     */
+    writeTime(): RawBuilder<string>
+    /**
+     * The tenant `runWithTenant` scoped the transaction to, as a value to write: the very expression the isolation
+     * policies compare `tenant_id` with. NULL outside such a transaction, which a NOT NULL `tenant_id` refuses.
+     */
+    scopedTenant(): RawBuilder<string>
     /**
      * One page of a keyset read: `query`'s rows after `after` (or the first page), newest first by `orderColumn` then
      * `id`, at most `take` of them, each with `keyset_at`, the ordering instant as an ISO-8601 UTC string to the
@@ -86,6 +96,8 @@ const postgresFamily: DbFamily = {
     json: jsonb,
     lockRow: (query) => query.forUpdate(),
     currentTime: () => sql<string>`now()`,
+    writeTime: () => sql<string>`clock_timestamp()`,
+    scopedTenant: () => sql<string>`NULLIF(current_setting('app.current_tenant', true), '')::uuid`,
     keysetSlice: (query, { orderColumn, after, take }) => {
         // ONE reference to the ordering column, used by the comparison, the cursor rendering and the ORDER BY.
         // `sql.ref` quotes it as an identifier; `./keyset.ts`'s type restricted it to a real column of the table, and

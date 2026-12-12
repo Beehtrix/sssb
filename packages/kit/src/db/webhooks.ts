@@ -11,11 +11,11 @@ import {
     WEBHOOK_SIGNATURE_HEADER,
     webhookSignatureHeader,
 } from '../core/webhook-signing'
-import type { DbPort } from '../ports/db'
+import type { Alongside, DbPort } from '../ports/db'
 import { DatabaseUnavailableError } from '../ports/errors'
 // TYPE-ONLY import (erased): keeps packages/kit/src/db free of a runtime @/adapters dependency — see WebhookDispatch.
 import type { WebhookDispatch } from '../server-lib/webhook-dispatch'
-import { recordAuditEvent } from './audit'
+import { recordAuditEventIn } from './audit'
 import {
     beforeDeadline,
     type DrainBudget,
@@ -97,7 +97,7 @@ export interface DrainResult extends DrainLeft {
  *      PESSIMISTICALLY arm next_attempt_at with the backoff (assume failure). Committing the claim
  *      advances next_attempt_at into the future, so a racing tick sees "not due" and skips.
  *   2. DISPATCH (no txn) — sign the envelope and POST it through the dispatch seam.
- *   3. RECORD (txn) — write the real outcome: delivered, or failed/dead.
+ *   3. RECORD (txn) — write the real outcome: delivered, or failed/dead, with its audit event when it has one.
  *
  * Delivery is therefore AT-LEAST-ONCE (a crash between claim and record re-sends at the backoff time);
  * the envelope carries the delivery id so consumers dedupe. An audit event is written on first success
@@ -178,83 +178,75 @@ async function deliverOne(
     dispatch: WebhookDispatch,
 ): Promise<'delivered' | 'failed' | 'dead' | 'skipped'> {
     // Phase 1: claim under the row lock.
-    const claim = await db.withTenant(
-        delivery.tenant_id,
-        async (trx): Promise<Claim | 'skip' | { disabledOrgId: string; endpointId: string; eventKind: string }> => {
-            const row = await trx
-                .selectFrom('webhook_deliveries as d')
-                .innerJoin('webhook_endpoints as e', 'e.id', 'd.endpoint_id')
-                .select([
-                    'd.status as status',
-                    'd.event_kind as event_kind',
-                    'd.payload as payload',
-                    'd.attempt_count as attempt_count',
-                    'd.next_attempt_at as next_attempt_at',
-                    'd.created_at as created_at',
-                    'e.id as endpoint_id',
-                    'e.org_id as org_id',
-                    'e.url as url',
-                    'e.secret as secret',
-                    'e.enabled as enabled',
-                ])
-                .where('d.id', '=', delivery.id)
-                .$call(family.lockRow)
-                .executeTakeFirst()
-            // Re-check under the lock: a concurrent tick may have delivered it, killed it, or advanced its
-            // next_attempt_at past `now`.
-            if (!row || !['pending', 'failed'].includes(row.status) || new Date(row.next_attempt_at) > now)
-                return 'skip'
+    const claim = await db.withTenant(delivery.tenant_id, async (trx): Promise<Claim | 'skip' | 'disabled'> => {
+        const row = await trx
+            .selectFrom('webhook_deliveries as d')
+            .innerJoin('webhook_endpoints as e', 'e.id', 'd.endpoint_id')
+            .select([
+                'd.status as status',
+                'd.event_kind as event_kind',
+                'd.payload as payload',
+                'd.attempt_count as attempt_count',
+                'd.next_attempt_at as next_attempt_at',
+                'd.created_at as created_at',
+                'e.id as endpoint_id',
+                'e.org_id as org_id',
+                'e.url as url',
+                'e.secret as secret',
+                'e.enabled as enabled',
+            ])
+            .where('d.id', '=', delivery.id)
+            .$call(family.lockRow)
+            .executeTakeFirst()
+        // Re-check under the lock: a concurrent tick may have delivered it, killed it, or advanced its
+        // next_attempt_at past `now`.
+        if (!row || !['pending', 'failed'].includes(row.status) || new Date(row.next_attempt_at) > now) return 'skip'
 
-            const attempt = row.attempt_count + 1
-            if (!row.enabled) {
-                // The endpoint was disabled after enqueue — stop retrying.
-                await trx
-                    .updateTable('webhook_deliveries')
-                    .set({ status: 'dead', attempt_count: attempt, last_error: 'endpoint disabled' })
-                    .where('id', '=', delivery.id)
-                    .execute()
-                return { disabledOrgId: row.org_id, endpointId: row.endpoint_id, eventKind: row.event_kind }
-            }
-            // Pessimistic claim: bump the attempt and arm the next retry NOW (assume this attempt fails).
-            // Phase 3 overwrites status on success. Even the would-be-final attempt arms a future
-            // next_attempt_at so a crash before phase 3 doesn't hot-loop; phase 3 sets 'dead'.
+        const attempt = row.attempt_count + 1
+        if (!row.enabled) {
+            // The endpoint was disabled after enqueue — stop retrying.
             await trx
                 .updateTable('webhook_deliveries')
-                .set({
-                    status: 'failed',
-                    attempt_count: attempt,
-                    next_attempt_at: new Date(now.getTime() + backoffDelayMs(attempt)),
-                })
+                .set({ status: 'dead', attempt_count: attempt, last_error: 'endpoint disabled' })
                 .where('id', '=', delivery.id)
                 .execute()
-            return {
-                attempt,
-                endpointId: row.endpoint_id,
+            // Death by disabled endpoint is still a death: the same audit record as a backoff death.
+            await recordAuditEventIn(db, trx, {
                 orgId: row.org_id,
-                url: row.url,
-                secret: row.secret,
-                kind: row.event_kind as WebhookEventKind,
-                payload: row.payload as WebhookEventPayload,
-                createdAt: iso(row.created_at),
-            }
-        },
-    )
+                actorUserId: 'system:webhooks',
+                action: 'webhook.dead',
+                subjectType: 'WebhookDelivery',
+                subjectId: delivery.id,
+                detail: { eventKind: row.event_kind, endpointId: row.endpoint_id, reason: 'endpoint-disabled' },
+            })
+            return 'disabled'
+        }
+        // Pessimistic claim: bump the attempt and arm the next retry NOW (assume this attempt fails).
+        // Phase 3 overwrites status on success. Even the would-be-final attempt arms a future
+        // next_attempt_at so a crash before phase 3 doesn't hot-loop; phase 3 sets 'dead'.
+        await trx
+            .updateTable('webhook_deliveries')
+            .set({
+                status: 'failed',
+                attempt_count: attempt,
+                next_attempt_at: new Date(now.getTime() + backoffDelayMs(attempt)),
+            })
+            .where('id', '=', delivery.id)
+            .execute()
+        return {
+            attempt,
+            endpointId: row.endpoint_id,
+            orgId: row.org_id,
+            url: row.url,
+            secret: row.secret,
+            kind: row.event_kind as WebhookEventKind,
+            payload: row.payload as WebhookEventPayload,
+            createdAt: iso(row.created_at),
+        }
+    })
 
     if (claim === 'skip') return 'skipped'
-    if ('disabledOrgId' in claim) {
-        // Death by disabled endpoint is still a death: same durable audit record as a backoff death,
-        // written outside the claim transaction like every other audit (the house precedent).
-        await recordAuditEvent(db, {
-            tenantId: delivery.tenant_id,
-            orgId: claim.disabledOrgId,
-            actorUserId: 'system:webhooks',
-            action: 'webhook.dead',
-            subjectType: 'WebhookDelivery',
-            subjectId: delivery.id,
-            detail: { eventKind: claim.eventKind, endpointId: claim.endpointId, reason: 'endpoint-disabled' },
-        })
-        return 'dead'
-    }
+    if (claim === 'disabled') return 'dead'
 
     // Phase 2: sign + dispatch OUTSIDE the transaction. Build the body string ONCE so the bytes signed
     // are byte-identical to the bytes sent (and recorded by the fake for the counterparty to verify).
@@ -280,14 +272,28 @@ async function deliverOne(
         body,
     })
 
-    // Phase 3: record the real outcome.
-    const outcome = await db.withTenant(delivery.tenant_id, async (trx): Promise<'delivered' | 'failed' | 'dead'> => {
+    // Phase 3: record the real outcome, and on first success and on death its audit row, in the one transaction: a
+    // status says what happened only beside the row that records it. If the row cannot be written the claim's armed
+    // retry stands, so a delivery the consumer did get may be sent again, which the delivery id lets it drop
+    // (safeinsights/sssb#613). The detail says
+    // which event went to which endpoint, and after how many attempts (safeinsights/sssb#455): deleting an endpoint
+    // deletes its deliveries, so the subject id alone stops saying what happened. Never the URL, which may
+    // carry a credential in its query.
+    const which = { eventKind: claim.kind, endpointId: claim.endpointId, attempts: claim.attempt }
+    const record = { orgId: claim.orgId, actorUserId: 'system:webhooks', subjectId: delivery.id } as const
+    return db.withTenant(delivery.tenant_id, async (trx): Promise<'delivered' | 'failed' | 'dead'> => {
         if (dispatchResult.delivered) {
             await trx
                 .updateTable('webhook_deliveries')
                 .set({ status: 'delivered', last_error: null, delivered_at: now })
                 .where('id', '=', delivery.id)
                 .execute()
+            await recordAuditEventIn(db, trx, {
+                ...record,
+                action: 'webhook.delivered',
+                subjectType: 'WebhookDelivery',
+                detail: which,
+            })
             return 'delivered'
         }
         const dead = isDeliveryDead(claim.attempt)
@@ -296,36 +302,15 @@ async function deliverOne(
             .set({ status: dead ? 'dead' : 'failed', last_error: dispatchResult.error ?? 'delivery failed' })
             .where('id', '=', delivery.id)
             .execute()
-        return dead ? 'dead' : 'failed'
-    })
-
-    // Audit on first success and on death — the durable record (own transaction, the audit precedent). The detail says
-    // which event went to which endpoint, and after how many attempts (safeinsights/sssb#455): deleting an endpoint
-    // deletes its deliveries, so the subject id alone stops saying what happened. Never the URL, which may
-    // carry a credential in its query.
-    const which = { eventKind: claim.kind, endpointId: claim.endpointId, attempts: claim.attempt }
-    if (outcome === 'delivered') {
-        await recordAuditEvent(db, {
-            tenantId: delivery.tenant_id,
-            orgId: claim.orgId,
-            actorUserId: 'system:webhooks',
-            action: 'webhook.delivered',
-            subjectType: 'WebhookDelivery',
-            subjectId: delivery.id,
-            detail: which,
-        })
-    } else if (outcome === 'dead') {
-        await recordAuditEvent(db, {
-            tenantId: delivery.tenant_id,
-            orgId: claim.orgId,
-            actorUserId: 'system:webhooks',
+        if (!dead) return 'failed'
+        await recordAuditEventIn(db, trx, {
+            ...record,
             action: 'webhook.dead',
             subjectType: 'WebhookDelivery',
-            subjectId: delivery.id,
             detail: { ...which, reason: 'retries-exhausted' },
         })
-    }
-    return outcome
+        return 'dead'
+    })
 }
 
 // ---------------------------------------------------------------------------
@@ -359,7 +344,10 @@ export async function listEndpointsForOrg(db: DbPort, tenantId: string, orgId: s
     })
 }
 
-/** Creates an endpoint for the active org. The secret is generated by the caller (route) and shown once. */
+/**
+ * Creates an endpoint for the active org. The secret is generated by the caller (route) and shown once. `alongside` runs
+ * in the same transaction, after the insert: the place for its audit row.
+ */
 export async function createEndpoint(
     db: DbPort,
     input: {
@@ -370,9 +358,10 @@ export async function createEndpoint(
         secret: string
         createdBy: string
     },
+    alongside?: Alongside<{ id: string }>,
 ): Promise<{ id: string }> {
-    return db.withTenant(input.tenantId, (trx) =>
-        trx
+    return db.withTenant(input.tenantId, async (trx) => {
+        const endpoint = await trx
             .insertInto('webhook_endpoints')
             .values({
                 tenant_id: input.tenantId,
@@ -383,8 +372,10 @@ export async function createEndpoint(
                 created_by: input.createdBy,
             })
             .returning('id')
-            .executeTakeFirstOrThrow(),
-    )
+            .executeTakeFirstOrThrow()
+        await alongside?.(trx, endpoint)
+        return endpoint
+    })
 }
 
 /**
@@ -411,21 +402,41 @@ export async function endpointForOrg(
     })
 }
 
-/** Enable/disable an endpoint (scoped to the active org by the caller's prior endpointForOrg check). */
+/**
+ * Enable/disable an endpoint (scoped to the active org by the caller's prior endpointForOrg check). `alongside` runs in
+ * the same transaction, and only when a row changed: an endpoint deleted meanwhile leaves no audit row of an update.
+ */
 export async function setEndpointEnabled(
     db: DbPort,
     tenantId: string,
     endpointId: string,
     enabled: boolean,
+    alongside?: Alongside<{ id: string }>,
 ): Promise<void> {
-    await db.withTenant(tenantId, (trx) =>
-        trx.updateTable('webhook_endpoints').set({ enabled }).where('id', '=', endpointId).execute(),
-    )
+    await db.withTenant(tenantId, async (trx) => {
+        const changed = await trx
+            .updateTable('webhook_endpoints')
+            .set({ enabled })
+            .where('id', '=', endpointId)
+            .executeTakeFirst()
+        if (Number(changed.numUpdatedRows) > 0) await alongside?.(trx, { id: endpointId })
+    })
 }
 
-/** Delete an endpoint (its deliveries cascade — migration 0010). */
-export async function deleteEndpoint(db: DbPort, tenantId: string, endpointId: string): Promise<void> {
-    await db.withTenant(tenantId, (trx) => trx.deleteFrom('webhook_endpoints').where('id', '=', endpointId).execute())
+/**
+ * Delete an endpoint (its deliveries cascade — migration 0010). `alongside` runs in the same transaction, and only when
+ * a row was deleted, so two deletes at once record one.
+ */
+export async function deleteEndpoint(
+    db: DbPort,
+    tenantId: string,
+    endpointId: string,
+    alongside?: Alongside<{ id: string }>,
+): Promise<void> {
+    await db.withTenant(tenantId, async (trx) => {
+        const gone = await trx.deleteFrom('webhook_endpoints').where('id', '=', endpointId).executeTakeFirst()
+        if (Number(gone.numDeletedRows) > 0) await alongside?.(trx, { id: endpointId })
+    })
 }
 
 // ---------------------------------------------------------------------------

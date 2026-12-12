@@ -119,6 +119,16 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `config` (`sssb/no-raw-db-handle`); tests are exempt, except a route's or a screen's. A module that truly needs the raw
   client is a named entry, with its reason, in the app's `lint-exceptions.mjs`: a path relative to the app, one
   existing file per entry, never a glob or a directory.
+- A change made in the database writes its audit row in its own transaction: `await recordAuditEventIn(db, trx, {...})`
+  (`@sssb/kit/db/audit`) inside the `withTenant` that makes the change, so both commit or neither does. It takes no
+  `tenantId`: the tenant is the transaction's. Let what it throws end the transaction, never a `catch` that carries on.
+  Where SSSB makes the change for you (`submitJob`, the webhook endpoints' functions, `recordAcceptance`), pass the
+  audit row as its last argument, `(trx, row) => recordAuditEventIn(db, trx, {...})`. A change a provider makes (a
+  role at the identity provider) has no transaction to share: record it with `recordAuditEvent(db, {...})` once the
+  call has returned.
+- Inside `withTenant`, use only the `trx` you are handed. A second `withTenant`, a `recordAuditEvent`, or any function
+  that takes `db` and opens a transaction commits apart from yours on real Postgres; the simulated database, which has
+  one connection, throws.
 - A list that can grow pages through `@sssb/kit/db/keyset`, never a hand-rolled `LIMIT`/`OFFSET`. Parse the cursor
   with `parseDbKeysetCursor` and answer 400 when it is `invalid`; clamp the page size on the server; fix the
   `orderBy` column per route, never from the client. `orderBy` is optional for a table with a `created_at` and required

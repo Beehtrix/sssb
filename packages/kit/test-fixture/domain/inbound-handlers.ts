@@ -1,6 +1,6 @@
 import { abilityActorFromCredential } from '@sssb/kit/authz/authorize'
 import { defineAbilitiesFor } from '@sssb/kit/core/abilities'
-import { auditActorOf, recordAuditEvent } from '@sssb/kit/db/audit'
+import { auditActorOf, recordAuditEventIn } from '@sssb/kit/db/audit'
 import type { InboundContext, InboundHandlerResult } from '@sssb/kit/inbound-email/handlers'
 import { insertDocket } from './dockets'
 
@@ -45,20 +45,23 @@ export const supportHandler = async (ctx: InboundContext): Promise<InboundHandle
     const body = ctx.bodyText.trim()
     if (!label && !body) return { status: 'unmatched', reason: 'empty email (no subject or body)' }
 
-    const docket = await insertDocket(ctx.db, {
-        tenantId: ctx.tenantId,
-        orgId: ctx.orgId,
-        label: label || body.slice(0, 80),
-        body: body || label,
-        createdByUserId: sender.id,
-    })
-    await recordAuditEvent(ctx.db, {
-        tenantId: ctx.tenantId,
-        orgId: ctx.orgId,
-        ...auditActorOf(actor),
-        action: 'docket.created',
-        subjectType: 'Docket',
-        subjectId: docket.id,
-    })
+    const docket = await insertDocket(
+        ctx.db,
+        {
+            tenantId: ctx.tenantId,
+            orgId: ctx.orgId,
+            label: label || body.slice(0, 80),
+            body: body || label,
+            createdByUserId: sender.id,
+        },
+        (trx, opened) =>
+            recordAuditEventIn(ctx.db, trx, {
+                orgId: ctx.orgId,
+                ...auditActorOf(actor),
+                action: 'docket.created',
+                subjectType: 'Docket',
+                subjectId: opened.id,
+            }),
+    )
     return { status: 'handled', ...auditActorOf(actor), subjectId: docket.id }
 }

@@ -1,6 +1,6 @@
 import { auth, db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
-import { recordAuditEvent } from '@sssb/kit/db/audit'
+import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { readAgreement, recordAcceptance } from '@sssb/kit/db/agreements'
 import { resolveOrgContext } from '../../org-context'
 import { isUuid, readJsonObject, withPortErrors } from '../../respond'
@@ -44,24 +44,26 @@ export async function POST(request: Request): Promise<Response> {
         // Minimal capture context (kept small on purpose — user-agent only).
         const userAgent = (request.headers.get('user-agent') ?? '').slice(0, 256)
 
-        const acceptance = await recordAcceptance(db, {
-            tenantId,
-            agreementId,
-            agreementVersion: agreement.version,
-            userId: user.id,
-            metadata: { userAgent },
-        })
-
-        await recordAuditEvent(db, {
-            tenantId,
-            orgId,
-            actorUserId: user.id,
-            action: 'agreement.accepted',
-            subjectType: 'AgreementAcceptance',
-            subjectId: acceptance.id,
-            // Which version was accepted (safeinsights/sssb#455): the agreement moves on, the trail must not.
-            detail: { version: agreement.version },
-        })
+        await recordAcceptance(
+            db,
+            {
+                tenantId,
+                agreementId,
+                agreementVersion: agreement.version,
+                userId: user.id,
+                metadata: { userAgent },
+            },
+            (trx, acceptance) =>
+                recordAuditEventIn(db, trx, {
+                    orgId,
+                    actorUserId: user.id,
+                    action: 'agreement.accepted',
+                    subjectType: 'AgreementAcceptance',
+                    subjectId: acceptance.id,
+                    // Which version was accepted (safeinsights/sssb#455): the agreement moves on, the trail must not.
+                    detail: { version: agreement.version },
+                }),
+        )
 
         return Response.json({ ok: true, version: agreement.version })
     })

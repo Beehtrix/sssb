@@ -15,6 +15,15 @@ import type { DB } from '../db/schema'
 export type DbIsolation = 'rls'
 
 /**
+ * Work a data function of SSSB's runs ALONGSIDE its own write, in the same tenant transaction and after the write, so
+ * both commit or neither does: the mutation's audit row (`recordAuditEventIn`, `@sssb/kit/db/audit`), a row of the
+ * app's own. Use only the `trx` it is handed. What it throws rolls the write back. It must not open a transaction of
+ * its own (`db.withTenant`, anything that takes `db` and opens one): the fake database refuses that, and on real
+ * Postgres it would commit separately.
+ */
+export type Alongside<Result> = (trx: Transaction<DB>, result: Result) => Promise<void>
+
+/**
  * Database port (ADR-0002, ADR-0004). All tenant-scoped access goes through withTenant, which
  * runs fn inside a transaction whose first statements set the app_user role and tenant context —
  * RLS does the enforcement, not query discipline. The raw db handle is for tenant-less tables
@@ -35,10 +44,10 @@ export interface DbPort {
     migrateToLatest(): Promise<void>
     /**
      * The instant to stamp on a row whose time the FRAMEWORK writes (today only the audit trail's `at`,
-     * `recordAuditEvent`), when the database's own clock is not the world's.
+     * `recordAuditEvent` and `recordAuditEventIn`), when the database's own clock is not the world's.
      *
      * The fake database sets it to the Simulator's world clock, so a demo that advances time sees new events
-     * dated in that time. A real adapter must leave it undefined: Postgres `now()` is then the only clock, and
+     * dated in that time. A real adapter must leave it undefined: the database's own clock is then the only one, and
      * nothing a caller passes can set an audit row's time. It is a property of the PORT, not an argument of
      * `recordAuditEvent`, for exactly that reason: there is no `at` for a route to supply or forge.
      */

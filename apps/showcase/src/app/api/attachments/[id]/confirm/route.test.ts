@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
 import { POST } from './route'
+import { commits, TRX } from '../../../../../../tests/alongside'
 
 // Real authorize (pure abilities) runs — only the adapters and data modules are faked.
 const h = vi.hoisted(() => ({
@@ -11,7 +12,7 @@ const h = vi.hoisted(() => ({
     confirmAttachment: vi.fn(),
     head: vi.fn(),
     remove: vi.fn(),
-    recordAuditEvent: vi.fn(),
+    recordAuditEventIn: vi.fn(),
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({
     auth: { requireUser: h.requireUser },
@@ -20,7 +21,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({
 }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
 vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
-vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEvent: h.recordAuditEvent }))
+vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEventIn: h.recordAuditEventIn }))
 vi.mock('@/domain/db/attachments', () => ({
     attachmentForOrg: h.attachmentForOrg,
     confirmAttachment: h.confirmAttachment,
@@ -65,7 +66,7 @@ beforeEach(() => {
     })
     h.head.mockResolvedValue({ size: 4, contentType: 'text/plain', etag: '"e"', lastModified: new Date(0) })
     h.remove.mockResolvedValue(undefined)
-    h.confirmAttachment.mockResolvedValue(1)
+    h.confirmAttachment.mockImplementation(commits(1))
 })
 
 describe('POST /api/attachments/[id]/confirm', () => {
@@ -80,8 +81,13 @@ describe('POST /api/attachments/[id]/confirm', () => {
             'org-frontline',
             'a0000000-0000-4000-8000-000000000001',
             4,
+            expect.any(Function),
         )
-        expect(h.recordAuditEvent).toHaveBeenCalledTimes(1)
+        expect(h.recordAuditEventIn).toHaveBeenCalledExactlyOnceWith(
+            {},
+            TRX,
+            expect.objectContaining({ action: 'attachment.confirmed' }),
+        )
     })
 
     test('200-idempotent on a re-confirm of a ready attachment, with NO second audit event', async () => {
@@ -93,7 +99,7 @@ describe('POST /api/attachments/[id]/confirm', () => {
             idempotent: true,
         })
         // The audit trail says only what actually happened — nothing did.
-        expect(h.recordAuditEvent).not.toHaveBeenCalled()
+        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
     })
 
     test('a READY attachment is idempotent without touching storage: no head, and never a delete', async () => {
@@ -118,7 +124,7 @@ describe('POST /api/attachments/[id]/confirm', () => {
         expect(h.head).not.toHaveBeenCalled()
         expect(h.remove).not.toHaveBeenCalled()
         expect(h.confirmAttachment).not.toHaveBeenCalled()
-        expect(h.recordAuditEvent).not.toHaveBeenCalled()
+        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
     })
 
     test("404 when the id is not one of the active org's attachments (indistinguishable from missing)", async () => {
@@ -145,7 +151,7 @@ describe('POST /api/attachments/[id]/confirm', () => {
         expect(await response.json()).toEqual({ error: 'too-large' })
         expect(h.remove).toHaveBeenCalledWith(['attachments/tenant-northwind/uuid/a.txt'])
         expect(h.confirmAttachment).not.toHaveBeenCalled()
-        expect(h.recordAuditEvent).not.toHaveBeenCalled()
+        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
     })
 
     test('an object of exactly the ceiling is confirmed, and nothing is deleted', async () => {
