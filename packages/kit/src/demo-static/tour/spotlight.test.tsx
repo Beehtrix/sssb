@@ -248,14 +248,27 @@ describe('the covered check', () => {
         expect(isCovered(target)).toBe(true)
     })
 
-    it('does not count a frame beside the target (its sibling controls stay lit)', () => {
+    it('does not count a frame beside the target (its sibling controls stay lit), and does count one over it', () => {
         const row = placed(() => rectOf(100, 0, 300, 1000))
         const frame = document.createElement('iframe')
         frame.setAttribute('inert', '')
         frame.getBoundingClientRect = () => rectOf(100, 0, 300, 600)
+        row.append(frame)
         const button = placed(() => rectOf(200, 700, 40, 120), {}, row)
-        document.elementsFromPoint = (x: number) => (x < 600 ? [frame, row] : [button, row])
+        // A hit test over the rects: the last-placed box on top, as in document order with no z-index.
+        const boxes = [row, frame, button]
+        document.elementsFromPoint = (x: number, y: number) =>
+            boxes
+                .filter((box) => {
+                    const r = box.getBoundingClientRect()
+                    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+                })
+                .reverse()
         expect(isCovered(button)).toBe(false)
+        // The frame laid over the button instead: that is covered.
+        frame.getBoundingClientRect = () => rectOf(100, 0, 300, 1000)
+        boxes.splice(0, 3, row, button, frame)
+        expect(isCovered(button)).toBe(true)
     })
 
     it('reports a covered target once the hole is up on it', async () => {

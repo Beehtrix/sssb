@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { TourMiss } from './contracts'
 import { cancellable } from './driver'
 import { driverSpeed } from './pace'
-import { inBand, freeBand, isTourLayer, reveal } from './reveal'
+import { isRevealed, isTourLayer, reveal } from './reveal'
 import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
 
 /**
@@ -184,7 +184,7 @@ export function mayGlide(from: Element, to: Element): boolean {
     const a = from.getBoundingClientRect()
     const b = to.getBoundingClientRect()
     if (a.width + a.height === 0 || b.width + b.height === 0) return false
-    if (!inBand(a, freeBand(from)) || !inBand(b, freeBand(to))) return false
+    if (!isRevealed(from) || !isRevealed(to)) return false
     const p = centre(a)
     const q = centre(b)
     const diagonal = Math.hypot(window.innerWidth, window.innerHeight)

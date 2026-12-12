@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
+import { setDriverSpeed } from './pace'
 import { freeBand, inBand, isRevealed, pointUnderBar, reveal, topInset } from './reveal'
 
 /**
@@ -38,6 +39,7 @@ function withBar(height = 76): HTMLElement {
 const originalElementsFromPoint = document.elementsFromPoint
 
 afterEach(() => {
+    setDriverSpeed(1)
     document.body.replaceChildren()
     document.documentElement.style.removeProperty('scroll-padding-top')
     document.elementsFromPoint = originalElementsFromPoint
@@ -158,10 +160,85 @@ describe('reveal', () => {
         expect(await reveal(list)).toEqual({ scrolled: true, underBar: false })
     })
 
-    it('says whether a point is under the bar', () => {
-        withBar(76)
+    it('says whether a point is under the bar, or under the strip above it while it shows', () => {
+        const bar = withBar(76)
         expect(pointUnderBar(200, viewport() - 10)).toBe(true)
         expect(pointUnderBar(200, viewport() - 100)).toBe(false)
+        const strip = document.createElement('div')
+        strip.setAttribute('data-testid', 'tour-strip')
+        strip.getBoundingClientRect = () => rectOf(viewport() - 76 - 40, 40, 0, window.innerWidth)
+        bar.append(strip)
+        expect(pointUnderBar(200, viewport() - 100)).toBe(true)
+    })
+
+    it("never scrolls the tour's own controls, nor counts them under the bar", async () => {
+        const bar = withBar(76)
+        const button = document.createElement('button')
+        button.getBoundingClientRect = () => rectOf(viewport() - 50, 30)
+        bar.append(button)
+        const scroll = vi.fn()
+        button.scrollIntoView = scroll
+        expect(isRevealed(button)).toBe(true)
+        expect(await reveal(button)).toEqual({ scrolled: false, underBar: false })
+        expect(scroll).not.toHaveBeenCalled()
+    })
+
+    it('scrolls a target its scroll box has scrolled out of sight, though it is inside the viewport', async () => {
+        withBar(76)
+        // A list scrolled up under its box's top edge (the Simulator panel's header sits above the box).
+        const box = placed(() => rectOf(150, 400, 900, 300))
+        box.style.overflowY = 'auto'
+        let top = 100
+        const row = document.createElement('div')
+        row.getBoundingClientRect = () => rectOf(top, 40, 900, 300)
+        box.append(row)
+        const scroll = vi.fn(() => {
+            top = 160
+        })
+        row.scrollIntoView = scroll as unknown as typeof row.scrollIntoView
+        expect(isRevealed(row)).toBe(false)
+        expect(await reveal(row)).toEqual({ scrolled: true, underBar: false })
+        expect(scroll).toHaveBeenCalledTimes(1)
+    })
+
+    it('scrolls a target off to the side of its scroll box', () => {
+        const box = placed(() => rectOf(100, 300, 0, 400))
+        box.style.overflowX = 'auto'
+        const cell = document.createElement('div')
+        cell.getBoundingClientRect = () => rectOf(150, 40, 500, 100)
+        box.append(cell)
+        expect(isRevealed(cell)).toBe(false)
+    })
+
+    it('waits for a smooth scroll that is slow to start before measuring where it ended', async () => {
+        withBar(76)
+        let top = 900
+        const target = placed(() => rectOf(top, 40))
+        target.scrollIntoView = (() => {
+            // The page shows no movement for a few frames, then lands.
+            setTimeout(() => {
+                top = 400
+            }, 80)
+        }) as typeof target.scrollIntoView
+        expect(await reveal(target)).toEqual({ scrolled: true, underBar: false })
+    })
+
+    it("puts the app's own scroll-margin back when two reveals of one target overlap", async () => {
+        setDriverSpeed(1)
+        withBar(76)
+        let top = 900
+        const target = placed(() => rectOf(top, 40))
+        target.style.scrollMarginTop = '3px'
+        target.scrollIntoView = (() => {
+            setTimeout(() => {
+                top = 400
+            }, 60)
+        }) as typeof target.scrollIntoView
+        const first = reveal(target)
+        const second = reveal(target)
+        await Promise.all([first, second])
+        expect(target.style.scrollMarginTop).toBe('3px')
+        expect(target.style.scrollMarginBottom).toBe('')
     })
 
     it('leaves a target with no layout alone', async () => {

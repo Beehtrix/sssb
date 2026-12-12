@@ -88,6 +88,22 @@ describe('the driver and the tour bar', () => {
         expect(clicks).not.toHaveBeenCalled()
     })
 
+    it("presses the tour bar's own Simulator button, which is in the bar", async () => {
+        setUp()
+        const bar = document.querySelector('[data-testid="tour-bar"]')!
+        const button = document.createElement('button')
+        button.setAttribute('data-testid', 'tour-simulator')
+        button.getBoundingClientRect = () => rectOf(viewport() - 50, 30, 900, 100)
+        button.scrollIntoView = vi.fn()
+        bar.append(button)
+        const clicks = vi.fn()
+        button.addEventListener('click', clicks)
+        const misses: TourMiss[] = []
+        await runScript([['click', '[data-testid="tour-simulator"]']], (miss) => misses.push(miss))
+        expect(misses).toEqual([])
+        expect(clicks).toHaveBeenCalledTimes(1)
+    })
+
     it('scrolls a target out of view once, clear of the bar', async () => {
         setUp()
         let top = 1200

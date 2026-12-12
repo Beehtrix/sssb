@@ -51,20 +51,29 @@ function viewportHeight(): number {
     return window.innerHeight || document.documentElement.clientHeight
 }
 
-/** The top of the tour bar, in viewport coordinates: the band's bottom. The viewport's foot when no bar is up. */
-function barTop(): number {
+/**
+ * The tour bar's box and, while it shows, the strip above it (the derail hint, an author's misses), which overlays the
+ * page too. Null when no bar is up, or it has no layout.
+ */
+function barBox(): { top: number; bottom: number; left: number; right: number } | null {
     const bar = document.querySelector('[data-testid="tour-bar"]')
-    if (!bar) return viewportHeight()
+    if (!bar) return null
     const rect = bar.getBoundingClientRect()
-    return laidOut(rect) ? rect.top : viewportHeight()
+    if (!laidOut(rect)) return null
+    const strip = bar.querySelector('[data-testid="tour-strip"]')?.getBoundingClientRect()
+    const top = strip && laidOut(strip) ? Math.min(rect.top, strip.top) : rect.top
+    return { top, bottom: rect.bottom, left: rect.left, right: rect.right }
 }
 
-/** Whether a viewport point is under the tour bar. */
+/** The top of the tour bar (or its strip), in viewport coordinates: the band's bottom. The viewport's foot with no bar. */
+function barTop(): number {
+    return barBox()?.top ?? viewportHeight()
+}
+
+/** Whether a viewport point is under the tour bar (or its strip). */
 export function pointUnderBar(x: number, y: number): boolean {
-    const bar = document.querySelector('[data-testid="tour-bar"]')
-    if (!bar) return false
-    const rect = bar.getBoundingClientRect()
-    return laidOut(rect) && y >= rect.top && y <= rect.bottom && x >= rect.left && x <= rect.right
+    const box = barBox()
+    return box !== null && y >= box.top && y <= box.bottom && x >= box.left && x <= box.right
 }
 
 function rootScrollPadding(side: 'top' | 'bottom'): number {
@@ -113,6 +122,73 @@ export function freeBand(target: Element): { top: number; bottom: number } {
     return { top: topInset(target), bottom: barTop() }
 }
 
+interface Clip {
+    top: number
+    bottom: number
+    left: number
+    right: number
+}
+
+/**
+ * What of the viewport `target` can show through: the viewport, cut down by each ancestor that clips its overflow (a
+ * scroll box, the Simulator panel's list), at its padding box. A target scrolled out of a scroll box, or off to the
+ * side of one, is not in view however much of the viewport it sits in.
+ */
+function clipOf(target: Element): Clip {
+    const clip: Clip = {
+        top: 0,
+        bottom: viewportHeight(),
+        left: 0,
+        right: window.innerWidth || document.documentElement.clientWidth,
+    }
+    for (let node = target.parentElement; node && node !== document.body; node = node.parentElement) {
+        let style: CSSStyleDeclaration
+        try {
+            style = getComputedStyle(node)
+        } catch {
+            break
+        }
+        if (style.position === 'fixed') {
+            // A fixed box is clipped by nothing above it but the viewport.
+            if (style.overflowX !== 'visible' || style.overflowY !== 'visible') narrow(clip, node)
+            break
+        }
+        if (style.overflowX !== 'visible' || style.overflowY !== 'visible') narrow(clip, node)
+    }
+    return clip
+}
+
+function narrow(clip: Clip, node: Element) {
+    const box = node.getBoundingClientRect()
+    if (!laidOut(box)) return
+    const el = node as HTMLElement
+    const top = box.top + (el.clientTop || 0)
+    const left = box.left + (el.clientLeft || 0)
+    clip.top = Math.max(clip.top, top)
+    clip.bottom = Math.min(clip.bottom, el.clientHeight ? top + el.clientHeight : box.bottom)
+    clip.left = Math.max(clip.left, left)
+    clip.right = Math.min(clip.right, el.clientWidth ? left + el.clientWidth : box.right)
+}
+
+/** The band `target` can be seen in: the free band, cut down by what clips it. */
+function visibleBand(target: Element): { band: { top: number; bottom: number }; clip: Clip } {
+    const free = freeBand(target)
+    const clip = clipOf(target)
+    return { band: { top: Math.max(free.top, clip.top), bottom: Math.min(free.bottom, clip.bottom) }, clip }
+}
+
+/** Whether `rect` is across, left to right, what clips it: all of it, or for one wider than the clip, its start. */
+function acrossClip(rect: { left: number; right: number }, clip: Clip): boolean {
+    if (rect.right - rect.left > clip.right - clip.left) return rect.left <= clip.left + 0.5 && rect.right > clip.left
+    return rect.left >= clip.left - 0.5 && rect.right <= clip.right + 0.5
+}
+
+/** Whether `target`, as it is now, needs no scroll: in its visible band, and across its clip. */
+function inView(target: Element, rect: DOMRect): boolean {
+    const { band, clip } = visibleBand(target)
+    return inBand(rect, band) && acrossClip(rect, clip)
+}
+
 /** Whether `rect` is in view within `band` (see the header for a target taller than the band). */
 export function inBand(rect: { top: number; bottom: number }, band: { top: number; bottom: number }): boolean {
     const room = band.bottom - band.top
@@ -124,7 +200,7 @@ export function inBand(rect: { top: number; bottom: number }, band: { top: numbe
 /** Whether `target` is in view now, needing no scroll. A target with no layout is: there is nothing to move. */
 export function isRevealed(target: Element): boolean {
     const rect = target.getBoundingClientRect()
-    return !laidOut(rect) || inBand(rect, freeBand(target))
+    return !laidOut(rect) || isTourLayer(target) || inView(target, rect)
 }
 
 /** Whether the bar mostly covers `rect`, given the band: less than half of it (or of the band, if it is taller) shows. */
@@ -140,27 +216,63 @@ const nextFrame = () =>
         else setTimeout(resolve, 16)
     })
 
-/** Wait for a scroll to come to rest: the target's rect still for two frames, or `scrollend`, or the real-time cap. */
-async function settle(target: Element): Promise<void> {
-    const cap = Date.now() + tourPace().scrollSettle
+/** How long a smooth scroll may take to show its first movement before a still rect counts as rest. */
+const SMOOTH_START_MS = 150
+
+/**
+ * Wait for a scroll to come to rest: the target's rect still for two frames, or `scrollend`, or the real-time cap. A
+ * smooth scroll may not move the page for its first frames, so until the rect has moved (or `SMOOTH_START_MS` has gone
+ * by) neither stillness nor a `scrollend` (which may be another scroll's) counts.
+ */
+async function settle(target: Element, smooth: boolean): Promise<void> {
+    const from = Date.now()
+    const cap = from + tourPace().scrollSettle
+    const first = target.getBoundingClientRect().top
+    let moved = false
+    const started = () => moved || !smooth || Date.now() - from >= SMOOTH_START_MS
     let ended = false
     const onEnd = () => {
-        ended = true
+        if (started()) ended = true
     }
-    window.addEventListener('scrollend', onEnd, { capture: true, once: true })
+    window.addEventListener('scrollend', onEnd, { capture: true })
     try {
-        let last = target.getBoundingClientRect().top
+        let last = first
         let still = 0
         while (!ended && Date.now() < cap) {
             await nextFrame()
             const top = target.getBoundingClientRect().top
+            if (Math.abs(top - first) >= 0.5) moved = true
             still = Math.abs(top - last) < 0.5 ? still + 1 : 0
             last = top
-            if (still >= 2) return
+            if (still >= 2 && started()) return
         }
     } finally {
         window.removeEventListener('scrollend', onEnd, { capture: true })
     }
+}
+
+/**
+ * The app's own inline `scroll-margin` on an element some reveal is moving, kept once however many reveals overlap (the
+ * light's and the driver's, on one target), and put back when the last of them ends: the app's DOM is left as it was.
+ */
+const margins = new WeakMap<HTMLElement, { top: string; bottom: string; count: number }>()
+
+function holdMargins(el: HTMLElement, top: string, bottom: string) {
+    const held = margins.get(el)
+    if (held) held.count += 1
+    else margins.set(el, { top: el.style.scrollMarginTop, bottom: el.style.scrollMarginBottom, count: 1 })
+    el.style.scrollMarginTop = top
+    el.style.scrollMarginBottom = bottom
+}
+
+function releaseMargins(el: HTMLElement) {
+    const held = margins.get(el)
+    if (!held) return
+    held.count -= 1
+    if (held.count > 0) return
+    margins.delete(el)
+    el.style.scrollMarginTop = held.top
+    el.style.scrollMarginBottom = held.bottom
 }
 
 function prefersReducedMotion(): boolean {
@@ -171,39 +283,38 @@ function prefersReducedMotion(): boolean {
 const AIR_PX = 8
 
 /**
- * Reveal `target`: no scroll when it is in the band, one move otherwise, then wait for that move to settle. Answers
- * whether it scrolled and whether the bar still covers it. Never throws: a page without a layout engine just answers
- * that nothing moved.
+ * Reveal `target`: no scroll when it is in view, one move otherwise, then wait for that move to settle. Answers whether
+ * it scrolled and whether the bar still covers it. The tour's own layers (the bar's Simulator button) are always in
+ * view. `instant` jumps rather than scrolls smoothly (the driver passes it while fast-forwarding a script). Never throws:
+ * a page without a layout engine just answers that nothing moved.
  */
-export async function reveal(target: Element): Promise<RevealResult> {
+export async function reveal(target: Element, options: { instant?: boolean } = {}): Promise<RevealResult> {
     const rect = target.getBoundingClientRect()
-    if (!laidOut(rect)) return { scrolled: false, underBar: false }
-    const band = freeBand(target)
-    if (inBand(rect, band)) return { scrolled: false, underBar: false }
+    if (!laidOut(rect) || isTourLayer(target) || inView(target, rect)) return { scrolled: false, underBar: false }
+    const { band } = visibleBand(target)
     const el = target as HTMLElement
-    const previous = el.style ? { top: el.style.scrollMarginTop, bottom: el.style.scrollMarginBottom } : null
-    const foot = viewportHeight() - band.bottom
+    const styled = Boolean(el.style)
+    const foot = viewportHeight() - barTop()
+    // Fast, a fast-forward, and a viewer who asked for less motion jump: a smooth scroll takes the browser's own time,
+    // whatever the speed control says.
+    const instant = options.instant === true || prefersReducedMotion() || driverSpeed() < 0.25
     try {
-        if (previous) {
-            el.style.scrollMarginTop = `${Math.max(0, band.top - rootScrollPadding('top')) + AIR_PX}px`
-            el.style.scrollMarginBottom = `${Math.max(0, foot - rootScrollPadding('bottom')) + AIR_PX}px`
-        }
-        // Fast (and a viewer who asked for less motion) jumps: a smooth scroll takes the browser's own time, whatever
-        // the speed control says.
-        const instant = prefersReducedMotion() || driverSpeed() < 0.25
+        if (styled)
+            holdMargins(
+                el,
+                `${Math.max(0, band.top - rootScrollPadding('top')) + AIR_PX}px`,
+                `${Math.max(0, foot - rootScrollPadding('bottom')) + AIR_PX}px`,
+            )
         el.scrollIntoView({
             block: rect.height <= band.bottom - band.top ? 'nearest' : 'start',
             inline: 'nearest',
             behavior: instant ? 'auto' : 'smooth',
         })
-        await settle(target)
+        await settle(target, !instant)
     } catch {
         // no layout engine: nothing moved
     } finally {
-        if (previous) {
-            el.style.scrollMarginTop = previous.top
-            el.style.scrollMarginBottom = previous.bottom
-        }
+        if (styled) releaseMargins(el)
     }
     const after = target.getBoundingClientRect()
     return { scrolled: true, underBar: coveredByBar(after, freeBand(target)) }

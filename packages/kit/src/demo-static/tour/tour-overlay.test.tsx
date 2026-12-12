@@ -1,6 +1,6 @@
 import { MantineProvider } from '@mantine/core'
 import { NextIntlClientProvider } from 'next-intl'
-import { act, type ReactNode } from 'react'
+import { act, type ReactNode, useEffect, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import enFramework from '../../i18n/messages/en.json'
@@ -49,7 +49,45 @@ const Card = ({ label }: { label: string }) => (
     </div>
 )
 
+/** A dialog the way `TourDialog` is one: it takes focus when it opens and hands it back where it was when it unmounts. */
+function FocusCard({ id }: { id: string }) {
+    const ref = useRef<HTMLButtonElement | null>(null)
+    useEffect(() => {
+        const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
+        ref.current?.focus()
+        return () => previous?.focus()
+    }, [])
+    return (
+        <div data-testid={`${id}-backdrop`}>
+            <div role="dialog">
+                <button type="button" ref={ref} data-testid={id} />
+            </div>
+        </div>
+    )
+}
+
 describe('Presence', () => {
+    it('does not let a dialog that is going take the focus from the one that replaced it', async () => {
+        const field = document.createElement('input')
+        document.body.append(field)
+        field.focus()
+        const both = (cast: boolean, card: boolean) => (
+            <>
+                <Presence value={cast ? true : null}>{() => <FocusCard id="cast" />}</Presence>
+                <Presence value={card ? true : null}>{() => <FocusCard id="card" />}</Presence>
+            </>
+        )
+        await render(both(true, false))
+        expect(document.activeElement).toBe(byTestId('cast'))
+        // The cast goes as the card comes: the card takes focus...
+        await render(both(false, true))
+        expect(document.activeElement).toBe(byTestId('card'))
+        // ...and keeps it when the cast has gone, rather than the field the cast would hand it back to.
+        await act(() => sleep(260))
+        expect(byTestId('cast')).toBeNull()
+        expect(document.activeElement).toBe(byTestId('card'))
+    })
+
     it('keeps a card on screen, inert, while it fades out, then takes it away', async () => {
         await render(<Presence value="one">{(label) => <Card label={label} />}</Presence>)
         expect(byTestId('probe-card')!.textContent).toBe('one')
@@ -133,9 +171,14 @@ describe('the overlay', () => {
 
     it('keeps one light mounted for the whole tour, hidden while nothing is lit', async () => {
         await render(<TourOverlay {...overlayProps()} />)
-        expect(byTestId('tour-spotlight')!.style.visibility).toBe('hidden')
-        await render(<TourOverlay {...overlayProps({ spotlit: true })} />)
-        expect(byTestId('tour-spotlight')!.getAttribute('data-lit')).toBe('true')
+        const light = byTestId('tour-spotlight')!
+        expect(light.style.visibility).toBe('hidden')
+        await render(<TourOverlay {...overlayProps({ spotlit: true, stepIndex: 1 })} />)
+        await render(<TourOverlay {...overlayProps({ spotlit: false, stepIndex: 1 })} />)
+        // The same element across the steps: nothing remounts it, so it can fade and glide from where it was.
+        expect(byTestId('tour-spotlight')).toBe(light)
+        await render(<TourOverlay {...overlayProps({ active: false, shielded: false })} />)
+        expect(byTestId('tour-spotlight')).toBeNull()
     })
 
     it("fades the guard's prompt out, kept inert, at presentation speed", async () => {

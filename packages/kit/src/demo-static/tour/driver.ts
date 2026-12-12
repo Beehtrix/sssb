@@ -1,6 +1,6 @@
 import type { TourAction, TourActorCard, TourEmailMatch, TourMiss } from './contracts'
 import { driverSpeed, tourPace } from './pace'
-import { pointUnderBar, reveal } from './reveal'
+import { isTourLayer, pointUnderBar, reveal } from './reveal'
 
 /**
  * The tour DRIVER: a ghost cursor that works on any screen. Scripts (./contracts.ts) are declarative;
@@ -266,7 +266,7 @@ const UNDER_BAR = 'under the tour bar'
  * the miss recorded, when the bar still covers it.
  */
 async function revealFor(ctx: ScriptContext, action: string, selector: string, el: Element): Promise<boolean> {
-    const { scrolled, underBar } = await reveal(el)
+    const { scrolled, underBar } = await reveal(el, { instant: fastForwarding })
     if (!ctx.alive()) return false
     if (underBar) {
         ctx.miss(action, `${selector} (${UNDER_BAR})`)
@@ -344,9 +344,9 @@ async function pressAt(ctx: ScriptContext, action: string, selector: string): Pr
     await sleep(tourPace().clickBeforeMs) // let the viewer register the click before anything on screen changes
     if (!ctx.alive()) return false // Back/Exit was pressed: this click must not land
     // The page may have moved since the reveal: a press where the bar now is would be one the viewer cannot see, so it
-    // is a miss and is never made.
+    // is a miss and is never made. The tour's own controls (the bar's Simulator button) are the bar.
     const { x, y } = aimAt(el)
-    if (pointUnderBar(x, y)) {
+    if (!isTourLayer(el) && pointUnderBar(x, y)) {
         ctx.miss(action, `${selector} (${UNDER_BAR})`)
         return false
     }

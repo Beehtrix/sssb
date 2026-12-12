@@ -150,8 +150,17 @@ export function Presence<T>({ value, children }: { value: T | null; children: (v
         else setLast(null)
     }
     const wrapRef = useRef<HTMLDivElement | null>(null)
+    const keepFocusRef = useRef<HTMLElement | null>(null)
     const shown = value ?? (leaving ? last : null)
     const present = shown !== null
+
+    // After the going dialog's own unmount (a passive cleanup, which runs before this passive effect), give the focus back
+    // to the dialog that held it.
+    useEffect(() => {
+        const keep = keepFocusRef.current
+        keepFocusRef.current = null
+        if (!present && keep?.isConnected && document.activeElement !== keep) keep.focus({ preventScroll: true })
+    }, [present])
 
     // In: the backdrop from clear, as it mounts and before it paints.
     useLayoutEffect(() => {
@@ -175,6 +184,15 @@ export function Presence<T>({ value, children }: { value: T | null; children: (v
             }),
         )
         const done = setTimeout(() => {
+            // Another tour dialog that opened while this one went holds the focus now: the going dialog hands focus back to
+            // where it was before it opened as it unmounts, and must not take it from the one that is up.
+            const focused = document.activeElement
+            keepFocusRef.current =
+                focused instanceof HTMLElement &&
+                !wrapRef.current?.contains(focused) &&
+                focused.closest('[role="dialog"]') !== null
+                    ? focused
+                    : null
             setLeaving(false)
             setLast(null)
         }, ms)
