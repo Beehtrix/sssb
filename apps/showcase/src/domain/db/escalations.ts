@@ -63,7 +63,8 @@ export async function createEscalation(
  * the hop is legal (an illegal one — double-accept, accept-after-cancel — throws InvalidTransitionError
  * and rolls back), then updates status + updated_at and records who acted (decided_by_user_id). The
  * authorization that a given actor MAY perform this transition happens in the route before this call;
- * this guard is purely about the lifecycle being legal. `alongside` runs in the same transaction, after the write: the place for its audit row.
+ * this guard is purely about the lifecycle being legal. `alongside` runs in the same transaction, after the write: the
+ * place for its audit row.
  */
 export async function transitionEscalation(
     db: DbPort,

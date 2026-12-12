@@ -325,6 +325,52 @@ describe("SSSB's own writes record their event in the same transaction", () => {
         expect(await events(db, 'webhook.dead')).toHaveLength(2)
     })
 
+    test('a delivery whose outcome can never be recorded is posted no more than its attempts, then given up', async () => {
+        const { db, orgId, tenantId } = await world()
+        const { createEndpoint, enqueueWebhookEvent, runDueDeliveries } = await import('./webhooks')
+        const { MAX_DELIVERY_ATTEMPTS } = await import('../core/webhook-events')
+        const { id: endpointId } = await createEndpoint(db, {
+            tenantId,
+            orgId,
+            url: 'https://hooks.example.test/unrecordable',
+            eventKinds: ['job.status_changed'],
+            secret: 'whsec_test',
+            createdBy: 'test',
+        })
+        let now = new Date('2019-01-01T00:00:00.000Z')
+        const payload = { jobId: 'j', jobKind: 'export-dockets', status: 'completed' as const, orgId }
+        await enqueueWebhookEvent(db, { tenantId, orgId, kind: 'job.status_changed', payload }, now)
+        let posts = 0
+        await refusingAudit(db, 'webhook.delivered', async () => {
+            for (let i = 0; i < MAX_DELIVERY_ATTEMPTS + 3; i++) {
+                await runDueDeliveries(db, now, async (sent) => {
+                    if (sent.endpointId === endpointId) posts += 1
+                    return { delivered: true }
+                })
+                now = new Date(now.getTime() + 86_400_000)
+            }
+        })
+        expect(posts).toBe(MAX_DELIVERY_ATTEMPTS)
+        const delivery = await db
+            .getDb()
+            .selectFrom('webhook_deliveries')
+            .select(['id', 'status', 'attempt_count'])
+            .where('endpoint_id', '=', endpointId)
+            .executeTakeFirstOrThrow()
+        expect(delivery).toMatchObject({ status: 'dead', attempt_count: MAX_DELIVERY_ATTEMPTS })
+        const trail = db.getDb().selectFrom('audit_events').select('detail').where('subject_id', '=', delivery.id)
+        expect(await trail.execute()).toEqual([
+            {
+                detail: {
+                    eventKind: 'job.status_changed',
+                    endpointId,
+                    attempts: MAX_DELIVERY_ATTEMPTS,
+                    reason: 'retries-exhausted',
+                },
+            },
+        ])
+    })
+
     test("an inbound email's final status is written only beside its event", async () => {
         const { db, orgId, tenantId } = await world()
         const { intakeInboundEmail } = await import('../inbound-email/intake')

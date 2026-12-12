@@ -99,7 +99,8 @@ export interface DrainResult extends DrainLeft {
  *   2. DISPATCH (no txn) — sign the envelope and POST it through the dispatch seam.
  *   3. RECORD (txn) — write the real outcome: delivered, or failed/dead, with its audit event when it has one.
  *
- * Delivery is therefore AT-LEAST-ONCE (a crash between claim and record re-sends at the backoff time);
+ * Delivery is therefore AT-LEAST-ONCE (a crash between claim and record re-sends at the backoff time,
+ * until the attempts are spent);
  * the envelope carries the delivery id so consumers dedupe. An audit event is written on first success
  * (webhook.delivered) and on death (webhook.dead) — the durable, append-only webhook record.
  *
@@ -178,7 +179,7 @@ async function deliverOne(
     dispatch: WebhookDispatch,
 ): Promise<'delivered' | 'failed' | 'dead' | 'skipped'> {
     // Phase 1: claim under the row lock.
-    const claim = await db.withTenant(delivery.tenant_id, async (trx): Promise<Claim | 'skip' | 'disabled'> => {
+    const claim = await db.withTenant(delivery.tenant_id, async (trx): Promise<Claim | 'skip' | 'dead'> => {
         const row = await trx
             .selectFrom('webhook_deliveries as d')
             .innerJoin('webhook_endpoints as e', 'e.id', 'd.endpoint_id')
@@ -202,24 +203,37 @@ async function deliverOne(
         // next_attempt_at past `now`.
         if (!row || !['pending', 'failed'].includes(row.status) || new Date(row.next_attempt_at) > now) return 'skip'
 
-        const attempt = row.attempt_count + 1
-        if (!row.enabled) {
-            // The endpoint was disabled after enqueue — stop retrying.
+        // Never posted again: a death, with the audit record that says which. Either the endpoint was disabled after the
+        // enqueue, or the attempts are spent and no outcome was ever recorded beside the last one (a crash, or an event
+        // that could not be written), which must not become another post at every backoff.
+        const spent = isDeliveryDead(row.attempt_count)
+        const attempt = row.attempt_count + (spent ? 0 : 1)
+        if (!row.enabled || spent) {
             await trx
                 .updateTable('webhook_deliveries')
-                .set({ status: 'dead', attempt_count: attempt, last_error: 'endpoint disabled' })
+                .set({
+                    status: 'dead',
+                    attempt_count: attempt,
+                    // For spent attempts, the last one's own error stays, when it left one.
+                    ...(row.enabled ? {} : { last_error: 'endpoint disabled' }),
+                })
                 .where('id', '=', delivery.id)
                 .execute()
-            // Death by disabled endpoint is still a death: the same audit record as a backoff death.
             await recordAuditEventIn(db, trx, {
                 orgId: row.org_id,
                 actorUserId: 'system:webhooks',
                 action: 'webhook.dead',
                 subjectType: 'WebhookDelivery',
                 subjectId: delivery.id,
-                detail: { eventKind: row.event_kind, endpointId: row.endpoint_id, reason: 'endpoint-disabled' },
+                detail: {
+                    eventKind: row.event_kind,
+                    endpointId: row.endpoint_id,
+                    ...(row.enabled
+                        ? { attempts: attempt, reason: 'retries-exhausted' }
+                        : { reason: 'endpoint-disabled' }),
+                },
             })
-            return 'disabled'
+            return 'dead'
         }
         // Pessimistic claim: bump the attempt and arm the next retry NOW (assume this attempt fails).
         // Phase 3 overwrites status on success. Even the would-be-final attempt arms a future
@@ -246,7 +260,7 @@ async function deliverOne(
     })
 
     if (claim === 'skip') return 'skipped'
-    if (claim === 'disabled') return 'dead'
+    if (claim === 'dead') return 'dead'
 
     // Phase 2: sign + dispatch OUTSIDE the transaction. Build the body string ONCE so the bytes signed
     // are byte-identical to the bytes sent (and recorded by the fake for the counterparty to verify).
@@ -274,11 +288,10 @@ async function deliverOne(
 
     // Phase 3: record the real outcome, and on first success and on death its audit row, in the one transaction: a
     // status says what happened only beside the row that records it. If the row cannot be written the claim's armed
-    // retry stands, so a delivery the consumer did get may be sent again, which the delivery id lets it drop
-    // (safeinsights/sssb#613). The detail says
-    // which event went to which endpoint, and after how many attempts (safeinsights/sssb#455): deleting an endpoint
-    // deletes its deliveries, so the subject id alone stops saying what happened. Never the URL, which may
-    // carry a credential in its query.
+    // retry stands, so a delivery the consumer did get may be sent again, up to its last attempt, which the delivery id
+    // lets it drop (safeinsights/sssb#613). The detail says which event went to which endpoint, and after how many
+    // attempts (safeinsights/sssb#455): deleting an endpoint deletes its deliveries, so the subject id alone stops
+    // saying what happened. Never the URL, which may carry a credential in its query.
     const which = { eventKind: claim.kind, endpointId: claim.endpointId, attempts: claim.attempt }
     const record = { orgId: claim.orgId, actorUserId: 'system:webhooks', subjectId: delivery.id } as const
     return db.withTenant(delivery.tenant_id, async (trx): Promise<'delivered' | 'failed' | 'dead'> => {

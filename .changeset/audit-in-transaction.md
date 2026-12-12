@@ -16,7 +16,7 @@ an optional last argument, work to run in the same transaction after the write. 
 their event this way: a team's rename and time zone, a schedule firing or being turned off, a webhook delivery's end,
 and an inbound email's final status. A row's time is the moment it is written, no longer its transaction's start. If
 the event of a webhook delivery cannot be written, the delivery is tried again, so its receiver may see it twice, under
-the same delivery id.
+the same delivery id, and never more than its allowed attempts.
 
 **To adopt.** Where a route writes to the database and then calls `recordAuditEvent`, move the call into the write's
 transaction:
