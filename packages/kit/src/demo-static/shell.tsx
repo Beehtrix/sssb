@@ -15,7 +15,7 @@ import { SecurityScreen } from '../components/auth/security-screen'
 import { useSecondFactorStepUp } from '../components/auth/second-factor-step-up'
 import { SignInScreen } from '../components/auth/sign-in-screen'
 import { UserMenu } from '../components/auth/user-menu'
-import { SimulatorPanel, type SimulatorExtraTab } from '../components/simulator/simulator-panel'
+import { type CoachmarkSetting, SimulatorPanel, type SimulatorExtraTab } from '../components/simulator/simulator-panel'
 import type { ScrubResult } from '../components/simulator/errors-app'
 import type { HookDeliveryRow, HookEndpointRow } from '../components/simulator/hooks-app'
 import { DemoBanner } from '../components/demo-banner'
@@ -112,6 +112,13 @@ export interface DemoShellProps {
      * app's own glue.
      */
     notificationHref?: (item: NotificationItem) => string | null | undefined
+    /**
+     * Where the Simulator's first-visit coachmark sits, `false` for none, or a function of the route answering either,
+     * so the app can move it, or turn it off, on the pages where it covers its own layout (`CoachmarkSetting`). The
+     * route is the hash without its `#/`, query included, as `appRoute` reads it. Left out, the coachmark sits where it
+     * always has. The server's Simulator takes the same prop on `SimulatorHost`, with the page's pathname for a route.
+     */
+    coachmark?: CoachmarkSetting
 }
 
 /**
@@ -136,6 +143,7 @@ export function DemoShell({
     frame,
     appRoute,
     notificationHref,
+    coachmark,
 }: DemoShellProps) {
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
@@ -744,6 +752,8 @@ export function DemoShell({
                 tours={tours.tab}
                 focus={tours.focus}
                 expandRequest={tours.expandRequest}
+                coachmark={coachmark}
+                route={route}
             />
             {tours.overlay}
         </div>
