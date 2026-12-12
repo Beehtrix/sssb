@@ -160,7 +160,7 @@ describe('reveal', () => {
         expect(await reveal(list)).toEqual({ scrolled: true, underBar: false })
     })
 
-    it('says whether a point is under the bar, or under the strip above it while it shows', () => {
+    it('says whether a point is under the bar, and keeps a reveal clear of the strip above it while it shows', () => {
         const bar = withBar(76)
         expect(pointUnderBar(200, viewport() - 10)).toBe(true)
         expect(pointUnderBar(200, viewport() - 100)).toBe(false)
@@ -168,7 +168,11 @@ describe('reveal', () => {
         strip.setAttribute('data-testid', 'tour-strip')
         strip.getBoundingClientRect = () => rectOf(viewport() - 76 - 40, 40, 0, window.innerWidth)
         bar.append(strip)
-        expect(pointUnderBar(200, viewport() - 100)).toBe(true)
+        // The strip comes and goes with the step: a press behind it is still made...
+        expect(pointUnderBar(200, viewport() - 100)).toBe(false)
+        // ...but a target behind it is not in view, so a reveal moves it clear.
+        expect(isRevealed(placed(() => rectOf(viewport() - 100, 20)))).toBe(false)
+        expect(freeBand(placed(() => rectOf(100, 20))).bottom).toBe(viewport() - 116)
     })
 
     it("never scrolls the tour's own controls, nor counts them under the bar", async () => {
@@ -199,6 +203,27 @@ describe('reveal', () => {
         expect(isRevealed(row)).toBe(false)
         expect(await reveal(row)).toEqual({ scrolled: true, underBar: false })
         expect(scroll).toHaveBeenCalledTimes(1)
+    })
+
+    it('sizes the move by the header and the bar, not by a clipping ancestor that scrolls with the target', async () => {
+        withBar(76)
+        // A card that clips its overflow, its top near the foot of the viewport, and a list inside it below the fold.
+        const barTop = viewport() - 76
+        const listTop = barTop - 40 // all but 40px of it below the bar
+        let shift = 0
+        const card = placed(() => rectOf(listTop - 95 - shift, 900))
+        card.style.overflow = 'hidden'
+        const list = document.createElement('div')
+        list.getBoundingClientRect = () => rectOf(listTop - shift, 490)
+        card.append(list)
+        const calls: Array<{ block?: ScrollLogicalPosition; marginTop: string }> = []
+        list.scrollIntoView = ((options: ScrollIntoViewOptions) => {
+            calls.push({ block: options.block, marginTop: list.style.scrollMarginTop })
+            shift = listTop + 490 - (barTop - 8) // nearest: its bottom just above the bar
+        }) as typeof list.scrollIntoView
+        expect(await reveal(list)).toEqual({ scrolled: true, underBar: false })
+        // It fits the band between the top of the viewport and the bar: nearest, with no margin for the card's top.
+        expect(calls).toEqual([{ block: 'nearest', marginTop: '8px' }])
     })
 
     it('scrolls a target off to the side of its scroll box', () => {

@@ -71,6 +71,9 @@ test('the actions inside one card move the page at most once', async ({ page }) 
             quiet = 0
         } else quiet += 1
     }
+    // At least the card's own reveal (the step starts at the top of the Team page, the card below it), and at most that
+    // and the dropdown's.
+    expect(moves, `scroll positions: ${[...new Set(scrolls)].join(', ')}`).toBeGreaterThanOrEqual(1)
     expect(moves, `scroll positions: ${[...new Set(scrolls)].join(', ')}`).toBeLessThanOrEqual(2)
     // Typing in the card, once it is in view, moves nothing.
     expect(typing).toBe(scrolls.at(-1))

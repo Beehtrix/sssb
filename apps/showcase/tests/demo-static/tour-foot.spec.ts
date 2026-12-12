@@ -46,9 +46,24 @@ test('a press on a link the bar covers is a miss, and is not made', async ({ pag
     expect(STEP, 'the ticket tour clicks the Dashboard link').toBeGreaterThan(0)
     await page.goto(indexUrl)
     await page.addStyleTag({ content: `${LINK} { position: fixed !important; left: 24px; bottom: 8px; z-index: 5; }` })
+    // Every click that reaches the link, the ghost's included (it dispatches straight to the element).
+    await page.evaluate((selector) => {
+        const w = window as unknown as { __linkClicks: number }
+        w.__linkClicks = 0
+        document.addEventListener(
+            'click',
+            (event) => {
+                if (event.target instanceof Element && event.target.closest(selector)) w.__linkClicks += 1
+            },
+            true,
+        )
+    }, LINK)
     await runTo(page, STEP + 1)
     await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', /^[1-9]/, { timeout: 30_000 })
     await expect(page.getByTestId('tour-miss').first()).toContainText(`${LINK} (under the tour bar)`)
+    // The step's script goes on to wait for the dashboard's list; give it time to have pressed, had it pressed.
+    await page.waitForTimeout(1_000)
+    expect(await page.evaluate(() => (window as unknown as { __linkClicks: number }).__linkClicks)).toBe(0)
 })
 
 test('a footer that sits at the clearance stays clear of the bar', async ({ page }) => {

@@ -52,27 +52,28 @@ function viewportHeight(): number {
 }
 
 /**
- * The tour bar's box and, while it shows, the strip above it (the derail hint, an author's misses), which overlays the
- * page too. Null when no bar is up, or it has no layout.
+ * The tour bar's box, with (`strip`) or without the strip above it while it shows (the derail hint, an author's misses),
+ * which overlays the page too. A reveal keeps clear of the strip, but only the bar makes a miss or refuses a press: the
+ * strip comes and goes with the step. Null when no bar is up, or it has no layout.
  */
-function barBox(): { top: number; bottom: number; left: number; right: number } | null {
+function barBox(strip: boolean): { top: number; bottom: number; left: number; right: number } | null {
     const bar = document.querySelector('[data-testid="tour-bar"]')
     if (!bar) return null
     const rect = bar.getBoundingClientRect()
     if (!laidOut(rect)) return null
-    const strip = bar.querySelector('[data-testid="tour-strip"]')?.getBoundingClientRect()
-    const top = strip && laidOut(strip) ? Math.min(rect.top, strip.top) : rect.top
+    const above = strip ? bar.querySelector('[data-testid="tour-strip"]')?.getBoundingClientRect() : undefined
+    const top = above && laidOut(above) ? Math.min(rect.top, above.top) : rect.top
     return { top, bottom: rect.bottom, left: rect.left, right: rect.right }
 }
 
-/** The top of the tour bar (or its strip), in viewport coordinates: the band's bottom. The viewport's foot with no bar. */
-function barTop(): number {
-    return barBox()?.top ?? viewportHeight()
+/** The top of the tour bar (and of its strip, with `strip`), in viewport coordinates. The viewport's foot with no bar. */
+function barTop(strip: boolean): number {
+    return barBox(strip)?.top ?? viewportHeight()
 }
 
-/** Whether a viewport point is under the tour bar (or its strip). */
+/** Whether a viewport point is under the tour bar. */
 export function pointUnderBar(x: number, y: number): boolean {
-    const box = barBox()
+    const box = barBox(false)
     return box !== null && y >= box.top && y <= box.bottom && x >= box.left && x <= box.right
 }
 
@@ -117,9 +118,9 @@ export function topInset(target: Element): number {
     return inset
 }
 
-/** The free band: from below the header over `target` to the top of the bar. */
+/** The free band: from below the header over `target` to the top of the bar, and of its strip while it shows. */
 export function freeBand(target: Element): { top: number; bottom: number } {
-    return { top: topInset(target), bottom: barTop() }
+    return { top: topInset(target), bottom: barTop(true) }
 }
 
 interface Clip {
@@ -291,10 +292,12 @@ const AIR_PX = 8
 export async function reveal(target: Element, options: { instant?: boolean } = {}): Promise<RevealResult> {
     const rect = target.getBoundingClientRect()
     if (!laidOut(rect) || isTourLayer(target) || inView(target, rect)) return { scrolled: false, underBar: false }
-    const { band } = visibleBand(target)
+    // The move is sized by the header and the bar alone: an ancestor that clips the target moves with the scroll, so it
+    // decides only whether the target is in view, never how far to scroll.
+    const band = freeBand(target)
     const el = target as HTMLElement
     const styled = Boolean(el.style)
-    const foot = viewportHeight() - barTop()
+    const foot = viewportHeight() - barTop(true)
     // Fast, a fast-forward, and a viewer who asked for less motion jump: a smooth scroll takes the browser's own time,
     // whatever the speed control says.
     const instant = options.instant === true || prefersReducedMotion() || driverSpeed() < 0.25
@@ -317,5 +320,5 @@ export async function reveal(target: Element, options: { instant?: boolean } = {
         if (styled) releaseMargins(el)
     }
     const after = target.getBoundingClientRect()
-    return { scrolled: true, underBar: coveredByBar(after, freeBand(target)) }
+    return { scrolled: true, underBar: coveredByBar(after, { top: topInset(target), bottom: barTop(false) }) }
 }
