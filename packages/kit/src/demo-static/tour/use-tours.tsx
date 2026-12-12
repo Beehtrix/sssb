@@ -12,7 +12,6 @@ import type { SimulatorFocus } from '../../components/simulator/simulator-panel'
 import type { ToursAppProps } from '../../components/simulator/tours-app'
 import type { TourDefinition, TourMiss, TourStep } from './contracts'
 import {
-    cancellable,
     cancelScript,
     isDriverPaused,
     setDriverPaused,
@@ -24,15 +23,17 @@ import {
     releaseDriver,
     requestFastForward,
     runScript,
-    setDriverSpeed,
     type StageBridge,
     type ScriptPhase,
     type StageCardRequest,
     trackStart,
     withinDeadline,
 } from './driver'
+import { setDriverSpeed } from './pace'
+import { useSpotlight } from './spotlight'
+import { barClearance } from './tokens'
 import { TourOverlay } from './tour-overlay'
-import { type StageCardView, TOUR_CONTROL_ATTR } from './tour-stage'
+import { isAccessKeyChord, type StageCardView, TOUR_CONTROL_ATTR } from './tour-stage'
 
 /**
  * The tour ENGINE — step state, spotlights, advance-on-Next, the derail guard, and the run report —
@@ -55,18 +56,17 @@ import { type StageCardView, TOUR_CONTROL_ATTR } from './tour-stage'
  * the first. Every continuation of an engine's scripts checks that it is still the one driving.
  */
 
-/** How long the spotlight effect waits for its target before calling it a miss. */
 /** How many jobs a host lists at most (the server host's world list, newest first). A read that returns this many
  *  says nothing about a job it leaves out. */
 const JOB_LIST_CAP = 50
-const SPOTLIGHT_TIMEOUT_MS = 1_500
-const SPOTLIGHT_POLL_MS = 60
 /** How often the derail guard samples the location (there is no event that covers every router). */
 const DERAIL_POLL_MS = 400
 /** Fast: a preview crawl, and the speed the CI walkthrough runs a whole tour at. */
 const FAST_SPEED = 0.02
 const RESUME_KEY = 'app-simulator-tour'
 const FAST_KEY = 'app-simulator-tour-fast'
+/** The viewer-facing "Show tour problems" switch (#615): off unless an author turned it on. */
+const PROBLEMS_KEY = 'app-simulator-tour-problems'
 /** How often a job card (`showJob`, `showActor` with a job) reads its job again while it is up. */
 const JOB_CARD_POLL_MS = 500
 /** How many of an actor's entries its card keeps, as the actor's own shell does. */
@@ -80,6 +80,17 @@ function readStoredFast(): boolean {
     }
 }
 
+function readStoredProblems(): boolean {
+    try {
+        return window.localStorage.getItem(PROBLEMS_KEY) === 'true'
+    } catch {
+        return false
+    }
+}
+
+/** A miss and the step it belongs to: the step whose script or spotlight asked for it, or whose Next ran the advance that did. */
+type StepMiss = TourMiss & { step: number }
+
 /**
  * Where a tour stands, kept across a reload: the tour, the step, and the misses so far. A server host reloads on a
  * snapshot restore, a person switch and a flag flip, and a miss recorded before one must still reach the run report.
@@ -87,7 +98,7 @@ function readStoredFast(): boolean {
 interface ResumeMarker {
     tourId: string
     idx: number
-    misses?: TourMiss[]
+    misses?: StepMiss[]
     /** Each step's baseline, by step index. */
     baselines?: StageBaselines
 }
@@ -113,6 +124,12 @@ function isMiss(value: unknown): value is TourMiss {
     return typeof miss?.action === 'string' && typeof miss.target === 'string'
 }
 
+/** A miss as the marker holds it: the step is theirs to say, and the first step's when it does not (an older marker). */
+function withStep(miss: TourMiss): StepMiss {
+    const { step } = miss as { step?: unknown }
+    return { action: miss.action, target: miss.target, step: typeof step === 'number' ? step : 0 }
+}
+
 /** A row id, or `null` for a list that was empty: both are kept across the marker's round trip. */
 const isMark = (id: unknown): id is string | null => typeof id === 'string' || id === null
 
@@ -133,7 +150,7 @@ function readResumeMarker(): ResumeMarker | null {
         if (!raw) return null
         const parsed = JSON.parse(raw) as { tourId?: unknown; idx?: unknown; misses?: unknown; baselines?: unknown }
         if (typeof parsed.tourId !== 'string' || typeof parsed.idx !== 'number') return null
-        const misses = Array.isArray(parsed.misses) ? parsed.misses.filter(isMiss) : []
+        const misses = Array.isArray(parsed.misses) ? parsed.misses.filter(isMiss).map(withStep) : []
         return { tourId: parsed.tourId, idx: parsed.idx, misses, baselines: readBaselines(parsed.baselines) }
     } catch {
         return null
@@ -227,21 +244,26 @@ function atTourControl(event: Event): boolean {
 }
 
 /**
- * What the keyboard guard does with a key aimed at the page (never at the tour's own controls) while a tour runs.
+ * What the keyboard guard does with a key while a tour runs. A key aimed at the tour's own controls passes, but for an
+ * accesskey chord, which is held wherever focus is.
  * - Enter is Next (the ghost may leave focus in an app field, where Enter would submit it), once per press: a held
  *   Enter's repeats are held, so it cannot run every step's submissions in turn.
  * - Esc offers to leave.
  * - Tab passes, and so do the keys that scroll, while focus is on the page itself (on a control they would act: an
  *   arrow moves a tab list or a radio group).
+ * - An accesskey chord (Alt, with a key some element declares as its `accesskey`) is held: the browser would press it.
  * - A key held with Ctrl, Meta or Alt passes (a reload, a zoom, a copy), but for the ones that act on a control as
  *   their plain key would: Enter and Space anywhere, an arrow or the like on a control. Whatever a modified key
  *   would write into a field (a paste, a cut, an undo, an AltGr character) is held by the input guard instead.
  * - Everything else, which would type into the app or press its buttons, is held.
  */
 function guardKey(
-    event: Pick<KeyboardEvent, 'key' | 'ctrlKey' | 'metaKey' | 'altKey' | 'target' | 'repeat' | 'isComposing'>,
+    event: Pick<KeyboardEvent, 'key' | 'code' | 'ctrlKey' | 'metaKey' | 'altKey' | 'target' | 'repeat' | 'isComposing'>,
 ): 'next' | 'prompt' | 'pass' | 'hold' {
     const target = event.target instanceof Element ? event.target : null
+    // An accesskey chord is the browser's own way past the shield (safeinsights/sssb#581): held, unlike a reload or a
+    // zoom, and wherever focus is, the tour's own controls included (the browser presses the app's element, not them).
+    if (isAccessKeyChord(event)) return 'hold'
     if (target?.closest(`[${TOUR_CONTROL_ATTR}]`)) return 'pass'
     // An input method's keys are never the page's.
     if (event.isComposing || event.key === 'Process') return 'hold'
@@ -336,8 +358,8 @@ export function useTours(
     const [idx, setIdx] = useState(-1)
     const [advancing, setAdvancing] = useState(false)
     const [spotlight, setSpotlight] = useState<string | null>(null)
-    const [spotlit, setSpotlit] = useState(false)
-    const [misses, setMisses] = useState<TourMiss[]>([])
+    const [misses, setMisses] = useState<StepMiss[]>([])
+    const [showProblems, setShowProblems] = useState(false)
     const [derailed, setDerailed] = useState(false)
     const [report, setReport] = useState<{ steps: number; misses: TourMiss[] } | null>(null)
     const [fast, setFast] = useState(false)
@@ -398,15 +420,26 @@ export function useTours(
     // Mirrors the misses state for end(): next()'s closure predates any miss its own advance script
     // records, so the run report must read the CURRENT list, not the render-time one — a final-step
     // advance miss would otherwise vanish from the report (and from the CI gate that asserts on it).
-    const missesRef = useRef<TourMiss[]>([])
-    const addMiss = useCallback((miss: TourMiss) => {
-        if (missesRef.current.some((seen) => seen.action === miss.action && seen.target === miss.target)) return
-        missesRef.current = [...missesRef.current, miss]
+    const missesRef = useRef<StepMiss[]>([])
+    const addMiss = useCallback((miss: TourMiss, step: number) => {
+        // The same target missing again on the same step (a Back, a re-run) is the one miss.
+        if (
+            missesRef.current.some(
+                (seen) => seen.step === step && seen.action === miss.action && seen.target === miss.target,
+            )
+        )
+            return
+        missesRef.current = [...missesRef.current, { action: miss.action, target: miss.target, step }]
         setMisses(missesRef.current)
         // Into the resume marker too, so a reload (a person switch on a server host) cannot lose it.
         const marker = readResumeMarker()
         if (marker) writeResumeMarker({ ...marker, misses: missesRef.current })
     }, [])
+
+    // The vignette: dims the page and haloes the step's target, once it is on screen (./spotlight.tsx). A spotlight
+    // that finds nothing is a miss of the step it was lit for.
+    const spotlightMiss = useCallback((miss: TourMiss) => addMiss(miss, idxRef.current), [addMiss])
+    const spotlit = useSpotlight({ spotlight, touring, addMiss: spotlightMiss })
 
     /** Restore the misses and the baselines a reload or a remount carried over in the resume marker. */
     function carryMarker(marker: ResumeMarker) {
@@ -633,7 +666,10 @@ export function useTours(
         void ready
             .then(() =>
                 runTokenRef.current === token
-                    ? runScript(step.script, addMiss, { phase: 'script', stage: bridgeFor(target, next, 'script') })
+                    ? runScript(step.script, (miss) => addMiss(miss, next), {
+                          phase: 'script',
+                          stage: bridgeFor(target, next, 'script'),
+                      })
                     : undefined,
             )
             .then(() => {
@@ -697,7 +733,7 @@ export function useTours(
             // more (an engine mounted meanwhile carries the miss and resumes the tour).
             if (runTokenRef.current !== token) return
             setStarting(false)
-            if (miss) addMiss(miss)
+            if (miss) addMiss(miss, 0)
         }
         goto(tourId, 0)
     }
@@ -742,7 +778,10 @@ export function useTours(
         holdStepRef.current = false
         if (step?.advance) {
             setSpotlight(null) // the vignette lifts before the cursor clicks through it
-            await runScript(step.advance, addMiss, { phase: 'advance', stage: bridgeFor(tour, idx, 'advance') })
+            await runScript(step.advance, (miss) => addMiss(miss, idx), {
+                phase: 'advance',
+                stage: bridgeFor(tour, idx, 'advance'),
+            })
         }
         // Exit (or anything else that moved the tour) while this awaited: that already settled the tour.
         if (runTokenRef.current !== token) return
@@ -809,6 +848,7 @@ export function useTours(
         // reload (a snapshot restore, a person switch, a flag flip — all of which reload a server host).
         const storedFast = readStoredFast()
         // eslint-disable-next-line react-hooks/set-state-in-effect
+        setShowProblems(readStoredProblems())
         setFast(storedFast)
         setDriverSpeed(storedFast ? FAST_SPEED : 1)
         const marker = readResumeMarker()
@@ -821,7 +861,7 @@ export function useTours(
                 if (runTokenRef.current !== token) return
                 const current = readResumeMarker()
                 if (current) carryMarker(current)
-                if (miss) addMiss(miss)
+                if (miss) addMiss(miss, 0)
                 if (current?.tourId === marker.tourId) goto(current.tourId, current.idx)
             })
         } else if (marker && resumable) {
@@ -878,71 +918,11 @@ export function useTours(
     }, [touring])
 
     useEffect(() => {
-        // The vignette: dim the page, halo the target. The backdrop renders only once the target is
-        // actually there, so a stale selector never leaves the page dimmed with nothing lit — and it
-        // is recorded as a miss, because a spotlight that stopped pointing at anything is exactly the
-        // rot this gate exists to catch.
-        if (!spotlight || !touring) {
-            // Syncing an external system (the DOM styles this effect owns) back to "nothing lit" — the
-            // legitimate case the set-state-in-effect rule carves out.
-            // eslint-disable-next-line react-hooks/set-state-in-effect
-            setSpotlit(false)
-            return
-        }
-        let target: HTMLElement | null = null
-        let halo: Animation | undefined
-        let previous: { position: string; zIndex: string } | null = null
-        const deadline = Date.now() + SPOTLIGHT_TIMEOUT_MS
-        const poll = setInterval(() => {
-            const el = document.querySelector<HTMLElement>(spotlight)
-            if (!el) {
-                if (Date.now() > deadline) {
-                    clearInterval(poll)
-                    addMiss({ action: 'spotlight', target: spotlight })
-                }
-                return
-            }
-            clearInterval(poll)
-            target = el
-            previous = { position: el.style.position, zIndex: el.style.zIndex }
-            // Lift the target above the backdrop. `static` cannot take a z-index, so it becomes
-            // relative — the smallest change that makes stacking work on an arbitrary element.
-            if (getComputedStyle(el).position === 'static') el.style.position = 'relative'
-            el.style.zIndex = '1150'
-            halo = cancellable(
-                el.animate(
-                    [
-                        { boxShadow: '0 0 0 6px rgba(252,196,25,.75), 0 0 60px 10px rgba(252,196,25,.35)' },
-                        { boxShadow: '0 0 0 11px rgba(252,196,25,.5), 0 0 70px 16px rgba(252,196,25,.22)' },
-                        { boxShadow: '0 0 0 6px rgba(252,196,25,.75), 0 0 60px 10px rgba(252,196,25,.35)' },
-                    ],
-                    { duration: 1500, iterations: Infinity },
-                ),
-            )
-            setSpotlit(true)
-            try {
-                el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-            } catch {
-                // no layout engine (unit tests) — the halo is still attached
-            }
-        }, SPOTLIGHT_POLL_MS)
-        return () => {
-            clearInterval(poll)
-            halo?.cancel()
-            if (target && previous) {
-                target.style.position = previous.position
-                target.style.zIndex = previous.zIndex
-            }
-            setSpotlit(false)
-        }
-    }, [addMiss, spotlight, touring])
-
-    useEffect(() => {
         // Keep the bar from covering the bottom of the page while a tour runs — the same trick the
         // template used, minus a stylesheet.
         if (!touring && !report) return
         const previous = document.body.style.paddingBottom
-        document.body.style.paddingBottom = '150px'
+        document.body.style.paddingBottom = barClearance()
         return () => {
             document.body.style.paddingBottom = previous
         }
@@ -1094,6 +1074,15 @@ export function useTours(
         }
     }, [])
 
+    const onShowProblemsChange = useCallback((value: boolean) => {
+        setShowProblems(value)
+        try {
+            window.localStorage.setItem(PROBLEMS_KEY, String(value))
+        } catch {
+            // preference only
+        }
+    }, [])
+
     const tab: ToursAppProps | undefined =
         appTours.length === 0
             ? undefined
@@ -1106,10 +1095,14 @@ export function useTours(
                   activeId,
                   fast,
                   onFastChange,
+                  showProblems,
+                  onShowProblemsChange,
                   onStart: (tourId: string) => void start(tourId),
               }
 
     const step = touring ? steps[idx] : undefined
+    // The bar speaks of the step it is on: a miss of an earlier or a later step is not its to show.
+    const stepMisses = touring ? misses.filter((miss) => miss.step === idx) : []
 
     // What the running tour narrows the Simulator to (#521): its cast, its tabs, its work, and whether the pill shows.
     const focus: SimulatorFocus | undefined =
@@ -1163,7 +1156,8 @@ export function useTours(
                 narration={step ? t.rich(step.textKey, { b: (chunks) => <b>{chunks}</b> }) : null}
                 advancing={advancing}
                 spotlit={spotlit}
-                misses={misses}
+                misses={stepMisses}
+                showProblems={showProblems}
                 derailed={derailed}
                 report={report}
                 onNext={() => void next()}

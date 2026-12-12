@@ -79,7 +79,15 @@ async function renderPanel(
                     onSeen: () => {},
                 }}
                 jobs={{ jobs: [job('j1', 'fixture-dredge'), job('j2', 'fixture-tow')], held: false }}
-                tours={{ tours: [], activeId: null, fast: false, onFastChange: () => {}, onStart: () => {} }}
+                tours={{
+                    tours: [],
+                    activeId: null,
+                    fast: false,
+                    onFastChange: () => {},
+                    showProblems: false,
+                    onShowProblemsChange: () => {},
+                    onStart: () => {},
+                }}
                 focus={focus}
                 onTabChange={(tab) => tabChanges.push(tab)}
                 expandRequest={expandRequest}

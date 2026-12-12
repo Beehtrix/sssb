@@ -18,6 +18,10 @@ export interface ToursAppProps {
     /** Preview speed: the ghost cursor stops pausing for a human to read. */
     fast: boolean
     onFastChange: (fast: boolean) => void
+    /** Name a tour's problems (a target it did not find) in its bar and its report. Off by default: for the author,
+     *  never the viewer. The CI walkthrough reads the bar's and the report's counts either way. */
+    showProblems: boolean
+    onShowProblemsChange: (show: boolean) => void
     onStart: (id: string) => void
 }
 
@@ -42,7 +46,15 @@ const tourActionStyle = {
  * The tab renders only when the app registers at least one tour (@sssb/kit/demo-static/tour/use-tours), so
  * an adopter who registers none never sees it.
  */
-export function ToursApp({ tours, activeId, fast, onFastChange, onStart }: ToursAppProps) {
+export function ToursApp({
+    tours,
+    activeId,
+    fast,
+    onFastChange,
+    showProblems,
+    onShowProblemsChange,
+    onStart,
+}: ToursAppProps) {
     const t = useTranslations('simulator')
 
     return (
@@ -61,6 +73,15 @@ export function ToursApp({ tours, activeId, fast, onFastChange, onStart }: Tours
                     styles={{ label: { color: '#f8f9fa' } }}
                     data-testid="tour-fast"
                     onChange={(event) => onFastChange(event.currentTarget.checked)}
+                />
+                <Switch
+                    label={t('toursProblemsLabel')}
+                    description={t('toursProblemsHint')}
+                    checked={showProblems}
+                    size="xs"
+                    styles={{ label: { color: '#f8f9fa' }, description: { color: '#909296' } }}
+                    data-testid="tour-problems"
+                    onChange={(event) => onShowProblemsChange(event.currentTarget.checked)}
                 />
             </Stack>
 

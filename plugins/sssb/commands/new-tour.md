@@ -79,7 +79,27 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
    your first, create `tests/demo-static/tours.spec.ts` from the reference app's
    (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/tests/demo-static/tours.spec.ts`). It iterates the
    registry, so it needs no editing for later tours. Run it with `pnpm build:demo-static && pnpm e2e:demo-static`.
-9. **Watch it yourself** at presentation speed (in the static demo, Simulator → Tours → Start, Fast off) before
-   calling it done. A tour
-   that passes CI can still be unreadable; the fast run proves the selectors, your eyes prove the story. Then check
-   the demo size budget (`pnpm check:demo-size`) and finish with `pnpm verify`.
+   A viewer is shown none of a tour's misses (a target it did not find): they would only see a tour that looks broken. The
+   bar always carries `data-step-misses` (the current step's count) and the report `data-misses` (the run's), which is what
+   the gate reads, and neither names a miss on screen until you turn on the Tours tab's **Show tour problems** (kept in
+   the browser). Turn it on while you write a tour: the bar then names what the step did not find, in a strip above it,
+   and the report lists everything.
+9. **Make the bar look like the app** with the tour's theme tokens: custom properties you set in the app's own stylesheet
+   (on `:root`, say), without `!important`. A property you leave unset takes the tour's own default:
+    - the bar: `--sssb-tour-bar-bg`, `--sssb-tour-bar-fg`, `--sssb-tour-bar-muted`, `--sssb-tour-bar-border`, and
+      `--sssb-tour-bar-height` (default `76px`), the bar's whole height on every step. A longer narration scrolls inside
+      it, and what a step says besides the narration (the derail hint, a miss) sits in a strip above it. The page keeps
+      that much clear under the bar, so size it for two lines of narration and no more;
+    - the page: `--sssb-tour-scrim` (the dim behind a spotlight), `--sssb-tour-halo` (the ring on the target) and
+      `--sssb-tour-cursor-ring` (the click's ring);
+    - the dialogs and cards: `--sssb-tour-dialog-bg`, `--sssb-tour-dialog-fg`, `--sssb-tour-dialog-muted`,
+      `--sssb-tour-dialog-border`, `--sssb-tour-dialog-backdrop`, `--sssb-tour-tile-bg` (the cast switcher's tiles),
+      `--sssb-tour-accent` (the current person's tile) and `--sssb-tour-banner-bg` with `--sssb-tour-banner-fg` (the
+      simulated-email banner).
+
+    Status colours (a miss's red, the report's teal) stay as they are.
+
+10. **Watch it yourself** at presentation speed (in the static demo, Simulator → Tours → Start, Fast off) before
+    calling it done. A tour
+    that passes CI can still be unreadable; the fast run proves the selectors, your eyes prove the story. Then check
+    the demo size budget (`pnpm check:demo-size`) and finish with `pnpm verify`.
