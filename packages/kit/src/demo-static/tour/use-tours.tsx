@@ -809,7 +809,9 @@ export function useTours(
         if (step.switchTo && step.spotlight)
             addMiss({ action: 'spotlight', target: `${step.spotlight} (a switch step)` }, next)
         const lit = step.switchTo ? null : (step.spotlight ?? null)
-        setSpotlight(lit !== null && lightsFirst(lit, step.script) ? lit : null)
+        // The element a first light lit: if the script's work replaced it (a keyed re-render), it lights again after.
+        const litFirst = lit !== null && lightsFirst(lit, step.script) ? queryNow(lit) : null
+        setSpotlight(litFirst ? lit : null)
         writeResumeMarker(markerFor(tourId, next))
         stepLocationRef.current = window.location.href
         // The first step of a tour that keeps a baseline takes it now, and its script waits for it. It waits a commit first
@@ -846,7 +848,14 @@ export function useTours(
                 // started — a step whose script navigates has moved the story on purpose.
                 stepLocationRef.current = window.location.href
                 settleDerail()
-                setSpotlight(lit)
+                if (litFirst && !litFirst.isConnected) {
+                    // The spotlight holds the element it found; this one is gone, so it goes dark for one commit and
+                    // then finds the new one (two updates in one render would be batched into none).
+                    setSpotlight(null)
+                    void new Promise<void>((resolve) => commitWaitersRef.current.push(resolve)).then(() => {
+                        if (runTokenRef.current === token) setSpotlight(lit)
+                    })
+                } else setSpotlight(lit)
                 if (step.switchTo) openScene(target, step, next)
                 // The ghost leaves focus where it typed. Take it back to the page, so a key the viewer presses next
                 // scrolls rather than reaching the app's field (the guard holds it either way); the value stays.
@@ -874,7 +883,9 @@ export function useTours(
 
     /** Where a resume marker stands: the tour's opening page, or a step. */
     function resumeAt(marker: ResumeMarker) {
-        if (marker.intro && marker.idx === 0) showIntro(marker.tourId)
+        // A marker from a tour that has since lost its opening page resumes on its first step.
+        const hasIntro = appTours.some((candidate) => candidate.id === marker.tourId && candidate.intro)
+        if (marker.intro && marker.idx === 0 && hasIntro) showIntro(marker.tourId)
         else goto(marker.tourId, marker.idx)
     }
 
@@ -1005,7 +1016,8 @@ export function useTours(
     function onShieldPoint(x: number, y: number) {
         if (!touring) return
         const target = advanceTarget(steps[idx])
-        if (target && !advancing && !guardPrompt && pointIsOn(x, y, target)) {
+        // Under the opening page the first step's target is not the step's yet: a click there is stray.
+        if (target && !introUp && !advancing && !guardPrompt && pointIsOn(x, y, target)) {
             void next()
             return
         }
@@ -1429,7 +1441,8 @@ export function useTours(
             <TourOverlay
                 active={touring}
                 shielded={touring || starting}
-                stepIndex={Math.max(idx, 0)}
+                // Under the opening page no step has begun: the bar counts 0 of N, and its Next is never "Finish".
+                stepIndex={introUp ? -1 : Math.max(idx, 0)}
                 total={steps.length}
                 // The opening page speaks for itself: the bar names the tour while it is up.
                 narration={introUp && tour ? t(tour.titleKey) : step ? rich(step.textKey) : null}

@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MailItem } from '../../components/simulator/mail-app'
 import enFramework from '../../i18n/messages/en.json'
 import * as driver from './driver'
+import { useSpotlight } from './spotlight'
 import { startTour, useCanStartTour } from './start-tour'
 import type { StageCardView } from './tour-stage'
 import { type TourStageSource, useTours, type ToursHandle } from './use-tours'
@@ -19,6 +20,12 @@ import { type TourStageSource, useTours, type ToursHandle } from './use-tours'
 vi.mock('./driver', async (importOriginal) => {
     const actual = await importOriginal<typeof import('./driver')>()
     return { ...actual, runScript: vi.fn(actual.runScript) }
+})
+
+// The spotlight as the engine asks for it, step by step: which selector it was handed, render by render.
+vi.mock('./spotlight', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('./spotlight')>()
+    return { ...actual, useSpotlight: vi.fn(actual.useSpotlight) }
 })
 
 // The email and actor cards are drawn elsewhere: here they only report the view the overlay hands them.
@@ -111,6 +118,20 @@ vi.mock('@sssb/app-config/tours', () => ({
                     spotlight: '[data-testid="app-form"]',
                     script: [['click', '[data-testid="app-outside"]']],
                 },
+            ],
+        },
+        {
+            // A first light whose script's click replaces the lit element (a keyed re-render).
+            id: 'light-rekey',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    spotlight: '[data-testid="app-form"]',
+                    script: [['click', '[data-testid="app-rekey"]']],
+                },
+                { textKey: 'probe.two' },
             ],
         },
         {
@@ -323,6 +344,9 @@ describe('useTours, the opening page (safeinsights/sssb#620)', () => {
         expect(ranPause(1)).toHaveLength(0)
         expect(byTestId('tour-back')!.hasAttribute('disabled')).toBe(true)
         expect(marker()).toMatchObject({ tourId: 'opening', idx: 0, intro: true })
+        // The bar counts no step begun, and its Next is not "Finish".
+        expect(step()).toBe('0')
+        expect(byTestId('tour-next')!.textContent).toBe('Next')
 
         await act(async () => {
             byTestId('tour-intro-start')!.click()
@@ -351,6 +375,15 @@ describe('useTours, the opening page (safeinsights/sssb#620)', () => {
         expect(byTestId('tour-intro')).not.toBeNull()
         await act(() => sleep(200))
         expect(ranPause(1)).toHaveLength(1)
+    })
+
+    it('resumes a marker that names an opening page the tour no longer has on its first step', async () => {
+        // Written while the tour had an intro; the tour has since lost it (a deploy, a reload).
+        window.sessionStorage.setItem('app-simulator-tour', JSON.stringify({ tourId: 'scene', idx: 0, intro: true }))
+        await mount()
+        await until(() => byTestId('tour-scene-continue') !== null)
+        expect(byTestId('tour-intro')).toBeNull()
+        expect(step()).toBe('1')
     })
 
     it('counts no step run when the viewer leaves from it', async () => {
@@ -445,6 +478,31 @@ describe('useTours, light before the script', () => {
         expect(litWhileDriving).not.toBe(true)
         expect(byTestId('tour-spotlight')).not.toBeNull()
     }, 30_000)
+})
+
+describe('useTours, a first light whose element the script replaced', () => {
+    it('lets go of the element it lit and lights the new one', async () => {
+        function App() {
+            const [version, setVersion] = useState(0)
+            return (
+                <form key={version} data-testid="app-form" data-version={version}>
+                    <button type="button" data-testid="app-rekey" onClick={() => setVersion((n) => n + 1)} />
+                </form>
+            )
+        }
+        vi.mocked(useSpotlight).mockClear()
+        await mount({ tourId: 'light-rekey', app: <App /> })
+        await until(() => byTestId('app-form')?.getAttribute('data-version') === '1' && !driver.isDriving())
+        await act(() => sleep(100))
+        // What the engine handed the spotlight, render by render, with repeats folded.
+        const asked = vi
+            .mocked(useSpotlight)
+            .mock.calls.map(([options]) => options.spotlight)
+            .filter((value, index, all) => index === 0 || all[index - 1] !== value)
+        const form = '[data-testid="app-form"]'
+        // Lit first, dark for a beat once the script replaced the form, then lit again on the new one.
+        expect(asked.slice(-3)).toEqual([form, null, form])
+    })
 })
 
 describe("useTours, the derail guard and the tour's own navigation (safeinsights/sssb#527)", () => {
