@@ -10,13 +10,15 @@ import { TourEmailCard } from './email-card'
 import { motionMs, SpotlightScrim, TOUR_FADE_MS } from './spotlight'
 import { colorAlpha, tourToken } from './tokens'
 import {
-    type CastTile,
+    type CastStageView,
     PROMPT_Z,
     type StageCardView,
     stopPress,
     TOUR_CONTROL_ATTR,
     TourCastStage,
     TourDialog,
+    TourIntroCard,
+    type TourIntroView,
     TourJobCard,
     TourShield,
 } from './tour-stage'
@@ -33,8 +35,9 @@ import {
  * never lifted, the dim has a hole where it is), shield 1190, bar 1200, guard prompt 1250, cursor 1300. The cursor stays
  * above the bar so it can visibly travel over it.
  *
- * THE CARDS FADE (safeinsights/sssb#632): a stage card and the guard's prompt fade in with their backdrop, and fade out
- * the same way, kept on screen (inert) while they go (`Presence`), with the spotlight's timing.
+ * THE CARDS FADE (safeinsights/sssb#632): the cast switcher, the opening page, a stage card and the guard's prompt fade
+ * in with their backdrop, and fade out the same way, kept on screen (inert) while they go (`Presence`), with the
+ * spotlight's timing.
  *
  * THE FOOT CLEARANCE (safeinsights/sssb#634): while a tour runs, the bar's measured height is published on `:root` as
  * `--sssb-tour-clearance`, and removed when it ends, so an app's own sticky footer can sit above the bar
@@ -68,6 +71,8 @@ export interface TourOverlayProps {
      *  still true. Cleared by the viewer. */
     report: { steps: number; misses: TourMiss[] } | null
     onNext: () => void
+    /** Whether there is somewhere to go back to (an earlier step, or the tour's opening page). */
+    canBack: boolean
     onBack: () => void
     onExit: () => void
     onResume: () => void
@@ -83,8 +88,11 @@ export interface TourOverlayProps {
     /** The Fast switch, here as well as on the Tours tab: the shield covers the panel while a tour runs. */
     fast: boolean
     onFastChange: (value: boolean) => void
-    /** The cast switcher, while a `switchTo` is on stage: its tiles, the pick, and what a tile's press does. */
-    cast: { tiles: CastTile[]; target: string } | null
+    /** The cast switcher, while a `switchTo` is on stage: its tiles, the pick, and a switch scene's reason. A waiting
+     *  scene's Continue is `onNext`. */
+    cast: CastStageView | null
+    /** The tour's opening page, while it is up. Its Start is `onNext`. */
+    intro: TourIntroView | null
     /** A show action's card (`showEmail`, `showJob`, `showActor`), while it is on stage. Its Continue is `onNext`. */
     card: StageCardView | null
     /** Esc on a stage card: the guard's prompt, as anywhere else in a tour. */
@@ -120,11 +128,10 @@ function TourStageCard({
             {t('tourStageContinue')}
         </Button>
     )
-    if (card.variant === 'email') return <TourEmailCard email={card.email} actions={actions} onEscape={onEscape} />
+    // The whole view, so a card can show every string the engine resolved for it.
+    if (card.variant === 'email') return <TourEmailCard {...card} actions={actions} onEscape={onEscape} />
     if (card.variant === 'job') return <TourJobCard job={card.job} actions={actions} onEscape={onEscape} />
-    return (
-        <TourActorCard title={card.title} entries={card.entries} job={card.job} actions={actions} onEscape={onEscape} />
-    )
+    return <TourActorCard {...card} actions={actions} onEscape={onEscape} />
 }
 
 /** The custom property the bar's height is published as while a tour runs. */
@@ -275,6 +282,7 @@ export function TourOverlay({
     derailed,
     report,
     onNext,
+    canBack,
     onBack,
     onExit,
     onResume,
@@ -287,6 +295,7 @@ export function TourOverlay({
     fast,
     onFastChange,
     cast,
+    intro,
     card,
     onStageEscape,
     onToggleSimulator,
@@ -343,7 +352,19 @@ export function TourOverlay({
 
             {/* The stage (safeinsights/sssb#522): a card on the shield's layer. Esc there is the guard's prompt. */}
             <Presence value={active ? cast : null}>
-                {(shown) => <TourCastStage tiles={shown.tiles} target={shown.target} onEscape={onStageEscape} />}
+                {(shown) => (
+                    <TourCastStage
+                        {...shown}
+                        onContinue={onNext}
+                        continueDisabled={advancing}
+                        onEscape={onStageEscape}
+                    />
+                )}
+            </Presence>
+            <Presence value={active ? intro : null}>
+                {(shown) => (
+                    <TourIntroCard {...shown} onStart={onNext} startDisabled={advancing} onEscape={onStageEscape} />
+                )}
             </Presence>
             <Presence value={active ? card : null}>
                 {(shown) => (
@@ -492,7 +513,7 @@ export function TourOverlay({
                                 size="xs"
                                 variant="default"
                                 data-testid="tour-back"
-                                disabled={stepIndex === 0 || advancing}
+                                disabled={!canBack || advancing}
                                 onClick={onBack}
                             >
                                 {t('tourBack')}

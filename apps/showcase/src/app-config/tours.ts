@@ -70,15 +70,15 @@ export const tours: TourDefinition[] = [
         tabs: ['people', 'mail', 'jobs', 'hooks', 'snapshots'],
         // The background work it is about: the bundle analysis the partner service runs.
         focus: { jobs: ['analyze-bundle'] },
+        // The opening page: what the viewer is about to watch, who is in it and how long it is, before anything moves.
+        intro: { textKey: 'tours.ticketIntro' },
         steps: [
             {
                 textKey: 'tours.ticketStep1',
-                script: [['panel', 'people']],
-                // Becoming someone is a world change, so it waits for Next like every other one — and
-                // on the server host it is also a reload (the viewpoint POST redirects), which is the
-                // other reason it cannot sit in an entry script: the resume would switch again. The
-                // cast switcher makes it a beat the viewer watches, through the People tab's own switch.
-                advance: [['switchTo', 'person-admin']],
+                // A switch scene: the cast switcher comes up with Dana marked next and the reason, and waits. Becoming
+                // someone is a world change, so it happens on Next like every other one — and on the server host it is
+                // also a reload (the viewpoint POST redirects), which the scene's Next is the boundary for.
+                switchTo: { person: 'person-admin', reasonKey: 'tours.ticketSwitchAdmin' },
             },
             {
                 textKey: 'tours.ticketStep2',
