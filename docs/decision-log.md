@@ -13573,3 +13573,47 @@ three release-note corrections and the erasure-stuck alarm going quiet. Decision
   `deferAfterResponse` swallows, `sms` in real mode). Rejected: writing the mark only once a notice was delivered, which
   needs delivery receipts no channel gives; and a second notice on each run, which repeats an alarm the log already
   repeats.
+
+## An app places the Simulator's coachmark, or turns it off per route (2026-12-12, `tour/s7-coachmark`)
+
+safeinsights/sssb#544: the first-visit bubble that points at the Simulator pill sat over an app's own layout (a sidebar,
+a header control), and the app could neither move it nor turn it off where it collides. `SimulatorHost` and `DemoShell`
+now take `coachmark?: { placement } | false | ((route: string) => { placement } | false)`, which the panel resolves.
+Left out, nothing changes. Decisions:
+
+- **The panel resolves the setting; the hosts hand it `coachmark` and `route`.** One place holds the rule and its
+  tests, and the two hosts differ only in the string they pass. Rejected: each host calling the function and passing the
+  panel a resolved value, which would duplicate the resolution and leave the panel's tests unable to pin the per-route
+  behaviour.
+- **The route is each host's own form, and the prop's doc says so.** The server host passes `usePathname()` from
+  `next/navigation` (`/en/dashboard`: the locale prefix is in it, the query is not), the static demo the hash route
+  without its `#/`, query included, as `appRoute` reads it. `usePathname` rather than `window.location.pathname`,
+  because the host lives in the locale layout, which a client navigation does not remount: only the router's hook
+  re-renders it. Only the server host imports it, so the static demo's bundle gains nothing for it. Rejected: one
+  normalised route (locale prefix and query stripped, or both hosts given the hash form), which would let one function
+  serve both hosts but hide the real difference, and make the server's route a string the app never sees in its own
+  URLs.
+- **`placement` is Mantine's `FloatingPosition`** (`top`, `top-start`, `left-end`, …), as #544 asked. The default stays
+  `'top-end'`: the bubble keeps the fixed offsets it always had (`bottom: 132`, `right: 16`), so an app that passes
+  nothing, or names the default, sees the same pixels. Any other placement is measured: the pill's box and the bubble's
+  own (it is hidden until it has a spot, and measured again on a resize, an unread count or a locale change, which move
+  the pill's width). Rejected: measuring the default too, which would move it by a pixel or two and hide it for the
+  first frame for every app.
+- **A placement with no room is moved back on the screen, not flipped.** The pill is fixed at the bottom-right corner,
+  so every `right` placement, a `bottom` one (76 px below the pill is less than the bubble needs), and a `top-start` or
+  `top` whose box is wider than the room, would leave the viewport; the position is clamped to 8 px from the edge, which
+  puts a `right` or `bottom` bubble over the pill. The doc names `top` and `left` as the sides with room. Rejected: Mantine's `Popover` or `Tooltip` anchored to the pill, which flips and
+  shifts by itself but changes the bubble's DOM and the demo's weight, which has 6 KB of its budget left.
+- **`false` hides the bubble; it does not dismiss it.** The viewer has not seen it, so it shows again on a route where
+  the app allows it. Opening the panel still dismisses it for good, wherever the viewer is: they have found the pill.
+  Rejected: counting `false` as seen, which would let a route the app turned it off on use it up before the viewer
+  reached one where it shows.
+- **Review fixes:** the bubble is measured again by a `ResizeObserver` on the pill, the bubble and the page, not only on
+  `resize` (a scrollbar appearing after a client navigation moves the fixed pill without one), and clamped to the root's
+  client box, which leaves the scrollbar out. A function cannot cross from a server layout into the client `SimulatorHost`,
+  so the changeset and the prop's doc say that an app wanting the function form wraps the host in a client component.
+  Left as they are, each rare and one frame at worst: a stale spot for a frame when a placement comes back after the pill
+  changed width, and the host re-rendering on each client navigation (it reads the pathname). Rejected: a `try`/`catch`
+  around the app's function, which would hide an app's bug behind the default.
+- **The demo's size:** 1,086,114 of 1,092,000 bytes (+1,521 over 0.24.0's 1,084,593), the budget unchanged. The guide
+  does not describe the coachmark, so it gains no line; the changeset's "To adopt" holds the call shapes.
