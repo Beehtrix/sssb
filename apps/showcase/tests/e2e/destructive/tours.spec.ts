@@ -49,19 +49,27 @@ for (const tour of tours.slice(0, 1)) {
         // which is the resume marker doing its job rather than the tour simply never having reloaded.
         await expect(page).toHaveURL(/\/en$/, { timeout: coldRoute(60_000) })
         await expect(page.getByTestId('tour-bar')).toBeVisible({ timeout: coldRoute(60_000) })
+        // A tour with an opening page comes back on it after the reload (its marker says so); its Start begins step 1.
+        if (tour.intro) {
+            await expect(page.getByTestId('tour-intro')).toBeVisible()
+            await page.getByTestId('tour-next').click()
+        }
         await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '1')
-        await expect(page.getByTestId('tour-miss')).toHaveCount(0)
+        // The bar always carries the step's miss count, whatever "Show tour problems" says (safeinsights/sssb#630).
+        await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
 
-        // Step 1's Next switches person through the cast switcher (safeinsights/sssb#522): its tile's pick is the People
-        // tab's own switch, which on this host is a viewpoint POST and a reload. The tour comes back on step 2 as the
-        // person picked, with nothing missed on either side of the reload.
-        if (tour.cast && tour.steps[0]?.advance?.some((action) => action[0] === 'switchTo')) {
+        // Step 1 is a switch scene (safeinsights/sssb#620): the cast switcher waits for Next, and its tile's pick is the
+        // People tab's own switch, which on this host is a viewpoint POST and a reload. The tour comes back on step 2 as
+        // the person picked, with nothing missed on either side of the reload, and the switch is not made twice.
+        if (tour.cast && tour.steps[0]?.switchTo) {
+            await expect(page.getByTestId('tour-scene-continue')).toBeVisible()
             await page.getByTestId('tour-next').click()
             await expect(page.getByTestId('signed-in-as')).toContainText('Dana Okoye', { timeout: coldRoute(60_000) })
             await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '2', {
                 timeout: coldRoute(60_000),
             })
-            await expect(page.getByTestId('tour-miss')).toHaveCount(0)
+            await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
+            await expect(page.getByTestId('tour-stage-cast')).toHaveCount(0)
         }
 
         // Exiting leaves a clean run report and clears the marker, so the next load is not a tour.
@@ -92,8 +100,22 @@ for (const tour of tours
         await expect(page.getByTestId('signed-in-as')).toContainText('Dana Okoye', { timeout: coldRoute(60_000) })
         await expect(page.getByTestId('tour-bar')).toBeVisible({ timeout: coldRoute(60_000) })
         await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '1')
-        await expect(page.getByTestId('tour-miss')).toHaveCount(0)
+        await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
 
+        await page.getByTestId('tour-exit').click()
+        await expect(page.getByTestId('tour-report')).toHaveAttribute('data-misses', '0')
+    })
+}
+
+// An app's own button starts a tour on this host too (safeinsights/sssb#620): the welcome screen's, through `startTour`.
+// The start resets the world, which on this host is a reload, and the tour comes back on its opening page.
+for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-end')) {
+    test("the welcome screen's button starts a tour, which survives its start's reload", async ({ page }) => {
+        await signInAs(page, 'person-staff')
+        await page.goto('/en')
+        await page.getByTestId('welcome-take-tour').click()
+        await expect(page.getByTestId('tour-bar')).toBeVisible({ timeout: coldRoute(60_000) })
+        if (tour.intro) await expect(page.getByTestId('tour-intro')).toBeVisible({ timeout: coldRoute(60_000) })
         await page.getByTestId('tour-exit').click()
         await expect(page.getByTestId('tour-report')).toHaveAttribute('data-misses', '0')
     })

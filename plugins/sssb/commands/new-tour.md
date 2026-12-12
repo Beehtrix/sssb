@@ -34,7 +34,12 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
       landing) gets its OWN step.
     - **Navigate by clicking real nav**, so a viewer learns how they would get there themselves.
     - **`spotlight` at most one target per step.** It lights after the step's script finishes, so it can point at
-      something the script had to go and reveal.
+      something the script had to go and reveal. When the target is already on screen and everything the script
+      touches is inside it (a form the script fills), it lights first instead, so the viewer watches the typing in the
+      light; that is automatic.
+    - **Open with an opening page** for a tour a newcomer starts cold: `intro: { textKey }` on the tour shows its title,
+      summary, cast, length and your text, with a line on how a tour works, and waits for Start. Back from step 1
+      returns to it.
     - End with "everything you just watched is yours to click now".
 4. **Drive targets**: reuse the `data-testid` already on the element; those are role-named and stable. Add
    `data-tour="…"` ONLY where nothing stable exists, naming the ROLE, not the styling (a testid that carries a row
@@ -47,15 +52,26 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
 6. **Show what the world did, over the app**, rather than sending the viewer into the Simulator panel. A tour may
    declare a `cast` (seed person ids, each with a `roleKey`), the `tabs` it uses and the job kinds it is about
    (`focus: { jobs }`); then:
-    - `['switchTo', 'person-…']` (in `advance` only) shows the cast as tiles and switches person through the
-      Simulator's own path.
+    - **Becoming someone is a step of its own**: `switchTo: { person: 'person-…', reasonKey: 'namespace.key' }` on a
+      step (the switch scene). The cast switcher comes up with that person marked next and your reason under them, and
+      waits; on Next the cursor picks the tile and the switch runs through the Simulator's own path. Its narration says
+      "press Next to switch". A switch step has no `spotlight` and no card. Prefer it: a viewer learns who they become,
+      and why.
+    - `['switchTo', 'person-…']` (in `advance` only) is the quick switch, for one inside an `advance` beside other work.
     - `['showEmail', { to: 'person-…', subject: '…' }]` shows an email the world sent: `to` a seed person id or an
-      address, `subject` a piece of its subject (simulated data, like typed content).
+      address, `subject` a piece of its subject (simulated data, like typed content). `show: { sent: false }` drops its
+      time and `show: { banner: false }` its "simulated email" cue. Its From line is the `mailFrom` your app passes to
+      `DemoShell` and to `SimulatorHost` (`Name <address>`); without it there is none.
     - `['showJob', 'kind']` shows a job of that kind, live; follow it with
       `['expect', '[data-testid="tour-stage-job"][data-status="completed"]']` to wait for its end.
     - `['showActor', { actor: 'id', titleKey: 'namespace.key', job: 'kind' }]` shows one of the app's actors
       (`src/app-config/actors.ts`, titled from the app catalog) with its log from the moment the card opens, and the
       job it works.
+    - The email and actor cards show something outside the product, so they are framed as outside it: a badge, the
+      place (the email card's "Email", the actor card's title) and a line on what plays it in the demo.
+      `outside: { placeKey, playedByKey }` on the action rewords the place or the line from your catalog, and
+      `outside: false` drops the frame. To name your product in the badge, override the kit's `simulator.tourOutsideBadge`
+      in your own catalog.
 
     A show action takes only a row its step's own Next made (Back shows the same one again), so put it in the step
     right AFTER the Next that caused it; one that never arrives is a miss, and so is one the engine cannot tell apart
@@ -68,6 +84,10 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
     While a tour runs, a shield keeps the viewer's clicks and keys off the app and the Simulator panel: a click on the
     element the step's Next would click counts as Next, any other click asks whether to leave, Enter is Next and Esc
     offers to leave. A test of your own that clicks the app while a tour runs must leave the tour first (`tour-exit`).
+
+    **Start a tour from your own page** (a "Take the tour" button): `startTour(id)` and `useCanStartTour(id)` from
+    `@sssb/kit/demo-static/tour/start-tour`. Show the button only while `useCanStartTour` answers true: that is only on
+    a page with a simulated host's Simulator, never in a real deployment, where `startTour` does nothing.
 
 7. **Reload safety** (the server host only, the Simulator on `pnpm dev`): a snapshot restore, a feature-flag flip and a
    person switch all reload the page there. The engine resumes from a
