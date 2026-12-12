@@ -1,5 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
+import { notificationEmailHtml as fixtureTemplate } from '@sssb/app-config/notifications'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { NotificationEmailCopy, NotificationEmailInput } from './notifications'
 
@@ -110,6 +111,19 @@ describe("what an app's notification email template is handed", () => {
         const core = await load('fixture')
         const html = core.appNotificationEmailHtml(copy())!
         expect(html).toContain('data-template="fixture-notification"')
+        expect(html).toBe(
+            fixtureTemplate({
+                kind: 'docket.flagged',
+                locale: 'es',
+                labels: {
+                    preview: `P ${ESCAPED}`,
+                    heading: `H ${ESCAPED}`,
+                    body: `B ${ESCAPED}`,
+                    footer: `F ${ESCAPED}`,
+                },
+                action: { href: 'https://app.example.test/es/profile?a=1&amp;b=2', label: `A ${ESCAPED}` },
+            }),
+        )
         expect(html).toContain(`<p>B ${ESCAPED}</p>`)
         expect(html).not.toContain('<img')
     })
