@@ -13636,6 +13636,37 @@ break-all`, which broke a word anywhere.
   with problems off that is true whatever happens, so it no longer proves the tour found everything there. It belongs
   to the slices that own that file, which move it to `data-step-misses`; until then the report's `data-misses="0"`
   in the same spec is what holds. Filed as safeinsights/sssb#630.
+## An app's own notification email HTML (2026-12-12, `tour/s2-email-seam`)
+
+safeinsights/sssb#623: an app could not change what its notification emails look like, on the server (`notify.ts`
+called SSSB's react-email template directly) or in the static demo (a hand-built twin of it). Decisions made here:
+
+- **An optional `notificationEmailHtml` export on the existing notifications seam** (the maintainer's decision J2 on the
+  `int-tour-polish` plan). It is a pure function from escaped copy to the email's HTML, serving the server's send and the
+  static demo alike, read through the seam's namespace as `notificationChannels` is. It covers notifications only.
+  Rejected: a new seam module, `@sssb/app-config/email` (a new specifier in every app, the fixture and the generator);
+  and a react-email component pre-rendered at build time (a more complex build, and react-dom/server is what the static
+  demo's size budget already refused).
+- **The kit escapes, in one place, and the app's function sees nothing else.** `appNotificationEmailHtml` in
+  `core/notifications.ts` escapes every label (`&`, `<`, `>`, `"` and `'`, so a label is safe in element content and in
+  a quoted attribute alike), drops the link unless it is an absolute `http:` or `https:` URL and escapes it too, passes
+  only a registered kind and one of SSSB's locales (a deployment's own `resolveLocale` may read a locale a person can
+  write), freezes the input, and is the only caller of the app's function. `core/notification-email-html.test.ts` pins
+  that no other shipped kit module names the notifications seam (the conformance suite's seam map loads every seam by a
+  computed specifier and calls nothing in it). Rejected: handing the app raw labels and asking it to escape, where
+  one forgotten escape is markup injected by whoever typed an address or a subject, in every recipient's mail client and
+  in the demo.
+- **A template that throws or returns anything but a non-empty string sends SSSB's template**, with a warning in the
+  server's log naming the kind, on one line and cut to 200 characters (a template's own message may quote the copy). An
+  async template's rejection is caught, never left unhandled. Rejected: letting the failure stand, which `deferAfterResponse` would swallow, losing the
+  email, the operators' erasure alarm among them.
+- **The plain-text part is still SSSB's template, rendered from the same raw copy**, so an app that opts in sends the
+  same text part as before. `sendTemplate` (`email/send.ts`, outside the slice's planned files but touched by no other
+  slice) takes an optional `html` that replaces only the template's HTML part. Rejected: a second, hand-built text
+  renderer, which would change the text part for any app that opts in; and calling the email port from `notify.ts`,
+  which would copy the subject's line-break rule.
+- **The demo's notification email still carries no link**, as before: the twin never passed the copy-ready link, and
+  this change does not add one.
 
 ## An app places the Simulator's coachmark, or turns it off per route (2026-12-12, `tour/s7-coachmark`)
 

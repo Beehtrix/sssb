@@ -17,6 +17,10 @@ export const appNotificationKinds = [] as const
 export const notificationChannels: readonly NotificationChannel[] = ['in_app', 'email']
 export type AppNotificationKind = (typeof appNotificationKinds)[number]
 
+// Notification emails use SSSB's template. To send your own HTML instead, export
+// `notificationEmailHtml: NotificationEmailHtml` (`@sssb/kit/core/notifications`): it is handed each email's copy
+// already translated and HTML-escaped, returns the whole document, and serves the server and the static demo alike.
+
 /** Per-kind payload shapes for the app kinds. There are none, so this contributes nothing to the
  *  intersection the framework builds (`Framework & App`). */
 export type AppNotificationPayloadMap = Record<never, never>
