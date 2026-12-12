@@ -1,6 +1,7 @@
 'use client'
 
 import { presets } from '@sssb/app-config/presets'
+import { usePathname } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
@@ -27,7 +28,7 @@ import type { ScrubResult } from './errors-app'
 import type { InboundComposeInput } from './inbound-app'
 import type { DevTickerLike } from './jobs-app'
 import { mailLinkTarget } from './mail-link'
-import { SimulatorPanel, type SimulatorExtraTab, type SimulatorNotice } from './simulator-panel'
+import { type CoachmarkSetting, SimulatorPanel, type SimulatorExtraTab, type SimulatorNotice } from './simulator-panel'
 
 const EMPTY_SUMMARY: SimulatorSummary = { viewpoint: null, signedIn: false, people: [] }
 const EMPTY_MAIL: SimulatorMail = { emails: [], mailSeenAt: null, allCount: 0 }
@@ -181,14 +182,26 @@ function readStoredScope(): 'person' | 'all' | null {
 export function SimulatorHost({
     locale,
     extraTabs,
+    coachmark,
     children,
 }: {
     locale: string
     /** An app's own Simulator tabs, built by the app (ADR-0006). Provisional until safeinsights/sssb#152. */
     extraTabs?: SimulatorExtraTab[] | undefined
+    /**
+     * Where the first-visit coachmark sits, `false` for none, or a function of the route answering either, so the app
+     * can move it, or turn it off, on the pages where it covers its own layout (`CoachmarkSetting`). The route is the
+     * page's pathname as the router holds it (`/en/dashboard`: the locale prefix is in it, the query is not). Left out,
+     * the coachmark sits where it always has. The static demo's `DemoShell` takes the same prop, with its hash route.
+     * A function cannot cross from a server component into this client one: an app that renders the host from a server
+     * layout passes `{ placement }` or `false` there, and wraps the host in a client component to pass a function.
+     */
+    coachmark?: CoachmarkSetting | undefined
     children: ReactNode
 }) {
     const t = useTranslations('simulator')
+    // The pathname follows client navigations (a layout does not remount on one). Null outside the App Router.
+    const pathname = usePathname() ?? ''
     // A demo preset's title is a key into the app's catalog, from its root.
     const tRoot = useTranslations()
     const [summary, setSummary] = useState<SimulatorSummary>(EMPTY_SUMMARY)
@@ -842,6 +855,8 @@ export function SimulatorHost({
                     tours={tours.tab}
                     focus={tours.focus}
                     expandRequest={tours.expandRequest}
+                    coachmark={coachmark}
+                    route={pathname}
                 />
             </SimulatorWorldContext.Provider>
             {tours.overlay}
