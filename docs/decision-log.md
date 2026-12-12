@@ -13573,3 +13573,55 @@ three release-note corrections and the erasure-stuck alarm going quiet. Decision
   `deferAfterResponse` swallows, `sms` in real mode). Rejected: writing the mark only once a notice was delivered, which
   needs delivery receipts no channel gives; and a second notice on each run, which repeats an alarm the log already
   repeats.
+
+## Tour chrome: misses, tokens, a fixed bar and a steady switcher (2026-12-12, `tour/s1-chrome`)
+
+The first slice of the guided-tour polish (safeinsights/sssb#615, #617, #625, #626). Besides these four, it moves the
+spotlight, the cards and the driver's pace table into modules of their own, with no change in what they do, so the
+slices that follow each own different files.
+
+- **Misses are the author's, not the viewer's (#615).** Every miss carries the step it belongs to: the step whose script
+  or spotlight asked for it, or whose Next ran the advance that did (an advance's miss is then shown only while that step
+  is current, and the report lists it). The bar names the current step's misses in its strip, and only while the Tours
+  tab's "Show tour problems" is on, kept in `localStorage` (`app-simulator-tour-problems`) like Fast. The bar always
+  carries `data-step-misses`, the report `data-misses`, and with problems off the report says only that the tour
+  finished (always teal, so a viewer cannot read a red one). Rejected: showing misses only in a development build, which
+  leaves the static demo (one file, mailed to a stakeholder) exactly as it was; a `?problems` query parameter, which
+  the Simulator's own preferences (Fast, the panel's state) do not use.
+- **The same miss on two steps is two misses.** The engine used to drop a miss whose action and target it had seen
+  before, anywhere in the run. Now it drops one it has seen on the same step (a Back, a re-run), so the report's count is
+  a count of places a tour broke. Rejected: keeping the run-wide dedupe, which would hide the second step's miss from
+  that step's own bar and `data-step-misses`.
+- **Every colour is a token (#625).** `tour/tokens.ts` gives each colour of the bar, the report, the scrim, the halo, the
+  cursor's ring, the dialogs and the cards a custom property, `--sssb-tour-<name>`, read as `var(--sssb-tour-<name>,
+<today's colour>)`, so SSSB still ships no global CSS and an app sets the properties in its own stylesheet. The halo's
+  keyframes cannot hold a `var()`, so the spotlight reads the property's computed value from its target when it lights
+  and builds the ring and glow from it with `color-mix` (alpha 75%, 50%, 35% and 22%, as before). Text that used a
+  Mantine grey (`gray.0` to `gray.5`) now takes the bar's or the dialog's foreground or muted token, so an app that
+  makes a card light can make its text dark: the greys lightened by a shade or two at most. What stays as it was: the
+  status colours (a miss's red, the report's teal, a hint's yellow), which say what a thing is and not what the app
+  looks like; the shadows; the cursor arrow; and the email body's white page, which is the email's own canvas.
+  Rejected: a `theme` prop through both hosts and the overlay, which needs plumbing in each host for what an app's
+  stylesheet already does; one token per element, which is thirty properties nobody sets.
+- **The bar has one height (#626).** `--sssb-tour-bar-height`, 76px: two lines of narration between the bar's 10px
+  padding, with the narration scrolling inside it. The derail hint and the miss lines moved to a strip above the bar
+  (absolutely placed, `bottom: 100%`), so neither can move the buttons. The page's bottom padding is that height and 24px
+  (it was a fixed 150px, there to make room for a bar that could reach 140px). The end-of-run report keeps a minimum
+  height instead, since it lists misses and has no buttons that must hold still. Rejected: a fixed 150px bar, which
+  would cover a third of a small laptop's screen for one-line narration.
+- **The cast switcher keeps its tiles (#617).** Each tile renders the "Now" line and hides it (`visibility: hidden`)
+  where it does not apply, instead of adding it to the picked tile, and every tile is as tall as its row. The address
+  has a `<wbr>` before each `@` and `.` and `overflow-wrap: anywhere` as the last resort, in place of `word-break:
+break-all`, which broke a word anywhere.
+- **The split.** `spotlight.tsx` holds the spotlight effect (`useSpotlight`) and the scrim, `email-card.tsx` and
+  `actor-card.tsx` the two cards, and `pace.ts` the driver's waits and the speed scale, each moved with its code and
+  nothing else changed; the commit that moved them changes no behaviour, and the second commit is the four items. The
+  dispatcher that picks a card (`TourStageCard`) lives in `tour-overlay.tsx` and the job card stays in `tour-stage.tsx`:
+  the cards import the dialog from `tour-stage.tsx`, and a dispatcher there would import them back. `pace.ts` has a
+  field for each wait (`clickBeforeMs`, `typeCharMs`, `cardDwellMs` and the rest), `setTourPace()` to override them (the
+  engine does not call it yet) and `scrollSettle`, the real-time cap for waiting on a scroll, which nothing reads yet.
+  The driver reads the table when it waits, never at import, so a pace set while a tour runs is the next wait's.
+- **A gate left to a later slice.** The destructive (server host) tours spec still asserts `tour-miss` has no matches;
+  with problems off that is true whatever happens, so it no longer proves the tour found everything there. It belongs
+  to the slices that own that file, which move it to `data-step-misses`; until then the report's `data-misses="0"`
+  in the same spec is what holds. Filed as safeinsights/sssb#630.
