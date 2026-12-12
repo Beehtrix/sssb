@@ -8,6 +8,7 @@ import { CURSOR_ID, CURSOR_RING_ID } from './driver'
 import { TourActorCard } from './actor-card'
 import { TourEmailCard } from './email-card'
 import { SpotlightScrim } from './spotlight'
+import { colorAlpha, tourToken } from './tokens'
 import {
     type CastTile,
     PROMPT_Z,
@@ -31,6 +32,10 @@ import {
  * Z-INDEX BUDGET (the panel's pill sits at 1000): backdrop 1100, spotlit target 1150 (set inline by
  * the engine), shield 1190, bar 1200, guard prompt 1250, cursor 1300. The cursor stays above the bar so it can
  * visibly travel over it.
+ *
+ * THE BAR HAS ONE HEIGHT (safeinsights/sssb#626), `--sssb-tour-bar-height` (./tokens.ts), whatever the step says:
+ * the buttons never move under a longer narration (it scrolls inside the bar) or a hint (it sits in a strip above the
+ * bar, never in it), and the page keeps that much clear under it. Every colour is a token (#625).
  */
 
 export interface TourOverlayProps {
@@ -45,9 +50,11 @@ export interface TourOverlayProps {
     advancing: boolean
     /** Whether a spotlight is currently lit (the engine only reports true once its target exists). */
     spotlit: boolean
-    /** Targets this run has asked for and not found. Shown as they happen, so an author sees the break
-     *  where it happened rather than in a log. */
+    /** Targets the CURRENT step has asked for and not found. The bar always counts them (`data-step-misses`, which the
+     *  CI walkthrough reads); it names them in its strip only while `showProblems` is on. */
     misses: TourMiss[]
+    /** Name the misses to the viewer: the bar's strip, and the report's list. Off, the viewer sees none of it. */
+    showProblems: boolean
     /** The viewer navigated away from the tour's storyline under their own steam. */
     derailed: boolean
     /** Set when the run ends (finished or exited) — the strip CI reads to decide whether the tour is
@@ -113,17 +120,35 @@ function TourStageCard({
     )
 }
 
-const barStyle = {
+const barBase = {
     position: 'fixed',
     left: 0,
     right: 0,
     bottom: 0,
     zIndex: 1200,
-    background: '#1a1b1e',
-    color: '#f8f9fa',
-    borderTop: '1px solid #373a40',
+    background: tourToken('bar-bg'),
+    color: tourToken('bar-fg'),
+    borderTop: `1px solid ${tourToken('bar-border')}`,
     boxShadow: '0 -6px 30px rgba(0,0,0,0.35)',
     padding: '10px 16px',
+    boxSizing: 'border-box',
+} as const
+
+/** The bar: one height. */
+const barStyle = { ...barBase, height: tourToken('bar-height') } as const
+
+/** The report: at least the bar's height, and taller when it lists what was missing. */
+const reportStyle = { ...barBase, minHeight: tourToken('bar-height') } as const
+
+/** Above the bar and outside it: what a step says besides its narration (the derail hint, a miss). */
+const stripStyle = {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: '100%',
+    background: tourToken('bar-bg'),
+    borderTop: `1px solid ${tourToken('bar-border')}`,
+    padding: '6px 16px',
 } as const
 
 export function TourOverlay({
@@ -134,6 +159,7 @@ export function TourOverlay({
     advancing,
     spotlit,
     misses,
+    showProblems,
     derailed,
     report,
     onNext,
@@ -190,8 +216,8 @@ export function TourOverlay({
                             width: 50,
                             height: 50,
                             borderRadius: '50%',
-                            border: '3.5px solid #fcc419',
-                            background: 'rgba(252,196,25,0.18)',
+                            border: `3.5px solid ${tourToken('cursor-ring')}`,
+                            background: colorAlpha(tourToken('cursor-ring'), 18),
                             opacity: 0,
                         }}
                     />
@@ -229,7 +255,7 @@ export function TourOverlay({
                         </>
                     }
                 >
-                    <Text size="sm" c="gray.3">
+                    <Text size="sm" style={{ color: tourToken('dialog-fg') }}>
                         {t('tourGuardBody')}
                     </Text>
                 </TourDialog>
@@ -240,40 +266,65 @@ export function TourOverlay({
                     component="aside"
                     aria-label={t('tourBarLabel')}
                     data-testid="tour-bar"
+                    data-step-misses={misses.length}
                     {...{ [TOUR_CONTROL_ATTR]: '' }}
                     onPointerDown={stopPress}
                     onMouseDown={stopPress}
                     onTouchStart={stopPress}
                     style={barStyle}
                 >
-                    <Group gap="md" wrap="nowrap" align="center">
+                    {/* What the step says besides its narration, above the bar rather than in it: the bar never grows. */}
+                    {derailed || (showProblems && misses.length > 0) ? (
+                        <Stack gap={2} data-testid="tour-strip" style={stripStyle}>
+                            {derailed ? (
+                                <Text size="xs" c="yellow.4" data-testid="tour-derailed">
+                                    {t('tourDerailedHint')}
+                                </Text>
+                            ) : null}
+                            {showProblems
+                                ? misses.map((miss) => (
+                                      <Text
+                                          key={`${miss.action}:${miss.target}`}
+                                          size="xs"
+                                          c="red.4"
+                                          data-testid="tour-miss"
+                                      >
+                                          {t('tourMiss', { action: miss.action, target: miss.target })}
+                                      </Text>
+                                  ))
+                                : null}
+                        </Stack>
+                    ) : null}
+                    <Group gap="md" wrap="nowrap" align="center" style={{ height: '100%' }}>
                         <Text
                             size="xs"
                             fw={800}
                             data-testid="tour-progress"
                             data-step={stepIndex + 1}
                             data-total={total}
-                            style={{ flexShrink: 0, background: '#373a40', borderRadius: 8, padding: '4px 8px' }}
+                            style={{
+                                flexShrink: 0,
+                                background: tourToken('bar-border'),
+                                borderRadius: 8,
+                                padding: '4px 8px',
+                            }}
                         >
                             {t('tourProgress', { step: stepIndex + 1, total })}
                         </Text>
-                        {/* Constant-ish height with its own scroll, so the buttons never move under a
-                            longer step. 120px is five lines at the narrow end of the layout (panel
-                            open on a small laptop), which is as long as narration should ever be. */}
-                        <Stack gap={4} style={{ flex: 1, minWidth: 0, maxHeight: 120, overflowY: 'auto' }}>
-                            <Text size="sm" c="gray.2" data-testid="tour-narration">
+                        {/* The bar's height is fixed, so a longer narration scrolls inside it: two lines fit, which is as
+                            long as narration should be at the narrow end of the layout (panel open on a small laptop). */}
+                        <Stack
+                            gap={4}
+                            style={{
+                                flex: 1,
+                                minWidth: 0,
+                                maxHeight: `calc(${tourToken('bar-height')} - 20px)`,
+                                overflowY: 'auto',
+                            }}
+                        >
+                            <Text size="sm" data-testid="tour-narration" style={{ color: tourToken('bar-fg') }}>
                                 {narration}
                             </Text>
-                            {derailed ? (
-                                <Text size="xs" c="yellow.4" data-testid="tour-derailed">
-                                    {t('tourDerailedHint')}
-                                </Text>
-                            ) : null}
-                            {misses.map((miss) => (
-                                <Text key={`${miss.action}:${miss.target}`} size="xs" c="red.4" data-testid="tour-miss">
-                                    {t('tourMiss', { action: miss.action, target: miss.target })}
-                                </Text>
-                            ))}
                         </Stack>
                         <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
                             <Switch
@@ -282,7 +333,7 @@ export function TourOverlay({
                                 label={t('tourBarFast')}
                                 checked={fast}
                                 onChange={(event) => onFastChange(event.currentTarget.checked)}
-                                styles={{ label: { color: '#c1c2c5' } }}
+                                styles={{ label: { color: tourToken('bar-fg') } }}
                             />
                             {onToggleSimulator ? (
                                 <Button
@@ -302,7 +353,7 @@ export function TourOverlay({
                             <UnstyledButton
                                 data-testid="tour-exit"
                                 onClick={onExit}
-                                style={{ fontSize: 12, color: '#909296', textDecoration: 'underline' }}
+                                style={{ fontSize: 12, color: tourToken('bar-muted'), textDecoration: 'underline' }}
                             >
                                 {t('tourExit')}
                             </UnstyledButton>
@@ -334,28 +385,37 @@ export function TourOverlay({
                     onPointerDown={stopPress}
                     onMouseDown={stopPress}
                     onTouchStart={stopPress}
-                    style={barStyle}
+                    style={reportStyle}
                 >
                     <Group gap="md" wrap="nowrap" align="center">
                         <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>
-                            <Text size="sm" fw={700} c={report.misses.length === 0 ? 'teal.4' : 'red.4'}>
-                                {report.misses.length === 0
-                                    ? t('tourReportClean', { steps: report.steps })
-                                    : t('tourReportProblems', {
-                                          steps: report.steps,
-                                          count: report.misses.length,
-                                      })}
+                            {/* Only "finished" for a viewer: what was missing is for the author (`showProblems`) and CI (`data-misses`). */}
+                            <Text
+                                size="sm"
+                                fw={700}
+                                c={!showProblems || report.misses.length === 0 ? 'teal.4' : 'red.4'}
+                            >
+                                {!showProblems
+                                    ? t('tourReportFinished', { steps: report.steps })
+                                    : report.misses.length === 0
+                                      ? t('tourReportClean', { steps: report.steps })
+                                      : t('tourReportProblems', {
+                                            steps: report.steps,
+                                            count: report.misses.length,
+                                        })}
                             </Text>
-                            {report.misses.map((miss) => (
-                                <Text
-                                    key={`${miss.action}:${miss.target}`}
-                                    size="xs"
-                                    c="red.4"
-                                    data-testid="tour-report-miss"
-                                >
-                                    {t('tourMiss', { action: miss.action, target: miss.target })}
-                                </Text>
-                            ))}
+                            {showProblems
+                                ? report.misses.map((miss) => (
+                                      <Text
+                                          key={`${miss.action}:${miss.target}`}
+                                          size="xs"
+                                          c="red.4"
+                                          data-testid="tour-report-miss"
+                                      >
+                                          {t('tourMiss', { action: miss.action, target: miss.target })}
+                                      </Text>
+                                  ))
+                                : null}
                         </Stack>
                         <Button size="xs" variant="default" data-testid="tour-report-dismiss" onClick={onDismissReport}>
                             {t('tourReportDismiss')}

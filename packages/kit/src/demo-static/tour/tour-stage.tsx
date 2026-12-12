@@ -9,6 +9,7 @@ import type { WorldJobLike } from '../../components/simulator/jobs-app'
 import type { MailItem } from '../../components/simulator/mail-app'
 import { cancellable } from './driver'
 import { driverSpeed } from './pace'
+import { tourToken } from './tokens'
 
 /**
  * The TOUR STAGE: the one layer a running tour puts between the viewer and the app (safeinsights/sssb#520, #522).
@@ -218,7 +219,7 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                 alignItems: 'center',
                 justifyContent: 'center',
                 padding: 16,
-                background: 'rgba(16,30,42,0.45)',
+                background: tourToken('dialog-backdrop'),
                 backdropFilter: reduced ? undefined : 'blur(6px)',
                 WebkitBackdropFilter: reduced ? undefined : 'blur(6px)',
             }}
@@ -245,16 +246,16 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                         width: 'min(560px, 100%)',
                         maxHeight: 'calc(100vh - 32px)',
                         overflowY: 'auto',
-                        background: '#1a1b1e',
-                        color: '#f8f9fa',
-                        border: '1px solid #373a40',
+                        background: tourToken('dialog-bg'),
+                        color: tourToken('dialog-fg'),
+                        border: `1px solid ${tourToken('dialog-border')}`,
                         borderRadius: 12,
                         boxShadow: '0 18px 60px rgba(0,0,0,0.45)',
                         padding: 20,
                     }}
                 >
                     <Stack gap="md">
-                        <Text id={headingId} fw={700} size="lg" c="gray.0">
+                        <Text id={headingId} fw={700} size="lg" style={{ color: tourToken('dialog-fg') }}>
                             {heading}
                         </Text>
                         {children}
@@ -268,6 +269,14 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
             </FocusTrap>
         </Box>
     )
+}
+
+/**
+ * An address (or anything with an `@` and dots) with a break opportunity before each `@` and `.`, so a narrow tile
+ * wraps at a place a reader would. The text is the address, unchanged: `<wbr>` adds no character.
+ */
+export function withBreakOpportunities(text: string): ReactNode[] {
+    return text.split(/(?=[@.])/).flatMap((part, index) => (index === 0 ? [part] : [<wbr key={index} />, part]))
 }
 
 /** One cast member's tile: who they are in the world, and their part in this tour. */
@@ -300,7 +309,12 @@ export function TourCastStage({
     return (
         <TourDialog testId="tour-stage-cast" heading={t('tourCastTitle')} zIndex={STAGE_Z} onEscape={onEscape}>
             {next ? (
-                <Text size="sm" c="gray.4" aria-live="polite" data-testid="tour-cast-switching">
+                <Text
+                    size="sm"
+                    aria-live="polite"
+                    data-testid="tour-cast-switching"
+                    style={{ color: tourToken('dialog-muted') }}
+                >
                     {t('tourCastSwitching', { name: next.name })}
                 </Text>
             ) : null}
@@ -313,30 +327,37 @@ export function TourCastStage({
                         data-testid={`tour-cast-${tile.person}`}
                         data-current={tile.current ? 'true' : undefined}
                         style={{
-                            border: `1px solid ${tile.current ? '#4dabf7' : '#373a40'}`,
+                            border: `1px solid ${tile.current ? tourToken('accent') : tourToken('dialog-border')}`,
                             borderRadius: 12,
                             padding: '18px 12px',
-                            background: 'rgba(255,255,255,0.04)',
+                            background: tourToken('tile-bg'),
                             textAlign: 'center',
                             cursor: 'default',
+                            // Every tile is as tall as the tallest, so a pick (which moves "Now" from one to another) moves nothing.
+                            height: '100%',
                         }}
                     >
                         {/* Initials and a colour from the name, drawn here: no image, no network. */}
                         <Avatar name={tile.name} color="initials" size={64} radius="xl" />
-                        <Text fw={700} c="gray.0">
+                        <Text fw={700} style={{ color: tourToken('dialog-fg') }}>
                             {tile.name}
                         </Text>
-                        <Text size="xs" c="gray.5" style={{ wordBreak: 'break-all' }}>
-                            {tile.email}
+                        {/* Breaks fall at the @ and the dots, a character at a time only when nothing else fits. */}
+                        <Text size="xs" style={{ color: tourToken('dialog-muted'), overflowWrap: 'anywhere' }}>
+                            {withBreakOpportunities(tile.email)}
                         </Text>
-                        <Text size="sm" c="gray.3">
+                        <Text size="sm" style={{ color: tourToken('dialog-fg') }}>
                             {tile.role}
                         </Text>
-                        {tile.current ? (
-                            <Text size="xs" fw={700} c="blue.3">
-                                {t('tourCastCurrent')}
-                            </Text>
-                        ) : null}
+                        {/* On every tile, hidden where it does not apply: the line is room a tile always keeps. */}
+                        <Text
+                            size="xs"
+                            fw={700}
+                            data-testid={`tour-cast-now-${tile.person}`}
+                            style={{ color: tourToken('accent'), visibility: tile.current ? 'visible' : 'hidden' }}
+                        >
+                            {t('tourCastCurrent')}
+                        </Text>
                     </Stack>
                 ))}
             </SimpleGrid>
@@ -354,10 +375,15 @@ export type StageCardView =
 export function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
     return (
         <Group gap={8} wrap="nowrap" align="baseline">
-            <Text size="xs" fw={700} c="gray.5" tt="uppercase" style={{ flexShrink: 0, width: 72, letterSpacing: 0.4 }}>
+            <Text
+                size="xs"
+                fw={700}
+                tt="uppercase"
+                style={{ color: tourToken('dialog-muted'), flexShrink: 0, width: 72, letterSpacing: 0.4 }}
+            >
                 {label}
             </Text>
-            <Text size="sm" c="gray.1" style={{ minWidth: 0, wordBreak: 'break-word' }}>
+            <Text size="sm" style={{ color: tourToken('dialog-fg'), minWidth: 0, wordBreak: 'break-word' }}>
                 {children}
             </Text>
         </Group>
@@ -372,7 +398,13 @@ export function StageJob({ job }: { job: WorldJobLike }) {
             <Field label={t('tourJobKind')}>{job.kind}</Field>
             <Field label={t('tourJobTeam')}>{job.orgSlug ?? job.tenantSlug}</Field>
             <Field label={t('tourJobStatus')}>{job.status}</Field>
-            <Box c="gray.2" style={{ borderTop: '1px solid #373a40', paddingTop: 8 }}>
+            <Box
+                style={{
+                    color: tourToken('dialog-fg'),
+                    borderTop: `1px solid ${tourToken('dialog-border')}`,
+                    paddingTop: 8,
+                }}
+            >
                 <JobTimeline timeline={job.timeline} />
             </Box>
         </Stack>

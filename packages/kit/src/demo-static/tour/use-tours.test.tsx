@@ -53,6 +53,23 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // Misses on two steps: two on the first, one on the second, none on the third.
+            id: 'missy',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['click', '#nope-a'],
+                        ['click', '#nope-b'],
+                    ],
+                },
+                { textKey: 'probe.two', script: [['click', '#nope-c']] },
+                { textKey: 'probe.one' },
+            ],
+        },
+        {
             // A lit step, then another: moving on cancels the spotlight's halo animation.
             id: 'lit',
             titleKey: 'probe.title',
@@ -178,6 +195,7 @@ const unmounts: Array<() => void> = []
 afterEach(() => {
     for (const unmount of unmounts.splice(0)) act(unmount)
     window.sessionStorage.clear()
+    window.localStorage.removeItem('app-simulator-tour-problems')
     vi.mocked(driver.runScript).mockClear()
 })
 
@@ -338,6 +356,8 @@ describe('useTours, a second engine mounted beside a running one', () => {
 describe("useTours, remounted while the host builds a tour's world", () => {
     it("resumes the first step only once the world is built, and carries the host's miss", async () => {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        // The bar names the miss only for an author who asked to see problems.
+        window.localStorage.setItem('app-simulator-tour-problems', 'true')
         const handle = {} as { current: ToursHandle }
         const remount = {} as { current: () => void }
         const built = {} as { current: (produced: boolean) => void }
@@ -396,6 +416,7 @@ describe("useTours, remounted while the host builds a tour's world", () => {
 describe("useTours, started again while the host builds the first start's world", () => {
     it('runs the latest start alone: the first neither begins the step nor reports its miss', async () => {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        window.localStorage.setItem('app-simulator-tour-problems', 'true')
         const handle = {} as { current: ToursHandle }
         const builds: Array<(produced: boolean) => void> = []
         const onSnapshot = () => new Promise<boolean>((resolve) => builds.push(resolve))
@@ -760,11 +781,12 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
         await act(async () => {
             byTestId('tour-next')!.click()
         })
-        // The second step's script clicks the app's button; take its hook away first, so the click misses.
+        // The first step's advance clicks the app's button; take its hook away first, so the click misses. A miss of an
+        // advance belongs to the step whose Next ran it.
         byTestId('app-go')!.setAttribute('data-testid', 'app-gone')
         await act(() => sleep(3_000))
         const marker = JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!) as { misses: unknown[] }
-        expect(marker.misses).toEqual([{ action: 'click', target: '[data-testid="app-go"]' }])
+        expect(marker.misses).toEqual([{ action: 'click', target: '[data-testid="app-go"]', step: 0 }])
     })
 
     it('drops the blur under reduced motion and keeps the dim', async () => {
@@ -796,9 +818,18 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
 describe('useTours, misses across a reload', () => {
     it('carries the misses the resume marker holds into the resumed run', async () => {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        window.localStorage.setItem('app-simulator-tour-problems', 'true')
         window.sessionStorage.setItem(
             'app-simulator-tour',
-            JSON.stringify({ tourId: 'probe', idx: 1, misses: [{ action: 'click', target: '#gone' }] }),
+            JSON.stringify({
+                tourId: 'probe',
+                idx: 1,
+                misses: [
+                    { action: 'click', target: '#gone', step: 1 },
+                    // Another step's: carried, counted, and not the bar's to show on this one.
+                    { action: 'click', target: '#elsewhere', step: 0 },
+                ],
+            }),
         )
         function Probe() {
             return <>{useTours().overlay}</>
@@ -818,9 +849,9 @@ describe('useTours, misses across a reload', () => {
         unmounts.push(() => root.unmount())
         await act(() => sleep(50))
         expect(document.querySelectorAll('[data-testid="tour-miss"]')).toHaveLength(1)
-        // And it stays in the marker for the next reload.
+        // And both stay in the marker for the next reload.
         const marker = JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!) as { misses: unknown[] }
-        expect(marker.misses).toHaveLength(1)
+        expect(marker.misses).toHaveLength(2)
     })
 })
 
@@ -897,6 +928,7 @@ describe('useTours, the cast switcher (safeinsights/sssb#522) and the focus (#52
     async function mountCast(select: (key: string) => Promise<boolean>) {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
         window.localStorage.setItem('app-simulator-tour-fast', 'true')
+        window.localStorage.setItem('app-simulator-tour-problems', 'true')
         const people = [row('person-a', 'Ada'), row('person-b', 'Bo')]
         const handle = {} as { current: ToursHandle }
         function Probe() {
@@ -1078,6 +1110,7 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
     ) {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
         window.localStorage.setItem('app-simulator-tour-fast', 'true')
+        window.localStorage.setItem('app-simulator-tour-problems', 'true')
         const mail = world.mail ?? []
         const jobs = world.jobs ?? []
         const handle = {} as { current: ToursHandle }
@@ -1416,5 +1449,202 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         expect(byTestId('tour-stage-email')).not.toBeNull()
         await until(() => step() === '2')
         expect(byTestId('tour-stage-email')).toBeNull()
+    })
+})
+
+describe('useTours, what a miss shows and what the bar is (safeinsights/sssb#615, #625, #626)', () => {
+    const byTestId = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+    const all = (testId: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`)]
+    const step = () => byTestId('tour-progress')?.getAttribute('data-step') ?? null
+    const stepMisses = () => byTestId('tour-bar')?.getAttribute('data-step-misses') ?? null
+    async function until(done: () => boolean, ms = 12_000) {
+        const deadline = Date.now() + ms
+        while (!done() && Date.now() < deadline) await act(() => sleep(25))
+    }
+
+    async function mountTour(tourId: string) {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        window.localStorage.setItem('app-simulator-tour-fast', 'true')
+        const handle = {} as { current: ToursHandle }
+        function Probe() {
+            handle.current = useTours()
+            return (
+                <>
+                    <button type="button" data-testid="app-go" />
+                    {handle.current.overlay}
+                </>
+            )
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={messages}>
+                    <MantineProvider>
+                        <Probe />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        unmounts.push(() => {
+            root.unmount()
+            container.remove()
+            window.localStorage.removeItem('app-simulator-tour-fast')
+            setDriverSpeed(1)
+        })
+        await act(async () => {
+            handle.current.tab!.onStart(tourId)
+        })
+        return handle
+    }
+
+    it('hides misses from the viewer by default, scopes them to the step, and always counts them', async () => {
+        const handle = await mountTour('missy')
+        expect(handle.current.tab!.showProblems).toBe(false)
+        await until(() => stepMisses() === '2')
+        // Counted for CI, named to no one.
+        expect(stepMisses()).toBe('2')
+        expect(all('tour-miss')).toHaveLength(0)
+
+        // The next step has one of its own: the first step's two are not the bar's to count now.
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => step() === '2' && stepMisses() === '1')
+        expect(stepMisses()).toBe('1')
+        expect(all('tour-miss')).toHaveLength(0)
+
+        // An author who turns problems on sees the step's own, and the preference is kept.
+        await act(async () => {
+            handle.current.tab!.onShowProblemsChange(true)
+        })
+        expect(all('tour-miss').map((node) => node.textContent)).toEqual(['Not found (click): #nope-c'])
+        expect(window.localStorage.getItem('app-simulator-tour-problems')).toBe('true')
+
+        // The report counts all three, and lists them only while problems are shown.
+        await act(async () => {
+            byTestId('tour-exit')!.click()
+        })
+        expect(byTestId('tour-report')!.getAttribute('data-misses')).toBe('3')
+        expect(all('tour-report-miss')).toHaveLength(3)
+        await act(async () => {
+            handle.current.tab!.onShowProblemsChange(false)
+        })
+        expect(byTestId('tour-report')!.getAttribute('data-misses')).toBe('3')
+        expect(all('tour-report-miss')).toHaveLength(0)
+        expect(byTestId('tour-report')!.textContent).toContain('Tour finished: 2 steps.')
+        expect(byTestId('tour-report')!.textContent).not.toContain('missing')
+    }, 40_000)
+
+    it('keeps the bar one height, with its hints in a strip above it and every colour a token', async () => {
+        await mountTour('lit')
+        await until(() => step() === '1' && byTestId('tour-spotlight') !== null)
+        const bar = byTestId('tour-bar')!
+        expect(bar.style.height).toBe('var(--sssb-tour-bar-height, 76px)')
+        expect(bar.style.background).toContain('var(--sssb-tour-bar-bg, #1a1b1e)')
+        expect(bar.style.color).toBe('var(--sssb-tour-bar-fg, #f8f9fa)')
+        expect(byTestId('tour-spotlight')!.style.background).toContain('var(--sssb-tour-scrim, rgba(16,30,42,0.66))')
+        expect(byTestId('tour-strip')).toBeNull()
+
+        // The viewer wanders off: the hint is in the strip, never in the narration's box, and the bar is as it was.
+        window.location.hash = '#elsewhere'
+        await until(() => byTestId('tour-derailed') !== null)
+        const hint = byTestId('tour-derailed')!
+        expect(hint.closest('[data-testid="tour-strip"]')).not.toBeNull()
+        expect(byTestId('tour-narration')!.parentElement!.contains(hint)).toBe(false)
+        expect(byTestId('tour-strip')!.style.bottom).toBe('100%')
+        expect(byTestId('tour-strip')!.style.position).toBe('absolute')
+        expect(bar.style.height).toBe('var(--sssb-tour-bar-height, 76px)')
+        window.location.hash = ''
+    })
+
+    it('keeps the page clear under the bar by the same token', async () => {
+        await mountTour('lit')
+        await until(() => step() === '1')
+        expect(document.body.style.paddingBottom).toBe('calc(var(--sssb-tour-bar-height, 76px) + 24px)')
+        await act(async () => {
+            byTestId('tour-exit')!.click()
+        })
+        await act(async () => {
+            byTestId('tour-report-dismiss')!.click()
+        })
+        expect(document.body.style.paddingBottom).toBe('')
+    })
+})
+
+describe('useTours, the cast switcher keeps its tiles the same (safeinsights/sssb#617)', () => {
+    const byTestId = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+    async function until(done: () => boolean, ms = 8_000) {
+        const deadline = Date.now() + ms
+        while (!done() && Date.now() < deadline) await act(() => sleep(25))
+    }
+
+    it('has the current-person line on every tile, hidden where it does not apply, and breaks an address at @ and dots', async () => {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        window.localStorage.setItem('app-simulator-tour-fast', 'true')
+        const row = (id: string) => ({
+            key: `person:${id}`,
+            name: id,
+            email: `${id}.longname@example.test`,
+            role: 'member',
+            tenantSlug: 'harbor',
+            status: 'active' as const,
+            hasAccount: true,
+            unreadMail: 0,
+        })
+        const people = [row('person-a'), row('person-b')]
+        const handle = {} as { current: ToursHandle }
+        function Probe() {
+            handle.current = useTours({
+                stage: { people: () => people, viewpoint: () => 'person:person-b', select: async () => true },
+            })
+            return <>{handle.current.overlay}</>
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={messages}>
+                    <MantineProvider>
+                        <Probe />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        unmounts.push(() => {
+            root.unmount()
+            container.remove()
+            window.localStorage.removeItem('app-simulator-tour-fast')
+            setDriverSpeed(1)
+        })
+        await act(async () => {
+            handle.current.tab!.onStart('cast')
+        })
+        await act(() => sleep(100))
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => byTestId('tour-cast-person-a') !== null)
+
+        const a = byTestId('tour-cast-now-person-a')!
+        const b = byTestId('tour-cast-now-person-b')!
+        // The line is there on both tiles; only the current person's shows.
+        expect(a.textContent).toBe('Now')
+        expect(b.textContent).toBe('Now')
+        expect(a.style.visibility).toBe('hidden')
+        expect(b.style.visibility).toBe('visible')
+        // The tiles are as tall as each other, whoever is current.
+        for (const person of ['person-a', 'person-b'])
+            expect(byTestId(`tour-cast-${person}`)!.style.height).toBe('100%')
+        // The address reads as itself, with a place to break before the @ and each dot, and never one mid-word.
+        const email = [...byTestId('tour-cast-person-a')!.querySelectorAll('p')].find((node) =>
+            node.textContent?.includes('@'),
+        )!
+        expect(email.textContent).toBe('person-a.longname@example.test')
+        expect(email.querySelectorAll('wbr')).toHaveLength(3)
+        expect(email.style.overflowWrap).toBe('anywhere')
+        expect(email.style.wordBreak).toBe('')
     })
 })

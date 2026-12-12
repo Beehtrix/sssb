@@ -5,6 +5,7 @@ import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
 import type { ActorLogEntry } from '../../components/simulator/actor-runtime'
 import type { WorldJobLike } from '../../components/simulator/jobs-app'
+import { colorAlpha, tourToken } from './tokens'
 import { STAGE_Z, StageJob, TourDialog } from './tour-stage'
 
 /**
@@ -28,13 +29,13 @@ export function TourActorCard({
     const t = useTranslations('simulator')
     return (
         <TourDialog testId="tour-stage-actor" heading={title} zIndex={STAGE_Z} onEscape={onEscape} actions={actions}>
-            <Text size="xs" fw={700} c="gray.4" tt="uppercase" style={{ letterSpacing: 0.4 }}>
+            <Text size="xs" fw={700} tt="uppercase" style={{ color: tourToken('dialog-muted'), letterSpacing: 0.4 }}>
                 {t('tourActorLog')}
             </Text>
             {/* One live region from the start, so the first entry is announced as it arrives. */}
             <Box aria-live="polite">
                 {entries.length === 0 ? (
-                    <Text size="sm" c="gray.5" data-testid="tour-stage-actor-waiting">
+                    <Text size="sm" data-testid="tour-stage-actor-waiting" style={{ color: tourToken('dialog-muted') }}>
                         {t('tourActorWaiting')}
                     </Text>
                 ) : (
@@ -44,9 +45,12 @@ export function TourActorCard({
                                 // Entries only ever append, so the index is a stable key.
                                 key={`${entry.at}-${index}`}
                                 size="xs"
-                                c="gray.2"
                                 data-testid="tour-stage-actor-entry"
-                                style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', padding: '4px 0' }}
+                                style={{
+                                    color: tourToken('dialog-fg'),
+                                    borderBottom: `1px solid ${colorAlpha(tourToken('dialog-fg'), 8)}`,
+                                    padding: '4px 0',
+                                }}
                             >
                                 {entry.note ?? entry.line}
                             </Text>
@@ -56,7 +60,12 @@ export function TourActorCard({
             </Box>
             {job ? (
                 <Stack gap={6}>
-                    <Text size="xs" fw={700} c="gray.4" tt="uppercase" style={{ letterSpacing: 0.4 }}>
+                    <Text
+                        size="xs"
+                        fw={700}
+                        tt="uppercase"
+                        style={{ color: tourToken('dialog-muted'), letterSpacing: 0.4 }}
+                    >
                         {t('tourActorJob')}
                     </Text>
                     <StageJob job={job} />

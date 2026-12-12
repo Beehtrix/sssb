@@ -4,6 +4,7 @@ import { Box } from '@mantine/core'
 import { useEffect, useState } from 'react'
 import type { TourMiss } from './contracts'
 import { cancellable } from './driver'
+import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
 
 /**
  * The SPOTLIGHT: what a step's `spotlight` selector does to the page. `useSpotlight` is the engine's effect (it finds
@@ -61,12 +62,16 @@ export function useSpotlight({
             // relative — the smallest change that makes stacking work on an arbitrary element.
             if (getComputedStyle(el).position === 'static') el.style.position = 'relative'
             el.style.zIndex = '1150'
+            // Keyframes take literal values, never a `var()`: the halo token is read as the browser computes it here.
+            const color = resolvedTourToken('halo', el)
+            const glow = (ring: number, ringPercent: number, blur: number, spread: number, glowPercent: number) =>
+                `0 0 0 ${ring}px ${colorAlpha(color, ringPercent)}, 0 0 ${blur}px ${spread}px ${colorAlpha(color, glowPercent)}`
             halo = cancellable(
                 el.animate(
                     [
-                        { boxShadow: '0 0 0 6px rgba(252,196,25,.75), 0 0 60px 10px rgba(252,196,25,.35)' },
-                        { boxShadow: '0 0 0 11px rgba(252,196,25,.5), 0 0 70px 16px rgba(252,196,25,.22)' },
-                        { boxShadow: '0 0 0 6px rgba(252,196,25,.75), 0 0 60px 10px rgba(252,196,25,.35)' },
+                        { boxShadow: glow(6, 75, 60, 10, 35) },
+                        { boxShadow: glow(11, 50, 70, 16, 22) },
+                        { boxShadow: glow(6, 75, 60, 10, 35) },
                     ],
                     { duration: 1500, iterations: Infinity },
                 ),
@@ -104,7 +109,7 @@ export function SpotlightScrim() {
                 position: 'fixed',
                 inset: 0,
                 zIndex: 1100,
-                background: 'rgba(16,30,42,0.66)',
+                background: tourToken('scrim'),
                 pointerEvents: 'none',
             }}
         />

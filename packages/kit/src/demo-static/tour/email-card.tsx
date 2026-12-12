@@ -6,6 +6,7 @@ import type { ReactNode } from 'react'
 import { formatWhen } from '../../components/simulator/format-when'
 import type { MailItem } from '../../components/simulator/mail-app'
 import { useDisplayTimeZone } from '../../components/time-zone'
+import { tourToken } from './tokens'
 import { Field, STAGE_Z, TourDialog } from './tour-stage'
 
 /**
@@ -37,8 +38,12 @@ export function TourEmailCard({
             <Text
                 size="xs"
                 fw={700}
-                c="yellow.3"
-                style={{ background: 'rgba(252,196,25,0.12)', borderRadius: 6, padding: '4px 8px' }}
+                style={{
+                    color: tourToken('banner-fg'),
+                    background: tourToken('banner-bg'),
+                    borderRadius: 6,
+                    padding: '4px 8px',
+                }}
             >
                 {t('tourEmailBanner')}
             </Text>
