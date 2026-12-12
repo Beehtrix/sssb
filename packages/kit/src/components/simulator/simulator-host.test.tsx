@@ -7,7 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import enFramework from '../../i18n/messages/en.json'
 import { mergeMessages } from '../../i18n/messages'
 import { SimulatorHost, useSimulatorWorld } from './simulator-host'
-import type { SimulatorExtraTab } from './simulator-panel'
+import type { CoachmarkSetting, SimulatorExtraTab } from './simulator-panel'
 
 /**
  * The Snapshots and Tours wiring of the kit's Simulator host, against a stubbed server: each control posts to its path
@@ -15,6 +15,10 @@ import type { SimulatorExtraTab } from './simulator-panel'
  * controls again. The fixture registers one preset family (`busy-harbor`); its tours are replaced here by three that
  * start from each kind of world start.
  */
+
+// The page's pathname, which the App Router would supply; null is what `usePathname` answers outside it.
+const pathname = vi.hoisted(() => ({ value: null as string | null }))
+vi.mock('next/navigation', () => ({ usePathname: () => pathname.value }))
 
 vi.mock('@sssb/app-config/tours', () => ({
     tours: [
@@ -86,6 +90,7 @@ afterEach(() => {
     window.localStorage.clear()
     window.sessionStorage.clear()
     vi.unstubAllGlobals()
+    pathname.value = null
 })
 
 /** An answer the test releases later: `answer` waits on it, `release` hands it out. */
@@ -108,7 +113,7 @@ async function settle() {
 
 let rerender: (extraTabs?: SimulatorExtraTab[]) => Promise<void> = async () => {}
 
-async function renderHost(extraTabs?: SimulatorExtraTab[]): Promise<HTMLElement> {
+async function renderHost(extraTabs?: SimulatorExtraTab[], coachmark?: CoachmarkSetting): Promise<HTMLElement> {
     const messages = mergeMessages(enFramework, await loadAppMessages('en'))
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const container = document.createElement('div')
@@ -118,7 +123,7 @@ async function renderHost(extraTabs?: SimulatorExtraTab[]): Promise<HTMLElement>
         root.render(
             <NextIntlClientProvider locale="en" messages={messages} onError={() => {}}>
                 <MantineProvider>
-                    <SimulatorHost locale="en" extraTabs={tabs}>
+                    <SimulatorHost locale="en" extraTabs={tabs} coachmark={coachmark}>
                         <main />
                     </SimulatorHost>
                 </MantineProvider>
@@ -495,5 +500,47 @@ describe('SimulatorHost: what the app hands in', () => {
         window.localStorage.setItem('app-simulator-tab', 'probe')
         const container = await renderHost([{ id: 'probe', label: 'Probe', content: <WorldProbe /> }])
         expect(byTestId(container, 'probe').textContent).toBe('held')
+    })
+})
+
+describe('SimulatorHost: the coachmark (safeinsights/sssb#544)', () => {
+    const mark = (container: HTMLElement) => container.querySelector('[data-testid="simulator-coachmark"]')
+
+    beforeEach(() => {
+        // The pill and its coachmark show only while the panel is collapsed.
+        window.localStorage.setItem('app-simulator-collapsed', 'true')
+    })
+
+    it('shows it where it always sat when the app says nothing', async () => {
+        const container = await renderHost()
+        expect(mark(container)?.getAttribute('data-placement')).toBe('top-end')
+    })
+
+    it('shows none for `false`', async () => {
+        const container = await renderHost(undefined, false)
+        expect(mark(container)).toBeNull()
+        expect(container.querySelector('[data-testid="simulator-pill"]')).not.toBeNull()
+    })
+
+    it("asks the app's function with the page's pathname, and follows a client navigation", async () => {
+        const asked: string[] = []
+        const setting: CoachmarkSetting = (route) => {
+            asked.push(route)
+            return route === '/en/org' ? false : { placement: 'top-end' }
+        }
+        pathname.value = '/en/dashboard'
+        const container = await renderHost(undefined, setting)
+        expect(mark(container)).not.toBeNull()
+        pathname.value = '/en/org'
+        await rerender()
+        expect(mark(container)).toBeNull()
+        expect(asked).toContain('/en/dashboard')
+        expect(asked).toContain('/en/org')
+    })
+
+    it('answers its function an empty route outside the App Router', async () => {
+        const asked: string[] = []
+        await renderHost(undefined, (route) => (asked.push(route), { placement: 'top-end' }))
+        expect(new Set(asked)).toEqual(new Set(['']))
     })
 })
