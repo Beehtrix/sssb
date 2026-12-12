@@ -1,4 +1,5 @@
 import type { TourAction, TourActorCard, TourEmailMatch, TourMiss } from './contracts'
+import { driverSpeed, tourPace } from './pace'
 
 /**
  * The tour DRIVER: a ghost cursor that works on any screen. Scripts (./contracts.ts) are declarative;
@@ -27,8 +28,8 @@ import type { TourAction, TourActorCard, TourEmailMatch, TourMiss } from './cont
  * - **`emit` is gone.** The source had a bridge to app-level actions; here the world has its own UI —
  *   the Simulator panel — so a tour drives it by clicking real controls (the `panel` action), which
  *   is both better to watch and the reason SSSB needs to learn no app vocabulary.
- * - **Speed is a value, not a window global.** `setDriverSpeed` is wired to the Tours tab's Fast
- *   switch, which is also how CI runs a tour in seconds.
+ * - **Speed is a value, not a window global.** `setDriverSpeed` (./pace.ts, with the table of every deliberate wait)
+ *   is wired to the Tours tab's Fast switch, which is also how CI runs a tour in seconds.
  */
 
 /** The ghost cursor's element ids — rendered by ./tour-overlay.tsx, moved from here. */
@@ -42,18 +43,6 @@ let driving = 0
 // Fast-forward: finish the current script near-instantly instead of cancelling it (Next mid-script
 // must never leave a form half-filled).
 let fastForwarding = false
-let speedScale = 1
-
-/** Scale every delay. 1 = presentation pace; the Tours tab's Fast switch drops it to a preview
- *  crawl, which is also how the CI walkthrough runs a whole tour in a few seconds. */
-export function setDriverSpeed(scale: number) {
-    speedScale = scale
-}
-
-/** The current speed scale: the tour stage scales its own transitions by it, so Fast is fast everywhere. */
-export function driverSpeed(): number {
-    return speedScale
-}
 
 /**
  * The engine that drives the page's cursor: one per page (safeinsights/sssb#516). The latest `useTours` mount claims
@@ -184,7 +173,7 @@ export async function withinDeadline<T>(
 }
 
 const sleep = async (ms: number) => {
-    await new Promise((resolve) => setTimeout(resolve, Math.max(1, ms * (fastForwarding ? 0.01 : speedScale))))
+    await new Promise((resolve) => setTimeout(resolve, Math.max(1, ms * (fastForwarding ? 0.01 : driverSpeed()))))
     await holdWhilePaused()
 }
 
@@ -276,10 +265,10 @@ async function moveTo(ctx: ScriptContext, action: string, selector: string): Pro
     const el = await resolve(ctx, action, selector)
     if (!el || !ctx.alive()) return null
     scrollIntoView(el)
-    await sleep(380)
+    await sleep(tourPace().moveSettleMs)
     if (!ctx.alive()) return null
     place(el)
-    await sleep(650)
+    await sleep(tourPace().moveRestMs)
     return ctx.alive() ? el : null
 }
 
@@ -306,7 +295,7 @@ async function ripple() {
             { duration: 700, easing: 'cubic-bezier(.15,.6,.25,1)' },
         ),
     )
-    await sleep(380)
+    await sleep(tourPace().rippleMs)
 }
 
 /** Set a value the way a user would, so React's onChange sees it: the native setter bypasses React's
@@ -336,14 +325,14 @@ async function pressAt(ctx: ScriptContext, action: string, selector: string): Pr
     const el = await moveTo(ctx, action, selector)
     if (!el) return false
     await ripple()
-    await sleep(500) // let the viewer register the click before anything on screen changes
+    await sleep(tourPace().clickBeforeMs) // let the viewer register the click before anything on screen changes
     if (!ctx.alive()) return false // Back/Exit was pressed: this click must not land
     press(el)
     return true
 }
 
 async function clickAction(ctx: ScriptContext, selector: string) {
-    if (await pressAt(ctx, 'click', selector)) await sleep(720) // breathing room after the change
+    if (await pressAt(ctx, 'click', selector)) await sleep(tourPace().clickAfterMs) // breathing room after the change
 }
 
 /**
@@ -373,7 +362,7 @@ async function switchToAction(ctx: ScriptContext, person: string) {
         return
     }
     try {
-        await sleep(700) // the viewer sees who is on stage before the cursor arrives
+        await sleep(tourPace().castBeforeMs) // the viewer sees who is on stage before the cursor arrives
         // The cursor picks the tile (glide and ripple), and the pick is the host's own switch.
         const tile = await moveTo(ctx, 'switchTo', opened.tile)
         if (!tile) {
@@ -382,11 +371,11 @@ async function switchToAction(ctx: ScriptContext, person: string) {
             return
         }
         await ripple()
-        await sleep(500)
+        await sleep(tourPace().castPickRestMs)
         if (!ctx.alive()) return
         const outcome = await ctx.stage.switchPerson(person)
         if (outcome === 'refused') failed('the switch was refused')
-        if (outcome === 'made') await sleep(700) // the new person's world shows behind the stage before it lifts
+        if (outcome === 'made') await sleep(tourPace().castAfterMs) // the new person's world shows behind the stage before it lifts
     } finally {
         ctx.stage.closeStage()
     }
@@ -424,7 +413,7 @@ async function showCardAction(ctx: ScriptContext, action: string, target: string
         await realSleep(CARD_POLL_MS)
         deadline += await holdWhilePaused()
     }
-    await sleep(600) // the viewer sees the card arrive before the script goes on
+    await sleep(tourPace().cardDwellMs) // the viewer sees the card arrive before the script goes on
 }
 
 async function typeAction(ctx: ScriptContext, selector: string, text: string) {
@@ -437,9 +426,9 @@ async function typeAction(ctx: ScriptContext, selector: string, text: string) {
         if (!ctx.alive()) return
         setNativeValue(el, text.slice(0, i))
         el.dispatchEvent(new Event('input', { bubbles: true }))
-        await sleep(26)
+        await sleep(tourPace().typeCharMs)
     }
-    await sleep(240)
+    await sleep(tourPace().typeEndMs)
 }
 
 async function selectAction(ctx: ScriptContext, selector: string, value: string) {
@@ -449,7 +438,7 @@ async function selectAction(ctx: ScriptContext, selector: string, value: string)
     if (!ctx.alive()) return
     setNativeValue(el, value)
     el.dispatchEvent(new Event('change', { bubbles: true }))
-    await sleep(420)
+    await sleep(tourPace().selectAfterMs)
 }
 
 /**
@@ -484,7 +473,7 @@ async function expectAction(ctx: ScriptContext, selector: string) {
         return
     }
     scrollIntoView(el)
-    await sleep(300)
+    await sleep(tourPace().expectMs)
 }
 
 async function expectTextAction(ctx: ScriptContext, selector: string, needle: string) {
@@ -493,7 +482,7 @@ async function expectTextAction(ctx: ScriptContext, selector: string, needle: st
         const el = query(selector)
         if (el?.textContent?.includes(needle)) {
             scrollIntoView(el)
-            await sleep(300)
+            await sleep(tourPace().expectMs)
             return
         }
         if (!ctx.alive()) return
@@ -528,7 +517,7 @@ async function runAction(ctx: ScriptContext, action: TourAction) {
             const el = await resolve(ctx, 'scrollTo', action[1])
             if (!el || !ctx.alive()) return
             scrollIntoView(el)
-            await sleep(600)
+            await sleep(tourPace().scrollToMs)
             if (ctx.alive()) place(el)
             return
         }
@@ -538,7 +527,7 @@ async function runAction(ctx: ScriptContext, action: TourAction) {
             } catch {
                 window.scrollTo(0, 0)
             }
-            await sleep(400)
+            await sleep(tourPace().scrollTopMs)
             return
         }
         case 'pause':
@@ -584,7 +573,7 @@ export async function runScript(
     }
     driving += 1
     try {
-        await sleep(350) // let the step's screen render before the cursor arrives
+        await sleep(tourPace().runStartMs) // let the step's screen render before the cursor arrives
         for (const action of script) {
             if (!ctx.alive() || ctx.halted) return
             try {

@@ -5,6 +5,9 @@ import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
 import type { TourMiss } from './contracts'
 import { CURSOR_ID, CURSOR_RING_ID } from './driver'
+import { TourActorCard } from './actor-card'
+import { TourEmailCard } from './email-card'
+import { SpotlightScrim } from './spotlight'
 import {
     type CastTile,
     PROMPT_Z,
@@ -13,8 +16,8 @@ import {
     TOUR_CONTROL_ATTR,
     TourCastStage,
     TourDialog,
+    TourJobCard,
     TourShield,
-    TourStageCard,
 } from './tour-stage'
 
 /**
@@ -76,6 +79,40 @@ export interface TourOverlayProps {
     onToggleSimulator?: (() => void) | undefined
 }
 
+/**
+ * A show action's card, on the shield's layer like the cast switcher: the email, job or actor card, with the stage's
+ * Continue button (the bar's Next) and Esc as the guard's prompt.
+ */
+function TourStageCard({
+    card,
+    onContinue,
+    continueDisabled,
+    onEscape,
+}: {
+    card: StageCardView
+    onContinue: () => void
+    continueDisabled: boolean
+    onEscape: () => void
+}) {
+    const t = useTranslations('simulator')
+    const actions = (
+        <Button
+            size="xs"
+            data-testid="tour-stage-continue"
+            data-autofocus
+            disabled={continueDisabled}
+            onClick={onContinue}
+        >
+            {t('tourStageContinue')}
+        </Button>
+    )
+    if (card.variant === 'email') return <TourEmailCard email={card.email} actions={actions} onEscape={onEscape} />
+    if (card.variant === 'job') return <TourJobCard job={card.job} actions={actions} onEscape={onEscape} />
+    return (
+        <TourActorCard title={card.title} entries={card.entries} job={card.job} actions={actions} onEscape={onEscape} />
+    )
+}
+
 const barStyle = {
     position: 'fixed',
     left: 0,
@@ -122,18 +159,7 @@ export function TourOverlay({
         <>
             {/* The vignette. Pointer-events off: it dims, it never intercepts. The shield above it takes a viewer's
                 clicks, and one on the step's advance target counts as Next. */}
-            {active && spotlit ? (
-                <Box
-                    data-testid="tour-spotlight"
-                    style={{
-                        position: 'fixed',
-                        inset: 0,
-                        zIndex: 1100,
-                        background: 'rgba(16,30,42,0.66)',
-                        pointerEvents: 'none',
-                    }}
-                />
-            ) : null}
+            {active && spotlit ? <SpotlightScrim /> : null}
 
             {/* The ghost cursor. Positioned only by the driver (transform), so React never re-renders
                 on movement; the transition is what makes it glide rather than teleport. */}

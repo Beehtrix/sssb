@@ -12,7 +12,6 @@ import type { SimulatorFocus } from '../../components/simulator/simulator-panel'
 import type { ToursAppProps } from '../../components/simulator/tours-app'
 import type { TourDefinition, TourMiss, TourStep } from './contracts'
 import {
-    cancellable,
     cancelScript,
     isDriverPaused,
     setDriverPaused,
@@ -24,13 +23,14 @@ import {
     releaseDriver,
     requestFastForward,
     runScript,
-    setDriverSpeed,
     type StageBridge,
     type ScriptPhase,
     type StageCardRequest,
     trackStart,
     withinDeadline,
 } from './driver'
+import { setDriverSpeed } from './pace'
+import { useSpotlight } from './spotlight'
 import { TourOverlay } from './tour-overlay'
 import { type StageCardView, TOUR_CONTROL_ATTR } from './tour-stage'
 
@@ -55,12 +55,9 @@ import { type StageCardView, TOUR_CONTROL_ATTR } from './tour-stage'
  * the first. Every continuation of an engine's scripts checks that it is still the one driving.
  */
 
-/** How long the spotlight effect waits for its target before calling it a miss. */
 /** How many jobs a host lists at most (the server host's world list, newest first). A read that returns this many
  *  says nothing about a job it leaves out. */
 const JOB_LIST_CAP = 50
-const SPOTLIGHT_TIMEOUT_MS = 1_500
-const SPOTLIGHT_POLL_MS = 60
 /** How often the derail guard samples the location (there is no event that covers every router). */
 const DERAIL_POLL_MS = 400
 /** Fast: a preview crawl, and the speed the CI walkthrough runs a whole tour at. */
@@ -336,7 +333,6 @@ export function useTours(
     const [idx, setIdx] = useState(-1)
     const [advancing, setAdvancing] = useState(false)
     const [spotlight, setSpotlight] = useState<string | null>(null)
-    const [spotlit, setSpotlit] = useState(false)
     const [misses, setMisses] = useState<TourMiss[]>([])
     const [derailed, setDerailed] = useState(false)
     const [report, setReport] = useState<{ steps: number; misses: TourMiss[] } | null>(null)
@@ -407,6 +403,9 @@ export function useTours(
         const marker = readResumeMarker()
         if (marker) writeResumeMarker({ ...marker, misses: missesRef.current })
     }, [])
+
+    // The vignette: dims the page and haloes the step's target, once it is on screen (./spotlight.tsx).
+    const spotlit = useSpotlight({ spotlight, touring, addMiss })
 
     /** Restore the misses and the baselines a reload or a remount carried over in the resume marker. */
     function carryMarker(marker: ResumeMarker) {
@@ -876,66 +875,6 @@ export function useTours(
         }, DERAIL_POLL_MS)
         return () => clearInterval(id)
     }, [touring])
-
-    useEffect(() => {
-        // The vignette: dim the page, halo the target. The backdrop renders only once the target is
-        // actually there, so a stale selector never leaves the page dimmed with nothing lit — and it
-        // is recorded as a miss, because a spotlight that stopped pointing at anything is exactly the
-        // rot this gate exists to catch.
-        if (!spotlight || !touring) {
-            // Syncing an external system (the DOM styles this effect owns) back to "nothing lit" — the
-            // legitimate case the set-state-in-effect rule carves out.
-            // eslint-disable-next-line react-hooks/set-state-in-effect
-            setSpotlit(false)
-            return
-        }
-        let target: HTMLElement | null = null
-        let halo: Animation | undefined
-        let previous: { position: string; zIndex: string } | null = null
-        const deadline = Date.now() + SPOTLIGHT_TIMEOUT_MS
-        const poll = setInterval(() => {
-            const el = document.querySelector<HTMLElement>(spotlight)
-            if (!el) {
-                if (Date.now() > deadline) {
-                    clearInterval(poll)
-                    addMiss({ action: 'spotlight', target: spotlight })
-                }
-                return
-            }
-            clearInterval(poll)
-            target = el
-            previous = { position: el.style.position, zIndex: el.style.zIndex }
-            // Lift the target above the backdrop. `static` cannot take a z-index, so it becomes
-            // relative — the smallest change that makes stacking work on an arbitrary element.
-            if (getComputedStyle(el).position === 'static') el.style.position = 'relative'
-            el.style.zIndex = '1150'
-            halo = cancellable(
-                el.animate(
-                    [
-                        { boxShadow: '0 0 0 6px rgba(252,196,25,.75), 0 0 60px 10px rgba(252,196,25,.35)' },
-                        { boxShadow: '0 0 0 11px rgba(252,196,25,.5), 0 0 70px 16px rgba(252,196,25,.22)' },
-                        { boxShadow: '0 0 0 6px rgba(252,196,25,.75), 0 0 60px 10px rgba(252,196,25,.35)' },
-                    ],
-                    { duration: 1500, iterations: Infinity },
-                ),
-            )
-            setSpotlit(true)
-            try {
-                el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-            } catch {
-                // no layout engine (unit tests) — the halo is still attached
-            }
-        }, SPOTLIGHT_POLL_MS)
-        return () => {
-            clearInterval(poll)
-            halo?.cancel()
-            if (target && previous) {
-                target.style.position = previous.position
-                target.style.zIndex = previous.zIndex
-            }
-            setSpotlit(false)
-        }
-    }, [addMiss, spotlight, touring])
 
     useEffect(() => {
         // Keep the bar from covering the bottom of the page while a tour runs — the same trick the

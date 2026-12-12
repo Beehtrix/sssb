@@ -1,15 +1,14 @@
 'use client'
 
-import { Avatar, Box, Button, FocusTrap, Group, SimpleGrid, Stack, Text } from '@mantine/core'
-import { useLocale, useTranslations } from 'next-intl'
+import { Avatar, Box, FocusTrap, Group, SimpleGrid, Stack, Text } from '@mantine/core'
+import { useTranslations } from 'next-intl'
 import { type KeyboardEvent, type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState } from 'react'
 import { JobTimeline } from '../../components/job-timeline'
 import type { ActorLogEntry } from '../../components/simulator/actor-runtime'
-import { formatWhen } from '../../components/simulator/format-when'
 import type { WorldJobLike } from '../../components/simulator/jobs-app'
 import type { MailItem } from '../../components/simulator/mail-app'
-import { useDisplayTimeZone } from '../../components/time-zone'
-import { cancellable, driverSpeed } from './driver'
+import { cancellable } from './driver'
+import { driverSpeed } from './pace'
 
 /**
  * The TOUR STAGE: the one layer a running tour puts between the viewer and the app (safeinsights/sssb#520, #522).
@@ -30,7 +29,7 @@ import { cancellable, driverSpeed } from './driver'
 
 const SHIELD_Z = 1190
 /** A stage card sits on the shield's layer, after it in the page, so above it. */
-const STAGE_Z = SHIELD_Z
+export const STAGE_Z = SHIELD_Z
 export const PROMPT_Z = 1250
 
 /** Marks the tour's own controls (the bar, the report, a dialog): the keyboard guard leaves keys aimed at them alone. */
@@ -352,7 +351,7 @@ export type StageCardView =
     | { variant: 'actor'; title: ReactNode; entries: ActorLogEntry[]; job: WorldJobLike | null }
 
 /** One labelled line of a card: a field's name, and its value. */
-function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
+export function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
     return (
         <Group gap={8} wrap="nowrap" align="baseline">
             <Text size="xs" fw={700} c="gray.5" tt="uppercase" style={{ flexShrink: 0, width: 72, letterSpacing: 0.4 }}>
@@ -366,7 +365,7 @@ function Field({ label, children }: { label: ReactNode; children: ReactNode }) {
 }
 
 /** A job as the job card shows it, and the actor card under its log: its kind, team, status and timeline. */
-function StageJob({ job }: { job: WorldJobLike }) {
+export function StageJob({ job }: { job: WorldJobLike }) {
     const t = useTranslations('simulator')
     return (
         <Stack gap={6} data-testid="tour-stage-job" data-status={job.status}>
@@ -381,133 +380,28 @@ function StageJob({ job }: { job: WorldJobLike }) {
 }
 
 /**
- * A show action's card, on the shield's layer like the cast switcher. Continue is the bar's Next; Esc is the guard's
- * prompt. Everything on it is the world's own data: the email's body is the caught email itself, in a frame that runs
- * no script and takes no pointer or focus, so the card can be read and never used.
+ * The job card (`showJob`), on the shield's layer like the cast switcher. `actions` is the stage's Continue button
+ * (the overlay builds it for every card: ./tour-overlay.tsx).
  */
-export function TourStageCard({
-    card,
-    onContinue,
-    continueDisabled,
+export function TourJobCard({
+    job,
+    actions,
     onEscape,
 }: {
-    card: StageCardView
-    onContinue: () => void
-    continueDisabled: boolean
+    job: WorldJobLike
+    actions: ReactNode
     onEscape: () => void
 }) {
     const t = useTranslations('simulator')
-    const locale = useLocale()
-    const timeZone = useDisplayTimeZone()
-    const actions = (
-        <Button
-            size="xs"
-            data-testid="tour-stage-continue"
-            data-autofocus
-            disabled={continueDisabled}
-            onClick={onContinue}
-        >
-            {t('tourStageContinue')}
-        </Button>
-    )
-    if (card.variant === 'email') {
-        const { email } = card
-        return (
-            <TourDialog
-                testId="tour-stage-email"
-                heading={t('tourEmailTitle')}
-                zIndex={STAGE_Z}
-                onEscape={onEscape}
-                actions={actions}
-            >
-                <Text
-                    size="xs"
-                    fw={700}
-                    c="yellow.3"
-                    style={{ background: 'rgba(252,196,25,0.12)', borderRadius: 6, padding: '4px 8px' }}
-                >
-                    {t('tourEmailBanner')}
-                </Text>
-                <Stack gap={4}>
-                    <Field label={t('tourEmailTo')}>{email.to}</Field>
-                    <Field label={t('tourEmailSubject')}>{email.subject}</Field>
-                    <Field label={t('tourEmailSent')}>{formatWhen(email.at, locale, timeZone)}</Field>
-                </Stack>
-                <iframe
-                    srcDoc={email.html}
-                    sandbox=""
-                    tabIndex={-1}
-                    // Out of reach entirely, as every other frame is while a tour runs: no focus, no pointer, no keys.
-                    inert
-                    title={t('tourEmailFrameTitle')}
-                    data-testid="tour-stage-email-body"
-                    style={{
-                        pointerEvents: 'none',
-                        width: '100%',
-                        height: 280,
-                        border: 0,
-                        borderRadius: 8,
-                        background: '#fff',
-                    }}
-                />
-            </TourDialog>
-        )
-    }
-    if (card.variant === 'job') {
-        return (
-            <TourDialog
-                testId="tour-stage-job-card"
-                heading={t('tourJobTitle')}
-                zIndex={STAGE_Z}
-                onEscape={onEscape}
-                actions={actions}
-            >
-                <StageJob job={card.job} />
-            </TourDialog>
-        )
-    }
     return (
         <TourDialog
-            testId="tour-stage-actor"
-            heading={card.title}
+            testId="tour-stage-job-card"
+            heading={t('tourJobTitle')}
             zIndex={STAGE_Z}
             onEscape={onEscape}
             actions={actions}
         >
-            <Text size="xs" fw={700} c="gray.4" tt="uppercase" style={{ letterSpacing: 0.4 }}>
-                {t('tourActorLog')}
-            </Text>
-            {/* One live region from the start, so the first entry is announced as it arrives. */}
-            <Box aria-live="polite">
-                {card.entries.length === 0 ? (
-                    <Text size="sm" c="gray.5" data-testid="tour-stage-actor-waiting">
-                        {t('tourActorWaiting')}
-                    </Text>
-                ) : (
-                    <Stack gap={2} style={{ maxHeight: 200, overflowY: 'auto' }}>
-                        {card.entries.map((entry, index) => (
-                            <Text
-                                // Entries only ever append, so the index is a stable key.
-                                key={`${entry.at}-${index}`}
-                                size="xs"
-                                c="gray.2"
-                                data-testid="tour-stage-actor-entry"
-                                style={{ borderBottom: '1px solid rgba(255,255,255,0.08)', padding: '4px 0' }}
-                            >
-                                {entry.note ?? entry.line}
-                            </Text>
-                        ))}
-                    </Stack>
-                )}
-            </Box>
-            {card.job ? (
-                <Stack gap={6}>
-                    <Text size="xs" fw={700} c="gray.4" tt="uppercase" style={{ letterSpacing: 0.4 }}>
-                        {t('tourActorJob')}
-                    </Text>
-                    <StageJob job={card.job} />
-                </Stack>
-            ) : null}
+            <StageJob job={job} />
         </TourDialog>
     )
 }

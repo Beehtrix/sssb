@@ -9,6 +9,7 @@ import type { WorldJobLike } from '../../components/simulator/jobs-app'
 import type { MailItem } from '../../components/simulator/mail-app'
 import enFramework from '../../i18n/messages/en.json'
 import * as driver from './driver'
+import { setDriverSpeed } from './pace'
 import { useTours, type ToursHandle } from './use-tours'
 
 /**
@@ -488,7 +489,7 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
             document.removeEventListener('mousedown', documentClicks)
             window.matchMedia = original
             window.localStorage.removeItem('app-simulator-tour-fast')
-            driver.setDriverSpeed(1)
+            setDriverSpeed(1)
         })
         await act(async () => {
             handle.current.tab!.onStart(options.tour ?? 'guarded')
@@ -1114,7 +1115,7 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
             root.unmount()
             container.remove()
             window.localStorage.removeItem('app-simulator-tour-fast')
-            driver.setDriverSpeed(1)
+            setDriverSpeed(1)
         })
         if (world.resume) return { mail, jobs, handle }
         await act(async () => {
@@ -1384,7 +1385,7 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
             root.unmount()
             container.remove()
             window.localStorage.removeItem('app-simulator-tour-fast')
-            driver.setDriverSpeed(1)
+            setDriverSpeed(1)
         })
         // Started outside `act`, as a real click is: React renders the reset on its own schedule, after the start's
         // promise chain has reached the first step (inside `act` the render would come first and prove nothing).
