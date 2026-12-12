@@ -13632,6 +13632,12 @@ break-all`, which broke a word anywhere.
   the timeline under it already uses (`jobTimeline.status*`), and a status with none shows as it is; its `data-status` is
   still the raw value. The kind stays raw: no catalog names a kind, which is the app's word. The other two of #582 (an
   unmount's pending switch, the `inert` handover between two engines) are the lifecycle slice's.
+- **The showcase's demo budget goes from 1092000 to 1126000, its 3% rule (32690 bytes of room over CI's 1,093,310).**
+  The slice grew the showcase's demo by about 5 KB (the tokens, the strip, the hidden-app guard, the extra switch and its
+  catalog lines), and with S2's notification email seam merged in the build came to 1,093,310 bytes, 1,310 over the old
+  budget. The slices that follow add about 10 KB more (the plan's estimate), so this raise is the one the rule allows
+  now. The starter's budget (1010000) holds: it measured 995,844. Rejected: dropping a viewer-visible
+  part of the slice to fit 1,310 bytes; and raising by the overshoot alone, which the next slice would cross again.
 - **A gate left to a later slice.** The destructive (server host) tours spec still asserts `tour-miss` has no matches;
   with problems off that is true whatever happens, so it no longer proves the tour found everything there. It belongs
   to the slices that own that file, which move it to `data-step-misses`; until then the report's `data-misses="0"`

@@ -855,15 +855,19 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
 
     it('writes a miss into the resume marker as it is recorded', async () => {
         await mountGuarded()
+        // The first step's advance clicks the app's button; take its hook away first, so the click misses. A miss of an
+        // advance belongs to the step whose Next ran it. (The second step's script then misses the same button, as its
+        // own: that one comes later, and is not what this waits for.)
+        byTestId('app-go')!.setAttribute('data-testid', 'app-gone')
         await act(async () => {
             byTestId('tour-next')!.click()
         })
-        // The first step's advance clicks the app's button; take its hook away first, so the click misses. A miss of an
-        // advance belongs to the step whose Next ran it.
-        byTestId('app-go')!.setAttribute('data-testid', 'app-gone')
-        await act(() => sleep(3_000))
-        const marker = JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!) as { misses: unknown[] }
-        expect(marker.misses).toEqual([{ action: 'click', target: '[data-testid="app-go"]', step: 0 }])
+        const stored = () =>
+            (JSON.parse(window.sessionStorage.getItem('app-simulator-tour') ?? '{}') as { misses?: unknown[] })
+                .misses ?? []
+        const deadline = Date.now() + 8_000
+        while (stored().length === 0 && Date.now() < deadline) await act(() => sleep(50))
+        expect(stored()).toContainEqual({ action: 'click', target: '[data-testid="app-go"]', step: 0 })
     })
 
     it('drops the blur under reduced motion and keeps the dim', async () => {
