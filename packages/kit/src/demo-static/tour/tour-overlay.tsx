@@ -30,12 +30,12 @@ import {
  * host should mount ONE node beside the Simulator panel rather than remember four.
  *
  * Z-INDEX BUDGET (the panel's pill sits at 1000): backdrop 1100, spotlit target 1150 (set inline by
- * the engine), shield 1190, bar 1200, guard prompt 1250, cursor 1300. The cursor stays above the bar so it can
+ * ./spotlight.tsx), shield 1190, bar 1200, guard prompt 1250, cursor 1300. The cursor stays above the bar so it can
  * visibly travel over it.
  *
  * THE BAR HAS ONE HEIGHT (safeinsights/sssb#626), `--sssb-tour-bar-height` (./tokens.ts), whatever the step says:
  * the buttons never move under a longer narration (it scrolls inside the bar) or a hint (it sits in a strip above the
- * bar, never in it), and the page keeps that much clear under it. Every colour is a token (#625).
+ * bar, never in it), and the page keeps that much clear under it. The colours that make up its look are tokens (#625).
  */
 
 export interface TourOverlayProps {

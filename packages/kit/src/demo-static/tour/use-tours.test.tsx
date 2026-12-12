@@ -1724,7 +1724,7 @@ describe('useTours, the cast switcher keeps its tiles the same (safeinsights/sss
         expect(b.textContent).toBe('Now')
         expect(a.style.visibility).toBe('hidden')
         expect(b.style.visibility).toBe('visible')
-        // The tiles are as tall as each other, whoever is current.
+        // Every tile is set to its row's height, whoever is current (the e2e spec measures it).
         for (const person of ['person-a', 'person-b'])
             expect(byTestId(`tour-cast-${person}`)!.style.height).toBe('100%')
         // The address reads as itself, with a place to break before the @ and each dot, and never one mid-word.

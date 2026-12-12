@@ -14,7 +14,7 @@
   while the Tours tab's new "Show tour problems" switch is on (off by default, kept in the browser like Fast); the run
   report then says only that the tour finished. The bar always carries `data-step-misses` and the report
   `data-misses`, which is what a CI walkthrough reads.
-- The tour's colours are CSS custom properties, `--sssb-tour-<name>`, each defaulting to the colour it has always been:
+- The tour's colours are CSS custom properties, `--sssb-tour-<name>`, each with a default of the tour's own:
   the bar (`bar-bg`, `bar-fg`, `bar-muted`, `bar-border`), the scrim, the halo, the cursor's ring, the dialogs and
   cards (`dialog-bg`, `dialog-fg`, `dialog-muted`, `dialog-border`, `dialog-backdrop`, `tile-bg`, `accent`) and the
   simulated-email banner (`banner-bg`, `banner-fg`).

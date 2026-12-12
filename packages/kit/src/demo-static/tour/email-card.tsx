@@ -11,7 +11,7 @@ import { Field, STAGE_Z, TourDialog } from './tour-stage'
 
 /**
  * The email card (`showEmail`): the email the world sent, as the world has it, over the blurred app. Moved out of
- * ./tour-stage.tsx as it was; `actions` is the stage's Continue button, which the overlay builds for every card.
+ * ./tour-stage.tsx without change (the theme tokens came after); `actions` is the stage's Continue button, which the overlay builds for every card.
  * Everything on it is the world's own data: the body is the caught email itself, in a frame that runs no script and
  * takes no pointer or focus, so the card can be read and never used.
  */

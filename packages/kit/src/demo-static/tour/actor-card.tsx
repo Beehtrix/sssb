@@ -10,7 +10,7 @@ import { STAGE_Z, StageJob, TourDialog } from './tour-stage'
 
 /**
  * The actor card (`showActor`): one of the app's Simulator actors at work, its log as it writes it and, with a job,
- * the job it works. Moved out of ./tour-stage.tsx as it was; `actions` is the stage's Continue button, which the
+ * the job it works. Moved out of ./tour-stage.tsx without change (the theme tokens came after); `actions` is the stage's Continue button, which the
  * overlay builds for every card.
  */
 export function TourActorCard({

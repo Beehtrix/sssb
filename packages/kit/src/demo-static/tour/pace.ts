@@ -76,8 +76,9 @@ export function tourPace(): Readonly<TourPace> {
 }
 
 /**
- * Set the pace: the defaults with `overrides` on top, or the defaults alone when there are none. The engine calls it
- * as a tour begins and clears it when the tour ends, so one tour's pace is never the next one's.
+ * Set the pace: the defaults with `overrides` on top, or the defaults alone when there are none. Whatever sets a pace
+ * per tour sets it as the tour begins and clears it when the tour ends, so one tour's pace is never the next one's
+ * (nothing in the engine does yet).
  */
 export function setTourPace(overrides?: Partial<TourPace>) {
     pace = overrides ? { ...DEFAULT_PACE, ...overrides } : DEFAULT_PACE

@@ -114,8 +114,8 @@ const NOT_RENDERED = new Set(['SCRIPT', 'STYLE', 'LINK', 'META', 'TEMPLATE', 'NO
 /**
  * While the shield guards, the app (and the Simulator panel) is hidden from assistive technology: an activation
  * from a screen reader does not hit-test, so the shield alone would let it press an app control (safeinsights/sssb#581).
- * Every sibling of the path to the tour's own controls (the bar, the report, a dialog) gets `aria-hidden`, so the controls
- * stay outside what is hidden wherever the host mounts them. Never `inert`: that would refuse the driver's `focus()`
+ * Every sibling of the path to the tour's own controls (the bar, the report, a dialog), or to the shield while none is up
+ * yet, gets `aria-hidden`, so the controls stay outside what is hidden wherever the host mounts them. Never `inert`: that would refuse the driver's `focus()`
  * before it types. A node the page adds later is hidden too; what this hid is shown again when the guard goes.
  */
 function useHiddenFromAssistiveTech(shield: { current: Element | null }) {

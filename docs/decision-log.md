@@ -13586,8 +13586,8 @@ slices that follow each own different files.
   tab's "Show tour problems" is on, kept in `localStorage` (`app-simulator-tour-problems`) like Fast. The bar always
   carries `data-step-misses`, the report `data-misses`, and with problems off the report says only that the tour
   finished (always teal, so a viewer cannot read a red one). Rejected: showing misses only in a development build, which
-  leaves the static demo (one file, mailed to a stakeholder) exactly as it was; a `?problems` query parameter, which
-  the Simulator's own preferences (Fast, the panel's state) do not use.
+  leaves the static demo (one file, mailed to a stakeholder) exactly as it was; a `?problems` query parameter, where Fast, the
+  same kind of preference, is already kept in `localStorage`.
 - **The same miss on two steps is two misses.** The engine used to drop a miss whose action and target it had seen
   before, anywhere in the run. Now it drops one it has seen on the same step (a Back, a re-run), so the report's count is
   a count of places a tour broke. Rejected: keeping the run-wide dedupe, which would hide the second step's miss from
@@ -13598,7 +13598,7 @@ slices that follow each own different files.
   keyframes cannot hold a `var()`, so the spotlight reads the property's computed value from its target when it lights
   and builds the ring and glow from it with `color-mix` (alpha 75%, 50%, 35% and 22%, as before). Text that used a
   Mantine grey (`gray.0` to `gray.5`) now takes the bar's or the dialog's foreground or muted token, so an app that
-  makes a card light can make its text dark: the greys lightened by a shade or two at most. What stays as it was: the
+  makes a card light can make its text dark: the greys move a shade or two, lighter for the primary text and darker for a few secondary lines. What stays as it was: the
   status colours (a miss's red, the report's teal, a hint's yellow), which say what a thing is and not what the app
   looks like; the shadows; the cursor arrow; and the email body's white page, which is the email's own canvas.
   Rejected: a `theme` prop through both hosts and the overlay, which needs plumbing in each host for what an app's

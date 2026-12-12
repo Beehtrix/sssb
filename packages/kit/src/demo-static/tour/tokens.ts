@@ -2,11 +2,12 @@
  * The tour's THEME TOKENS: the colours and the one size an app may restyle the tour chrome with (safeinsights/sssb#625).
  *
  * Each is a CSS custom property, `--sssb-tour-<name>`, read as `var(--sssb-tour-<name>, <default>)`, so SSSB still ships
- * no global CSS: an app sets the properties it wants in its own stylesheet (on `:root`, or on any ancestor of the
- * overlay), without `!important`, and a property it leaves unset is the colour the tour has always been. Every colour in
- * the bar, the report, the scrim, the halo, the cursor's ring, the dialogs and the stage's cards comes through here.
- * What stays as it was: the status colours (a miss's red, the report's teal, a hint's yellow), which say what a thing
- * is and not what the app looks like, and the shadows.
+ * no global CSS: an app sets the properties it wants in its own stylesheet, on `:root` (the page's bottom padding reads
+ * `bar-height` on `body`, and the halo reads its colour from the spotlit element, so a property set below those does not
+ * reach them), without `!important`, and a property it leaves unset takes its default below. The colours of the bar, the
+ * report, the scrim, the halo, the cursor's ring, the dialogs and the stage's cards come through here. What stays
+ * literal: the status colours (a miss's red, the report's teal, a hint's yellow), which say what a thing is and not what
+ * the app looks like, the shadows, the cursor arrow's own fill and stroke, and the white page an email's body is drawn on.
  *
  * The bar group: `bar-bg`, `bar-fg`, `bar-muted` and `bar-border`, and `bar-height`, which is the bar's whole height
  * (see ./tour-overlay.tsx) and the room the page keeps clear under it. The page group: `scrim` (the dim over the app

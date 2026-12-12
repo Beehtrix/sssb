@@ -9,8 +9,9 @@ import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
 /**
  * The SPOTLIGHT: what a step's `spotlight` selector does to the page. `useSpotlight` is the engine's effect (it finds
  * the target, haloes it and reports whether it is lit); `SpotlightScrim` is the dimming layer the overlay draws while
- * it is. Both are moved out of ./use-tours.tsx and ./tour-overlay.tsx as they were, so the one slice that changes how
- * a target is lit has a file of its own.
+ * it is. Both were moved out of ./use-tours.tsx and ./tour-overlay.tsx without change (the commit that did it changed
+ * nothing else), so the slice that changes how a target is lit has a file of its own; the theme tokens (./tokens.ts)
+ * came after.
  */
 
 /** How long the spotlight effect waits for its target before calling it a miss. */

@@ -244,7 +244,8 @@ function atTourControl(event: Event): boolean {
 }
 
 /**
- * What the keyboard guard does with a key aimed at the page (never at the tour's own controls) while a tour runs.
+ * What the keyboard guard does with a key while a tour runs. A key aimed at the tour's own controls passes, but for an
+ * accesskey chord, which is held wherever focus is.
  * - Enter is Next (the ghost may leave focus in an app field, where Enter would submit it), once per press: a held
  *   Enter's repeats are held, so it cannot run every step's submissions in turn.
  * - Esc offers to leave.

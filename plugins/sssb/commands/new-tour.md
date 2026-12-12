@@ -85,7 +85,7 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
    the browser). Turn it on while you write a tour: the bar then names what the step did not find, in a strip above it,
    and the report lists everything.
 9. **Make the bar look like the app** with the tour's theme tokens: custom properties you set in the app's own stylesheet
-   (on `:root`, say), without `!important`. A property you leave unset is the colour the tour has always been:
+   (on `:root`, say), without `!important`. A property you leave unset takes the tour's own default:
     - the bar: `--sssb-tour-bar-bg`, `--sssb-tour-bar-fg`, `--sssb-tour-bar-muted`, `--sssb-tour-bar-border`, and
       `--sssb-tour-bar-height` (default `76px`), the bar's whole height on every step. A longer narration scrolls inside
       it, and what a step says besides the narration (the derail hint, a miss) sits in a strip above it. The page keeps
