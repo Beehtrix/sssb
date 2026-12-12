@@ -20,6 +20,9 @@ test('the actions inside one card move the page at most once', async ({ page }) 
     test.setTimeout(180_000)
     expect(STEP, 'the ticket tour has its webhook step').toBeGreaterThan(0)
     await page.goto(indexUrl)
+    // Room below every page, so a driver that centred its targets would move the page for each (on a page that ends
+    // just under the card, every scroll would stop at its bottom and prove nothing).
+    await page.addStyleTag({ content: "body::after { content: ''; display: block; height: 1500px; }" })
     await page.getByTestId('simulator-pill').click()
     await page.getByTestId('simulator-tab-tours').click()
     await page.getByTestId('tour-fast').click()
