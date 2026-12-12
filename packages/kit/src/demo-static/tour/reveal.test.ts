@@ -1,0 +1,166 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { freeBand, inBand, isRevealed, pointUnderBar, reveal, topInset } from './reveal'
+
+/**
+ * The free band and the one move (safeinsights/sssb#618, #634), against stubbed rects: happy-dom has no layout, so each
+ * element here says where it is.
+ */
+
+function rectOf(top: number, height: number, left = 100, width = 300): DOMRect {
+    return {
+        top,
+        bottom: top + height,
+        left,
+        right: left + width,
+        width,
+        height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+    } as DOMRect
+}
+
+/** An element at a stubbed place: `where()` is read on every call, so a test can move it. */
+function placed(where: () => DOMRect, attrs: Record<string, string> = {}): HTMLElement {
+    const el = document.createElement('div')
+    for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value)
+    el.getBoundingClientRect = where
+    document.body.append(el)
+    return el
+}
+
+const viewport = () => window.innerHeight
+
+function withBar(height = 76): HTMLElement {
+    return placed(() => rectOf(viewport() - height, height, 0, window.innerWidth), { 'data-testid': 'tour-bar' })
+}
+
+const originalElementsFromPoint = document.elementsFromPoint
+
+afterEach(() => {
+    document.body.replaceChildren()
+    document.documentElement.style.removeProperty('scroll-padding-top')
+    document.elementsFromPoint = originalElementsFromPoint
+})
+
+describe('inBand', () => {
+    const band = { top: 60, bottom: 700 }
+
+    it('holds a target that fits when all of it is inside, and not when any of it is out', () => {
+        expect(inBand({ top: 60, bottom: 200 }, band)).toBe(true)
+        expect(inBand({ top: 500, bottom: 700 }, band)).toBe(true)
+        expect(inBand({ top: 40, bottom: 200 }, band)).toBe(false) // under the header
+        expect(inBand({ top: 600, bottom: 720 }, band)).toBe(false) // under the bar
+    })
+
+    it('holds a taller target when its top is in the band and it fills half of it', () => {
+        expect(inBand({ top: 80, bottom: 1500 }, band)).toBe(true)
+        expect(inBand({ top: 380, bottom: 1500 }, band)).toBe(true) // exactly half
+        expect(inBand({ top: 500, bottom: 1500 }, band)).toBe(false) // under half shows
+        expect(inBand({ top: 20, bottom: 1500 }, band)).toBe(false) // its top is behind the header
+    })
+})
+
+describe('the free band', () => {
+    it('runs from the top of the viewport to the top of the tour bar', () => {
+        withBar(76)
+        const target = placed(() => rectOf(300, 40))
+        expect(freeBand(target)).toEqual({ top: 0, bottom: viewport() - 76 })
+    })
+
+    it('starts below a fixed header over the target, and ignores the tour’s own layers', () => {
+        const header = placed(() => rectOf(0, 64, 0, window.innerWidth))
+        header.style.position = 'fixed'
+        // The shield covers the whole viewport and is fixed: it must never count as a header.
+        const shield = placed(() => rectOf(0, viewport(), 0, window.innerWidth), { 'data-testid': 'tour-shield' })
+        shield.style.position = 'fixed'
+        const target = placed(() => rectOf(300, 40))
+        document.elementsFromPoint = () => [shield, header, document.body]
+        expect(topInset(target)).toBe(64)
+    })
+
+    it('does not count a header the target sits in, or a side panel the height of the viewport', () => {
+        const header = placed(() => rectOf(0, 64, 0, window.innerWidth))
+        header.style.position = 'sticky'
+        const inHeader = document.createElement('button')
+        inHeader.getBoundingClientRect = () => rectOf(10, 40)
+        header.append(inHeader)
+        const panel = placed(() => rectOf(0, viewport(), 700, 300))
+        panel.style.position = 'sticky'
+        document.elementsFromPoint = () => [inHeader, header, panel, document.body]
+        expect(topInset(inHeader)).toBe(0)
+    })
+
+    it("uses the root's scroll-padding-top when an app sets one", () => {
+        document.documentElement.style.setProperty('scroll-padding-top', '90px')
+        const target = placed(() => rectOf(300, 40))
+        document.elementsFromPoint = () => [document.body]
+        expect(topInset(target)).toBe(90)
+    })
+})
+
+describe('reveal', () => {
+    it('does not scroll a target already in the band', async () => {
+        withBar()
+        const target = placed(() => rectOf(200, 40))
+        const scroll = vi.fn()
+        target.scrollIntoView = scroll
+        expect(isRevealed(target)).toBe(true)
+        expect(await reveal(target)).toEqual({ scrolled: false, underBar: false })
+        expect(scroll).not.toHaveBeenCalled()
+    })
+
+    it('makes one move for a target out of the band: nearest when it fits, clear of the bar, margins put back', async () => {
+        withBar(76)
+        let top = 900
+        const target = placed(() => rectOf(top, 40))
+        target.style.scrollMarginTop = '3px'
+        const calls: Array<{ options: ScrollIntoViewOptions; marginBottom: string }> = []
+        target.scrollIntoView = ((options: ScrollIntoViewOptions) => {
+            calls.push({ options, marginBottom: target.style.scrollMarginBottom })
+            top = 400
+        }) as typeof target.scrollIntoView
+        expect(await reveal(target)).toEqual({ scrolled: true, underBar: false })
+        expect(calls).toHaveLength(1)
+        expect(calls[0]!.options.block).toBe('nearest')
+        // The bar's height and a little air, while the move is made.
+        expect(calls[0]!.marginBottom).toBe(`${76 + 8}px`)
+        expect(target.style.scrollMarginTop).toBe('3px')
+        expect(target.style.scrollMarginBottom).toBe('')
+    })
+
+    it('aligns a target taller than the band to its start', async () => {
+        withBar()
+        let top = -400
+        const target = placed(() => rectOf(top, 2000))
+        let block: ScrollLogicalPosition | undefined
+        target.scrollIntoView = ((options: ScrollIntoViewOptions) => {
+            block = options.block
+            top = 8
+        }) as typeof target.scrollIntoView
+        expect(await reveal(target)).toEqual({ scrolled: true, underBar: false })
+        expect(block).toBe('start')
+    })
+
+    it('answers under the bar for a target stuck to the foot of the viewport', async () => {
+        withBar(76)
+        // A sticky footer: no scroll moves it.
+        const target = placed(() => rectOf(viewport() - 40, 40))
+        target.scrollIntoView = vi.fn()
+        expect(await reveal(target)).toEqual({ scrolled: true, underBar: true })
+    })
+
+    it('says whether a point is under the bar', () => {
+        withBar(76)
+        expect(pointUnderBar(200, viewport() - 10)).toBe(true)
+        expect(pointUnderBar(200, viewport() - 100)).toBe(false)
+    })
+
+    it('leaves a target with no layout alone', async () => {
+        const target = placed(() => rectOf(0, 0, 0, 0))
+        const scroll = vi.fn()
+        target.scrollIntoView = scroll
+        expect(await reveal(target)).toEqual({ scrolled: false, underBar: false })
+        expect(scroll).not.toHaveBeenCalled()
+    })
+})

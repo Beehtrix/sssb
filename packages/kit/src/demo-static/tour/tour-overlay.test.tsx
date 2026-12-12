@@ -1,0 +1,149 @@
+import { MantineProvider } from '@mantine/core'
+import { NextIntlClientProvider } from 'next-intl'
+import { act, type ReactNode } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, describe, expect, it } from 'vitest'
+import enFramework from '../../i18n/messages/en.json'
+import { setDriverSpeed } from './pace'
+import { CLEARANCE_PROPERTY, Presence, TourOverlay, type TourOverlayProps } from './tour-overlay'
+
+/**
+ * What the overlay adds around the cards and the bar (safeinsights/sssb#632, #634): a card fades out kept on screen and
+ * inert, and the bar's height is published for an app's own footer while a tour runs.
+ */
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const byTestId = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+
+let root: Root | null = null
+
+async function render(node: ReactNode) {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    if (!root) {
+        const container = document.createElement('div')
+        document.body.append(container)
+        root = createRoot(container)
+    }
+    await act(async () => {
+        root!.render(
+            <NextIntlClientProvider locale="en" messages={enFramework}>
+                <MantineProvider>{node}</MantineProvider>
+            </NextIntlClientProvider>,
+        )
+    })
+}
+
+afterEach(async () => {
+    await act(async () => root?.unmount())
+    root = null
+    document.body.replaceChildren()
+    setDriverSpeed(1)
+})
+
+/** A card the way a `TourDialog` is one: a single backdrop element, with the card inside it. */
+const Card = ({ label }: { label: string }) => (
+    <div data-testid="probe-backdrop">
+        <button type="button" data-testid="probe-card">
+            {label}
+        </button>
+    </div>
+)
+
+describe('Presence', () => {
+    it('keeps a card on screen, inert, while it fades out, then takes it away', async () => {
+        await render(<Presence value="one">{(label) => <Card label={label} />}</Presence>)
+        expect(byTestId('probe-card')!.textContent).toBe('one')
+
+        await render(<Presence value={null}>{(label: string) => <Card label={label} />}</Presence>)
+        // Going: still there, showing what it showed, and out of reach.
+        expect(byTestId('probe-card')!.textContent).toBe('one')
+        const wrapper = byTestId('probe-backdrop')!.parentElement!
+        expect(wrapper.hasAttribute('inert')).toBe(true)
+        expect(wrapper.getAttribute('data-leaving')).toBe('true')
+        await act(() => sleep(260))
+        expect(byTestId('probe-card')).toBeNull()
+    })
+
+    it('replaces a card that is going with the next one at once', async () => {
+        await render(<Presence value="one">{(label) => <Card label={label} />}</Presence>)
+        await render(<Presence value={null}>{(label: string) => <Card label={label} />}</Presence>)
+        await render(<Presence value="two">{(label) => <Card label={label} />}</Presence>)
+        expect(byTestId('probe-card')!.textContent).toBe('two')
+        expect(byTestId('probe-backdrop')!.parentElement!.hasAttribute('inert')).toBe(false)
+        await act(() => sleep(260))
+        expect(byTestId('probe-card')!.textContent).toBe('two')
+    })
+
+    it('takes a card away at once where the fade would not be seen (Fast)', async () => {
+        setDriverSpeed(0.02)
+        await render(<Presence value="one">{(label) => <Card label={label} />}</Presence>)
+        await render(<Presence value={null}>{(label: string) => <Card label={label} />}</Presence>)
+        expect(byTestId('probe-card')).toBeNull()
+    })
+})
+
+function overlayProps(overrides: Partial<TourOverlayProps> = {}): TourOverlayProps {
+    const none = () => undefined
+    return {
+        active: true,
+        stepIndex: 0,
+        total: 2,
+        narration: 'narration',
+        advancing: false,
+        spotlit: false,
+        misses: [],
+        showProblems: false,
+        derailed: false,
+        report: null,
+        onNext: none,
+        onBack: none,
+        onExit: none,
+        onResume: none,
+        onDismissReport: none,
+        shielded: true,
+        onShieldPoint: none,
+        guardPrompt: false,
+        onGuardContinue: none,
+        onGuardLeave: none,
+        fast: false,
+        onFastChange: none,
+        cast: null,
+        card: null,
+        onStageEscape: none,
+        ...overrides,
+    }
+}
+
+describe('the overlay', () => {
+    it("publishes the bar's height as --sssb-tour-clearance while a tour runs, and takes it away after", async () => {
+        const original = HTMLElement.prototype.getBoundingClientRect
+        HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
+            const height = this.dataset.testid === 'tour-bar' ? 76 : 0
+            return { top: 0, left: 0, right: 0, bottom: height, width: 0, height, x: 0, y: 0, toJSON: () => ({}) }
+        }
+        try {
+            await render(<TourOverlay {...overlayProps()} />)
+            expect(document.documentElement.style.getPropertyValue(CLEARANCE_PROPERTY)).toBe('76px')
+            await render(<TourOverlay {...overlayProps({ active: false, shielded: false })} />)
+            expect(document.documentElement.style.getPropertyValue(CLEARANCE_PROPERTY)).toBe('')
+        } finally {
+            HTMLElement.prototype.getBoundingClientRect = original
+        }
+    })
+
+    it('keeps one light mounted for the whole tour, hidden while nothing is lit', async () => {
+        await render(<TourOverlay {...overlayProps()} />)
+        expect(byTestId('tour-spotlight')!.style.visibility).toBe('hidden')
+        await render(<TourOverlay {...overlayProps({ spotlit: true })} />)
+        expect(byTestId('tour-spotlight')!.getAttribute('data-lit')).toBe('true')
+    })
+
+    it("fades the guard's prompt out, kept inert, at presentation speed", async () => {
+        await render(<TourOverlay {...overlayProps({ guardPrompt: true })} />)
+        expect(byTestId('tour-guard')).not.toBeNull()
+        await render(<TourOverlay {...overlayProps({ guardPrompt: false })} />)
+        expect(byTestId('tour-guard-backdrop')!.parentElement!.hasAttribute('inert')).toBe(true)
+        await act(() => sleep(260))
+        expect(byTestId('tour-guard')).toBeNull()
+    })
+})

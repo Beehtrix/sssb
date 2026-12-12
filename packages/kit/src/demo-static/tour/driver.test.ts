@@ -1,0 +1,114 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { TourMiss } from './contracts'
+import { CURSOR_ID, runScript } from './driver'
+import { setDriverSpeed } from './pace'
+
+/**
+ * The driver's reach (safeinsights/sssb#618, #634): every action reveals its target the least it takes, and a target the
+ * tour bar covers is a miss, its press never made. happy-dom has no layout, so each element says where it is.
+ */
+
+function rectOf(top: number, height = 40, left = 100, width = 200): DOMRect {
+    return {
+        top,
+        bottom: top + height,
+        left,
+        right: left + width,
+        width,
+        height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+    } as DOMRect
+}
+
+function placed(where: () => DOMRect, attrs: Record<string, string> = {}, tag = 'button'): HTMLElement {
+    const el = document.createElement(tag)
+    for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value)
+    el.getBoundingClientRect = where
+    document.body.append(el)
+    return el
+}
+
+const viewport = () => window.innerHeight
+
+function setUp() {
+    setDriverSpeed(0.02)
+    placed(() => rectOf(viewport() - 76, 76, 0, window.innerWidth), { 'data-testid': 'tour-bar' }, 'aside')
+    const cursor = placed(() => rectOf(0, 0, 0, 0), { id: CURSOR_ID }, 'div')
+    return { cursor }
+}
+
+afterEach(() => {
+    document.body.replaceChildren()
+    setDriverSpeed(1)
+})
+
+describe('the driver and the tour bar', () => {
+    it('presses a target in view without scrolling it', async () => {
+        setUp()
+        const target = placed(() => rectOf(300), { id: 'go' })
+        const scroll = vi.fn()
+        target.scrollIntoView = scroll
+        const clicks = vi.fn()
+        target.addEventListener('click', clicks)
+        const misses: TourMiss[] = []
+        await runScript([['click', '#go']], (miss) => misses.push(miss))
+        expect(misses).toEqual([])
+        expect(clicks).toHaveBeenCalledTimes(1)
+        expect(scroll).not.toHaveBeenCalled()
+    })
+
+    it('records a target stuck under the bar as a miss, and never presses it', async () => {
+        setUp()
+        // A sticky footer's button: no scroll takes it out from under the bar.
+        const target = placed(() => rectOf(viewport() - 50), { id: 'foot' })
+        target.scrollIntoView = vi.fn()
+        const clicks = vi.fn()
+        target.addEventListener('click', clicks)
+        const misses: TourMiss[] = []
+        await runScript([['click', '#foot']], (miss) => misses.push(miss))
+        expect(misses).toEqual([{ action: 'click', target: '#foot (under the tour bar)' }])
+        expect(clicks).not.toHaveBeenCalled()
+    })
+
+    it('does not press a target the page moved under the bar after it was revealed', async () => {
+        const { cursor } = setUp()
+        let top = 300
+        const target = placed(() => rectOf(top), { id: 'drift' })
+        const clicks = vi.fn()
+        target.addEventListener('click', clicks)
+        // The cursor lands on it, and then the page shifts it down under the bar before the press.
+        new MutationObserver(() => {
+            if (cursor.style.opacity === '1') top = viewport() - 30
+        }).observe(cursor, { attributes: true })
+        const misses: TourMiss[] = []
+        await runScript([['click', '#drift']], (miss) => misses.push(miss))
+        expect(misses).toEqual([{ action: 'click', target: '#drift (under the tour bar)' }])
+        expect(clicks).not.toHaveBeenCalled()
+    })
+
+    it('scrolls a target out of view once, clear of the bar', async () => {
+        setUp()
+        let top = 1200
+        const target = placed(() => rectOf(top), { id: 'far' })
+        const scroll = vi.fn((options: ScrollIntoViewOptions) => {
+            expect(options.block).toBe('nearest')
+            top = 400
+        })
+        target.scrollIntoView = scroll as unknown as typeof target.scrollIntoView
+        const clicks = vi.fn()
+        target.addEventListener('click', clicks)
+        const misses: TourMiss[] = []
+        await runScript(
+            [
+                ['click', '#far'],
+                ['click', '#far'],
+            ],
+            (miss) => misses.push(miss),
+        )
+        expect(misses).toEqual([])
+        expect(scroll).toHaveBeenCalledTimes(1)
+        expect(clicks).toHaveBeenCalledTimes(2)
+    })
+})
