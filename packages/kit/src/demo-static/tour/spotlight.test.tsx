@@ -223,14 +223,18 @@ describe('the motion between two targets', () => {
 })
 
 describe('the covered check', () => {
-    it('passes the target, what is inside it, and an ancestor that answers for it', () => {
+    it('passes the target and what is inside it, and an ancestor only for a target hit testing passes through', () => {
         const parent = placed(() => rectOf(100, 40, 200, 400))
         const target = placed(() => rectOf(120, 60), {}, parent)
         const inside = document.createElement('span')
         target.append(inside)
         document.elementsFromPoint = () => [inside, target, parent, document.body]
         expect(isCovered(target)).toBe(false)
+        // The parent answering at the target's middle: its own overlay (a ::after) is over the target...
         document.elementsFromPoint = () => [parent, document.body]
+        expect(isCovered(target)).toBe(true)
+        // ...unless the target takes no pointer, and the parent answers for it.
+        target.style.pointerEvents = 'none'
         expect(isCovered(target)).toBe(false)
     })
 

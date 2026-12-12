@@ -26,8 +26,9 @@ import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
  * control; with reduced motion there is neither, and the light just moves.
  *
  * Once the hole is up on its target it checks that the viewer can see it: the first element at the target's middle,
- * past the tour's own layers, must be the target, inside it, or one of its ancestors (a target that takes no pointer
- * lets its parent answer). Anything else covers it, which is a miss (`… (covered)`), and so is a target the tour bar
+ * past the tour's own layers, must be the target or inside it; one of its ancestors counts only for a target that takes
+ * no pointer (`pointer-events: none`, or inert), which hit testing passes through. Anything else covers it (an ancestor's
+ * own overlay, a `::after`, included), which is a miss (`… (covered)`), and so is a target the tour bar
  * still covers after its reveal (`… (under the tour bar)`).
  */
 
@@ -196,8 +197,9 @@ export function mayGlide(from: Element, to: Element): boolean {
 }
 
 /**
- * Whether something of the app covers `target` at its middle: the first element there past the tour's own layers is
- * neither the target, inside it, nor one of its ancestors. False where there is no layout to ask.
+ * Whether something of the app covers `target` at its middle: the first element there past the tour's own layers is not
+ * the target or inside it (nor, for a target hit testing passes through, one of its ancestors). False where there is no
+ * layout to ask.
  */
 export function isCovered(target: Element): boolean {
     if (typeof document.elementsFromPoint !== 'function') return false
@@ -207,7 +209,18 @@ export function isCovered(target: Element): boolean {
     const y = Math.min(Math.max(r.top + r.height / 2, 0), window.innerHeight - 1)
     const first = document.elementsFromPoint(x, y).find((element) => !isTourLayer(element))
     if (!first) return false
-    return !(target.contains(first) || first.contains(target))
+    if (target.contains(first)) return false
+    return !(first.contains(target) && passesHits(target))
+}
+
+/** Whether hit testing passes through `target`, so an ancestor answers for it. */
+function passesHits(target: Element): boolean {
+    if (target.closest('[inert]')) return true
+    try {
+        return getComputedStyle(target).pointerEvents === 'none'
+    } catch {
+        return false
+    }
 }
 
 const ease = (t: number) => 1 - (1 - t) ** 3
