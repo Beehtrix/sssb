@@ -183,6 +183,7 @@ export function SimulatorHost({
     locale,
     extraTabs,
     coachmark,
+    mailFrom,
     children,
 }: {
     locale: string
@@ -197,6 +198,12 @@ export function SimulatorHost({
      * layout passes `{ placement }` or `false` there, and wraps the host in a client component to pass a function.
      */
     coachmark?: CoachmarkSetting | undefined
+    /**
+     * Who the app's email comes from, as `Name <address>` (the sender a real deployment's email port is configured
+     * with): the From line of the email card a tour shows (`showEmail`). Left out, the card has no From line. The static
+     * demo's `DemoShell` takes the same prop.
+     */
+    mailFrom?: string | undefined
     children: ReactNode
 }) {
     const t = useTranslations('simulator')
@@ -272,6 +279,7 @@ export function SimulatorHost({
                 if (!body) throw new Error('jobs unavailable')
                 return body.jobs
             },
+            mailFrom,
         },
     })
 

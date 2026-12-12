@@ -10,13 +10,15 @@ import { TourEmailCard } from './email-card'
 import { SpotlightScrim } from './spotlight'
 import { colorAlpha, tourToken } from './tokens'
 import {
-    type CastTile,
+    type CastStageView,
     PROMPT_Z,
     type StageCardView,
     stopPress,
     TOUR_CONTROL_ATTR,
     TourCastStage,
     TourDialog,
+    TourIntroCard,
+    type TourIntroView,
     TourJobCard,
     TourShield,
 } from './tour-stage'
@@ -61,6 +63,8 @@ export interface TourOverlayProps {
      *  still true. Cleared by the viewer. */
     report: { steps: number; misses: TourMiss[] } | null
     onNext: () => void
+    /** Whether there is somewhere to go back to (an earlier step, or the tour's opening page). */
+    canBack: boolean
     onBack: () => void
     onExit: () => void
     onResume: () => void
@@ -76,8 +80,11 @@ export interface TourOverlayProps {
     /** The Fast switch, here as well as on the Tours tab: the shield covers the panel while a tour runs. */
     fast: boolean
     onFastChange: (value: boolean) => void
-    /** The cast switcher, while a `switchTo` is on stage: its tiles, the pick, and what a tile's press does. */
-    cast: { tiles: CastTile[]; target: string } | null
+    /** The cast switcher, while a `switchTo` is on stage: its tiles, the pick, and a switch scene's reason. A waiting
+     *  scene's Continue is `onNext`. */
+    cast: CastStageView | null
+    /** The tour's opening page, while it is up. Its Start is `onNext`. */
+    intro: TourIntroView | null
     /** A show action's card (`showEmail`, `showJob`, `showActor`), while it is on stage. Its Continue is `onNext`. */
     card: StageCardView | null
     /** Esc on a stage card: the guard's prompt, as anywhere else in a tour. */
@@ -113,11 +120,10 @@ function TourStageCard({
             {t('tourStageContinue')}
         </Button>
     )
-    if (card.variant === 'email') return <TourEmailCard email={card.email} actions={actions} onEscape={onEscape} />
+    // The whole view, so a card can show every string the engine resolved for it.
+    if (card.variant === 'email') return <TourEmailCard {...card} actions={actions} onEscape={onEscape} />
     if (card.variant === 'job') return <TourJobCard job={card.job} actions={actions} onEscape={onEscape} />
-    return (
-        <TourActorCard title={card.title} entries={card.entries} job={card.job} actions={actions} onEscape={onEscape} />
-    )
+    return <TourActorCard {...card} actions={actions} onEscape={onEscape} />
 }
 
 const barBase = {
@@ -163,6 +169,7 @@ export function TourOverlay({
     derailed,
     report,
     onNext,
+    canBack,
     onBack,
     onExit,
     onResume,
@@ -175,6 +182,7 @@ export function TourOverlay({
     fast,
     onFastChange,
     cast,
+    intro,
     card,
     onStageEscape,
     onToggleSimulator,
@@ -228,7 +236,12 @@ export function TourOverlay({
             {shielded ? <TourShield onPoint={onShieldPoint} /> : null}
 
             {/* The stage (safeinsights/sssb#522): a card on the shield's layer. Esc there is the guard's prompt. */}
-            {active && cast ? <TourCastStage tiles={cast.tiles} target={cast.target} onEscape={onStageEscape} /> : null}
+            {active && cast ? (
+                <TourCastStage {...cast} onContinue={onNext} continueDisabled={advancing} onEscape={onStageEscape} />
+            ) : null}
+            {active && intro ? (
+                <TourIntroCard {...intro} onStart={onNext} startDisabled={advancing} onEscape={onStageEscape} />
+            ) : null}
             {active && card ? (
                 <TourStageCard card={card} onContinue={onNext} continueDisabled={advancing} onEscape={onStageEscape} />
             ) : null}
@@ -361,7 +374,7 @@ export function TourOverlay({
                                 size="xs"
                                 variant="default"
                                 data-testid="tour-back"
-                                disabled={stepIndex === 0 || advancing}
+                                disabled={!canBack || advancing}
                                 onClick={onBack}
                             >
                                 {t('tourBack')}

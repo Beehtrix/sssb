@@ -1,6 +1,6 @@
 'use client'
 
-import { Avatar, Box, FocusTrap, Group, SimpleGrid, Stack, Text } from '@mantine/core'
+import { Avatar, Box, Button, FocusTrap, Group, SimpleGrid, Stack, Text } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { type KeyboardEvent, type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState } from 'react'
 import { JobTimeline } from '../../components/job-timeline'
@@ -365,32 +365,71 @@ export interface CastTile {
 }
 
 /**
+ * The cast switcher as the engine puts it on stage: the tiles, the pick, and, for a switch scene
+ * (`TourStep.switchTo`), the tour's reason. `waiting` is a scene before the viewer's Next: the switcher shows its
+ * Continue, and no cursor has moved yet. Once Next is pressed the scene stays up, its reason with it, while the cursor
+ * picks the tile.
+ */
+export interface CastStageView {
+    tiles: CastTile[]
+    target: string
+    scene?: { reason: ReactNode; waiting: boolean } | undefined
+}
+
+/**
  * The cast switcher (`switchTo`): one big tile per cast member over the blurred app. The cursor picks the tile, and
  * the engine then makes the host's own switch, so the app's state matches what the viewer watched. The tiles are
  * presentational, never focusable or clickable: the tour drives them, and the guard's prompt is the viewer's way out
- * (Esc).
+ * (Esc). A switch scene adds the tour's reason, marks the pick "Next", and, until the viewer's Next, a Continue button
+ * that is the bar's Next.
  */
 export function TourCastStage({
     tiles,
     target,
+    scene,
+    onContinue,
+    continueDisabled,
     onEscape,
-}: {
-    tiles: CastTile[]
-    target: string
+}: CastStageView & {
+    onContinue: () => void
+    continueDisabled: boolean
     onEscape: () => void
 }) {
     const t = useTranslations('simulator')
     const next = tiles.find((tile) => tile.person === target)
     return (
-        <TourDialog testId="tour-stage-cast" heading={t('tourCastTitle')} zIndex={STAGE_Z} onEscape={onEscape}>
+        <TourDialog
+            testId="tour-stage-cast"
+            heading={t('tourCastTitle')}
+            zIndex={STAGE_Z}
+            onEscape={onEscape}
+            actions={
+                scene?.waiting ? (
+                    <Button
+                        size="xs"
+                        data-testid="tour-scene-continue"
+                        data-autofocus
+                        disabled={continueDisabled}
+                        onClick={onContinue}
+                    >
+                        {t('tourStageContinue')}
+                    </Button>
+                ) : undefined
+            }
+        >
             {next ? (
                 <Text
                     size="sm"
                     aria-live="polite"
-                    data-testid="tour-cast-switching"
+                    data-testid={scene ? 'tour-scene-next' : 'tour-cast-switching'}
                     style={{ color: tourToken('dialog-muted') }}
                 >
-                    {t('tourCastSwitching', { name: next.name })}
+                    {scene ? t('tourCastNext', { name: next.name }) : t('tourCastSwitching', { name: next.name })}
+                </Text>
+            ) : null}
+            {scene ? (
+                <Text size="sm" data-testid="tour-scene-reason" style={{ color: tourToken('dialog-fg') }}>
+                    {scene.reason}
                 </Text>
             ) : null}
             <SimpleGrid cols={Math.min(Math.max(tiles.length, 1), 3)} spacing="sm">
@@ -401,8 +440,14 @@ export function TourCastStage({
                         gap={6}
                         data-testid={`tour-cast-${tile.person}`}
                         data-current={tile.current ? 'true' : undefined}
+                        // A scene marks the pick before the cursor reaches it: a dashed accent edge, the same width.
+                        data-next={scene && tile.person === target ? 'true' : undefined}
                         style={{
-                            border: `1px solid ${tile.current ? tourToken('accent') : tourToken('dialog-border')}`,
+                            border: `1px ${scene && tile.person === target && !tile.current ? 'dashed' : 'solid'} ${
+                                tile.current || (scene && tile.person === target)
+                                    ? tourToken('accent')
+                                    : tourToken('dialog-border')
+                            }`,
                             borderRadius: 12,
                             padding: '18px 12px',
                             background: tourToken('tile-bg'),
@@ -440,11 +485,139 @@ export function TourCastStage({
     )
 }
 
-/** A card a show action put on stage (`showEmail`, `showJob`, `showActor`): what the world did, as the world has it. */
+/** A cast member as the intro card lists them: who they are in the world, and their part in this tour. */
+export interface IntroCastMember {
+    person: string
+    name: string
+    email: string
+    role: ReactNode
+}
+
+/** A tour's opening page (`TourDefinition.intro`), every string already resolved by the engine. */
+export interface TourIntroView {
+    title: ReactNode
+    summary: ReactNode
+    /** The app's intro text. */
+    text: ReactNode
+    /** How many steps the tour has. */
+    steps: number
+    cast: IntroCastMember[]
+}
+
+/**
+ * The opening page: the tour's title (the card's heading), its summary, its length, its cast, the app's text, and the
+ * kit's line on how a tour works. Its Start is the bar's Next; Esc is the guard's prompt, as on every stage card.
+ */
+export function TourIntroCard({
+    title,
+    summary,
+    text,
+    steps,
+    cast,
+    onStart,
+    startDisabled,
+    onEscape,
+}: TourIntroView & { onStart: () => void; startDisabled: boolean; onEscape: () => void }) {
+    const t = useTranslations('simulator')
+    return (
+        <TourDialog
+            testId="tour-intro"
+            heading={title}
+            zIndex={STAGE_Z}
+            onEscape={onEscape}
+            actions={
+                <Button
+                    size="xs"
+                    data-testid="tour-intro-start"
+                    data-autofocus
+                    disabled={startDisabled}
+                    onClick={onStart}
+                >
+                    {t('tourIntroStart')}
+                </Button>
+            }
+        >
+            <Text size="sm" style={{ color: tourToken('dialog-muted') }}>
+                {summary}
+            </Text>
+            <Text size="xs" fw={700} data-testid="tour-intro-length" style={{ color: tourToken('dialog-muted') }}>
+                {t('tourIntroLength', { count: steps })}
+            </Text>
+            <Text size="sm" data-testid="tour-intro-text" style={{ color: tourToken('dialog-fg') }}>
+                {text}
+            </Text>
+            {cast.length > 0 ? (
+                <SimpleGrid cols={Math.min(cast.length, 3)} spacing="sm" data-testid="tour-intro-cast">
+                    {cast.map((member) => (
+                        <Stack
+                            key={member.person}
+                            align="center"
+                            gap={4}
+                            data-testid={`tour-intro-cast-${member.person}`}
+                            style={{
+                                border: `1px solid ${tourToken('dialog-border')}`,
+                                borderRadius: 12,
+                                padding: '12px 10px',
+                                background: tourToken('tile-bg'),
+                                textAlign: 'center',
+                                height: '100%',
+                            }}
+                        >
+                            <Avatar name={member.name} color="initials" size={44} radius="xl" />
+                            <Text fw={700} size="sm" style={{ color: tourToken('dialog-fg') }}>
+                                {member.name}
+                            </Text>
+                            <Text size="xs" style={{ color: tourToken('dialog-muted'), overflowWrap: 'anywhere' }}>
+                                {withBreakOpportunities(member.email)}
+                            </Text>
+                            <Text size="xs" style={{ color: tourToken('dialog-fg') }}>
+                                {member.role}
+                            </Text>
+                        </Stack>
+                    ))}
+                </SimpleGrid>
+            ) : null}
+            <Text size="xs" data-testid="tour-intro-how" style={{ color: tourToken('dialog-muted') }}>
+                {t('tourIntroHow')}
+            </Text>
+        </TourDialog>
+    )
+}
+
+/**
+ * How a card that shows something outside the product is framed (`TourOutside`), every string resolved: the badge,
+ * the place, and what plays it in the demo. Null on a card view: no frame (`outside: false`, or the job card).
+ */
+export interface OutsideView {
+    badge: string
+    place: string
+    playedBy: string
+}
+
+/**
+ * A card a show action put on stage (`showEmail`, `showJob`, `showActor`): what the world did, as the world has it, and
+ * every string the card shows besides, resolved by the engine (the cards render; they translate nothing of the tour's).
+ * - email: `to` and `from` as `Name <address>` (the name where the world knows it; `from` is the host's `mailFrom`, null
+ *   when it has none), which of its extras `show`, and its outside frame.
+ * - actor: its title, its log, its job, and its outside frame.
+ */
 export type StageCardView =
-    | { variant: 'email'; email: MailItem }
+    | {
+          variant: 'email'
+          email: MailItem
+          to: string
+          from: string | null
+          show: { sent: boolean; banner: boolean }
+          outside: OutsideView | null
+      }
     | { variant: 'job'; job: WorldJobLike }
-    | { variant: 'actor'; title: ReactNode; entries: ActorLogEntry[]; job: WorldJobLike | null }
+    | {
+          variant: 'actor'
+          title: ReactNode
+          entries: ActorLogEntry[]
+          job: WorldJobLike | null
+          outside: OutsideView | null
+      }
 
 /** One labelled line of a card: a field's name, and its value. */
 export function Field({ label, children }: { label: ReactNode; children: ReactNode }) {

@@ -10,7 +10,7 @@ import type { MailItem } from '../../components/simulator/mail-app'
 import type { Person } from '../../components/simulator/people-app'
 import type { SimulatorFocus } from '../../components/simulator/simulator-panel'
 import type { ToursAppProps } from '../../components/simulator/tours-app'
-import type { TourDefinition, TourMiss, TourStep } from './contracts'
+import type { TourAction, TourDefinition, TourEmailMatch, TourMiss, TourOutside, TourStep } from './contracts'
 import {
     cancelScript,
     isDriverPaused,
@@ -30,10 +30,18 @@ import {
     withinDeadline,
 } from './driver'
 import { setDriverSpeed } from './pace'
+import { registerTourStarter, type TourStarter } from './start-registry'
 import { useSpotlight } from './spotlight'
 import { barClearance } from './tokens'
 import { TourOverlay } from './tour-overlay'
-import { isAccessKeyChord, type StageCardView, TOUR_CONTROL_ATTR } from './tour-stage'
+import {
+    type CastStageView,
+    isAccessKeyChord,
+    type OutsideView,
+    type StageCardView,
+    TOUR_CONTROL_ATTR,
+    type TourIntroView,
+} from './tour-stage'
 
 /**
  * The tour ENGINE — step state, spotlights, advance-on-Next, the derail guard, and the run report —
@@ -101,6 +109,8 @@ interface ResumeMarker {
     misses?: StepMiss[]
     /** Each step's baseline, by step index. */
     baselines?: StageBaselines
+    /** The tour's opening page is up (`TourDefinition.intro`): `idx` is 0, and its step has not begun. */
+    intro?: boolean
 }
 
 /**
@@ -148,10 +158,22 @@ function readResumeMarker(): ResumeMarker | null {
     try {
         const raw = window.sessionStorage.getItem(RESUME_KEY)
         if (!raw) return null
-        const parsed = JSON.parse(raw) as { tourId?: unknown; idx?: unknown; misses?: unknown; baselines?: unknown }
+        const parsed = JSON.parse(raw) as {
+            tourId?: unknown
+            idx?: unknown
+            misses?: unknown
+            baselines?: unknown
+            intro?: unknown
+        }
         if (typeof parsed.tourId !== 'string' || typeof parsed.idx !== 'number') return null
         const misses = Array.isArray(parsed.misses) ? parsed.misses.filter(isMiss).map(withStep) : []
-        return { tourId: parsed.tourId, idx: parsed.idx, misses, baselines: readBaselines(parsed.baselines) }
+        return {
+            tourId: parsed.tourId,
+            idx: parsed.idx,
+            misses,
+            baselines: readBaselines(parsed.baselines),
+            ...(parsed.intro === true ? { intro: true } : {}),
+        }
     } catch {
         return null
     }
@@ -170,6 +192,44 @@ function writeResumeMarker(marker: ResumeMarker | null) {
 function advanceTarget(step: TourStep | undefined): string | null {
     const click = step?.advance?.find((action): action is ['click', string] => action[0] === 'click')
     return click ? click[1] : null
+}
+
+/**
+ * What a step's Next runs: a switch scene's switch first (the `['switchTo', person]` action, the cursor's pick), then
+ * the step's own `advance`.
+ */
+function stepAdvance(step: TourStep | undefined): TourAction[] | undefined {
+    if (!step?.switchTo) return step?.advance
+    return [['switchTo', step.switchTo.person], ...(step.advance ?? [])]
+}
+
+/** The actions that touch the page through a selector, which "light before the script" checks stay inside the target. */
+const SELECTOR_ACTIONS = new Set<TourAction[0]>(['move', 'click', 'type', 'select', 'expect', 'expectText', 'scrollTo'])
+
+/** The element a selector resolves to now, or null (none, or a selector the browser refuses: the driver reports it). */
+function queryNow(selector: string): Element | null {
+    try {
+        return document.querySelector(selector)
+    } catch {
+        return null
+    }
+}
+
+/**
+ * Whether a step may light its spotlight BEFORE its script: the target is on the page already, and every element the
+ * script touches is there too, inside it. Then the viewer watches the typing in the light. A script that does anything
+ * else (opens the panel, scrolls the page, shows a card, switches person), or touches something not there yet (an
+ * `expect` waiting for it), lights after, as every step used to.
+ */
+function lightsFirst(spotlight: string, script: TourAction[] | undefined): boolean {
+    const target = queryNow(spotlight)
+    if (!target) return false
+    return (script ?? []).every((action) => {
+        if (action[0] === 'pause') return true
+        if (!SELECTOR_ACTIONS.has(action[0])) return false
+        const element = queryNow(action[1] as string)
+        return element !== null && target.contains(element)
+    })
 }
 
 /** Whether a tour shows a row only its own Next made (`showEmail`, `showJob`, `showActor` with a job): it keeps a baseline. */
@@ -229,6 +289,12 @@ const NAVIGATION_KEYS = new Set([
     'ArrowLeft',
     'ArrowRight',
 ])
+
+/** The tour itself has just put the page where it is: the derail guard measures from here, and from now (#527). */
+function settleDerailGuard(base: { current: string | null }, quietSince: { current: number }) {
+    base.current = window.location.href
+    quietSince.current = Date.now()
+}
 
 /** Blur whatever the ghost left focused in the app or the panel (never the tour's own controls). */
 function releaseAppFocus() {
@@ -304,6 +370,11 @@ export interface TourStageSource {
     /** The world's jobs, newest first: what `showJob` and `showActor`'s job look in, and how a job card follows its
      *  job. A host without it misses them. */
     jobs?: () => Promise<WorldJobLike[]>
+    /**
+     * Who the app's email comes from, as `Name <address>`: the email card's From line (the host's `mailFrom` prop, which
+     * the app passes). Without it the card has no From line.
+     */
+    mailFrom?: string | undefined
 }
 
 export interface ToursHandle {
@@ -318,16 +389,27 @@ export interface ToursHandle {
     expandRequest: number
 }
 
-/** The cast switcher on stage: who the pick is. */
+/** The cast switcher on stage: who the pick is, and for a switch scene, its reason and whether it waits for Next. */
 interface CastStage {
     target: string
+    /** A switch scene's reason (`TourSwitchScene.reasonKey`). */
+    reasonKey?: string
+    /** A scene before the viewer's Next: the switcher shows its Continue. */
+    waiting?: boolean
 }
 
 /** A show action's card, as the engine keeps it: the row it found, followed while it is up. */
 type StageCard =
-    | { variant: 'email'; email: MailItem }
+    | { variant: 'email'; email: MailItem; match: TourEmailMatch }
     | { variant: 'job'; job: WorldJobLike }
-    | { variant: 'actor'; actor: string; titleKey: string; entries: ActorLogEntry[]; job: WorldJobLike | null }
+    | {
+          variant: 'actor'
+          actor: string
+          titleKey: string
+          entries: ActorLogEntry[]
+          job: WorldJobLike | null
+          outside: TourOutside | false | undefined
+      }
 
 /** The job a card follows, if it shows one. */
 function cardJob(card: StageCard | null): WorldJobLike | null {
@@ -354,7 +436,10 @@ export function useTours(
 ): ToursHandle {
     const { onSnapshot, stage: source } = options
     const t = useTranslations()
+    const tKit = useTranslations('simulator')
     const [activeId, setActiveId] = useState<string | null>(null)
+    // The tour's opening page is up (`TourDefinition.intro`): `idx` is 0, and its step has not begun.
+    const [introUp, setIntroUp] = useState(false)
     const [idx, setIdx] = useState(-1)
     const [advancing, setAdvancing] = useState(false)
     const [spotlight, setSpotlight] = useState<string | null>(null)
@@ -404,12 +489,26 @@ export function useTours(
     // Where the story is meant to be standing: captured when a step's entry script finishes, and the
     // place "Back to the tour" returns to.
     const stepLocationRef = useRef<string | null>(null)
+    // The derail guard's baseline, and when the tour last moved the page itself (a script ended, the opening page
+    // went up): a location change that may have landed within one poll of that is the tour's own (#527).
+    const derailBaseRef = useRef<string | null>(null)
+    const quietSinceRef = useRef(0)
+    /** The tour itself has just put the page where it is: that is where the derail guard measures from. */
+    const settleDerail = () => settleDerailGuard(derailBaseRef, quietSinceRef)
     // Bumped on every goto and end, so a script that finishes AFTER the viewer pressed Back cannot light that
     // abandoned step's spotlight on the screen they are now looking at, and a Next whose advance script was
     // running when the viewer pressed Exit cannot re-open the tour they just closed.
     const runTokenRef = useRef(0)
     // This engine's claim on the page's driver (one engine per page, safeinsights/sssb#516), taken when it mounts.
     const claimRef = useRef<ReturnType<typeof claimDriver> | null>(null)
+    // What an app's `startTour` (./start-tour.ts) reaches: this engine's tours, and its start (this render's, through
+    // `startRef`). One object for the engine's life, registered when it mounts and again whenever it takes the driver
+    // (./start-registry.ts), and unregistered when it unmounts.
+    const startRef = useRef<(tourId: string) => Promise<void>>(() => Promise.resolve())
+    const starterRef = useRef<TourStarter>({
+        ids: appTours.map((candidate) => candidate.id),
+        start: (tourId) => void startRef.current(tourId),
+    })
 
     const tour = appTours.find((candidate) => candidate.id === activeId) ?? null
     const steps = tour?.steps ?? []
@@ -553,6 +652,8 @@ export function useTours(
     ): Promise<{ open: () => void } | { miss: string } | null> {
         // The card's blur would sit over the halo, which lights after the step's script (Next lifts it before an advance).
         if (phase === 'script' && step?.spotlight) return { miss: 'the step also has a spotlight' }
+        // A switch scene's step is the cast switcher's: a card would cover it.
+        if (phase === 'script' && step?.switchTo) return { miss: 'the step is a switch' }
         const world = sourceRef.current
         if (!world) return { miss: 'this host has no stage' }
         if (request.variant === 'email') {
@@ -569,19 +670,19 @@ export function useTours(
                     row.to.toLowerCase() === address.toLowerCase() &&
                     (subject === undefined || row.subject.includes(subject)),
             )
-            return email ? { open: () => openCard({ variant: 'email', email }) } : null
+            return email ? { open: () => openCard({ variant: 'email', email, match: request.match }) } : null
         }
         if (request.variant === 'job') {
             const job = await findJob(request.kind, stepIndex, phase)
             if (job === null || 'miss' in job) return job
             return { open: () => openCard({ variant: 'job', job }) }
         }
-        const { actor, titleKey, job: kind } = request.card
+        const { actor, titleKey, job: kind, outside } = request.card
         if (kind === undefined)
-            return { open: () => openCard({ variant: 'actor', actor, titleKey, entries: [], job: null }) }
+            return { open: () => openCard({ variant: 'actor', actor, titleKey, entries: [], job: null, outside }) }
         const job = await findJob(kind, stepIndex, phase)
         if (job === null || 'miss' in job) return job
-        return { open: () => openCard({ variant: 'actor', actor, titleKey, entries: [], job }) }
+        return { open: () => openCard({ variant: 'actor', actor, titleKey, entries: [], job, outside }) }
     }
 
     // What the driver's stage actions (./driver.ts `StageBridge`) reach through, for one step of a tour and one of its
@@ -594,7 +695,12 @@ export function useTours(
             if (!world.people().some((row) => row.key === `person:${person}`)) return { miss: 'not in the world' }
             // One card at a time: a show action's card gives way.
             closeCard()
-            setCastStage({ target: person })
+            // A switch scene's pick keeps its reason up while the cursor makes it (no Continue now: Next was pressed).
+            setCastStage((current) =>
+                current?.target === person && current.reasonKey !== undefined
+                    ? { target: person, reasonKey: current.reasonKey }
+                    : { target: person },
+            )
             return { tile: `[data-testid="tour-cast-${person}"]` }
         },
         switchPerson: (person) => {
@@ -619,12 +725,68 @@ export function useTours(
         findCard: (request) => findCard(target.steps[stepIndex], stepIndex, phase, request),
     })
 
+    /**
+     * Put a switch scene's cast switcher up, waiting for Next: its pick marked, its reason under it. A pick the tour can
+     * never make (not in the cast, not in the world) is the step's miss, as the switch itself would record it, and no
+     * scene shows; Next then tries the switch, which misses again (the one miss) and keeps the tour on the step.
+     */
+    function openScene(target: TourDefinition, step: TourStep, stepIndex: number) {
+        const scene = step.switchTo
+        if (!scene) return
+        const world = sourceRef.current
+        const why = !target.cast?.some((member) => member.person === scene.person)
+            ? 'not in the cast'
+            : !world
+              ? 'this host has no stage'
+              : !world.people().some((row) => row.key === `person:${scene.person}`)
+                ? 'not in the world'
+                : null
+        if (why) {
+            addMiss({ action: 'switchTo', target: `${scene.person} (${why})` }, stepIndex)
+            return
+        }
+        closeCard()
+        setCastStage({ target: scene.person, reasonKey: scene.reasonKey, waiting: true })
+    }
+
+    /** The engine takes the driver (claiming it back if another mount idled it), and is the one an app's start reaches. */
+    function holdDriver() {
+        if (claimRef.current) reclaimDriver(claimRef.current)
+        registerTourStarter(starterRef.current)
+    }
+
+    /**
+     * The tour's opening page (`TourDefinition.intro`): up on the tour's built world, waiting for Start (Next). Its step,
+     * the first, has not begun: no script runs and nothing is lit. The resume marker says so, so a reload or a remount
+     * comes back to it, and Back from the first step returns here.
+     */
+    function showIntro(tourId: string) {
+        if (!appTours.some((candidate) => candidate.id === tourId && candidate.intro)) return
+        holdDriver()
+        cancelScript()
+        hideCursor()
+        runTokenRef.current += 1
+        setAdvancing(false)
+        setActiveId(tourId)
+        setIdx(0)
+        setIntroUp(true)
+        setDerailed(false)
+        setGuardPrompt(false)
+        setStarting(false)
+        clearStage()
+        setReport(null)
+        setSpotlight(null)
+        writeResumeMarker({ ...markerFor(tourId, 0), intro: true })
+        stepLocationRef.current = window.location.href
+        settleDerail()
+    }
+
     function goto(tourId: string, next: number) {
         const target = appTours.find((candidate) => candidate.id === tourId)
         const step = target?.steps[next]
         if (!target || !step) return
         // An engine another mount idled drives again only once it holds the driver, which stops that other one.
-        if (claimRef.current) reclaimDriver(claimRef.current)
+        holdDriver()
         cancelScript()
         const token = (runTokenRef.current += 1)
         // A Next still awaiting something when the story moved (a resume, Back to the tour) returns at its token check:
@@ -632,6 +794,7 @@ export function useTours(
         setAdvancing(false)
         setActiveId(tourId)
         setIdx(next)
+        setIntroUp(false)
         setDerailed(false)
         setGuardPrompt(false)
         setStarting(false)
@@ -640,8 +803,15 @@ export function useTours(
         // The vignette lights AFTER the entry script, not before it: the script is usually what puts
         // the target on screen (it navigates, or opens a panel tab), so lighting first would race it —
         // and did, at presentation speed, where the wait timed out before the cursor had finished
-        // walking there. It also paces better: dim, then halo, once the cursor arrives.
-        setSpotlight(null)
+        // walking there. It also paces better: dim, then halo, once the cursor arrives. The exception is a
+        // target already on screen with everything the script touches inside it: that lights first, so the
+        // typing happens in the light (`lightsFirst`). A switch scene lights nothing: the cast switcher is the step.
+        if (step.switchTo && step.spotlight)
+            addMiss({ action: 'spotlight', target: `${step.spotlight} (a switch step)` }, next)
+        const lit = step.switchTo ? null : (step.spotlight ?? null)
+        // The element a first light lit: if the script's work replaced it (a keyed re-render), it lights again after.
+        const litFirst = lit !== null && lightsFirst(lit, step.script) ? queryNow(lit) : null
+        setSpotlight(litFirst ? lit : null)
         writeResumeMarker(markerFor(tourId, next))
         stepLocationRef.current = window.location.href
         // The first step of a tour that keeps a baseline takes it now, and its script waits for it. It waits a commit first
@@ -677,7 +847,16 @@ export function useTours(
                 // The baseline for the derail guard is where the STEP left the viewer, not where it
                 // started — a step whose script navigates has moved the story on purpose.
                 stepLocationRef.current = window.location.href
-                setSpotlight(step.spotlight ?? null)
+                settleDerail()
+                if (litFirst && !litFirst.isConnected) {
+                    // The spotlight holds the element it found; this one is gone, so it goes dark for one commit and
+                    // then finds the new one (two updates in one render would be batched into none).
+                    setSpotlight(null)
+                    void new Promise<void>((resolve) => commitWaitersRef.current.push(resolve)).then(() => {
+                        if (runTokenRef.current === token) setSpotlight(lit)
+                    })
+                } else setSpotlight(lit)
+                if (step.switchTo) openScene(target, step, next)
                 // The ghost leaves focus where it typed. Take it back to the page, so a key the viewer presses next
                 // scrolls rather than reaching the app's field (the guard holds it either way); the value stays.
                 releaseAppFocus()
@@ -693,6 +872,7 @@ export function useTours(
         setReport({ steps: stepsRun, misses: missesRef.current })
         setActiveId(null)
         setIdx(-1)
+        setIntroUp(false)
         setAdvancing(false)
         setSpotlight(null)
         setDerailed(false)
@@ -701,13 +881,21 @@ export function useTours(
         clearStage()
     }
 
+    /** Where a resume marker stands: the tour's opening page, or a step. */
+    function resumeAt(marker: ResumeMarker) {
+        // A marker from a tour that has since lost its opening page resumes on its first step.
+        const hasIntro = appTours.some((candidate) => candidate.id === marker.tourId && candidate.intro)
+        if (marker.intro && marker.idx === 0 && hasIntro) showIntro(marker.tourId)
+        else goto(marker.tourId, marker.idx)
+    }
+
     async function start(tourId: string) {
         const target = appTours.find((candidate) => candidate.id === tourId)
         if (!target) return
         // The latest start wins: a start, or a mount's resume, still waiting on an earlier world drives nothing more. An
         // engine another mount idled takes the driver back before it touches the world.
         const token = (runTokenRef.current += 1)
-        if (claimRef.current) reclaimDriver(claimRef.current)
+        holdDriver()
         missesRef.current = []
         setMisses([])
         setReport(null)
@@ -716,7 +904,7 @@ export function useTours(
         baselinePendingRef.current = null
         // Snapshot first: a tour begins from a world it can describe, not from wherever the last person
         // clicked. On a server host this reloads, and the resume marker takes over.
-        writeResumeMarker({ tourId, idx: 0 })
+        writeResumeMarker({ tourId, idx: 0, ...(target.intro ? { intro: true } : {}) })
         if (target.snapshot && onSnapshot) {
             setStarting(true)
             // A host that could not produce the world answers false; one whose request failed outright
@@ -735,12 +923,19 @@ export function useTours(
             setStarting(false)
             if (miss) addMiss(miss, 0)
         }
-        goto(tourId, 0)
+        if (target.intro) showIntro(tourId)
+        else goto(tourId, 0)
     }
 
     async function next() {
         if (advancing || !tour) return
+        // The opening page's Start: the first step begins.
+        if (introUp) {
+            goto(tour.id, 0)
+            return
+        }
         const step = tour.steps[idx]
+        const advance = stepAdvance(step)
         const token = runTokenRef.current
         setAdvancing(true)
         // The first step's script is waiting on its baseline: let it begin, so the wait below sees it driving.
@@ -752,13 +947,15 @@ export function useTours(
             while (isDriving()) await new Promise((resolve) => setTimeout(resolve, 60))
         }
         if (runTokenRef.current !== token) return
-        // The step's card comes down on Next, before the advance changes the world under it.
+        // The step's card comes down on Next, before the advance changes the world under it. A switch scene stays up, its
+        // Continue gone: the cursor picks its tile next.
         closeCard()
+        setCastStage((current) => (current?.waiting ? { ...current, waiting: false } : current))
         // A step with no advance moves the resume marker on before it reads anything: a host that reloads while the read
         // is in flight (a server host whose navigation remounts the tour) then comes back on the next beat, with the
         // viewer's Next kept, rather than on this one with it lost. One that has an advance must not move it yet: the
         // advance has not run.
-        if (!step?.advance) {
+        if (!advance) {
             writeResumeMarker(idx + 1 < tour.steps.length ? markerFor(tour.id, idx + 1) : null)
         }
         // The next step's baseline: what the lists hold before this advance changes the world. A Next pressed again on a
@@ -776,9 +973,9 @@ export function useTours(
         // action that caused the reload.
         writeResumeMarker(idx + 1 < tour.steps.length ? markerFor(tour.id, idx + 1) : null)
         holdStepRef.current = false
-        if (step?.advance) {
+        if (advance) {
             setSpotlight(null) // the vignette lifts before the cursor clicks through it
-            await runScript(step.advance, (miss) => addMiss(miss, idx), {
+            await runScript(advance, (miss) => addMiss(miss, idx), {
                 phase: 'advance',
                 stage: bridgeFor(tour, idx, 'advance'),
             })
@@ -793,16 +990,23 @@ export function useTours(
             writeResumeMarker(markerFor(tour.id, idx))
             setAdvancing(false)
             hideCursor()
-            setSpotlight(step?.spotlight ?? null)
+            settleDerail()
+            if (step?.switchTo) openScene(tour, step, idx)
+            else setSpotlight(step?.spotlight ?? null)
             return
         }
+        // The advance may have moved the page (a switch's route lands a render later): that is the tour's doing.
+        settleDerail()
         setAdvancing(false)
         if (idx >= tour.steps.length - 1) end(tour.steps.length)
         else goto(tour.id, idx + 1)
     }
 
     function back() {
-        if (idx > 0 && !advancing && tour) goto(tour.id, idx - 1)
+        if (advancing || !tour || introUp) return
+        if (idx > 0) goto(tour.id, idx - 1)
+        // Back from the first step returns to the opening page.
+        else if (tour.intro) showIntro(tour.id)
     }
 
     /**
@@ -812,7 +1016,8 @@ export function useTours(
     function onShieldPoint(x: number, y: number) {
         if (!touring) return
         const target = advanceTarget(steps[idx])
-        if (target && !advancing && !guardPrompt && pointIsOn(x, y, target)) {
+        // Under the opening page the first step's target is not the step's yet: a click there is stray.
+        if (target && !introUp && !advancing && !guardPrompt && pointIsOn(x, y, target)) {
             void next()
             return
         }
@@ -826,8 +1031,14 @@ export function useTours(
         // Hash routing lands back in place without a reload; a real navigation reloads, and the resume
         // marker restarts the tour on the same step.
         if (home && window.location.href !== home) window.location.assign(home)
-        goto(tour.id, idx)
+        if (introUp) showIntro(tour.id)
+        else goto(tour.id, idx)
     }
+
+    // This render's start, for the starter an app's `startTour` reaches.
+    useEffect(() => {
+        startRef.current = start
+    })
 
     useEffect(() => {
         // One engine per page: this mount takes the driver over, and an engine still mounted is idled, so its
@@ -836,6 +1047,7 @@ export function useTours(
             runTokenRef.current += 1
             setActiveId(null)
             setIdx(-1)
+            setIntroUp(false)
             setAdvancing(false)
             setSpotlight(null)
             setDerailed(false)
@@ -844,6 +1056,8 @@ export function useTours(
             clearStage()
         })
         claimRef.current = claim
+        // The page's latest engine is the one an app's `startTour` starts.
+        const unregisterStarter = registerTourStarter(starterRef.current)
         // Mount-only external-system reads: the persisted Fast preference, and a tour interrupted by a
         // reload (a snapshot restore, a person switch, a flag flip — all of which reload a server host).
         const storedFast = readStoredFast()
@@ -862,16 +1076,17 @@ export function useTours(
                 const current = readResumeMarker()
                 if (current) carryMarker(current)
                 if (miss) addMiss(miss, 0)
-                if (current?.tourId === marker.tourId) goto(current.tourId, current.idx)
+                if (current?.tourId === marker.tourId) resumeAt(current)
             })
         } else if (marker && resumable) {
             carryMarker(marker)
-            goto(marker.tourId, marker.idx)
+            resumeAt(marker)
         }
         return () => {
             // Unmounted: nothing this engine started may drive again. The resume marker stays, so the engine that
             // mounts next (a remounted host) resumes the step.
             runTokenRef.current += 1
+            unregisterStarter()
             releaseDriver(claim)
             actorLogOffRef.current?.()
             actorLogOffRef.current = null
@@ -901,18 +1116,27 @@ export function useTours(
         // story did not, and the bar offers them the way back. The click guard (the shield) now keeps a
         // viewer's clicks off the app, so what is left for this to see is what the shield cannot: the
         // browser's Back button and the address bar.
+        //
+        // A world change the tour makes (a person switch, a submission) can move the location a render AFTER the driver
+        // has stopped (safeinsights/sssb#527). So the baseline also resets whenever a script ends or the opening page goes
+        // up (`settleDerail`), and a change that may have landed within one poll of that, because the poll before it was
+        // no more than one interval after the tour last moved the page, is the tour's own.
         if (!touring) return
-        let last = window.location.href
+        settleDerail()
+        let polledAt = Date.now()
         const id = setInterval(() => {
+            const previous = polledAt
+            polledAt = Date.now()
             // A script held by the prompt is not driving: a navigation then is the viewer's (the Back button).
             if (isDriving() && !isDriverPaused()) {
-                last = window.location.href
+                settleDerail()
                 return
             }
-            if (window.location.href !== last) {
-                last = window.location.href
-                setDerailed(true)
-            }
+            const here = window.location.href
+            if (here === derailBaseRef.current) return
+            derailBaseRef.current = here
+            if (previous - quietSinceRef.current <= DERAIL_POLL_MS) return
+            setDerailed(true)
         }, DERAIL_POLL_MS)
         return () => clearInterval(id)
     }, [touring])
@@ -1117,6 +1341,7 @@ export function useTours(
 
     // The cast switcher's tiles: who each cast member is in the world (name, address), and their part in this tour.
     const viewpoint = source?.viewpoint() ?? null
+    const rich = (key: string) => t.rich(key, { b: (chunks) => <b>{chunks}</b> })
     const castTiles =
         castStage && tour?.cast && source
             ? tour.cast.flatMap((member) => {
@@ -1134,14 +1359,79 @@ export function useTours(
                       : []
               })
             : null
+    const castView: CastStageView | null =
+        castTiles && castStage
+            ? {
+                  tiles: castTiles,
+                  target: castStage.target,
+                  scene:
+                      castStage.reasonKey === undefined
+                          ? undefined
+                          : { reason: rich(castStage.reasonKey), waiting: castStage.waiting === true },
+              }
+            : null
 
-    // The card as the overlay shows it: an actor's title is the app's own copy.
+    // The opening page: the tour's own copy, its cast as the world has them, and its length.
+    const introView: TourIntroView | null =
+        touring && introUp && tour?.intro
+            ? {
+                  title: t(tour.titleKey),
+                  summary: t(tour.summaryKey),
+                  text: rich(tour.intro.textKey),
+                  steps: tour.steps.length,
+                  cast: (tour.cast ?? []).flatMap((member) => {
+                      const row = source?.people().find((candidate) => candidate.key === `person:${member.person}`)
+                      return row
+                          ? [
+                                {
+                                    person: member.person,
+                                    name: row.name ?? row.email,
+                                    email: row.email,
+                                    role: t(member.roleKey),
+                                },
+                            ]
+                          : []
+                  }),
+              }
+            : null
+
+    /** Someone the world knows, as a mail client shows them: `Name <address>`, or the address when it has no name. */
+    const addressed = (address: string): string => {
+        const row = source?.people().find((candidate) => candidate.email.toLowerCase() === address.toLowerCase())
+        return row?.name ? `${row.name} <${address}>` : address
+    }
+    /** A card's outside-the-app frame (`TourOutside`): on unless `false`, each part the app's or the kit's default. */
+    const outsideView = (outside: TourOutside | false | undefined, place: string): OutsideView | null =>
+        outside === false
+            ? null
+            : {
+                  badge: tKit('tourOutsideBadge'),
+                  place: outside?.placeKey ? t(outside.placeKey) : place,
+                  playedBy: outside?.playedByKey ? t(outside.playedByKey) : tKit('tourOutsidePlayedBy'),
+              }
+
+    // The card as the overlay shows it, every string resolved: the cards translate nothing of the tour's.
     const cardView: StageCardView | null =
         card === null
             ? null
             : card.variant === 'actor'
-              ? { variant: 'actor', title: t(card.titleKey), entries: card.entries, job: card.job }
-              : card
+              ? {
+                    variant: 'actor',
+                    title: t(card.titleKey),
+                    entries: card.entries,
+                    job: card.job,
+                    outside: outsideView(card.outside, t(card.titleKey)),
+                }
+              : card.variant === 'email'
+                ? {
+                      variant: 'email',
+                      email: card.email,
+                      to: addressed(card.email.to),
+                      from: source?.mailFrom ?? null,
+                      show: { sent: card.match.show?.sent !== false, banner: card.match.show?.banner !== false },
+                      outside: outsideView(card.match.outside, tKit('tourOutsidePlaceEmail')),
+                  }
+                : card
 
     return {
         tab,
@@ -1151,9 +1441,11 @@ export function useTours(
             <TourOverlay
                 active={touring}
                 shielded={touring || starting}
-                stepIndex={Math.max(idx, 0)}
+                // Under the opening page no step has begun: the bar counts 0 / N, and its Next is never "Finish".
+                stepIndex={introUp ? -1 : Math.max(idx, 0)}
                 total={steps.length}
-                narration={step ? t.rich(step.textKey, { b: (chunks) => <b>{chunks}</b> }) : null}
+                // The opening page speaks for itself: the bar names the tour while it is up.
+                narration={introUp && tour ? t(tour.titleKey) : step ? rich(step.textKey) : null}
                 advancing={advancing}
                 spotlit={spotlit}
                 misses={stepMisses}
@@ -1161,8 +1453,9 @@ export function useTours(
                 derailed={derailed}
                 report={report}
                 onNext={() => void next()}
+                canBack={touring && !introUp && (idx > 0 || tour?.intro !== undefined)}
                 onBack={back}
-                onExit={() => end(idx + 1)}
+                onExit={() => end(introUp ? 0 : idx + 1)}
                 onResume={resume}
                 onDismissReport={() => setReport(null)}
                 onShieldPoint={onShieldPoint}
@@ -1170,11 +1463,12 @@ export function useTours(
                 onGuardContinue={() => setGuardPrompt(false)}
                 onGuardLeave={() => {
                     setGuardPrompt(false)
-                    end(idx + 1)
+                    end(introUp ? 0 : idx + 1)
                 }}
                 fast={fast}
                 onFastChange={onFastChange}
-                cast={castTiles && castStage ? { tiles: castTiles, target: castStage.target } : null}
+                cast={castView}
+                intro={introView}
                 card={cardView}
                 onStageEscape={() => setGuardPrompt(true)}
                 onToggleSimulator={

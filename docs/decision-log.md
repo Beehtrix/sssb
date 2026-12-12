@@ -13718,3 +13718,72 @@ Left out, nothing changes. Decisions:
   around the app's function, which would hide an app's bug behind the default.
 - **The demo's size:** 1,086,114 of 1,092,000 bytes (+1,521 over 0.24.0's 1,084,593), the budget unchanged. The guide
   does not describe the coachmark, so it gains no line; the changeset's "To adopt" holds the call shapes.
+
+## Tour scenes and start: an opening page, switch scenes, `startTour`, light first (2026-12-12, `tour/s4-scenes`)
+
+Slice S4 of `int-tour-polish` (safeinsights/sssb#620, #527; the groundwork for #622 and #633), in the shape the plan's
+second addendum gave it after a second round of watching the tours: nothing opens a tour and picks a person by itself.
+
+- **The opening page is engine state on step 1, not a step.** `introUp` holds while `idx` is 0 and the step has not
+  begun (no script, nothing lit); the resume marker carries `intro: true`, so a reload or a remount comes back to it,
+  and Back from step 1 returns to it. The bar names the tour while it is up and counts "0 / N" (its button says Next, never Finish); Exit from it reports 0
+  steps. Rejected: the intro as a step of its own (an index before 0, or a step prepended to the list), which would
+  renumber every step, the bar's `data-step` and the CI walkthrough's reading of it, and give an app's `steps` a member
+  it never wrote. It is opt-in per tour (the maintainer's answer to Addendum 2's first open item).
+- **A switch scene's switch is the existing action.** On entry the engine puts the cast switcher up with the pick marked
+  "Next: Name", the reason under it and a Continue; Next then runs `[['switchTo', person], ...advance]`, so the pick, the
+  host's switch, the hold on a refused switch and the server host's reload boundary are the quick action's, unchanged.
+  The scene stays mounted through the pick (only its Continue goes), so the card does not enter twice. A pick the scene
+  can never make records the switch's own miss text, which the advance's attempt then repeats and `addMiss` keeps once.
+  Rejected: a new driver action for the scene, which would duplicate the pick and sits in a file S3 owns this wave. The
+  quick action stays beside it (the second open item), and `/sssb:new-tour` steers authors to the scene.
+- **The scene's own test ids are `tour-scene-*`**, not `tour-cast-*`: the tile-size gate selects tiles by the
+  `tour-cast-` prefix, and a Continue or a reason line inside that prefix would be measured as a tile.
+- **`startTour` and `useCanStartTour` are a new public subpath, over an unpublished registry** (decision J3). The engine
+  registers in `start-registry.ts` when it mounts and again whenever it takes the driver back, and the last registration
+  takes a start, which is the one-engine-per-page rule (#516) seen from outside; `start-tour.ts` exports only the two
+  functions, so registering never becomes an app's API. `useCanStartTour` reads through `useSyncExternalStore` and
+  answers false on the server and at hydration. A start while a tour runs takes over (the Tours tab disables its Start while one runs, so only `startTour` reaches this): the running tour's misses are dropped at once, and the new tour replaces it once its world is built.
+  Rejected: a React context from the host, which an app's page outside the host's subtree could not reach on every host,
+  and exporting from `tour/use-tours`, which would bundle the engine into every page that offers a button.
+- **The derail guard counts the tour's own late navigation as the tour's (#527).** Its baseline now resets whenever a
+  script ends, the opening page goes up, or the driver is seen driving (`settleDerail`), and a location change counts as
+  the tour's when the poll before it came no more than one poll interval after the tour last moved the page: the change
+  may have landed inside that interval. Rejected: a fixed grace period after every script, which needs its own number,
+  and resetting only at a script's end, which misses a route that lands a render later. The cost: a viewer's own Back
+  within about one to two polls (0.4 to 0.8 s) of a script ending is not flagged; the shield already stops their clicks.
+- **Light before the script is automatic** (as Addendum 2 decided): at a step's entry, when the target is on the page
+  and every selector the script touches (`move`, `click`, `type`, `select`, `expect`, `expectText`, `scrollTo`) resolves
+  inside it, the engine lights first; `pause` touches nothing; any other action (a panel, a scroll to the top, a card, a
+  switch) lights after. A selector that does not resolve yet (an `expect` waiting for it) lights after.
+- **The card views carry every string, resolved by the engine** (#622, #633): the email view's `to` and `from` as
+  `Name <address>` (the name from the world's people by address; `from` is the host's `mailFrom`, null without it), its
+  `show` flags (both true unless `false`) and its outside frame; the actor view's frame. The frame's defaults are the
+  kit's "Outside the app", "Email" for an email and the card's own title for an actor, and a generic played-by line; an
+  action's `outside` keys are the app's catalog, and `outside: false` gives `null`. The overlay now spreads the whole view
+  into the email and actor cards, so the slice that draws them (S8) needs no edit to the overlay, and the cards translate
+  nothing of the tour's. Rejected: resolving in the cards, which would have them read app catalog keys. The catalog
+  keys for From and the frame land here, unused until S8 draws them.
+- **`mailFrom` is a host prop** (as the plan decided): `DemoShell` and `SimulatorHost` take it and hand it to the stage.
+  The showcase builds it from its catalog's product name and a simulated address (`src/components/mail-from.ts`), and
+  passes it on both hosts; the server's is in `simulator-glue.tsx`, where the host is mounted, not `[locale]/layout.tsx`,
+  which the plan named. Rejected: a catalog key holding the whole sender, which would write the product's name twice.
+- **The tour overlay was edited here, with the manager's clearance**, though S3 owns it this wave: four wiring changes
+  only (the cast view with its scene, the intro view, `canBack`, and the whole card view to the cards). S3's card fade
+  covers the intro and the scene.
+- **The static walkthrough (`tests/demo-static/tours.spec.ts`) was edited too**, though the slice table does not list
+  it: the opening page and the scene change the walkthrough's flow, and #527's "every step asserts `tour-derailed` is
+  absent" lives there. The server's destructive spec reads `data-step-misses` in place of `tour-miss` (#630), and plays
+  the scene across its reload.
+- **The showcase's ticket tour has nothing for "its staff switch keeps the quick action"**: the addendum named one
+  inside step 10, but step 10 switches team through the org switcher, and no step switches to the staff member. Nothing
+  was changed for it.
+- **The demo's size:** the showcase's static demo is 1,100,411 of 1,126,000 bytes, +7,101 over this branch's base
+  (1,093,310), more than the plan's +3 KB estimate: the intro card, the scene, the registry and the card views' strings.
+  The starter's, which mounts the same engine with no tours, is 1,004,698 of 1,010,000 (+5,944 over 998,754), leaving
+  5,302 bytes; the slices still to come on this branch will cross it, and the one that does raises it by the 3% rule.
+  Neither budget changed here.
+- **The contract and `/sssb:new-tour` describe `show`, `outside` and the From line as the release will draw them**,
+  though the cards draw them only once S8 lands on this branch: `int-tour-polish` reaches `main` as one release, so no
+  adopter reads the docs before the cards match them. Rejected: a "not drawn yet" caveat in shipped docs, which S8
+  would have to take out again.
