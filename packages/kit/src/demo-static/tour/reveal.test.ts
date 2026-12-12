@@ -216,7 +216,7 @@ describe('reveal', () => {
         const list = document.createElement('div')
         list.getBoundingClientRect = () => rectOf(listTop - shift, 490)
         card.append(list)
-        const calls: Array<{ block?: ScrollLogicalPosition; marginTop: string }> = []
+        const calls: Array<{ block: ScrollLogicalPosition | undefined; marginTop: string }> = []
         list.scrollIntoView = ((options: ScrollIntoViewOptions) => {
             calls.push({ block: options.block, marginTop: list.style.scrollMarginTop })
             shift = listTop + 490 - (barTop - 8) // nearest: its bottom just above the bar
