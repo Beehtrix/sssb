@@ -120,8 +120,9 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<void> {
             const html = appNotificationEmailHtml(
                 { kind: input.kind, locale, labels, ...(action && { action }) },
                 (error) =>
+                    // One line, and only the start of the template's own message: it may quote the copy it was given.
                     console.warn(
-                        `SSSB notificationEmailHtml failed for "${input.kind}", sent SSSB's template instead: ${error instanceof Error ? error.message : String(error)}`,
+                        `SSSB notificationEmailHtml failed for "${input.kind}", sent SSSB's template instead: ${(error instanceof Error ? `${error.name}: ${error.message}` : String(error)).replace(/\s+/g, ' ').slice(0, 200)}`,
                     ),
             )
             await sendTemplate(deps.email, {

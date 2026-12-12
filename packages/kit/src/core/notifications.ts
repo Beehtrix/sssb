@@ -6,7 +6,7 @@ import {
     type AppNotificationPayloadMap,
 } from '@sssb/app-config/notifications'
 import { personalData } from '@sssb/app-config/personal-data'
-import type { Locale } from './locale'
+import { DEFAULT_LOCALE, type Locale, LOCALES } from './locale'
 
 /**
  * The notification registry. PURE TypeScript — imports only the app-config seam (ADR-0006/
@@ -124,12 +124,21 @@ export function appNotificationEmailHtml(
     copy: NotificationEmailCopy,
     onError?: (error: unknown) => void,
 ): string | undefined {
-    const template = (notificationsSeam as Record<string, unknown>)['notificationEmailHtml']
+    // An `in` guard, as `auditVerbGroups` is read: a test's mock of the seam that leaves the export out throws on a
+    // plain read of it.
+    const template =
+        'notificationEmailHtml' in notificationsSeam
+            ? (notificationsSeam as Record<string, unknown>)['notificationEmailHtml']
+            : undefined
     if (typeof template !== 'function') return undefined
+    // `kind` and `locale` go to the template unescaped, so only the registry's kinds and SSSB's locales do: a locale
+    // a deployment's own resolver read from a person's account is never markup.
+    if (!isNotificationKind(copy.kind)) return undefined
+    const locale: Locale = (LOCALES as readonly string[]).includes(copy.locale) ? copy.locale : DEFAULT_LOCALE
     const href = copy.action ? emailHref(copy.action.href) : undefined
     const input: NotificationEmailInput = Object.freeze({
         kind: copy.kind,
-        locale: copy.locale,
+        locale,
         labels: Object.freeze({
             preview: escapeHtml(copy.labels.preview),
             heading: escapeHtml(copy.labels.heading),
@@ -141,8 +150,12 @@ export function appNotificationEmailHtml(
     })
     try {
         const html: unknown = (template as NotificationEmailHtml)(input)
-        if (typeof html === 'string') return html
-        onError?.(new TypeError('notificationEmailHtml did not return a string'))
+        if (typeof html === 'string' && html.trim() !== '') return html
+        // An async template's promise: its rejection, if any, is not left unhandled.
+        if (typeof html === 'object' && html !== null && typeof (html as PromiseLike<unknown>).then === 'function') {
+            ;(html as PromiseLike<unknown>).then(undefined, () => undefined)
+        }
+        onError?.(new TypeError('notificationEmailHtml did not return a non-empty string'))
     } catch (error) {
         onError?.(error)
     }

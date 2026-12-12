@@ -64,7 +64,13 @@ describe("what an app's notification email template is handed", () => {
             },
         ])
         // No markup character survives in anything the function can interpolate.
-        const strings = [...Object.values(received[0]!.labels), received[0]!.action!.href, received[0]!.action!.label]
+        const strings = [
+            received[0]!.kind,
+            received[0]!.locale,
+            ...Object.values(received[0]!.labels),
+            received[0]!.action!.href,
+            received[0]!.action!.label,
+        ]
         for (const value of strings) expect(value).not.toMatch(/[<>"']/)
     })
 
@@ -105,6 +111,23 @@ describe("what an app's notification email template is handed", () => {
         delete withoutAction.action
         core.appNotificationEmailHtml(withoutAction)
         expect(received[0]).not.toHaveProperty('action')
+    })
+
+    it("is SSSB's default locale for a locale that is not one of SSSB's, whoever resolved it", async () => {
+        const received: NotificationEmailInput[] = []
+        const core = await load((input: NotificationEmailInput) => {
+            received.push(input)
+            return 'x'
+        })
+        core.appNotificationEmailHtml(copy({ locale: 'en"><img src=x onerror=alert(1)><p x="' as 'en' }))
+        expect(received[0]!.locale).toBe('en')
+    })
+
+    it('is never called for a kind the registry does not hold', async () => {
+        const template = vi.fn(() => 'x')
+        const core = await load(template)
+        expect(core.appNotificationEmailHtml(copy({ kind: '"><script>' as 'docket.flagged' }))).toBeUndefined()
+        expect(template).not.toHaveBeenCalled()
     })
 
     it("makes the fixture's own template render hostile copy as text", async () => {
@@ -148,10 +171,34 @@ describe('when the sender keeps SSSB’s own template', () => {
         expect(throwing.appNotificationEmailHtml(copy(), onError)).toBeUndefined()
         expect(onError).toHaveBeenCalledWith(new Error('template bug'))
 
-        onError.mockClear()
-        const wrongType = await load(() => 42)
-        expect(wrongType.appNotificationEmailHtml(copy(), onError)).toBeUndefined()
+        for (const answer of [42, '', '  \n ']) {
+            onError.mockClear()
+            const wrong = await load(() => answer)
+            expect(wrong.appNotificationEmailHtml(copy(), onError)).toBeUndefined()
+            expect(onError).toHaveBeenCalledWith(expect.any(TypeError))
+        }
+    })
+
+    it('is an async template, whose rejection is handled rather than left to the process', async () => {
+        // Vitest fails the run on an unhandled rejection, so this case would fail if the promise were dropped.
+        const onError = vi.fn()
+        const core = await load(async () => {
+            throw new Error('async template bug')
+        })
+        expect(core.appNotificationEmailHtml(copy(), onError)).toBeUndefined()
         expect(onError).toHaveBeenCalledWith(expect.any(TypeError))
+        await new Promise((resolve) => setTimeout(resolve, 0))
+    })
+
+    it("is a test's mock of the seam that leaves the export out, which does not throw", async () => {
+        vi.resetModules()
+        vi.doMock('@sssb/app-config/notifications', () => ({
+            appNotificationKinds: ['docket.flagged'],
+            appNotificationCopy: () => ({ titleKey: 't', bodyKey: 'b', smsKey: 's', subjectKey: 'j', values: {} }),
+            notificationChannels: undefined,
+        }))
+        const core = await import('./notifications')
+        expect(core.appNotificationEmailHtml(copy())).toBeUndefined()
     })
 })
 
@@ -165,8 +212,8 @@ describe("the only way into an app's template", () => {
             for (const entry of readdirSync(dir, { withFileTypes: true })) {
                 const path = join(dir, entry.name)
                 if (entry.isDirectory()) walk(path)
-                else if (/\.tsx?$/.test(entry.name) && !/\.(test|stories)\.tsx?$/.test(entry.name)) {
-                    if (/['"`]@sssb\/app-config\/notifications['"`]/.test(readFileSync(path, 'utf8'))) {
+                else if (/\.[mc]?[jt]sx?$/.test(entry.name) && !/\.(test|stories)\.[mc]?[jt]sx?$/.test(entry.name)) {
+                    if (/@sssb\/app-config\/notifications\b/.test(readFileSync(path, 'utf8'))) {
                         importers.push(relative(root, path))
                     }
                 }
@@ -174,5 +221,8 @@ describe("the only way into an app's template", () => {
         }
         walk(root)
         expect(importers).toEqual(['core/notifications.ts'])
+        // And inside the core, the export is read in one place: `appNotificationEmailHtml`.
+        const core = readFileSync(join(root, 'core/notifications.ts'), 'utf8')
+        expect(core.match(/\['notificationEmailHtml'\]/g)).toHaveLength(1)
     })
 })

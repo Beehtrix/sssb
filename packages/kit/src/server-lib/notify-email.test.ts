@@ -32,7 +32,15 @@ const MEMBER: Membership = {
 } as Membership
 
 /** Sends one `docket.flagged` email (its label is `label`) through a fresh notify over the seam `template` makes. */
-async function sendOne(template: 'fixture' | unknown, label = HOSTILE_LABEL, actionUrl?: string) {
+async function sendOne(
+    template: 'fixture' | unknown,
+    label = HOSTILE_LABEL,
+    notice?: {
+        kind: 'personal-data.export-ready'
+        payload: { requestId: string; expiresAt: string }
+        actionUrl: string
+    },
+) {
     vi.resetModules()
     vi.doMock('@sssb/app-config/notifications', async (importOriginal) => {
         const actual = await importOriginal<Record<string, unknown>>()
@@ -53,9 +61,7 @@ async function sendOne(template: 'fixture' | unknown, label = HOSTILE_LABEL, act
             tenantId: 'tenant',
             orgId: 'org',
             recipientUserId: MEMBER.id,
-            kind: 'docket.flagged',
-            payload: { docketId: 'd-1', label, orgName: 'Depot' },
-            ...(actionUrl !== undefined && { actionUrl }),
+            ...(notice ?? { kind: 'docket.flagged', payload: { docketId: 'd-1', label, orgName: 'Depot' } }),
         },
     )
     expect(reached).toBe(true)
@@ -113,6 +119,27 @@ describe("the server's notification email with SSSB's template", () => {
         expect(message.text).toBe(await render(sssbTemplate(), { plainText: true }))
     })
 
+    it('carries SSSB’s link for a kind with one, as before', async () => {
+        const href = 'https://app.example.test/es/profile'
+        const message = await sendOne(undefined, '', {
+            kind: 'personal-data.export-ready',
+            payload: { requestId: 'r-1', expiresAt: '2026-12-19' },
+            actionUrl: href,
+        })
+        const title = 'es:notifications.titlePersonalDataExportReady 2026-12-19'
+        const template = NotificationEmail({
+            labels: {
+                preview: title,
+                heading: title,
+                body: 'es:notifications.bodyPersonalDataExportReady 2026-12-19',
+                footer: 'es:notifications.emailFooter',
+            },
+            action: { href, label: 'es:notifications.actionPersonalDataExportReady 2026-12-19' },
+        })
+        expect(message.html).toBe(await render(template))
+        expect(message.html).toContain(href)
+    })
+
     it('is what it sends when the app’s template throws, with a warning naming the kind', async () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         const message = await sendOne(() => {
@@ -120,6 +147,6 @@ describe("the server's notification email with SSSB's template", () => {
         })
         expect(message.html).toBe(await render(sssbTemplate()))
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('"docket.flagged"'))
-        expect(warn).toHaveBeenCalledWith(expect.stringContaining('template bug'))
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining('Error: template bug'))
     })
 })
