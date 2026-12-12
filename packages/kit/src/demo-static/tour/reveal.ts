@@ -10,8 +10,11 @@ import { driverSpeed, tourPace } from './pace'
  * when it is taller, and then a wait for the scroll to settle (the target's rect still for two frames, or `scrollend`,
  * capped by the pace table's `scrollSettle`, real time).
  *
- * A target the bar still covers after that move (a footer stuck to the bottom of the viewport cannot scroll clear of it)
- * is UNDER THE BAR, which the caller records as a miss: a viewer cannot see what the tour does there.
+ * A target the bar still mostly covers after that move is UNDER THE BAR, which the caller records as a miss: a viewer
+ * cannot see what the tour does there (a footer stuck to the bottom of the viewport cannot scroll clear of it). Mostly:
+ * less than half of it shows in the band (half the band, for one taller than it), so a list whose last rows sit under
+ * the bar in a panel that cannot scroll further is still in view. A press is held to the exact point it presses
+ * (`pointUnderBar`).
  *
  * A target that fits the band is in view when all of it is. One taller than the band is in view when its top is in the
  * band and it fills at least half of it: the reader starts at its top, and scrolling would move what they are reading.
@@ -124,15 +127,11 @@ export function isRevealed(target: Element): boolean {
     return !laidOut(rect) || inBand(rect, freeBand(target))
 }
 
-/**
- * Whether the bar covers `rect`, given the band: some of a target that fits is under it, or less than half the band
- * shows of a taller one. The band's top is not part of this: a header is the app's, and scrolling is what clears it.
- */
-function coveredByBar(rect: { top: number; bottom: number }, band: { top: number; bottom: number }): boolean {
+/** Whether the bar mostly covers `rect`, given the band: less than half of it (or of the band, if it is taller) shows. */
+export function coveredByBar(rect: { top: number; bottom: number }, band: { top: number; bottom: number }): boolean {
     const room = band.bottom - band.top
-    const height = rect.bottom - rect.top
-    if (height <= room) return rect.bottom > band.bottom + 0.5
-    return band.bottom - Math.max(rect.top, band.top) < room / 2
+    const shows = Math.min(rect.bottom, band.bottom) - Math.max(rect.top, band.top)
+    return shows < Math.min(rect.bottom - rect.top, room) / 2 - 0.5
 }
 
 const nextFrame = () =>

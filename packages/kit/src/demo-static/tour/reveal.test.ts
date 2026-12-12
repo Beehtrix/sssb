@@ -150,6 +150,14 @@ describe('reveal', () => {
         expect(await reveal(target)).toEqual({ scrolled: true, underBar: true })
     })
 
+    it('does not count a list whose last rows the bar covers, when most of it shows', async () => {
+        withBar(76)
+        // A list in a panel that cannot scroll further: its foot is under the bar, three quarters of it shows.
+        const list = placed(() => rectOf(viewport() - 76 - 300, 400))
+        list.scrollIntoView = vi.fn()
+        expect(await reveal(list)).toEqual({ scrolled: true, underBar: false })
+    })
+
     it('says whether a point is under the bar', () => {
         withBar(76)
         expect(pointUnderBar(200, viewport() - 10)).toBe(true)

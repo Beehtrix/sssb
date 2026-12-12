@@ -832,13 +832,20 @@ export function SimulatorPanel({
             </Group>
             {/* The sticky aside is viewport-height, so this box really scrolls — it needs to be
                 keyboard-focusable (scrollable-region-focusable) for arrow-key scrolling. While
-                dragging the seam, pointerEvents:none lets the capture ride over the mail iframe. */}
+                dragging the seam, pointerEvents:none lets the capture ride over the mail iframe. Its foot keeps
+                clear of a running tour's bar (`--sssb-tour-clearance`, safeinsights/sssb#634), so its last row can
+                scroll above the bar rather than sit under it. */}
             <Box
-                p="sm"
                 role="region"
                 aria-label={t('panelTitle')}
                 tabIndex={0}
-                style={{ flex: 1, overflowY: 'auto', pointerEvents: dragging ? 'none' : undefined }}
+                style={{
+                    flex: 1,
+                    overflowY: 'auto',
+                    padding: 'var(--mantine-spacing-sm)',
+                    paddingBottom: 'calc(var(--mantine-spacing-sm) + var(--sssb-tour-clearance, 0px))',
+                    pointerEvents: dragging ? 'none' : undefined,
+                }}
             >
                 {showing('people') ? (
                     <>
