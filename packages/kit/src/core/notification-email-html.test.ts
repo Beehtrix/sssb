@@ -163,7 +163,7 @@ describe('when the sender keeps SSSB’s own template', () => {
         expect(core.appNotificationEmailHtml(copy())).toBeUndefined()
     })
 
-    it('is a template that throws or answers something other than a string, which onError hears of', async () => {
+    it('is a template that throws or answers anything but a non-empty string, which onError hears of', async () => {
         const onError = vi.fn()
         const throwing = await load(() => {
             throw new Error('template bug')
