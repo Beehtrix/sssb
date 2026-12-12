@@ -13726,7 +13726,7 @@ second addendum gave it after a second round of watching the tours: nothing open
 
 - **The opening page is engine state on step 1, not a step.** `introUp` holds while `idx` is 0 and the step has not
   begun (no script, nothing lit); the resume marker carries `intro: true`, so a reload or a remount comes back to it,
-  and Back from step 1 returns to it. The bar names the tour while it is up and counts "0 of N" (its button says Next, never Finish); Exit from it reports 0
+  and Back from step 1 returns to it. The bar names the tour while it is up and counts "0 / N" (its button says Next, never Finish); Exit from it reports 0
   steps. Rejected: the intro as a step of its own (an index before 0, or a step prepended to the list), which would
   renumber every step, the bar's `data-step` and the CI walkthrough's reading of it, and give an app's `steps` a member
   it never wrote. It is opt-in per tour (the maintainer's answer to Addendum 2's first open item).
@@ -13743,7 +13743,7 @@ second addendum gave it after a second round of watching the tours: nothing open
   registers in `start-registry.ts` when it mounts and again whenever it takes the driver back, and the last registration
   takes a start, which is the one-engine-per-page rule (#516) seen from outside; `start-tour.ts` exports only the two
   functions, so registering never becomes an app's API. `useCanStartTour` reads through `useSyncExternalStore` and
-  answers false on the server and at hydration. A start while a tour runs takes over, as the Tours tab's Start does.
+  answers false on the server and at hydration. A start while a tour runs takes over (the Tours tab disables its Start while one runs, so only `startTour` reaches this): the running tour's misses are dropped at once, and the new tour replaces it once its world is built.
   Rejected: a React context from the host, which an app's page outside the host's subtree could not reach on every host,
   and exporting from `tour/use-tours`, which would bundle the engine into every page that offers a button.
 - **The derail guard counts the tour's own late navigation as the tour's (#527).** Its baseline now resets whenever a
@@ -13783,3 +13783,7 @@ second addendum gave it after a second round of watching the tours: nothing open
   The starter's, which mounts the same engine with no tours, is 1,004,698 of 1,010,000 (+5,944 over 998,754), leaving
   5,302 bytes; the slices still to come on this branch will cross it, and the one that does raises it by the 3% rule.
   Neither budget changed here.
+- **The contract and `/sssb:new-tour` describe `show`, `outside` and the From line as the release will draw them**,
+  though the cards draw them only once S8 lands on this branch: `int-tour-polish` reaches `main` as one release, so no
+  adopter reads the docs before the cards match them. Rejected: a "not drawn yet" caveat in shipped docs, which S8
+  would have to take out again.

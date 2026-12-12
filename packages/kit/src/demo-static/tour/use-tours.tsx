@@ -1441,7 +1441,7 @@ export function useTours(
             <TourOverlay
                 active={touring}
                 shielded={touring || starting}
-                // Under the opening page no step has begun: the bar counts 0 of N, and its Next is never "Finish".
+                // Under the opening page no step has begun: the bar counts 0 / N, and its Next is never "Finish".
                 stepIndex={introUp ? -1 : Math.max(idx, 0)}
                 total={steps.length}
                 // The opening page speaks for itself: the bar names the tour while it is up.

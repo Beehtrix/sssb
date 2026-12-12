@@ -130,7 +130,7 @@ export interface TourActorCard {
  * `person` marked as next and the tour's reason under it, and waits; nothing moves until the viewer presses Next (the
  * switcher's Continue, or the bar's). Then the cursor picks the tile and the switch runs, exactly as the
  * `['switchTo', person]` action does, as the step's first `advance` action; the step's own `advance`, if it has one,
- * follows. The person must be in the tour's `cast`. A switch step has no `spotlight` and shows no card: either is a miss.
+ * follows. The person must be in the tour's `cast`. A switch step has no `spotlight`, and its `script` shows no card: either is a miss.
  */
 export interface TourSwitchScene {
     /** A seed person id in the tour's `cast`. */
@@ -143,7 +143,7 @@ export interface TourSwitchScene {
  * A tour's OPENING PAGE. After the tour's start world is built, a card shows the tour's title and summary, its cast with
  * their parts, its length, this text, and a line from the kit on how a tour works; it waits for the viewer's Start (the
  * bar's Next). Back from the first step comes back to it, and so does a reload or a remount while it is up. While it is
- * up the bar counts no step begun (0 of N).
+ * up the bar counts no step begun (0 / N).
  */
 export interface TourIntro {
     /** A fully-qualified key into the APP's catalog (see TourStep.textKey): what the viewer is about to watch. `<b>` is

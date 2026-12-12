@@ -13,7 +13,7 @@
 export interface TourStarter {
     /** The ids of the tours this engine can run. */
     ids: readonly string[]
-    /** Start a tour, as the Tours tab's Start does. */
+    /** Start a tour: the engine's own start, which the Tours tab's Start also calls. */
     start: (id: string) => void
 }
 

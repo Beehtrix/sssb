@@ -16,7 +16,7 @@ public subpath, `@sssb/kit/demo-static/tour/start-tour`, exports `startTour(id)`
 own page can start a tour on either host. A spotlight whose script stays inside its target now lights before the script
 runs. The tour's own late navigation (a person switch whose route lands a render later) no longer shows the derail
 hint. `DemoShell` and `SimulatorHost` take an optional `mailFrom` (`Name <address>`) for the email card's From line,
-and `showEmail` and `showActor` take new optional fields (`show`, `outside`) for the cards' extras and their
+and `showEmail` takes new optional fields (`show`, `outside`) and `showActor` one (`outside`) for the cards' extras and their
 outside-the-app frame, which a later release draws.
 
 **To adopt.** Nothing is required: existing tours run as before. To use them, add `intro: { textKey: 'tours.myIntro' }`

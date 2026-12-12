@@ -100,6 +100,29 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // A switch step whose script shows a card: the card would cover the scene, so it is a miss.
+            id: 'scene-card',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            cast: [{ person: 'person-a', roleKey: 'probe.role' }],
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    switchTo: { person: 'person-a', reasonKey: 'probe.reason' },
+                    script: [['showJob', 'fixture-sweep']],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
+            // An opening page over a first step whose Next clicks the app's button (the click guard's target).
+            id: 'opening-click',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            intro: { textKey: 'probe.intro' },
+            steps: [{ textKey: 'probe.one', advance: [['click', '[data-testid="app-go"]']] }, { textKey: 'probe.two' }],
+        },
+        {
             // Light before the script: the first step types inside its lit form; the second clicks outside it.
             id: 'light-first',
             titleKey: 'probe.title',
@@ -386,6 +409,26 @@ describe('useTours, the opening page (safeinsights/sssb#620)', () => {
         expect(step()).toBe('1')
     })
 
+    it("takes a click under it on the first step's target as a stray click, not as Start", async () => {
+        await mount({ tourId: 'opening-click', app: <button type="button" data-testid="app-go" /> })
+        expect(byTestId('tour-intro')).not.toBeNull()
+        // The point lies on the first step's advance target (no layout here: the hit test is the page's answer).
+        const original = document.elementsFromPoint
+        document.elementsFromPoint = () => [byTestId('app-go')!]
+        try {
+            await act(async () => {
+                byTestId('tour-shield')!.dispatchEvent(
+                    new MouseEvent('click', { bubbles: true, clientX: 5, clientY: 5 }),
+                )
+            })
+        } finally {
+            document.elementsFromPoint = original
+        }
+        expect(byTestId('tour-guard')).not.toBeNull()
+        expect(byTestId('tour-intro')).not.toBeNull()
+        expect(step()).toBe('0')
+    })
+
     it('counts no step run when the viewer leaves from it', async () => {
         await mount({ tourId: 'opening' })
         await act(async () => {
@@ -437,6 +480,14 @@ describe('useTours, a switch scene (safeinsights/sssb#620)', () => {
         expect(missTargets()).toEqual([expect.stringContaining('person-z (not in the cast)')])
         expect(select).not.toHaveBeenCalled()
         expect(step()).toBe('1')
+    })
+
+    it("shows no card in a switch step's script: a show action there is a miss", async () => {
+        await mount({ tourId: 'scene-card', stage: { jobs: async () => [] } })
+        await until(() => missTargets().some((text) => text?.includes('the step is a switch')))
+        expect(missTargets()).toEqual([expect.stringContaining('the step is a switch')])
+        expect(byTestId('tour-stage-job-card')).toBeNull()
+        await until(() => byTestId('tour-scene-continue') !== null)
     })
 
     it('lights nothing on a switch step: a spotlight there is a miss', async () => {
