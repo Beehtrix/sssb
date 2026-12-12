@@ -10,10 +10,10 @@
 
 **What changed.** The notifications seam may export `notificationEmailHtml`, a pure function that returns the HTML of
 every notification email (SSSB's kinds included), on the server and in the static demo alike. SSSB hands it the kind,
-the locale and the copy already translated and HTML-escaped, with the link checked to be an absolute `http:` or `https:`
-URL; SSSB keeps the plain-text part. An app without the export sends exactly what it sent before. Invitations and the
-digest keep SSSB's templates. A template that throws, or returns anything but a string, sends SSSB's template instead
-and logs a warning on the server.
+the locale (one of SSSB's) and the copy already translated and HTML-escaped, with the link checked to be an absolute
+`http:` or `https:` URL; SSSB keeps the plain-text part. An app without the export sends exactly what it sent before.
+Invitations and the digest keep SSSB's templates. A template that throws, or returns anything but a non-empty string (a
+promise included), sends SSSB's template instead and logs a warning on the server.
 
 **To adopt.** In `src/app-config/notifications.ts`:
 

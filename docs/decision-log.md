@@ -13587,13 +13587,16 @@ called SSSB's react-email template directly) or in the static demo (a hand-built
   demo's size budget already refused).
 - **The kit escapes, in one place, and the app's function sees nothing else.** `appNotificationEmailHtml` in
   `core/notifications.ts` escapes every label (`&`, `<`, `>`, `"` and `'`, so a label is safe in element content and in
-  a quoted attribute alike), drops the link unless it is an absolute `http:` or `https:` URL and escapes it too, freezes
-  the input, and is the only caller of the app's function. `core/notification-email-html.test.ts` pins that no other
-  shipped kit module imports the notifications seam. Rejected: handing the app raw labels and asking it to escape, where
+  a quoted attribute alike), drops the link unless it is an absolute `http:` or `https:` URL and escapes it too, passes
+  only a registered kind and one of SSSB's locales (a deployment's own `resolveLocale` may read a locale a person can
+  write), freezes the input, and is the only caller of the app's function. `core/notification-email-html.test.ts` pins
+  that no other shipped kit module names the notifications seam (the conformance suite's seam map loads every seam by a
+  computed specifier and calls nothing in it). Rejected: handing the app raw labels and asking it to escape, where
   one forgotten escape is markup injected by whoever typed an address or a subject, in every recipient's mail client and
   in the demo.
-- **A template that throws or returns something other than a string sends SSSB's template**, with a warning in the
-  server's log naming the kind. Rejected: letting the failure stand, which `deferAfterResponse` would swallow, losing the
+- **A template that throws or returns anything but a non-empty string sends SSSB's template**, with a warning in the
+  server's log naming the kind, on one line and cut to 200 characters (a template's own message may quote the copy). An
+  async template's rejection is caught, never left unhandled. Rejected: letting the failure stand, which `deferAfterResponse` would swallow, losing the
   email, the operators' erasure alarm among them.
 - **The plain-text part is still SSSB's template, rendered from the same raw copy**, so an app that opts in sends the
   same text part as before. `sendTemplate` (`email/send.ts`, outside the slice's planned files but touched by no other

@@ -12,7 +12,8 @@ import { useDemoWorld } from './world'
  * The static demo's notification email goes through the same seam as the server's (safeinsights/sssb#623): with the
  * fixture's `notificationEmailHtml`, a job's end mails the team's admins the HTML the app's template makes of the same
  * copy, through the same escaping call (`appNotificationEmailHtml`). The server's side is
- * server-lib/notify-email.test.ts; the twin's fallback to SSSB's template is demo-static/email-html.test.ts.
+ * server-lib/notify-email.test.ts. SSSB's own twin template, which an app without the export sends, is
+ * demo-static/email-html.test.ts's; this file does not run the demo without the export.
  */
 
 type World = ReturnType<typeof useDemoWorld>

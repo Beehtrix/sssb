@@ -203,9 +203,11 @@ describe('when the sender keeps SSSB’s own template', () => {
 })
 
 describe("the only way into an app's template", () => {
-    // The escaping holds only if nothing else hands the app's function its copy. In the kit's shipped source, the one
-    // module that imports the notifications seam is the core, so `appNotificationEmailHtml` is the only caller.
-    it('is the core: no other shipped kit module imports the notifications seam', () => {
+    // The escaping holds only if nothing else hands the app's function its copy. In the kit's shipped source (every
+    // `.js`/`.ts` flavour), the one module that names the notifications seam is the core, which reads the export once.
+    // A computed specifier escapes this check: the conformance suite's seam map (`testing/conformance/seam-map.ts`)
+    // imports every seam that way, to prove it loads, and calls nothing in it.
+    it('is the core: no other shipped kit module names the notifications seam', () => {
         const root = join(import.meta.dirname, '..')
         const importers: string[] = []
         const walk = (dir: string) => {

@@ -40,7 +40,7 @@ export function appNotificationCopy(
 
 /**
  * The fixture's notification email template (`notificationEmailHtml`, safeinsights/sssb#623), so the kit's own tests
- * send through the seam: `core/notifications.test.ts` and `server-lib/notify-email.test.ts` read what it is handed and
+ * send through the seam: `core/notification-email-html.test.ts` and `server-lib/notify-email.test.ts` read what it is handed and
  * what it makes. It interpolates the labels as it is handed them, which is safe only because they arrive escaped;
  * those tests prove they do. Its markers (`fixture-notification`, the kind and the locale) say which template made a
  * message.

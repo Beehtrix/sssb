@@ -53,8 +53,9 @@ export const NOTIFICATION_CHANNELS_IN_USE: readonly NotificationChannel[] = (() 
  * What an app's notification email template is handed (`notificationEmailHtml`, safeinsights/sssb#623): the kind, the
  * recipient's locale, and the email's copy, already translated. **Every label is already HTML-escaped**, for text and
  * for a quoted attribute alike (`&`, `<`, `>`, `"` and `'`), and `action.href` is an absolute `http:` or `https:` URL,
- * escaped the same way, so a template interpolates them as they are and never escapes them again. The copy carries what
- * people typed (an invited address, a ticket's subject), and this is the only form of it a template is ever given.
+ * escaped the same way, so a template interpolates them as they are and never escapes them again. `kind` is one of the
+ * registry's kinds and `locale` one of SSSB's (`LOCALES`), so neither carries markup either. The copy carries what people
+ * typed (an invited address, a ticket's subject), and this is the only form of it a template is ever given.
  */
 export interface NotificationEmailInput {
     readonly kind: NotificationKind
@@ -111,14 +112,16 @@ function emailHref(href: string): string | undefined {
 
 /**
  * The app's HTML for one notification email (safeinsights/sssb#623), or `undefined` where the sender keeps SSSB's own
- * template: the seam declares no `notificationEmailHtml` (read through the namespace, as `notificationChannels` is, so
- * an app without the export still builds), or the app's function threw or answered something other than a string, which
- * `onError` hears of. Falling back keeps the notice delivered: an operator's alarm is never lost to a template's bug.
+ * template: the seam declares no `notificationEmailHtml` (read through the namespace, behind an `in` guard as
+ * `auditVerbGroups` is, so an app without the export still builds), the kind is not a registered one, or the app's
+ * function threw or answered something other than a non-empty string (a blank string, a promise), which `onError` hears
+ * of. Falling back keeps the notice delivered: an operator's alarm is not lost to a template that throws or answers
+ * blank.
  *
  * This is the ONLY place that calls the app's function, and it hands it nothing but escaped copy: each label escaped,
- * the link dropped unless it is an absolute http(s) URL, and the input frozen. The server's send
+ * the link dropped unless it is an absolute http(s) URL, the locale one of SSSB's, and the input frozen. The server's send
  * (`server-lib/notify.ts`) and the static demo's (`demo-static/world.ts`) both come through here, so the same copy gives
- * the same HTML on both.
+ * the same HTML on both; the demo's copy never carries a link (the server's `personal-data.export-ready` does).
  */
 export function appNotificationEmailHtml(
     copy: NotificationEmailCopy,
