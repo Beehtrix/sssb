@@ -22,7 +22,9 @@ corner, so `top`, `bottom` and `left` placements have room; a placement that wou
 **To adopt.** Nothing, unless the coachmark covers part of your layout. Then pass the prop where you mount the
 Simulator: `<SimulatorHost locale={locale} coachmark={{ placement: 'left' }}>` in your locale layout, and
 `<DemoShell … coachmark={{ placement: 'left' }} />` in the static demo's entry. To turn it off only where it collides,
-pass a function, written for each host's route form: `coachmark={(route) => (route.includes('/tickets') ? false : { placement: 'top-end' })}`
+pass a function, written for each host's route form (a function cannot be passed from a server component to
+`SimulatorHost`, which is a client component, so an app whose locale layout is a server component, as the starter's is,
+wraps the host in a small client component of its own for this; `{ placement }` and `false` need no wrapper): `coachmark={(route) => (route.includes('/tickets') ? false : { placement: 'top-end' })}`
 on the server, `coachmark={(route) => (route.startsWith('tickets') ? false : { placement: 'top-end' })}` in the
 demo. The types are `CoachmarkSetting`, `CoachmarkOptions` and `CoachmarkPlacement` from
 `@sssb/kit/components/simulator/simulator-panel`.

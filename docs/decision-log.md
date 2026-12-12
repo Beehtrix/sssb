@@ -13608,5 +13608,12 @@ Left out, nothing changes. Decisions:
   the app allows it. Opening the panel still dismisses it for good, wherever the viewer is: they have found the pill.
   Rejected: counting `false` as seen, which would let a route the app turned it off on use it up before the viewer
   reached one where it shows.
-- **The demo's size:** 1,085,872 of 1,092,000 bytes (+1,279 over 0.24.0's 1,084,593), the budget unchanged. The guide
+- **Review fixes:** the bubble is measured again by a `ResizeObserver` on the pill, the bubble and the page, not only on
+  `resize` (a scrollbar appearing after a client navigation moves the fixed pill without one), and clamped to the root's
+  client box, which leaves the scrollbar out. A function cannot cross from a server layout into the client `SimulatorHost`,
+  so the changeset and the prop's doc say that an app wanting the function form wraps the host in a client component.
+  Left as they are, each rare and one frame at worst: a stale spot for a frame when a placement comes back after the pill
+  changed width, and the host re-rendering on each client navigation (it reads the pathname). Rejected: a `try`/`catch`
+  around the app's function, which would hide an app's bug behind the default.
+- **The demo's size:** 1,086,114 of 1,092,000 bytes (+1,521 over 0.24.0's 1,084,593), the budget unchanged. The guide
   does not describe the coachmark, so it gains no line; the changeset's "To adopt" holds the call shapes.

@@ -193,6 +193,8 @@ export function SimulatorHost({
      * can move it, or turn it off, on the pages where it covers its own layout (`CoachmarkSetting`). The route is the
      * page's pathname as the router holds it (`/en/dashboard`: the locale prefix is in it, the query is not). Left out,
      * the coachmark sits where it always has. The static demo's `DemoShell` takes the same prop, with its hash route.
+     * A function cannot cross from a server component into this client one: an app that renders the host from a server
+     * layout passes `{ placement }` or `false` there, and wraps the host in a client component to pass a function.
      */
     coachmark?: CoachmarkSetting | undefined
     children: ReactNode

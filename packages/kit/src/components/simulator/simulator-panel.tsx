@@ -458,14 +458,13 @@ export function SimulatorPanel({
             const pillEl = pillRef.current
             const box = coachRef.current
             if (!pillEl || !box) return
+            // The visible viewport: the root's client box leaves out a scrollbar, which `innerWidth` includes.
+            const root = document.documentElement
             const spot = coachmarkPosition(
                 coachPlacement,
                 pillEl.getBoundingClientRect(),
                 box.getBoundingClientRect(),
-                {
-                    width: window.innerWidth,
-                    height: window.innerHeight,
-                },
+                { width: root.clientWidth || window.innerWidth, height: root.clientHeight || window.innerHeight },
             )
             setCoachSpot((prev) =>
                 prev && prev.placement === coachPlacement && prev.left === spot.left && prev.top === spot.top
@@ -475,7 +474,16 @@ export function SimulatorPanel({
         }
         place()
         window.addEventListener('resize', place)
-        return () => window.removeEventListener('resize', place)
+        // A scrollbar appearing after a client navigation moves the fixed pill without a `resize`, and a web font
+        // arriving re-wraps the bubble: watch the pill, the bubble and the page's own box.
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
+        if (pillRef.current) observer?.observe(pillRef.current)
+        if (coachRef.current) observer?.observe(coachRef.current)
+        observer?.observe(document.documentElement)
+        return () => {
+            window.removeEventListener('resize', place)
+            observer?.disconnect()
+        }
     }, [coachVisible, coachPlacement, totalUnread, locale])
 
     useEffect(() => {

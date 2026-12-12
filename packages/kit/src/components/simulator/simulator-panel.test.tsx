@@ -216,6 +216,52 @@ describe('SimulatorPanel: the coachmark', () => {
         expect(coachmark(container)?.style.left).toBe('670px')
     })
 
+    it('measures again when the pill or the page changes size without a window resize', async () => {
+        measure()
+        const watched: Array<{ callback: () => void; seen: Element[] }> = []
+        vi.stubGlobal(
+            'ResizeObserver',
+            class {
+                private readonly entry: { callback: () => void; seen: Element[] }
+                constructor(callback: () => void) {
+                    this.entry = { callback, seen: [] }
+                    watched.push(this.entry)
+                }
+                observe(element: Element) {
+                    this.entry.seen.push(element)
+                }
+                disconnect() {}
+                unobserve() {}
+            },
+        )
+        const { container } = await mountPanel({ coachmark: { placement: 'left' } })
+        expect(coachmark(container)?.style.left).toBe('670px')
+        // A scrollbar appears: the fixed pill moves 15 px to the left, and nothing fires `resize`.
+        vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+            const pill = this.getAttribute('data-testid') === 'simulator-pill'
+            const box = pill
+                ? { left: 869, top: 692, width: 124, height: 42 }
+                : { left: 0, top: 0, width: 200, height: 50 }
+            return {
+                ...box,
+                x: box.left,
+                y: box.top,
+                right: box.left + box.width,
+                bottom: box.top + box.height,
+                toJSON: () => box,
+            }
+        })
+        await act(async () => watched.at(-1)?.callback())
+        expect(coachmark(container)?.style.left).toBe('655px')
+        const seen = watched.at(-1)?.seen ?? []
+        expect(seen.map((element) => element.getAttribute('data-testid') ?? element.tagName)).toEqual([
+            'simulator-pill',
+            'simulator-coachmark',
+            'HTML',
+        ])
+        vi.unstubAllGlobals()
+    })
+
     it('ends for good on dismiss, wherever it sat', async () => {
         measure()
         const { container } = await mountPanel({ coachmark: { placement: 'top-start' } })
