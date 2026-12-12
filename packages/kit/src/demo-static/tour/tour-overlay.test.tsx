@@ -118,7 +118,7 @@ describe('the overlay', () => {
     it("publishes the bar's height as --sssb-tour-clearance while a tour runs, and takes it away after", async () => {
         const original = HTMLElement.prototype.getBoundingClientRect
         HTMLElement.prototype.getBoundingClientRect = function (this: HTMLElement) {
-            const height = this.dataset.testid === 'tour-bar' ? 76 : 0
+            const height = this.dataset['testid'] === 'tour-bar' ? 76 : 0
             return { top: 0, left: 0, right: 0, bottom: height, width: 0, height, x: 0, y: 0, toJSON: () => ({}) }
         }
         try {

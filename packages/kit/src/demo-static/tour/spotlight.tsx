@@ -46,7 +46,7 @@ const HOLE_PAD = 6
 const HOLE_RADIUS = 10
 
 /** Whether the viewer asked for less motion, read when it is needed. */
-export function prefersReducedMotion(): boolean {
+function prefersReducedMotion(): boolean {
     return (
         typeof window !== 'undefined' &&
         typeof window.matchMedia === 'function' &&
@@ -93,11 +93,6 @@ export function lightTarget(target: HTMLElement, report: (why: string) => void):
 /** Put a light out, if it is still the one lit (a later request is not this one's to put out). */
 export function releaseLight(mine: LightRequest) {
     if (request === mine) setRequest(null)
-}
-
-/** What is lit now (for the scrim, and for tests). */
-export function currentLight(): HTMLElement | null {
-    return request?.target ?? null
 }
 
 /**

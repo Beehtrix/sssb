@@ -52,7 +52,7 @@ function viewportHeight(): number {
 }
 
 /** The top of the tour bar, in viewport coordinates: the band's bottom. The viewport's foot when no bar is up. */
-export function barTop(): number {
+function barTop(): number {
     const bar = document.querySelector('[data-testid="tour-bar"]')
     if (!bar) return viewportHeight()
     const rect = bar.getBoundingClientRect()
@@ -128,7 +128,7 @@ export function isRevealed(target: Element): boolean {
 }
 
 /** Whether the bar mostly covers `rect`, given the band: less than half of it (or of the band, if it is taller) shows. */
-export function coveredByBar(rect: { top: number; bottom: number }, band: { top: number; bottom: number }): boolean {
+function coveredByBar(rect: { top: number; bottom: number }, band: { top: number; bottom: number }): boolean {
     const room = band.bottom - band.top
     const shows = Math.min(rect.bottom, band.bottom) - Math.max(rect.top, band.top)
     return shows < Math.min(rect.bottom - rect.top, room) / 2 - 0.5
