@@ -124,7 +124,7 @@ export function TourEmailCard({
                         // As tall as a desktop screen leaves room for: the rest of the card is about 350 px (measured at 1024
                         // to 1440 wide) and the dialog may be as tall as the viewport less 32 px. A narrower or shorter screen
                         // scrolls the card, and its Continue button (stuck to the card's foot, ./tour-stage.tsx) stays in view.
-                        height: 'clamp(160px, calc(100vh - 390px - var(--sssb-tour-clearance, 0px)), 520px)',
+                        height: 'clamp(160px, calc(100vh - 390px), 520px)',
                         border: 0,
                         borderRadius: 8,
                         background: '#fff',
