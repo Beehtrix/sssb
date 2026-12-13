@@ -8,6 +8,7 @@ import type { ActorLogEntry } from '../../components/simulator/actor-runtime'
 import type { WorldJobLike } from '../../components/simulator/jobs-app'
 import type { MailItem } from '../../components/simulator/mail-app'
 import { cancellable } from './driver'
+import { useFollowEnd } from './follow-end'
 import { driverSpeed } from './pace'
 import { tourToken } from './tokens'
 
@@ -243,6 +244,9 @@ export interface TourDialogProps {
     width?: string | undefined
 }
 
+/** The card's padding, in px: the sticky actions take it back (`bottom`), so it is named once. */
+const CARD_PADDING = 20
+
 /** The base duration of the card's entrance, scaled by the driver's speed (Fast is fast here too). */
 const ENTER_MS = 220
 
@@ -352,7 +356,7 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                         border: `1px solid ${tourToken('dialog-border')}`,
                         borderRadius: 12,
                         boxShadow: '0 18px 60px rgba(0,0,0,0.45)',
-                        padding: 20,
+                        padding: CARD_PADDING,
                     }}
                 >
                     <Stack gap="md">
@@ -362,7 +366,9 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                         {children}
                         {actions ? (
                             // Stuck to the foot of the card's scroll, so a card taller than the screen leaves its buttons in
-                            // view (the focus the dialog gives its Continue is then seen). The padding and the negative
+                            // view (the focus the dialog gives its Continue is then seen). It sticks at the card's edge, not at
+                            // the edge of its content, so `bottom` is the card's padding taken back (a card whose actions
+                            // stuck at 0 would show its last 20 px of content below them). The padding and the negative
                             // margin cancel, so a card that fits is laid out as it always was.
                             <Group
                                 justify="flex-end"
@@ -370,7 +376,7 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                                 data-testid={`${testId}-actions`}
                                 style={{
                                     position: 'sticky',
-                                    bottom: 0,
+                                    bottom: -CARD_PADDING,
                                     background: tourToken('dialog-bg'),
                                     padding: '10px 0',
                                     margin: '-10px 0',
@@ -692,9 +698,15 @@ const JOB_STATUS_LABELS: Record<string, string> = {
     failed: 'statusFailed',
 }
 
+/** The timeline's box: its border and padding, then room for a job's usual three lines (about 54 px, measured). */
+const TIMELINE_HEIGHT = 8 + 1 + 56
+
 /** A job as the job card shows it, and the actor card under its log: its kind, team, status and timeline. */
-export function StageJob({ job }: { job: WorldJobLike }) {
+export function StageJob({ job, labelledBy }: { job: WorldJobLike; labelledBy?: string | undefined }) {
     const t = useTranslations('simulator')
+    const timelineRef = useRef<HTMLDivElement | null>(null)
+    const lastStep = job.timeline.at(-1)
+    useFollowEnd(timelineRef, `${job.timeline.length}|${lastStep?.status}|${lastStep?.at}`)
     const tStatus = useTranslations('jobTimeline')
     const statusKey = JOB_STATUS_LABELS[job.status]
     return (
@@ -703,10 +715,24 @@ export function StageJob({ job }: { job: WorldJobLike }) {
             <Field label={t('tourJobTeam')}>{job.orgSlug ?? job.tenantSlug}</Field>
             <Field label={t('tourJobStatus')}>{statusKey ? tStatus(statusKey) : job.status}</Field>
             <Box
+                ref={timelineRef}
+                role="region"
+                // The card's own label names it where it has one (the actor card's "Job"); the job card's heading is that
+                // card's, so the box says what it is itself.
+                aria-labelledby={labelledBy}
+                aria-label={labelledBy ? undefined : t('tourJobTitle')}
+                tabIndex={0}
+                data-testid="tour-stage-job-timeline"
                 style={{
                     color: tourToken('dialog-fg'),
                     borderTop: `1px solid ${tourToken('dialog-border')}`,
                     paddingTop: 8,
+                    // Room for the job's usual three transitions from the start: the card does not grow as they come
+                    // (safeinsights/sssb#675). A longer timeline (a retry) scrolls.
+                    height: TIMELINE_HEIGHT,
+                    overflowY: 'auto',
+                    // Rows do not wrap: a narrow card clips them rather than add a scrollbar that takes the box's height.
+                    overflowX: 'hidden',
                 }}
             >
                 <JobTimeline timeline={job.timeline} />
