@@ -14360,6 +14360,7 @@ one new subpath, `@sssb/kit/components/screen-layout`, with a `ScreenLayout` pro
   claims what this session did, not what the account holds.
 - **Sizes.** Showcase's static demo 1,136,393 of 1,161,000 bytes (+2,262 over the base's 1,134,131), the starter's
   1,039,353 of 1,130,000 (+2,262 over 1,037,091). No budget raised.
+
 ## The machine-callers branch, reviewed as one before its release (2026-12-13, `docs/machine-release-review`)
 
 The whole-branch review found no blocker, no security hole and no code to change. What it corrected was words, two
