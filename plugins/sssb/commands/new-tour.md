@@ -123,8 +123,10 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
       `--sssb-tour-cursor-ring` (the click's ring);
     - the dialogs and cards: `--sssb-tour-dialog-bg`, `--sssb-tour-dialog-fg`, `--sssb-tour-dialog-muted`,
       `--sssb-tour-dialog-border`, `--sssb-tour-dialog-backdrop`, `--sssb-tour-tile-bg` (the cast switcher's tiles),
-      `--sssb-tour-accent` (the current person's tile) and `--sssb-tour-banner-bg` with `--sssb-tour-banner-fg` (the
-      simulated-email banner).
+      `--sssb-tour-accent` (the current person's tile), `--sssb-tour-banner-bg` with `--sssb-tour-banner-fg` (the
+      simulated-email banner), and the outside-the-app frame's `--sssb-tour-outside-border` (the dashed border),
+      `--sssb-tour-outside-stripe` (the stripes in its margin), `--sssb-tour-outside-badge-bg` and
+      `--sssb-tour-outside-badge-fg` (the "Outside the app" badge).
 
     Status colours (a miss's red, the report's teal) stay as they are.
 

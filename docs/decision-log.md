@@ -13922,6 +13922,7 @@ here:
 - **`inert` is counted per frame across engines** (#582, a module-level map): an engine that lets go of a frame
   another still guards leaves it inert, and a frame the app made inert itself is never cleared. An unmount answers a
   switch still under way `cancelled`.
+
 ## Tour cards that show something outside the app are framed as outside it (2026-12-12, `tour/s8-cards`)
 
 safeinsights/sssb#633 and #622. The email card and the actor card show things that happen outside the product, yet looked
