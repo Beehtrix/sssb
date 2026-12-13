@@ -1,8 +1,29 @@
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 import { openSimulatorPanel } from '../support/simulator'
 import { signInAs } from '../support/people'
 import { tours } from '../../../src/app-config/tours'
 import { coldRoute } from '../support/budgets'
+
+/**
+ * Press the tour bar's Next on `step`, as a viewer would, and press it again if the step has not moved: on this host a
+ * step's own script can reload the page (a team switch, a link that loads a new document), and a Next pressed on the
+ * page being replaced is lost with it. The step is read before every press, so a press never skips one.
+ */
+async function nextFrom(page: Page, step: number) {
+    for (let tries = 0; tries < 6; tries += 1) {
+        const now = await page.getByTestId('tour-progress').getAttribute('data-step', { timeout: coldRoute(60_000) })
+        if (now !== String(step)) return
+        await page
+            .getByTestId('tour-next')
+            .click({ timeout: coldRoute(30_000) })
+            .catch(() => undefined)
+        const moved = await expect(page.getByTestId('tour-progress'))
+            .not.toHaveAttribute('data-step', String(step), { timeout: 20_000 })
+            .then(() => true)
+            .catch(() => false)
+        if (moved || (await page.getByTestId('tour-report').count()) > 0) return
+    }
+}
 
 /**
  * Tours on the SERVER host. The whole walkthrough is gated from `file://`
@@ -118,5 +139,102 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
         if (tour.intro) await expect(page.getByTestId('tour-intro')).toBeVisible({ timeout: coldRoute(60_000) })
         await page.getByTestId('tour-exit').click()
         await expect(page.getByTestId('tour-report')).toHaveAttribute('data-misses', '0')
+    })
+}
+
+// Back on this host (safeinsights/sssb#614): Back across a Next that changed the world builds the tour's start world again
+// and replays the tour to the step. Here the start is a reset, the switch a viewpoint POST and the held-jobs flag a POST,
+// and each reloads the page, so the replay has to carry on across those reloads (its marker says how far it got) and
+// land on the step it was going back to, as the person the story had become, with nothing missed.
+for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-end')) {
+    test('Back replays the tour across its reloads, and lands on the step it went back to', async ({ page }) => {
+        test.setTimeout(420_000)
+        await signInAs(page, 'person-staff')
+        await page.goto('/en/dashboard')
+        await openSimulatorPanel(page)
+        await page.getByTestId('simulator-tab-tours').click()
+        await page.getByTestId('tour-fast').click()
+        await page.getByTestId(`tour-start-${tour.id}`).click()
+        await expect(page.getByTestId('tour-intro')).toBeVisible({ timeout: coldRoute(60_000) })
+        await page.getByTestId('tour-next').click()
+
+        const onStep = async (step: number) => {
+            await expect(page.getByTestId('tour-replay-veil')).toHaveCount(0, { timeout: coldRoute(90_000) })
+            await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step), {
+                timeout: coldRoute(90_000),
+            })
+            await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
+        }
+        // Step 1's Next is the switch to Dana, step 3's files an email: both change the world.
+        for (const step of [1, 2, 3]) {
+            await onStep(step)
+            await nextFrom(page, step)
+        }
+        await onStep(4)
+        await page.getByTestId('tour-back').click()
+        await onStep(3)
+        await expect(page.getByTestId('signed-in-as')).toContainText('Dana Okoye')
+
+        // On past step 7's Next, a click that flips the held-jobs flag, whose request reloads the page. Back from step 9
+        // replays across that reload too: the replay waits out the click's reload rather than run on, and the step it
+        // lands on finds its analyze button.
+        for (const step of [3, 4, 5, 6, 7, 8]) {
+            await onStep(step)
+            await nextFrom(page, step)
+        }
+        await onStep(9)
+        await page.getByTestId('tour-back').click()
+        await onStep(8)
+        await expect(page.locator('[data-tour="analyze-bundle"]')).toBeVisible()
+
+        await page.getByTestId('tour-exit').click()
+        await expect(page.getByTestId('tour-report')).toHaveAttribute('data-misses', '0')
+    })
+}
+
+// The whole ticket tour on this host, with nothing missed (safeinsights/sssb#567). Its reloads (the reset, the switch,
+// the held-jobs flag, the team switch) and its links (the nav items are plain links here, which load a new document)
+// interrupt steps mid-script. The page a script's link loads carries on after the link rather than running the script
+// again, which would press the link again, for ever; step 8 then waits for its analyze button on that page.
+for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-end')) {
+    test('the whole ticket tour runs on the server host with nothing missed', async ({ page }) => {
+        test.setTimeout(420_000)
+        // What the page did, in CI's log, so a failure here says where the tour went: each document the main frame
+        // loads, the engine's warnings, and the resume marker at each step.
+        const began = Date.now()
+        const note = (line: string) => console.log(`[tour +${Math.round((Date.now() - began) / 1000)}s] ${line}`)
+        page.on('framenavigated', (frame) => {
+            if (frame === page.mainFrame()) note(`navigated ${frame.url()}`)
+        })
+        page.on('console', (message) => {
+            if (message.type() === 'warning' || message.type() === 'error') note(`console ${message.text()}`)
+        })
+        const marker = () => page.evaluate(() => window.sessionStorage.getItem('app-simulator-tour')).catch(() => null)
+        await signInAs(page, 'person-staff')
+        await page.goto('/en/dashboard')
+        await openSimulatorPanel(page)
+        await page.getByTestId('simulator-tab-tours').click()
+        await page.getByTestId('tour-fast').click()
+        await page.getByTestId(`tour-start-${tour.id}`).click()
+        await expect(page.getByTestId('tour-intro')).toBeVisible({ timeout: coldRoute(60_000) })
+        await page.getByTestId('tour-next').click()
+
+        for (let step = 1; step <= tour.steps.length; step += 1) {
+            try {
+                await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step), {
+                    timeout: coldRoute(90_000),
+                })
+            } finally {
+                note(`step ${step}: marker ${await marker()}`)
+            }
+            await expect(page.getByTestId('tour-bar'), `step ${step}: nothing missed`).toHaveAttribute(
+                'data-step-misses',
+                '0',
+            )
+            await nextFrom(page, step)
+        }
+        const report = page.getByTestId('tour-report')
+        await expect(report).toBeVisible({ timeout: coldRoute(90_000) })
+        await expect(report).toHaveAttribute('data-misses', '0')
     })
 }

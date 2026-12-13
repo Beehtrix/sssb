@@ -235,6 +235,8 @@ export function DemoShell({
     }
 
     const tours = useTours({
+        // This world lives in the page: a reload rebuilds it from nothing, so a tour must not resume into it (#619).
+        worldSurvivesReload: false,
         onSnapshot: async (snapshot) => {
             const start = resolveWorldStart(snapshot, presets)
             if (start.kind === 'reset') world.resetWorld()

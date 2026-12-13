@@ -89,11 +89,23 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
     `@sssb/kit/demo-static/tour/start-tour`. Show the button only while `useCanStartTour` answers true: that is only on
     a page with a simulated host's Simulator, never in a real deployment, where `startTour` does nothing.
 
-7. **Reload safety** (the server host only, the Simulator on `pnpm dev`): a snapshot restore, a feature-flag flip and a
-   person switch all reload the page there. The engine resumes from a
-   sessionStorage marker written at the `advance` boundary, so anything that reloads belongs in `advance`, and
-   anything in a `script` must be safe to re-run. Writing tours this way from the start costs nothing in the static
-   demo.
+    **Back** returns one step. It builds the tour's start world again (its `snapshot`) and replays the tour to that
+    step, every script and every `advance`, at full speed under a "Going back…" veil, so the step's targets are there
+    again whatever the steps after it did (a closed panel, a toggled row, a submission). A replay to a late step takes as
+    long as the world takes to catch up (an actor finishing its job). A tour with no `snapshot` cannot replay: its Back
+    goes back to where the step began and runs its script again, and only to a step whose Next changes nothing; across
+    any other Next it is off. Give every tour a `snapshot`. A replay re-sends what the tour's Nexts send (its mail, its
+    jobs), in the rebuilt world, as the first pass did.
+
+7. **Reload safety.** On the server host (the Simulator on `pnpm dev`) a snapshot restore, a feature-flag flip and a
+   person switch all reload the page. The engine resumes from a sessionStorage marker written at the `advance`
+   boundary, so anything that reloads belongs in `advance`. A `script` whose own navigation remounts the page carries
+   on after the actions it had run, and so does the page a script's link loads (a link the app does not take over ends
+   the script on the page it leaves, so wait there with an `expect` for what the next action needs); after any other
+   reload, or once the page has moved, the script runs from the top, so anything in a `script` must still be safe to
+   re-run. In the static demo the world lives in the page: while a tour runs the browser asks before a reload, and a
+   reload made anyway ends the tour, with a notice, rather than resuming it in a fresh world. Writing tours this way
+   from the start costs nothing in either.
 8. **The gate**: a static-demo spec that runs EVERY registered tour to its last step from `file://` and fails unless
    the end-of-run report is `data-misses="0"`. The app was generated without one, because it had no tours: with
    your first, create `tests/demo-static/tours.spec.ts` from the reference app's
@@ -114,8 +126,10 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
       `--sssb-tour-cursor-ring` (the click's ring);
     - the dialogs and cards: `--sssb-tour-dialog-bg`, `--sssb-tour-dialog-fg`, `--sssb-tour-dialog-muted`,
       `--sssb-tour-dialog-border`, `--sssb-tour-dialog-backdrop`, `--sssb-tour-tile-bg` (the cast switcher's tiles),
-      `--sssb-tour-accent` (the current person's tile) and `--sssb-tour-banner-bg` with `--sssb-tour-banner-fg` (the
-      simulated-email banner).
+      `--sssb-tour-accent` (the current person's tile), `--sssb-tour-banner-bg` with `--sssb-tour-banner-fg` (the
+      simulated-email banner), and the outside-the-app frame's `--sssb-tour-outside-border` (the dashed border),
+      `--sssb-tour-outside-stripe` (the stripes in its margin), `--sssb-tour-outside-badge-bg` and
+      `--sssb-tour-outside-badge-fg` (the "Outside the app" badge).
 
     Status colours (a miss's red, the report's teal) stay as they are.
 

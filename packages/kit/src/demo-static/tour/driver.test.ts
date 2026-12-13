@@ -137,3 +137,65 @@ describe('the driver and the tour bar', () => {
         expect(clicks).toHaveBeenCalledTimes(2)
     })
 })
+
+describe('the driver and the Simulator panel', () => {
+    it('opens a collapsed panel that keeps its element in the page, hidden, before it picks a tab', async () => {
+        setUp()
+        // Collapsed, with a kept-mounted tab: the panel is in the page but not shown, and the pill is what opens it.
+        const panel = placed(() => rectOf(100, 400, 600, 300), { 'data-testid': 'simulator-panel' }, 'div')
+        panel.style.display = 'none'
+        const tab = placed(() => rectOf(120, 30, 620, 80), { 'data-testid': 'simulator-tab-mail' })
+        panel.append(tab)
+        const pill = placed(() => rectOf(300, 40, 600, 120), { 'data-testid': 'simulator-pill' })
+        pill.addEventListener('click', () => {
+            panel.style.display = 'flex'
+        })
+        const tabClicks = vi.fn()
+        tab.addEventListener('click', tabClicks)
+        const misses: TourMiss[] = []
+        await runScript([['panel', 'mail']], (miss) => misses.push(miss))
+        expect(misses).toEqual([])
+        expect(panel.style.display).toBe('flex')
+        expect(tabClicks).toHaveBeenCalledTimes(1)
+    })
+})
+
+describe('the driver and a press that loads another document', () => {
+    async function pressLink(attrs: Record<string, string>, prevent = false) {
+        setUp()
+        const link = placed(() => rectOf(300), { id: 'go', ...attrs }, 'a')
+        link.textContent = 'go'
+        link.addEventListener('click', (event) => {
+            if (prevent) event.preventDefault()
+        })
+        const after = vi.fn()
+        placed(() => rectOf(360), { id: 'after' }).addEventListener('click', after)
+        const presses: Array<[number, boolean]> = []
+        await runScript(
+            [
+                ['click', '#go'],
+                ['click', '#after'],
+            ],
+            () => undefined,
+            { onPress: (index, navigates) => presses.push([index, navigates]) },
+        )
+        return { presses, after }
+    }
+
+    it('says a link to another document leaves it, and runs nothing after it', async () => {
+        const { presses, after } = await pressLink({ href: '/elsewhere' })
+        expect(presses).toEqual([[0, true]])
+        expect(after).not.toHaveBeenCalled()
+    })
+
+    it.each([
+        ['a link the app takes over', { href: '/elsewhere' }, true],
+        ['a hash route', { href: '#/dashboard' }, false],
+        ['a link opened elsewhere', { href: '/elsewhere', target: '_blank' }, false],
+        ['a download', { href: '/file.zip', download: '' }, false],
+    ])('keeps the page for %s, and goes on', async (_what, attrs, prevent) => {
+        const { presses, after } = await pressLink(attrs, prevent)
+        expect(presses[0]).toEqual([0, false])
+        expect(after).toHaveBeenCalledTimes(1)
+    })
+})

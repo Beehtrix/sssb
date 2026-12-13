@@ -815,8 +815,10 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
         process.on('unhandledRejection', onUnhandled)
         try {
             await mountGuarded({ tour: 'lit' })
-            for (let tries = 0; tries < 100 && !byTestId('tour-spotlight'); tries += 1) await act(() => sleep(20))
-            expect(byTestId('tour-spotlight')).not.toBeNull()
+            // The dim layer is up for the whole tour (#616): the step's light is its `data-shown`.
+            const shown = () => byTestId('tour-spotlight')?.getAttribute('data-shown') === 'true'
+            for (let tries = 0; tries < 100 && !shown(); tries += 1) await act(() => sleep(20))
+            expect(shown()).toBe(true)
             await act(async () => {
                 byTestId('tour-next')!.click()
             })
@@ -1390,29 +1392,6 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         expect(byTestId('tour-stage-actor')).toBeNull()
     })
 
-    it("shows a step's own card again on Back, never a row a later step made", async () => {
-        const world = {
-            mail: [email('m-seed', 'someone@example.test', 'Welcome')],
-            onSend: () => world.mail.unshift(email('m-sent', 'ada@example.test', 'REF-7 assigned to you')),
-            // The step's own advance sends another email that matches as well.
-            onCheck: () => world.mail.unshift(email('m-later', 'ada@example.test', 'REF-7 reopened')),
-        }
-        await mountCards('card-email', world)
-        await next()
-        await until(() => byTestId('tour-stage-email') !== null)
-        await act(async () => {
-            byTestId('tour-stage-continue')!.click()
-        })
-        await until(() => step() === '3' && !driver.isDriving())
-        await act(async () => {
-            byTestId('tour-back')!.click()
-        })
-        await until(() => step() === '2' && byTestId('tour-stage-email') !== null)
-        expect(byTestId('tour-stage-email')!.textContent).toContain('REF-7 assigned to you')
-        expect(byTestId('tour-stage-email')!.textContent).not.toContain('REF-7 reopened')
-        expect(missTargets()).toEqual([])
-    })
-
     it("resumes with the step's baseline from the marker, an empty list's included", async () => {
         // As after a server reload on step 2: the list was empty when its Next was pressed, so every row is new.
         window.sessionStorage.setItem(
@@ -1447,30 +1426,6 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         await next()
         await until(() => reads > 1)
         expect(JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!)).toMatchObject({ idx: 1 })
-    })
-
-    it("shows a step's card again after Back and Next, when the repeated advance sends nothing new", async () => {
-        // The world sends the email once: pressing the first step's Next again (after Back) changes nothing.
-        const mail: MailItem[] = []
-        let sent = false
-        await mountCards('card-email', {
-            mail,
-            onSend: () => {
-                if (sent) return
-                sent = true
-                mail.unshift(email('m-1', 'ada@example.test', 'REF-7 assigned to you'))
-            },
-        })
-        await next()
-        await until(() => byTestId('tour-stage-email') !== null)
-        await act(async () => {
-            byTestId('tour-back')!.click()
-        })
-        await until(() => step() === '1')
-        await next()
-        await until(() => byTestId('tour-stage-email') !== null)
-        expect(byTestId('tour-stage-email')!.textContent).toContain('REF-7')
-        expect(missTargets()).toEqual([])
     })
 
     it("reads the first step's baseline from the world the start built, not the one before it", async () => {
@@ -1632,7 +1587,7 @@ describe('useTours, what a miss shows and what the bar is (safeinsights/sssb#615
 
     it('keeps the bar one height, with its hints in a strip above it and every colour a token', async () => {
         await mountTour('lit')
-        await until(() => step() === '1' && byTestId('tour-spotlight') !== null)
+        await until(() => step() === '1' && byTestId('tour-spotlight')?.getAttribute('data-shown') === 'true')
         const bar = byTestId('tour-bar')!
         expect(bar.style.height).toBe('var(--sssb-tour-bar-height, 76px)')
         expect(bar.style.background).toContain('var(--sssb-tour-bar-bg, #1a1b1e)')

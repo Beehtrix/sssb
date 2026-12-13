@@ -13873,6 +13873,95 @@ Two rounds of review (Opus) on the slice above, and its merge with `tour/s4-scen
 - **Left as they are, filed:** the pill sits under a tour bar taller than 76px (safeinsights/sssb#637); a local
   `claude plugin validate --strict` on a newer Claude Code asks for a README install line (safeinsights/sssb#368).
 
+## Tour Back, reload and start-up (2026-12-12, `tour/s5-back`)
+
+Slice S5 of `int-tour-polish`: safeinsights/sssb#614, #619, #580, #567, #578 and #582's two engine fixes. Decisions made
+here:
+
+- **Back replays wherever the tour can; light Back is the fallback** (the maintainer's decision J1, B, with its light
+  half narrowed). Back to an earlier step rebuilds the tour's start world (`onSnapshot(tour.snapshot)`) and replays each
+  earlier step, script then advance, at replay speed (`setDriverSpeed(0.001)`, the cursor not rendered) under a "Going
+  back…" veil, then enters the step as usual. J1 had Back go light (the step's place again, then its script) to a step
+  whose Next changes nothing, on the premise that a script only navigates. The showcase's own tours break it: a script
+  closes the Simulator panel (ticket step 15) or toggles a row (invite step 3, ticket step 14), and the step before it
+  then misses its targets on a light Back, as the review's walk of every step found. So light Back is kept only for a
+  tour that cannot replay (no `snapshot`, a host with no `onSnapshot`, or a start this run already failed to build),
+  where it goes back to where the step began (`entries` in the resume marker; another document's place is a navigation
+  the marker carries across) and re-runs its script; across a Next that changed the world, such a tour's Back is off.
+  The replay rebuilds each step's baseline as the first pass took it, and keeps its show actions: a later `expect` can
+  wait on a card one of them put up (the showcase's step 9 waits on the job card). Its marker carries `replay: { to }`
+  and the script's progress, so a server host's reload or a remount on the way carries on from where it got to without
+  building the world again; a resumed replay waits a moment for a host that has just reloaded to have its people before
+  a switch. A start that fails, or a switch that does not happen, ends the replay on that step with its miss. While it
+  runs, the derail guard treats the replay's own navigation as the tour's, and the bar shows no derail hint or "Back to
+  the tour". A replay to a late step costs seconds (the showcase's step 9 waits for the analyzer to finish its job).
+  Rejected: A, a snapshot per step (every app would supply capture and restore for its rows); J1's light Back to every
+  step whose Next changes nothing (it strands the showcase's own tours); making each script restore the state it needs
+  (a script has no "click only if closed", so a toggle cannot be made safe to re-run).
+- **On a host whose world outlives a reload, a replay waits 1.5 s after each advance it replays, and stops dead once the
+  page starts to unload** (the review's second Fable pass). A click there can make a request whose answer reloads the
+  page (the held-jobs flag, a person's row), and only a switch and a world start hand the engine a promise that never
+  settles; at replay speed the next step would otherwise run on the document being replaced, and its marker move past a
+  step whose script never ran on the new one. The marker already points past the advance, so the new page carries on.
+  A `beforeunload` that then does not unload (a replayed link answered with a download) leaves the veil up; Exit ends
+  the tour.
+  The static demo, which never reloads, waits nothing. Rejected: a host-side "a reload is coming" signal on
+  `TourStageSource` (a contract change in a file another slice owned, for the same effect); no wait (a replay through
+  the flag's step would lose the step after it). A replay also waits, at most 5 s, for a host that has just reloaded to
+  have its people before a switch, and Next does the same; Back from the first step rebuilds the start world before the
+  opening page, where the tour can.
+- **The driver's `panel` action takes a panel as open only when it is shown.** A collapsed panel keeps its element in
+  the page, hidden, while a tab keeps running behind the pill (the Actors tab's frames), so the action took it for open,
+  pressed a hidden tab, and never opened it. Forward play never meets it (no step opens the panel after a collapse); a
+  replay after the ticket tour's last step did. Fixed in `driver.ts`, with a driver test.
+- **The two `use-tours.test.tsx` cases that pressed Back across an advance on a tour with no snapshot are gone**: Back is
+  off there now. Their intent (a step's own card again after Back; a step's card after a repeated Next) is covered by
+  `use-tours-lifecycle.test.tsx` against a tour that replays.
+- **A static demo's reload ends the tour, with a notice in the overlay** (#619). `useTours({ worldSurvivesReload })`,
+  default true; `DemoShell` passes false. The marker carries the page load it was written on (`PAGE_LOAD_ID`, a module
+  value), so a remount within the page resumes and a reload does not; `beforeunload` asks while a tour runs, on that
+  host only. The notice is the overlay's (`tour-reload-notice`), not the Tours tab's. Rejected: the notice on the Tours
+  tab (a file another slice owns in this wave, and a tab the viewer may never open); restarting the tour from step 1
+  after the reload (the viewer did not ask for it); `beforeunload` on every host (a server host reloads itself on a
+  restore or a switch, and would ask the viewer about its own reload).
+- **A start races a 90-second deadline, and the bar says "Preparing…" with Exit while it builds** (#580). On the deadline
+  the tour goes on with the miss `snapshot <name> (no answer)`, as a start the host could not build does. Exit while
+  preparing ends it with no run report (no step began). Rejected: `withinDeadline`'s 5-second read deadline (a cold
+  server's reset and reload take tens of seconds); no deadline, Exit alone (a host that stalls would hold the
+  walkthrough gate for ever).
+- **The resume marker records how far a step's script got, action by action, not only that it finished** (#567,
+  `ran: { idx, done, at, pressed, navigated }`). `runScript` gained `from`, `onProgress` and `onPress` (`driver.ts`,
+  outside the slice's planned files but touched by no slice in this wave). A remount on the same page load carries on
+  after the actions already run: at the same place, or after a press that had just landed (a press that remounts the
+  engine does so before its action finishes, so a record made only when an action ends would never be made, and the
+  remount would press again, and loop). A press that loads another document (a link the app did not take over, read from
+  the click's `defaultPrevented` once it is dispatched) is the script's last act on that page: the driver stops the
+  script there, the engine stops driving the page, and the marker says `navigated`, so the new page load carries on
+  after it. The server walkthrough showed why: the showcase's nav items are plain links there, so step 8's
+  `click nav-dashboard` loads a new document while the viewer's Next still waits for the script, and the new page ran
+  the script from the top and pressed it again, reloading every 300 ms. After any other reload (the viewer's own, a
+  world change's), or once the page has moved without such a press, the script runs from the top, as before: the reload
+  has lost whatever state its earlier actions left (a typed field, an open panel). Rejected: `ran` as "the script
+  finished" (does not break the loop); a bare press record honoured on a new page load (the old page's next write
+  replaces it before the new page reads it, and a press long past is blamed for a reload it did not make); stamping the
+  marker on `beforeunload` and freezing it, with a timer to tell a page that stays (built, then dropped after review: a
+  navigation slower than the timer brings the loop back, and the freeze shares the driver's pause with the guard's
+  prompt). The server walkthrough also presses Next again when a step's own reload (a team switch, such a link) lost the
+  viewer's press with the old page, as a viewer would. The showcase's steps 8 and 11 wait with an `expect` for their card
+  (and step 8 for its analyze button) on the page their link loads, which a cold server renders more slowly than an
+  action's 2.5 s find: the plan's "make the step wait for a stable button". Rejected: a longer find for every action
+  (it would slow every miss).
+- **A repeated Next drops the later steps' baselines** (#578). It keeps its own step's (the union of its presses'
+  windows), and the steps after it take theirs again when they are reached, so a later step's window starts after
+  whatever the repeat made. Since Back across an advance now rebuilds the world, a repeated Next is rare (a refused
+  switch, a resume), but the window holds whichever way it happens. Rejected: capping the later step's open window at
+  the top read by the repeat (two marks per step for the same effect).
+- **`inert` is counted per frame across engines** (#582, a module-level map): an engine that lets go of a frame
+  another still guards leaves it inert, and a frame the app made inert itself is never cleared. An unmount answers a
+  switch still under way `cancelled`, and gives the driver's speed back only if it still held the driver (an engine
+  another mount idled must not take a replay's speed from the one driving now). Not probed through the hook: a takeover
+  idles the old engine before the new one guards, so no hook-level test reaches the overlap the count protects.
+
 ## Tour cards that show something outside the app are framed as outside it (2026-12-12, `tour/s8-cards`)
 
 safeinsights/sssb#633 and #622. The email card and the actor card show things that happen outside the product, yet looked

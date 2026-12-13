@@ -69,12 +69,14 @@ export function reclaimDriver(claim: DriverClaim) {
     engine = claim
 }
 
-/** An engine unmounts: if it still holds the driver, its script is cancelled and the cursor hidden. */
-export function releaseDriver(claim: DriverClaim) {
-    if (engine !== claim) return
+/** An engine unmounts: if it still holds the driver, its script is cancelled and the cursor hidden. Answers whether it
+ *  held it (an engine another mount idled holds nothing to give back). */
+export function releaseDriver(claim: DriverClaim): boolean {
+    if (engine !== claim) return false
     engine = null
     cancelScript()
     hideCursor()
+    return true
 }
 
 /**
@@ -221,6 +223,11 @@ interface ScriptContext {
     stage: StageBridge | undefined
     /** Set by an action after which the rest of the script must not run (a switch that did not happen). */
     halted: boolean
+    /**
+     * Told as a press lands, and whether it loads another document (`leavesDocument`): the press may remount the engine, or
+     * end the page, before its action finishes.
+     */
+    pressed: (navigates: boolean) => void
 }
 
 /** Poll for a selector until the deadline. Returns null (and stays silent) — callers decide whether a
@@ -332,8 +339,42 @@ function setNativeValue(el: HTMLElement, value: string) {
  * THE dispatch seam: every click the ghost makes goes through here, after `resolve` (the one place a selector becomes
  * an element). A target the page cannot reach directly (a frame's, safeinsights/sssb#536) slots in at these two.
  */
-function press(el: HTMLElement) {
-    el.click()
+function press(el: HTMLElement): boolean {
+    // The click's own event, to read once it has been dispatched: whether the app took the click over (a router's link
+    // navigates within the page and prevents the browser's own navigation).
+    let clicked: Event | null = null
+    const watch = (event: Event) => {
+        clicked ??= event
+    }
+    window.addEventListener('click', watch, { capture: true })
+    try {
+        el.click()
+    } finally {
+        window.removeEventListener('click', watch, { capture: true })
+    }
+    return leavesDocument(el, clicked)
+}
+
+/**
+ * Whether a press on `el` loads another document: it is (inside) a link, opened here, to an http(s) or file address that
+ * is not this document with another fragment, and nothing prevented the click's default. A link a client-side router
+ * takes over, or a hash route, stays in the document.
+ */
+function leavesDocument(el: HTMLElement, clicked: Event | null): boolean {
+    const link = el.closest('a[href]')
+    if (!(link instanceof HTMLAnchorElement) || !clicked || clicked.defaultPrevented) return false
+    if ((link.target && link.target !== '_self') || link.hasAttribute('download')) return false
+    try {
+        const to = new URL(link.href, window.location.href)
+        if (!['http:', 'https:', 'file:'].includes(to.protocol)) return false
+        const here = new URL(window.location.href)
+        to.hash = ''
+        here.hash = ''
+        // The same document with a fragment (`#/dashboard`) is a hash route; the same document without one reloads it.
+        return !(to.href === here.href && new URL(link.href, window.location.href).hash !== '')
+    } catch {
+        return false
+    }
 }
 
 /** Glide to a target, ripple, and press it. Answers whether the press landed. */
@@ -350,7 +391,10 @@ async function pressAt(ctx: ScriptContext, action: string, selector: string): Pr
         ctx.miss(action, `${selector} (${UNDER_BAR})`)
         return false
     }
-    press(el)
+    const navigates = press(el)
+    ctx.pressed(navigates)
+    // A press that loads another document is the script's last act on this one: the rest belongs to the page it opens.
+    if (navigates) ctx.halted = true
     return true
 }
 
@@ -470,7 +514,12 @@ async function selectAction(ctx: ScriptContext, selector: string, value: string)
  * tab itself is required.
  */
 async function panelAction(ctx: ScriptContext, tab?: string) {
-    const expanded = () => query('[data-testid="simulator-panel"]')
+    // Expanded is shown, not only mounted: a collapsed panel can keep its element in the page, hidden, for a tab that
+    // keeps running behind the pill (an actor's frame).
+    const expanded = () => {
+        const panel = query('[data-testid="simulator-panel"]')
+        return panel !== null && panel.style.display !== 'none' && getComputedStyle(panel).display !== 'none'
+    }
     if (tab === undefined) {
         if (expanded()) await clickAction(ctx, '[data-testid="simulator-collapse"]')
         return
@@ -580,30 +629,52 @@ async function runAction(ctx: ScriptContext, action: TourAction) {
 export async function runScript(
     script: readonly TourAction[] | undefined,
     onMiss: (miss: TourMiss) => void,
-    options: { phase?: ScriptPhase; stage?: StageBridge | undefined } = {},
+    options: {
+        phase?: ScriptPhase
+        stage?: StageBridge | undefined
+        /** Begin at this action, the ones before it having run already (a remount resuming a step mid-script). */
+        from?: number
+        /** Told how many actions have run, after each one finishes (the engine keeps it in its resume marker). */
+        onProgress?: ((done: number) => void) | undefined
+        /**
+         * Told as an action's press lands, with the action's index and whether the press loads another document. A press
+         * that remounts the engine, or ends the page, does so before the action finishes and `onProgress` hears of it; this
+         * is the record that it was made. After one that loads another document the script stops.
+         */
+        onPress?: ((index: number, navigates: boolean) => void) | undefined
+    } = {},
 ) {
-    if (!script || script.length === 0) {
+    const from = Math.max(0, options.from ?? 0)
+    if (!script || script.length <= from) {
         hideCursor()
         return
     }
     const mine = (token += 1)
+    let current = from
     const ctx: ScriptContext = {
         alive: () => mine === token,
         miss: (action, target) => onMiss({ action, target }),
         phase: options.phase ?? 'script',
         stage: options.stage,
         halted: false,
+        pressed: (navigates) => {
+            if (mine === token) options.onPress?.(current, navigates)
+        },
     }
     driving += 1
     try {
         await sleep(tourPace().runStartMs) // let the step's screen render before the cursor arrives
-        for (const action of script) {
+        for (let index = from; index < script.length; index += 1) {
+            current = index
+            const action = script[index] as TourAction
             if (!ctx.alive() || ctx.halted) return
             try {
                 await runAction(ctx, action)
             } catch (error) {
                 ctx.miss(action[0], `${String(action[1] ?? '')} (${error instanceof Error ? error.message : 'failed'})`)
             }
+            // Not after a press that loaded another document: its record is what the page it opens resumes from.
+            if (ctx.alive() && !ctx.halted) options.onProgress?.(index + 1)
         }
     } finally {
         driving -= 1
