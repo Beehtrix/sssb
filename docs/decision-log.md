@@ -13872,3 +13872,32 @@ Two rounds of review (Opus) on the slice above, and its merge with `tour/s4-scen
 - **The demo sizes after the merge:** showcase 1,112,292 of 1,126,000; starter 1,016,579 of 1,120,000.
 - **Left as they are, filed:** the pill sits under a tour bar taller than 76px (safeinsights/sssb#637); a local
   `claude plugin validate --strict` on a newer Claude Code asks for a README install line (safeinsights/sssb#368).
+
+## Tour cards that show something outside the app are framed as outside it (2026-12-12, `tour/s8-cards`)
+
+safeinsights/sssb#633 and #622. The email card and the actor card show things that happen outside the product, yet looked
+like the product's own screens, and the email card was thin (no From, a 280 px body, a fixed banner). The engine resolves
+every string (the To and From as `Name <address>`, the `show` flags and the `outside` badge, place and played-by line, in
+the card view S4 built); these cards now draw them. Decisions:
+
+- **The frame wraps what the card shows, not the dialog.** `OutsideFrame` (`outside-frame.tsx`) sits inside `TourDialog`:
+  the heading and the Continue button are the tour's own chrome and stay outside it, the email's banner, fields and body
+  are inside. It is a dashed border and stripes in the margin around a solid panel, so the stripes never sit under text.
+  Rejected: framing the whole dialog, which would put the tour's own Continue "outside the app", and stripes under the
+  content, which cost its legibility.
+- **The actor card frames its log, not its job.** The log is the external system at work; the job under it is the app's
+  own background work (the job card has no frame for the same reason). Rejected: framing both.
+- **Four tokens, `outside-border`, `outside-stripe`, `outside-badge-bg` and `outside-badge-fg`**, beside #625's. The
+  defaults are violet (`#9775fa` border, `#7048e8` badge with white text), a hue none of the tour's other chrome uses, so
+  the frame is not mistaken for the yellow "simulated email" banner or the blue current-person accent. Rejected: reusing
+  `banner-*` or `accent`, which would tie the frame's look to two unrelated cues.
+- **The email card is wider and its body taller through a `width` prop on `TourDialog`**, which S4's `tour-stage.tsx`
+  gains (nothing else in it changes): the email card takes `min(720px, 100%)`, every other card keeps 560. The body is
+  `min(60vh, 520px)`, up from 280 px. Rejected: widening every card, and sizing the frame to the email's content, which
+  the sandboxed frame (`sandbox=""`, no script) cannot report.
+- **The frame draws its borders with longhand properties** (`borderStyle`, `borderColor`), which the unit tests' DOM can
+  read back; the stripes, the card's width and the body's height are lengths and gradients that DOM cannot parse, so
+  `tour-cards.spec.ts` reads them from a browser.
+- **Sizes.** Showcase's static demo 1,114,001 of 1,126,000 bytes (+1,709 over S3's 1,112,292; 11,999 left), the starter's
+  1,018,238 of 1,120,000 (+1,659 over S3's 1,016,579). No budget raised.
+- **S4's changeset said the frame "a later release draws"**; this release draws it, so that sentence now points here.

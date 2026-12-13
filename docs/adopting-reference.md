@@ -575,15 +575,32 @@ blurred app, its **stage**, showing what the world did: `['switchTo', personId]`
 tour's `cast`), `['showEmail', { to, subject? }]` (an email the world sent: `to` a seed person id or an address,
 `subject` a piece of the subject), `['showJob', kind]` (a job of that kind, followed live) and
 `['showActor', { actor, titleKey, job? }]` (one of your `actors.ts` actors, its log from the moment the card opens, and
-with `job` the job it works). A show action takes only a row its step's own Next made (by its place in the list, never its
+with `job` the job it works). A tour may open on an **intro page** (`intro: { textKey }`: its title, cast, length and a
+line on how a tour works, waiting for Start), and a step may be a **switch scene** (`switchTo: { person, reasonKey }`:
+the cast switcher says who the viewer becomes and why, and the cursor picks only after Next), which `/sssb:new-tour`
+recommends over the quick `['switchTo', personId]` beside other work in an `advance`. A show action takes only a row its step's own Next made (by its place in the list, never its
 time; Back shows the same one again), so show a thing in the step right after the Next that caused it; one that never
 arrives, or that the engine cannot tell apart (a Next that reset the world), is a miss. A card stays until the step ends (in an `advance`, until that script ends), and a step with a card has no
 `spotlight`. Both of SSSB's hosts give the engine the world it reads (`useTours`' `stage`: `people`, `viewpoint`,
-`select`, `mail` and `jobs`, the Simulator's own data and paths), so there is nothing to wire. `hideSimulator: true`
+`select`, `mail` and `jobs`, the Simulator's own data and paths), so there is nothing to wire but one prop:
+`mailFrom="Your Product <support@your.domain>"` on `DemoShell` and on `SimulatorHost` gives the email card its From
+line (with none, it has none). Your own page starts a tour with `startTour(id)` and `useCanStartTour(id)` from
+`@sssb/kit/demo-static/tour/start-tour` (show its button only while `useCanStartTour(id)` is true). `hideSimulator: true`
 hides the Simulator's pill while the tour runs (the tour bar's Simulator button opens the panel). While a tour runs, a
 shield keeps the viewer's clicks and keys off the app and the panel: a click on what the step's Next would click is
 Next, any other asks whether to leave, Enter is Next and Esc offers to leave; a test of your own that clicks the app
 mid-tour must leave the tour first (`tour-exit`).
+
+The email and actor cards show something outside your product, so each is drawn in an **outside-the-app frame**: a
+dashed, striped border, an "Outside the app" badge, the place (the email's "Email", the actor's title) and a line on
+what plays it in the demo. It is on unless the action says `outside: false`; `outside: { placeKey, playedByKey }`
+rewords the place or the line from your catalog, and overriding the kit's `simulator.tourOutsideBadge` in your own
+catalog names your product in the badge. The email card also takes `show: { sent: false, banner: false }` to drop its Sent
+time and its "simulated email" banner, and prints To (and From) as `Name <address>`. The frame's colours are theme
+tokens, which you set in your own stylesheet on `:root` without `!important`: `--sssb-tour-outside-border` (the dashed
+border), `--sssb-tour-outside-stripe` (the stripes in its margin), `--sssb-tour-outside-badge-bg` and
+`--sssb-tour-outside-badge-fg`; the rest of the tour's tokens (the bar, the dim, the halo, the dialogs) are in
+`/sssb:new-tour`.
 
 A step's `spotlight` dims the page around its target through a hole in one dim layer, so the target is never restyled
 or lifted and shows whatever stacking context it sits in; the light fades between targets, and glides only between two
