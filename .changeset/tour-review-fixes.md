@@ -12,7 +12,8 @@
 **What changed.**
 
 - `startTour` stops the tour already running before it builds the new one's world.
-- On a server host, a Next whose press reloads the page no longer runs the next step on the page being replaced.
+- On a server host, a Next whose press reloads the page no longer records misses from the page being replaced, so
+  a slow reload no longer fails a correct tour's walkthrough.
 - Back no longer returns, on a tour with no start world, into a step that showed an actor at work.
 - The spotlight follows its target when the app replaces the lit node.
 - A stage card's Continue sits above the tour bar.
