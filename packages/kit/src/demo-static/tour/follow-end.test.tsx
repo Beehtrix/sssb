@@ -137,6 +137,20 @@ describe('useFollowEnd', () => {
         expect(scrollTo).toHaveBeenCalledTimes(1)
     })
 
+    it('shows the end at once when the box opens on lines that are already there', async () => {
+        reducedMotion(false)
+        const spy = vi.fn()
+        const original = HTMLElement.prototype.scrollTo
+        HTMLElement.prototype.scrollTo = spy as unknown as typeof original
+        try {
+            await render(4)
+            expect(spy).toHaveBeenCalledTimes(1)
+            expect(spy).toHaveBeenCalledWith({ top: 0, behavior: 'auto' })
+        } finally {
+            HTMLElement.prototype.scrollTo = original
+        }
+    })
+
     it('does nothing for a count that did not grow', async () => {
         reducedMotion(false)
         await mount(3)

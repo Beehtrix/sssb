@@ -106,9 +106,9 @@ describe("the actor's log box (safeinsights/sssb#675)", () => {
 
     it('has a height of its own, and scrolls rather than grows', async () => {
         await render({ entries: [entry(1)], job: null })
-        // happy-dom's style object drops a length it cannot parse (`clamp`), so read the attribute as written.
+        // Its height is a `clamp` of the screen's, which happy-dom's style object drops: the height is
+        // `tests/demo-static/tour-actor.spec.ts`'s. Here, that it scrolls.
         const style = log().getAttribute('style') ?? ''
-        expect(/height:\s*([^;]+);/.exec(style)?.[1]).toMatch(/^clamp\(96px, .*, 200px\)$/)
         expect(style).toContain('overflow-y: auto')
     })
 

@@ -120,18 +120,18 @@ test("the last line of the actor's log is in view, and the log and the job's tim
     const count = await page.getByTestId('tour-stage-actor-entry').count()
     expect(count, 'the actor wrote more than one line').toBeGreaterThan(1)
     expect(await log.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true)
-    // The log follows its end: it was at the end when the lines came, and the shorter box keeps it there.
+    // The log follows its end: its newest line is the one in view, however tall the line is next to the box.
     await expect
         .poll(
             async () =>
                 page.evaluate(() => {
                     const box = document.querySelector('[data-testid="tour-stage-actor-log"]')!
                     const last = [...document.querySelectorAll('[data-testid="tour-stage-actor-entry"]')].at(-1)!
+                    const b = last.getBoundingClientRect().bottom
                     const a = box.getBoundingClientRect()
-                    const b = last.getBoundingClientRect()
-                    return b.top >= a.top - 1 && b.bottom <= a.bottom + 1
+                    return box.scrollHeight - box.scrollTop - box.clientHeight <= 2 && b <= a.bottom + 1 && b > a.top
                 }),
-            { message: 'the last line is inside the log box' },
+            { message: 'the log is at its end, and its last line ends in view' },
         )
         .toBe(true)
 

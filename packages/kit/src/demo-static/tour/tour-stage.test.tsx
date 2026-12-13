@@ -55,7 +55,7 @@ describe('TourDialog', () => {
         expect(actions.style.bottom).toBe('0px')
         // The padding is the group's own: it covers what scrolls under it, down to the card's edge.
         expect(actions.style.paddingBottom).toBe('20px')
-        expect(actions.style.marginBottom).toBe('')
+        expect(actions.style.marginBottom).toBe('0px')
     })
 
     it("keeps the card's padding all round when it has no actions", async () => {

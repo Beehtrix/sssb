@@ -8,6 +8,7 @@ import type { ActorLogEntry } from '../../components/simulator/actor-runtime'
 import type { WorldJobLike } from '../../components/simulator/jobs-app'
 import type { MailItem } from '../../components/simulator/mail-app'
 import { cancellable } from './driver'
+import { useFollowEnd } from './follow-end'
 import { driverSpeed } from './pace'
 import { tourToken } from './tokens'
 
@@ -353,6 +354,9 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                         borderRadius: 12,
                         boxShadow: '0 18px 60px rgba(0,0,0,0.45)',
                         padding: 20,
+                        // A card with actions hands its foot padding to them (below), so what scrolls under the stuck
+                        // actions is covered down to the card's edge, and none of it shows beneath them.
+                        paddingBottom: actions ? 0 : 20,
                     }}
                 >
                     <Stack gap="md">
@@ -362,8 +366,9 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                         {children}
                         {actions ? (
                             // Stuck to the foot of the card's scroll, so a card taller than the screen leaves its buttons in
-                            // view (the focus the dialog gives its Continue is then seen). The padding and the negative
-                            // margin cancel, so a card that fits is laid out as it always was.
+                            // view (the focus the dialog gives its Continue is then seen). The card's foot padding is this
+                            // group's own (the card drops it above), so it sticks at the card's edge. The 10 px of padding
+                            // above the buttons and the negative margin cancel, so a card that fits is laid out as it was.
                             <Group
                                 justify="flex-end"
                                 gap="xs"
@@ -372,8 +377,8 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                                     position: 'sticky',
                                     bottom: 0,
                                     background: tourToken('dialog-bg'),
-                                    padding: '10px 0',
-                                    margin: '-10px 0',
+                                    padding: '10px 0 20px',
+                                    margin: '-10px 0 0',
                                 }}
                             >
                                 {actions}
@@ -692,9 +697,14 @@ const JOB_STATUS_LABELS: Record<string, string> = {
     failed: 'statusFailed',
 }
 
+/** The timeline's box: its border and padding, then room for a job's usual three lines (about 54 px, measured). */
+const TIMELINE_HEIGHT = 8 + 1 + 56
+
 /** A job as the job card shows it, and the actor card under its log: its kind, team, status and timeline. */
-export function StageJob({ job }: { job: WorldJobLike }) {
+export function StageJob({ job, labelledBy }: { job: WorldJobLike; labelledBy?: string | undefined }) {
     const t = useTranslations('simulator')
+    const timelineRef = useRef<HTMLDivElement | null>(null)
+    useFollowEnd(timelineRef, job.timeline.length)
     const tStatus = useTranslations('jobTimeline')
     const statusKey = JOB_STATUS_LABELS[job.status]
     return (
@@ -703,10 +713,22 @@ export function StageJob({ job }: { job: WorldJobLike }) {
             <Field label={t('tourJobTeam')}>{job.orgSlug ?? job.tenantSlug}</Field>
             <Field label={t('tourJobStatus')}>{statusKey ? tStatus(statusKey) : job.status}</Field>
             <Box
+                ref={timelineRef}
+                role="region"
+                // The card's own label names it where it has one (the actor card's "Job"); the job card's heading is that
+                // card's, so the box says what it is itself.
+                aria-labelledby={labelledBy}
+                aria-label={labelledBy ? undefined : t('tourJobTitle')}
+                tabIndex={0}
+                data-testid="tour-stage-job-timeline"
                 style={{
                     color: tourToken('dialog-fg'),
                     borderTop: `1px solid ${tourToken('dialog-border')}`,
                     paddingTop: 8,
+                    // Room for the job's usual three transitions from the start: the card does not grow as they come
+                    // (safeinsights/sssb#675). A longer timeline (a retry) scrolls.
+                    height: TIMELINE_HEIGHT,
+                    overflowY: 'auto',
                 }}
             >
                 <JobTimeline timeline={job.timeline} />

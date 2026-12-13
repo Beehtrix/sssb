@@ -14314,3 +14314,31 @@ path and opacity, so the next paint at the same key returned before it set `visi
   lights at a new rect and the old key never matches: the spec passed on the unfixed build. At 4000px high nothing
   scrolls, the rect is the same each time, and the spec fails on the unfixed build (seen, 2026-12-13) and passes with
   the fix. Rejected: scrolling the page back by hand before Next, which the tour's own reveal undoes.
+
+## Tour cards: the foot, the email frame, and a log that keeps its size (2026-12-13, `tour-fixes/s3-cards`)
+
+safeinsights/sssb#669 and #675, kept small: safeinsights/sssb#677 will make the frame the card and scroll its content
+inside, and rewrites this foot and scrolling. Nothing here restructures the dialog.
+
+- **The foot (#669).** A card with actions drops its bottom padding, and the actions group carries it (`padding: 10px 0
+20px`, `margin: -10px 0 0`, still `sticky; bottom: 0`). The group then ends at the card's edge, so nothing scrolls
+  into view beneath it; a card that fits is laid out as it was. Rejected: `bottom: -20px`, which the issue's reporter
+  tried, because where a sticky box stops against a scroller's padding differs between engines.
+- **The email frame (#669).** Its height takes the bar's `--sssb-tour-clearance` off, inside the same clamp. At 1440 by
+  900 the card now fits (content 784 of 790); at 1280 by 720 it fits too, where it scrolled before (680 of 610). The
+  frame is shorter on a 720 px screen (254 px, from 330), so the spec that wants a body over 280 px runs at 1440 by 900.
+- **The log's box (#675).** The actor's log is `role="log"` (`aria-live="polite"` as before), a focusable box with the
+  waiting line inside it, named by the visible "Log" label through `aria-labelledby`, `clamp(96px, calc(100vh - 460px -
+clearance), 200px)` high. The 460 is the rest of a card with a job under its log (about 420 px, measured at 1280 by 720
+  and 1440 by 900) plus the card's room and border; 1280 by 720 now fits (603 of 603). The job's timeline is a focusable
+  region 65 px high (three lines measured at 54 px, plus its border and padding), named by the actor card's "Job" label,
+  or on the job card by `tourJobTitle`. No catalog key is new. Rejected: a taller box the card scrolls, which is the
+  growth this removes.
+- **`useFollowEnd` (`follow-end.ts`).** Following is on until the viewer scrolls away from the end. The box's own smooth
+  scroll reports scroll events short of the end, so a scroll event does not turn following off while one is under way;
+  a wheel, touch, press or key turns that off. Lines already there when the box first appears (an actor's card opens on
+  the lines it kept) show their end at once. Rejected: a timer after each scroll, which guesses how long smooth takes.
+- **Not in the browser spec.** "A log scrolled up stays put" is a unit test (`follow-end.test.tsx`): the demo's actor
+  writes two lines, so there is nothing to arrive after the viewer scrolls. The browser spec shrinks the log to 40 px and
+  reads that its newest line is in view, and records the card's box on every frame to see it never changes.
+- **Sizes.** Showcase 1,134,136 to 1,135,590 (+1,454), starter 1,037,096 to 1,038,550, both under their budgets.
