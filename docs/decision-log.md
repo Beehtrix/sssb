@@ -14353,6 +14353,7 @@ An independent code review found nothing at MEDIUM or above, and four low findin
 - **Left as it is: Back from the code step shows a fresh app screen.** The step takes the screen's place, so the screen's
   own state is gone. The alternative, keeping the screen mounted but hidden, would leave its focus and its fields live
   under the step.
+
 ## The machine-callers branch, reviewed as one before its release (2026-12-13, `docs/machine-release-review`)
 
 The whole-branch review found no blocker, no security hole and no code to change. What it corrected was words, two
