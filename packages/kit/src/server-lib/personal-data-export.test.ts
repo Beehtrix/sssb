@@ -51,6 +51,10 @@ vi.mock('../db/audit', async (importOriginal) => {
             await auditHook.before?.(args[1].action)
             return actual.recordAuditEvent(...args)
         },
+        recordAuditEventIn: async (...args: Parameters<typeof actual.recordAuditEventIn>) => {
+            await auditHook.before?.(args[2].action)
+            return actual.recordAuditEventIn(...args)
+        },
     }
 })
 
@@ -369,6 +373,28 @@ describe('requestExport', () => {
                 subjectUserId: person,
             }),
         ).rejects.toThrow(ForbiddenError)
+    })
+
+    it('a request whose event cannot be written is not made, and a blocked one is not asked for again (safeinsights/sssb#613)', async () => {
+        const person = newPerson()
+        const refuse = async (attempt: () => Promise<unknown>) => {
+            auditHook.before = async () => {
+                throw new Error('connection reset')
+            }
+            await expect(attempt()).rejects.toThrow('connection reset')
+            auditHook.before = null
+        }
+        await refuse(() => ask(person))
+        const { request, created } = await ask(person, 'self', deps({ exportMaxBytes: 200 }))
+        expect(created).toBe(true)
+        await runPersonalDataRequest(port, harbor, request.id, deps({ exportMaxBytes: 200 }), T0)
+        await refuse(() => ask(person, 'self', deps(), at(60_000)))
+        expect((await getPersonalDataRequest(port, harbor, request.id))!.state).toBe('blocked')
+        await ask(person, 'self', deps(), at(60_000))
+        expect((await auditRows(request.id)).map((row) => [row.action, row.detail])).toEqual([
+            ['personal-data.export-requested', { by: 'self' }],
+            ['personal-data.export-requested', { by: 'self', again: true }],
+        ])
     })
 
     it('refuses an org of another tenant, and a person the auth port does not find', async () => {
