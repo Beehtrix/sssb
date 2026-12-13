@@ -13673,3 +13673,29 @@ cancelled; a copy asked for, and asked for again) now writes its event in the tr
 - **What an event reads, it reads through the same transaction** (the org of the `-requested` event, the tenant's
   orgs). Their functions gained a form that takes `trx`. Rejected: reading the org before the move, which leaves the
   winner-only check of a missing start outside the move it belongs to.
+
+## A machine caller's large payload goes straight to the store (2026-12-12, `feat/machine-upload`)
+
+safeinsights/sssb#612, approved by the maintainer with the plan. A request body stops at 1 MB behind `SssbApp`, and an
+app's machine callers can have more to send. Decisions:
+
+- **A helper, not only a recipe** (`@sssb/kit/server-lib/machine-upload`). The steps are few, but their order is the
+  security: the key from the verified caller, the size and type read back from the store, the copy of the version that
+  was read and no other. An app's copy of a recipe would drift from that one line at a time. The two routes stay the
+  app's, since who may call them, and what the object is then for, are its own.
+- **No row is kept between the two calls.** The upload id is random and the key is rebuilt from the caller's own tenant
+  and org, so another org's id names nothing, and an abandoned upload leaves only an object the bucket expires. Rejected:
+  a table of uploads in the kit, with its migration, its policy and its place in the personal-data inventory, to hold
+  what the key already says.
+- **The confirmed key carries a digest of the version that was checked.** An upload target outlives the confirm, and the
+  store has no "only if nothing is there" on a copy that every compatible store honours, so two confirms racing around a
+  second upload could have replaced an object an app had already been given (found in the plan's review). Now they give
+  two keys, and neither object ever changes. Rejected: adding that condition to the storage port, which S3 documents and
+  an S3-compatible store may ignore in silence.
+- **Refusals are answers, not errors**, so no app's error mapping changes.
+- **`SssbApp`'s bucket expires `machine-uploads-staged/` after 2 days.** The prefix is new, so it reaches nothing an app
+  stored before. Confirmed uploads are the app's to keep or delete.
+- **Not built: a body past 1 MB whose hash the caller sends itself.** CloudFront passes a whole body on even when it
+  shows the body-hash function only the first 1 MB, so a caller that sent `x-amz-content-sha256` could reach Lambda's
+  own limit. It needs a live deployment to prove, and would lift the cap from every route. Filed as
+  safeinsights/sssb#649.

@@ -74,7 +74,9 @@ Name its key, and only its key: "Machines that call your app: service keys" in
 
 ## What this cannot do
 
-A body over 1 MB answers 413 at the distribution, whoever sends it. A caller that sends more must change.
+A body over 1 MB answers 413 at the distribution, whoever sends it. A caller that sends more must change, to the direct
+upload that "Machines that call your app: service keys" in [`docs/adopting-reference.md`](../adopting-reference.md)
+describes.
 
 ## Before you rely on it
 
