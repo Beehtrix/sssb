@@ -102,6 +102,14 @@ describe('TourEmailCard', () => {
         // static walkthrough (tour-cards.spec.ts) measures them in a browser.
     })
 
+    it("keeps Continue stuck to the card's foot, in view however tall the card is", async () => {
+        await render()
+        const actions = byTestId('tour-stage-email-actions')!
+        expect(actions.style.position).toBe('sticky')
+        expect(actions.style.bottom).toBe('0px')
+        expect(actions.textContent).toBe(CONTINUE)
+    })
+
     it('wears the outside frame around the email, and none when the action drops it', async () => {
         await render()
         const frame = byTestId('tour-outside-frame')!

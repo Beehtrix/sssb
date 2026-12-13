@@ -13895,9 +13895,18 @@ the card view S4 built); these cards now draw them. Decisions:
   gains (nothing else in it changes): the email card takes `min(720px, 100%)`, every other card keeps 560. The body is
   `clamp(160px, calc(100vh - 390px), 520px)`, up from 280 px on a screen taller than 670 px: the first draft, `min(60vh, 520px)`, left the Continue button under the fold below about 910 px of height (the review measured it at 1280 by 720, where Continue sat at 778 px), because the rest of the card is about 350 px. Rejected: widening every card, and sizing the frame to the email's content, which
   the sandboxed frame (`sandbox=""`, no script) cannot report.
+- **Every dialog's buttons are stuck to the foot of its scroll.** Round 2 of the review found the clamp above fails again
+  on a phone, where the rest of the card is about 476 px (the same arithmetic, at another size: a third viewport would have
+  found a third). So the cure is not another constant: `TourDialog`'s actions row is `position: sticky; bottom: 0`, with
+  padding and an equal negative margin, so a card that fits is laid out as before and one that does not scrolls with its
+  Continue in view, and the focus the dialog gives it is seen. The static spec pins Continue in view at 1024 by 600 up to
+  1440 by 900 and at 390 by 844 and 360 by 640, and goes red with the stick removed. Rejected: a dialog laid out as a flex
+  column, whose body fills what is left (it needs the frame, the panel and the iframe all to take part, and the stick
+  covers the cards that are not the email's too), and scrolling Continue into view after the focus trap, which moves the
+  card under the viewer.
 - **The frame draws its borders with longhand properties** (`borderStyle`, `borderColor`), which the unit tests' DOM can
   read back; the stripes, the card's width and the body's height are lengths and gradients that DOM cannot parse, so
   `tour-cards.spec.ts` reads them from a browser.
-- **Sizes.** Showcase's static demo 1,114,025 of 1,126,000 bytes (+1,733 over S3's 1,112,292; 11,975 left), the starter's
-  1,018,262 of 1,120,000 (+1,683 over S3's 1,016,579). No budget raised.
+- **Sizes.** Showcase's static demo 1,114,149 of 1,126,000 bytes (+1,857 over S3's 1,112,292; 11,851 left), the starter's
+  1,018,386 of 1,120,000 (+1,807 over S3's 1,016,579). No budget raised.
 - **S4's changeset said the frame "a later release draws"**; this release draws it, so that sentence now points here.

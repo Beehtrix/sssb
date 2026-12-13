@@ -337,7 +337,21 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                         </Text>
                         {children}
                         {actions ? (
-                            <Group justify="flex-end" gap="xs">
+                            // Stuck to the foot of the card's scroll, so a card taller than the screen leaves its buttons in
+                            // view (the focus the dialog gives its Continue is then seen). The padding and the negative
+                            // margin cancel, so a card that fits is laid out as it always was.
+                            <Group
+                                justify="flex-end"
+                                gap="xs"
+                                data-testid={`${testId}-actions`}
+                                style={{
+                                    position: 'sticky',
+                                    bottom: 0,
+                                    background: tourToken('dialog-bg'),
+                                    padding: '10px 0',
+                                    margin: '-10px 0',
+                                }}
+                            >
                                 {actions}
                             </Group>
                         ) : null}

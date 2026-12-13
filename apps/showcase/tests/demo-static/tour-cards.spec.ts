@@ -123,14 +123,16 @@ test("the actor's card wears the outside frame around its log, and the app's own
     await expect(frame.getByTestId('tour-stage-job')).toHaveCount(0)
 })
 
-// The card is as tall as the screen leaves room for, so its Continue button is in view and the focus the dialog gives it
-// is seen (the body's height is `clamp(160px, calc(100vh - 390px), 520px)`: a fixed share of the height left Continue
-// under the fold below about 910 px).
+// Continue is in view at every screen size: the body is as tall as a desktop screen leaves room for (`clamp(160px,
+// calc(100vh - 390px), 520px)`), and where the card is still taller than the screen (a phone's narrow card has more
+// rows to wrap) its actions row is stuck to the foot of the card's scroll.
 for (const [width, height] of [
     [1280, 720],
     [1366, 768],
     [1024, 600],
     [1440, 900],
+    [390, 844],
+    [360, 640],
 ] as const) {
     test(`the email card's Continue button is in view at ${width} by ${height}`, async ({ page }) => {
         test.setTimeout(180_000)
