@@ -53,8 +53,8 @@ const MAX_COALESCE = 100_000
  * statement, a resume that ended a transaction), which is no fault of the row and would be every other row's too: it
  * stops the drain and is thrown, so the tick answers 503 and the scheduler tries again (safeinsights/sssb#394), and
  * the schedule is not backed off for it. What any other failure leaves depends on where it happens. A failure
- * INSIDE the transaction (a malformed spec that parseScheduleSpec rejects, a failed insert, the audit event's included) rolls it
- * back, so next_run_at never advanced; `recordSpawnFailure` then turns off a schedule whose spec does not parse and
+ * INSIDE the transaction (a malformed spec that parseScheduleSpec rejects, a failed insert, the audit event's included)
+ * rolls it back, so next_run_at never advanced; `recordSpawnFailure` then turns off a schedule whose spec does not parse and
  * backs off any other, so it is tried again later, ever less often (safeinsights/sssb#215). A failure AFTER it
  * commits (jobs.start()) is NOT retried: the job row is already `queued` and the
  * schedule has already moved on to its next slot, so that period's run is not started by this code.

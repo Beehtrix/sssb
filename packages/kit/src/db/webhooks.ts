@@ -100,8 +100,7 @@ export interface DrainResult extends DrainLeft {
  *   3. RECORD (txn) — write the real outcome: delivered, or failed/dead, with its audit event when it has one.
  *
  * Delivery is therefore AT-LEAST-ONCE (a crash between claim and record re-sends at the backoff time,
- * until the attempts are spent);
- * the envelope carries the delivery id so consumers dedupe. An audit event is written on first success
+ * until the attempts are spent); the envelope carries the delivery id so consumers dedupe. An audit event is written on first success
  * (webhook.delivered) and on death (webhook.dead) — the durable, append-only webhook record.
  *
  * BOUND. With a budget, one call attempts at most `budget.maxItems` deliveries and starts none after

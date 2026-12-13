@@ -14,8 +14,8 @@ import { runWithTenant } from './with-tenant'
  * A family owns:
  *
  *  - its DIALECT HELPERS, the few places the framework's runtime logic needs engine SQL: encoding a JSON value, locking
- *    a row for the rest of the transaction, the database's own clock, the tenant in scope, and the keyset ordering. The framework's data
- *    modules (`./jobs.ts`, `./schedules.ts`, `./webhooks.ts`, `./audit.ts`, `./notifications.ts`, `./keyset.ts`) call
+ *    a row for the rest of the transaction, the database's own clock, the tenant in scope, and the keyset ordering. The
+ *    framework's data modules (`./jobs.ts`, `./schedules.ts`, `./webhooks.ts`, `./audit.ts`, `./notifications.ts`, `./keyset.ts`) call
  *    these and write no engine SQL of their own; `tests/lint/db-family-fence.test.ts` holds them to it;
  *  - its ISOLATION, the guarantee every one of its transports declares as `DbPort.isolation`;
  *  - its TENANT SCOPE, the mechanism behind `DbPort.withTenant` that every one of its transports runs;

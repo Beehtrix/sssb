@@ -13607,7 +13607,9 @@ between the two. Decisions:
 - **A webhook delivery's status and its event commit together.** A failure to write the event leaves the delivery due
   again, and a receiver that already got it sees it twice, under the same delivery id, which the at-least-once contract
   already asks it to handle. It is posted at most `MAX_DELIVERY_ATTEMPTS` times even so: a claim that finds the attempts
-  spent records the death instead of posting again, which also covers a crash on the last attempt. Rejected: keeping the event outside for the sake of that case, which leaves a delivery with
+  spent records the death instead of posting again, which also covers a crash on the last attempt. Accepted: while an
+  app's own rule on `audit_events` refuses every `webhook.dead` row, such a delivery stays due and takes one of its
+  tenant's turns each tick, posting nothing. Rejected: keeping the event outside for the sake of that case, which leaves a delivery with
   no record.
 - **No lint rule asks for the new form.** It would turn red an app whose code works as it always did.
 - **The changeset for the refusal is Action `required`**: an un-awaited nested call used to run and is now rejected, and
