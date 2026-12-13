@@ -132,7 +132,11 @@ export const tours: TourDefinition[] = [
                 spotlight: '[data-tour="analyze-bundle"]',
                 script: [
                     ['click', '[data-testid="nav-dashboard"]'],
+                    // On the server host the link loads a new document, and the tour carries on there: wait for its
+                    // attachments (a request of their own) before moving to them, and for the analyze button Next presses.
+                    ['expect', '[data-testid="attachments-card"]'],
                     ['scrollTo', '[data-testid="attachments-card"]'],
+                    ['expect', '[data-tour="analyze-bundle"]'],
                 ],
                 advance: [['click', '[data-tour="analyze-bundle"]']],
             },
@@ -167,6 +171,8 @@ export const tours: TourDefinition[] = [
                 textKey: 'tours.ticketStep11',
                 script: [
                     ['click', '[data-testid="nav-org"]'],
+                    // As in step 8: on the server host the team page is a new document, which takes its time.
+                    ['expect', '[data-testid="webhook-endpoints-card"]'],
                     ['scrollTo', '[data-testid="webhook-endpoints-card"]'],
                     // Event kind first, THEN the url: typing focuses the field it types into, and that
                     // focus change is what closes the combobox. Picking last would leave the option
