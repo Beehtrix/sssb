@@ -1,0 +1,692 @@
+import { MantineProvider } from '@mantine/core'
+import { NextIntlClientProvider } from 'next-intl'
+import { act, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { MailItem } from '../../components/simulator/mail-app'
+import enFramework from '../../i18n/messages/en.json'
+import * as driver from './driver'
+import { useSpotlight } from './spotlight'
+import { startTour, useCanStartTour } from './start-tour'
+import type { StageCardView } from './tour-stage'
+import { type TourStageSource, useTours, type ToursHandle } from './use-tours'
+
+/**
+ * Scenes and start (safeinsights/sssb#620, #527): a tour's opening page, a switch told as a step of its own, the light
+ * lit before a script that stays inside its target, the derail guard and the tour's own late navigation, an app's
+ * `startTour`, and the strings the engine resolves for the email and actor cards (#622, #633).
+ */
+
+vi.mock('./driver', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('./driver')>()
+    return { ...actual, runScript: vi.fn(actual.runScript) }
+})
+
+// The spotlight as the engine asks for it, step by step: which selector it was handed, render by render.
+vi.mock('./spotlight', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('./spotlight')>()
+    return { ...actual, useSpotlight: vi.fn(actual.useSpotlight) }
+})
+
+// The email and actor cards are drawn elsewhere: here they only report the view the overlay hands them.
+const cardViews: StageCardView[] = []
+vi.mock('./email-card', () => ({
+    TourEmailCard: (props: StageCardView) => {
+        cardViews.push(props)
+        return <div data-testid="tour-stage-email" />
+    },
+}))
+vi.mock('./actor-card', () => ({
+    TourActorCard: (props: StageCardView) => {
+        cardViews.push(props)
+        return <div data-testid="tour-stage-actor" />
+    },
+}))
+
+vi.mock('@sssb/app-config/tours', () => ({
+    tours: [
+        {
+            // An opening page, then two steps; the first's script is watched (it must not run under the intro).
+            id: 'opening',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            cast: [
+                { person: 'person-a', roleKey: 'probe.role' },
+                { person: 'person-b', roleKey: 'probe.role' },
+            ],
+            intro: { textKey: 'probe.intro' },
+            steps: [
+                { textKey: 'probe.one', script: [['pause', 1]] },
+                { textKey: 'probe.two', script: [['pause', 2]] },
+            ],
+        },
+        {
+            // A switch scene, then a step about the person picked.
+            id: 'scene',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            cast: [
+                { person: 'person-a', roleKey: 'probe.role' },
+                { person: 'person-b', roleKey: 'probe.role' },
+            ],
+            steps: [
+                { textKey: 'probe.one', switchTo: { person: 'person-a', reasonKey: 'probe.reason' } },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
+            // Switch scenes the tour can never play: someone outside the cast; a spotlight on a switch step.
+            id: 'scene-wrong',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            cast: [{ person: 'person-a', roleKey: 'probe.role' }],
+            steps: [
+                { textKey: 'probe.one', switchTo: { person: 'person-z', reasonKey: 'probe.reason' } },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
+            id: 'scene-lit',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            cast: [{ person: 'person-a', roleKey: 'probe.role' }],
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    spotlight: '[data-testid="app-form"]',
+                    switchTo: { person: 'person-a', reasonKey: 'probe.reason' },
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
+            // A switch step whose script shows a card: the card would cover the scene, so it is a miss.
+            id: 'scene-card',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            cast: [{ person: 'person-a', roleKey: 'probe.role' }],
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    switchTo: { person: 'person-a', reasonKey: 'probe.reason' },
+                    script: [['showJob', 'fixture-sweep']],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
+            // An opening page over a first step whose Next clicks the app's button (the click guard's target).
+            id: 'opening-click',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            intro: { textKey: 'probe.intro' },
+            steps: [{ textKey: 'probe.one', advance: [['click', '[data-testid="app-go"]']] }, { textKey: 'probe.two' }],
+        },
+        {
+            // Light before the script: the first step types inside its lit form; the second clicks outside it.
+            id: 'light-first',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    spotlight: '[data-testid="app-form"]',
+                    script: [
+                        ['pause', 50],
+                        ['type', '[data-testid="app-name"]', 'Ada Lovelace'],
+                    ],
+                },
+                {
+                    textKey: 'probe.two',
+                    spotlight: '[data-testid="app-form"]',
+                    script: [['click', '[data-testid="app-outside"]']],
+                },
+            ],
+        },
+        {
+            // A first light whose script's click replaces the lit element (a keyed re-render).
+            id: 'light-rekey',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    spotlight: '[data-testid="app-form"]',
+                    script: [['click', '[data-testid="app-rekey"]']],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
+            // The first step's Next presses a button whose navigation lands after the driver has stopped (#527).
+            id: 'late-nav',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', advance: [['click', '[data-testid="app-late-nav"]']] },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
+            // The cards' resolved strings: an email by default, one with its extras and frame turned off, an actor.
+            id: 'cards',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', advance: [['click', '[data-testid="app-send"]']] },
+                { textKey: 'probe.two', script: [['showEmail', { to: 'person-a' }]] },
+                {
+                    textKey: 'probe.two',
+                    script: [['showActor', { actor: 'fixture-actor', titleKey: 'probe.actor' }]],
+                },
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        [
+                            'showActor',
+                            {
+                                actor: 'fixture-actor',
+                                titleKey: 'probe.actor',
+                                outside: { placeKey: 'probe.place', playedByKey: 'probe.played' },
+                            },
+                        ],
+                    ],
+                },
+            ],
+        },
+        {
+            // An email with its extras and its frame turned off, to an address the world knows no name for.
+            id: 'cards-plain',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', advance: [['click', '[data-testid="app-send"]']] },
+                {
+                    textKey: 'probe.two',
+                    script: [
+                        [
+                            'showEmail',
+                            { to: 'nobody@example.test', show: { sent: false, banner: false }, outside: false },
+                        ],
+                    ],
+                },
+            ],
+        },
+    ],
+}))
+
+const messages = {
+    ...enFramework,
+    probe: {
+        title: 'Probe tour',
+        summary: 'What the probe is about',
+        one: 'One',
+        two: 'Two',
+        role: 'Has a part',
+        intro: 'You are about to watch the <b>probe</b>.',
+        reason: 'Ada runs the desk, so the story starts with Ada.',
+        actor: 'Fixture actor',
+        place: 'The fixture yard',
+        played: 'A fixture plays it',
+    },
+}
+
+const unmounts: Array<() => void> = []
+afterEach(() => {
+    for (const unmount of unmounts.splice(0)) act(unmount)
+    window.sessionStorage.clear()
+    window.localStorage.removeItem('app-simulator-tour-problems')
+    window.localStorage.removeItem('app-simulator-tour-fast')
+    window.location.hash = ''
+    cardViews.length = 0
+    vi.mocked(driver.runScript).mockClear()
+})
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const byTestId = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+// The light is one element for the whole tour (./spotlight.tsx), hidden while nothing is lit: `data-lit` says it is.
+const lit = () => document.querySelector<HTMLElement>('[data-testid="tour-spotlight"][data-lit="true"]')
+const step = () => byTestId('tour-progress')?.getAttribute('data-step') ?? null
+const missTargets = () => [...document.querySelectorAll('[data-testid="tour-miss"]')].map((n) => n.textContent)
+const marker = () =>
+    JSON.parse(window.sessionStorage.getItem('app-simulator-tour') ?? 'null') as Record<string, unknown>
+/** Wait for the world rather than for a clock: a loaded machine runs the driver's timers late. */
+async function until(done: () => boolean, ms = 8_000) {
+    const deadline = Date.now() + ms
+    while (!done() && Date.now() < deadline) await act(() => sleep(25))
+}
+/** The scripts the driver was handed whose first action is this pause: which steps' scripts ran. */
+const ranPause = (ms: number) =>
+    vi.mocked(driver.runScript).mock.calls.filter(([script]) => script?.[0]?.[0] === 'pause' && script[0][1] === ms)
+
+const row = (id: string, name: string) => ({
+    key: `person:${id}`,
+    name,
+    email: `${id}@example.test`,
+    role: 'member',
+    tenantSlug: 'harbor',
+    status: 'active' as const,
+    hasAccount: true,
+    unreadMail: 0,
+})
+
+interface Mounted {
+    handle: { current: ToursHandle }
+    /** Remount the engine (a host keyed by person), which resumes from the marker. */
+    remount: () => Promise<void>
+    /** Unmount everything. */
+    unmount: () => void
+}
+
+async function mount(
+    options: {
+        tourId?: string
+        fast?: boolean
+        stage?: Partial<TourStageSource>
+        app?: React.ReactNode
+    } = {},
+): Promise<Mounted> {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    if (options.fast !== false) window.localStorage.setItem('app-simulator-tour-fast', 'true')
+    window.localStorage.setItem('app-simulator-tour-problems', 'true')
+    const people = [row('person-a', 'Ada'), row('person-b', 'Bo')]
+    const handle = {} as { current: ToursHandle }
+    const remountRef = {} as { current: () => void }
+    function Probe() {
+        handle.current = useTours({
+            stage: {
+                people: () => people,
+                viewpoint: () => 'person:person-b',
+                select: async () => true,
+                ...options.stage,
+            },
+        })
+        return (
+            <>
+                {options.app}
+                {handle.current.overlay}
+            </>
+        )
+    }
+    function Host() {
+        const [key, setKey] = useState(0)
+        remountRef.current = () => setKey((n) => n + 1)
+        return <Probe key={key} />
+    }
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    await act(async () => {
+        root.render(
+            <NextIntlClientProvider locale="en" messages={messages}>
+                <MantineProvider>
+                    <Host />
+                </MantineProvider>
+            </NextIntlClientProvider>,
+        )
+    })
+    let mounted = true
+    const unmount = () => {
+        if (!mounted) return
+        mounted = false
+        root.unmount()
+        container.remove()
+    }
+    unmounts.push(unmount)
+    if (options.tourId) {
+        const tourId = options.tourId
+        await act(async () => {
+            handle.current.tab!.onStart(tourId)
+        })
+        await act(() => sleep(50))
+    }
+    return {
+        handle,
+        unmount,
+        remount: async () => {
+            await act(async () => {
+                remountRef.current()
+            })
+            await act(() => sleep(50))
+        },
+    }
+}
+
+describe('useTours, the opening page (safeinsights/sssb#620)', () => {
+    it("shows the tour's title, summary, length, cast and text, and runs nothing until Start", async () => {
+        await mount({ tourId: 'opening' })
+        const intro = byTestId('tour-intro')!
+        expect(intro).not.toBeNull()
+        expect(intro.textContent).toContain('Probe tour')
+        expect(intro.textContent).toContain('What the probe is about')
+        expect(byTestId('tour-intro-length')!.textContent).toBe('2 steps')
+        expect(byTestId('tour-intro-text')!.innerHTML).toContain('<b>probe</b>')
+        expect(byTestId('tour-intro-cast-person-a')!.textContent).toContain('Ada')
+        expect(byTestId('tour-intro-cast-person-a')!.textContent).toContain('Has a part')
+        expect(byTestId('tour-intro-how')!.textContent).toContain('Nothing changes in the app until you press Next')
+        // The first step has not begun: its script has not run, nothing is lit, and there is nowhere to go back to.
+        await act(() => sleep(200))
+        expect(ranPause(1)).toHaveLength(0)
+        expect(byTestId('tour-back')!.hasAttribute('disabled')).toBe(true)
+        expect(marker()).toMatchObject({ tourId: 'opening', idx: 0, intro: true })
+        // The bar counts no step begun, and its Next is not "Finish".
+        expect(step()).toBe('0')
+        expect(byTestId('tour-next')!.textContent).toBe('Next')
+
+        await act(async () => {
+            byTestId('tour-intro-start')!.click()
+        })
+        await until(() => ranPause(1).length === 1)
+        expect(byTestId('tour-intro')).toBeNull()
+        expect(step()).toBe('1')
+        expect(marker()).not.toHaveProperty('intro')
+    })
+
+    it('comes back on Back from the first step, and on a remount while it is up', async () => {
+        const { remount } = await mount({ tourId: 'opening' })
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => ranPause(1).length === 1)
+        // Back from the first step: the opening page again, its step not re-run.
+        expect(byTestId('tour-back')!.hasAttribute('disabled')).toBe(false)
+        await act(async () => {
+            byTestId('tour-back')!.click()
+        })
+        expect(byTestId('tour-intro')).not.toBeNull()
+        expect(marker()).toMatchObject({ idx: 0, intro: true })
+        // A remount (a reload, on a server host) resumes onto it, not onto the step.
+        await remount()
+        expect(byTestId('tour-intro')).not.toBeNull()
+        await act(() => sleep(200))
+        expect(ranPause(1)).toHaveLength(1)
+    })
+
+    it('resumes a marker that names an opening page the tour no longer has on its first step', async () => {
+        // Written while the tour had an intro; the tour has since lost it (a deploy, a reload).
+        window.sessionStorage.setItem('app-simulator-tour', JSON.stringify({ tourId: 'scene', idx: 0, intro: true }))
+        await mount()
+        await until(() => byTestId('tour-scene-continue') !== null)
+        expect(byTestId('tour-intro')).toBeNull()
+        expect(step()).toBe('1')
+    })
+
+    it("takes a click under it on the first step's target as a stray click, not as Start", async () => {
+        await mount({ tourId: 'opening-click', app: <button type="button" data-testid="app-go" /> })
+        expect(byTestId('tour-intro')).not.toBeNull()
+        // The point lies on the first step's advance target (no layout here: the hit test is the page's answer).
+        const original = document.elementsFromPoint
+        document.elementsFromPoint = () => [byTestId('app-go')!]
+        try {
+            await act(async () => {
+                byTestId('tour-shield')!.dispatchEvent(
+                    new MouseEvent('click', { bubbles: true, clientX: 5, clientY: 5 }),
+                )
+            })
+        } finally {
+            document.elementsFromPoint = original
+        }
+        expect(byTestId('tour-guard')).not.toBeNull()
+        expect(byTestId('tour-intro')).not.toBeNull()
+        expect(step()).toBe('0')
+    })
+
+    it('counts no step run when the viewer leaves from it', async () => {
+        await mount({ tourId: 'opening' })
+        await act(async () => {
+            byTestId('tour-exit')!.click()
+        })
+        expect(byTestId('tour-intro')).toBeNull()
+        expect(byTestId('tour-report')!.textContent).toContain('0 steps')
+    })
+})
+
+describe('useTours, a switch scene (safeinsights/sssb#620)', () => {
+    it('shows the pick and the reason, and waits: the cursor picks the tile only after Next', async () => {
+        const select = vi.fn(async () => true)
+        await mount({ tourId: 'scene', stage: { select } })
+        await until(() => byTestId('tour-scene-continue') !== null)
+        expect(byTestId('tour-scene-next')!.textContent).toBe('Next: Ada')
+        expect(byTestId('tour-scene-reason')!.textContent).toBe('Ada runs the desk, so the story starts with Ada.')
+        expect(byTestId('tour-cast-person-a')!.getAttribute('data-next')).toBe('true')
+        expect(byTestId('tour-cast-person-b')!.getAttribute('data-next')).toBeNull()
+        // Nothing moves on its own.
+        await act(() => sleep(300))
+        expect(select).not.toHaveBeenCalled()
+        expect(driver.isDriving()).toBe(false)
+
+        const seen: Array<string | null> = []
+        await act(async () => {
+            byTestId('tour-scene-continue')!.click()
+        })
+        // The scene stays up while the cursor picks, its reason with it, its Continue gone; the marker has moved on.
+        seen.push(byTestId('tour-scene-reason')?.textContent ?? null)
+        seen.push(byTestId('tour-scene-continue') === null ? 'gone' : 'still there')
+        expect(marker()).toMatchObject({ idx: 1 })
+        await until(() => step() === '2' && byTestId('tour-stage-cast') === null)
+        expect(seen).toEqual(['Ada runs the desk, so the story starts with Ada.', 'gone'])
+        expect(select).toHaveBeenCalledExactlyOnceWith('person:person-a')
+        expect(missTargets()).toEqual([])
+    })
+
+    it('records a pick it can never make once, shows no scene, and stays on the step', async () => {
+        const select = vi.fn(async () => true)
+        await mount({ tourId: 'scene-wrong', stage: { select } })
+        await until(() => missTargets().length > 0)
+        expect(byTestId('tour-stage-cast')).toBeNull()
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => byTestId('tour-next')?.getAttribute('data-loading') !== 'true' && !driver.isDriving())
+        await act(() => sleep(100))
+        expect(missTargets()).toEqual([expect.stringContaining('person-z (not in the cast)')])
+        expect(select).not.toHaveBeenCalled()
+        expect(step()).toBe('1')
+    })
+
+    it("shows no card in a switch step's script: a show action there is a miss", async () => {
+        await mount({ tourId: 'scene-card', stage: { jobs: async () => [] } })
+        await until(() => missTargets().some((text) => text?.includes('the step is a switch')))
+        expect(missTargets()).toEqual([expect.stringContaining('the step is a switch')])
+        expect(byTestId('tour-stage-job-card')).toBeNull()
+        await until(() => byTestId('tour-scene-continue') !== null)
+    })
+
+    it('lights nothing on a switch step: a spotlight there is a miss', async () => {
+        await mount({ tourId: 'scene-lit', app: <form data-testid="app-form" /> })
+        await until(() => byTestId('tour-scene-continue') !== null)
+        await act(() => sleep(100))
+        expect(missTargets()).toEqual([expect.stringContaining('(a switch step)')])
+        expect(lit()).toBeNull()
+    })
+})
+
+describe('useTours, light before the script', () => {
+    it('lights first when the script stays inside the target, and after a script that reaches outside it', async () => {
+        const app = (
+            <>
+                <form data-testid="app-form">
+                    <input data-testid="app-name" />
+                </form>
+                <button type="button" data-testid="app-outside" />
+            </>
+        )
+        // Presentation speed, so the script is still typing when we look.
+        await mount({ tourId: 'light-first', fast: false, app })
+        await until(() => lit() !== null, 2_000)
+        const typedSoFar = (byTestId('app-name') as HTMLInputElement).value
+        expect(typedSoFar).not.toBe('Ada Lovelace')
+        expect(lit()).not.toBeNull()
+        await until(() => (byTestId('app-name') as HTMLInputElement).value === 'Ada Lovelace' && !driver.isDriving())
+
+        // The second step clicks outside the form: dark until its script ends, then lit.
+        driver.requestFastForward()
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => step() === '2')
+        const litWhileDriving = driver.isDriving() ? lit() !== null : null
+        await until(() => !driver.isDriving())
+        await until(() => lit() !== null)
+        expect(litWhileDriving).not.toBe(true)
+        expect(lit()).not.toBeNull()
+    }, 30_000)
+})
+
+describe('useTours, a first light whose element the script replaced', () => {
+    it('keeps the spotlight on its selector while the script replaces the lit element (the light finds the new one)', async () => {
+        function App() {
+            const [version, setVersion] = useState(0)
+            return (
+                <form key={version} data-testid="app-form" data-version={version}>
+                    <button type="button" data-testid="app-rekey" onClick={() => setVersion((n) => n + 1)} />
+                </form>
+            )
+        }
+        vi.mocked(useSpotlight).mockClear()
+        await mount({ tourId: 'light-rekey', app: <App /> })
+        await until(() => byTestId('app-form')?.getAttribute('data-version') === '1' && !driver.isDriving())
+        await act(() => sleep(100))
+        // What the engine handed the spotlight, render by render, with repeats folded.
+        const asked = vi
+            .mocked(useSpotlight)
+            .mock.calls.map(([options]) => options.spotlight)
+            .filter((value, index, all) => index === 0 || all[index - 1] !== value)
+        const form = '[data-testid="app-form"]'
+        // Lit first, and never dark after: the light itself moves to the new form (./spotlight.tsx), with no fade.
+        expect(asked.slice(asked.indexOf(form))).toEqual([form])
+    })
+})
+
+describe("useTours, the derail guard and the tour's own navigation (safeinsights/sssb#527)", () => {
+    it("takes a navigation the tour's Next causes after the driver stops as the tour's, not the viewer's", async () => {
+        // The app's button navigates a render later, as a person switch does on the static host.
+        const app = (
+            <button
+                type="button"
+                data-testid="app-late-nav"
+                onClick={() => {
+                    setTimeout(() => {
+                        window.location.hash = '#after-the-switch'
+                    }, 150)
+                }}
+            />
+        )
+        await mount({ tourId: 'late-nav', app })
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => step() === '2' && !driver.isDriving())
+        await until(() => window.location.hash === '#after-the-switch')
+        // Three polls on: still on the story's path.
+        await act(() => sleep(1_300))
+        expect(byTestId('tour-derailed')).toBeNull()
+
+        // The viewer's own navigation, well after the tour last moved the page, still derails.
+        window.location.hash = '#elsewhere'
+        await until(() => byTestId('tour-derailed') !== null)
+        expect(byTestId('tour-derailed')).not.toBeNull()
+    }, 20_000)
+})
+
+describe('startTour and useCanStartTour (safeinsights/sssb#620)', () => {
+    it("start a tour from the app's own page while an engine is mounted, and do nothing without one", async () => {
+        const seen = {} as { current: boolean }
+        function Button() {
+            seen.current = useCanStartTour('opening')
+            return null
+        }
+        // No engine: nothing can start.
+        expect(startTour('opening')).toBe(false)
+
+        const { unmount } = await mount({ app: <Button /> })
+        expect(seen.current).toBe(true)
+        expect(startTour('no-such-tour')).toBe(false)
+        let started = false
+        await act(async () => {
+            started = startTour('opening')
+        })
+        await act(() => sleep(50))
+        expect(started).toBe(true)
+        expect(byTestId('tour-intro')).not.toBeNull()
+
+        unmount()
+        expect(startTour('opening')).toBe(false)
+    })
+})
+
+describe('useTours, what the email and actor cards are handed (safeinsights/sssb#622, #633)', () => {
+    it('resolves From, To, the extras and the outside frame, with the defaults and with each override', async () => {
+        const mail: MailItem[] = []
+        const send = () =>
+            mail.unshift({
+                id: 'mail-1',
+                to: 'person-a@example.test',
+                subject: 'REF-7',
+                at: '2026-12-11T10:00:00.000Z',
+                html: '<p>REF-7</p>',
+            })
+        await mount({
+            tourId: 'cards',
+            stage: { mail: async () => [...mail], mailFrom: 'Probe Desk <desk@example.test>' },
+            app: <button type="button" data-testid="app-send" onClick={send} />,
+        })
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => byTestId('tour-stage-email') !== null)
+        expect(cardViews.at(-1)).toMatchObject({
+            variant: 'email',
+            to: 'Ada <person-a@example.test>',
+            from: 'Probe Desk <desk@example.test>',
+            show: { sent: true, banner: true },
+            outside: { badge: 'Outside the app', place: 'Email', playedBy: "Played by the demo's Simulator" },
+        })
+
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => byTestId('tour-stage-actor') !== null)
+        expect(cardViews.at(-1)).toMatchObject({
+            variant: 'actor',
+            title: 'Fixture actor',
+            outside: { badge: 'Outside the app', place: 'Fixture actor', playedBy: "Played by the demo's Simulator" },
+        })
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => step() === '4' && byTestId('tour-stage-actor') !== null)
+        await until(() => (cardViews.at(-1) as { outside?: { place?: string } }).outside?.place === 'The fixture yard')
+        expect(cardViews.at(-1)).toMatchObject({
+            outside: { place: 'The fixture yard', playedBy: 'A fixture plays it' },
+        })
+    }, 30_000)
+
+    it("has no From line without the host's mailFrom, and hands on the show flags and outside: false", async () => {
+        const mail: MailItem[] = []
+        const send = () =>
+            mail.unshift({
+                id: 'mail-2',
+                to: 'nobody@example.test',
+                subject: 'Hello',
+                at: '2026-12-11T10:00:00.000Z',
+                html: '',
+            })
+        await mount({
+            tourId: 'cards-plain',
+            stage: { mail: async () => [...mail] },
+            app: <button type="button" data-testid="app-send" onClick={send} />,
+        })
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => byTestId('tour-stage-email') !== null)
+        expect(cardViews.at(-1)).toMatchObject({
+            variant: 'email',
+            to: 'nobody@example.test',
+            from: null,
+            show: { sent: false, banner: false },
+            outside: null,
+        })
+    }, 20_000)
+})

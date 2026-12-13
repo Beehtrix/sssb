@@ -1,6 +1,6 @@
 {
     "name": "@sssb/kit",
-    "version": "0.24.0",
+    "version": "0.25.0",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -152,6 +152,7 @@
         "./demo-static/hash-route": "./src/demo-static/hash-route.ts",
         "./demo-static/shell": "./src/demo-static/shell.tsx",
         "./demo-static/tour/contracts": "./src/demo-static/tour/contracts.ts",
+        "./demo-static/tour/start-tour": "./src/demo-static/tour/start-tour.ts",
         "./demo-static/tour/use-tours": "./src/demo-static/tour/use-tours.tsx",
         "./demo-static/world": "./src/demo-static/world.ts",
         "./email/send": "./src/email/send.ts",

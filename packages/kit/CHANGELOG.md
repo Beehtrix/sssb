@@ -1,5 +1,24 @@
 # @sssb/kit
 
+## 0.25.0
+
+### Minor Changes
+
+- An app can place the Simulator's coachmark, or turn it off on a route
+- An app's own HTML for notification emails (`notificationEmailHtml`)
+- Tour actor card and pace: an actor held until its card is up, one piece of work, a done signal, and Slow, Normal or Fast
+- Tours: an opening page, switch scenes, and starting a tour from the app
+
+### Patch Changes
+
+- Tour Back replays across a Next that changed the world, and a static demo's reload ends a tour
+- Tour chrome: step-scoped misses, theme tokens, a fixed-height bar, a steady cast switcher and a guarded page
+- Tour light and reach: a cut-out spotlight that fades, one scroll at most, fading cards and a foot clearance
+- Tour cards that show something outside the app are framed as outside it
+- Tour fixes from a whole-branch review: takeovers, reloads, Back, the light, and keyboard and screen-reader reach
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.25.0/docs/releases/v0.25.0.md
+
 ## 0.24.0
 
 ### Minor Changes

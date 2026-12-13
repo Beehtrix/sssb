@@ -1,4 +1,6 @@
 import type { TourAction, TourActorCard, TourEmailMatch, TourMiss } from './contracts'
+import { driverSpeed, tourPace } from './pace'
+import { isTourLayer, pointUnderBar, reveal } from './reveal'
 
 /**
  * The tour DRIVER: a ghost cursor that works on any screen. Scripts (./contracts.ts) are declarative;
@@ -8,8 +10,8 @@ import type { TourAction, TourActorCard, TourEmailMatch, TourMiss } from './cont
  * Ported from the tourable-prototype template's `src/tour/driver.js`. What the port keeps, because it
  * is what makes a walkthrough watchable rather than a screen recording:
  *
- * - Clicks pause about half a second between the click animation and the actual click. There is no
- *   page-load delay to pace the viewer, so the driver supplies one.
+ * - Clicks pause between the click animation and the actual click (./pace.ts `clickBeforeMs`, 700 ms at
+ *   Normal). There is no page-load delay to pace the viewer, so the driver supplies one.
  * - The cursor hides while typing (it would cover the text) and reappears on its next move.
  * - Cancellation is checked INSIDE actions, before every real click and every typed character, so
  *   Back or Exit mid-script can never let a stale click land on the next step's screen.
@@ -27,8 +29,8 @@ import type { TourAction, TourActorCard, TourEmailMatch, TourMiss } from './cont
  * - **`emit` is gone.** The source had a bridge to app-level actions; here the world has its own UI —
  *   the Simulator panel — so a tour drives it by clicking real controls (the `panel` action), which
  *   is both better to watch and the reason SSSB needs to learn no app vocabulary.
- * - **Speed is a value, not a window global.** `setDriverSpeed` is wired to the Tours tab's Fast
- *   switch, which is also how CI runs a tour in seconds.
+ * - **Speed is a value, not a window global.** `setDriverSpeed` (./pace.ts, with the table of every deliberate wait)
+ *   is wired to the viewer's Slow / Normal / Fast control, whose Fast is also how CI runs a tour in seconds.
  */
 
 /** The ghost cursor's element ids — rendered by ./tour-overlay.tsx, moved from here. */
@@ -42,18 +44,6 @@ let driving = 0
 // Fast-forward: finish the current script near-instantly instead of cancelling it (Next mid-script
 // must never leave a form half-filled).
 let fastForwarding = false
-let speedScale = 1
-
-/** Scale every delay. 1 = presentation pace; the Tours tab's Fast switch drops it to a preview
- *  crawl, which is also how the CI walkthrough runs a whole tour in a few seconds. */
-export function setDriverSpeed(scale: number) {
-    speedScale = scale
-}
-
-/** The current speed scale: the tour stage scales its own transitions by it, so Fast is fast everywhere. */
-export function driverSpeed(): number {
-    return speedScale
-}
 
 /**
  * The engine that drives the page's cursor: one per page (safeinsights/sssb#516). The latest `useTours` mount claims
@@ -79,12 +69,19 @@ export function reclaimDriver(claim: DriverClaim) {
     engine = claim
 }
 
-/** An engine unmounts: if it still holds the driver, its script is cancelled and the cursor hidden. */
-export function releaseDriver(claim: DriverClaim) {
-    if (engine !== claim) return
+/** Whether `claim` is the engine that drives now. */
+export function holdsDriver(claim: DriverClaim | null): boolean {
+    return claim !== null && engine === claim
+}
+
+/** An engine unmounts: if it still holds the driver, its script is cancelled and the cursor hidden. Answers whether it
+ *  held it (an engine another mount idled holds nothing to give back). */
+export function releaseDriver(claim: DriverClaim): boolean {
+    if (engine !== claim) return false
     engine = null
     cancelScript()
     hideCursor()
+    return true
 }
 
 /**
@@ -184,7 +181,7 @@ export async function withinDeadline<T>(
 }
 
 const sleep = async (ms: number) => {
-    await new Promise((resolve) => setTimeout(resolve, Math.max(1, ms * (fastForwarding ? 0.01 : speedScale))))
+    await new Promise((resolve) => setTimeout(resolve, Math.max(1, ms * (fastForwarding ? 0.01 : driverSpeed()))))
     await holdWhilePaused()
 }
 
@@ -196,8 +193,11 @@ const cursor = () => document.getElementById(CURSOR_ID)
  * host's world, and the overlay that shows them (./tour-stage.tsx).
  */
 export interface StageBridge {
-    /** Open the cast switcher with `person` as the pick: the selector of their tile, or why the tour cannot. */
-    openCast: (person: string) => { tile: string } | { miss: string }
+    /**
+     * Open the cast switcher with `person` as the pick: the selector of their tile, and whether a switch scene already had
+     * it on stage (the viewer has been looking at it, so there is nothing to wait for), or why the tour cannot.
+     */
+    openCast: (person: string) => { tile: string; staged?: boolean } | { miss: string }
     /**
      * Switch to `person` through the host's own path (the People tab's). `made`, `refused`, or `cancelled` when the
      * stage came down first (Exit, Back, another engine). Never settles while the host reloads the page for it.
@@ -231,6 +231,11 @@ interface ScriptContext {
     stage: StageBridge | undefined
     /** Set by an action after which the rest of the script must not run (a switch that did not happen). */
     halted: boolean
+    /**
+     * Told as a press lands, and whether it loads another document (`leavesDocument`): the press may remount the engine, or
+     * end the page, before its action finishes.
+     */
+    pressed: (navigates: boolean) => void
 }
 
 /** Poll for a selector until the deadline. Returns null (and stays silent) — callers decide whether a
@@ -253,33 +258,60 @@ async function resolve(ctx: ScriptContext, action: string, selector: string): Pr
     return el
 }
 
+/** Where the cursor aims on an element: its middle, but never more than 140px in — on a full-width row the cursor
+ *  should sit where a hand would reach, not in the far distance. */
+function aimAt(el: Element): { x: number; y: number } {
+    const rect = el.getBoundingClientRect()
+    return { x: rect.left + Math.min(rect.width / 2, 140), y: rect.top + rect.height / 2 }
+}
+
 function place(el: Element) {
     const c = cursor()
     if (!c) return
-    const rect = el.getBoundingClientRect()
+    const { x, y } = aimAt(el)
     c.style.opacity = '1'
-    // Aim at the element's middle, but never more than 140px in — on a full-width row the cursor
-    // should sit where a hand would reach, not in the far distance.
-    c.style.transform = `translate(${rect.left + Math.min(rect.width / 2, 140)}px, ${rect.top + rect.height / 2}px)`
+    c.style.transform = `translate(${x}px, ${y}px)`
 }
 
-function scrollIntoView(el: Element) {
-    try {
-        el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-    } catch {
-        // jsdom/happy-dom have no layout — the tour is still driveable without the scroll.
+/** How many more times, and how far apart in real time, a reveal looks again at a target the bar still covers. */
+const UNDER_BAR_LOOKS = 4
+const UNDER_BAR_LOOK_MS = 400
+
+/** The miss for a target the tour bar covers (safeinsights/sssb#634): the viewer cannot see what the tour does there. */
+const UNDER_BAR = 'under the tour bar'
+
+/**
+ * Bring a target into view (./reveal.ts: no scroll when it already is, one move otherwise, settled). Answers false, with
+ * the miss recorded, when the bar still covers it.
+ */
+async function revealFor(ctx: ScriptContext, action: string, selector: string, el: Element): Promise<boolean> {
+    let { scrolled, underBar } = await reveal(el, { instant: () => fastForwarding })
+    // A page still laying itself out (a server page whose lists are loading) can be too short to scroll the target clear
+    // yet: look again, a few times in real time, before calling it a miss. A target stuck under the bar stays there.
+    for (let look = 0; underBar && look < UNDER_BAR_LOOKS && ctx.alive(); look += 1) {
+        await realSleep(UNDER_BAR_LOOK_MS)
+        const again = await reveal(el, { instant: () => fastForwarding })
+        scrolled ||= again.scrolled
+        underBar = again.underBar
     }
+    if (!ctx.alive()) return false
+    if (underBar) {
+        ctx.miss(action, `${selector} (${UNDER_BAR})`)
+        return false
+    }
+    // A scroll that moved the page: a beat for the eye to follow it before the cursor goes.
+    if (scrolled) await sleep(tourPace().moveSettleMs)
+    return true
 }
 
-/** Glide to an element: scroll it to the middle of the screen, then move the cursor onto it. */
+/** Glide to an element: reveal it, then move the cursor onto it. Null when it is missing or under the bar. */
 async function moveTo(ctx: ScriptContext, action: string, selector: string): Promise<HTMLElement | null> {
     const el = await resolve(ctx, action, selector)
     if (!el || !ctx.alive()) return null
-    scrollIntoView(el)
-    await sleep(380)
+    if (!(await revealFor(ctx, action, selector, el))) return null
     if (!ctx.alive()) return null
     place(el)
-    await sleep(650)
+    await sleep(tourPace().moveRestMs)
     return ctx.alive() ? el : null
 }
 
@@ -306,7 +338,7 @@ async function ripple() {
             { duration: 700, easing: 'cubic-bezier(.15,.6,.25,1)' },
         ),
     )
-    await sleep(380)
+    await sleep(tourPace().rippleMs)
 }
 
 /** Set a value the way a user would, so React's onChange sees it: the native setter bypasses React's
@@ -327,8 +359,42 @@ function setNativeValue(el: HTMLElement, value: string) {
  * THE dispatch seam: every click the ghost makes goes through here, after `resolve` (the one place a selector becomes
  * an element). A target the page cannot reach directly (a frame's, safeinsights/sssb#536) slots in at these two.
  */
-function press(el: HTMLElement) {
-    el.click()
+function press(el: HTMLElement): boolean {
+    // The click's own event, to read once it has been dispatched: whether the app took the click over (a router's link
+    // navigates within the page and prevents the browser's own navigation).
+    let clicked: Event | null = null
+    const watch = (event: Event) => {
+        clicked ??= event
+    }
+    window.addEventListener('click', watch, { capture: true })
+    try {
+        el.click()
+    } finally {
+        window.removeEventListener('click', watch, { capture: true })
+    }
+    return leavesDocument(el, clicked)
+}
+
+/**
+ * Whether a press on `el` loads another document: it is (inside) a link, opened here, to an http(s) or file address that
+ * is not this document with another fragment, and nothing prevented the click's default. A link a client-side router
+ * takes over, or a hash route, stays in the document.
+ */
+function leavesDocument(el: HTMLElement, clicked: Event | null): boolean {
+    const link = el.closest('a[href]')
+    if (!(link instanceof HTMLAnchorElement) || !clicked || clicked.defaultPrevented) return false
+    if ((link.target && link.target !== '_self') || link.hasAttribute('download')) return false
+    try {
+        const to = new URL(link.href, window.location.href)
+        if (!['http:', 'https:', 'file:'].includes(to.protocol)) return false
+        const here = new URL(window.location.href)
+        to.hash = ''
+        here.hash = ''
+        // The same document with a fragment (`#/dashboard`) is a hash route; the same document without one reloads it.
+        return !(to.href === here.href && new URL(link.href, window.location.href).hash !== '')
+    } catch {
+        return false
+    }
 }
 
 /** Glide to a target, ripple, and press it. Answers whether the press landed. */
@@ -336,14 +402,24 @@ async function pressAt(ctx: ScriptContext, action: string, selector: string): Pr
     const el = await moveTo(ctx, action, selector)
     if (!el) return false
     await ripple()
-    await sleep(500) // let the viewer register the click before anything on screen changes
+    await sleep(tourPace().clickBeforeMs) // let the viewer register the click before anything on screen changes
     if (!ctx.alive()) return false // Back/Exit was pressed: this click must not land
-    press(el)
+    // The page may have moved since the reveal: a press where the bar now is would be one the viewer cannot see, so it
+    // is a miss and is never made. The tour's own controls (the bar's Simulator button) are the bar.
+    const { x, y } = aimAt(el)
+    if (!isTourLayer(el) && pointUnderBar(x, y)) {
+        ctx.miss(action, `${selector} (${UNDER_BAR})`)
+        return false
+    }
+    const navigates = press(el)
+    ctx.pressed(navigates)
+    // A press that loads another document is the script's last act on this one: the rest belongs to the page it opens.
+    if (navigates) ctx.halted = true
     return true
 }
 
 async function clickAction(ctx: ScriptContext, selector: string) {
-    if (await pressAt(ctx, 'click', selector)) await sleep(720) // breathing room after the change
+    if (await pressAt(ctx, 'click', selector)) await sleep(tourPace().clickAfterMs) // breathing room after the change
 }
 
 /**
@@ -373,7 +449,8 @@ async function switchToAction(ctx: ScriptContext, person: string) {
         return
     }
     try {
-        await sleep(700) // the viewer sees who is on stage before the cursor arrives
+        // The viewer sees who is on stage before the cursor arrives; a switch scene has been showing it since its step began.
+        if (!opened.staged) await sleep(tourPace().castBeforeMs)
         // The cursor picks the tile (glide and ripple), and the pick is the host's own switch.
         const tile = await moveTo(ctx, 'switchTo', opened.tile)
         if (!tile) {
@@ -382,11 +459,11 @@ async function switchToAction(ctx: ScriptContext, person: string) {
             return
         }
         await ripple()
-        await sleep(500)
+        await sleep(tourPace().castPickRestMs)
         if (!ctx.alive()) return
         const outcome = await ctx.stage.switchPerson(person)
         if (outcome === 'refused') failed('the switch was refused')
-        if (outcome === 'made') await sleep(700) // the new person's world shows behind the stage before it lifts
+        if (outcome === 'made') await sleep(tourPace().castAfterMs) // the new person's world shows behind the stage before it lifts
     } finally {
         ctx.stage.closeStage()
     }
@@ -424,7 +501,7 @@ async function showCardAction(ctx: ScriptContext, action: string, target: string
         await realSleep(CARD_POLL_MS)
         deadline += await holdWhilePaused()
     }
-    await sleep(600) // the viewer sees the card arrive before the script goes on
+    await sleep(tourPace().cardDwellMs) // the viewer sees the card arrive before the script goes on
 }
 
 async function typeAction(ctx: ScriptContext, selector: string, text: string) {
@@ -437,9 +514,9 @@ async function typeAction(ctx: ScriptContext, selector: string, text: string) {
         if (!ctx.alive()) return
         setNativeValue(el, text.slice(0, i))
         el.dispatchEvent(new Event('input', { bubbles: true }))
-        await sleep(26)
+        await sleep(tourPace().typeCharMs)
     }
-    await sleep(240)
+    await sleep(tourPace().typeEndMs)
 }
 
 async function selectAction(ctx: ScriptContext, selector: string, value: string) {
@@ -449,7 +526,7 @@ async function selectAction(ctx: ScriptContext, selector: string, value: string)
     if (!ctx.alive()) return
     setNativeValue(el, value)
     el.dispatchEvent(new Event('change', { bubbles: true }))
-    await sleep(420)
+    await sleep(tourPace().selectAfterMs)
 }
 
 /**
@@ -458,7 +535,12 @@ async function selectAction(ctx: ScriptContext, selector: string, value: string)
  * tab itself is required.
  */
 async function panelAction(ctx: ScriptContext, tab?: string) {
-    const expanded = () => query('[data-testid="simulator-panel"]')
+    // Expanded is shown, not only mounted: a collapsed panel can keep its element in the page, hidden, for a tab that
+    // keeps running behind the pill (an actor's frame).
+    const expanded = () => {
+        const panel = query('[data-testid="simulator-panel"]')
+        return panel !== null && panel.style.display !== 'none' && getComputedStyle(panel).display !== 'none'
+    }
     if (tab === undefined) {
         if (expanded()) await clickAction(ctx, '[data-testid="simulator-collapse"]')
         return
@@ -483,8 +565,8 @@ async function expectAction(ctx: ScriptContext, selector: string) {
         if (ctx.alive()) ctx.miss('expect', selector)
         return
     }
-    scrollIntoView(el)
-    await sleep(300)
+    if (!(await revealFor(ctx, 'expect', selector, el))) return
+    await sleep(tourPace().expectMs)
 }
 
 async function expectTextAction(ctx: ScriptContext, selector: string, needle: string) {
@@ -492,8 +574,8 @@ async function expectTextAction(ctx: ScriptContext, selector: string, needle: st
     for (;;) {
         const el = query(selector)
         if (el?.textContent?.includes(needle)) {
-            scrollIntoView(el)
-            await sleep(300)
+            if (!(await revealFor(ctx, 'expectText', `${selector} — ${needle}`, el))) return
+            await sleep(tourPace().expectMs)
             return
         }
         if (!ctx.alive()) return
@@ -527,8 +609,8 @@ async function runAction(ctx: ScriptContext, action: TourAction) {
         case 'scrollTo': {
             const el = await resolve(ctx, 'scrollTo', action[1])
             if (!el || !ctx.alive()) return
-            scrollIntoView(el)
-            await sleep(600)
+            if (!(await revealFor(ctx, 'scrollTo', action[1], el))) return
+            await sleep(tourPace().scrollToMs)
             if (ctx.alive()) place(el)
             return
         }
@@ -538,7 +620,7 @@ async function runAction(ctx: ScriptContext, action: TourAction) {
             } catch {
                 window.scrollTo(0, 0)
             }
-            await sleep(400)
+            await sleep(tourPace().scrollTopMs)
             return
         }
         case 'pause':
@@ -568,30 +650,52 @@ async function runAction(ctx: ScriptContext, action: TourAction) {
 export async function runScript(
     script: readonly TourAction[] | undefined,
     onMiss: (miss: TourMiss) => void,
-    options: { phase?: ScriptPhase; stage?: StageBridge | undefined } = {},
+    options: {
+        phase?: ScriptPhase
+        stage?: StageBridge | undefined
+        /** Begin at this action, the ones before it having run already (a remount resuming a step mid-script). */
+        from?: number
+        /** Told how many actions have run, after each one finishes (the engine keeps it in its resume marker). */
+        onProgress?: ((done: number) => void) | undefined
+        /**
+         * Told as an action's press lands, with the action's index and whether the press loads another document. A press
+         * that remounts the engine, or ends the page, does so before the action finishes and `onProgress` hears of it; this
+         * is the record that it was made. After one that loads another document the script stops.
+         */
+        onPress?: ((index: number, navigates: boolean) => void) | undefined
+    } = {},
 ) {
-    if (!script || script.length === 0) {
+    const from = Math.max(0, options.from ?? 0)
+    if (!script || script.length <= from) {
         hideCursor()
         return
     }
     const mine = (token += 1)
+    let current = from
     const ctx: ScriptContext = {
         alive: () => mine === token,
         miss: (action, target) => onMiss({ action, target }),
         phase: options.phase ?? 'script',
         stage: options.stage,
         halted: false,
+        pressed: (navigates) => {
+            if (mine === token) options.onPress?.(current, navigates)
+        },
     }
     driving += 1
     try {
-        await sleep(350) // let the step's screen render before the cursor arrives
-        for (const action of script) {
+        await sleep(tourPace().runStartMs) // let the step's screen render before the cursor arrives
+        for (let index = from; index < script.length; index += 1) {
+            current = index
+            const action = script[index] as TourAction
             if (!ctx.alive() || ctx.halted) return
             try {
                 await runAction(ctx, action)
             } catch (error) {
                 ctx.miss(action[0], `${String(action[1] ?? '')} (${error instanceof Error ? error.message : 'failed'})`)
             }
+            // Not after a press that loaded another document: its record is what the page it opens resumes from.
+            if (ctx.alive() && !ctx.halted) options.onProgress?.(index + 1)
         }
     } finally {
         driving -= 1

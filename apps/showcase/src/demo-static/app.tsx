@@ -37,6 +37,7 @@ import { DashboardScreen } from '../components/dashboard-screen'
 import { EscalationsCard, type EscalationItem } from '../components/escalations-card'
 import { ExportCard } from '../components/export-card'
 import { TicketsCard, type TicketItem } from '../components/tickets-card'
+import { useMailFrom } from '../components/mail-from'
 import { WelcomeScreen } from '../components/welcome-screen'
 import { staffOrgSlug } from '../app-config/abilities'
 import { actors, analyzerOrgSlug } from '../app-config/actors'
@@ -177,6 +178,7 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
     const tActors = useTranslations('actors')
     // The product's name comes from THIS app's catalog — the framework's has no default (app-header.tsx).
     const tWelcome = useTranslations('welcome')
+    const mailFrom = useMailFrom()
     const [demoTickets, setDemoTickets] = useState<DemoTicket[]>(initialTickets)
     /** How many pages of the queue the reader has asked for — the twin of the glue's cursor state. */
     const [ticketPages, setTicketPages] = useState(1)
@@ -670,6 +672,7 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
             nav={<AppNav showPersonalData={world.personalData.isOperator} hrefFor={(target) => `#/${target}`} />}
             dashboard={renderDashboard}
             extraTabs={extraTabs}
+            mailFrom={mailFrom}
         />
     )
 }

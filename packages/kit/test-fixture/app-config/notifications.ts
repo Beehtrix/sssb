@@ -1,4 +1,4 @@
-import type { NotificationCopy } from '@sssb/kit/core/notifications'
+import type { NotificationCopy, NotificationEmailHtml } from '@sssb/kit/core/notifications'
 
 /**
  * The APP's notification kinds (the seam side of @sssb/kit/core/notifications.ts, ADR-0012). The framework
@@ -37,3 +37,16 @@ export function appNotificationCopy(
         }
     }
 }
+
+/**
+ * The fixture's notification email template (`notificationEmailHtml`, safeinsights/sssb#623), so the kit's own tests
+ * send through the seam: `core/notification-email-html.test.ts` and `server-lib/notify-email.test.ts` read what it is handed and
+ * what it makes. It interpolates the labels as it is handed them, which is safe only because they arrive escaped;
+ * those tests prove they do. Its markers (`fixture-notification`, the kind and the locale) say which template made a
+ * message.
+ */
+export const notificationEmailHtml: NotificationEmailHtml = ({ kind, locale, labels, action }) =>
+    `<html lang="${locale}"><body data-template="fixture-notification" data-kind="${kind}">` +
+    `<span hidden>${labels.preview}</span><h1>${labels.heading}</h1><p>${labels.body}</p>` +
+    (action ? `<p><a href="${action.href}">${action.label}</a></p>` : '') +
+    `<footer>${labels.footer}</footer></body></html>`

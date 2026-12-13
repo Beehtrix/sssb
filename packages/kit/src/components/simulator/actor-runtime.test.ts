@@ -18,7 +18,8 @@ const t: ActorNoteT = (key) => key
 
 function sink() {
     const entries: ActorLogEntry[] = []
-    const log = (entry: { line: string; note?: string }) => entries.push({ at: 'x', ...entry })
+    const log = (entry: { line: string; note?: string; job?: string; idle?: boolean }) =>
+        entries.push({ at: 'x', ...entry })
     const notes = () => entries.map((e) => e.note).filter((n): n is string => n !== undefined)
     return { log, entries, notes }
 }
@@ -60,6 +61,50 @@ function serviceDriver(jobs: ServiceJobLike[], outcomes: { claim?: HopOutcome; c
 function memory(claimed: string[] = []): ServiceMemory {
     return { claimed: new Set(claimed) }
 }
+
+describe("the entries' tags (safeinsights/sssb#624)", () => {
+    test('a service hop names its job, and an idle tick says it is idle; the poll names neither', async () => {
+        const claiming = sink()
+        await serviceTick(
+            serviceDriver([job('j1', 'queued', '2020-01-01T00:00:00.000Z')]).driver,
+            memory(),
+            claiming.log,
+            t,
+        )
+        expect(claiming.entries.map(({ job, idle }) => ({ job, idle }))).toEqual([
+            { job: undefined, idle: undefined },
+            { job: 'j1', idle: undefined },
+        ])
+        const completing = sink()
+        await serviceTick(
+            serviceDriver([job('j1', 'running', '2020-01-01T00:00:00.000Z')], { complete: 'conflict' }).driver,
+            memory(),
+            completing.log,
+            t,
+        )
+        expect(completing.entries.at(-1)?.job).toBe('j1')
+        const idling = sink()
+        await serviceTick(serviceDriver([]).driver, memory(), idling.log, t)
+        expect(idling.entries.at(-1)).toMatchObject({ idle: true })
+        expect(idling.entries.at(-1)?.job).toBeUndefined()
+    })
+
+    test('a delivery names its job, and an empty pool says it is idle', async () => {
+        const delivering = sink()
+        const outcomes: DeliverOutcome[] = ['applied', 'idempotent', 'gone']
+        for (const outcome of outcomes) {
+            const driver: BuilderDriver = {
+                listBuilds: async () => [build('b1', '2020-01-01T00:00:00.000Z')],
+                deliver: async () => outcome,
+            }
+            await builderTick(driver, delivering.log, t)
+        }
+        expect(delivering.entries.filter((entry) => entry.job === 'b1')).toHaveLength(3)
+        const idling = sink()
+        await builderTick({ listBuilds: async () => [], deliver: async () => 'applied' }, idling.log, t)
+        expect(idling.entries.at(-1)).toMatchObject({ idle: true })
+    })
+})
 
 describe('serviceTick', () => {
     test('claims the oldest queued job and remembers it', async () => {

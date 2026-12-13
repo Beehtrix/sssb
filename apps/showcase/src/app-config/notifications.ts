@@ -1,4 +1,4 @@
-import type { NotificationCopy } from '@sssb/kit/core/notifications'
+import type { NotificationCopy, NotificationEmailHtml } from '@sssb/kit/core/notifications'
 
 /**
  * The APP's notification kinds (the seam side of packages/kit/src/core/notifications.ts, ADR-0012). The framework
@@ -54,3 +54,26 @@ export function appNotificationCopy(
         }
     }
 }
+
+/**
+ * The app's own notification email (`notificationEmailHtml`): every notification email the app sends, SSSB's kinds
+ * included, in the app's look, on the server and in the static demo alike. SSSB hands it the copy already translated
+ * and HTML-escaped (and the link checked), so it interpolates the labels as they are; it never escapes them again and
+ * never builds a label of its own from a payload. SSSB keeps the plain-text part. Delete it to send SSSB's template.
+ */
+export const notificationEmailHtml: NotificationEmailHtml = ({ locale, labels, action }) =>
+    `<!DOCTYPE html><html lang="${locale}"><head><meta charset="utf-8"></head>` +
+    `<body style="margin:0;background-color:#eef1f8;font-family:system-ui,sans-serif;color:#1f2433">` +
+    `<div style="display:none">${labels.preview}</div>` +
+    `<div style="max-width:520px;margin:32px auto;background-color:#ffffff;border-radius:10px;overflow:hidden">` +
+    `<div style="height:8px;background-color:#5b4cdb"></div>` +
+    `<div style="padding:24px 28px">` +
+    `<h2 style="margin:0 0 12px;font-size:20px">${labels.heading}</h2>` +
+    `<p style="margin:0 0 16px;line-height:1.5">${labels.body}</p>` +
+    (action
+        ? `<p style="margin:24px 0;text-align:center"><a href="${action.href}" style="background-color:#5b4cdb;` +
+          `color:#ffffff;border-radius:6px;padding:12px 24px;text-decoration:none;display:inline-block">` +
+          `${action.label}</a></p>`
+        : '') +
+    `<p style="margin:16px 0 0;font-size:12px;color:#6b7080">${labels.footer}</p>` +
+    `</div></div></body></html>`

@@ -671,6 +671,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   fewer (`job.completed`, say, in an app with no job kinds) and `channels` to offer fewer channels, and `title` and
   `hint` to render one section per group of your kinds. The static demo's team page shows the webhook endpoints card
   unless the webhooks seam exports `webhookEndpoints = false`; on the server, your team page mounts the card or not.
+- Notification emails use SSSB's template unless the notifications seam exports `notificationEmailHtml`
+  (`NotificationEmailHtml`, `@sssb/kit/core/notifications`), which then makes the HTML part of every notification
+  email, SSSB's kinds included, on the server and in the static demo alike; SSSB keeps the plain-text part, and
+  invitations and the digest keep SSSB's templates. It is handed the kind, the locale and the copy already translated and
+  HTML-escaped, with the link (when there is one) an absolute `http:` or `https:` URL, escaped the same way: interpolate
+  them as they are, never escape them again, and never build markup from anything else a person typed. Keep it pure (no
+  React, no DOM, no I/O, not `async`), since the seam is bundled for the browser too. A template that throws, or returns
+  anything but a non-empty string, sends SSSB's template instead, with a warning in the server's log.
 - Terms, privacy notice and copyright are yours: their text, any pages or settings for them, and the footer, in your own
   layout. SSSB's sign-in and invitation screens take them as an optional `legal` node, shown below the card: pass it
   wherever you render `SignInScreen`, `AcceptInviteScreen`, `AcceptInviteShell` or `AcceptInvitationPage`, in every branch of the page, and to

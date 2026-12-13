@@ -42,8 +42,10 @@ describe('registered tours', () => {
                 tour.titleKey,
                 tour.summaryKey,
                 ...tour.steps.map((step) => step.textKey),
-                // The cast switcher's role lines are copy too.
+                // The cast switcher's role lines are copy too, and so are the opening page and every switch scene's reason.
                 ...(tour.cast ?? []).map((member) => member.roleKey),
+                ...(tour.intro ? [tour.intro.textKey] : []),
+                ...tour.steps.flatMap((step) => (step.switchTo ? [step.switchTo.reasonKey] : [])),
             ]
             for (const key of keys) {
                 expect(resolve(en as Catalog, key), `en is missing ${key}`).toBeTruthy()
@@ -62,7 +64,9 @@ describe('registered tours', () => {
                 const narration = resolve(en as Catalog, step.textKey) ?? ''
                 const promises = /press Next to/i.test(narration)
                 const where = `${tour.id} step ${index + 1}`
-                expect(step.advance !== undefined, `${where}: promises an action but has no advance`).toBe(promises)
+                // A switch scene's Next makes the switch: it changes the world as an advance does.
+                const changes = step.advance !== undefined || step.switchTo !== undefined
+                expect(changes, `${where}: promises an action but has no advance`).toBe(promises)
                 expect(step.advance?.length ?? 1, `${where}: empty advance`).toBeGreaterThan(0)
             }
         }
@@ -78,6 +82,20 @@ describe('registered tours', () => {
                 resolveWorldStart(tour.snapshot, presets).kind,
                 `${tour.id} starts from "${tour.snapshot}"`,
             ).not.toBe('snapshot')
+        }
+    })
+
+    it("casts every switch scene from the tour's own cast, and lights nothing on a switch step", () => {
+        for (const tour of tours) {
+            for (const [index, step] of tour.steps.entries()) {
+                if (!step.switchTo) continue
+                const where = `${tour.id} step ${index + 1}`
+                expect(
+                    tour.cast?.some((member) => member.person === step.switchTo?.person),
+                    `${where}: ${step.switchTo.person} is in the cast`,
+                ).toBe(true)
+                expect(step.spotlight, `${where}: a switch step has no spotlight`).toBeUndefined()
+            }
         }
     })
 })

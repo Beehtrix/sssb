@@ -70,15 +70,15 @@ export const tours: TourDefinition[] = [
         tabs: ['people', 'mail', 'jobs', 'hooks', 'snapshots'],
         // The background work it is about: the bundle analysis the partner service runs.
         focus: { jobs: ['analyze-bundle'] },
+        // The opening page: what the viewer is about to watch, who is in it and how long it is, before anything moves.
+        intro: { textKey: 'tours.ticketIntro' },
         steps: [
             {
                 textKey: 'tours.ticketStep1',
-                script: [['panel', 'people']],
-                // Becoming someone is a world change, so it waits for Next like every other one — and
-                // on the server host it is also a reload (the viewpoint POST redirects), which is the
-                // other reason it cannot sit in an entry script: the resume would switch again. The
-                // cast switcher makes it a beat the viewer watches, through the People tab's own switch.
-                advance: [['switchTo', 'person-admin']],
+                // A switch scene: the cast switcher comes up with Dana marked next and the reason, and waits. Becoming
+                // someone is a world change, so it happens on Next like every other one — and on the server host it is
+                // also a reload (the viewpoint POST redirects), which the scene's Next is the boundary for.
+                switchTo: { person: 'person-admin', reasonKey: 'tours.ticketSwitchAdmin' },
             },
             {
                 textKey: 'tours.ticketStep2',
@@ -132,20 +132,26 @@ export const tours: TourDefinition[] = [
                 spotlight: '[data-tour="analyze-bundle"]',
                 script: [
                     ['click', '[data-testid="nav-dashboard"]'],
+                    // On the server host the link loads a new document, and the tour carries on there: wait for its
+                    // attachments (a request of their own) before moving to them, and for the analyze button Next presses.
+                    ['expect', '[data-testid="attachments-card"]'],
                     ['scrollTo', '[data-testid="attachments-card"]'],
+                    ['expect', '[data-tour="analyze-bundle"]'],
                 ],
                 advance: [['click', '[data-tour="analyze-bundle"]']],
             },
             {
                 textKey: 'tours.ticketStep9',
                 script: [
-                    // The analyzer's own log as it writes it, and the job step 8's Next started, followed live. A
-                    // wait, not a click: this step is watching an autonomous process do its work.
+                    // The analyzer at work on the job step 8's Next started: its log about that job, and the job, followed
+                    // live. The tour holds the analyzer until this card is up, so the card sees the claim as well as the
+                    // finish. A wait, not a click: this step is watching an autonomous process do its work, and the card
+                    // says when it is done, on either host.
                     [
                         'showActor',
                         { actor: 'bundle-analyzer', titleKey: 'actors.analyzerTitle', job: 'analyze-bundle' },
                     ],
-                    ['expect', '[data-testid="tour-stage-job"][data-status="completed"]'],
+                    ['expect', '[data-testid="tour-stage-actor"][data-done="true"]'],
                 ],
             },
             {
@@ -167,6 +173,8 @@ export const tours: TourDefinition[] = [
                 textKey: 'tours.ticketStep11',
                 script: [
                     ['click', '[data-testid="nav-org"]'],
+                    // As in step 8: on the server host the team page is a new document, which takes its time.
+                    ['expect', '[data-testid="webhook-endpoints-card"]'],
                     ['scrollTo', '[data-testid="webhook-endpoints-card"]'],
                     // Event kind first, THEN the url: typing focuses the field it types into, and that
                     // focus change is what closes the combobox. Picking last would leave the option

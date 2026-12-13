@@ -13709,3 +13709,589 @@ app's machine callers can have more to send. Decisions:
   shows the body-hash function only the first 1 MB, so a caller that sent `x-amz-content-sha256` could reach Lambda's
   own limit. It needs a live deployment to prove, and would lift the cap from every route. Filed as
   safeinsights/sssb#649.
+
+## Tour chrome: misses, tokens, a fixed bar and a steady switcher (2026-12-12, `tour/s1-chrome`)
+
+The first slice of the guided-tour polish (safeinsights/sssb#615, #617, #625, #626). Besides these four, it moves the
+spotlight, the cards and the driver's pace table into modules of their own, with no change in what they do, so the
+slices that follow each own different files.
+
+- **Misses are the author's, not the viewer's (#615).** Every miss carries the step it belongs to: the step whose script
+  or spotlight asked for it, or whose Next ran the advance that did (an advance's miss is then shown only while that step
+  is current, and the report lists it). The bar names the current step's misses in its strip, and only while the Tours
+  tab's "Show tour problems" is on, kept in `localStorage` (`app-simulator-tour-problems`) like Fast. The bar always
+  carries `data-step-misses`, the report `data-misses`, and with problems off the report says only that the tour
+  finished (always teal, so a viewer cannot read a red one). Rejected: showing misses only in a development build, which
+  leaves the static demo (one file, mailed to a stakeholder) exactly as it was; a `?problems` query parameter, where Fast, the
+  same kind of preference, is already kept in `localStorage`.
+- **The same miss on two steps is two misses.** The engine used to drop a miss whose action and target it had seen
+  before, anywhere in the run. Now it drops one it has seen on the same step (a Back, a re-run), so the report's count is
+  a count of places a tour broke. Rejected: keeping the run-wide dedupe, which would hide the second step's miss from
+  that step's own bar and `data-step-misses`.
+- **Every colour is a token (#625).** `tour/tokens.ts` gives each colour of the bar, the report, the scrim, the halo, the
+  cursor's ring, the dialogs and the cards a custom property, `--sssb-tour-<name>`, read as `var(--sssb-tour-<name>,
+<today's colour>)`, so SSSB still ships no global CSS and an app sets the properties in its own stylesheet. The halo's
+  keyframes cannot hold a `var()`, so the spotlight reads the property's computed value from its target when it lights
+  and builds the ring and glow from it with `color-mix` (alpha 75%, 50%, 35% and 22%, as before). Text that used a
+  Mantine grey (`gray.0` to `gray.5`) now takes the bar's or the dialog's foreground or muted token, so an app that
+  makes a card light can make its text dark: the greys move a shade or two, lighter for the primary text and darker for a few secondary lines. What stays as it was: the
+  status colours (a miss's red, the report's teal, a hint's yellow), which say what a thing is and not what the app
+  looks like; the shadows; the cursor arrow; and the email body's white page, which is the email's own canvas.
+  Rejected: a `theme` prop through both hosts and the overlay, which needs plumbing in each host for what an app's
+  stylesheet already does; one token per element, which is thirty properties nobody sets.
+- **The bar has one height (#626).** `--sssb-tour-bar-height`, 76px: two lines of narration between the bar's 10px
+  padding, with the narration scrolling inside it. The derail hint and the miss lines moved to a strip above the bar
+  (absolutely placed, `bottom: 100%`), so neither can move the buttons. The page's bottom padding is that height and 24px
+  (it was a fixed 150px, there to make room for a bar that could reach 140px). The end-of-run report keeps a minimum
+  height instead, since it lists misses and has no buttons that must hold still. Rejected: a fixed 150px bar, which
+  would cover a third of a small laptop's screen for one-line narration.
+- **The cast switcher keeps its tiles (#617).** Each tile renders the "Now" line and hides it (`visibility: hidden`)
+  where it does not apply, instead of adding it to the picked tile, and every tile is as tall as its row. The address
+  has a `<wbr>` before each `@` and `.` and `overflow-wrap: anywhere` as the last resort, in place of `word-break:
+break-all`, which broke a word anywhere.
+- **The split.** `spotlight.tsx` holds the spotlight effect (`useSpotlight`) and the scrim, `email-card.tsx` and
+  `actor-card.tsx` the two cards, and `pace.ts` the driver's waits and the speed scale, each moved with its code and
+  nothing else changed; the commit that moved them changes no behaviour, and the second commit is the four items. The
+  dispatcher that picks a card (`TourStageCard`) lives in `tour-overlay.tsx` and the job card stays in `tour-stage.tsx`:
+  the cards import the dialog from `tour-stage.tsx`, and a dispatcher there would import them back. `pace.ts` has a
+  field for each wait (`clickBeforeMs`, `typeCharMs`, `cardDwellMs` and the rest), `setTourPace()` to override them (the
+  engine does not call it yet) and `scrollSettle`, the real-time cap for waiting on a scroll, which nothing reads yet.
+  The driver reads the table when it waits, never at import, so a pace set while a tour runs is the next wait's.
+- **The shield hides the app from assistive technology, and holds `accesskey` (#581).** While the shield guards, every
+  sibling of the path to the tour's own controls (the bar, the report, a dialog) gets `aria-hidden="true"`, a node the
+  page adds meanwhile too, and what the guard hid is shown again when it goes; focus left inside a node about to be hidden
+  is blurred first. The key guard holds an Alt chord whose key (or physical key, since a Mac's Option writes another
+  character) is some element's declared `accesskey`; every other Alt chord is still the browser's own. Rejected:
+  `inert`, which refuses the driver's `focus()` before it types; naming an "app root" in each host, which the hosts
+  (and an adopter's own shell) would each have to wrap.
+- **The job card says a status in the Jobs tab's words (#582, the first of three).** The card's status uses the labels
+  the timeline under it already uses (`jobTimeline.status*`), and a status with none shows as it is; its `data-status` is
+  still the raw value. The kind stays raw: no catalog names a kind, which is the app's word. The other two of #582 (an
+  unmount's pending switch, the `inert` handover between two engines) are the lifecycle slice's.
+- **The showcase's demo budget goes from 1092000 to 1126000, its 3% rule (32690 bytes of room over CI's 1,093,310).**
+  The slice grew the showcase's demo by about 5 KB (the tokens, the strip, the hidden-app guard, the extra switch and its
+  catalog lines), and with S2's notification email seam merged in the build came to 1,093,310 bytes, 1,310 over the old
+  budget. The slices that follow add about 10 KB more (the plan's estimate), so this raise is the one the rule allows
+  now. The starter's budget (1010000) holds: it measured 995,844. Rejected: dropping a viewer-visible
+  part of the slice to fit 1,310 bytes; and raising by the overshoot alone, which the next slice would cross again.
+- **A gate left to a later slice.** The destructive (server host) tours spec still asserts `tour-miss` has no matches;
+  with problems off that is true whatever happens, so it no longer proves the tour found everything there. It belongs
+  to the slices that own that file, which move it to `data-step-misses`; until then the report's `data-misses="0"`
+  in the same spec is what holds. Filed as safeinsights/sssb#630.
+
+## An app's own notification email HTML (2026-12-12, `tour/s2-email-seam`)
+
+safeinsights/sssb#623: an app could not change what its notification emails look like, on the server (`notify.ts`
+called SSSB's react-email template directly) or in the static demo (a hand-built twin of it). Decisions made here:
+
+- **An optional `notificationEmailHtml` export on the existing notifications seam** (the maintainer's decision J2 on the
+  `int-tour-polish` plan). It is a pure function from escaped copy to the email's HTML, serving the server's send and the
+  static demo alike, read through the seam's namespace as `notificationChannels` is. It covers notifications only.
+  Rejected: a new seam module, `@sssb/app-config/email` (a new specifier in every app, the fixture and the generator);
+  and a react-email component pre-rendered at build time (a more complex build, and react-dom/server is what the static
+  demo's size budget already refused).
+- **The kit escapes, in one place, and the app's function sees nothing else.** `appNotificationEmailHtml` in
+  `core/notifications.ts` escapes every label (`&`, `<`, `>`, `"` and `'`, so a label is safe in element content and in
+  a quoted attribute alike), drops the link unless it is an absolute `http:` or `https:` URL and escapes it too, passes
+  only a registered kind and one of SSSB's locales (a deployment's own `resolveLocale` may read a locale a person can
+  write), freezes the input, and is the only caller of the app's function. `core/notification-email-html.test.ts` pins
+  that no other shipped kit module names the notifications seam (the conformance suite's seam map loads every seam by a
+  computed specifier and calls nothing in it). Rejected: handing the app raw labels and asking it to escape, where
+  one forgotten escape is markup injected by whoever typed an address or a subject, in every recipient's mail client and
+  in the demo.
+- **A template that throws or returns anything but a non-empty string sends SSSB's template**, with a warning in the
+  server's log naming the kind, on one line and cut to 200 characters (a template's own message may quote the copy). An
+  async template's rejection is caught, never left unhandled. Rejected: letting the failure stand, which `deferAfterResponse` would swallow, losing the
+  email, the operators' erasure alarm among them.
+- **The plain-text part is still SSSB's template, rendered from the same raw copy**, so an app that opts in sends the
+  same text part as before. `sendTemplate` (`email/send.ts`, outside the slice's planned files but touched by no other
+  slice) takes an optional `html` that replaces only the template's HTML part. Rejected: a second, hand-built text
+  renderer, which would change the text part for any app that opts in; and calling the email port from `notify.ts`,
+  which would copy the subject's line-break rule.
+- **The demo's notification email still carries no link**, as before: the twin never passed the copy-ready link, and
+  this change does not add one.
+
+## An app places the Simulator's coachmark, or turns it off per route (2026-12-12, `tour/s7-coachmark`)
+
+safeinsights/sssb#544: the first-visit bubble that points at the Simulator pill sat over an app's own layout (a sidebar,
+a header control), and the app could neither move it nor turn it off where it collides. `SimulatorHost` and `DemoShell`
+now take `coachmark?: { placement } | false | ((route: string) => { placement } | false)`, which the panel resolves.
+Left out, nothing changes. Decisions:
+
+- **The panel resolves the setting; the hosts hand it `coachmark` and `route`.** One place holds the rule and its
+  tests, and the two hosts differ only in the string they pass. Rejected: each host calling the function and passing the
+  panel a resolved value, which would duplicate the resolution and leave the panel's tests unable to pin the per-route
+  behaviour.
+- **The route is each host's own form, and the prop's doc says so.** The server host passes `usePathname()` from
+  `next/navigation` (`/en/dashboard`: the locale prefix is in it, the query is not), the static demo the hash route
+  without its `#/`, query included, as `appRoute` reads it. `usePathname` rather than `window.location.pathname`,
+  because the host lives in the locale layout, which a client navigation does not remount: only the router's hook
+  re-renders it. Only the server host imports it, so the static demo's bundle gains nothing for it. Rejected: one
+  normalised route (locale prefix and query stripped, or both hosts given the hash form), which would let one function
+  serve both hosts but hide the real difference, and make the server's route a string the app never sees in its own
+  URLs.
+- **`placement` is Mantine's `FloatingPosition`** (`top`, `top-start`, `left-end`, …), as #544 asked. The default stays
+  `'top-end'`: the bubble keeps the fixed offsets it always had (`bottom: 132`, `right: 16`), so an app that passes
+  nothing, or names the default, sees the same pixels. Any other placement is measured: the pill's box and the bubble's
+  own (it is hidden until it has a spot, and measured again on a resize, an unread count or a locale change, which move
+  the pill's width). Rejected: measuring the default too, which would move it by a pixel or two and hide it for the
+  first frame for every app.
+- **A placement with no room is moved back on the screen, not flipped.** The pill is fixed at the bottom-right corner,
+  so every `right` placement, a `bottom` one (76 px below the pill is less than the bubble needs), and a `top-start` or
+  `top` whose box is wider than the room, would leave the viewport; the position is clamped to 8 px from the edge, which
+  puts a `right` or `bottom` bubble over the pill. The doc names `top` and `left` as the sides with room. Rejected: Mantine's `Popover` or `Tooltip` anchored to the pill, which flips and
+  shifts by itself but changes the bubble's DOM and the demo's weight, which has 6 KB of its budget left.
+- **`false` hides the bubble; it does not dismiss it.** The viewer has not seen it, so it shows again on a route where
+  the app allows it. Opening the panel still dismisses it for good, wherever the viewer is: they have found the pill.
+  Rejected: counting `false` as seen, which would let a route the app turned it off on use it up before the viewer
+  reached one where it shows.
+- **Review fixes:** the bubble is measured again by a `ResizeObserver` on the pill, the bubble and the page, not only on
+  `resize` (a scrollbar appearing after a client navigation moves the fixed pill without one), and clamped to the root's
+  client box, which leaves the scrollbar out. A function cannot cross from a server layout into the client `SimulatorHost`,
+  so the changeset and the prop's doc say that an app wanting the function form wraps the host in a client component.
+  Left as they are, each rare and one frame at worst: a stale spot for a frame when a placement comes back after the pill
+  changed width, and the host re-rendering on each client navigation (it reads the pathname). Rejected: a `try`/`catch`
+  around the app's function, which would hide an app's bug behind the default.
+- **The demo's size:** 1,086,114 of 1,092,000 bytes (+1,521 over 0.24.0's 1,084,593), the budget unchanged. The guide
+  does not describe the coachmark, so it gains no line; the changeset's "To adopt" holds the call shapes.
+
+## Tour light, motion and reach (2026-12-12, `tour/s3-light`)
+
+safeinsights/sssb#616, #618, #632 and #634, as the tour-polish plan's Addendum 2 and the maintainer's "fade, and glide
+if close" decision shape them. Each call below names what was rejected.
+
+- **The dim is one full-viewport element with a hole cut by `clip-path: path(evenodd, …)`**, the scrim token as its
+  background, and the halo a second element on the hole's rect. Rejected: the plan's `box-shadow: 0 0 0 100vmax` on an
+  element at the target's rect, which works too but makes the dim a shadow rather than the element's background, so the
+  scrim token, a spec's `toBeVisible` on `tour-spotlight` and the engine test that reads its `background` would all
+  change meaning for no gain.
+- **The light is a module-level request in `spotlight.tsx`** (one per page, as the driver is), which `useSpotlight`
+  sets and the overlay's `SpotlightScrim` follows; a release only puts out its own request. Rejected: returning the
+  target from the hook, which would change `use-tours.tsx`, owned by S4 in this wave.
+- **When the light glides.** The maintainer's three conditions (no scroll needed, both targets in view, centres within a
+  third of the viewport's diagonal: the threshold is this slice's) are checked only while the last light is still
+  showing, lit or fading out, when the next is asked for. A light that already faded out (the step between ran a script
+  or an advance, which takes longer than the fade) fades in. That is how the scrim tells "the Next changed nothing on the
+  page" without the engine telling it. Rejected: a field on the tour (`spotlightMotion`), which the maintainer ruled out.
+- **Fades and the glide scale by the speed control and drop to nothing under one frame**, so Fast (and the CI
+  walkthrough, and the engine's unit tests) never sees a card or a dim on its way out; reduced motion has neither.
+- **Under the bar is "mostly under"**: a target counts as covered when less than half of it shows above the bar (half
+  the band for one taller than it). A press is held to its exact point. Rejected: any overlap, which made the People
+  tab's list (its last rows under the bar in the panel's viewport-high scroll box) a miss on every `expectText` that
+  reads it.
+- **A target taller than the band is in view when its top is in the band and it fills half of it**; revealing one aligns
+  its start. Rejected: centring it (the reader starts at its top) and always aligning its start (it would move a target
+  the viewer is already reading).
+- **Every action's reveal is a miss under the bar**, `expect`, `expectText` and `scrollTo` included, not only a press:
+  a tour that points the viewer at something they cannot see has rotted as much as one that presses it.
+- **A smooth scroll only at presentation speed.** Fast (scale under 0.25) and reduced motion jump, since a smooth
+  scroll takes the browser's own time whatever the speed control says. `moveSettleMs` is waited only after a move that
+  scrolled. Rejected: the fixed wait before every cursor move.
+- **The covered check passes an ancestor only for a target hit testing passes through** (`pointer-events: none`, or
+  inert); otherwise an ancestor's own overlay (a `::after`) would count as the target. The tour's layers are skipped by
+  their existing test ids and `data-tour-control`.
+- **Card presence keeps the same instance mounted, inert, while it fades** (state adjusted during render), so the
+  dialog neither plays its entrance again nor hands focus back before it goes. Rejected: re-mounting a copy for the
+  fade-out. A new card while one goes replaces it at once, so one kind of card is never on screen twice (cards of
+  different kinds, such as the cast and a stage card, can overlap while one fades).
+- **The clearance is published only while a tour runs**, not while its report shows, as #634 says; the body's padding
+  still covers the report.
+- **The Simulator panel's scroll box keeps `--sssb-tour-clearance` free at its foot**, one style block in
+  `simulator-panel.tsx` (outside this slice's files; no running slice owns it, and the manager agreed). Without it the
+  invite tour's People row sat under the bar and could not scroll clear, which the old driver had clicked unseen. The
+  box's padding moved from Mantine's `p` prop to the style, which `p` would otherwise override.
+- **The demo's size:** 1,103,874 of 1,126,000 bytes after review, +10,564 over int-tour-polish's 1,093,310, above
+  the plan's 2.5 KB estimate (the reveal maths, the scrim's motion and the card presence); the budget is unchanged.
+  Against int-tour-polish with the scenes merged (1,100,576), the slice adds 11,716.
+
+## Tour scenes and start: an opening page, switch scenes, `startTour`, light first (2026-12-12, `tour/s4-scenes`)
+
+Slice S4 of `int-tour-polish` (safeinsights/sssb#620, #527; the groundwork for #622 and #633), in the shape the plan's
+second addendum gave it after a second round of watching the tours: nothing opens a tour and picks a person by itself.
+
+- **The opening page is engine state on step 1, not a step.** `introUp` holds while `idx` is 0 and the step has not
+  begun (no script, nothing lit); the resume marker carries `intro: true`, so a reload or a remount comes back to it,
+  and Back from step 1 returns to it. The bar names the tour while it is up and counts "0 / N" (its button says Next, never Finish); Exit from it reports 0
+  steps. Rejected: the intro as a step of its own (an index before 0, or a step prepended to the list), which would
+  renumber every step, the bar's `data-step` and the CI walkthrough's reading of it, and give an app's `steps` a member
+  it never wrote. It is opt-in per tour (the maintainer's answer to Addendum 2's first open item).
+- **A switch scene's switch is the existing action.** On entry the engine puts the cast switcher up with the pick marked
+  "Next: Name", the reason under it and a Continue; Next then runs `[['switchTo', person], ...advance]`, so the pick, the
+  host's switch, the hold on a refused switch and the server host's reload boundary are the quick action's, unchanged.
+  The scene stays mounted through the pick (only its Continue goes), so the card does not enter twice. A pick the scene
+  can never make records the switch's own miss text, which the advance's attempt then repeats and `addMiss` keeps once.
+  Rejected: a new driver action for the scene, which would duplicate the pick and sits in a file S3 owns this wave. The
+  quick action stays beside it (the second open item), and `/sssb:new-tour` steers authors to the scene.
+- **The scene's own test ids are `tour-scene-*`**, not `tour-cast-*`: the tile-size gate selects tiles by the
+  `tour-cast-` prefix, and a Continue or a reason line inside that prefix would be measured as a tile.
+- **`startTour` and `useCanStartTour` are a new public subpath, over an unpublished registry** (decision J3). The engine
+  registers in `start-registry.ts` when it mounts and again whenever it takes the driver back, and the last registration
+  takes a start, which is the one-engine-per-page rule (#516) seen from outside; `start-tour.ts` exports only the two
+  functions, so registering never becomes an app's API. `useCanStartTour` reads through `useSyncExternalStore` and
+  answers false on the server and at hydration. A start while a tour runs takes over (the Tours tab disables its Start while one runs, so only `startTour` reaches this): the running tour's misses are dropped at once, and the new tour replaces it once its world is built.
+  Rejected: a React context from the host, which an app's page outside the host's subtree could not reach on every host,
+  and exporting from `tour/use-tours`, which would bundle the engine into every page that offers a button.
+- **The derail guard counts the tour's own late navigation as the tour's (#527).** Its baseline now resets whenever a
+  script ends, the opening page goes up, or the driver is seen driving (`settleDerail`), and a location change counts as
+  the tour's when the poll before it came no more than one poll interval after the tour last moved the page: the change
+  may have landed inside that interval. Rejected: a fixed grace period after every script, which needs its own number,
+  and resetting only at a script's end, which misses a route that lands a render later. The cost: a viewer's own Back
+  within about one to two polls (0.4 to 0.8 s) of a script ending is not flagged; the shield already stops their clicks.
+- **Light before the script is automatic** (as Addendum 2 decided): at a step's entry, when the target is on the page
+  and every selector the script touches (`move`, `click`, `type`, `select`, `expect`, `expectText`, `scrollTo`) resolves
+  inside it, the engine lights first; `pause` touches nothing; any other action (a panel, a scroll to the top, a card, a
+  switch) lights after. A selector that does not resolve yet (an `expect` waiting for it) lights after.
+- **The card views carry every string, resolved by the engine** (#622, #633): the email view's `to` and `from` as
+  `Name <address>` (the name from the world's people by address; `from` is the host's `mailFrom`, null without it), its
+  `show` flags (both true unless `false`) and its outside frame; the actor view's frame. The frame's defaults are the
+  kit's "Outside the app", "Email" for an email and the card's own title for an actor, and a generic played-by line; an
+  action's `outside` keys are the app's catalog, and `outside: false` gives `null`. The overlay now spreads the whole view
+  into the email and actor cards, so the slice that draws them (S8) needs no edit to the overlay, and the cards translate
+  nothing of the tour's. Rejected: resolving in the cards, which would have them read app catalog keys. The catalog
+  keys for From and the frame land here, unused until S8 draws them.
+- **`mailFrom` is a host prop** (as the plan decided): `DemoShell` and `SimulatorHost` take it and hand it to the stage.
+  The showcase builds it from its catalog's product name and a simulated address (`src/components/mail-from.ts`), and
+  passes it on both hosts; the server's is in `simulator-glue.tsx`, where the host is mounted, not `[locale]/layout.tsx`,
+  which the plan named. Rejected: a catalog key holding the whole sender, which would write the product's name twice.
+- **The tour overlay was edited here, with the manager's clearance**, though S3 owns it this wave: four wiring changes
+  only (the cast view with its scene, the intro view, `canBack`, and the whole card view to the cards). S3's card fade
+  covers the intro and the scene.
+- **The static walkthrough (`tests/demo-static/tours.spec.ts`) was edited too**, though the slice table does not list
+  it: the opening page and the scene change the walkthrough's flow, and #527's "every step asserts `tour-derailed` is
+  absent" lives there. The server's destructive spec reads `data-step-misses` in place of `tour-miss` (#630), and plays
+  the scene across its reload.
+- **The showcase's ticket tour has nothing for "its staff switch keeps the quick action"**: the addendum named one
+  inside step 10, but step 10 switches team through the org switcher, and no step switches to the staff member. Nothing
+  was changed for it.
+- **The demo's size:** the showcase's static demo is 1,100,411 of 1,126,000 bytes, +7,101 over this branch's base
+  (1,093,310), more than the plan's +3 KB estimate: the intro card, the scene, the registry and the card views' strings.
+  The starter's, which mounts the same engine with no tours, is 1,004,698 of 1,010,000 (+5,944 over 998,754), leaving
+  5,302 bytes; the slices still to come on this branch will cross it, and the one that does raises it by the 3% rule.
+  Neither budget changed here.
+- **The contract and `/sssb:new-tour` describe `show`, `outside` and the From line as the release will draw them**,
+  though the cards draw them only once S8 lands on this branch: `int-tour-polish` reaches `main` as one release, so no
+  adopter reads the docs before the cards match them. Rejected: a "not drawn yet" caveat in shipped docs, which S8
+  would have to take out again.
+
+## Tour light, motion and reach: review and the merge with the scenes (2026-12-12, `tour/s3-light`)
+
+Two rounds of review (Opus) on the slice above, and its merge with `tour/s4-scenes`. Each call names what it rejected.
+
+- **The tour's fixed chrome is always in view; a dialog's content scrolls within its card.** The bar (its Simulator
+  button, which a `panel` action presses in a tour that hides the pill) and the report are never revealed, never under
+  the bar and never refused a press. A target inside a tour dialog (a cast tile) is revealed within its card alone: no
+  header, no bar, no miss. Rejected: exempting every tour layer, which left a tile the card had scrolled away unseen.
+- **"In view" is clip-aware; the move is not.** A target its scroll box has scrolled away, or off to the side of one,
+  is not in view (`overflow` values that clip, per axis; a fixed target or box ends the walk). The move is still sized
+  by the header and the bar only: an ancestor that clips moves with the scroll, and sizing the scroll-margin by it put a
+  list in a card half under the bar. Rejected: the viewport band alone, which pressed hidden panel rows unseen.
+- **A smooth scroll settles only once it has moved** (or after 150 ms), on its top or its left, and a `scrollend`
+  before then is another scroll's. A fast-forward that comes mid-scroll jumps to the scroll's end.
+- **The strip above the bar** (the derail hint, an author's misses) is kept clear by a reveal, but only the bar makes a
+  miss or refuses a press. Rejected: counting the strip as bar, which made the ticket tour's tall list a miss on the step
+  after the tour's own person switch, while the derail hint that switch raised then showed (the scenes slice has since
+  fixed that, safeinsights/sssb#527; the strip still shows misses and a real derail).
+- **A spotlit target that renders nothing** (`display: none`, `visibility: hidden`) keeps the light out and is a miss,
+  `(hidden)`, rather than a hole in the top-left corner.
+- **Focus across fades.** A dialog going while another opens does not take the focus back to where it was before it
+  opened; a dialog that returns while it was going gets the focus back. Both live in `Presence`: `TourDialog`
+  (`tour-stage.tsx`) is the scenes slice's, so its focus return is unchanged.
+- **Overlapping reveals of one element** keep the app's own `scroll-margin` once and put it back when the last ends.
+- **The merge with the scenes.** `Presence` wraps the opening page and the cast scene as well as the cards and the
+  guard's prompt. The scenes slice's engine tests read "lit" as `tour-spotlight` being there; the light is one element
+  for the whole tour now, so they read its `data-lit` (the engine's own "lit"), the one change to that file. The kit's
+  internal modules are 167 (`reveal.ts`).
+- **The starter's demo budget goes from 1010000 to 1120000**, by the starter's own rule in its `DEMO-SIZE.md` (room to
+  grow to the size of SSSB's showcase, rounded up; still below the unpruned starter, 1158160 bytes). The merged build
+  measured 1016579 bytes, 6579 over. Rejected: the showcase's 3% rule (1047000), which the starter's file does not use
+  and which leaves its stated rule broken, as it had been since the showcase passed 1010000.
+- **The demo sizes after the merge:** showcase 1,112,292 of 1,126,000; starter 1,016,579 of 1,120,000.
+- **Left as they are, filed:** the pill sits under a tour bar taller than 76px (safeinsights/sssb#637); a local
+  `claude plugin validate --strict` on a newer Claude Code asks for a README install line (safeinsights/sssb#368).
+
+## Tour Back, reload and start-up (2026-12-12, `tour/s5-back`)
+
+Slice S5 of `int-tour-polish`: safeinsights/sssb#614, #619, #580, #567, #578 and #582's two engine fixes. Decisions made
+here:
+
+- **Back replays wherever the tour can; light Back is the fallback** (the maintainer's decision J1, B, with its light
+  half narrowed). Back to an earlier step rebuilds the tour's start world (`onSnapshot(tour.snapshot)`) and replays each
+  earlier step, script then advance, at replay speed (`setDriverSpeed(0.001)`, the cursor not rendered) under a "Going
+  back…" veil, then enters the step as usual. J1 had Back go light (the step's place again, then its script) to a step
+  whose Next changes nothing, on the premise that a script only navigates. The showcase's own tours break it: a script
+  closes the Simulator panel (ticket step 15) or toggles a row (invite step 3, ticket step 14), and the step before it
+  then misses its targets on a light Back, as the review's walk of every step found. So light Back is kept only for a
+  tour that cannot replay (no `snapshot`, a host with no `onSnapshot`, or a start this run already failed to build),
+  where it goes back to where the step began (`entries` in the resume marker; another document's place is a navigation
+  the marker carries across) and re-runs its script; across a Next that changed the world, such a tour's Back is off.
+  The replay rebuilds each step's baseline as the first pass took it, and keeps its show actions: a later `expect` can
+  wait on a card one of them put up (the showcase's step 9 waits on the job card). Its marker carries `replay: { to }`
+  and the script's progress, so a server host's reload or a remount on the way carries on from where it got to without
+  building the world again; a resumed replay waits a moment for a host that has just reloaded to have its people before
+  a switch. A start that fails, or a switch that does not happen, ends the replay on that step with its miss. While it
+  runs, the derail guard treats the replay's own navigation as the tour's, and the bar shows no derail hint or "Back to
+  the tour". A replay to a late step costs seconds (the showcase's step 9 waits for the analyzer to finish its job).
+  Rejected: A, a snapshot per step (every app would supply capture and restore for its rows); J1's light Back to every
+  step whose Next changes nothing (it strands the showcase's own tours); making each script restore the state it needs
+  (a script has no "click only if closed", so a toggle cannot be made safe to re-run).
+- **On a host whose world outlives a reload, a replay waits 1.5 s after each advance it replays, and stops dead once the
+  page starts to unload** (the review's second Fable pass). A click there can make a request whose answer reloads the
+  page (the held-jobs flag, a person's row), and only a switch and a world start hand the engine a promise that never
+  settles; at replay speed the next step would otherwise run on the document being replaced, and its marker move past a
+  step whose script never ran on the new one. The marker already points past the advance, so the new page carries on.
+  A `beforeunload` that then does not unload (a replayed link answered with a download) leaves the veil up; Exit ends
+  the tour.
+  The static demo, which never reloads, waits nothing. Rejected: a host-side "a reload is coming" signal on
+  `TourStageSource` (a contract change in a file another slice owned, for the same effect); no wait (a replay through
+  the flag's step would lose the step after it). A replay also waits, at most 5 s, for a host that has just reloaded to
+  have its people before a switch, and Next does the same; Back from the first step rebuilds the start world before the
+  opening page, where the tour can.
+- **The driver's `panel` action takes a panel as open only when it is shown.** A collapsed panel keeps its element in
+  the page, hidden, while a tab keeps running behind the pill (the Actors tab's frames), so the action took it for open,
+  pressed a hidden tab, and never opened it. Forward play never meets it (no step opens the panel after a collapse); a
+  replay after the ticket tour's last step did. Fixed in `driver.ts`, with a driver test.
+- **The two `use-tours.test.tsx` cases that pressed Back across an advance on a tour with no snapshot are gone**: Back is
+  off there now. Their intent (a step's own card again after Back; a step's card after a repeated Next) is covered by
+  `use-tours-lifecycle.test.tsx` against a tour that replays.
+- **A static demo's reload ends the tour, with a notice in the overlay** (#619). `useTours({ worldSurvivesReload })`,
+  default true; `DemoShell` passes false. The marker carries the page load it was written on (`PAGE_LOAD_ID`, a module
+  value), so a remount within the page resumes and a reload does not; `beforeunload` asks while a tour runs, on that
+  host only. The notice is the overlay's (`tour-reload-notice`), not the Tours tab's. Rejected: the notice on the Tours
+  tab (a file another slice owns in this wave, and a tab the viewer may never open); restarting the tour from step 1
+  after the reload (the viewer did not ask for it); `beforeunload` on every host (a server host reloads itself on a
+  restore or a switch, and would ask the viewer about its own reload).
+- **A start races a 90-second deadline, and the bar says "Preparing…" with Exit while it builds** (#580). On the deadline
+  the tour goes on with the miss `snapshot <name> (no answer)`, as a start the host could not build does. Exit while
+  preparing ends it with no run report (no step began). Rejected: `withinDeadline`'s 5-second read deadline (a cold
+  server's reset and reload take tens of seconds); no deadline, Exit alone (a host that stalls would hold the
+  walkthrough gate for ever).
+- **The resume marker records how far a step's script got, action by action, not only that it finished** (#567,
+  `ran: { idx, done, at, pressed, navigated }`). `runScript` gained `from`, `onProgress` and `onPress` (`driver.ts`,
+  outside the slice's planned files but touched by no slice in this wave). A remount on the same page load carries on
+  after the actions already run: at the same place, or after a press that had just landed (a press that remounts the
+  engine does so before its action finishes, so a record made only when an action ends would never be made, and the
+  remount would press again, and loop). A press that loads another document (a link the app did not take over, read from
+  the click's `defaultPrevented` once it is dispatched) is the script's last act on that page: the driver stops the
+  script there, the engine stops driving the page, and the marker says `navigated`, so the new page load carries on
+  after it. The server walkthrough showed why: the showcase's nav items are plain links there, so step 8's
+  `click nav-dashboard` loads a new document while the viewer's Next still waits for the script, and the new page ran
+  the script from the top and pressed it again, reloading every 300 ms. After any other reload (the viewer's own, a
+  world change's), or once the page has moved without such a press, the script runs from the top, as before: the reload
+  has lost whatever state its earlier actions left (a typed field, an open panel). Rejected: `ran` as "the script
+  finished" (does not break the loop); a bare press record honoured on a new page load (the old page's next write
+  replaces it before the new page reads it, and a press long past is blamed for a reload it did not make); stamping the
+  marker on `beforeunload` and freezing it, with a timer to tell a page that stays (built, then dropped after review: a
+  navigation slower than the timer brings the loop back, and the freeze shares the driver's pause with the guard's
+  prompt). The server walkthrough also presses Next again when a step's own reload (a team switch, such a link) lost the
+  viewer's press with the old page, as a viewer would. The showcase's steps 8 and 11 wait with an `expect` for their card
+  (and step 8 for its analyze button) on the page their link loads, which a cold server renders more slowly than an
+  action's 2.5 s find: the plan's "make the step wait for a stable button". Rejected: a longer find for every action
+  (it would slow every miss).
+- **A repeated Next drops the later steps' baselines** (#578). It keeps its own step's (the union of its presses'
+  windows), and the steps after it take theirs again when they are reached, so a later step's window starts after
+  whatever the repeat made. Since Back across an advance now rebuilds the world, a repeated Next is rare (a refused
+  switch, a resume), but the window holds whichever way it happens. Rejected: capping the later step's open window at
+  the top read by the repeat (two marks per step for the same effect).
+- **`inert` is counted per frame across engines** (#582, a module-level map): an engine that lets go of a frame
+  another still guards leaves it inert, and a frame the app made inert itself is never cleared. An unmount answers a
+  switch still under way `cancelled`, and gives the driver's speed back only if it still held the driver (an engine
+  another mount idled must not take a replay's speed from the one driving now). Not probed through the hook: a takeover
+  idles the old engine before the new one guards, so no hook-level test reaches the overlap the count protects.
+
+## Tour cards that show something outside the app are framed as outside it (2026-12-12, `tour/s8-cards`)
+
+safeinsights/sssb#633 and #622. The email card and the actor card show things that happen outside the product, yet looked
+like the product's own screens, and the email card was thin (no From, a 280 px body, a fixed banner). The engine resolves
+every string (the To and From as `Name <address>`, the `show` flags and the `outside` badge, place and played-by line, in
+the card view S4 built); these cards now draw them. Decisions:
+
+- **The frame wraps what the card shows, not the dialog.** `OutsideFrame` (`outside-frame.tsx`) sits inside `TourDialog`:
+  the heading and the Continue button are the tour's own chrome and stay outside it, the email's banner, fields and body
+  are inside. It is a dashed border and stripes in the margin around a solid panel, so the stripes never sit under text.
+  Rejected: framing the whole dialog, which would put the tour's own Continue "outside the app", and stripes under the
+  content, which cost its legibility.
+- **The actor card frames its log, not its job.** The log is the external system at work; the job under it is the app's
+  own background work (the job card has no frame for the same reason). Rejected: framing both.
+- **Four tokens, `outside-border`, `outside-stripe`, `outside-badge-bg` and `outside-badge-fg`**, beside #625's. The
+  defaults are violet (`#9775fa` border, `#7048e8` badge with white text), a hue none of the tour's other chrome uses, so
+  the frame is not mistaken for the yellow "simulated email" banner or the blue current-person accent. Rejected: reusing
+  `banner-*` or `accent`, which would tie the frame's look to two unrelated cues.
+- **The email card is wider and its body taller through a `width` prop on `TourDialog`**, which S4's `tour-stage.tsx`
+  gains (and, below, the sticky actions row): the email card takes `min(720px, 100%)`, every other card keeps 560. The body is
+  `clamp(160px, calc(100vh - 390px), 520px)`, up from 280 px on a screen taller than 670 px: the first draft, `min(60vh, 520px)`, left the Continue button under the fold below about 910 px of height (the review measured it at 1280 by 720, where Continue sat at 778 px), because the rest of the card is about 350 px. Rejected: widening every card, and sizing the frame to the email's content, which
+  the sandboxed frame (`sandbox=""`, no script) cannot report.
+- **Every dialog's buttons are stuck to the foot of its scroll.** Round 2 of the review found the clamp above fails again
+  on a phone, where the rest of the card is about 476 px (the same arithmetic, at another size: a third viewport would have
+  found a third). So the cure is not another constant: `TourDialog`'s actions row is `position: sticky; bottom: 0`, with
+  padding and an equal negative margin, so a card that fits is laid out as before and one that does not scrolls with its
+  Continue in view, and the focus the dialog gives it is seen. The static spec pins Continue in view at 1024 by 600 up to
+  1440 by 900 and at 390 by 844 and 360 by 640, and goes red with the stick removed. Rejected: a dialog laid out as a flex
+  column, whose body fills what is left (it needs the frame, the panel and the iframe all to take part, and the stick
+  covers the cards that are not the email's too), and scrolling Continue into view after the focus trap, which moves the
+  card under the viewer.
+- **The frame draws its borders with longhand properties** (`borderStyle`, `borderColor`), which the unit tests' DOM can
+  read back; the stripes, the card's width and the body's height are lengths and gradients that DOM cannot parse, so
+  `tour-cards.spec.ts` reads them from a browser.
+- **Sizes.** Showcase's static demo 1,114,149 of 1,126,000 bytes (+1,857 over S3's 1,112,292; 11,851 left), the starter's
+  1,018,386 of 1,120,000 (+1,807 over S3's 1,016,579). No budget raised.
+- **S4's changeset said the frame "a later release draws"**; this release draws it, so that sentence now points here.
+
+## Tour actor card and pace (2026-12-12, `tour/s6-actor-pace`)
+
+Slice S6 of `int-tour-polish`: safeinsights/sssb#624, #579 and #621, with the stale `scrollSettle` doc in `pace.ts`.
+Decisions made here, each with what it rejected:
+
+- **The hold lives on the actor-log bus and is computed per step.** The engine holds every actor a `showActor` names in
+  the current step or a later one, less the actor whose card that step has put up; a start sets it before its world is
+  built, and it empties when no tour runs. The card subscribes, then lets its actor go. `ActorShell` asks the hold before
+  each autonomous tick (beside the world's own `held`, and shown as "held"), and ticks at once when it is let go, rather
+  than at the end of its interval: at the 3-second default the card would otherwise wait up to one interval for the
+  first call. On the server host the parent posts the hold to its same-origin frames whenever it changes, and a frame
+  asks for it when its shell starts watching; each side takes only the other's messages, of its own origin, in exactly
+  the bus's shapes (at most 50 actors, each bounded like a log field). While Back replays (S5), the hold is the one
+  the step being replayed would have, from before the world is rebuilt; Back to the opening page holds the first step's
+  actors again, through its rebuild; and a remount that carries a step on past its `showActor` counts that card as up.
+  The cards a step has put up are recorded by the card's own step, never the engine's (which a replay sets to its
+  target). Rejected: holding every shown actor until the tour ends (the card's own actor
+  would never run), and holding until the card's step alone (a later step's actor would run before its card).
+- **The hold and a tour's pace are page-wide, owned by the engine that last set them.** An engine another mount idled
+  clears neither (a module-level owner token, as the driver claim is), so its "no tour now" never undoes the driving
+  engine's. Rejected: clearing on every engine's render with no tour (a remount's old engine could release the actor
+  the new one holds).
+- **One piece of work, by two optional tags on `ActorLogEntry`, `job` and `idle`**, which `serviceTick` and
+  `builderTick` set (a hop names the job it acted on; the tick that finds nothing says so). With `job`, the card shows the
+  actor's entries about that job, and any noted entry about no job (an error the shell logs); without, its work from its
+  first entry about a job up to the next idle entry, which it keeps last. Polls name no job and are left out. An actor
+  that tags nothing shows its noted entries, with `job` or without (before this slice its card showed every entry).
+  Rejected:
+  inferring the work from the log's wording (the line is verbatim HTTP text, never translated, and an app's own actor
+  words its own), and showing everything from the card's opening (the request's "one piece of work").
+- **`data-done` is computed by the card, not the engine**: its job has ended (`completed` or `failed`), or, with no job,
+  its last kept entry is the idle one. The card sets it on its own dialog, which `TourDialog` (the scenes slice's file)
+  draws, from inside it. Rejected: a new prop on `TourDialog` for one attribute.
+- **A job is the viewer's when it is in their tenant and, if it belongs to a team, one of theirs** (#579). The issue
+  allows narrowing by the active team "where the host knows it"; neither host's stage says which team is active, and
+  both hosts' files are outside this slice, so a job of another of the viewer's own teams still matches. With no viewer
+  (signed out) every row may be. Rejected: `requestedBy` on the stage's job rows (a change to both hosts' job reads and
+  the server's job list, for a case the showcase never meets).
+- **Slow / Normal / Fast is one `SegmentedControl`**, already in the bundle (the panel's language switch), on the Tours
+  tab and the bar, with Fast under the old switch's test ids (`tour-fast`, `tour-bar-fast`); the speed keeps the old
+  storage key, and its old `'true'` and `'false'` read as Fast and Normal. The scales are the plan's (1.6, 1, 0.02). On a
+  screen narrower than 480 px the bar has no room for it beside Next (the walkthrough at 360 by 640 pushed Next off the
+  bar), so it shows only on the Tours tab there. Rejected: a cycling button on the bar (one control that hides two of
+  its three choices), and a native select (its options cannot carry the test ids).
+- **Normal's slower defaults are the plan's** (click 700 before and 1,100 after, typing 40 ms a character, card and
+  switcher dwell 900). A tour's own `pace: { clickRestMs, typeCharMs, dwellMs }` maps onto `clickAfterMs`, `typeCharMs`,
+  and `cardDwellMs` with `castAfterMs`. A switch scene's pick skips `castBeforeMs`: the switcher has been up since its
+  step began (the plan's Addendum 2: "a scene needs no switcher dwell"; two lines in `driver.ts`, the `openCast`
+  result's `staged` and the skip, a file no slice owns now). Replay speed (0.001) and the walkthrough's Fast (0.02)
+  scale the slower table to a few milliseconds (at Fast, 36 ms of rest around a click, from 24), so neither slows
+  noticeably.
+- **Where the branch's static-demo growth went** (showcase, against `origin/main` at 0.24.0, 1,084,593 bytes, to this
+  slice's 1,128,795: +44,202). By slice, from the built file at each merge: S1, S2 and S7 together +8,717, S4 +7,266,
+  S3 +11,716, S8 +1,857, S5 +8,544 (`int-tour-polish` at 164a28e6 builds to 1,122,693; S5's entry gives no size),
+  S6 +6,102. By module, from a recorder of each module's rendered size (the build notes'
+  method: it ranks, it does not add up to the file), the largest growths are the engine (`use-tours.tsx`, +20.5 KB
+  rendered), the light (`spotlight.tsx`, +9.9 KB, new), the overlay (`tour-overlay.tsx`, +9.0 KB), the reveal
+  (`reveal.ts`, +8.6 KB, new), the stage (`tour-stage.tsx`, +3.3 KB), the Simulator panel (+3.2 KB), the actor-log bus
+  (+2.7 KB), the actor card (+2.6 KB, new) and the driver (+2.3 KB). Every one is a feature of this branch; no new
+  dependency arrived (the bundle's third-party modules are exactly main's) and no module grew without one, so
+  nothing was trimmed. S6's own +6,102 is the hold's frame messaging (the static demo carries it, though only the server
+  host's frames use it), the speed control, and the engine's hold, filter and narrowing.
+- **The showcase's budget goes from 1126000 to 1161000, its rule of about 3% over what it measures** (it measures 1,128,795 at
+  the end of review, and 1161000 is 2.9% over that: 32,205 bytes of room). It sits below the unpruned demo (1,267,904 bytes with `pruneMantineCss()` taken
+  out), so a pruning that stops still turns it red. Rejected: holding the budget by dropping the bar's speed control or
+  the frame half of the hold (both are what the issues ask for).
+- **The starter's budget goes from 1120000 to 1130000, by its own rule** (`apps/starter/DEMO-SIZE.md`: room to grow to
+  the size of SSSB's showcase, rounded up; the starter measures 1,031,755, and 1,173,336 unpruned).
+- **What review changed** (two Opus rounds). Round 1: the card kept the last 50 RAW entries and filtered them when it
+  drew, so about 70 seconds of an idling actor pushed its work off the card, and a card with no job lost `data-done`;
+  it now keeps what it shows as each entry arrives (`heardNext`: a job card only its job's entries; a card with no job
+  stops at the idle entry that ends its work). The cards a step had put up were recorded under the engine's step, which a
+  replay sets to its target, so a replayed step whose actor a later step shows again stayed held and its `expect` would
+  time out; they are recorded by the card's own step, and the hold follows the step being replayed. A remount past a
+  `showActor` left its actor held. On release, the shell could start a second tick while one was still asking the world
+  (server host): two hops back to back. Round 2, on those fixes: Back to the opening page, and a replay's world build,
+  left the first step's actors free until their card; both now hold them, as a start does. Each fix has a test that a
+  mutation of it turns red.
+- **What the claims check changed.** A job card dropped every entry of an actor that tags nothing, which showed every
+  entry before this slice; it now keeps an untagged noted entry (`forJob`). The replay loop's per-step `markShown` was
+  redundant with `openCard`'s own record and is gone. Three lines whose tests passed without them each have one now: the
+  hold following each replayed step (`setReplayStep`), the opening page's hold on a host that cannot rebuild (and through
+  a rebuild), and a resumed replay's step past its `showActor`.
+- **A reveal that ends under the bar looks again before it is a miss** (`driver.ts`, four more looks 400 ms apart, real
+  time). CI's server walkthrough missed step 8's `expect` on the attachments card `(under the tour bar)`, on the green
+  first run of this slice too (its whole-tour test passed on a retry), and then failed the Back test: on a cold server
+  page the dashboard's lists are still loading when the step's link has landed, so the page is too short to scroll the
+  card clear, and the one reveal measured it there. A target stuck under the bar (a footer's) still misses, about
+  1.6 seconds later. Rejected: no under-bar miss for an `expect` (it would hide a target a viewer cannot see), and a longer
+  settle for every reveal (it would slow every scroll).
+
+## The tour polish, reviewed as one branch (2026-12-13, `tour/branch-review-fixes`)
+
+The tour-polish branch's slices were each reviewed alone. Before the branch goes to `main` it was reviewed as one change,
+by six independent reviewers, one each on engine correctness, seams and what ships, accessibility, the CodeQL class,
+hygiene, and size. Every finding was checked against the code before anything changed.
+
+- **The names the entries above use, stated here.** They come from the branch's plan, which is not in the repository.
+    - The slices: S1, the overlay's chrome; S2, the notification email seam; S3, the light, motion and reach; S4, scenes
+      and start; S5, Back and reload; S6, the actor card and pacing; S7, the coachmark; S8, the outside-the-app cards.
+    - "J1, B" is the maintainer's choice for Back: rebuild the start world and replay, with light Back as the fallback.
+      S5 then made replay the rule wherever a tour can replay, and light Back the fallback.
+    - "J2" is an optional `notificationEmailHtml` on the notifications seam. "J3" is the published `start-tour` subpath.
+    - "Addendum 2" is the second round of watching the tours: the opening page and the switch scene (#620), the light's
+      fades (#616), the card fades (#632), the outside-the-app frame (#633) and the foot clearance (#634).
+    - The maintainer's answers to it: the opening page is opt-in, the quick `switchTo` action stays, the outside frame is
+      on by default, and the light fades and glides only between close targets in view.
+- **The engine, where the slices meet.**
+    - A start (`startTour`) now stops the tour already running: its script, its stage, its bar and its Next. Before, the
+      old tour's script kept acting on the world the new start was building, and a Next pressed then ran the old tour's
+      advance.
+    - On a host that reloads on a world change, what misses after a `beforeunload` is dropped until the viewer next presses
+      Next. An advance's click that reloads the page lets the engine go on to the next step on the outgoing document,
+      whose script missed there and put a miss in the run report, so a correct tour failed CI's gate whenever the reload
+      was slow. Rejected, after review rounds 2 and 3: stopping the advance on `beforeunload`, then resuming after a grace
+      period (a slow reload outlasts any grace, and the dying page acted twice) or on the viewer's Next (Next is then
+      free on a page still unloading). Both stopped work a `beforeunload` that never unloads (a download) still needed.
+      The cost: such a page hides the next step's misses until a Next.
+    - Light Back no longer returns into a step that shows an actor at work: the work it showed is done, and its card would
+      open on an actor with nothing left to do.
+    - An engine that mounts while a start is building its world now guards the page, says "Preparing…" and keeps the
+      actors held.
+    - A marker naming a step its tour no longer has is cleared rather than stopped on.
+    - A switch scene waits for a host's people up to six times the people deadline (about 30 seconds) before it calls
+      its pick missing, rather than once (5 seconds).
+    - Only the engine that drives sets the page's driver speed and pause.
+    - The light finds its target again when the app replaces the lit node.
+    - A place read back from the marker for Back is followed only on this page's own origin and scheme.
+    - Rejected: holding an actor only from the step before its card (the plan holds from the tour's start, so no earlier
+      work is lost to the card). The consequence is now written where an author reads it: in the `showActor` contract,
+      `/sssb:new-tour`, the adopting reference and the changeset.
+- **Accessibility.**
+    - The stage keeps the tour bar's height clear (`--sssb-tour-clearance`), so a card's Continue is never under the bar.
+    - Below 720px the bar puts its narration on a row of its own above the buttons and grows to hold both. The page's
+      bottom padding follows the bar's measured height.
+    - The narration is a named, focusable region that announces each step. One persistent live region carries
+      "Going back…" and "Preparing…".
+    - Tab moves among the tour's own controls, a dialog's when one is up, never into the app hidden under the shield.
+    - An app's `accesskey` attributes are set aside while a tour runs and given back after: the browser activates an
+      access key's element itself, and the key guard's `preventDefault` on the keydown is not something to rely on to stop
+      it (unverified in a browser here; a real-browser spec is part of safeinsights/sssb#658's follow-ups).
+    - A disabled Continue or Start is `aria-disabled`, so focus is never left on a disabled control. A dialog takes the
+      focus back when the control that held it goes. The report's Dismiss takes the focus when a tour ends.
+    - A reader gets the email card's body as text beside its inert frame.
+    - The status colours are tokens (`status-warn`, `status-bad`, `status-ok`), set with the bar's.
+- **What did not hold.** The aria-hidden handover between two engines: the old shield's unmount is itself a DOM change,
+  which the live shield's observer answers by hiding the app again. A counted hold was written, seen to change nothing
+  that a test could fail, and removed.
+- **Changesets.**
+    - The two starter-budget entries are one: the release has a single budget, 1130000.
+    - The actor-and-pace changeset is `required` (`minor`). An app that overrode the removed `simulator.toursFastLabel` or
+      `simulator.tourBarFast` fails the `i18n-partition` check. A tour that waits on an actor's work before its card now
+      misses.
+- **Filed, not fixed here:**
+    - Leave the tour engine out of a static demo with no tours (safeinsights/sssb#656). It was 67,475 bytes of the starter's
+      demo at the branch's head before this review, and the starter's tours comment, which said about 11 KB, now says over 60 KB.
+    - One test harness for the engine's suites (#657).
+    - The tour's remaining accessibility and motion leftovers (#658).
+    - A written rule for the showcase's demo budget (#659).
