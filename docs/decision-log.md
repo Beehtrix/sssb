@@ -13947,7 +13947,10 @@ here:
   marker on `beforeunload` and freezing it, with a timer to tell a page that stays (built, then dropped after review: a
   navigation slower than the timer brings the loop back, and the freeze shares the driver's pause with the guard's
   prompt). The server walkthrough also presses Next again when a step's own reload (a team switch, such a link) lost the
-  viewer's press with the old page, as a viewer would.
+  viewer's press with the old page, as a viewer would. The showcase's steps 8 and 11 wait with an `expect` for their card
+  (and step 8 for its analyze button) on the page their link loads, which a cold server renders more slowly than an
+  action's 2.5 s find: the plan's "make the step wait for a stable button". Rejected: a longer find for every action
+  (it would slow every miss).
 - **A repeated Next drops the later steps' baselines** (#578). It keeps its own step's (the union of its presses'
   windows), and the steps after it take theirs again when they are reached, so a later step's window starts after
   whatever the repeat made. Since Back across an advance now rebuilds the world, a repeated Next is rare (a refused
