@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import type { Selectable, Updateable } from 'kysely'
 import type { AccountDeletion } from '../ports/auth'
-import type { DbPort } from '../ports/db'
+import type { Alongside, DbPort } from '../ports/db'
 import { family, type PersonEraserCall } from './family'
 import { toIso } from './jobs'
 import type { DB } from './schema'
@@ -271,7 +271,8 @@ export async function findOpenPersonalDataRequest(
  * Opens a request for the person, or CONVERGES on the one already open: a person has at most one open request of each
  * kind, so a second request (a double click, two operators at once, a retry) gets the first one back, `created: false`,
  * unchanged. Two that race both end with the same row: the loser's INSERT violates the open index, and it reads the
- * winner's.
+ * winner's. `alongside` runs in the transaction that opens one, never for one it converged on: the place for its
+ * `-requested` event.
  */
 export async function openPersonalDataRequest(
     db: DbPort,
@@ -291,6 +292,7 @@ export async function openPersonalDataRequest(
         /** When it opened: the caller's clock (the request's own time), else the database's. */
         createdAt?: Date | undefined
     } & PersonalDataRequestFields,
+    alongside?: Alongside<PersonalDataRequest>,
 ): Promise<{ request: PersonalDataRequest; created: boolean }> {
     const { id, kind, subjectUserId, subjectEmails, requestedBy, state = 'requested', createdAt, ...fields } = input
     if (!(OPEN_PERSONAL_DATA_REQUEST_STATES as readonly string[]).includes(state)) {
@@ -299,8 +301,8 @@ export async function openPersonalDataRequest(
     const existing = await findOpenPersonalDataRequest(db, tenantId, kind, subjectUserId)
     if (existing) return { request: existing, created: false }
     try {
-        const row = await db.withTenant(tenantId, (trx) =>
-            trx
+        const request = await db.withTenant(tenantId, async (trx) => {
+            const row = await trx
                 .insertInto('personal_data_requests')
                 .values({
                     ...(id !== undefined && { id }),
@@ -314,9 +316,12 @@ export async function openPersonalDataRequest(
                     ...columnsOf(fields),
                 })
                 .returningAll()
-                .executeTakeFirstOrThrow(),
-        )
-        return { request: toRequest(row), created: true }
+                .executeTakeFirstOrThrow()
+            const opened = toRequest(row)
+            await alongside?.(trx, opened)
+            return opened
+        })
+        return { request, created: true }
     } catch (error) {
         if (!String(error instanceof Error ? error.message : error).includes(OPEN_INDEX)) throw error
         const winner = await findOpenPersonalDataRequest(db, tenantId, kind, subjectUserId)
@@ -354,6 +359,8 @@ export async function getPersonalDataRequest(
  *   loses it only where the caller says so (`forgetSubject`): the export's final cleanup, once its copies are confirmed
  *   gone.
  * - `sssb_erase_person` nulls the subject and the unlinked token on the person's other finished requests.
+ *
+ * `alongside` runs in the move's own transaction, only when it moved the request: the place for the move's audit event.
  */
 export async function transitionPersonalDataRequest(
     db: DbPort,
@@ -374,12 +381,13 @@ export async function transitionPersonalDataRequest(
         /** Nulls the subject's id and addresses: an export's final cleanup, once its copies are confirmed gone. */
         forgetSubject?: boolean | undefined
     },
+    alongside?: Alongside<PersonalDataRequest>,
 ): Promise<PersonalDataRequest | null> {
     const from = typeof move.from === 'string' ? [move.from] : [...move.from]
     if (from.length === 0) throw new Error('SSSB personal data: a transition needs at least one state to move from')
     const finished = move.to === 'done' || move.to === 'cancelled' || move.to === 'expired'
-    const row = await db.withTenant(tenantId, (trx) =>
-        trx
+    return db.withTenant(tenantId, async (trx) => {
+        const row = await trx
             .updateTable('personal_data_requests')
             .set((eb) => ({
                 ...columnsOf(move.fields ?? {}),
@@ -458,9 +466,12 @@ export async function transitionPersonalDataRequest(
                     : qb.where('next_run_at', '=', move.ifNextRunAt),
             )
             .returningAll()
-            .executeTakeFirst(),
-    )
-    return row ? toRequest(row) : null
+            .executeTakeFirst()
+        if (!row) return null
+        const moved = toRequest(row)
+        await alongside?.(trx, moved)
+        return moved
+    })
 }
 
 /**

@@ -1,5 +1,7 @@
+import type { Transaction } from 'kysely'
 import type { DbPort } from '../ports/db'
 import type { PersonalDataRequestState } from './personal-data'
+import type { DB } from './schema'
 
 /**
  * The reads the personal-data request service needs beside `./personal-data.ts` (safeinsights/sssb#101): which tenant a
@@ -20,14 +22,17 @@ export async function tenantSlugForId(db: DbPort, tenantId: string): Promise<str
  * what the auth port's personal-data methods are confined to, so a revocation or a removal never leaves the tenant.
  */
 export async function tenantOrgs(db: DbPort, tenantId: string): Promise<{ id: string; slug: string }[]> {
-    return db.withTenant(tenantId, (trx) =>
-        trx
-            .selectFrom('organizations')
-            .select(['id', 'slug'])
-            .where('tenant_id', '=', tenantId)
-            .orderBy('slug', 'asc')
-            .execute(),
-    )
+    return db.withTenant(tenantId, (trx) => tenantOrgsIn(trx, tenantId))
+}
+
+/** {@link tenantOrgs}, read through the tenant transaction the caller already has open. */
+export async function tenantOrgsIn(trx: Transaction<DB>, tenantId: string): Promise<{ id: string; slug: string }[]> {
+    return trx
+        .selectFrom('organizations')
+        .select(['id', 'slug'])
+        .where('tenant_id', '=', tenantId)
+        .orderBy('slug', 'asc')
+        .execute()
 }
 
 /**
@@ -67,19 +72,27 @@ export async function auditedRequestOrg(
     requestId: string,
     action: string,
 ): Promise<string | null> {
-    const row = await db.withTenant(tenantId, (trx) =>
-        trx
-            .selectFrom('audit_events')
-            .select('org_id')
-            .where('tenant_id', '=', tenantId)
-            .where('subject_type', '=', 'PersonalDataRequest')
-            .where('subject_id', '=', requestId)
-            .where('action', '=', action)
-            .orderBy('at', 'asc')
-            .orderBy('id', 'asc')
-            .limit(1)
-            .executeTakeFirst(),
-    )
+    return db.withTenant(tenantId, (trx) => auditedRequestOrgIn(trx, tenantId, requestId, action))
+}
+
+/** {@link auditedRequestOrg}, read through the tenant transaction the caller already has open. */
+export async function auditedRequestOrgIn(
+    trx: Transaction<DB>,
+    tenantId: string,
+    requestId: string,
+    action: string,
+): Promise<string | null> {
+    const row = await trx
+        .selectFrom('audit_events')
+        .select('org_id')
+        .where('tenant_id', '=', tenantId)
+        .where('subject_type', '=', 'PersonalDataRequest')
+        .where('subject_id', '=', requestId)
+        .where('action', '=', action)
+        .orderBy('at', 'asc')
+        .orderBy('id', 'asc')
+        .limit(1)
+        .executeTakeFirst()
     return row?.org_id ?? null
 }
 

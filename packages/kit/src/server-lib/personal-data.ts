@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto'
+import type { Transaction } from 'kysely'
 import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
 import type { Credential } from '../core/abilities'
@@ -11,7 +12,7 @@ import {
 } from '../core/personal-data'
 import { canManageOrg, hasStanding } from '../core/roles'
 import { backoffDelayMs } from '../core/webhook-events'
-import { recordAuditEvent } from '../db/audit'
+import { recordAuditEvent, recordAuditEventIn } from '../db/audit'
 import {
     claimPersonalDataRequest,
     type ErasureAccountOutcome,
@@ -30,12 +31,15 @@ import { eraseInventoryTables, readInventoryExport } from '../db/personal-data-i
 import {
     auditDetails,
     auditedRequestOrg,
+    auditedRequestOrgIn,
     exportsOfPerson,
     tenantOrgs,
+    tenantOrgsIn,
     tenantSlugForId,
 } from '../db/personal-data-lookups'
+import type { DB } from '../db/schema'
 import type { AccountDeletion, AuthPort, Membership } from '../ports/auth'
-import type { DbPort } from '../ports/db'
+import type { Alongside, DbPort } from '../ports/db'
 import { DatabaseUnavailableError, ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
 import { buildArchive } from './personal-data-archive'
@@ -81,8 +85,10 @@ import type { NotifyDeps } from './notify'
  * except that the person themselves is recorded as the request's pseudonym (findable with the key, never their id), and
  * a move the tick makes is recorded as the pseudonym of a request the person started, or else as the operator who
  * started it. An export has no pseudonym, so there the person is recorded by their id; and an export an erasure ends is
- * recorded as that erasure's move (`dropExports`). The org (`audit_events.org_id` is NOT NULL) is the one the request was opened from (`orgId`, the acting
- * session's active org); every later event of the request uses the org of its `-requested` event.
+ * recorded as that erasure's move (`dropExports`). The org (`audit_events.org_id` is NOT NULL) is the one the request was
+ * opened from (`orgId`, the acting session's active org); every later event of the request uses the org of its
+ * `-requested` event. A move a person makes (asking, pausing, resuming, cancelling) commits with its event or not at
+ * all; `-held` and the run's events are written after the work they mark, whose absence tells the run to do it again.
  */
 
 /** The auth port's methods the service uses. */
@@ -343,15 +349,12 @@ async function move(
     requestId: string,
     from: readonly PersonalDataRequestState[],
     to: PersonalDataRequestState,
-    fields?: PersonalDataRequestFields,
+    fields: PersonalDataRequestFields,
+    alongside: Alongside<PersonalDataRequest>,
 ): Promise<PersonalDataRequest> {
     const current = await eraseRequest(db, tenantId, requestId)
     if (from.includes(current.state)) {
-        const moved = await transitionPersonalDataRequest(db, tenantId, requestId, {
-            from,
-            to,
-            ...(fields && { fields }),
-        })
+        const moved = await transitionPersonalDataRequest(db, tenantId, requestId, { from, to, fields }, alongside)
         if (moved) return moved
     }
     const after = await getPersonalDataRequest(db, tenantId, requestId)
@@ -388,19 +391,14 @@ function auditActor(
 
 /**
  * The org a request's events are recorded in: that of its `-requested` event. A request that has none (opened by a
- * later slice's replay, or by a start that failed before recording it) falls back to the tenant's operator org, or its
+ * later slice's replay, or by a version that recorded it after opening the request, and failed between) falls back to the tenant's operator org, or its
  * first org; so does the `-requested` event a later move or the run then writes for it (`recordMissingStart`), unless
  * its caller names the org.
  */
-async function requestOrg(
-    db: DbPort,
-    tenantId: string,
-    requestId: string,
-    started: Verb = VERB.requested,
-): Promise<string> {
-    const audited = await auditedRequestOrg(db, tenantId, requestId, started)
+async function requestOrg(trx: Transaction<DB>, tenantId: string, requestId: string, started: Verb): Promise<string> {
+    const audited = await auditedRequestOrgIn(trx, tenantId, requestId, started)
     if (audited) return audited
-    const orgs = await tenantOrgs(db, tenantId)
+    const orgs = await tenantOrgsIn(trx, tenantId)
     const org = orgs.find((o) => o.slug === staffOrgSlug) ?? orgs[0]
     if (!org) throw new Error('SSSB personal data: the tenant has no org to record the event in')
     return org.id
@@ -411,32 +409,62 @@ async function recorded(db: DbPort, tenantId: string, requestId: string, verb: V
     return (await auditedRequestOrg(db, tenantId, requestId, verb)) !== null
 }
 
+interface AuditOptions {
+    orgId?: string
+    detail?: Record<string, string | number | boolean>
+    /**
+     * The request whose run made the move, when it is not `request` (an erasure ending the person's export): with
+     * no actor, its rule names who is recorded.
+     */
+    movedBy?: PersonalDataRequest
+}
+
+/**
+ * Records a request's event through `trx`, the tenant transaction that makes the move it describes, so both commit or
+ * neither does (safeinsights/sssb#613). Everything it reads, it reads through `trx` too.
+ */
+async function auditIn(
+    db: DbPort,
+    trx: Transaction<DB>,
+    tenantId: string,
+    request: PersonalDataRequest,
+    verb: Verb,
+    actor: PersonalDataActor | null,
+    options: AuditOptions = {},
+): Promise<void> {
+    const orgId = options.orgId ?? (await requestOrg(trx, tenantId, request.id, startVerb(request)))
+    await recordAuditEventIn(db, trx, { orgId, ...eventOf(request, verb, actor, options) })
+}
+
+/** The verb a request of its kind starts with. */
+const startVerb = (request: PersonalDataRequest): Verb =>
+    request.kind === 'export' ? EXPORT_VERB.requested : VERB.requested
+
+/** The event itself, whichever writer records it. */
+const eventOf = (request: PersonalDataRequest, verb: Verb, actor: PersonalDataActor | null, options: AuditOptions) => ({
+    ...auditActor(options.movedBy ?? request, actor),
+    action: verb,
+    subjectType: 'PersonalDataRequest' as const,
+    subjectId: request.id,
+    ...(options.detail && { detail: options.detail }),
+})
+
+/**
+ * Records an event in a transaction of its own: one that marks work done outside the database (the hold's notices, an
+ * erasure's steps, a copy's files), after that work, so the run that finds it missing does the work again.
+ */
 async function audit(
     db: DbPort,
     tenantId: string,
     request: PersonalDataRequest,
     verb: Verb,
     actor: PersonalDataActor | null,
-    options: {
-        orgId?: string
-        detail?: Record<string, string | number | boolean>
-        /**
-         * The request whose run made the move, when it is not `request` (an erasure ending the person's export): with
-         * no actor, its rule names who is recorded.
-         */
-        movedBy?: PersonalDataRequest
-    } = {},
+    options: AuditOptions = {},
 ): Promise<void> {
-    const started = request.kind === 'export' ? EXPORT_VERB.requested : VERB.requested
-    await recordAuditEvent(db, {
-        tenantId,
-        orgId: options.orgId ?? (await requestOrg(db, tenantId, request.id, started)),
-        ...auditActor(options.movedBy ?? request, actor),
-        action: verb,
-        subjectType: 'PersonalDataRequest',
-        subjectId: request.id,
-        ...(options.detail && { detail: options.detail }),
-    })
+    const orgId =
+        options.orgId ??
+        (await db.withTenant(tenantId, (trx) => requestOrg(trx, tenantId, request.id, startVerb(request))))
+    await recordAuditEvent(db, { tenantId, orgId, ...eventOf(request, verb, actor, options) })
 }
 
 /**
@@ -625,26 +653,38 @@ async function announceHold(
 
 /**
  * Records the request's `-requested` event if it has none, as whoever started it (`auditActor` with no actor: the
- * person as the pseudonym, `by: 'self'`; else the operator), in `orgId`, else the org `requestOrg` falls back to: the
- * start that opened the request failed before recording it.
+ * person as the pseudonym, `by: 'self'`; else the operator), in `orgId`, else the org `requestOrg` falls back to. A
+ * start records it in the transaction that opens the request, so only a request an older version opened, or one opened
+ * some other way, lacks it.
  */
+async function recordMissingStartIn(
+    db: DbPort,
+    trx: Transaction<DB>,
+    tenantId: string,
+    request: PersonalDataRequest,
+    orgId?: string,
+): Promise<void> {
+    const started = startVerb(request)
+    if ((await auditedRequestOrgIn(trx, tenantId, request.id, started)) !== null) return
+    await auditIn(db, trx, tenantId, request, started, null, {
+        ...(orgId !== undefined && { orgId }),
+        detail: { by: selfStarted(request) ? 'self' : 'operator' },
+    })
+}
+
+/** {@link recordMissingStartIn}, in a transaction of its own. */
 async function recordMissingStart(
     db: DbPort,
     tenantId: string,
     request: PersonalDataRequest,
     orgId?: string,
 ): Promise<void> {
-    const started = request.kind === 'export' ? EXPORT_VERB.requested : VERB.requested
-    if (await recorded(db, tenantId, request.id, started)) return
-    await audit(db, tenantId, request, started, null, {
-        ...(orgId !== undefined && { orgId }),
-        detail: { by: selfStarted(request) ? 'self' : 'operator' },
-    })
+    await db.withTenant(tenantId, (trx) => recordMissingStartIn(db, trx, tenantId, request, orgId))
 }
 
 /**
  * The work of the call whose guarded `requested → held` move won (`approveRequest`, or an operator's start of the
- * person's own request), and of no other: a `-requested` the person's start failed to record, the hold's notices, then
+ * person's own request), and of no other: a `-requested` event that is missing, the hold's notices, then
  * `-held` as `actor`. A failure throws to the caller; what is left undone, the run repairs.
  */
 async function announceApproval(
@@ -689,13 +729,15 @@ export interface RequestErasureInput {
  *   `-requested` event, the hold's notices, then the `-held` event.
  *
  * Converging returns the open request unchanged, and records and sends nothing, with one exception: an operator's start
- * of the person's own `requested` request approves it, as `approveRequest` does (held from `now`; a `-requested` the
- * person's start failed to record, as theirs; the notices; `-held` as the operator), when its move to `held` wins. One
+ * of the person's own `requested` request approves it, as `approveRequest` does (held from `now`; a missing
+ * `-requested` event, as theirs; the notices; `-held` as the operator), when its move to `held` wins. One
  * whose move lost (another operator came first) returns the request as it now is, if it is still open, and throws
  * PreconditionFailedError if it is not (the person cancelled it meanwhile).
  *
- * Only the call that wins a move writes. A failure after it (an event, a notice) throws to the caller, and a retry
- * repairs nothing: it finds the request open and returns it. The run repairs it (`runPersonalDataRequest`).
+ * The `-requested` event commits with the request, or neither does: a start that fails there opened nothing, and its
+ * retry starts anew. Only the call that wins a move writes. A failure after that (a notice, the `-held` event) throws to
+ * the caller, and a retry repairs nothing: it finds the request open and returns it. The run repairs it
+ * (`runPersonalDataRequest`).
  *
  * Nothing is erased here: `runPersonalDataRequest` does that once the hold is over.
  */
@@ -721,28 +763,33 @@ export async function requestErasure(
     if (!account) throw new NotFoundError('no such person in this tenant')
     const held = !(self && inventory.policy.selfErase === 'request')
     const holdUntil = held ? holdEnd(inventory, now) : null
-    const { request, created } = await openPersonalDataRequest(deps.db, input.tenantId, {
-        kind: 'erase',
-        subjectUserId: account.id,
-        subjectEmails: [...new Set(account.emails.map((email) => email.toLowerCase()))],
-        requestedBy: input.actor.userId,
-        state: held ? 'held' : 'requested',
-        pseudonym: newErasureToken(),
-        unlinked: newErasureToken(),
-        createdAt: now,
-        ...(holdUntil && { holdUntil, nextRunAt: holdUntil }),
-    })
+    const { request, created } = await openPersonalDataRequest(
+        deps.db,
+        input.tenantId,
+        {
+            kind: 'erase',
+            subjectUserId: account.id,
+            subjectEmails: [...new Set(account.emails.map((email) => email.toLowerCase()))],
+            requestedBy: input.actor.userId,
+            state: held ? 'held' : 'requested',
+            pseudonym: newErasureToken(),
+            unlinked: newErasureToken(),
+            createdAt: now,
+            ...(holdUntil && { holdUntil, nextRunAt: holdUntil }),
+        },
+        (trx, opened) =>
+            auditIn(deps.db, trx, input.tenantId, opened, VERB.requested, input.actor, {
+                orgId: input.orgId,
+                detail: { by: input.by },
+            }),
+    )
     if (created) {
-        await audit(deps.db, input.tenantId, request, VERB.requested, input.actor, {
-            orgId: input.orgId,
-            detail: { by: input.by },
-        })
         if (request.state === 'held') await announceHold(deps, input.tenantId, request, input.actor, input.orgId)
         return { request, created }
     }
     if (request.state !== 'requested' || self) return { request, created }
     // An operator's start of the person's own request approves it. A converged request's events are recorded in the org
-    // of its `-requested` one (this caller's, if the person's start failed to record it).
+    // of its `-requested` one (this caller's, if it has none).
     const until = holdEnd(inventory, now)
     const moved = await transitionPersonalDataRequest(deps.db, input.tenantId, request.id, {
         from: ['requested'],
@@ -774,7 +821,7 @@ export interface PersonalDataMoveInput {
 
 /**
  * An operator approves a person's own request: `requested` → `held` for `holdDays` days from now, then (only the
- * approval whose move won) a `-requested` the person's start failed to record, the hold's notices, and the `-held`
+ * approval whose move won) a `-requested` event that is missing, the hold's notices, and the `-held`
  * event; a failure throws, and the run announces the hold once the grace is over. A request already `held` is returned
  * unchanged, announced or not (another approval came first, or this one's retry). PreconditionFailedError in any other
  * state.
@@ -838,13 +885,22 @@ export async function pauseRequest(
         }
         from = ['held']
     }
-    const moved = await move(deps.db, input.tenantId, input.requestId, from, 'paused', {
-        pauseReason: input.reason,
-    })
-    // The winner of a move writes what the start failed to: a request paused for good would otherwise never get one.
-    await recordMissingStart(deps.db, input.tenantId, moved)
-    await audit(deps.db, input.tenantId, moved, VERB.paused, input.actor, { detail: { reason: input.reason } })
-    return moved
+    return move(
+        deps.db,
+        input.tenantId,
+        input.requestId,
+        from,
+        'paused',
+        { pauseReason: input.reason },
+        async (trx, moved) => {
+            // The winner of a move writes a start's event that is missing: a request paused for good would otherwise
+            // never get one.
+            await recordMissingStartIn(deps.db, trx, input.tenantId, moved)
+            await auditIn(deps.db, trx, input.tenantId, moved, VERB.paused, input.actor, {
+                detail: { reason: input.reason },
+            })
+        },
+    )
 }
 
 /**
@@ -861,15 +917,21 @@ export async function resumeRequest(
     // Due at its hold's end, or from now if that has passed: a request paused past it is due from its resume, not
     // counted as waiting since its hold ended (the drain's `overdue`, safeinsights/sssb#485).
     const resumeAt = input.now ?? new Date()
-    const moved = await move(deps.db, input.tenantId, input.requestId, ['paused'], to, {
-        pauseReason: null,
-        nextRunAt:
-            current.holdUntil === null || Date.parse(current.holdUntil) >= resumeAt.getTime()
-                ? current.holdUntil
-                : resumeAt,
-    })
-    await audit(deps.db, input.tenantId, moved, VERB.resumed, input.actor, { detail: { to } })
-    return moved
+    return move(
+        deps.db,
+        input.tenantId,
+        input.requestId,
+        ['paused'],
+        to,
+        {
+            pauseReason: null,
+            nextRunAt:
+                current.holdUntil === null || Date.parse(current.holdUntil) >= resumeAt.getTime()
+                    ? current.holdUntil
+                    : resumeAt,
+        },
+        (trx, moved) => auditIn(deps.db, trx, input.tenantId, moved, VERB.resumed, input.actor, { detail: { to } }),
+    )
 }
 
 /**
@@ -892,18 +954,19 @@ export async function cancelRequest(
     },
 ): Promise<PersonalDataRequest> {
     const cancellable: readonly PersonalDataRequestState[] = ['requested', 'held', 'paused', 'blocked']
-    const moved = await move(
+    return move(
         deps.db,
         input.tenantId,
         input.requestId,
         input.from ? cancellable.filter((state) => input.from?.includes(state)) : cancellable,
         'cancelled',
         { nextRunAt: null },
+        async (trx, moved) => {
+            // No run reaches a cancelled request, so its winner records a start's event that is missing.
+            await recordMissingStartIn(deps.db, trx, input.tenantId, moved)
+            await auditIn(deps.db, trx, input.tenantId, moved, VERB.cancelled, input.actor)
+        },
     )
-    // No run reaches a cancelled request, so its winner records a start that failed to be.
-    await recordMissingStart(deps.db, input.tenantId, moved)
-    await audit(deps.db, input.tenantId, moved, VERB.cancelled, input.actor)
-    return moved
 }
 
 /** How a run ended. */
@@ -1471,7 +1534,7 @@ export async function runPersonalDataRequest(
             await audit(db, tenantId, restarted, VERB.held, null)
             return { outcome: 'announced' }
         }
-        // A start that failed to record its `-requested`: a held one has its `-held`, so nothing of its start is still in
+        // A missing `-requested` (`recordMissingStartIn`): a held one has its `-held`, so nothing of its start is still in
         // flight; any other, once the grace after it opened is over.
         if (request.state === 'held' || !inGrace(Date.parse(request.createdAt), now)) {
             await recordMissingStart(db, tenantId, request)
@@ -1800,34 +1863,46 @@ export async function requestExport(
             'SSSB personal data: an erasure of the person is open, so no copy of their data can be made',
         )
     }
-    const { request, created } = await openPersonalDataRequest(deps.db, input.tenantId, {
-        kind: 'export',
-        subjectUserId: account.id,
-        subjectEmails: [...new Set(account.emails.map((email) => email.toLowerCase()))],
-        requestedBy: input.actor.userId,
-        state: 'requested',
-        createdAt: now,
-        nextRunAt: now,
-    })
-    if (created) {
-        await audit(deps.db, input.tenantId, request, EXPORT_VERB.requested, input.actor, {
-            orgId: input.orgId,
-            detail: { by: input.by },
-        })
-        return { request, created }
-    }
-    if (request.state !== 'blocked') return { request, created }
-    const again = await transitionPersonalDataRequest(deps.db, input.tenantId, request.id, {
-        from: ['blocked'],
-        to: 'requested',
-        // The addresses the person has now: the run reads by them.
-        fields: {
-            attempts: 0,
-            lastError: null,
-            nextRunAt: now,
+    // Recorded in the transaction that makes the request due, whichever it is, so the run never finds it without its event.
+    const recordRequested =
+        (detail: { by: 'self' | 'operator'; again?: true }): Alongside<PersonalDataRequest> =>
+        (trx, due) =>
+            auditIn(deps.db, trx, input.tenantId, due, EXPORT_VERB.requested, input.actor, {
+                orgId: input.orgId,
+                detail,
+            })
+    const { request, created } = await openPersonalDataRequest(
+        deps.db,
+        input.tenantId,
+        {
+            kind: 'export',
+            subjectUserId: account.id,
             subjectEmails: [...new Set(account.emails.map((email) => email.toLowerCase()))],
+            requestedBy: input.actor.userId,
+            state: 'requested',
+            createdAt: now,
+            nextRunAt: now,
         },
-    })
+        recordRequested({ by: input.by }),
+    )
+    if (created || request.state !== 'blocked') return { request, created }
+    const again = await transitionPersonalDataRequest(
+        deps.db,
+        input.tenantId,
+        request.id,
+        {
+            from: ['blocked'],
+            to: 'requested',
+            // The addresses the person has now: the run reads by them.
+            fields: {
+                attempts: 0,
+                lastError: null,
+                nextRunAt: now,
+                subjectEmails: [...new Set(account.emails.map((email) => email.toLowerCase()))],
+            },
+        },
+        recordRequested({ by: input.by, again: true }),
+    )
     if (!again) {
         const after = await getPersonalDataRequest(deps.db, input.tenantId, request.id)
         if (!after || !(OPEN_PERSONAL_DATA_REQUEST_STATES as readonly string[]).includes(after.state)) {
@@ -1837,10 +1912,6 @@ export async function requestExport(
         }
         return { request: after, created: false }
     }
-    await audit(deps.db, input.tenantId, again, EXPORT_VERB.requested, input.actor, {
-        orgId: input.orgId,
-        detail: { by: input.by, again: true },
-    })
     return { request: again, created: false }
 }
 
@@ -2002,7 +2073,7 @@ async function tellExportReady(
     expiresAt: Date,
 ): Promise<void> {
     if (!notifyDeps) return
-    const orgId = await requestOrg(db, tenantId, request.id, EXPORT_VERB.requested)
+    const orgId = await db.withTenant(tenantId, (trx) => requestOrg(trx, tenantId, request.id, EXPORT_VERB.requested))
     let actionUrl: string | undefined
     try {
         if (deps.publicOrigin) actionUrl = new URL(personalDataPagePath(person.locale), deps.publicOrigin()).toString()
@@ -2371,7 +2442,7 @@ async function runExportRequest(
         }
 
         step = 'announce'
-        // A start that failed to record its `-requested`, once the grace after it opened is over.
+        // A missing `-requested` (`recordMissingStartIn`), once the grace after it opened is over.
         if (!inGrace(Date.parse(request.createdAt), now)) await recordMissingStart(db, tenantId, request)
 
         step = 'export.erasure'
