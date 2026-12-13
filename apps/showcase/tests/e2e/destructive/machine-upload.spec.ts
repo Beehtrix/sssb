@@ -35,21 +35,18 @@ test('a service caller completes a job with a ten-million-byte result, and the t
     const artifact = randomBytes(10_000_000)
     const asked = await ask('artifact', { sizeBytes: artifact.byteLength })
     expect(asked.status()).toBe(201)
-    const { uploadId, upload } = (await asked.json()) as {
-        uploadId: string
-        upload: { url: string; fields: Record<string, string> }
-    }
+    const { upload } = (await asked.json()) as { upload: { url: string; fields: Record<string, string> } }
     // The bytes go to the store with no token: the target is the authority.
     const sent = await request.post(upload.url, {
         multipart: { ...upload.fields, file: { name: 'result.gz', mimeType: 'application/gzip', buffer: artifact } },
     })
     expect(sent.status()).toBe(204)
 
-    const confirmed = await ask('artifact/confirm', { uploadId })
+    const confirmed = await ask('artifact/confirm', {})
     expect(confirmed.status()).toBe(200)
     const answer = (await confirmed.json()) as { resultKey: string; size: number }
     expect(answer.size).toBe(artifact.byteLength)
-    expect(await (await ask('artifact/confirm', { uploadId })).json()).toEqual(answer)
+    expect(await (await ask('artifact/confirm', {})).json()).toEqual(answer)
 
     expect((await ask('status', { status: 'completed', resultKey: answer.resultKey })).status()).toBe(200)
     // The job has ended: it takes no more.

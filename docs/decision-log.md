@@ -13698,6 +13698,10 @@ app's machine callers can have more to send. Decisions:
 - **The ceiling is 1 GB at most**, though S3 copies up to 5 GB in one call: confirm copies inside a request a deployment
   ends at 30 seconds, and a copy cut off starts over on every retry. Nobody has measured where that point is, so the
   cutover row has an app confirm one at its own ceiling.
+- **A route may give the upload the id of its own row.** A worker could otherwise go on confirming uploads for one job,
+  each an object nothing expires (the second code review's finding in the showcase). With the job's id there is one
+  object per job, with nothing to count. Rejected: a limit counted by listing the store, which a busy team would reach
+  honestly; and expiring confirmed uploads, which deletes what an app may be keeping.
 - **Refusals are answers, not errors**, so no app's error mapping changes.
 - **`SssbApp`'s bucket expires `machine-uploads-staged/` after 2 days.** The prefix is new, so it reaches nothing an app
   stored before. Confirmed uploads are the app's to keep or delete.

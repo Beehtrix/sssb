@@ -1043,6 +1043,9 @@ the caller's team and an actor to authorize.
       bytes as `file`. Which of the two is your store's setting, so a caller handles both.
     - Confirming again gives the same answer, so a caller may retry. Record `uploadId` under a unique constraint with
       what you make of the object, so that is done once.
+    - Nothing here counts uploads, so a caller can go on storing objects. Where the payload belongs to a row you already
+      have (a job's result), mint with that row's id, `{ sizeBytes, uploadId: job.id }`, and confirm with it too: the row
+      then has one upload, however often the caller asks, and the caller sends you no id. The showcase's routes do.
     - A confirmed object stays until you delete it, with `deleteMachineUpload(storage, identity, RESULTS, uploadId)`: when
       you are done with it, and in your `erase` hook if it can hold personal data.
     - Confirm copies the object inside its own request, which a deployment ends at 30 seconds. Nobody has measured how

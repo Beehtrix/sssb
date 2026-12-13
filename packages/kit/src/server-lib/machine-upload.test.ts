@@ -108,6 +108,38 @@ describe('mintMachineUpload', () => {
     })
 })
 
+describe("an upload that is a row's own", () => {
+    test('has one id however often it is minted, and the first confirmed stands until it is deleted', async () => {
+        const row = uuid(77)
+        const mint = async () => {
+            const given = await mintMachineUpload(fakeStorage, owner, SPEC, { sizeBytes: 5, uploadId: row })
+            if (!given.ok) throw new Error(given.reason)
+            expect(given.uploadId).toBe(row)
+            return keyOf(given.target)
+        }
+        const staged = await mint()
+        expect(await mint()).toBe(staged)
+        await fakeStorage.put(staged, bytes('one'), TYPE)
+        const first = await confirm(row)
+        await fakeStorage.put(await mint(), bytes('two'), TYPE)
+        expect(await confirm(row)).toEqual(first)
+        expect(await fakeStorage.list(`${machineUploadsPrefix(SPEC, owner)}${row}/`)).toHaveLength(1)
+        await deleteMachineUpload(fakeStorage, owner, SPEC, row)
+        await fakeStorage.put(await mint(), bytes('two'), TYPE)
+        const second = await confirm(row)
+        if (!second.ok) throw new Error(second.reason)
+        expect(await read(second.key)).toBe('two')
+    })
+
+    test('an id that is no uuid is the route’s own mistake', async () => {
+        for (const uploadId of ['', 'job-7', '../x']) {
+            await expect(mintMachineUpload(fakeStorage, owner, SPEC, { sizeBytes: 1, uploadId })).rejects.toThrow(
+                'uuid',
+            )
+        }
+    })
+})
+
 describe('confirmMachineUpload', () => {
     test('returns a copy under the confirmed prefix, and clears the staged one', async () => {
         const { uploadId, key: staged } = await minted()
@@ -163,7 +195,7 @@ describe('confirmMachineUpload', () => {
         expect(await confirm(uuid(9))).toEqual({ ok: false, reason: 'not-uploaded' })
     })
 
-    test('deletes and refuses one over the ceiling, or of another type, that a store let through', async () => {
+    test('refuses one over the ceiling, or of another type, that a store let through, until it is sent right', async () => {
         for (const [body, type, reason] of [
             ['x'.repeat(1001), TYPE, 'too-large'],
             ['<script>', 'text/html', 'wrong-type'],
@@ -171,11 +203,18 @@ describe('confirmMachineUpload', () => {
             const { uploadId, key: staged } = await minted()
             await fakeStorage.put(staged, bytes(body), type)
             expect(await confirm(uploadId)).toEqual({ ok: false, reason })
-            expect(await fakeStorage.head(staged)).toBeNull()
             expect(await fakeStorage.list(`${machineUploadsPrefix(SPEC, owner)}${uploadId}/`)).toEqual([])
-            // Sent right, the same upload is taken.
-            await fakeStorage.put(staged, bytes('right'), TYPE)
-            expect((await confirm(uploadId)).ok).toBe(true)
+            // Sent right, the same upload is taken, even when that was while the refusal was being made.
+            const refusing = confirm(uploadId, {
+                ...fakeStorage,
+                head: async (key) => {
+                    const info = await fakeStorage.head(key)
+                    if (key === staged) await fakeStorage.put(staged, bytes('right'), TYPE)
+                    return info
+                },
+            })
+            expect(await refusing).toEqual({ ok: false, reason })
+            expect(await confirm(uploadId)).toMatchObject({ ok: true, size: 5 })
         }
     })
 
@@ -309,6 +348,78 @@ describe('confirmMachineUpload', () => {
         }
     })
 
+    test('a good swap the store did not refuse is returned as what it is, not as what was checked', async () => {
+        const { uploadId, key: staged } = await minted()
+        await fakeStorage.put(staged, bytes('checked'), TYPE)
+        const done = await confirm(
+            uploadId,
+            colliding(before('copy', (key) => fakeStorage.put(key, bytes('a longer one'), TYPE))),
+        )
+        expect(done).toMatchObject({ ok: true, size: 12 })
+    })
+
+    test('hands the store the version it checked, so a store that can refuses another', async () => {
+        const { uploadId, key: staged } = await minted()
+        await fakeStorage.put(staged, bytes('checked'), TYPE)
+        const conditions: unknown[] = []
+        const { etag } = (await fakeStorage.head(staged))!
+        await confirm(uploadId, {
+            ...fakeStorage,
+            copy: async (from, to, options) => {
+                conditions.push(options)
+                return fakeStorage.copy(from, to, options)
+            },
+        })
+        expect(conditions).toEqual([{ ifMatch: etag }])
+    })
+
+    test('a copy the store cannot read back yet is kept, and found at the next look', async () => {
+        const { uploadId, key: staged } = await minted()
+        await fakeStorage.put(staged, bytes('lagging'), TYPE)
+        let hidden = false
+        const copied: string[] = []
+        const done = await confirm(uploadId, {
+            ...fakeStorage,
+            copy: async (from, to, options) => {
+                copied.push(to)
+                return fakeStorage.copy(from, to, options)
+            },
+            head: async (key) => {
+                if (!hidden && key.startsWith(machineUploadsPrefix(SPEC, owner))) {
+                    hidden = true
+                    return null
+                }
+                return fakeStorage.head(key)
+            },
+        })
+        if (!done.ok) throw new Error(done.reason)
+        expect(await read(done.key)).toBe('lagging')
+        // The very object the first copy made: another confirm may have found it, and returned it, by now.
+        expect(copied).toEqual([done.key])
+        expect(await fakeStorage.list(`${machineUploadsPrefix(SPEC, owner)}${uploadId}/`)).toEqual([done.key])
+    })
+
+    test('an upload taken by another confirm after a first retry is still found', async () => {
+        const { uploadId, key: staged } = await minted()
+        await fakeStorage.put(staged, bytes('first'), TYPE)
+        let copies = 0
+        let heads = 0
+        const done = await confirm(uploadId, {
+            ...fakeStorage,
+            // The first copy finds the object changed. The second look at it comes after another confirm took it.
+            copy: async () => {
+                copies += 1
+                throw new PreconditionFailedError('changed')
+            },
+            head: async (key) => {
+                if (key === staged && ++heads === 2) await confirm(uploadId)
+                return fakeStorage.head(key)
+            },
+        })
+        expect(copies).toBe(1)
+        expect(done).toMatchObject({ ok: true, size: 5 })
+    })
+
     test('gives up on an upload that changes every time, after a few tries', async () => {
         const { uploadId, key: staged } = await minted()
         await fakeStorage.put(staged, bytes('never still'), TYPE)
@@ -383,5 +494,29 @@ describe('deleteMachineUpload', () => {
         expect(await read(kept.key)).toBe('here')
         // Again, and of nothing at all.
         await deleteMachineUpload(fakeStorage, owner, SPEC, uploadId)
+    })
+
+    test('a confirm that runs while it deletes leaves nothing behind', async () => {
+        const { uploadId, key: staged } = await minted()
+        await fakeStorage.put(staged, bytes('erase me'), TYPE)
+        let confirmed = false
+        await deleteMachineUpload(
+            {
+                ...fakeStorage,
+                // The confirm gets in between any two of its steps.
+                list: async (prefix) => {
+                    const found = await fakeStorage.list(prefix)
+                    if (!confirmed) {
+                        confirmed = true
+                        await confirm(uploadId)
+                    }
+                    return found
+                },
+            },
+            owner,
+            SPEC,
+            uploadId,
+        )
+        expect(await fakeStorage.list(`${machineUploadsPrefix(SPEC, owner)}${uploadId}/`)).toEqual([])
     })
 })

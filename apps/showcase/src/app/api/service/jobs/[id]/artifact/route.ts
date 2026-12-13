@@ -8,7 +8,8 @@ import { withServiceCaller } from '../../../respond'
 
 /**
  * A worker with a result too large to post (a request body stops at 1 MB in a deployment) asks where to send it:
- * `{ sizeBytes }` answers 201 `{ uploadId, upload }`. It sends the bytes to `upload` itself, then calls ./confirm.
+ * `{ sizeBytes }` answers 201 `{ upload }`. It sends the bytes to `upload` itself, then calls ./confirm. The upload's id
+ * is the job's, so a job has one result however often this is asked, and a worker cannot store files without end.
  * Authorized and looked up as the status report is: the caller's own org, and one of its own jobs, which must still be
  * open.
  */
@@ -19,7 +20,7 @@ export const POST = withServiceCaller<{ id: string }>(async ({ identity, actor, 
     const found = await jobForOrg(db, identity.tenantId, identity.orgId, id)
     if (!found) return Response.json({ error: 'not found' }, { status: 404 })
     if (!takesArtifact(found.status)) return Response.json({ error: 'job-ended' }, { status: 409 })
-    const minted = await mintMachineUpload(storage, identity, JOB_ARTIFACT, { sizeBytes })
+    const minted = await mintMachineUpload(storage, identity, JOB_ARTIFACT, { sizeBytes, uploadId: found.id })
     if (!minted.ok) return Response.json({ error: minted.reason }, { status: 400 })
-    return Response.json({ uploadId: minted.uploadId, upload: minted.target }, { status: 201 })
+    return Response.json({ upload: minted.target }, { status: 201 })
 })

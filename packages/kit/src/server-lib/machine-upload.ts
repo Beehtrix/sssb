@@ -18,7 +18,7 @@ import type { StoragePort, StoredObjectInfo, UploadTarget } from '../ports/stora
  *   `createUploadTarget`).
  * - **Which bytes.** An upload target stays valid for fifteen minutes, after a confirm too, so it addresses a STAGED key.
  *   Confirm copies the version it checked to a key of its own, random and used for one copy only, and checks what
- *   arrived there. Nothing writes to that key again, so the object behind a key it returned is never replaced, however
+ *   arrived there. No other copy writes to that key, so the object behind a key it returned is never replaced, however
  *   many uploads and confirms race. (Not a key made from the version's etag: S3's is the MD5 of the bytes, and a caller
  *   can make two files that share one.)
  *
@@ -78,7 +78,7 @@ export type ConfirmedMachineUpload =
       }
     /**
      * `not-uploaded`: nothing is there (not sent yet, expired, or no such upload of this org's). `too-large` and
-     * `wrong-type`: what was sent breaks the spec, and has been deleted, so the caller may send it right.
+     * `wrong-type`: what was sent breaks the spec. The caller may send it right to the same target, over it.
      */
     | { readonly ok: false; readonly reason: 'not-uploaded' | 'too-large' | 'wrong-type' }
 
@@ -109,19 +109,23 @@ export function machineUploadsPrefix(spec: MachineUploadSpec, owner: MachineUplo
 /**
  * Mints a target for one upload of `sizeBytes`, the size the caller says it will send. Refuses a size that is not a whole
  * number of bytes, or is over the spec's ceiling. Nothing is stored or recorded until the caller sends it.
+ *
+ * `uploadId` is a fresh one unless the route gives the id of a row of its own, a uuid: a job's, for a result a job has one
+ * of. Then that row has one upload however often it is asked for, and the route need take no id from the caller. The
+ * first confirmed stands; to take another, delete it first ({@link deleteMachineUpload}).
  */
 export async function mintMachineUpload(
     storage: StoragePort,
     owner: MachineUploadOwner,
     spec: MachineUploadSpec,
-    { sizeBytes }: { sizeBytes: unknown },
+    { sizeBytes, uploadId = randomUUID() }: { sizeBytes: unknown; uploadId?: string },
 ): Promise<MintedMachineUpload> {
     const path = folder(spec, owner)
+    if (!UUID.test(uploadId)) throw new Error('SSSB machine upload: uploadId, when given, is the uuid of a row')
     if (typeof sizeBytes !== 'number' || !Number.isSafeInteger(sizeBytes) || sizeBytes < 0) {
         return { ok: false, reason: 'invalid-size' }
     }
     if (sizeBytes > spec.maxBytes) return { ok: false, reason: 'too-large' }
-    const uploadId = randomUUID()
     const target = await storage.createUploadTarget(`${MACHINE_UPLOAD_STAGED_PREFIX}${path}${uploadId}`, {
         contentType: spec.contentType,
         maxBytes: spec.maxBytes,
@@ -153,6 +157,7 @@ export async function confirmMachineUpload(
     if (typeof uploadId !== 'string' || !UUID.test(uploadId)) return { ok: false, reason: 'not-uploaded' }
     const staged = `${MACHINE_UPLOAD_STAGED_PREFIX}${path}${uploadId}`
     const confirmed = `${CONFIRMED_PREFIX}${path}${uploadId}/`
+    let missing = false
     for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
         // Confirmed already: that object stands, whatever has been sent to the target since.
         const [already] = await storage.list(confirmed)
@@ -162,14 +167,13 @@ export async function confirmMachineUpload(
         const sent = await storage.head(staged)
         if (!sent) {
             // Another confirm may have taken it since the list above: look once more before saying it is not there.
-            if (attempt === 0) continue
-            return { ok: false, reason: 'not-uploaded' }
+            if (missing) return { ok: false, reason: 'not-uploaded' }
+            missing = true
+            continue
         }
+        // Left where it is: the caller may be sending the right one over it now, and the bucket clears what stays.
         const reason = breaks(spec, sent)
-        if (reason) {
-            await storage.delete([staged])
-            return { ok: false, reason }
-        }
+        if (reason) return { ok: false, reason }
         const key = `${confirmed}${randomUUID()}`
         try {
             await storage.copy(staged, key, { ifMatch: sent.etag })
@@ -181,7 +185,9 @@ export async function confirmMachineUpload(
         // What arrived, not what was checked: an etag does not cover the content type, and a store may ignore the
         // condition. One that breaks the spec goes, and what is staged now is judged afresh.
         const kept = await storage.head(key)
-        if (!kept || breaks(spec, kept)) {
+        // Not readable yet, in a store that lags: the next look finds it. Not deleted, since another confirm may have.
+        if (!kept) continue
+        if (breaks(spec, kept)) {
             await storage.delete([key])
             continue
         }
@@ -201,7 +207,8 @@ export async function confirmMachineUpload(
 /**
  * Deletes everything stored for one upload of this owner's, staged and confirmed: when the app is done with it, and when
  * an erasure needs it gone. Deleting one that is not there, or not theirs, does nothing. Its target may still be valid
- * for the rest of its fifteen minutes, and what is sent there then is expired by the bucket's rule.
+ * for the rest of its fifteen minutes, and what is sent there then is expired by the bucket's rule. A confirm whose copy
+ * is already under way still lands: where that matters, as in an erasure, refuse confirms first, or delete once more.
  */
 export async function deleteMachineUpload(
     storage: StoragePort,
@@ -211,6 +218,7 @@ export async function deleteMachineUpload(
 ): Promise<void> {
     const path = folder(spec, owner)
     if (!UUID.test(uploadId)) return
-    const confirmed = await storage.list(`${CONFIRMED_PREFIX}${path}${uploadId}/`)
-    await storage.delete([`${MACHINE_UPLOAD_STAGED_PREFIX}${path}${uploadId}`, ...confirmed])
+    // The staged one first, so that no confirm starting now has anything to copy; then what is confirmed.
+    await storage.delete([`${MACHINE_UPLOAD_STAGED_PREFIX}${path}${uploadId}`])
+    await storage.delete(await storage.list(`${CONFIRMED_PREFIX}${path}${uploadId}/`))
 }

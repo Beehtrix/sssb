@@ -6,6 +6,7 @@ import { createFakeStorage, fakeStorage } from '@sssb/kit/adapters/fake/storage'
 import { AuthRequiredError, ForbiddenError } from '@sssb/kit/ports/errors'
 import type { StoragePort, UploadTarget } from '@sssb/kit/ports/storage'
 import type { ServiceIdentity } from '@sssb/kit/service-auth/verify'
+import { deleteMachineUpload, machineUploadsPrefix } from '@sssb/kit/server-lib/machine-upload'
 import { makeTestTmpDir } from '@sssb/tools/testing/tmp-dir'
 import { JOB_ARTIFACT } from '@/domain/job-artifacts'
 import * as storageUpload from '../../../../storage-upload/route'
@@ -88,8 +89,9 @@ async function send(target: UploadTarget, bytes: Uint8Array<ArrayBuffer>): Promi
 }
 const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('hex')
 
-beforeEach(() => {
+beforeEach(async () => {
     h.storage = fakeStorage
+    await deleteMachineUpload(fakeStorage, identity, JOB_ARTIFACT, JOB)
     h.denied = false
     h.authorized = []
     h.verify.mockReset().mockResolvedValue(identity)
@@ -104,11 +106,11 @@ describe("a worker's result too large to post", () => {
             const bytes = new Uint8Array(randomBytes(10_000_000))
             const minted = await call(mintRoute, { sizeBytes: bytes.byteLength })
             expect(minted.status).toBe(201)
-            const { uploadId, upload } = minted.body as { uploadId: string; upload: UploadTarget }
+            const { upload } = minted.body as { upload: UploadTarget }
             expect(upload.method).toBe(uploadTarget.toUpperCase())
             expect((await send(upload, bytes)).ok).toBe(true)
 
-            const confirmed = await call(confirmRoute, { uploadId })
+            const confirmed = await call(confirmRoute, {})
             expect(confirmed).toMatchObject({ status: 200, body: { size: 10_000_000 } })
             const resultKey = String(confirmed.body['resultKey'])
             expect(resultKey.startsWith(`machine-uploads/job-artifacts/${identity.tenantId}/${identity.orgId}/`)).toBe(
@@ -117,7 +119,7 @@ describe("a worker's result too large to post", () => {
             const stored = await fakeStorage.get(resultKey)
             expect(sha(stored!.body)).toBe(sha(bytes))
             // Asked again, the same answer.
-            expect(await call(confirmRoute, { uploadId })).toEqual(confirmed)
+            expect(await call(confirmRoute, {})).toEqual(confirmed)
         },
         30_000,
     )
@@ -125,14 +127,26 @@ describe("a worker's result too large to post", () => {
     test("the store refuses a body over what was declared, and another org's caller cannot confirm this one's", async () => {
         h.storage = createFakeStorage({ uploadTarget: 'put' })
         const minted = await call(mintRoute, { sizeBytes: 10 })
-        const { uploadId, upload } = minted.body as { uploadId: string; upload: UploadTarget }
+        const { upload } = minted.body as { upload: UploadTarget }
         expect((await send(upload, new Uint8Array(11))).status).toBe(403)
-        expect(await call(confirmRoute, { uploadId })).toEqual({ status: 400, body: { error: 'not-uploaded' } })
+        expect(await call(confirmRoute, {})).toEqual({ status: 400, body: { error: 'not-uploaded' } })
         expect((await send(upload, new Uint8Array(10))).ok).toBe(true)
         h.verify.mockResolvedValue(otherOrg)
-        expect(await call(confirmRoute, { uploadId })).toEqual({ status: 400, body: { error: 'not-uploaded' } })
+        expect(await call(confirmRoute, {})).toEqual({ status: 400, body: { error: 'not-uploaded' } })
         h.verify.mockResolvedValue(identity)
-        expect((await call(confirmRoute, { uploadId })).status).toBe(200)
+        expect((await call(confirmRoute, {})).status).toBe(200)
+    })
+
+    test('a job has one result: a worker that goes on uploading stores nothing more', async () => {
+        const first = (await call(mintRoute, { sizeBytes: 3 })).body as { upload: UploadTarget }
+        await send(first.upload, new Uint8Array(3))
+        const confirmed = await call(confirmRoute, {})
+        for (let i = 4; i < 7; i++) {
+            const again = (await call(mintRoute, { sizeBytes: i })).body as { upload: UploadTarget }
+            await send(again.upload, new Uint8Array(i))
+            expect(await call(confirmRoute, {})).toEqual(confirmed)
+        }
+        expect(await fakeStorage.list(machineUploadsPrefix(JOB_ARTIFACT, identity))).toHaveLength(1)
     })
 
     test('a size that is none, or over the ceiling, is refused before anything is minted', async () => {
@@ -148,13 +162,13 @@ describe("a worker's result too large to post", () => {
         ['confirm', confirmRoute],
     ])('%s authorizes the machine before it looks the job up, and refuses one that has ended', async (_, route) => {
         h.denied = true
-        expect((await call(route, { sizeBytes: 1, uploadId: JOB })).status).toBe(403)
+        expect((await call(route, { sizeBytes: 1 })).status).toBe(403)
         expect(h.authorized).toEqual([['update', { type: 'Job', orgId: identity.orgId }]])
         expect(h.jobForOrg).not.toHaveBeenCalled()
         h.denied = false
         for (const status of ['completed', 'failed']) {
             h.jobForOrg.mockResolvedValue({ id: JOB, status })
-            expect(await call(route, { sizeBytes: 1, uploadId: JOB })).toEqual({
+            expect(await call(route, { sizeBytes: 1 })).toEqual({
                 status: 409,
                 body: { error: 'job-ended' },
             })
@@ -166,7 +180,7 @@ describe("a worker's result too large to post", () => {
         ['confirm', confirmRoute],
     ])("%s answers 401 without a token, and 404 for a job that is not the caller's", async (_, route) => {
         h.jobForOrg.mockResolvedValue(null)
-        expect((await call(route, { sizeBytes: 1, uploadId: JOB })).status).toBe(404)
+        expect((await call(route, { sizeBytes: 1 })).status).toBe(404)
         expect(h.jobForOrg).toHaveBeenCalledWith({}, identity.tenantId, identity.orgId, JOB)
         expect((await call(route, {}, 'not-a-uuid')).status).toBe(404)
         h.verify.mockRejectedValue(new AuthRequiredError())
