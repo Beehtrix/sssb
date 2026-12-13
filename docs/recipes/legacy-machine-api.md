@@ -42,20 +42,25 @@ with `apps/showcase/tests/e2e/legacy-service-path.spec.ts` calling it.
   `service/`. Anywhere else a mutation must open with the cross-site guard, which refuses a body that is not JSON.
 - **An old address outside `/api` that has a dot in it** (`/export/v1.0/jobs`) never reaches the proxy, whose
   matcher leaves such paths out as static files. Add it to `config.matcher`.
+- **An old address that ends in a slash** is answered by Next with a redirect to the one without, before your proxy runs,
+  and an old client may not follow it. Set `skipTrailingSlashRedirect: true` in `next.config.ts` and match both.
 - **If the old API answered in another shape**, write a `service/` route of its own for it, and keep the new one clean.
 
 ## 2. Let the Bearer token through the distribution
 
 Behind `SssbApp`, CloudFront signs every request it sends your server, and its signature replaces the `Authorization`
-header. Turn on the copy:
+header. Turn on the copy by adding one line to the `SssbApp` your `apps/<app>/infra/app.ts` already builds. Change
+nothing else there: the construct's id (`'Default'`) names every resource under it, the database and the buckets
+included, and another id would replace them.
 
 ```ts
-new SssbApp(this, 'App', { ...props, serviceTokenFromBearer: true })
+serviceTokenFromBearer: true,
 ```
 
 The distribution's viewer-request function then copies `Authorization: Bearer <token>` into `x-sssb-service-token`
 before CloudFront signs, unless the caller sent that header itself. It does so on every path, and that gives nobody
-anything: any caller may send that header to any path, and only the service routes read it.
+anything: any caller may send that header to any path, and only the service routes read it. SSSB's error reports scrub
+it, as they do `Authorization`; if you log request headers yourself, leave it out too.
 
 **Don't put an API Gateway beside the distribution for this.** It would be a second public way in, with its own
 firewall, logs and limits to keep. Your server also believes `x-forwarded-host` and `x-sssb-viewer-address` because only the distribution can

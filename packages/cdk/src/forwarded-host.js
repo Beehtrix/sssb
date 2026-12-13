@@ -20,7 +20,7 @@
  * caller that can send its token only as `Authorization: Bearer`. CloudFront replaces that header with its own signature
  * when it sends the request on, which is after this function, so here is the one place the token can still be read: it
  * is copied into `x-sssb-service-token`, the header `@sssb/kit`'s `verifyServiceCaller` reads. A caller that sent that
- * header keeps it, and one that sent two `Authorization` headers gets no copy, since nothing says which it meant. On
+ * header keeps it, and one that sent `Authorization` twice gets no copy, since nothing says which it meant. On
  * every path, on purpose: any caller may send that header to any path, so the copy gives nobody anything, and only the
  * service routes read it. Without the option the source is, byte for byte, what it was before there was one.
  * @param {{ serviceTokenFromBearer?: boolean }} [options]

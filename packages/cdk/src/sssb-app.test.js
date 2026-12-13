@@ -94,7 +94,8 @@ function synthesize({
 /**
  * What is wrong with how viewers reach the distribution, or nothing: no behavior takes plain HTTP, and every behavior
  * whose origin is the server's Function URL runs the forwarded-host CloudFront Function on the viewer request, that
- * function being `source` on the JS 2.0 runtime: `FORWARDED_HOST_SOURCE` unless the caller expects another.
+ * function being `source` on the JS 2.0 runtime (`FORWARDED_HOST_SOURCE` unless the caller expects another), and sends
+ * the server the headers that function wrote.
  * @param {Resources} all
  * @param {string} [source]
  * @returns {string[]}
@@ -127,6 +128,10 @@ function viewerProblems(all, source = FORWARDED_HOST_SOURCE) {
     }
     const arn = JSON.stringify({ 'Fn::GetAtt': [id, 'FunctionARN'] })
     for (const b of appBehaviors) {
+        // AWS's managed AllViewerExceptHostHeader: with caching off, only what this policy names goes on to the origin.
+        if (b?.OriginRequestPolicyId !== 'b689b0a8-53d0-40ab-baf2-68738e2966ac') {
+            problems.push(`${b?.PathPattern ?? 'the default behavior'} forwards every viewer header but Host`)
+        }
         const viewerRequest = (b?.FunctionAssociations ?? []).filter(
             (/** @type {any} */ a) => a.EventType === 'viewer-request',
         )
@@ -1856,7 +1861,7 @@ describe("a machine caller's Bearer token at the edge (safeinsights/sssb#611)", 
             expect(sentOn(COPIES, { authorization: { value } }), value).not.toHaveProperty([TOKEN])
         }
         expect(sentOn(COPIES, {})).not.toHaveProperty([TOKEN])
-        const twice = { value: 'Bearer b', multiValue: [{ value: 'Bearer a' }, { value: 'Bearer b' }] }
+        const twice = { value: 'Bearer a', multiValue: [{ value: 'Bearer a' }, { value: 'Bearer b' }] }
         expect(sentOn(COPIES, { authorization: twice })).not.toHaveProperty([TOKEN])
         // One value is how CloudFront may also hand over a header sent once.
         const once = { value: 'Bearer a', multiValue: [{ value: 'Bearer a' }] }

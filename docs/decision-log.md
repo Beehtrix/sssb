@@ -13657,3 +13657,19 @@ choice and the three ways rejected. Smaller decisions:
   as the running example. Rejected: an option of the kit's proxy wrapper that takes a map of paths, which would be three
   lines of an app's code behind a name; and letting the authorization scan take `withServiceCaller` outside
   `service/`, which would spare mutations there the cross-site guard by a wrapper's name alone.
+
+## A personal-data request's move commits with its event (2026-12-12, `feat/audit-personal-data`)
+
+The second half of safeinsights/sssb#613. A person's or an operator's move of a request (asked for, paused, resumed,
+cancelled; a copy asked for, and asked for again) now writes its event in the transaction that makes it. Decisions:
+
+- **Only the moves a person makes.** The run's own events (`-held`, `-erased`, `-exported`, a copy's end) stay apart,
+  after the work they mark: notices sent, files stored or deleted, an account at the provider. Their absence is what
+  tells the next run to do that work again, so writing one early would hide it. What that leaves, an approver whose
+  `-held` event was never written, is safeinsights/sssb#644.
+- **`recordMissingStart` stays**, for a request an older version opened and then failed to record, and for one the
+  replay opens. A start of this version cannot leave one: if the event is refused, nothing was opened and the retry
+  starts anew. The tests that failed the event now delete it instead, to stand for that older version.
+- **What an event reads, it reads through the same transaction** (the org of the `-requested` event, the tenant's
+  orgs). Their functions gained a form that takes `trx`. Rejected: reading the org before the move, which leaves the
+  winner-only check of a missing start outside the move it belongs to.
