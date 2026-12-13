@@ -1922,11 +1922,20 @@ describe('the start of an erasure is announced and recorded', () => {
             await expect(attempt()).rejects.toThrow('connection reset')
             auditFault.failAt = new Set()
         }
+        const notices = async () =>
+            (
+                await db
+                    .selectFrom('notifications')
+                    .select('id')
+                    .where('kind', '=', 'personal-data.erasure-held')
+                    .execute()
+            ).length
+        const before = await notices()
         await refused(() => operatorRequest(person))
+        expect(await notices()).toBe(before)
         expect(
             await db.selectFrom('personal_data_requests').select('id').where('subject_user_id', '=', person).execute(),
         ).toEqual([])
-        expect(await heldNotices('none')).toEqual([])
         const { request, created } = await operatorRequest(person)
         expect(created).toBe(true)
         expect(await actions(request.id)).toEqual(REQUESTED_HELD)
@@ -1947,6 +1956,56 @@ describe('the start of an erasure is announced and recorded', () => {
             'personal-data.erasure-paused',
             'personal-data.erasure-resumed',
             'personal-data.erasure-cancelled',
+        ])
+    })
+
+    it.each(['pause', 'cancel'] as const)(
+        'a %s records a missing -requested event in its own transaction: both events, or neither and no move',
+        async (kind) => {
+            const { request } = await requestErasure(deps(withPolicy({ selfErase: 'request' })), {
+                tenantId: harbor,
+                orgId: orgs['depot']!,
+                actor: { userId: person },
+                by: 'self',
+                subjectUserId: person,
+                now: T0,
+            })
+            await forgetStart(request.id)
+            const input = { tenantId: harbor, requestId: request.id, actor: OPERATOR }
+            const move = () =>
+                kind === 'pause'
+                    ? pauseRequest(deps(), { ...input, reason: 'handover', by: 'operator' })
+                    : cancelRequest(deps(), input)
+            // The missing event is written first, then the move's own, which fails.
+            auditFault.calls = 0
+            auditFault.failAt = new Set([2])
+            await expect(move()).rejects.toThrow('connection reset')
+            auditFault.failAt = new Set()
+            expect(await actions(request.id)).toEqual([])
+            expect((await reread(request.id)).state).toBe('requested')
+            await move()
+            expect((await auditRows(request.id)).map((row) => [row.action, row.actor_user_id])).toEqual([
+                ['personal-data.erasure-requested', request.pseudonym],
+                [`personal-data.erasure-${kind === 'pause' ? 'paused' : 'cancelled'}`, 'fixture-steward'],
+            ])
+        },
+    )
+
+    it("an operator's start of a person's request with no -requested event records it in the org they act in", async () => {
+        const own = await requestErasure(deps(), {
+            tenantId: harbor,
+            orgId: orgs['depot']!,
+            actor: { userId: person },
+            by: 'self',
+            subjectUserId: person,
+            now: T0,
+        })
+        await forgetStart(own.request.id)
+        // Not the tenant's operator org, which a request that names none would fall back to.
+        await operatorRequest(person, undefined, orgs['annex']!, at(10_000))
+        expect((await auditRows(own.request.id)).map((row) => [row.action, row.org_id])).toEqual([
+            ['personal-data.erasure-requested', orgs['annex']],
+            ['personal-data.erasure-held', orgs['annex']],
         ])
     })
 

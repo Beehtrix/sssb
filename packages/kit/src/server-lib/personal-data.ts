@@ -85,8 +85,10 @@ import type { NotifyDeps } from './notify'
  * except that the person themselves is recorded as the request's pseudonym (findable with the key, never their id), and
  * a move the tick makes is recorded as the pseudonym of a request the person started, or else as the operator who
  * started it. An export has no pseudonym, so there the person is recorded by their id; and an export an erasure ends is
- * recorded as that erasure's move (`dropExports`). The org (`audit_events.org_id` is NOT NULL) is the one the request was opened from (`orgId`, the acting
- * session's active org); every later event of the request uses the org of its `-requested` event.
+ * recorded as that erasure's move (`dropExports`). The org (`audit_events.org_id` is NOT NULL) is the one the request was
+ * opened from (`orgId`, the acting session's active org); every later event of the request uses the org of its
+ * `-requested` event. A move a person makes (asking, pausing, resuming, cancelling) commits with its event or not at
+ * all; `-held` and the run's events are written after the work they mark, whose absence tells the run to do it again.
  */
 
 /** The auth port's methods the service uses. */
