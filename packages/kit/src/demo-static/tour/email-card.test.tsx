@@ -98,7 +98,7 @@ describe('TourEmailCard', () => {
         expect(frame.getAttribute('sandbox')).toBe('')
         expect(frame.hasAttribute('inert')).toBe(true)
         expect(frame.style.pointerEvents).toBe('none')
-        // Its height (`min(60vh, 520px)`) and the card's width (`min(720px, 100%)`) are lengths this DOM cannot parse: the
+        // Its height (`clamp(160px, calc(100vh - 390px), 520px)`) and the card's width (`min(720px, 100%)`) are lengths this DOM cannot parse: the
         // static walkthrough (tour-cards.spec.ts) measures them in a browser.
     })
 

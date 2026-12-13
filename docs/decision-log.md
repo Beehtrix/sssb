@@ -13893,11 +13893,11 @@ the card view S4 built); these cards now draw them. Decisions:
   `banner-*` or `accent`, which would tie the frame's look to two unrelated cues.
 - **The email card is wider and its body taller through a `width` prop on `TourDialog`**, which S4's `tour-stage.tsx`
   gains (nothing else in it changes): the email card takes `min(720px, 100%)`, every other card keeps 560. The body is
-  `min(60vh, 520px)`, up from 280 px. Rejected: widening every card, and sizing the frame to the email's content, which
+  `clamp(160px, calc(100vh - 390px), 520px)`, up from 280 px on a screen taller than 670 px: the first draft, `min(60vh, 520px)`, left the Continue button under the fold below about 910 px of height (the review measured it at 1280 by 720, where Continue sat at 778 px), because the rest of the card is about 350 px. Rejected: widening every card, and sizing the frame to the email's content, which
   the sandboxed frame (`sandbox=""`, no script) cannot report.
 - **The frame draws its borders with longhand properties** (`borderStyle`, `borderColor`), which the unit tests' DOM can
   read back; the stripes, the card's width and the body's height are lengths and gradients that DOM cannot parse, so
   `tour-cards.spec.ts` reads them from a browser.
-- **Sizes.** Showcase's static demo 1,114,001 of 1,126,000 bytes (+1,709 over S3's 1,112,292; 11,999 left), the starter's
-  1,018,238 of 1,120,000 (+1,659 over S3's 1,016,579). No budget raised.
+- **Sizes.** Showcase's static demo 1,114,025 of 1,126,000 bytes (+1,733 over S3's 1,112,292; 11,975 left), the starter's
+  1,018,262 of 1,120,000 (+1,683 over S3's 1,016,579). No budget raised.
 - **S4's changeset said the frame "a later release draws"**; this release draws it, so that sentence now points here.

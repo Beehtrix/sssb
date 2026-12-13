@@ -85,8 +85,9 @@ export function TourEmailCard({
                     style={{
                         pointerEvents: 'none',
                         width: '100%',
-                        // Tall enough to read a branded email whole, and never taller than the screen has room for.
-                        height: 'min(60vh, 520px)',
+                        // As tall as the screen leaves room for: the rest of the card is about 350 px (measured at 1024 to
+                        // 1440 wide) and the dialog may be as tall as the viewport less 32 px, so Continue stays in view.
+                        height: 'clamp(160px, calc(100vh - 390px), 520px)',
                         border: 0,
                         borderRadius: 8,
                         background: '#fff',

@@ -12,7 +12,7 @@
 striped border, an "Outside the app" badge, the place (the email's "Email", the actor's title) and one line on what plays
 it in the demo. It is on by default; `outside: false` on `showEmail` or `showActor` drops it, and `outside: { placeKey,
 playedByKey }` rewords the place or the line from your catalog. The email card also prints a From line when the host's
-`mailFrom` is set, shows To (and From) as `Name <address>`, has a taller body (`min(60vh, 520px)` where it was 280 px) in a
+`mailFrom` is set, shows To (and From) as `Name <address>`, has a taller body (as tall as the screen leaves room for, up to 520 px, where it was 280 px) in a
 wider card, and `show: { sent: false, banner: false }` on `showEmail` drops its Sent time and its "simulated email"
 banner. The actor card's log sits inside the frame and its job, the app's own work, outside it. The frame's colours are
 four new theme tokens, `--sssb-tour-outside-border`, `--sssb-tour-outside-stripe`, `--sssb-tour-outside-badge-bg` and

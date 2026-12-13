@@ -59,11 +59,13 @@ test('the email card says who it is from and to, with a taller body in a wider c
     // From is the host's `mailFrom` (the product's name and the demo's address) and To is the person, each as
     // `Name <address>`; the Sent time and the simulated banner are on unless an action drops them.
     await expect(card).toContainText(/<support@[^>]+>/)
-    await expect(card).toContainText(/\S[^<\n]*<[^>@\s]+@[^>\s]+>/)
+    // To, read from its own line: a person's name, then their address in angle brackets.
+    const to = card.getByText(/^To$/i).locator('xpath=following-sibling::p')
+    await expect(to).toHaveText(/^[^<]*\S[^<]*<[^>@\s]+@[^>\s]+>$/)
     await expect(page.getByTestId('tour-stage-email-banner')).toBeVisible()
 
-    // The frame is taller than the 280 px it was, and never taller than 520; the card is wider than the 560 px of the
-    // other cards.
+    // The frame is taller than the 280 px it was and no taller than 520; the card is wider than the 560 px of the other
+    // cards.
     const body = await page.getByTestId('tour-stage-email-body').boundingBox()
     expect(body?.height ?? 0).toBeGreaterThan(280)
     expect(body?.height ?? 0).toBeLessThanOrEqual(520)
@@ -120,3 +122,24 @@ test("the actor's card wears the outside frame around its log, and the app's own
     await expect(page.getByTestId('tour-stage-job')).toBeVisible()
     await expect(frame.getByTestId('tour-stage-job')).toHaveCount(0)
 })
+
+// The card is as tall as the screen leaves room for, so its Continue button is in view and the focus the dialog gives it
+// is seen (the body's height is `clamp(160px, calc(100vh - 390px), 520px)`: a fixed share of the height left Continue
+// under the fold below about 910 px).
+for (const [width, height] of [
+    [1280, 720],
+    [1366, 768],
+    [1024, 600],
+    [1440, 900],
+] as const) {
+    test(`the email card's Continue button is in view at ${width} by ${height}`, async ({ page }) => {
+        test.setTimeout(180_000)
+        await page.setViewportSize({ width, height })
+        await walkTo(page, stepShowing('showEmail'))
+        await expect(page.getByTestId('tour-stage-email')).toBeVisible()
+        const button = await page.getByTestId('tour-stage-continue').boundingBox()
+        expect(button, 'the Continue button is on the page').not.toBeNull()
+        expect(button!.y).toBeGreaterThanOrEqual(0)
+        expect(button!.y + button!.height).toBeLessThanOrEqual(height)
+    })
+}
