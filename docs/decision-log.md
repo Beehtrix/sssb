@@ -13933,9 +13933,13 @@ here:
   actions already run. A script whose own navigation remounts the engine does so before it finishes, so a flag set
   only when the script ends would never be set, and the remount would re-run the navigation, and loop. A press is
   recorded just before it lands (`onPress`, `ran.pressed`), since a press that remounts the engine does so before its
-  action finishes; a remount after such a press carries on after it wherever it moved the page. After a reload, or once
-  the page has moved without such a press, the script runs from the top, as before: the reload has lost whatever state
-  its earlier actions left (a typed field, an open panel). Rejected: `ran` as "the script finished" (does not break the
+  action finishes; a remount after such a press carries on after it wherever it moved the page, and on any page load: a
+  page that went away between a press landing and its action finishing was taken away by that press. The server
+  walkthrough showed why: the showcase's nav items are plain links there, so step 8's `click nav-dashboard` loads a new
+  document while the viewer's Next still waits for the script, and the new page, counting the press only on the page
+  that made it, pressed it again, for ever. After a reload no press of the script's made, or once the page has moved
+  without such a press, the script runs from the top, as before: the reload has lost whatever state its earlier actions
+  left (a typed field, an open panel). Rejected: `ran` as "the script finished" (does not break the
   loop); recording an action only once it finishes (a press that remounts the engine is never recorded, and loops, as
   the review reproduced); skipping the rest of the script on any same-page remount (loses the actions after the
   remount).
