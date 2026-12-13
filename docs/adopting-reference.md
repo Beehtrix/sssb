@@ -478,7 +478,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 194 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 166 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 167 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -584,6 +584,15 @@ hides the Simulator's pill while the tour runs (the tour bar's Simulator button 
 shield keeps the viewer's clicks and keys off the app and the panel: a click on what the step's Next would click is
 Next, any other asks whether to leave, Enter is Next and Esc offers to leave; a test of your own that clicks the app
 mid-tour must leave the tour first (`tour-exit`).
+
+A step's `spotlight` dims the page around its target through a hole in one dim layer, so the target is never restyled
+or lifted and shows whatever stacking context it sits in; the light fades between targets, and glides only between two
+close ones already in view. Before it touches or lights anything, the ghost brings it into view the least it takes: no
+scroll when it is already visible below any fixed or sticky header and above the tour bar, otherwise one move. A
+target the tour bar covers (one stuck to the foot of the viewport) is a miss, and the ghost never presses one; so is a
+spotlit target something of the app's covers. While a tour runs, the bar's height is the CSS custom property
+`--sssb-tour-clearance` on `:root` (removed when it ends), so a footer of your own that sticks to the bottom of the
+viewport can sit above the bar: `bottom: var(--sssb-tour-clearance, 0px)`.
 
 **To add a feature slice**: run `/sssb:new-slice` (and the per-capability scaffolds `/sssb:new-entity`,
 `/sssb:new-job`, `/sssb:new-actor`, `/sssb:new-notification-kind`, `/sssb:new-webhook-event`, `/sssb:new-tour`,

@@ -2,12 +2,12 @@
 
 import { Box, Button, Group, Stack, Switch, Text, UnstyledButton } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import type { TourMiss } from './contracts'
-import { CURSOR_ID, CURSOR_RING_ID } from './driver'
+import { cancellable, CURSOR_ID, CURSOR_RING_ID } from './driver'
 import { TourActorCard } from './actor-card'
 import { TourEmailCard } from './email-card'
-import { SpotlightScrim } from './spotlight'
+import { motionMs, SpotlightScrim, TOUR_FADE_MS } from './spotlight'
 import { colorAlpha, tourToken } from './tokens'
 import {
     type CastStageView,
@@ -31,9 +31,17 @@ import {
  * Deliberately one component: all four are the same overlay layer, they share a z-index budget, and a
  * host should mount ONE node beside the Simulator panel rather than remember four.
  *
- * Z-INDEX BUDGET (the panel's pill sits at 1000): backdrop 1100, spotlit target 1150 (set inline by
- * ./spotlight.tsx), shield 1190, bar 1200, guard prompt 1250, cursor 1300. The cursor stays above the bar so it can
- * visibly travel over it.
+ * Z-INDEX BUDGET (the panel's pill sits at 1000): the spotlight's dim and halo 1100 (./spotlight.tsx: the target is
+ * never lifted, the dim has a hole where it is), shield 1190, bar 1200, guard prompt 1250, cursor 1300. The cursor stays
+ * above the bar so it can visibly travel over it.
+ *
+ * THE CARDS FADE (safeinsights/sssb#632): the cast switcher, the opening page, a stage card and the guard's prompt fade
+ * in with their backdrop, and fade out the same way, kept on screen (inert) while they go (`Presence`), with the
+ * spotlight's timing.
+ *
+ * THE FOOT CLEARANCE (safeinsights/sssb#634): while a tour runs, the bar's measured height is published on `:root` as
+ * `--sssb-tour-clearance`, and removed when it ends, so an app's own sticky footer can sit above the bar
+ * (`bottom: var(--sssb-tour-clearance, 0px)`).
  *
  * THE BAR HAS ONE HEIGHT (safeinsights/sssb#626), `--sssb-tour-bar-height` (./tokens.ts), whatever the step says:
  * the buttons never move under a longer narration (it scrolls inside the bar) or a hint (it sits in a strip above the
@@ -50,7 +58,7 @@ export interface TourOverlayProps {
     narration: ReactNode
     /** An `advance` script is mid-flight — the buttons lock so a double Next cannot skip a beat. */
     advancing: boolean
-    /** Whether a spotlight is currently lit (the engine only reports true once its target exists). */
+    /** Whether a spotlight is asked for and its target exists (the light itself, and its motion, is ./spotlight.tsx's). */
     spotlit: boolean
     /** Targets the CURRENT step has asked for and not found. The bar always counts them (`data-step-misses`, which the
      *  CI walkthrough reads); it names them in its strip only while `showProblems` is on. */
@@ -126,6 +134,128 @@ function TourStageCard({
     return <TourActorCard {...card} actions={actions} onEscape={onEscape} />
 }
 
+/** The custom property the bar's height is published as while a tour runs. */
+export const CLEARANCE_PROPERTY = '--sssb-tour-clearance'
+
+/**
+ * Keep what `value` shows on screen while it fades out, and fade it in when it comes: a card (or the prompt) is a
+ * `TourDialog`, whose backdrop is the one element under this wrapper, so the fade is that backdrop's opacity; the card's
+ * own entrance inside it is the dialog's. While it goes the copy is inert: no focus, no press, nothing for a reader.
+ * A new value while one goes replaces it at once. Where the fade would not be seen (reduced motion, Fast), it goes at once.
+ */
+export function Presence<T>({ value, children }: { value: T | null; children: (value: T) => ReactNode }) {
+    // The last value shown, and whether it is on its way out.
+    const [last, setLast] = useState<T | null>(value)
+    const [leaving, setLeaving] = useState(false)
+    // Adjusting state to a prop during render (React's documented pattern): the same instance stays mounted as it goes,
+    // so the dialog neither re-enters nor hands its focus back early.
+    if (value !== null && (value !== last || leaving)) {
+        setLast(value)
+        setLeaving(false)
+    } else if (value === null && last !== null && !leaving) {
+        if (motionMs(TOUR_FADE_MS) > 0) setLeaving(true)
+        else setLast(null)
+    }
+    const wrapRef = useRef<HTMLDivElement | null>(null)
+    const keepFocusRef = useRef<HTMLElement | null>(null)
+    const shown = value ?? (leaving ? last : null)
+    const present = shown !== null
+
+    // After the going dialog's own unmount (a passive cleanup, which runs before this passive effect), give the focus back
+    // to the dialog that held it.
+    useEffect(() => {
+        const keep = keepFocusRef.current
+        keepFocusRef.current = null
+        if (!present && keep?.isConnected && document.activeElement !== keep) keep.focus({ preventScroll: true })
+    }, [present])
+
+    // In: the backdrop from clear, as it mounts and before it paints.
+    useLayoutEffect(() => {
+        if (!present) return
+        const ms = motionMs(TOUR_FADE_MS)
+        const backdrop = wrapRef.current?.firstElementChild
+        if (ms > 0)
+            cancellable(backdrop?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: 'ease-out' }))
+    }, [present])
+
+    // Back before it went (a value came while it faded): it was inert, which sent the focus to the page, and the dialog's
+    // own focus is taken only as it mounts. Give it back, unless the viewer has put the focus somewhere since.
+    const wasLeavingRef = useRef(false)
+    useEffect(() => {
+        const was = wasLeavingRef.current
+        wasLeavingRef.current = leaving
+        if (!was || leaving || !present) return
+        const focused = document.activeElement
+        if (focused && focused !== document.body) return
+        // The dialog's own first choice (its `data-autofocus` button), else the dialog itself.
+        const wrap = wrapRef.current
+        const target =
+            wrap?.querySelector<HTMLElement>('[role="dialog"] [data-autofocus]') ??
+            wrap?.querySelector<HTMLElement>('[role="dialog"]')
+        target?.focus({ preventScroll: true })
+    }, [leaving, present])
+
+    // Out: to clear, then gone. A value that comes back meanwhile cancels it.
+    useEffect(() => {
+        if (!leaving) return
+        const ms = motionMs(TOUR_FADE_MS)
+        const backdrop = wrapRef.current?.firstElementChild
+        const fade = cancellable(
+            backdrop?.animate?.([{ opacity: 1 }, { opacity: 0 }], {
+                duration: ms,
+                easing: 'ease-in',
+                fill: 'forwards',
+            }),
+        )
+        const done = setTimeout(() => {
+            // Another tour dialog that opened while this one went holds the focus now: the going dialog hands focus back to
+            // where it was before it opened as it unmounts, and must not take it from the one that is up.
+            const focused = document.activeElement
+            keepFocusRef.current =
+                focused instanceof HTMLElement &&
+                !wrapRef.current?.contains(focused) &&
+                focused.closest('[role="dialog"]') !== null
+                    ? focused
+                    : null
+            setLeaving(false)
+            setLast(null)
+        }, ms)
+        return () => {
+            clearTimeout(done)
+            fade?.cancel()
+        }
+    }, [leaving])
+
+    if (shown === null) return null
+    return (
+        <div ref={wrapRef} style={{ display: 'contents' }} inert={leaving} data-leaving={leaving ? 'true' : undefined}>
+            {children(shown)}
+        </div>
+    )
+}
+
+/**
+ * Publish the bar's height as `--sssb-tour-clearance` on `:root` while `bar` is mounted, following it as it changes, and
+ * take it away after.
+ */
+function usePublishedClearance(bar: { current: HTMLElement | null }, active: boolean) {
+    useEffect(() => {
+        const node = bar.current
+        if (!active || !node) return
+        const root = document.documentElement
+        const publish = () => root.style.setProperty(CLEARANCE_PROPERTY, `${node.getBoundingClientRect().height}px`)
+        publish()
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(publish) : null
+        observer?.observe(node)
+        window.addEventListener('resize', publish)
+        return () => {
+            observer?.disconnect()
+            window.removeEventListener('resize', publish)
+            root.style.removeProperty(CLEARANCE_PROPERTY)
+        }
+    }, [bar, active])
+}
+
 const barBase = {
     position: 'fixed',
     left: 0,
@@ -188,12 +318,14 @@ export function TourOverlay({
     onToggleSimulator,
 }: TourOverlayProps) {
     const t = useTranslations('simulator')
+    const barRef = useRef<HTMLDivElement | null>(null)
+    usePublishedClearance(barRef, active)
 
     return (
         <>
-            {/* The vignette. Pointer-events off: it dims, it never intercepts. The shield above it takes a viewer's
-                clicks, and one on the step's advance target counts as Next. */}
-            {active && spotlit ? <SpotlightScrim /> : null}
+            {/* The light: one dim with a hole, mounted for the whole tour and hidden while nothing is lit, so it can fade
+                and glide between steps. Pointer-events off: it dims, it never intercepts. */}
+            {active ? <SpotlightScrim lit={spotlit} /> : null}
 
             {/* The ghost cursor. Positioned only by the driver (transform), so React never re-renders
                 on movement; the transition is what makes it glide rather than teleport. */}
@@ -236,46 +368,70 @@ export function TourOverlay({
             {shielded ? <TourShield onPoint={onShieldPoint} /> : null}
 
             {/* The stage (safeinsights/sssb#522): a card on the shield's layer. Esc there is the guard's prompt. */}
-            {active && cast ? (
-                <TourCastStage {...cast} onContinue={onNext} continueDisabled={advancing} onEscape={onStageEscape} />
-            ) : null}
-            {active && intro ? (
-                <TourIntroCard {...intro} onStart={onNext} startDisabled={advancing} onEscape={onStageEscape} />
-            ) : null}
-            {active && card ? (
-                <TourStageCard card={card} onContinue={onNext} continueDisabled={advancing} onEscape={onStageEscape} />
-            ) : null}
+            <Presence value={active ? cast : null}>
+                {(shown) => (
+                    <TourCastStage
+                        {...shown}
+                        onContinue={onNext}
+                        continueDisabled={advancing}
+                        onEscape={onStageEscape}
+                    />
+                )}
+            </Presence>
+            <Presence value={active ? intro : null}>
+                {(shown) => (
+                    <TourIntroCard {...shown} onStart={onNext} startDisabled={advancing} onEscape={onStageEscape} />
+                )}
+            </Presence>
+            <Presence value={active ? card : null}>
+                {(shown) => (
+                    <TourStageCard
+                        card={shown}
+                        onContinue={onNext}
+                        continueDisabled={advancing}
+                        onEscape={onStageEscape}
+                    />
+                )}
+            </Presence>
 
-            {active && guardPrompt ? (
-                <TourDialog
-                    testId="tour-guard"
-                    heading={t('tourGuardTitle')}
-                    zIndex={PROMPT_Z}
-                    onEscape={onGuardContinue}
-                    actions={
-                        <>
-                            <Button size="xs" variant="default" data-testid="tour-guard-leave" onClick={onGuardLeave}>
-                                {t('tourGuardLeave')}
-                            </Button>
-                            <Button
-                                size="xs"
-                                data-testid="tour-guard-continue"
-                                data-autofocus
-                                onClick={onGuardContinue}
-                            >
-                                {t('tourGuardContinue')}
-                            </Button>
-                        </>
-                    }
-                >
-                    <Text size="sm" style={{ color: tourToken('dialog-fg') }}>
-                        {t('tourGuardBody')}
-                    </Text>
-                </TourDialog>
-            ) : null}
+            <Presence value={active && guardPrompt ? true : null}>
+                {() => (
+                    <TourDialog
+                        testId="tour-guard"
+                        heading={t('tourGuardTitle')}
+                        zIndex={PROMPT_Z}
+                        onEscape={onGuardContinue}
+                        actions={
+                            <>
+                                <Button
+                                    size="xs"
+                                    variant="default"
+                                    data-testid="tour-guard-leave"
+                                    onClick={onGuardLeave}
+                                >
+                                    {t('tourGuardLeave')}
+                                </Button>
+                                <Button
+                                    size="xs"
+                                    data-testid="tour-guard-continue"
+                                    data-autofocus
+                                    onClick={onGuardContinue}
+                                >
+                                    {t('tourGuardContinue')}
+                                </Button>
+                            </>
+                        }
+                    >
+                        <Text size="sm" style={{ color: tourToken('dialog-fg') }}>
+                            {t('tourGuardBody')}
+                        </Text>
+                    </TourDialog>
+                )}
+            </Presence>
 
             {active ? (
                 <Box
+                    ref={barRef}
                     component="aside"
                     aria-label={t('tourBarLabel')}
                     data-testid="tour-bar"

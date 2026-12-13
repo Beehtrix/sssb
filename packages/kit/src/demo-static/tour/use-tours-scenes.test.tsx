@@ -244,6 +244,8 @@ afterEach(() => {
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const byTestId = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+// The light is one element for the whole tour (./spotlight.tsx), hidden while nothing is lit: `data-lit` says it is.
+const lit = () => document.querySelector<HTMLElement>('[data-testid="tour-spotlight"][data-lit="true"]')
 const step = () => byTestId('tour-progress')?.getAttribute('data-step') ?? null
 const missTargets = () => [...document.querySelectorAll('[data-testid="tour-miss"]')].map((n) => n.textContent)
 const marker = () =>
@@ -495,7 +497,7 @@ describe('useTours, a switch scene (safeinsights/sssb#620)', () => {
         await until(() => byTestId('tour-scene-continue') !== null)
         await act(() => sleep(100))
         expect(missTargets()).toEqual([expect.stringContaining('(a switch step)')])
-        expect(byTestId('tour-spotlight')).toBeNull()
+        expect(lit()).toBeNull()
     })
 })
 
@@ -511,10 +513,10 @@ describe('useTours, light before the script', () => {
         )
         // Presentation speed, so the script is still typing when we look.
         await mount({ tourId: 'light-first', fast: false, app })
-        await until(() => byTestId('tour-spotlight') !== null, 2_000)
+        await until(() => lit() !== null, 2_000)
         const typedSoFar = (byTestId('app-name') as HTMLInputElement).value
         expect(typedSoFar).not.toBe('Ada Lovelace')
-        expect(byTestId('tour-spotlight')).not.toBeNull()
+        expect(lit()).not.toBeNull()
         await until(() => (byTestId('app-name') as HTMLInputElement).value === 'Ada Lovelace' && !driver.isDriving())
 
         // The second step clicks outside the form: dark until its script ends, then lit.
@@ -523,11 +525,11 @@ describe('useTours, light before the script', () => {
             byTestId('tour-next')!.click()
         })
         await until(() => step() === '2')
-        const litWhileDriving = driver.isDriving() ? byTestId('tour-spotlight') !== null : null
+        const litWhileDriving = driver.isDriving() ? lit() !== null : null
         await until(() => !driver.isDriving())
-        await until(() => byTestId('tour-spotlight') !== null)
+        await until(() => lit() !== null)
         expect(litWhileDriving).not.toBe(true)
-        expect(byTestId('tour-spotlight')).not.toBeNull()
+        expect(lit()).not.toBeNull()
     }, 30_000)
 })
 

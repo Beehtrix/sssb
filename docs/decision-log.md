@@ -13719,6 +13719,55 @@ Left out, nothing changes. Decisions:
 - **The demo's size:** 1,086,114 of 1,092,000 bytes (+1,521 over 0.24.0's 1,084,593), the budget unchanged. The guide
   does not describe the coachmark, so it gains no line; the changeset's "To adopt" holds the call shapes.
 
+## Tour light, motion and reach (2026-12-12, `tour/s3-light`)
+
+safeinsights/sssb#616, #618, #632 and #634, as the tour-polish plan's Addendum 2 and the maintainer's "fade, and glide
+if close" decision shape them. Each call below names what was rejected.
+
+- **The dim is one full-viewport element with a hole cut by `clip-path: path(evenodd, …)`**, the scrim token as its
+  background, and the halo a second element on the hole's rect. Rejected: the plan's `box-shadow: 0 0 0 100vmax` on an
+  element at the target's rect, which works too but makes the dim a shadow rather than the element's background, so the
+  scrim token, a spec's `toBeVisible` on `tour-spotlight` and the engine test that reads its `background` would all
+  change meaning for no gain.
+- **The light is a module-level request in `spotlight.tsx`** (one per page, as the driver is), which `useSpotlight`
+  sets and the overlay's `SpotlightScrim` follows; a release only puts out its own request. Rejected: returning the
+  target from the hook, which would change `use-tours.tsx`, owned by S4 in this wave.
+- **When the light glides.** The maintainer's three conditions (no scroll needed, both targets in view, centres within a
+  third of the viewport's diagonal: the threshold is this slice's) are checked only while the last light is still
+  showing, lit or fading out, when the next is asked for. A light that already faded out (the step between ran a script
+  or an advance, which takes longer than the fade) fades in. That is how the scrim tells "the Next changed nothing on the
+  page" without the engine telling it. Rejected: a field on the tour (`spotlightMotion`), which the maintainer ruled out.
+- **Fades and the glide scale by the speed control and drop to nothing under one frame**, so Fast (and the CI
+  walkthrough, and the engine's unit tests) never sees a card or a dim on its way out; reduced motion has neither.
+- **Under the bar is "mostly under"**: a target counts as covered when less than half of it shows above the bar (half
+  the band for one taller than it). A press is held to its exact point. Rejected: any overlap, which made the People
+  tab's list (its last rows under the bar in the panel's viewport-high scroll box) a miss on every `expectText` that
+  reads it.
+- **A target taller than the band is in view when its top is in the band and it fills half of it**; revealing one aligns
+  its start. Rejected: centring it (the reader starts at its top) and always aligning its start (it would move a target
+  the viewer is already reading).
+- **Every action's reveal is a miss under the bar**, `expect`, `expectText` and `scrollTo` included, not only a press:
+  a tour that points the viewer at something they cannot see has rotted as much as one that presses it.
+- **A smooth scroll only at presentation speed.** Fast (scale under 0.25) and reduced motion jump, since a smooth
+  scroll takes the browser's own time whatever the speed control says. `moveSettleMs` is waited only after a move that
+  scrolled. Rejected: the fixed wait before every cursor move.
+- **The covered check passes an ancestor only for a target hit testing passes through** (`pointer-events: none`, or
+  inert); otherwise an ancestor's own overlay (a `::after`) would count as the target. The tour's layers are skipped by
+  their existing test ids and `data-tour-control`.
+- **Card presence keeps the same instance mounted, inert, while it fades** (state adjusted during render), so the
+  dialog neither plays its entrance again nor hands focus back before it goes. Rejected: re-mounting a copy for the
+  fade-out. A new card while one goes replaces it at once, so one kind of card is never on screen twice (cards of
+  different kinds, such as the cast and a stage card, can overlap while one fades).
+- **The clearance is published only while a tour runs**, not while its report shows, as #634 says; the body's padding
+  still covers the report.
+- **The Simulator panel's scroll box keeps `--sssb-tour-clearance` free at its foot**, one style block in
+  `simulator-panel.tsx` (outside this slice's files; no running slice owns it, and the manager agreed). Without it the
+  invite tour's People row sat under the bar and could not scroll clear, which the old driver had clicked unseen. The
+  box's padding moved from Mantine's `p` prop to the style, which `p` would otherwise override.
+- **The demo's size:** 1,103,874 of 1,126,000 bytes after review, +10,564 over int-tour-polish's 1,093,310, above
+  the plan's 2.5 KB estimate (the reveal maths, the scrim's motion and the card presence); the budget is unchanged.
+  Against int-tour-polish with the scenes merged (1,100,576), the slice adds 11,716.
+
 ## Tour scenes and start: an opening page, switch scenes, `startTour`, light first (2026-12-12, `tour/s4-scenes`)
 
 Slice S4 of `int-tour-polish` (safeinsights/sssb#620, #527; the groundwork for #622 and #633), in the shape the plan's
@@ -13787,3 +13836,39 @@ second addendum gave it after a second round of watching the tours: nothing open
   though the cards draw them only once S8 lands on this branch: `int-tour-polish` reaches `main` as one release, so no
   adopter reads the docs before the cards match them. Rejected: a "not drawn yet" caveat in shipped docs, which S8
   would have to take out again.
+
+## Tour light, motion and reach: review and the merge with the scenes (2026-12-12, `tour/s3-light`)
+
+Two rounds of review (Opus) on the slice above, and its merge with `tour/s4-scenes`. Each call names what it rejected.
+
+- **The tour's fixed chrome is always in view; a dialog's content scrolls within its card.** The bar (its Simulator
+  button, which a `panel` action presses in a tour that hides the pill) and the report are never revealed, never under
+  the bar and never refused a press. A target inside a tour dialog (a cast tile) is revealed within its card alone: no
+  header, no bar, no miss. Rejected: exempting every tour layer, which left a tile the card had scrolled away unseen.
+- **"In view" is clip-aware; the move is not.** A target its scroll box has scrolled away, or off to the side of one,
+  is not in view (`overflow` values that clip, per axis; a fixed target or box ends the walk). The move is still sized
+  by the header and the bar only: an ancestor that clips moves with the scroll, and sizing the scroll-margin by it put a
+  list in a card half under the bar. Rejected: the viewport band alone, which pressed hidden panel rows unseen.
+- **A smooth scroll settles only once it has moved** (or after 150 ms), on its top or its left, and a `scrollend`
+  before then is another scroll's. A fast-forward that comes mid-scroll jumps to the scroll's end.
+- **The strip above the bar** (the derail hint, an author's misses) is kept clear by a reveal, but only the bar makes a
+  miss or refuses a press. Rejected: counting the strip as bar, which made the ticket tour's tall list a miss on the step
+  after the tour's own person switch, while the derail hint that switch raised then showed (the scenes slice has since
+  fixed that, safeinsights/sssb#527; the strip still shows misses and a real derail).
+- **A spotlit target that renders nothing** (`display: none`, `visibility: hidden`) keeps the light out and is a miss,
+  `(hidden)`, rather than a hole in the top-left corner.
+- **Focus across fades.** A dialog going while another opens does not take the focus back to where it was before it
+  opened; a dialog that returns while it was going gets the focus back. Both live in `Presence`: `TourDialog`
+  (`tour-stage.tsx`) is the scenes slice's, so its focus return is unchanged.
+- **Overlapping reveals of one element** keep the app's own `scroll-margin` once and put it back when the last ends.
+- **The merge with the scenes.** `Presence` wraps the opening page and the cast scene as well as the cards and the
+  guard's prompt. The scenes slice's engine tests read "lit" as `tour-spotlight` being there; the light is one element
+  for the whole tour now, so they read its `data-lit` (the engine's own "lit"), the one change to that file. The kit's
+  internal modules are 167 (`reveal.ts`).
+- **The starter's demo budget goes from 1010000 to 1120000**, by the starter's own rule in its `DEMO-SIZE.md` (room to
+  grow to the size of SSSB's showcase, rounded up; still below the unpruned starter, 1158160 bytes). The merged build
+  measured 1016579 bytes, 6579 over. Rejected: the showcase's 3% rule (1047000), which the starter's file does not use
+  and which leaves its stated rule broken, as it had been since the showcase passed 1010000.
+- **The demo sizes after the merge:** showcase 1,112,292 of 1,126,000; starter 1,016,579 of 1,120,000.
+- **Left as they are, filed:** the pill sits under a tour bar taller than 76px (safeinsights/sssb#637); a local
+  `claude plugin validate --strict` on a newer Claude Code asks for a README install line (safeinsights/sssb#368).

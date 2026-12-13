@@ -1,5 +1,6 @@
 import type { TourAction, TourActorCard, TourEmailMatch, TourMiss } from './contracts'
 import { driverSpeed, tourPace } from './pace'
+import { isTourLayer, pointUnderBar, reveal } from './reveal'
 
 /**
  * The tour DRIVER: a ghost cursor that works on any screen. Scripts (./contracts.ts) are declarative;
@@ -242,30 +243,45 @@ async function resolve(ctx: ScriptContext, action: string, selector: string): Pr
     return el
 }
 
+/** Where the cursor aims on an element: its middle, but never more than 140px in — on a full-width row the cursor
+ *  should sit where a hand would reach, not in the far distance. */
+function aimAt(el: Element): { x: number; y: number } {
+    const rect = el.getBoundingClientRect()
+    return { x: rect.left + Math.min(rect.width / 2, 140), y: rect.top + rect.height / 2 }
+}
+
 function place(el: Element) {
     const c = cursor()
     if (!c) return
-    const rect = el.getBoundingClientRect()
+    const { x, y } = aimAt(el)
     c.style.opacity = '1'
-    // Aim at the element's middle, but never more than 140px in — on a full-width row the cursor
-    // should sit where a hand would reach, not in the far distance.
-    c.style.transform = `translate(${rect.left + Math.min(rect.width / 2, 140)}px, ${rect.top + rect.height / 2}px)`
+    c.style.transform = `translate(${x}px, ${y}px)`
 }
 
-function scrollIntoView(el: Element) {
-    try {
-        el.scrollIntoView({ block: 'center', behavior: 'smooth' })
-    } catch {
-        // jsdom/happy-dom have no layout — the tour is still driveable without the scroll.
+/** The miss for a target the tour bar covers (safeinsights/sssb#634): the viewer cannot see what the tour does there. */
+const UNDER_BAR = 'under the tour bar'
+
+/**
+ * Bring a target into view (./reveal.ts: no scroll when it already is, one move otherwise, settled). Answers false, with
+ * the miss recorded, when the bar still covers it.
+ */
+async function revealFor(ctx: ScriptContext, action: string, selector: string, el: Element): Promise<boolean> {
+    const { scrolled, underBar } = await reveal(el, { instant: () => fastForwarding })
+    if (!ctx.alive()) return false
+    if (underBar) {
+        ctx.miss(action, `${selector} (${UNDER_BAR})`)
+        return false
     }
+    // A scroll that moved the page: a beat for the eye to follow it before the cursor goes.
+    if (scrolled) await sleep(tourPace().moveSettleMs)
+    return true
 }
 
-/** Glide to an element: scroll it to the middle of the screen, then move the cursor onto it. */
+/** Glide to an element: reveal it, then move the cursor onto it. Null when it is missing or under the bar. */
 async function moveTo(ctx: ScriptContext, action: string, selector: string): Promise<HTMLElement | null> {
     const el = await resolve(ctx, action, selector)
     if (!el || !ctx.alive()) return null
-    scrollIntoView(el)
-    await sleep(tourPace().moveSettleMs)
+    if (!(await revealFor(ctx, action, selector, el))) return null
     if (!ctx.alive()) return null
     place(el)
     await sleep(tourPace().moveRestMs)
@@ -327,6 +343,13 @@ async function pressAt(ctx: ScriptContext, action: string, selector: string): Pr
     await ripple()
     await sleep(tourPace().clickBeforeMs) // let the viewer register the click before anything on screen changes
     if (!ctx.alive()) return false // Back/Exit was pressed: this click must not land
+    // The page may have moved since the reveal: a press where the bar now is would be one the viewer cannot see, so it
+    // is a miss and is never made. The tour's own controls (the bar's Simulator button) are the bar.
+    const { x, y } = aimAt(el)
+    if (!isTourLayer(el) && pointUnderBar(x, y)) {
+        ctx.miss(action, `${selector} (${UNDER_BAR})`)
+        return false
+    }
     press(el)
     return true
 }
@@ -472,7 +495,7 @@ async function expectAction(ctx: ScriptContext, selector: string) {
         if (ctx.alive()) ctx.miss('expect', selector)
         return
     }
-    scrollIntoView(el)
+    if (!(await revealFor(ctx, 'expect', selector, el))) return
     await sleep(tourPace().expectMs)
 }
 
@@ -481,7 +504,7 @@ async function expectTextAction(ctx: ScriptContext, selector: string, needle: st
     for (;;) {
         const el = query(selector)
         if (el?.textContent?.includes(needle)) {
-            scrollIntoView(el)
+            if (!(await revealFor(ctx, 'expectText', `${selector} — ${needle}`, el))) return
             await sleep(tourPace().expectMs)
             return
         }
@@ -516,7 +539,7 @@ async function runAction(ctx: ScriptContext, action: TourAction) {
         case 'scrollTo': {
             const el = await resolve(ctx, 'scrollTo', action[1])
             if (!el || !ctx.alive()) return
-            scrollIntoView(el)
+            if (!(await revealFor(ctx, 'scrollTo', action[1], el))) return
             await sleep(tourPace().scrollToMs)
             if (ctx.alive()) place(el)
             return
