@@ -1,7 +1,10 @@
+import type { TourPaceOverrides } from './contracts'
+
 /**
- * The tour's PACE: every wait the ghost cursor makes on purpose, and the speed scale the viewer's switch applies to
- * them. They are the driver's (./driver.ts), moved here unchanged so a later slice can vary them per tour
- * (`setTourPace`) without editing the driver.
+ * The tour's PACE (safeinsights/sssb#621): every wait the ghost cursor makes on purpose, and the speed scale the viewer's
+ * control applies to them. A tour may set its own clicking, typing and dwell (`TourDefinition.pace`, laid over the
+ * table by `setTourPace` while it runs), and the viewer picks Slow, Normal or Fast (`TOUR_SPEEDS`) on the Tours tab or
+ * the bar.
  *
  * The driver reads the table, and the scale, when it uses them (never at import), so a change made while a tour runs
  * is the next wait's. The waits that are real time and not pace (how long an action waits for its target, how often it
@@ -41,21 +44,25 @@ export interface TourPace {
     /** After a stage card arrives, before the script goes on. */
     cardDwellMs: number
     /**
-     * The longest, in REAL milliseconds (never scaled), a script waits for a scroll to settle before it goes on. The
-     * driver does not wait for scrolls yet: the slice that does reads this as its cap.
+     * The longest, in REAL milliseconds (never scaled), a reveal waits for its scroll to settle before it goes on
+     * (./reveal.ts).
      */
     scrollSettle: number
 }
 
-/** The pace a tour has unless it says otherwise: the driver's own waits. */
+/**
+ * The pace a tour has unless it says otherwise. Slower than the driver's first waits where a viewer found the clicking
+ * too fast to follow: the pause before a click (500 to 700 ms) and after it (720 to 1,100), each typed character (26 to
+ * 40), and how long a card, or the switcher's result, stays before the story goes on (600 and 700 to 900).
+ */
 export const DEFAULT_PACE: Readonly<TourPace> = {
     runStartMs: 350,
     moveSettleMs: 380,
     moveRestMs: 650,
     rippleMs: 380,
-    clickBeforeMs: 500,
-    clickAfterMs: 720,
-    typeCharMs: 26,
+    clickBeforeMs: 700,
+    clickAfterMs: 1_100,
+    typeCharMs: 40,
     typeEndMs: 240,
     selectAfterMs: 420,
     expectMs: 300,
@@ -63,8 +70,8 @@ export const DEFAULT_PACE: Readonly<TourPace> = {
     scrollTopMs: 400,
     castBeforeMs: 700,
     castPickRestMs: 500,
-    castAfterMs: 700,
-    cardDwellMs: 600,
+    castAfterMs: 900,
+    cardDwellMs: 900,
     scrollSettle: 1_200,
 }
 
@@ -76,18 +83,41 @@ export function tourPace(): Readonly<TourPace> {
 }
 
 /**
- * Set the pace: the defaults with `overrides` on top, or the defaults alone when there are none. Whatever sets a pace
- * per tour sets it as the tour begins and clears it when the tour ends, so one tour's pace is never the next one's
- * (nothing in the engine does yet).
+ * Set the pace: the defaults with `overrides` on top, or the defaults alone when there are none. The engine sets a tour's
+ * own as it runs and clears it when the tour ends, so one tour's pace is never the next one's.
  */
 export function setTourPace(overrides?: Partial<TourPace>) {
     pace = overrides ? { ...DEFAULT_PACE, ...overrides } : DEFAULT_PACE
 }
 
+/** A tour's own pace (`TourDefinition.pace`) as the table's fields: the click's rest, the typing, and the dwell of a card
+ *  and of the switcher's result. Undefined when it sets none. */
+export function paceOverrides(own: TourPaceOverrides | undefined): Partial<TourPace> | undefined {
+    if (!own) return undefined
+    const fields: Partial<TourPace> = {
+        ...(own.clickRestMs === undefined ? {} : { clickAfterMs: own.clickRestMs }),
+        ...(own.typeCharMs === undefined ? {} : { typeCharMs: own.typeCharMs }),
+        ...(own.dwellMs === undefined ? {} : { cardDwellMs: own.dwellMs, castAfterMs: own.dwellMs }),
+    }
+    return Object.keys(fields).length > 0 ? fields : undefined
+}
+
+/** The viewer's speed: Slow, Normal or Fast. */
+export type TourSpeed = 'slow' | 'normal' | 'fast'
+
+/** Each speed's scale on every deliberate wait. Fast is a preview crawl, and how the CI walkthrough runs a whole tour in
+ *  seconds. */
+export const TOUR_SPEEDS: Readonly<Record<TourSpeed, number>> = { slow: 1.6, normal: 1, fast: 0.02 }
+
+/** A stored speed, read back: one of the three, or the old Fast switch's `'true'` (Fast) and `'false'` (Normal). */
+export function readSpeed(stored: string | null): TourSpeed {
+    if (stored === 'slow' || stored === 'normal' || stored === 'fast') return stored
+    return stored === 'true' ? 'fast' : 'normal'
+}
+
 let speedScale = 1
 
-/** Scale every delay. 1 = presentation pace; the Tours tab's Fast switch drops it to a preview
- *  crawl, which is also how the CI walkthrough runs a whole tour in a few seconds. */
+/** Scale every delay: 1 is presentation pace (Normal), and `TOUR_SPEEDS` has the viewer's three. A replay sets its own. */
 export function setDriverSpeed(scale: number) {
     speedScale = scale
 }

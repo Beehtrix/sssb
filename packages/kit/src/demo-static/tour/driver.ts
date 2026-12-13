@@ -30,7 +30,7 @@ import { isTourLayer, pointUnderBar, reveal } from './reveal'
  *   the Simulator panel — so a tour drives it by clicking real controls (the `panel` action), which
  *   is both better to watch and the reason SSSB needs to learn no app vocabulary.
  * - **Speed is a value, not a window global.** `setDriverSpeed` (./pace.ts, with the table of every deliberate wait)
- *   is wired to the Tours tab's Fast switch, which is also how CI runs a tour in seconds.
+ *   is wired to the viewer's Slow / Normal / Fast control, whose Fast is also how CI runs a tour in seconds.
  */
 
 /** The ghost cursor's element ids — rendered by ./tour-overlay.tsx, moved from here. */
@@ -188,8 +188,11 @@ const cursor = () => document.getElementById(CURSOR_ID)
  * host's world, and the overlay that shows them (./tour-stage.tsx).
  */
 export interface StageBridge {
-    /** Open the cast switcher with `person` as the pick: the selector of their tile, or why the tour cannot. */
-    openCast: (person: string) => { tile: string } | { miss: string }
+    /**
+     * Open the cast switcher with `person` as the pick: the selector of their tile, and whether a switch scene already had
+     * it on stage (the viewer has been looking at it, so there is nothing to wait for), or why the tour cannot.
+     */
+    openCast: (person: string) => { tile: string; staged?: boolean } | { miss: string }
     /**
      * Switch to `person` through the host's own path (the People tab's). `made`, `refused`, or `cancelled` when the
      * stage came down first (Exit, Back, another engine). Never settles while the host reloads the page for it.
@@ -265,6 +268,10 @@ function place(el: Element) {
     c.style.transform = `translate(${x}px, ${y}px)`
 }
 
+/** How many more times, and how far apart in real time, a reveal looks again at a target the bar still covers. */
+const UNDER_BAR_LOOKS = 4
+const UNDER_BAR_LOOK_MS = 400
+
 /** The miss for a target the tour bar covers (safeinsights/sssb#634): the viewer cannot see what the tour does there. */
 const UNDER_BAR = 'under the tour bar'
 
@@ -273,7 +280,15 @@ const UNDER_BAR = 'under the tour bar'
  * the miss recorded, when the bar still covers it.
  */
 async function revealFor(ctx: ScriptContext, action: string, selector: string, el: Element): Promise<boolean> {
-    const { scrolled, underBar } = await reveal(el, { instant: () => fastForwarding })
+    let { scrolled, underBar } = await reveal(el, { instant: () => fastForwarding })
+    // A page still laying itself out (a server page whose lists are loading) can be too short to scroll the target clear
+    // yet: look again, a few times in real time, before calling it a miss. A target stuck under the bar stays there.
+    for (let look = 0; underBar && look < UNDER_BAR_LOOKS && ctx.alive(); look += 1) {
+        await realSleep(UNDER_BAR_LOOK_MS)
+        const again = await reveal(el, { instant: () => fastForwarding })
+        scrolled ||= again.scrolled
+        underBar = again.underBar
+    }
     if (!ctx.alive()) return false
     if (underBar) {
         ctx.miss(action, `${selector} (${UNDER_BAR})`)
@@ -429,7 +444,8 @@ async function switchToAction(ctx: ScriptContext, person: string) {
         return
     }
     try {
-        await sleep(tourPace().castBeforeMs) // the viewer sees who is on stage before the cursor arrives
+        // The viewer sees who is on stage before the cursor arrives; a switch scene has been showing it since its step began.
+        if (!opened.staged) await sleep(tourPace().castBeforeMs)
         // The cursor picks the tile (glide and ripple), and the pick is the host's own switch.
         const tile = await moveTo(ctx, 'switchTo', opened.tile)
         if (!tile) {

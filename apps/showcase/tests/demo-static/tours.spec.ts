@@ -173,9 +173,9 @@ for (const tour of tours) {
             await page.getByTestId('tour-next').click()
         }
         await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(index + 1))
-        // The pick plays at presentation speed (the bar's own Fast switch, off), so the frames before it, at it and after it
-        // are all there to measure.
-        await page.getByTestId('tour-bar-fast').click()
+        // The pick plays at presentation speed (the bar's speed control, at Normal), so the frames before it, at it and after
+        // it are all there to measure.
+        await page.getByTestId('tour-bar-speed-normal').click()
         await page.evaluate(() => {
             const w = window as unknown as {
                 __tiles: Record<string, Array<[number, number, boolean]>>

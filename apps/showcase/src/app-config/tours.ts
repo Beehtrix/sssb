@@ -143,13 +143,15 @@ export const tours: TourDefinition[] = [
             {
                 textKey: 'tours.ticketStep9',
                 script: [
-                    // The analyzer's own log as it writes it, and the job step 8's Next started, followed live. A
-                    // wait, not a click: this step is watching an autonomous process do its work.
+                    // The analyzer at work on the job step 8's Next started: its log about that job, and the job, followed
+                    // live. The tour holds the analyzer until this card is up, so the card sees the claim as well as the
+                    // finish. A wait, not a click: this step is watching an autonomous process do its work, and the card
+                    // says when it is done, on either host.
                     [
                         'showActor',
                         { actor: 'bundle-analyzer', titleKey: 'actors.analyzerTitle', job: 'analyze-bundle' },
                     ],
-                    ['expect', '[data-testid="tour-stage-job"][data-status="completed"]'],
+                    ['expect', '[data-testid="tour-stage-actor"][data-done="true"]'],
                 ],
             },
             {

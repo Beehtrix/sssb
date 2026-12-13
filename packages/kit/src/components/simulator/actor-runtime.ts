@@ -9,16 +9,25 @@ import type { JobStatus } from '../../core/jobs'
  * Two log fields per entry (see ActorLogEntry): `line` is verbatim technical text (an HTTP call and
  * its status) and is NEVER translated; `note` is localized prose the caller translates at creation
  * time via the `t` it passes in. Each tick performs AT MOST ONE product-visible mutation.
+ *
+ * Two optional tags say what an entry is about, so a guided tour's actor card can show one piece of work
+ * (safeinsights/sssb#624): `job`, the id of the job a hop acted on, and `idle`, set on the entry that says the actor found
+ * nothing to do. An app's own actor may tag its entries the same way; one that tags nothing still shows, by its notes.
  */
 
 export interface ActorLogEntry {
     at: string
     line: string
     note?: string
+    /** The job this entry's hop acted on. */
+    job?: string
+    /** This entry says the actor found nothing to do. */
+    idle?: boolean
 }
 
-/** Appends one entry; the shell stamps `at`. `line` = verbatim HTTP text, `note` = localized prose. */
-export type ActorLog = (entry: { line: string; note?: string }) => void
+/** Appends one entry; the shell stamps `at`. `line` = verbatim HTTP text, `note` = localized prose, `job` and `idle` the
+ *  tags above. */
+export type ActorLog = (entry: { line: string; note?: string; job?: string; idle?: boolean }) => void
 
 /**
  * A note translator bound to the 'simulator' next-intl namespace — the caller passes the function
@@ -116,27 +125,27 @@ export async function serviceTick(
         return
     }
 
-    log({ line: `GET /api/service/jobs → 200 (0 actionable)`, note: t('actorNoteIdle') })
+    log({ line: `GET /api/service/jobs → 200 (0 actionable)`, note: t('actorNoteIdle'), idle: true })
 }
 
 function logServiceHop(log: ActorLog, t: ActorNoteT, id: string, outcome: HopOutcome, hop: 'claim' | 'complete'): void {
     const path = `POST /api/service/jobs/${id}/status`
     switch (outcome) {
         case 'applied':
-            if (hop === 'claim') log({ line: `${path} → 200 running`, note: t('actorNoteClaimed', { id }) })
-            else log({ line: `${path} → 200 completed`, note: t('actorNoteCompleted', { id }) })
+            if (hop === 'claim') log({ line: `${path} → 200 running`, note: t('actorNoteClaimed', { id }), job: id })
+            else log({ line: `${path} → 200 completed`, note: t('actorNoteCompleted', { id }), job: id })
             return
         case 'failed':
-            log({ line: `${path} → 200 failed`, note: t('actorNoteFailedReported', { id }) })
+            log({ line: `${path} → 200 failed`, note: t('actorNoteFailedReported', { id }), job: id })
             return
         case 'conflict':
-            log({ line: `${path} → 409`, note: t('actorNoteLostRace') })
+            log({ line: `${path} → 409`, note: t('actorNoteLostRace'), job: id })
             return
         case 'gone':
-            log({ line: `${path} → 404`, note: t('actorNoteVanished') })
+            log({ line: `${path} → 404`, note: t('actorNoteVanished'), job: id })
             return
         case 'unauthorized':
-            log({ line: `${path} → 401`, note: t('actorNoteError', { message: 'unauthorized' }) })
+            log({ line: `${path} → 401`, note: t('actorNoteError', { message: 'unauthorized' }), job: id })
             return
     }
 }
@@ -150,31 +159,32 @@ export async function builderTick(driver: BuilderDriver, log: ActorLog, t: Actor
     const builds = await driver.listBuilds()
     log({ line: `GET /api/simulator/actors/builds → 200 (${builds.length} builds)` })
     if (builds.length === 0) {
-        log({ line: `GET /api/simulator/actors/builds → 200 (0 pending)`, note: t('actorNoteIdle') })
+        log({ line: `GET /api/simulator/actors/builds → 200 (0 pending)`, note: t('actorNoteIdle'), idle: true })
         return
     }
 
     const build = oldest(builds)
     const outcome = await driver.deliver(build)
     const path = `POST /api/webhooks/jobs`
+    const job = build.jobId
     switch (outcome) {
         case 'applied':
-            log({ line: `${path} → 200`, note: t('actorNoteDelivered', { id: build.jobId }) })
+            log({ line: `${path} → 200`, note: t('actorNoteDelivered', { id: job }), job })
             return
         case 'failed':
-            log({ line: `${path} → 200 failed`, note: t('actorNoteFailedReported', { id: build.jobId }) })
+            log({ line: `${path} → 200 failed`, note: t('actorNoteFailedReported', { id: job }), job })
             return
         case 'idempotent':
-            log({ line: `${path} → 200 (idempotent)`, note: t('actorNoteRedelivered') })
+            log({ line: `${path} → 200 (idempotent)`, note: t('actorNoteRedelivered'), job })
             return
         case 'conflict':
-            log({ line: `${path} → 409`, note: t('actorNoteMovedOn') })
+            log({ line: `${path} → 409`, note: t('actorNoteMovedOn'), job })
             return
         case 'gone':
-            log({ line: `${path} → 404`, note: t('actorNoteVanished') })
+            log({ line: `${path} → 404`, note: t('actorNoteVanished'), job })
             return
         case 'unauthorized':
-            log({ line: `${path} → 401`, note: t('actorNoteError', { message: 'unauthorized' }) })
+            log({ line: `${path} → 401`, note: t('actorNoteError', { message: 'unauthorized' }), job })
             return
     }
 }

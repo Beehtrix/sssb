@@ -2,7 +2,7 @@ import { MantineProvider } from '@mantine/core'
 import { NextIntlClientProvider } from 'next-intl'
 import { act, type ReactNode, useEffect, useRef } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import enFramework from '../../i18n/messages/en.json'
 import { setDriverSpeed } from './pace'
 import { CLEARANCE_PROPERTY, Presence, TourOverlay, type TourOverlayProps } from './tour-overlay'
@@ -156,8 +156,8 @@ function overlayProps(overrides: Partial<TourOverlayProps> = {}): TourOverlayPro
         guardPrompt: false,
         onGuardContinue: none,
         onGuardLeave: none,
-        fast: false,
-        onFastChange: none,
+        speed: 'normal',
+        onSpeedChange: none,
         cast: null,
         intro: null,
         card: null,
@@ -165,6 +165,52 @@ function overlayProps(overrides: Partial<TourOverlayProps> = {}): TourOverlayPro
         ...overrides,
     }
 }
+
+describe('the speed control on the bar (safeinsights/sssb#621)', () => {
+    /** A screen `wide` enough for the control, or not: the overlay asks `(min-width: 480px)`. */
+    function screen(wide: boolean) {
+        const original = window.matchMedia
+        window.matchMedia = ((query: string) => ({
+            matches: query.includes('min-width') ? wide : false,
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        })) as unknown as typeof window.matchMedia
+        return () => {
+            window.matchMedia = original
+        }
+    }
+
+    it('offers Slow, Normal and Fast, Fast under the old switch’s test id, and says which is chosen', async () => {
+        const restore = screen(true)
+        try {
+            const onSpeedChange = vi.fn()
+            await render(<TourOverlay {...overlayProps({ speed: 'normal', onSpeedChange })} />)
+            expect(byTestId('tour-bar-speed-slow')!.textContent).toBe('Slow')
+            expect(byTestId('tour-bar-speed-normal')!.textContent).toBe('Normal')
+            expect(byTestId('tour-bar-fast')!.textContent).toBe('Fast')
+            const chosen = byTestId('tour-bar-speed')!.querySelector<HTMLInputElement>('input:checked')
+            expect(chosen?.value).toBe('normal')
+            await act(async () => {
+                byTestId('tour-bar-speed')!.querySelector<HTMLInputElement>('input[value="fast"]')!.click()
+            })
+            expect(onSpeedChange).toHaveBeenCalledWith('fast')
+        } finally {
+            restore()
+        }
+    })
+
+    it('leaves it off a phone-sized screen, where Next needs the room', async () => {
+        const restore = screen(false)
+        try {
+            await render(<TourOverlay {...overlayProps()} />)
+            expect(byTestId('tour-bar-speed')).toBeNull()
+            expect(byTestId('tour-next')).not.toBeNull()
+        } finally {
+            restore()
+        }
+    })
+})
 
 describe('the overlay', () => {
     it("publishes the bar's height as --sssb-tour-clearance while a tour runs, and takes it away after", async () => {

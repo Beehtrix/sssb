@@ -74,13 +74,20 @@ export type TourAction =
     /**
      * Show a background job of this KIND as a live card: its team, its status and its timeline, followed until the card
      * comes down, or until the world no longer has it. The job is the OLDEST of the kind among the ones the step's Next
-     * started (as `showEmail` finds its email; a retry or a later run is newer);
+     * started (as `showEmail` finds its email; a retry or a later run is newer), in the viewer's tenant and, if it
+     * belongs to a team, one of the viewer's;
      * `['expect', '[data-testid="tour-stage-job"][data-status="completed"]']` then waits for it to finish.
      */
     | ['showJob', string]
     /**
-     * Show one of the app's Simulator actors at work: its log, from the moment the card opens, and with `job`, the job
+     * Show one of the app's Simulator actors at work: one piece of its work, as its log tells it, and with `job`, the job
      * it is working (found and followed as `showJob` finds it; a job that never starts is a miss, a quiet actor is not).
+     * From the moment the tour starts, an actor a `showActor` names is HELD (its autonomous ticks wait) until its card is
+     * up, so the card sees the work from its start. With `job`, the card shows only the entries about that job; without,
+     * the work from the actor's first entry about a job until it next finds nothing to do (an actor whose entries carry no
+     * `job` or `idle` tag shows its noted entries). The card carries `data-done="true"` once its job has ended, or once a
+     * card with no job has seen the actor go idle after working:
+     * `['expect', '[data-testid="tour-stage-actor"][data-done="true"]']` waits for it, on either host.
      */
     | ['showActor', TourActorCard]
 
@@ -221,7 +228,22 @@ export interface TourDefinition {
     hideSimulator?: boolean
     /** An opening page (`TourIntro`), shown before the first step. Omit it and the tour opens on its first step. */
     intro?: TourIntro
+    /** This tour's own pace (`TourPaceOverrides`), over the kit's. The viewer's Slow / Normal / Fast still scales it. */
+    pace?: TourPaceOverrides
     steps: TourStep[]
+}
+
+/**
+ * A tour's own pace, in milliseconds at Normal speed, for a tour that should read slower or quicker than the kit's
+ * defaults (700 ms before a click is the same for every tour). Each one left out keeps the default.
+ */
+export interface TourPaceOverrides {
+    /** The rest after each click, before the next action (default 1,100). */
+    clickRestMs?: number
+    /** Each typed character (default 40). */
+    typeCharMs?: number
+    /** How long a card, or the cast switcher's result, stays before the script goes on (default 900). */
+    dwellMs?: number
 }
 
 /** Something a script asked for and did not get. Surfaced in the bar while a tour runs, counted in its
