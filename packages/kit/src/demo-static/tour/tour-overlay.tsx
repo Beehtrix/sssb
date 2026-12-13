@@ -153,6 +153,26 @@ function TourStageCard({
     return <TourActorCard {...card} actions={actions} onEscape={onEscape} />
 }
 
+/** The narrowest viewport the bar has room for its speed control in, beside its buttons. */
+const SPEED_ON_BAR = '(min-width: 480px)'
+
+/**
+ * Whether the bar shows its speed control: not on a phone-sized screen, where it would push Next off the bar (the Tours
+ * tab keeps it, for a choice made before the tour starts). Followed as the screen changes.
+ */
+function useSpeedOnBar(): boolean {
+    const [wide, setWide] = useState(true)
+    useEffect(() => {
+        if (typeof window.matchMedia !== 'function') return
+        const query = window.matchMedia(SPEED_ON_BAR)
+        const follow = () => setWide(query.matches)
+        follow()
+        query.addEventListener('change', follow)
+        return () => query.removeEventListener('change', follow)
+    }, [])
+    return wide
+}
+
 /** The custom property the bar's height is published as while a tour runs. */
 export const CLEARANCE_PROPERTY = '--sssb-tour-clearance'
 
@@ -344,6 +364,7 @@ export function TourOverlay({
     const t = useTranslations('simulator')
     const barRef = useRef<HTMLDivElement | null>(null)
     usePublishedClearance(barRef, active)
+    const speedOnBar = useSpeedOnBar()
     const preparingBarRef = useRef<HTMLDivElement | null>(null)
     usePublishedClearance(preparingBarRef, preparing && !active)
 
@@ -557,18 +578,20 @@ export function TourOverlay({
                             </Text>
                         </Stack>
                         <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
-                            <TourSpeedControl
-                                value={speed}
-                                onChange={onSpeedChange}
-                                testIdPrefix="tour-bar-speed"
-                                fastTestId="tour-bar-fast"
-                                label={t('toursSpeedLabel')}
-                                colors={{
-                                    root: tourToken('bar-border'),
-                                    indicator: tourToken('bar-bg'),
-                                    label: tourToken('bar-fg'),
-                                }}
-                            />
+                            {speedOnBar ? (
+                                <TourSpeedControl
+                                    value={speed}
+                                    onChange={onSpeedChange}
+                                    testIdPrefix="tour-bar-speed"
+                                    fastTestId="tour-bar-fast"
+                                    label={t('toursSpeedLabel')}
+                                    colors={{
+                                        root: tourToken('bar-border'),
+                                        indicator: tourToken('bar-bg'),
+                                        label: tourToken('bar-fg'),
+                                    }}
+                                />
+                            ) : null}
                             {onToggleSimulator ? (
                                 <Button
                                     size="xs"

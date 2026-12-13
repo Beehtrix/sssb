@@ -850,7 +850,7 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
     it("keeps a press on the bar from the document, where a menu's click-outside listens", async () => {
         const { documentClicks } = await mountGuarded()
         await act(async () => {
-            byTestId('tour-bar-fast')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+            byTestId('tour-back')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
         })
         expect(documentClicks).not.toHaveBeenCalled()
     })
