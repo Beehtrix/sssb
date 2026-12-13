@@ -510,4 +510,107 @@ describe("an app's fixed and sticky bars", () => {
         expect(coveredMiss('header')).toBe('under a fixed header')
         expect(coveredMiss('footer')).toBe('under a fixed footer')
     })
+
+    /** `elementsFromPoint` over boxes that each own a span of rows, topmost first, then the page. */
+    function rows(...spans: Array<[Element, number, number]>) {
+        return (_x: number, y: number) => [
+            ...spans.filter(([, from, to]) => y >= from && y < to).map(([el]) => el),
+            document.body,
+            document.documentElement,
+        ]
+    }
+
+    it('counts a banner and the taller header under it, both in the app root that holds the target', () => {
+        withBar(76)
+        const root = placed(() => rectOf(0, viewport(), 0, window.innerWidth))
+        const header = pinned(() => rectOf(0, 64, 0, window.innerWidth), 'fixed', root)
+        const banner = pinned(() => rectOf(0, 32, 0, window.innerWidth), 'fixed', root)
+        const target = document.createElement('button')
+        target.getBoundingClientRect = () => rectOf(300, 30)
+        root.append(target)
+        document.elementsFromPoint = rows([banner, 0, 32], [header, 0, 64], [root, 0, viewport()])
+        expect(topInset(target)).toBe(64)
+    })
+
+    it('still counts a header under a portal that is outside the target’s layer', () => {
+        withBar(76)
+        const header = pinned(() => rectOf(0, 64, 0, window.innerWidth), 'sticky')
+        const portal = placed(() => rectOf(0, 20, 0, window.innerWidth)) // a plain box straight under the body
+        const target = placed(() => rectOf(300, 30))
+        document.elementsFromPoint = rows([portal, 0, 20], [header, 0, 64])
+        expect(topInset(target)).toBe(64)
+    })
+
+    it('finds a footer that keeps a small gap above the bar, on the higher probe row', () => {
+        withBar(76)
+        const barTop = viewport() - 76
+        const footer = pinned(() => rectOf(barTop - 66, 56, 0, window.innerWidth), 'fixed') // ends 10 px above the bar
+        const target = placed(() => rectOf(300, 30))
+        document.elementsFromPoint = rows([footer, barTop - 66, barTop - 10])
+        expect(bottomInset(target)).toBe(barTop - 66)
+    })
+
+    it('does not count a sticky box that sticks to the top, as it passes the probe rows', () => {
+        withBar(76)
+        const barTop = viewport() - 76
+        const heading = pinned(() => rectOf(barTop - 40, 40, 0, window.innerWidth), 'sticky')
+        heading.style.top = '0px'
+        const target = placed(() => rectOf(300, 30))
+        document.elementsFromPoint = rows([heading, barTop - 40, barTop])
+        expect(bottomInset(target)).toBe(barTop)
+    })
+
+    it('does not count a side panel half the viewport tall or more', () => {
+        withBar(76)
+        const panel = pinned(() => rectOf(viewport() / 3, viewport(), 0, window.innerWidth), 'fixed')
+        const target = placed(() => rectOf(100, 30))
+        document.elementsFromPoint = rows([panel, viewport() / 3, viewport()])
+        expect(bottomInset(target)).toBe(viewport() - 76)
+    })
+
+    it("does not count a corner widget the target runs past, nor the kit's own Simulator pill", () => {
+        withBar(76)
+        const barTop = viewport() - 76
+        // A launcher in the bottom corner, over the right end of a wide input.
+        const launcher = pinned(() => rectOf(barTop - 56, 48, window.innerWidth - 80, 64), 'fixed')
+        const wide = placed(() => rectOf(barTop - 40, 30, 100, window.innerWidth - 120))
+        document.elementsFromPoint = rows([launcher, barTop - 56, barTop - 8])
+        expect(bottomInset(wide)).toBe(barTop)
+        // The Simulator pill sits on the bar, and over a narrow target beneath it: still not an app's footer.
+        const pill = pinned(() => rectOf(barTop - 40, 40, window.innerWidth - 160, 140), 'fixed')
+        pill.setAttribute('data-testid', 'simulator-pill')
+        const narrow = placed(() => rectOf(barTop - 36, 30, window.innerWidth - 140, 60))
+        document.elementsFromPoint = rows([pill, barTop - 40, barTop])
+        expect(bottomInset(narrow)).toBe(barTop)
+    })
+
+    it('makes a second move when the first brings a sticky footer over the target, and then it is clear', async () => {
+        withBar(76)
+        const barTop = viewport() - 76
+        const footer = pinned(() => rectOf(barTop - 56, 56, 0, window.innerWidth), 'sticky')
+        footer.style.bottom = '76px'
+        let top = 1200
+        let stuck = false
+        const target = placed(() => rectOf(top, 30))
+        // Below the fold, the form's footer has not stuck yet: nothing at the probe rows.
+        document.elementsFromPoint = (x, y) => (stuck ? rows([footer, barTop - 56, barTop])(x, y) : rows()(x, y))
+        const margins: string[] = []
+        target.scrollIntoView = (() => {
+            margins.push(target.style.scrollMarginBottom)
+            if (margins.length === 1) {
+                top = barTop - 8 - 30 // nearest: just above the bar, where the footer now sticks over it
+                stuck = true
+            } else top = barTop - 56 - 8 - 30
+        }) as typeof target.scrollIntoView
+        expect(await reveal(target)).toEqual({ scrolled: true, underBar: false, coveredBy: null })
+        expect(margins).toEqual([`${76 + 8}px`, `${76 + 56 + 8}px`])
+    })
+
+    it('does not blame a header when there is none', async () => {
+        withBar(76)
+        document.elementsFromPoint = rows()
+        const target = placed(() => rectOf(-200, 30))
+        target.scrollIntoView = vi.fn()
+        expect((await reveal(target)).coveredBy).not.toBe('header')
+    })
 })

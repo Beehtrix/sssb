@@ -117,17 +117,25 @@ function lastColumn(): number {
 }
 
 /**
- * Whether `hit` is in the layer `target` sits in: it or an ancestor (short of the body and the root) contains the target.
- * `elementsFromPoint` answers topmost first, so every hit after one in the target's layer is painted under that layer,
- * and hides nothing of the target. The body and the root contain everything, so they say nothing about layers.
+ * Whether `hit` is the target's own layer showing at that point: it or an ancestor (short of the body and the root)
+ * contains the target, and nothing between them is a fixed or sticky box of its own. `elementsFromPoint` answers topmost
+ * first, so every hit after such a one is painted under the target's layer, and hides nothing of it. A pinned box on the
+ * way up (a banner in the same app root as the target, a toolbar pinned inside the target's layer) is not the layer: it
+ * is painted over it, and the hits under it still count. The body and the root contain everything, so they say nothing
+ * about layers.
  */
 function inTargetsLayer(hit: Element, target: Element): boolean {
     for (let node: Element | null = hit; node; node = node.parentElement) {
         if (node === document.body || node === document.documentElement) return false
         if (node.contains(target)) return true
+        const position = getComputedStyle(node).position
+        if (position === 'fixed' || position === 'sticky') return false
     }
     return false
 }
+
+/** The kit's own Simulator chrome (its pill and its panel), which a demo always shows: never an app's footer. */
+const SIMULATOR_CHROME = '[data-testid="simulator-pill"], [data-testid="simulator-panel"]'
 
 /**
  * The app's fixed or sticky boxes at viewport row `y`, over the target's column (its left edge, middle and right edge),
@@ -179,13 +187,15 @@ const FOOTER_PROBES_PX = [1, 16]
 /**
  * Where the bottom edge's cover starts above `target`, as a viewport y (safeinsights/sssb#667): the top of the tour bar
  * (the viewport's foot with none), raised to the top of the highest fixed or sticky box an app pins to the bottom over
- * the target's column, just above the bar (a footer at `--sssb-tour-clearance`, `bottom` not `auto` for a sticky one;
- * not one the target sits in, nor one under the target's layer, nor a side panel), and to the root's
+ * the target's column, just above the bar (a footer at `--sssb-tour-clearance`, `bottom` not `auto` for a sticky one,
+ * running under the whole width of the target; not one the target sits in, nor one under the target's layer, nor a side
+ * panel, nor a corner widget, nor the kit's own Simulator pill or panel), and to the root's
  * `scroll-padding-bottom` when an app sets one. The bar's strip is not counted here: `freeBand` adds it.
  */
 export function bottomInset(target: Element): number {
     const height = viewportHeight()
     const bar = barTop(false)
+    const rect = target.getBoundingClientRect()
     const tops = FOOTER_PROBES_PX.flatMap((above) => {
         const y = Math.max(0, bar - above)
         return pinnedOver(
@@ -195,6 +205,10 @@ export function bottomInset(target: Element): number {
                 box.top <= y &&
                 box.bottom >= y &&
                 box.height < height / 2 &&
+                // A footer runs under the whole of the target: a box in a corner (a launcher, a toast) does not.
+                box.left <= rect.left + 0.5 &&
+                box.right >= rect.right - 0.5 &&
+                !node.closest(SIMULATOR_CHROME) &&
                 (getComputedStyle(node).position === 'fixed' || pinnedToBottom(node)),
         ).map((box) => box.top)
     })
@@ -345,7 +359,7 @@ function coverOf(target: Element): RevealCover | null {
     const header = rowsOf(rect, -Infinity, top)
     const footer = rowsOf(rect, bottom, bar)
     const underBar = rowsOf(rect, Math.max(bottom, bar), Infinity)
-    if (header > footer && header > underBar) return 'header'
+    if (top > 0.5 && header > footer && header > underBar) return 'header'
     return footer > underBar ? 'footer' : 'bar'
 }
 
@@ -431,8 +445,50 @@ function prefersReducedMotion(): boolean {
 const AIR_PX = 8
 
 /**
- * Reveal `target`: no scroll when it is in view, one move otherwise, then wait for that move to settle. Answers whether
- * it scrolled and whether the bar still covers it. The tour's own layers (the bar's Simulator button) are always in
+ * One move of `el` into `band`: a temporary `scroll-margin` that keeps it clear of both edges, `scrollIntoView`, and a
+ * wait for the scroll to settle. A hurry mid-scroll jumps to where the scroll was going. The app's own margins are put
+ * back however it ends. Never throws: a page without a layout engine just does not move.
+ */
+async function moveInto(
+    el: HTMLElement,
+    height: number,
+    band: { top: number; bottom: number },
+    instant: boolean,
+    hurry: () => boolean,
+): Promise<void> {
+    const styled = Boolean(el.style)
+    const foot = viewportHeight() - band.bottom
+    try {
+        if (styled)
+            holdMargins(
+                el,
+                `${Math.max(0, band.top - rootScrollPadding('top')) + AIR_PX}px`,
+                `${Math.max(0, foot - rootScrollPadding('bottom')) + AIR_PX}px`,
+            )
+        const move = (behavior: ScrollBehavior) =>
+            el.scrollIntoView({
+                block: height <= band.bottom - band.top ? 'nearest' : 'start',
+                inline: 'nearest',
+                behavior,
+            })
+        move(instant ? 'auto' : 'smooth')
+        await settle(el, !instant, hurry)
+        // Hurried mid-scroll: jump to where the scroll was going, and settle that.
+        if (!instant && hurry()) {
+            move('auto')
+            await settle(el, false, () => false)
+        }
+    } catch {
+        // no layout engine: nothing moved
+    } finally {
+        if (styled) releaseMargins(el)
+    }
+}
+
+/**
+ * Reveal `target`: no scroll when it is in view, one move otherwise (and a second when that move brought a pinned box
+ * over it, `moveInto`), each settled before it answers. Answers whether it scrolled and what still covers it
+ * (`RevealResult`). The tour's own layers (the bar's Simulator button) are always in
  * view. `instant` jumps rather than scrolls smoothly (the driver passes it while fast-forwarding a script). Never throws:
  * a page without a layout engine just answers that nothing moved.
  */
@@ -452,38 +508,17 @@ export async function reveal(target: Element, options: { instant?: () => boolean
     }
     // The move is sized by the two edges alone: an ancestor that clips the target moves with the scroll, so it
     // decides only whether the target is in view, never how far to scroll.
-    const band = freeBand(target)
     const el = target as HTMLElement
-    const styled = Boolean(el.style)
-    const foot = viewportHeight() - band.bottom
     // Fast, a fast-forward, and a viewer who asked for less motion jump: a smooth scroll takes the browser's own time,
     // whatever the speed control says.
     const instant = hurry() || prefersReducedMotion() || driverSpeed() < 0.25
-    try {
-        if (styled)
-            holdMargins(
-                el,
-                `${Math.max(0, band.top - rootScrollPadding('top')) + AIR_PX}px`,
-                `${Math.max(0, foot - rootScrollPadding('bottom')) + AIR_PX}px`,
-            )
-        const move = (behavior: ScrollBehavior) =>
-            el.scrollIntoView({
-                block: rect.height <= band.bottom - band.top ? 'nearest' : 'start',
-                inline: 'nearest',
-                behavior,
-            })
-        move(instant ? 'auto' : 'smooth')
-        await settle(target, !instant, hurry)
-        // Hurried mid-scroll: jump to where the scroll was going, and settle that.
-        if (!instant && hurry()) {
-            move('auto')
-            await settle(target, false, () => false)
-        }
-    } catch {
-        // no layout engine: nothing moved
-    } finally {
-        if (styled) releaseMargins(el)
-    }
+    const band = freeBand(target)
+    await moveInto(el, rect.height, band, instant, hurry)
+    // The move can bring an edge's box into play: a form's sticky footer sticks once the form scrolls into view, over
+    // the target the move just placed. One more move, sized by the band as it is now, clears it.
+    const now = freeBand(target)
+    if (coverOf(target) && (now.bottom < band.bottom - 0.5 || now.top > band.top + 0.5))
+        await moveInto(el, rect.height, now, instant || hurry(), hurry)
     const coveredBy = coverOf(target)
     return { scrolled: true, underBar: coveredBy === 'bar', coveredBy }
 }
