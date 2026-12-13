@@ -50,9 +50,10 @@ test('Back across a switch and a submission replays the tour, and the walkthroug
     await page.getByTestId('tour-next').click()
     await onStep(page, 2)
     await page.getByTestId('tour-back').click()
-    await expect(page.getByTestId('tour-replay-veil')).toBeVisible()
     await onStep(page, 1)
     await expect(page.getByTestId('tour-scene-reason')).toBeVisible()
+    // The start world again: the switch to Dana is undone (the replay to step 1 is too quick for its veil to be seen).
+    await expect(page.getByTestId('signed-in-as').filter({ hasText: 'Dana Okoye' })).toHaveCount(0)
 
     // On to step 4, past step 3's Next, which files an email into the desk. Back to step 3 replays the switch, step 2 and
     // step 3's script: the compose form is filled in again, and nothing is filed twice.

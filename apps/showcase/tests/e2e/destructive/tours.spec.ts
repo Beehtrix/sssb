@@ -178,6 +178,17 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
 for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-end')) {
     test('the whole ticket tour runs on the server host with nothing missed', async ({ page }) => {
         test.setTimeout(420_000)
+        // What the page did, in CI's log, so a failure here says where the tour went: each document the main frame
+        // loads, the engine's warnings, and the resume marker at each step.
+        const began = Date.now()
+        const note = (line: string) => console.log(`[tour +${Math.round((Date.now() - began) / 1000)}s] ${line}`)
+        page.on('framenavigated', (frame) => {
+            if (frame === page.mainFrame()) note(`navigated ${frame.url()}`)
+        })
+        page.on('console', (message) => {
+            if (message.type() === 'warning' || message.type() === 'error') note(`console ${message.text()}`)
+        })
+        const marker = () => page.evaluate(() => window.sessionStorage.getItem('app-simulator-tour')).catch(() => null)
         await signInAs(page, 'person-staff')
         await page.goto('/en/dashboard')
         await openSimulatorPanel(page)
@@ -188,9 +199,13 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
         await page.getByTestId('tour-next').click()
 
         for (let step = 1; step <= tour.steps.length; step += 1) {
-            await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step), {
-                timeout: coldRoute(90_000),
-            })
+            try {
+                await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step), {
+                    timeout: coldRoute(90_000),
+                })
+            } finally {
+                note(`step ${step}: marker ${await marker()}`)
+            }
             await expect(page.getByTestId('tour-bar'), `step ${step}: nothing missed`).toHaveAttribute(
                 'data-step-misses',
                 '0',
