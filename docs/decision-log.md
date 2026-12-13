@@ -14380,3 +14380,6 @@ clearance), 200px)` high. The 460 is the rest of a card with a job under its log
   writes two lines, so there is nothing to arrive after the viewer scrolls. The browser spec shrinks the log to 40 px and
   reads that its newest line is in view, and records the card's box on every frame to see it never changes.
 - **Sizes.** Showcase 1,134,136 to 1,135,590 (+1,454), starter 1,037,096 to 1,038,550, both under their budgets.
+- **A new internal module.** `follow-end.ts` is not in the `exports` map (an app has no use for it), so the count of
+  internal modules in `docs/adopting-reference.md` goes from 169 to 170: the public-surface test reads that sentence and
+  failed CI on it (a file this slice did not otherwise own).
