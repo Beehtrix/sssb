@@ -339,6 +339,23 @@ describe('the covered check', () => {
     })
 })
 
+describe('what keeps a lit target from view (safeinsights/sssb#667)', () => {
+    it("names an app's fixed header, not the tour bar, when it covers the target", async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        const header = placed(() => rectOf(0, 0, 64, 1024))
+        header.style.position = 'fixed'
+        const target = placed(() => rectOf(10, 60, 30))
+        target.scrollIntoView = vi.fn()
+        document.elementsFromPoint = (_x: number, y: number) => (y < 64 ? [header] : [target])
+        const report = vi.fn()
+        lightTarget(target, report)
+        await until(() => report.mock.calls.length > 0)
+        expect(report).toHaveBeenCalledWith('under a fixed header')
+        expect(report).toHaveBeenCalledTimes(1)
+    })
+})
+
 describe('useSpotlight', () => {
     it('finds its target again when the app replaces the lit node, without a second miss', async () => {
         setDriverSpeed(0.02)
