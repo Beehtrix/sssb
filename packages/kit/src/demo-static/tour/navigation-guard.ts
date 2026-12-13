@@ -10,7 +10,8 @@
  * - A reload passes: a host whose world lives in the page asks about that itself (`beforeunload`).
  * - The viewer's move (`userInitiated`: the browser's buttons, its keys, its address bar), and a traverse made while
  *   nothing of the tour is moving the page, is held when the browser lets the page cancel it, and reported as made when
- *   it does not (a traverse with no fresh user activation, a cross-document one the event cannot stop).
+ *   it does not (a traverse with no fresh user activation). One to another document passes: it may yet not happen (a
+ *   leave prompt answered "Stay"), and if it does, the page that loads takes the tour up from the resume marker.
  * - Everything else passes: the tour's own moves (an assign, a push or a replace, a synthetic click on a link) are never
  *   user-initiated, and a traverse the app makes while the ghost drives it (a "back" control of its own) is the tour's.
  *
@@ -23,7 +24,7 @@ export interface NavigateEventLike {
     readonly navigationType: string
     readonly userInitiated: boolean
     readonly cancelable: boolean
-    readonly destination: { readonly url: string; readonly key?: string | null }
+    readonly destination: { readonly url: string; readonly key?: string | null; readonly sameDocument?: boolean }
     preventDefault(): void
 }
 
@@ -55,7 +56,10 @@ export function judgeNavigate(event: Omit<NavigateEventLike, 'preventDefault'>, 
     if (event.navigationType === 'reload') return 'pass'
     const viewers = event.userInitiated || (event.navigationType === 'traverse' && !ownMoves)
     if (!viewers) return 'pass'
-    return event.cancelable ? 'hold' : 'moved'
+    if (event.cancelable) return 'hold'
+    // A move to another document the page cannot cancel may still not happen (a host's leave prompt answered "Stay"), and
+    // if it does, this page goes with it: the page that loads, or comes back from the cache, takes the tour up.
+    return event.destination.sameDocument === false ? 'pass' : 'moved'
 }
 
 /** The move a held event would have made. */

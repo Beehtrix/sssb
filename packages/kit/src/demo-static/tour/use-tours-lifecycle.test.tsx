@@ -1487,6 +1487,37 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         expect(byTestId('tour-report')).toBeNull()
     })
 
+    it("ends the tour with the reload notice when a static host's page comes back from the cache under another load's marker", async () => {
+        const mounted = await mount({ worldSurvivesReload: false })
+        await start(mounted, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({ tourId: 'light', idx: 1, misses: [], pageLoad: 'a-later-load' }),
+        )
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        expect(byTestId('tour-bar')).toBeNull()
+        expect(byTestId('tour-reload-notice')).not.toBeNull()
+        expect(marker()).toBeNull()
+    })
+
+    it("keeps the step's place where the tour's own late move left it, so a remount there resumes", async () => {
+        const mounted = await mount()
+        await start(mounted, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        // A route the step's own click changes a render later (#527): within one poll of the script's end.
+        window.location.hash = '#/a-later'
+        await until(() => (marker() as { place?: string } | null)?.place?.endsWith('#/a-later') === true, 3_000)
+        expect(byTestId('tour-derailed')).toBeNull()
+        mounted.unmount()
+        await mount()
+        await until(() => step() === '1' && !driver.isDriving())
+        await act(() => sleep(200))
+        expect(byTestId('tour-derailed')).toBeNull()
+    })
+
     it('resumes as before on a remount where its step left the page', async () => {
         const first = await mount()
         await start(first, 'light')

@@ -70,6 +70,16 @@ describe('judgeNavigate', () => {
         ).toBe('hold')
     })
 
+    it('lets a move to another document it cannot cancel pass: the page may stay ("Stay"), or go and take the tour up', () => {
+        const away = { ...back, sameDocument: false }
+        expect(
+            judgeNavigate(
+                { navigationType: 'traverse', userInitiated: true, cancelable: false, destination: away },
+                false,
+            ),
+        ).toBe('pass')
+    })
+
     it('holds an address edit within the document, and lets a reload pass (the host asks about that itself)', () => {
         const edit = { userInitiated: true, cancelable: true, destination: back }
         expect(judgeNavigate({ ...edit, navigationType: 'push' }, false)).toBe('hold')

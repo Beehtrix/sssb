@@ -1949,6 +1949,8 @@ export function useTours(
     function recover() {
         setDerailed(false)
         if (!tour || replayTo !== null) return
+        // The viewer is bringing the story back on this page: what misses from here on is the tour's.
+        unloadingRef.current = false
         const tourId = tour.id
         if (introUp) {
             if (replayable(tour, missesRef.current)) void backToIntro(tourId)
@@ -1983,9 +1985,19 @@ export function useTours(
         runTokenRef.current += 1
         cancelScript()
         hideCursor()
+        // The `beforeunload` that left this page marked it on its way out: it is back, and what misses now is the tour's.
+        unloadingRef.current = false
         const stored = readResumeMarker()
         if (!stored || !appTours.some((candidate) => candidate.id === stored.tourId)) {
             end(0, false)
+            return
+        }
+        // Another page load's marker, on a host whose world lives in the page: this page's world is not the one that
+        // marker's steps were built on, as after a reload (safeinsights/sssb#619).
+        if (!worldSurvivesReload && stored.pageLoad !== PAGE_LOAD_ID) {
+            end(0, false)
+            writeResumeMarker(null)
+            setReloadNotice(true)
             return
         }
         carryMarker(stored)
@@ -2143,7 +2155,19 @@ export function useTours(
             const here = window.location.href
             if (here === derailBaseRef.current) return
             derailBaseRef.current = here
-            if (previous - quietSinceRef.current <= DERAIL_POLL_MS) return
+            if (previous - quietSinceRef.current <= DERAIL_POLL_MS) {
+                // The tour's own move, landed after its script ended: that is where the step stands now, and the place
+                // a remount measures from (safeinsights/sssb#665), while the marker still names the step.
+                stepLocationRef.current = here
+                const settled = settledRef.current
+                if (settled && settled.idx === idxRef.current) {
+                    settledRef.current = { idx: settled.idx, at: here }
+                    const current = readResumeMarker()
+                    if (current?.idx === settled.idx && current.place !== undefined && !current.replay)
+                        writeResumeMarker({ ...current, place: here })
+                }
+                return
+            }
             setDerailed(true)
         }, DERAIL_POLL_MS)
         return () => clearInterval(id)

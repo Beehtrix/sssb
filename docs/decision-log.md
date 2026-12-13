@@ -14424,3 +14424,13 @@ statements of this log's own among them:
 - **Migration 0031's entry is `required`**, for an app that machines call: until the database is migrated the new server
   answers each of them a 500. Rejected: a server that tolerates the missing column, which would hide a missed migration
   and needs an error check of its own on each transport.
+- **Review round 2 (2026-12-13).** An Opus reviewer found no defect at MEDIUM or above, and four LOWs, all fixed:
+    - **A static host's page back from the cache under another page load's marker** ends the tour with the reload notice,
+      as a mount after a reload does, rather than resuming that marker's steps on this page's world.
+    - **A page back from the cache, and a recovery,** clear the "page on its way out" flag a `beforeunload` left, so their
+      misses are not dropped from the run report.
+    - **The tour's own late move** (a route that lands a render after its script, #527) moves the step's place with it, so
+      a remount there resumes rather than coming up derailed.
+    - **A move to another document the page cannot cancel passes** rather than derailing: a leave prompt answered "Stay"
+      keeps the page, and a page that does go is taken up by the page that loads (or comes back from the cache).
+    - Phase 1 ends here: round 2 found nothing at MEDIUM or above.
