@@ -128,7 +128,10 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
     - the bar: `--sssb-tour-bar-bg`, `--sssb-tour-bar-fg`, `--sssb-tour-bar-muted`, `--sssb-tour-bar-border`, and
       `--sssb-tour-bar-height` (default `76px`), the bar's whole height on every step. A longer narration scrolls inside
       it, and what a step says besides the narration (the derail hint, a miss) sits in a strip above it. The page keeps
-      that much clear under the bar, so size it for two lines of narration and no more;
+      that much clear under the bar, so size it for two lines of narration and no more (on a screen narrower than 720px
+      the narration takes a row of its own above the buttons, and the bar grows to hold both);
+    - the bar's status lines: `--sssb-tour-status-warn` (the derail hint), `--sssb-tour-status-bad` (a miss) and
+      `--sssb-tour-status-ok` (a clean run), set with the bar's colours, since they are drawn on it;
     - the page: `--sssb-tour-scrim` (the dim behind a spotlight), `--sssb-tour-halo` (the ring on the target) and
       `--sssb-tour-cursor-ring` (the click's ring);
     - the dialogs and cards: `--sssb-tour-dialog-bg`, `--sssb-tour-dialog-fg`, `--sssb-tour-dialog-muted`,
@@ -137,8 +140,6 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
       simulated-email banner), and the outside-the-app frame's `--sssb-tour-outside-border` (the dashed border),
       `--sssb-tour-outside-stripe` (the stripes in its margin), `--sssb-tour-outside-badge-bg` and
       `--sssb-tour-outside-badge-fg` (the "Outside the app" badge).
-
-    Status colours (a miss's red, the report's teal) stay as they are.
 
 10. **Pace.** The viewer picks Slow, Normal or Fast on the Tours tab (and on the tour bar, on a screen wide enough).
     A tour that should read slower or quicker than the kit's Normal sets its own, in milliseconds at Normal:
