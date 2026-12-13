@@ -70,6 +70,34 @@ vi.mock('@sssb/app-config/tours', () => ({
                 { textKey: 'probe.one', script: [['showActor', { actor: 'fixture-worker', titleKey: 'probe.actor' }]] },
             ],
         },
+        {
+            // An actor at work only on the first step: Back from the third replays it, the world rebuilt first.
+            id: 'actor-early',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [['showActor', { actor: 'fixture-early', titleKey: 'probe.actor' }]],
+                    advance: [['pause', 10]],
+                },
+                { textKey: 'probe.two', advance: [['pause', 10]] },
+                { textKey: 'probe.one' },
+            ],
+        },
+        {
+            // An opening page, then an actor at work on the first step: Back from it returns to the page.
+            id: 'actor-intro',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            intro: { textKey: 'probe.one' },
+            steps: [
+                { textKey: 'probe.one', script: [['showActor', { actor: 'fixture-first', titleKey: 'probe.actor' }]] },
+                { textKey: 'probe.two' },
+            ],
+        },
     ] satisfies TourDefinition[],
 }))
 
@@ -119,14 +147,27 @@ afterEach(() => {
 
 /** The engine over a world whose jobs the test controls; `onStart` is the app button the first step's Next presses. */
 async function mount(
-    options: { jobs?: () => WorldJobLike[]; onStart?: () => void; speed?: string | null; snapshot?: boolean } = {},
+    options: {
+        jobs?: () => WorldJobLike[]
+        onStart?: () => void
+        speed?: string | null
+        /** Build the world (as a host's reset does); a function is told each time it is asked. */
+        snapshot?: boolean | (() => void)
+    } = {},
 ) {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     if (options.speed !== null) window.localStorage.setItem('app-simulator-tour-fast', options.speed ?? 'true')
     const handle = {} as { current: ToursHandle }
     function Probe() {
         handle.current = useTours({
-            ...(options.snapshot ? { onSnapshot: () => true } : {}),
+            ...(options.snapshot
+                ? {
+                      onSnapshot: () => {
+                          if (typeof options.snapshot === 'function') options.snapshot()
+                          return true
+                      },
+                  }
+                : {}),
             stage: {
                 people: () => [viewer],
                 viewpoint: () => viewer.key,
@@ -362,6 +403,46 @@ describe('the hold across a resume and a replay (safeinsights/sssb#624)', () => 
         await act(() => sleep(100))
         expect(heldByTour('fixture-courier')).toBe(false)
     })
+
+    it('holds the first step’s actor again when Back returns to the opening page', async () => {
+        const handle = await mount({ snapshot: true })
+        await act(async () => {
+            handle.current.tab!.onStart('actor-intro')
+        })
+        await until(() => byTestId('tour-intro') !== null)
+        expect(heldByTour('fixture-first')).toBe(true)
+        await next()
+        await until(() => byTestId('tour-stage-actor') !== null)
+        expect(heldByTour('fixture-first')).toBe(false)
+        await act(async () => {
+            byTestId('tour-back')!.click()
+        })
+        await until(() => byTestId('tour-intro') !== null && byTestId('tour-stage-actor') === null)
+        expect(byTestId('tour-intro')).not.toBeNull()
+        expect(heldByTour('fixture-first')).toBe(true)
+    }, 20_000)
+
+    it('holds the replayed step’s actor while Back rebuilds the world', async () => {
+        // The actor is shown only on the first step, which Back from the third replays.
+        const heldWhileBuilding: boolean[] = []
+        const handle = await mount({ snapshot: () => heldWhileBuilding.push(heldByTour('fixture-early')) })
+        await act(async () => {
+            handle.current.tab!.onStart('actor-early')
+        })
+        await until(() => byTestId('tour-stage-actor') !== null)
+        await next()
+        await until(() => step() === '2')
+        await next()
+        await until(() => step() === '3')
+        expect(heldByTour('fixture-early')).toBe(false)
+        await act(async () => {
+            byTestId('tour-back')!.click()
+        })
+        await until(() => heldWhileBuilding.length === 2, 10_000)
+        // The start's build, and the replay's: both with that actor held.
+        expect(heldWhileBuilding).toEqual([true, true])
+        await until(() => step() === '2' && !byTestId('tour-next')!.hasAttribute('data-loading'), 20_000)
+    }, 40_000)
 
     it("lets a replayed step's actor work though a later step shows it again", async () => {
         // A fake actor: it works, then idles, only while the tour does not hold it.

@@ -1137,12 +1137,15 @@ export function useTours(
         hideCursor()
         runTokenRef.current += 1
         setReplayTo(null)
+        setReplayStep(-1)
         restoreSpeed()
         ranRef.current = null
         setAdvancing(false)
         setActiveId(tourId)
         setIdx(0)
         setIntroUp(true)
+        // The opening page: the first step's cards are all to come, so its actors are held.
+        markShown(-1, undefined, 0)
         setDerailed(false)
         setGuardPrompt(false)
         setStarting(false)
@@ -1168,6 +1171,7 @@ export function useTours(
         const token = (runTokenRef.current += 1)
         // A replay that was under way has handed over (or was abandoned): the veil lifts and the viewer's speed is back.
         setReplayTo(null)
+        setReplayStep(-1)
         restoreSpeed()
         // Where the step begins (Back returns here without replaying), unless a remount carries on its script mid-way.
         if (from === 0) entriesRef.current = { ...entriesRef.current, [String(next)]: window.location.href }
@@ -1266,6 +1270,7 @@ export function useTours(
         hideCursor()
         writeResumeMarker(null)
         setReplayTo(null)
+        setReplayStep(-1)
         restoreSpeed()
         ranRef.current = null
         setReport(withReport ? { steps: stepsRun, misses: missesRef.current } : null)
@@ -1475,6 +1480,9 @@ export function useTours(
         setSpotlight(null)
         setAdvancing(true)
         setReplayTo(0)
+        // The first step's actors are held again from here, through the build and the opening page, as at a start.
+        setReplayStep(-1)
+        markShown(-1, undefined, 0)
         ranRef.current = null
         baselinesRef.current = {}
         baselinePendingRef.current = null
@@ -1537,6 +1545,9 @@ export function useTours(
         setSpotlight(null)
         setAdvancing(true)
         setReplayTo(to)
+        // The hold is the first replayed step's from now on, through the world's build, as a start's is.
+        setReplayStep(from)
+        markShown(from, target.steps[from]?.script, scriptFrom)
         setDriverSpeed(REPLAY_SPEED)
         ranRef.current = null
         const replayMarker = (at: number): ResumeMarker => ({ ...markerFor(tourId, at), replay: { to } })
@@ -1667,6 +1678,7 @@ export function useTours(
         const claim = claimDriver(() => {
             runTokenRef.current += 1
             setReplayTo(null)
+            setReplayStep(-1)
             setActiveId(null)
             setIdx(-1)
             setIntroUp(false)
