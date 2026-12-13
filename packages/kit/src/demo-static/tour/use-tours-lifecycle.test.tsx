@@ -554,7 +554,7 @@ describe('useTours, a replay and what runs around it (safeinsights/sssb#614)', (
             JSON.stringify({ tourId: 'replay-switch', idx: 0, misses: [], baselines: {}, replay: { to: 1 } }),
         )
         const select = vi.fn(async () => true)
-        await mount({ select, peopleAfter: 400, onSnapshot: () => true })
+        await mount({ select, peopleAfter: 1_500, onSnapshot: () => true })
         await until(() => step() === '2' && byTestId('tour-replay-veil') === null && !driver.isDriving())
         expect(select).toHaveBeenCalledWith('person:person-a')
         expect(missTargets()).toEqual([])
