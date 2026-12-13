@@ -121,18 +121,28 @@ export function useSpotlight({
             return
         }
         let mine: LightRequest | null = null
+        let found = false
         const deadline = Date.now() + SPOTLIGHT_TIMEOUT_MS
+        const report = (why: string) => addMiss({ action: 'spotlight', target: `${spotlight} (${why})` })
         const poll = setInterval(() => {
+            // Lit, the poll goes on watching: an app that replaces the lit node (a keyed re-render on a refetch) gets the
+            // light on its new one, never a hole sized to a detached element.
+            if (mine?.target.isConnected) return
             const el = document.querySelector<HTMLElement>(spotlight)
             if (!el) {
-                if (Date.now() > deadline) {
+                // Gone after it was lit: the light goes out until the new node arrives (no second miss).
+                if (mine) {
+                    releaseLight(mine)
+                    mine = null
+                } else if (!found && Date.now() > deadline) {
                     clearInterval(poll)
                     addMiss({ action: 'spotlight', target: spotlight })
                 }
                 return
             }
-            clearInterval(poll)
-            mine = lightTarget(el, (why) => addMiss({ action: 'spotlight', target: `${spotlight} (${why})` }))
+            if (mine) releaseLight(mine)
+            found = true
+            mine = lightTarget(el, report)
             setSpotlit(true)
         }, SPOTLIGHT_POLL_MS)
         return () => {

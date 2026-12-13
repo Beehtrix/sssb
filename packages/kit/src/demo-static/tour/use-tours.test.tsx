@@ -10,7 +10,7 @@ import type { MailItem } from '../../components/simulator/mail-app'
 import enFramework from '../../i18n/messages/en.json'
 import * as driver from './driver'
 import { setDriverSpeed } from './pace'
-import { useTours, type ToursHandle } from './use-tours'
+import { isOwnPlace, useTours, type ToursHandle } from './use-tours'
 
 /**
  * Exit while a step's advance script runs ends the tour: the pending Next must not re-open it on the next step. And
@@ -1706,5 +1706,17 @@ describe('useTours, the cast switcher keeps its tiles the same (safeinsights/sss
         expect(email.querySelectorAll('wbr')).toHaveLength(3)
         expect(email.style.overflowWrap).toBe('anywhere')
         expect(email.style.wordBreak).toBe('')
+    })
+})
+
+describe('isOwnPlace', () => {
+    it("takes back from the marker only a place on this page's own origin and scheme, never one Back must not follow", () => {
+        const here = window.location
+        expect(isOwnPlace(here.href)).toBe(true)
+        expect(isOwnPlace(`${here.origin}/somewhere#/route`)).toBe(true)
+        expect(isOwnPlace('javascript:alert(1)')).toBe(false)
+        expect(isOwnPlace('https://elsewhere.example.test/')).toBe(false)
+        expect(isOwnPlace('data:text/html,<p>')).toBe(false)
+        expect(isOwnPlace('not a url')).toBe(false)
     })
 })

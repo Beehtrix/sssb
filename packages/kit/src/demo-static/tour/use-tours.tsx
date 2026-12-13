@@ -10,12 +10,21 @@ import type { MailItem } from '../../components/simulator/mail-app'
 import type { Person } from '../../components/simulator/people-app'
 import type { SimulatorFocus } from '../../components/simulator/simulator-panel'
 import type { ToursAppProps } from '../../components/simulator/tours-app'
-import type { TourAction, TourDefinition, TourEmailMatch, TourMiss, TourOutside, TourStep } from './contracts'
+import type {
+    TourAction,
+    TourCastMember,
+    TourDefinition,
+    TourEmailMatch,
+    TourMiss,
+    TourOutside,
+    TourStep,
+} from './contracts'
 import {
     cancelScript,
     isDriverPaused,
     setDriverPaused,
     claimDriver,
+    holdsDriver,
     hideCursor,
     isDriving,
     pendingStart,
@@ -319,10 +328,29 @@ function readBaselines(value: unknown): StageBaselines {
     return baselines
 }
 
+/**
+ * Whether a place read back from the marker is one of this page's own: Back navigates to it, so a value written by
+ * anything else on the origin (a `javascript:` URL, another site) is never followed.
+ */
+export function isOwnPlace(at: string): boolean {
+    try {
+        const url = new URL(at)
+        const here = window.location
+        return (
+            ['http:', 'https:', 'file:'].includes(url.protocol) &&
+            url.protocol === here.protocol &&
+            url.origin === here.origin
+        )
+    } catch {
+        return false
+    }
+}
+
 function readEntries(value: unknown): Record<string, string> {
     const entries: Record<string, string> = {}
     if (typeof value !== 'object' || value === null) return entries
-    for (const [step, at] of Object.entries(value)) if (/^\d+$/.test(step) && typeof at === 'string') entries[step] = at
+    for (const [step, at] of Object.entries(value))
+        if (/^\d+$/.test(step) && typeof at === 'string' && isOwnPlace(at)) entries[step] = at
     return entries
 }
 
@@ -1261,11 +1289,16 @@ export function useTours(
                 if (step.switchTo) {
                     // A host that has just reloaded may not have its people yet: the scene waits for them a moment.
                     const presses = nextPressesRef.current
-                    void peopleLoaded().then(() => {
-                        // Not once the viewer has pressed Next: the switch is then under way, and its own stage is up.
-                        if (runTokenRef.current === token && nextPressesRef.current === presses)
-                            openScene(target, step, next)
-                    })
+                    const open = (): void => {
+                        void peopleLoaded().then(() => {
+                            // Not once the viewer has pressed Next: the switch is then under way, and its own stage is up.
+                            if (runTokenRef.current !== token || nextPressesRef.current !== presses) return
+                            // People still to come (a slow first summary): keep waiting, rather than call the pick missing.
+                            if ((sourceRef.current?.people().length ?? 1) === 0) open()
+                            else openScene(target, step, next)
+                        })
+                    }
+                    open()
                 }
                 // The ghost leaves focus where it typed. Take it back to the page, so a key the viewer presses next
                 // scrolls rather than reaching the app's field (the guard holds it either way); the value stays.
@@ -1298,6 +1331,13 @@ export function useTours(
 
     /** Where a resume marker stands: the tour's opening page, or a step. */
     function resumeAt(marker: ResumeMarker) {
+        // A marker naming a step its tour no longer has (the tour was edited since) resumes nothing, and is cleared, so a
+        // later mount does not stop on it too.
+        const steps = appTours.find((candidate) => candidate.id === marker.tourId)?.steps.length ?? 0
+        if (marker.idx < 0 || marker.idx >= steps || (marker.replay && marker.replay.to >= steps)) {
+            writeResumeMarker(null)
+            return
+        }
         // A marker from a tour that has since lost its opening page resumes on its first step.
         const hasIntro = appTours.some((candidate) => candidate.id === marker.tourId && candidate.intro)
         if (marker.intro && marker.idx === 0 && hasIntro) {
@@ -1330,6 +1370,21 @@ export function useTours(
         // engine another mount idled takes the driver back before it touches the world.
         const token = (runTokenRef.current += 1)
         holdDriver()
+        // A tour already running (an app's `startTour` takes it over) stops here: its script, its stage, its bar and its
+        // Next, so nothing of it acts on the world this start is about to build.
+        cancelScript()
+        hideCursor()
+        clearStage()
+        restoreSpeed()
+        setActiveId(null)
+        setIdx(-1)
+        setIntroUp(false)
+        setAdvancing(false)
+        setSpotlight(null)
+        setDerailed(false)
+        setGuardPrompt(false)
+        setReplayTo(null)
+        setReplayStep(-1)
         missesRef.current = []
         setMisses([])
         setReport(null)
@@ -1417,10 +1472,25 @@ export function useTours(
         }
         if (advance) {
             setSpotlight(null) // the vignette lifts before the cursor clicks through it
-            await runScript(advance, (miss) => addMiss(miss, idx), {
-                phase: 'advance',
-                stage: bridgeFor(tour, idx, 'advance'),
-            })
+            // On a host that reloads on a world change, an advance whose press starts the page unloading stops there: the
+            // next step would otherwise run (and miss) on the document being replaced, and the marker already names it.
+            const stop = () => {
+                runTokenRef.current += 1
+                cancelScript()
+            }
+            if (worldSurvivesReload) {
+                window.addEventListener('beforeunload', stop)
+                window.addEventListener('pagehide', stop)
+            }
+            try {
+                await runScript(advance, (miss) => addMiss(miss, idx), {
+                    phase: 'advance',
+                    stage: bridgeFor(tour, idx, 'advance'),
+                })
+            } finally {
+                window.removeEventListener('beforeunload', stop)
+                window.removeEventListener('pagehide', stop)
+            }
         }
         // Exit (or anything else that moved the tour) while this awaited: that already settled the tour.
         if (runTokenRef.current !== token) return
@@ -1460,13 +1530,16 @@ export function useTours(
      * the page in a state the step before it never had (a panel closed, a row toggled), so only a replay brings the step
      * back as it was. A tour that cannot replay (no start world to build again, or one this run already failed to build)
      * goes back `light`ly to a step whose Next changes nothing (no `advance`, no switch), since nothing has changed the
-     * world since that step began; across any other Next, Back is off.
+     * world since that step began; across any other Next, Back is off. So it is into a step that shows an actor at work:
+     * the work it showed is done, and its card would open on an actor with nothing left to do.
      */
     function backKind(target: TourDefinition, at: number, runMisses: StepMiss[]): 'intro' | 'light' | 'replay' | null {
         if (at <= 0) return target.intro ? 'intro' : null
         const startFailed = runMisses.some((miss) => miss.step === 0 && miss.action === 'snapshot')
         if (target.snapshot && onSnapshot && !startFailed) return 'replay'
-        return stepAdvance(target.steps[at - 1]) ? null : 'light'
+        const into = target.steps[at - 1]
+        if (stepAdvance(into) || into?.script?.some((action) => action[0] === 'showActor')) return null
+        return 'light'
     }
 
     /**
@@ -1720,10 +1793,15 @@ export function useTours(
             writeResumeMarker(null)
             setReloadNotice(true)
         } else if (marker && resumable && starting) {
-            // A start was in flight when this engine mounted: resume once its world is built, with its miss.
+            // A start was in flight when this engine mounted: resume once its world is built, with its miss. Meanwhile the
+            // page is guarded and says "Preparing…", and the tour's actors stay held, as under the engine that began it.
             const token = runTokenRef.current
+            const building = appTours.find((candidate) => candidate.id === marker.tourId)
+            setStarting(true)
+            if (building) ownedHold(settingsOwner, heldActors(building, Math.max(marker.idx, 0), new Set()))
             void starting.then((miss) => {
                 if (runTokenRef.current !== token) return
+                setStarting(false)
                 const current = readResumeMarker()
                 if (current) carryMarker(current)
                 if (miss) addMiss(miss, 0)
@@ -1881,8 +1959,12 @@ export function useTours(
     useEffect(() => {
         // The prompt pauses the ghost where it is: a script that went on typing would pull focus out of the dialog,
         // and one that went on clicking would change the world while the viewer is being asked.
+        // Only the engine that drives holds the page's scripts: an idled one leaves the live one's prompt alone.
+        if (!holdsDriver(claimRef.current)) return
         setDriverPaused(touring && guardPrompt)
-        return () => setDriverPaused(false)
+        return () => {
+            if (holdsDriver(claimRef.current)) setDriverPaused(false)
+        }
     }, [touring, guardPrompt])
 
     useEffect(() => {
@@ -2014,7 +2096,7 @@ export function useTours(
         setSpeed(value)
         speedRef.current = value
         // A replay keeps its own speed until it hands over; the choice then takes effect.
-        if (replayToRef.current === null) setDriverSpeed(TOUR_SPEEDS[value])
+        if (replayToRef.current === null && holdsDriver(claimRef.current)) setDriverSpeed(TOUR_SPEEDS[value])
         try {
             window.localStorage.setItem(SPEED_KEY, value)
         } catch {
@@ -2066,22 +2148,25 @@ export function useTours(
     // The cast switcher's tiles: who each cast member is in the world (name, address), and their part in this tour.
     const viewpoint = source?.viewpoint() ?? null
     const rich = (key: string) => t.rich(key, { b: (chunks) => <b>{chunks}</b> })
+    // Each cast member as the world has them (name, address) with their part in this tour; one the world lacks is left out.
+    const castRows = (members: readonly TourCastMember[]) =>
+        members.flatMap((member) => {
+            const row = source?.people().find((candidate) => candidate.key === `person:${member.person}`)
+            return row
+                ? [
+                      {
+                          person: member.person,
+                          name: row.name ?? row.email,
+                          email: row.email,
+                          role: t(member.roleKey),
+                          key: row.key,
+                      },
+                  ]
+                : []
+        })
     const castTiles =
         castStage && tour?.cast && source
-            ? tour.cast.flatMap((member) => {
-                  const row = source.people().find((candidate) => candidate.key === `person:${member.person}`)
-                  return row
-                      ? [
-                            {
-                                person: member.person,
-                                name: row.name ?? row.email,
-                                email: row.email,
-                                role: t(member.roleKey),
-                                current: viewpoint === row.key,
-                            },
-                        ]
-                      : []
-              })
+            ? castRows(tour.cast).map(({ key, ...tile }) => ({ ...tile, current: viewpoint === key }))
             : null
     const castView: CastStageView | null =
         castTiles && castStage
@@ -2103,19 +2188,12 @@ export function useTours(
                   summary: t(tour.summaryKey),
                   text: rich(tour.intro.textKey),
                   steps: tour.steps.length,
-                  cast: (tour.cast ?? []).flatMap((member) => {
-                      const row = source?.people().find((candidate) => candidate.key === `person:${member.person}`)
-                      return row
-                          ? [
-                                {
-                                    person: member.person,
-                                    name: row.name ?? row.email,
-                                    email: row.email,
-                                    role: t(member.roleKey),
-                                },
-                            ]
-                          : []
-                  }),
+                  cast: castRows(tour.cast ?? []).map(({ person, name, email, role }) => ({
+                      person,
+                      name,
+                      email,
+                      role,
+                  })),
               }
             : null
 

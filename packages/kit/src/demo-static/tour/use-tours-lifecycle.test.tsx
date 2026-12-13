@@ -27,6 +27,17 @@ const click = (testId: string) => ['click', `[data-testid="${testId}"]`] as ['cl
 vi.mock('@sssb/app-config/tours', () => ({
     tours: [
         {
+            // No start world, and its second step shows an actor at work: Back into that step stays off.
+            id: 'light-actor',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', script: [['click', '[data-testid="app-hash-a"]']] },
+                { textKey: 'probe.two', script: [['showActor', { actor: 'probe-actor', titleKey: 'probe.title' }]] },
+                { textKey: 'probe.one' },
+            ],
+        },
+        {
             // Light Back: no step changes the world on Next; each script moves the hash route.
             id: 'light',
             titleKey: 'probe.title',
@@ -1063,5 +1074,62 @@ describe('useTours, an engine letting go (safeinsights/sssb#582), and frames (R6
         await start(mounted, 'guarded')
         await press('tour-exit')
         expect(byTestId('app-frame')!.hasAttribute('inert')).toBe(true)
+    })
+})
+
+describe('useTours, the branch review', () => {
+    it('stops a Next whose press starts the page unloading, on a host that reloads, rather than run the next step', async () => {
+        const mounted = await mount({
+            onSnapshot: () => true,
+            onSend: () => window.dispatchEvent(new Event('beforeunload')),
+        })
+        await start(mounted, 'replay')
+        vi.mocked(driver.runScript).mockClear()
+        await press('tour-next')
+        await act(() => sleep(1_500))
+        // The advance pressed once; nothing of step 2 ran on the document being replaced, and the marker names it.
+        expect(mounted.counts.send).toBe(1)
+        expect(scriptsRun().filter((run) => run.phase === 'script')).toEqual([])
+        expect(marker()).toMatchObject({ idx: 1 })
+    }, 30_000)
+
+    it('keeps Back off into a step that showed an actor at work, for a tour with no start world', async () => {
+        const mounted = await mount()
+        await start(mounted, 'light-actor')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        expect(byTestId('tour-back')!.hasAttribute('disabled')).toBe(true)
+        expect(mounted.counts.go).toBe(0)
+    })
+
+    it('clears a marker that names a step its tour no longer has, and resumes nothing', async () => {
+        window.sessionStorage.setItem('app-simulator-tour', JSON.stringify({ tourId: 'light', idx: 9 }))
+        await mount()
+        await act(() => sleep(200))
+        expect(step()).toBeNull()
+        expect(marker()).toBeNull()
+    })
+
+    it("stops a running tour's script and bar when another start takes over, while its world builds", async () => {
+        let build: (made: boolean) => void = () => undefined
+        const mounted = await mount({
+            onSnapshot: () =>
+                new Promise<boolean>((resolve) => {
+                    build = resolve
+                }),
+        })
+        await start(mounted, 'light')
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('replay')
+        })
+        // The first tour's bar and Next are gone: only the start's "Preparing…" shows while the world builds.
+        expect(byTestId('tour-next')).toBeNull()
+        expect(byTestId('tour-preparing')).not.toBeNull()
+        expect(driver.isDriving()).toBe(false)
+        await act(async () => build(true))
+        await until(() => step() === '1' && !driver.isDriving())
+        expect(JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!)).toMatchObject({ tourId: 'replay' })
     })
 })

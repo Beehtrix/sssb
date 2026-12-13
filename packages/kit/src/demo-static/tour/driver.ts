@@ -69,6 +69,11 @@ export function reclaimDriver(claim: DriverClaim) {
     engine = claim
 }
 
+/** Whether `claim` is the engine that drives now. */
+export function holdsDriver(claim: DriverClaim | null): boolean {
+    return claim !== null && engine === claim
+}
+
 /** An engine unmounts: if it still holds the driver, its script is cancelled and the cursor hidden. Answers whether it
  *  held it (an engine another mount idled holds nothing to give back). */
 export function releaseDriver(claim: DriverClaim): boolean {

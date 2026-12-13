@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setDriverSpeed } from './pace'
-import { holePath, isCovered, lightTarget, mayGlide, releaseLight, SpotlightScrim } from './spotlight'
+import { holePath, isCovered, lightTarget, mayGlide, releaseLight, SpotlightScrim, useSpotlight } from './spotlight'
 
 /**
  * The light (safeinsights/sssb#616): one dim with a hole that follows its target, never restyling it, fading between
@@ -305,5 +305,40 @@ describe('the covered check', () => {
         lightTarget(target, report)
         await until(() => report.mock.calls.length > 0)
         expect(report).toHaveBeenCalledWith('covered')
+    })
+})
+
+describe('useSpotlight', () => {
+    it('finds its target again when the app replaces the lit node, without a second miss', async () => {
+        setDriverSpeed(0.02)
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        const misses: string[] = []
+        function Lit() {
+            useSpotlight({
+                spotlight: '[data-testid="lit"]',
+                touring: true,
+                addMiss: (miss) => misses.push(miss.target),
+            })
+            return <SpotlightScrim lit />
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        root = createRoot(container)
+        const first = placed(() => rectOf(120, 40), { 'data-testid': 'lit' })
+        await act(async () => {
+            root!.render(
+                <MantineProvider>
+                    <Lit />
+                </MantineProvider>,
+            )
+        })
+        await until(() => scrim().style.clipPath.includes('M44 114'))
+        expect(scrim().style.clipPath).toContain('M44 114')
+        // A keyed re-render: the node goes, and a new one with the same hook arrives somewhere else.
+        first.remove()
+        placed(() => rectOf(300, 40), { 'data-testid': 'lit' })
+        await until(() => scrim().style.clipPath.includes('M44 294'))
+        expect(scrim().style.clipPath).toContain('M44 294')
+        expect(misses).toEqual([])
     })
 })
