@@ -8,8 +8,9 @@ import { withServiceCaller } from '../../../../respond'
 
 /**
  * The worker has sent the job's result: 200 `{ resultKey, size }`, the key it then reports with the job's
- * completion (../../status). Nothing is recorded here, so asking twice is harmless: the same upload gives the same key,
- * and the status report's state machine takes one completion.
+ * completion (../../status). Nothing is recorded here, and asking twice is harmless: the job's id names its
+ * uploads, every key this answers stays good, and the one that counts is the key the job completes with, which the
+ * status report's state machine takes once.
  */
 export const POST = withServiceCaller<{ id: string }>(async ({ identity, actor, params }) => {
     const id = requireUuidParam(params.id)

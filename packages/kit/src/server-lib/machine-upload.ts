@@ -22,9 +22,14 @@ import type { StoragePort, StoredObjectInfo, UploadTarget } from '../ports/stora
  *   many uploads and confirms race. (Not a key made from the version's etag: S3's is the MD5 of the bytes, and a caller
  *   can make two files that share one.)
  *
- * Confirm answers the same for the same upload however often it is asked, so a route whose own write failed after it can
- * be called again. Record the upload's id with what you make of it, under a unique constraint, so that is done once: two
- * confirms at the same instant can each return an object of their own.
+ * KNOW THE ID FIRST. Nothing is recorded here, and nothing expires a confirmed object, so a route mints with the id of a
+ * row of its own, or records the id it is given when it mints. Recorded only after the confirm, it is lost when that
+ * request is cut off or its write fails, and the object stays with nobody to delete it. ({@link machineUploadsPrefix}
+ * lists a team's, to look for one.)
+ *
+ * Confirm may be asked again, so a route whose own write failed after it can be called again: an upload already confirmed
+ * gives an object that stands. Confirms at the same instant can each keep an object of their own, and a later one may give
+ * another of them, so a route records the first key it gets, under a unique constraint on the upload's id, and uses that.
  *
  * The copy is made inside the confirm's request, which a deployment cuts off at 30 seconds, so keep `maxBytes` to what
  * the store copies well within that (the cutover row `machine-upload` has you confirm one at your ceiling).
@@ -101,7 +106,10 @@ function folder({ name, contentType, maxBytes }: MachineUploadSpec, { tenantId, 
     return `${name}/${tenantId}/${orgId}/`
 }
 
-/** The prefix of every key confirm returns for this owner and spec: what to hold a key to that a caller hands back. */
+/**
+ * The prefix of every key confirm returns for this owner and spec: what to hold a key to that a caller hands back, and
+ * what to list to find uploads nothing names. The upload's id follows it, up to the next `/`.
+ */
 export function machineUploadsPrefix(spec: MachineUploadSpec, owner: MachineUploadOwner): string {
     return `${CONFIRMED_PREFIX}${folder(spec, owner)}`
 }
@@ -111,8 +119,9 @@ export function machineUploadsPrefix(spec: MachineUploadSpec, owner: MachineUplo
  * number of bytes, or is over the spec's ceiling. Nothing is stored or recorded until the caller sends it.
  *
  * `uploadId` is a fresh one unless the route gives the id of a row of its own, a uuid: a job's, for a result a job has one
- * of. Then that row has one upload however often it is asked for, and the route need take no id from the caller. The
- * first confirmed stands; to take another, delete it first ({@link deleteMachineUpload}).
+ * of. Then the route knows the id before any bytes arrive, need take none from the caller, and keeps one upload for that
+ * row, apart from confirms at the same instant. What is confirmed stands; to take another, delete it first
+ * ({@link deleteMachineUpload}).
  */
 export async function mintMachineUpload(
     storage: StoragePort,
@@ -145,7 +154,7 @@ const ATTEMPTS = 5
 
 /**
  * Checks the upload `uploadId` names, for this owner and spec, and returns the key of an unchanging copy of it. Asked
- * again, it returns that object. `uploadId` is the caller's: anything but an id this owner was given is `not-uploaded`.
+ * again, it returns one already confirmed. `uploadId` is the caller's: anything but an id this owner was given is `not-uploaded`.
  */
 export async function confirmMachineUpload(
     storage: StoragePort,

@@ -13,9 +13,6 @@
 Awaited, it used to hang for good, since the simulated database has one connection; on real Postgres it ran in a separate
 transaction, which is the mistake the error points at. Real adapters are unchanged.
 
-**To adopt.** Nothing for most apps: code that awaited one hung already. Two shapes can turn a test red. An app that
-starts such a call inside `withTenant` without awaiting it (it used to run once the transaction ended) sees it rejected:
-use the callback's `trx`, or move the call after `withTenant`. And a test that mocks `@sssb/kit/db/audit` with a factory
-naming only `recordAuditEvent`, then runs one of SSSB's own writers for real (`setOrgName`, `setOrgTimeZone`,
-`runDueSchedules`, `runDueDeliveries`, `intakeInboundEmail`, or the personal-data requests' functions such as `requestErasure`), must add `recordAuditEventIn` to its factory, or build it on
-`importOriginal`.
+**To adopt.** Nothing for most apps: code that awaited one hung already. What can turn a test red is an app that starts
+such a call inside `withTenant` without awaiting it. It used to run once the transaction ended, and is now rejected: use
+the callback's `trx`, or move the call after `withTenant`.

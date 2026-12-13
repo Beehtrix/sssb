@@ -14295,3 +14295,21 @@ hygiene, and size. Every finding was checked against the code before anything ch
     - One test harness for the engine's suites (#657).
     - The tour's remaining accessibility and motion leftovers (#658).
     - A written rule for the showcase's demo budget (#659).
+
+## The machine-callers branch, reviewed as one before its release (2026-12-13, `docs/machine-release-review`)
+
+The whole-branch review found no blocker, no security hole and no code to change. What it corrected was words, three of
+them this log's own:
+
+- **An upload's id is known before its bytes arrive, or an erasure cannot find it.** The docs had a route record the id
+  with what it made of the object, after the confirm. A confirm cut off there left a file nothing expires and nobody but
+  the caller could name. They now say to mint with a row's id, or to record the id at the mint. The showcase mints with
+  the job's id.
+- **"One object per job", above, holds apart from confirms at the same instant.** Ten at once kept ten, in the review's
+  run, and a later confirm gave another of them. Each key stays good and one delete removes them all, so the code stands;
+  the docs say to use the key the route itself recorded.
+- **The entry for SSSB's writers is Action `required`**, not the one for the simulated database: what turns red is a test
+  that mocks the audit module by name, which has nothing to do with a nested transaction.
+- **Migration 0031's entry is `required`**, for an app that machines call: until the database is migrated the new server
+  answers each of them a 500. Rejected: a server that tolerates the missing column, which would hide a missed migration
+  and needs an error check of its own on each transport.
