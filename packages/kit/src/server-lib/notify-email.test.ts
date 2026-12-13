@@ -115,7 +115,8 @@ describe("the server's notification email with the app's template", () => {
                 actionUrl: 'https://app.example.test/es/profile?a=1&b=2',
             },
         )
-        // The same `action` the static demo's twin hands its template (demo-static/world-notification-email.test.tsx).
+        // The static demo's twin hands its template this action too, over the demo's real translator
+        // (demo-static/world-notification-email.test.tsx); only the label's wording differs, with the translator.
         expect(received[0]!.action).toEqual({
             href: 'https://app.example.test/es/profile?a=1&amp;b=2',
             label: 'es:notifications.actionPersonalDataExportReady 2026-12-19',
