@@ -143,9 +143,9 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
 }
 
 // Back on this host (safeinsights/sssb#614): Back across a Next that changed the world builds the tour's start world again
-// and replays the tour to the step. Here the start is a reset and the switch a viewpoint POST, and each reloads the page,
-// so the replay has to carry on across two reloads (its marker says how far it got) and land on the step it was going
-// back to, as the person the story had become, with nothing missed.
+// and replays the tour to the step. Here the start is a reset, the switch a viewpoint POST and the held-jobs flag a POST,
+// and each reloads the page, so the replay has to carry on across those reloads (its marker says how far it got) and
+// land on the step it was going back to, as the person the story had become, with nothing missed.
 for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-end')) {
     test('Back replays the tour across its reloads, and lands on the step it went back to', async ({ page }) => {
         test.setTimeout(420_000)
@@ -193,9 +193,9 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
 }
 
 // The whole ticket tour on this host, with nothing missed (safeinsights/sssb#567). Its reloads (the reset, the switch,
-// the held-jobs flag) and its same-URL navigations remount the tour mid-step; each remount carries on where the step's
-// script had got to rather than running it again, so the step after the flag's reload presses the analyze button once, on
-// a page that has stopped changing under it.
+// the held-jobs flag, the team switch) and its links (the nav items are plain links here, which load a new document)
+// interrupt steps mid-script. The page a script's link loads carries on after the link rather than running the script
+// again, which would press the link again, for ever; step 8 then waits for its analyze button on that page.
 for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-end')) {
     test('the whole ticket tour runs on the server host with nothing missed', async ({ page }) => {
         test.setTimeout(420_000)

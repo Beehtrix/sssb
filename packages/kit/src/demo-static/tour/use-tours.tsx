@@ -172,10 +172,12 @@ interface ResumeMarker {
     /** Back is replaying the tour to step `to` (safeinsights/sssb#614); `idx` is the step it replays next. */
     replay?: { to: number }
     /**
-     * How far the step's entry script got on the page that wrote the marker (safeinsights/sssb#567): `done` actions had
-     * run, the last leaving the page at `at`; `pressed` when the last of them is a press that had just landed (its own
-     * navigation may be what remounts the engine, before the action finished). A remount on that page, still there (or,
-     * after such a press, anywhere), carries on after them rather than running the script again, which would loop.
+     * How far the step's entry script got (safeinsights/sssb#567): `done` actions had run, the last leaving the page at
+     * `at`; `pressed` when the last of them is a press that had just landed (its own navigation may remount the engine
+     * before the action finishes), and `navigated` when that press loaded another document. A remount on the page that
+     * wrote it (`pageLoad`) carries on after them while the page is where they left it, or after such a press wherever it
+     * went; a new page load carries on after them only after a `navigated` press. Running the script again instead would
+     * press again, and loop.
      */
     ran?: ScriptProgress
     /** Where each step began, by step index: what Back restores when it returns to a step without replaying. */
@@ -758,8 +760,8 @@ export function useTours(
     }
 
     /**
-     * Wait, a moment at most, for the host's people (a server host's arrive with its first summary after a reload): a switch
-     * made before then would find no one and miss.
+     * Wait, `PEOPLE_DEADLINE_MS` at most, for the host's people (a server host's arrive with its first summary after a
+     * reload): a switch made before then would find no one and miss.
      */
     async function peopleLoaded(): Promise<void> {
         await waitUntil(() => (sourceRef.current?.people().length ?? 1) > 0, PEOPLE_DEADLINE_MS)
@@ -1160,8 +1162,8 @@ export function useTours(
         }
         // A replay a reload or a remount interrupted carries on from the step it had reached, on the world it had built.
         // Carry on after the actions the step's script had run (#567), never run them again: on the page that ran them, while
-        // it is still where they left it; and after a press that had just landed when the page went away, on any page,
-        // since that press is what moved or reloaded it (a link that loads a new document is a press like any other).
+        // it is still where they left it or right after a press (which may be what remounted it); and on a new page load,
+        // only after a press that loaded that page (`navigated`).
         const ran = marker.ran
         const from =
             ran &&
@@ -1305,7 +1307,8 @@ export function useTours(
     }
 
     /**
-     * How Back returns from step `at` (safeinsights/sssb#614): to the opening page from the first step; otherwise a
+     * How Back returns from step `at` (safeinsights/sssb#614): to the opening page from the first step (on the start
+     * world built again where the tour can replay, `backToIntro`); otherwise a
      * `replay`, building the tour's start world again and replaying to the step, wherever the tour can. A script can leave
      * the page in a state the step before it never had (a panel closed, a row toggled), so only a replay brings the step
      * back as it was. A tour that cannot replay (no start world to build again, or one this run already failed to build)
@@ -1381,7 +1384,7 @@ export function useTours(
      * including) `to`, each script and then each Next's advance, at replay speed with the cursor hidden, under the "Going
      * back…" veil; then enter step `to` as usual. Each step's baseline is taken again on the way, as the first pass took
      * it. The resume marker says how far it has got, so a reload or a remount on the way (a server host's restore or
-     * switch) carries on from there (`build` is then false: the world is built). A start that fails, or a switch that does
+     * switch) carries on from there (`build` is then false: the world is taken as built, as a start's reload takes it). A start that fails, or a switch that does
      * not happen, ends the replay on that step, with its miss.
      */
     async function replay(tourId: string, to: number, from: number, build: boolean, scriptFrom = 0) {

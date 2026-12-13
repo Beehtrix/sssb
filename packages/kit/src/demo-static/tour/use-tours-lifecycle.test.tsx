@@ -469,7 +469,7 @@ describe('useTours, Back (safeinsights/sssb#614)', () => {
         expect(mounted.counts).toMatchObject({ go: 1, send: 1, check: 1 })
 
         await press('tour-back')
-        // The veil is up from the press, and Back and Next are locked until it lifts.
+        // The veil is up from the press, and Back is locked until it lifts.
         expect(byTestId('tour-replay-veil')).not.toBeNull()
         expect(byTestId('tour-back')!.hasAttribute('disabled')).toBe(true)
         expect(marker()).toMatchObject({ replay: { to: 1 } })

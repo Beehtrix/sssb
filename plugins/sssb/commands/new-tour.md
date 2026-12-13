@@ -99,11 +99,13 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
 
 7. **Reload safety.** On the server host (the Simulator on `pnpm dev`) a snapshot restore, a feature-flag flip and a
    person switch all reload the page. The engine resumes from a sessionStorage marker written at the `advance`
-   boundary, so anything that reloads belongs in `advance`. A `script` that remounts the page (its own navigation)
-   carries on after the actions it had run, on that page and place, and runs from the top only after a reload or
-   once the page has moved; so anything in a `script` must still be safe to re-run. In the static demo the world lives
-   in the page: while a tour runs the browser asks before a reload, and a reload made anyway ends the tour, with a
-   notice, rather than resuming it in a fresh world. Writing tours this way from the start costs nothing in either.
+   boundary, so anything that reloads belongs in `advance`. A `script` whose own navigation remounts the page carries
+   on after the actions it had run, and so does the page a script's link loads (a link the app does not take over ends
+   the script on the page it leaves, so wait there with an `expect` for what the next action needs); after any other
+   reload, or once the page has moved, the script runs from the top, so anything in a `script` must still be safe to
+   re-run. In the static demo the world lives in the page: while a tour runs the browser asks before a reload, and a
+   reload made anyway ends the tour, with a notice, rather than resuming it in a fresh world. Writing tours this way
+   from the start costs nothing in either.
 8. **The gate**: a static-demo spec that runs EVERY registered tour to its last step from `file://` and fails unless
    the end-of-run report is `data-misses="0"`. The app was generated without one, because it had no tours: with
    your first, create `tests/demo-static/tours.spec.ts` from the reference app's
