@@ -22,14 +22,14 @@ function Log({ count, tag = 'div' }: { count: number | string; tag?: 'div' | 'se
     return <Tag ref={ref as never} data-testid="log" />
 }
 
-async function render(count: number | string) {
+async function render(count: number | string, tag: 'div' | 'section' = 'div') {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     if (!root) {
         const container = document.createElement('div')
         document.body.append(container)
         root = createRoot(container)
     }
-    await act(async () => root!.render(<Log count={count} />))
+    await act(async () => root!.render(<Log count={count} tag={tag} />))
     box = document.querySelector<HTMLElement>('[data-testid="log"]')!
 }
 
@@ -164,15 +164,14 @@ describe('useFollowEnd', () => {
         reducedMotion(false)
         await mount(0)
         const first = box
-        await act(async () => root!.render(<Log count={0} tag="section" />))
-        box = document.querySelector<HTMLElement>('[data-testid="log"]')!
+        await render(0, 'section')
         expect(box).not.toBe(first)
         scrollTo = vi.fn()
         box.scrollTo = scrollTo as unknown as typeof box.scrollTo
         layout(10, 100)
         await scrolledTo(50) // up from the end of the new box
         layout(11, 50)
-        await render(1)
+        await render(1, 'section')
         expect(scrollTo).not.toHaveBeenCalled()
     })
 

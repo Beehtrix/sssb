@@ -125,7 +125,7 @@ test("the actor's card wears the outside frame around its log, and the app's own
 })
 
 // Continue is in view at every screen size, above the tour bar: the stage keeps the bar's height clear, the body is as
-// tall as a desktop screen leaves room for (`clamp(160px, calc(100vh - 390px), 520px)`), and where the card is still
+// tall as a desktop screen leaves room for (`clamp(160px, calc(100vh - 390px - var(--sssb-tour-clearance, 0px)), 520px)`), and where the card is still
 // taller than the room above the bar (a phone's narrow card has more rows to wrap; a laptop's bar takes its own height)
 // its actions row is stuck to the foot of the card's scroll.
 for (const [width, height] of [

@@ -14356,9 +14356,10 @@ inside, and rewrites this foot and scrolling. Nothing here restructures the dial
 - **The foot (#669).** A card with actions drops its bottom padding, and the actions group carries it (`padding: 10px 0
 20px`, `margin: -10px 0 0`, still `sticky; bottom: 0`). The group then ends at the card's edge, so nothing scrolls
   into view beneath it; a card that fits is laid out as it was. Rejected: `bottom: -20px`, which the issue's reporter
-  tried, because where a sticky box stops against a scroller's padding differs between engines.
+  tried and which depends on how an engine treats a scroller's padding (the plan's reason; only Chromium was measured
+  here).
 - **The email frame (#669).** Its height takes the bar's `--sssb-tour-clearance` off, inside the same clamp. At 1440 by
-  900 the card now fits (content 784 of 790); at 1280 by 720 it fits too, where it scrolled before (680 of 610). The
+  900 the card now fits (content 784, card 784; it was 860 of 790); at 1280 by 720 (604 of 604 now) it fits too, where it scrolled before (680 of 610). The
   frame is shorter on a 720 px screen (254 px, from 330), so the spec that wants a body over 280 px runs at 1440 by 900.
 - **The log's box (#675).** The actor's log is `role="log"` (`aria-live="polite"` as before), a focusable box with the
   waiting line inside it, named by the visible "Log" label through `aria-labelledby`, `clamp(96px, calc(100vh - 460px -
