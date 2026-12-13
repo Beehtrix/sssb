@@ -69,12 +69,14 @@ export function reclaimDriver(claim: DriverClaim) {
     engine = claim
 }
 
-/** An engine unmounts: if it still holds the driver, its script is cancelled and the cursor hidden. */
-export function releaseDriver(claim: DriverClaim) {
-    if (engine !== claim) return
+/** An engine unmounts: if it still holds the driver, its script is cancelled and the cursor hidden. Answers whether it
+ *  held it (an engine another mount idled holds nothing to give back). */
+export function releaseDriver(claim: DriverClaim): boolean {
+    if (engine !== claim) return false
     engine = null
     cancelScript()
     hideCursor()
+    return true
 }
 
 /**
@@ -221,6 +223,8 @@ interface ScriptContext {
     stage: StageBridge | undefined
     /** Set by an action after which the rest of the script must not run (a switch that did not happen). */
     halted: boolean
+    /** Told just before a press lands: the press may remount the engine before the action finishes. */
+    pressing: () => void
 }
 
 /** Poll for a selector until the deadline. Returns null (and stays silent) — callers decide whether a
@@ -350,6 +354,7 @@ async function pressAt(ctx: ScriptContext, action: string, selector: string): Pr
         ctx.miss(action, `${selector} (${UNDER_BAR})`)
         return false
     }
+    ctx.pressing()
     press(el)
     return true
 }
@@ -587,6 +592,11 @@ export async function runScript(
         from?: number
         /** Told how many actions have run, after each one finishes (the engine keeps it in its resume marker). */
         onProgress?: ((done: number) => void) | undefined
+        /**
+         * Told just before an action's press lands, with the action's index. A press that remounts the engine (its own
+         * navigation) does so before the action finishes and `onProgress` hears of it; this is the record that it was made.
+         */
+        onPress?: ((index: number) => void) | undefined
     } = {},
 ) {
     const from = Math.max(0, options.from ?? 0)
@@ -595,17 +605,22 @@ export async function runScript(
         return
     }
     const mine = (token += 1)
+    let current = from
     const ctx: ScriptContext = {
         alive: () => mine === token,
         miss: (action, target) => onMiss({ action, target }),
         phase: options.phase ?? 'script',
         stage: options.stage,
         halted: false,
+        pressing: () => {
+            if (mine === token) options.onPress?.(current)
+        },
     }
     driving += 1
     try {
         await sleep(tourPace().runStartMs) // let the step's screen render before the cursor arrives
         for (let index = from; index < script.length; index += 1) {
+            current = index
             const action = script[index] as TourAction
             if (!ctx.alive() || ctx.halted) return
             try {

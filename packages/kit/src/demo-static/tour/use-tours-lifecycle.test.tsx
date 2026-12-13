@@ -1,13 +1,13 @@
 import { MantineProvider } from '@mantine/core'
 import { NextIntlClientProvider } from 'next-intl'
-import { act } from 'react'
+import { act, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MailItem } from '../../components/simulator/mail-app'
 import type { Person } from '../../components/simulator/people-app'
 import enFramework from '../../i18n/messages/en.json'
 import * as driver from './driver'
-import { setDriverSpeed } from './pace'
+import { driverSpeed, setDriverSpeed } from './pace'
 import { useTours, type ToursHandle } from './use-tours'
 
 /**
@@ -120,6 +120,34 @@ vi.mock('@sssb/app-config/tours', () => ({
             steps: [{ textKey: 'probe.one', advance: [['click', '[data-testid="app-go"]']] }, { textKey: 'probe.two' }],
         },
         {
+            // A replay through a switch: the first step's Next becomes person-a.
+            id: 'replay-switch',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            cast: [{ person: 'person-a', roleKey: 'probe.role' }],
+            steps: [
+                { textKey: 'probe.one', advance: [['switchTo', 'person-a']] },
+                { textKey: 'probe.two' },
+                { textKey: 'probe.one' },
+            ],
+        },
+        {
+            // #567: the script's first press moves the route and remounts the engine before the action finishes.
+            id: 'remounting',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['click', '[data-testid="app-nav"]'],
+                        ['click', '[data-testid="app-check"]'],
+                    ],
+                },
+            ],
+        },
+        {
             id: 'cast',
             titleKey: 'probe.title',
             summaryKey: 'probe.summary',
@@ -162,7 +190,7 @@ const marker = () =>
     JSON.parse(window.sessionStorage.getItem('app-simulator-tour') ?? 'null') as {
         idx: number
         replay?: { to: number }
-        ran?: { idx: number; done: number }
+        ran?: { idx: number; done: number; pressed?: boolean }
     } | null
 
 /** Wait for the world rather than for a clock: a loaded machine runs the driver's timers late. */
@@ -173,7 +201,7 @@ async function until(done: () => boolean, ms = 12_000) {
 
 interface Mounted {
     handle: { current: ToursHandle }
-    counts: { go: number; send: number; check: number }
+    counts: { go: number; send: number; check: number; nav: number }
     unmount: () => void
 }
 
@@ -202,20 +230,36 @@ async function mount(
         worldSurvivesReload?: boolean
         frame?: 'plain' | 'app-inert'
         fast?: boolean
+        /** The host's people arrive this long after it mounts (a server host's, with its first summary). */
+        peopleAfter?: number
     } = {},
 ): Promise<Mounted> {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     if (options.fast !== false) window.localStorage.setItem('app-simulator-tour-fast', 'true')
     window.localStorage.setItem('app-simulator-tour-problems', 'true')
-    const counts = { go: 0, send: 0, check: 0 }
+    const counts = { go: 0, send: 0, check: 0, nav: 0 }
     const handle = {} as { current: ToursHandle }
     const mail = options.mail ?? []
+    const mountedAt = Date.now()
     function Probe() {
+        // `app-nav` moves the hash route and remounts the engine, as a host keyed by its route would.
+        const [generation, setGeneration] = useState(0)
+        return (
+            <Engine
+                key={generation}
+                onNav={() => {
+                    window.location.hash = '#/x'
+                    setGeneration((value) => value + 1)
+                }}
+            />
+        )
+    }
+    function Engine({ onNav }: { onNav: () => void }) {
         handle.current = useTours({
             ...(options.onSnapshot ? { onSnapshot: options.onSnapshot } : {}),
             ...(options.worldSurvivesReload === undefined ? {} : { worldSurvivesReload: options.worldSurvivesReload }),
             stage: {
-                people: () => [person],
+                people: () => (Date.now() - mountedAt >= (options.peopleAfter ?? 0) ? [person] : []),
                 viewpoint: () => null,
                 select: options.select ?? (async () => true),
                 mail: async () => [...mail],
@@ -252,6 +296,14 @@ async function mount(
                 />
                 <button type="button" data-testid="app-hash-a" onClick={() => (window.location.hash = '#/a')} />
                 <button type="button" data-testid="app-hash-b" onClick={() => (window.location.hash = '#/b')} />
+                <button
+                    type="button"
+                    data-testid="app-nav"
+                    onClick={() => {
+                        counts.nav += 1
+                        onNav()
+                    }}
+                />
                 {handle.current.overlay}
             </>
         )
@@ -339,7 +391,7 @@ describe('useTours, Back (safeinsights/sssb#614)', () => {
         await until(() => step() === '2' && !driver.isDriving())
         await press('tour-next')
         await until(() => step() === '3' && !driver.isDriving())
-        expect(mounted.counts).toEqual({ go: 1, send: 1, check: 1 })
+        expect(mounted.counts).toMatchObject({ go: 1, send: 1, check: 1 })
 
         await press('tour-back')
         // The veil is up from the press, and Back and Next are locked until it lifts.
@@ -351,7 +403,7 @@ describe('useTours, Back (safeinsights/sssb#614)', () => {
         // The world was built again, and the first step replayed on it (its script, then its Next's advance); the step
         // Back returned to has begun, and its own Next has not run.
         expect(snapshots).toBe(2)
-        expect(mounted.counts).toEqual({ go: 1, send: 1, check: 0 })
+        expect(mounted.counts).toMatchObject({ go: 1, send: 1, check: 0 })
         expect(marker()).toMatchObject({ idx: 1 })
         expect(marker()?.replay).toBeUndefined()
         expect(missTargets()).toEqual([])
@@ -418,7 +470,7 @@ describe('useTours, Back (safeinsights/sssb#614)', () => {
         const mounted = await mount({ onSnapshot })
         await until(() => step() === '3' && byTestId('tour-replay-veil') === null && !driver.isDriving())
         expect(onSnapshot).not.toHaveBeenCalled()
-        expect(mounted.counts).toEqual({ go: 0, send: 0, check: 1 })
+        expect(mounted.counts).toMatchObject({ go: 0, send: 0, check: 1 })
         expect(marker()).toMatchObject({ idx: 2 })
         expect(marker()?.replay).toBeUndefined()
     })
@@ -436,6 +488,112 @@ describe('useTours, Back (safeinsights/sssb#614)', () => {
         expect(stepMisses()).toBe('1')
         expect(missTargets()).toEqual([expect.stringContaining('reset')])
     })
+})
+
+describe('useTours, a replay and what runs around it (safeinsights/sssb#614)', () => {
+    it("shows no derail hint while a replay's own build moves the page", async () => {
+        let builds = 0
+        const mounted = await mount({
+            onSnapshot: async () => {
+                builds += 1
+                if (builds === 1) return true
+                // The build lands on the home route, a while later, as a host's reset does.
+                window.location.hash = '#/home'
+                await sleep(900)
+                return true
+            },
+        })
+        await start(mounted, 'replay')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        // The viewer reads for a while first: the guard's quiet time is long past.
+        await act(() => sleep(1_500))
+        await press('tour-back')
+        let hinted = false
+        const deadline = Date.now() + 12_000
+        while (byTestId('tour-replay-veil') !== null && Date.now() < deadline) {
+            if (byTestId('tour-derailed') || byTestId('tour-resume')) hinted = true
+            await act(() => sleep(25))
+        }
+        await until(() => step() === '2' && !driver.isDriving())
+        expect(hinted).toBe(false)
+        expect(byTestId('tour-derailed')).toBeNull()
+        expect(missTargets()).toEqual([])
+    }, 30_000)
+
+    it("gives the viewer's speed back when a replay lands, and when Exit ends one", async () => {
+        let builds = 0
+        const mounted = await mount({
+            onSnapshot: async () => {
+                builds += 1
+                if (builds === 3) await sleep(10_000)
+                return true
+            },
+        })
+        await start(mounted, 'replay')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        await press('tour-back')
+        await until(() => byTestId('tour-replay-veil') === null && step() === '2' && !driver.isDriving())
+        expect(driverSpeed()).toBe(0.02)
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        await press('tour-back')
+        expect(driverSpeed()).toBe(0.001)
+        await press('tour-exit')
+        expect(driverSpeed()).toBe(0.02)
+    }, 30_000)
+
+    it('waits for a host that has just reloaded to have its people before a replayed switch', async () => {
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({ tourId: 'replay-switch', idx: 0, misses: [], baselines: {}, replay: { to: 1 } }),
+        )
+        const select = vi.fn(async () => true)
+        await mount({ select, peopleAfter: 400, onSnapshot: () => true })
+        await until(() => step() === '2' && byTestId('tour-replay-veil') === null && !driver.isDriving())
+        expect(select).toHaveBeenCalledWith('person:person-a')
+        expect(missTargets()).toEqual([])
+    })
+
+    it('stops a replay on the step whose switch does not happen, with the miss', async () => {
+        let selects = 0
+        const mounted = await mount({ onSnapshot: () => true, select: async () => (selects += 1) === 1 })
+        await start(mounted, 'replay-switch')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        await press('tour-back')
+        await until(() => step() === '1' && byTestId('tour-replay-veil') === null && !driver.isDriving())
+        expect(stepMisses()).toBe('1')
+        expect(missTargets()).toEqual([expect.stringContaining('person-a (the switch was refused)')])
+    })
+
+    it('is off across a Next that changed the world once the run failed to build its start', async () => {
+        const mounted = await mount({ onSnapshot: () => false })
+        await start(mounted, 'replay')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        expect(byTestId('tour-back')!.hasAttribute('disabled')).toBe(true)
+    })
+})
+
+describe('useTours, a press that remounts the engine (safeinsights/sssb#567)', () => {
+    it('is made once: the remount carries on after it, wherever it moved the page', async () => {
+        const mounted = await mount()
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('remounting')
+        })
+        await until(() => mounted.counts.check === 1 && !driver.isDriving(), 15_000)
+        await act(() => sleep(300))
+        expect(mounted.counts.nav).toBe(1)
+        expect(mounted.counts.check).toBe(1)
+    }, 30_000)
 })
 
 describe('useTours, a reload on a host whose world lives in the page (safeinsights/sssb#619)', () => {
@@ -549,7 +707,7 @@ describe('useTours, a remount part-way through a script (safeinsights/sssb#567)'
         await act(async () => {
             first.handle.current.tab!.onStart('progress')
         })
-        await until(() => first.counts.go === 1 && marker()?.ran?.done === 1, 15_000)
+        await until(() => first.counts.go === 1 && marker()?.ran?.done === 1 && !marker()?.ran?.pressed, 15_000)
         first.unmount()
         const second = await mount({ fast: false })
         await until(() => second.counts.check === 1 && !driver.isDriving(), 15_000)
@@ -563,7 +721,7 @@ describe('useTours, a remount part-way through a script (safeinsights/sssb#567)'
         await act(async () => {
             first.handle.current.tab!.onStart('progress')
         })
-        await until(() => first.counts.go === 1 && marker()?.ran?.done === 1, 15_000)
+        await until(() => first.counts.go === 1 && marker()?.ran?.done === 1 && !marker()?.ran?.pressed, 15_000)
         first.unmount()
         window.location.hash = '#/elsewhere'
         const second = await mount({ fast: false })
