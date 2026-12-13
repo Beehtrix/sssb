@@ -5,10 +5,9 @@ import { afterEach, describe, expect, it } from 'vitest'
 import { STAGE_Z, TourDialog } from './tour-stage'
 
 /**
- * The card's foot (safeinsights/sssb#669): the actions are stuck to the foot of the card's scroll, so the card hands them
- * its bottom padding. Left on the card, that padding sits below the sticky group, and the last pixels of a long card's
- * content show under the buttons. happy-dom has no layout, so this reads the styles; the position is
- * `tests/demo-static/tour-cards.spec.ts`'s.
+ * The card's foot (safeinsights/sssb#669): the actions are stuck to the foot of the card's scroll, at the card's edge and
+ * not the edge of its content, so their `bottom` takes the card's padding back. happy-dom has no layout, so this reads
+ * the styles; where the group lands is `tests/demo-static/tour-cards.spec.ts`'s.
  */
 
 const CONTINUE = 'Continue'
@@ -45,23 +44,23 @@ afterEach(async () => {
 })
 
 describe('TourDialog', () => {
-    it('hands the foot padding to its actions, which stick to the foot of the scroll', async () => {
+    it("sticks its actions at the card's edge, taking the card's padding back", async () => {
         await render(true)
         const card = byTestId('tour-stage-test')!
-        expect(card.style.paddingTop).toBe('20px')
-        expect(card.style.paddingBottom).toBe('0px')
+        expect(card.style.padding).toBe('20px')
         const actions = byTestId('tour-stage-test-actions')!
         expect(actions.style.position).toBe('sticky')
-        expect(actions.style.bottom).toBe('0px')
-        // The padding is the group's own: it covers what scrolls under it, down to the card's edge.
-        expect(actions.style.paddingBottom).toBe('20px')
-        expect(actions.style.marginBottom).toBe('0px')
+        // The card's own padding, named once: stuck at 0 the group would leave the last 20 px of content showing under it.
+        expect(actions.style.bottom).toBe('-20px')
+        // The padding and the negative margin cancel, so a card that fits is laid out as it always was.
+        expect(actions.style.marginTop).toBe('-10px')
+        expect(actions.style.marginBottom).toBe('-10px')
+        expect(actions.style.paddingTop).toBe('10px')
+        expect(actions.style.paddingBottom).toBe('10px')
     })
 
-    it("keeps the card's padding all round when it has no actions", async () => {
+    it('has no actions group when it has no actions', async () => {
         await render(false)
-        const card = byTestId('tour-stage-test')!
-        expect(card.style.paddingBottom).toBe('20px')
         expect(byTestId('tour-stage-test-actions')).toBeNull()
     })
 })

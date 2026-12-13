@@ -176,9 +176,7 @@ for (const [width, height] of [
     [390, 844],
     [1024, 600],
 ] as const) {
-    test(`on a card that scrolls (${width} by ${height}) the foot reaches the card's edge, so no content shows below it`, async ({
-        page,
-    }) => {
+    test(`on a card that scrolls (${width} by ${height}) no content shows below the foot`, async ({ page }) => {
         test.setTimeout(180_000)
         await page.setViewportSize({ width, height })
         await walkTo(page, stepShowing('showEmail'))
@@ -186,7 +184,9 @@ for (const [width, height] of [
         await expect(card).toBeVisible()
         const scrolls = await card.evaluate((element) => element.scrollHeight > element.clientHeight)
         expect(scrolls, 'the card is taller than the screen leaves room for').toBe(true)
-        // The strip between the buttons' group and the card's lower edge, at the top of the scroll and at its foot.
+        // The strip between the buttons' group and the card's lower edge, at the top of the scroll (the group is stuck
+        // to the foot of the card) and at its foot (the group is where the content ends): nothing of the card's content
+        // may show in it, only the card's own padding.
         for (const where of ['top', 'bottom']) {
             await card.evaluate((element, at) => {
                 element.scrollTop = at === 'top' ? 0 : element.scrollHeight
@@ -194,13 +194,18 @@ for (const [width, height] of [
             const strip = await page.evaluate(() => {
                 const card = document.querySelector('[data-testid="tour-stage-email"]') as HTMLElement
                 const actions = document.querySelector('[data-testid="tour-stage-email-actions"]') as HTMLElement
-                const edge = card.getBoundingClientRect().top + card.clientTop + card.clientHeight
-                return edge - actions.getBoundingClientRect().bottom
+                const box = card.getBoundingClientRect()
+                const edge = box.top + card.clientTop + card.clientHeight
+                const below = actions.getBoundingClientRect().bottom
+                // The first thing painted just under the buttons' group, in the middle of the strip.
+                const hit = document.elementFromPoint(box.left + box.width / 2, (below + edge) / 2)
+                return { height: edge - below, hit: hit === card ? 'the card' : (hit?.tagName ?? 'nothing') }
             })
-            expect(
-                Math.abs(strip),
-                `scrolled to the ${where}: the buttons end ${strip} px from the card's edge`,
-            ).toBeLessThanOrEqual(1)
+            expect(strip.height, `scrolled to the ${where}: the group ends within the card`).toBeGreaterThanOrEqual(-1)
+            if (strip.height > 1)
+                expect(strip.hit, `scrolled to the ${where}: only the card's padding is under the buttons`).toBe(
+                    'the card',
+                )
         }
     })
 }

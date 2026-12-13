@@ -244,6 +244,9 @@ export interface TourDialogProps {
     width?: string | undefined
 }
 
+/** The card's padding, in px: the sticky actions take it back (`bottom`), so it is named once. */
+const CARD_PADDING = 20
+
 /** The base duration of the card's entrance, scaled by the driver's speed (Fast is fast here too). */
 const ENTER_MS = 220
 
@@ -353,10 +356,7 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                         border: `1px solid ${tourToken('dialog-border')}`,
                         borderRadius: 12,
                         boxShadow: '0 18px 60px rgba(0,0,0,0.45)',
-                        padding: 20,
-                        // A card with actions hands its foot padding to them (below), so what scrolls under the stuck
-                        // actions is covered down to the card's edge, and none of it shows beneath them.
-                        paddingBottom: actions ? 0 : 20,
+                        padding: CARD_PADDING,
                     }}
                 >
                     <Stack gap="md">
@@ -366,19 +366,20 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                         {children}
                         {actions ? (
                             // Stuck to the foot of the card's scroll, so a card taller than the screen leaves its buttons in
-                            // view (the focus the dialog gives its Continue is then seen). The card's foot padding is this
-                            // group's own (the card drops it above), so it sticks at the card's edge. The 10 px of padding
-                            // above the buttons and the negative margin cancel, so a card that fits is laid out as it was.
+                            // view (the focus the dialog gives its Continue is then seen). It sticks at the card's edge, not at
+                            // the edge of its content, so `bottom` is the card's padding taken back (a card whose actions
+                            // stuck at 0 would show its last 20 px of content below them). The padding and the negative
+                            // margin cancel, so a card that fits is laid out as it always was.
                             <Group
                                 justify="flex-end"
                                 gap="xs"
                                 data-testid={`${testId}-actions`}
                                 style={{
                                     position: 'sticky',
-                                    bottom: 0,
+                                    bottom: -CARD_PADDING,
                                     background: tourToken('dialog-bg'),
-                                    padding: '10px 0 20px',
-                                    margin: '-10px 0 0',
+                                    padding: '10px 0',
+                                    margin: '-10px 0',
                                 }}
                             >
                                 {actions}

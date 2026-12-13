@@ -106,7 +106,7 @@ describe('TourEmailCard', () => {
         await render()
         const actions = byTestId('tour-stage-email-actions')!
         expect(actions.style.position).toBe('sticky')
-        expect(actions.style.bottom).toBe('0px')
+        expect(actions.style.bottom).toBe('-20px')
         expect(actions.textContent).toBe(CONTINUE)
     })
 
