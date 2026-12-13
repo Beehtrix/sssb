@@ -109,6 +109,8 @@ the interesting reports are about that shape being wrong:
   age. Key material is per-org. One exception, off until an operator names a key for it with a reason
   (`service_keys.no_audience_reason`, `packages/kit/src/db/migrations/0031_service_key_no_audience.ts`): that key's
   tokens may carry no audience, for a third as long. A token that does carry one must name this app on every key.
+  A token is not single-use: whoever captures one can use it until it expires, at most 15 minutes after it was
+  issued, or 5 where it carries no audience.
 - **Webhook signatures.** Outbound deliveries are signed; inbound webhooks are verified before the
   handler runs, including freshness and single-use tokens. Note the recorded limit on the single-use
   half: the inbound replay store is an in-process map (`packages/kit/src/service-auth/mailgun.ts`), so
