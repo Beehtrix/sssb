@@ -144,6 +144,37 @@ describe('the hole', () => {
         await until(() => scrim().style.clipPath.includes('M34 394'))
         expect(scrim().getAttribute('data-shown')).toBe('true')
     })
+
+    it('shows again when the same element is lit at the same rect after a release, with no fade (safeinsights/sssb#666)', async () => {
+        const original = window.matchMedia
+        window.matchMedia = ((query: string) => ({
+            matches: query.includes('reduce'),
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        })) as unknown as typeof window.matchMedia
+        try {
+            await mountScrim()
+            const target = placed(() => rectOf(120, 40))
+            const first = lightTarget(target, () => undefined)
+            await until(() => scrim().getAttribute('data-shown') === 'true')
+            expect(scrim().style.visibility).toBe('visible')
+
+            await act(async () => releaseLight(first))
+            await until(() => scrim().style.visibility === 'hidden')
+            expect(scrim().style.visibility).toBe('hidden')
+            expect(scrim().hasAttribute('data-shown')).toBe(false)
+
+            // The same node, in the same place: the path and opacity are what was drawn before the light went out.
+            lightTarget(target, () => undefined)
+            await until(() => scrim().getAttribute('data-shown') === 'true')
+            expect(scrim().getAttribute('data-shown')).toBe('true')
+            expect(scrim().style.visibility).toBe('visible')
+            expect(halo().style.visibility).toBe('visible')
+        } finally {
+            window.matchMedia = original
+        }
+    })
 })
 
 describe('the motion between two targets', () => {

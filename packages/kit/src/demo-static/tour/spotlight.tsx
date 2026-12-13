@@ -290,6 +290,8 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
 
         const paint = () => {
             if (!holeTarget || opacity === 0) {
+                // Forget what was drawn: the next paint at the same path and opacity must still make the light visible again.
+                drawn = ''
                 if (scrim.style.visibility !== 'hidden') {
                     scrim.style.visibility = 'hidden'
                     halo.style.visibility = 'hidden'
