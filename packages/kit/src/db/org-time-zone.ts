@@ -1,6 +1,6 @@
 import { canonicalTimeZone } from '../core/time-zone'
 import type { DbPort } from '../ports/db'
-import { recordAuditEvent } from './audit'
+import { recordAuditEventIn } from './audit'
 
 /**
  * An org's display time zone (`organizations.time_zone`, migration 0027; safeinsights/sssb#454), by its tenant's slug
@@ -42,7 +42,7 @@ export class InvalidTimeZoneError extends Error {
 /**
  * Sets an org's display time zone, or clears it with null, as `app_user` inside the tenant (`withTenant`), so the row
  * must be one of the tenant's (migration 0018's update policy; another tenant's row is untouched), and records
- * `org.time-zone-set` in the audit trail with the zone (or null) as its detail. Stores the runtime's own spelling
+ * `org.time-zone-set` in the same transaction with the zone (or null) as its detail. Stores the runtime's own spelling
  * (`america/chicago` becomes `America/Chicago`). Throws {@link InvalidTimeZoneError} for anything else, before it writes.
  *
  * It does not authorize. The route that calls it authorizes first, on its own path:
@@ -58,18 +58,21 @@ export async function setOrgTimeZone(
     const { tenantId, orgId, timeZone, actorUserId } = input
     const zone = timeZone === null ? null : canonicalTimeZone(timeZone)
     if (zone === undefined) throw new InvalidTimeZoneError(timeZone)
-    const result = await db.withTenant(tenantId, (trx) =>
-        trx.updateTable('organizations').set({ time_zone: zone }).where('id', '=', orgId).executeTakeFirst(),
-    )
-    if (Number(result.numUpdatedRows) === 0) return undefined
-    await recordAuditEvent(db, {
-        tenantId,
-        orgId,
-        actorUserId,
-        action: 'org.time-zone-set',
-        subjectType: 'Org',
-        subjectId: orgId,
-        detail: { timeZone: zone },
+    return db.withTenant(tenantId, async (trx) => {
+        const result = await trx
+            .updateTable('organizations')
+            .set({ time_zone: zone })
+            .where('id', '=', orgId)
+            .executeTakeFirst()
+        if (Number(result.numUpdatedRows) === 0) return undefined
+        await recordAuditEventIn(db, trx, {
+            orgId,
+            actorUserId,
+            action: 'org.time-zone-set',
+            subjectType: 'Org',
+            subjectId: orgId,
+            detail: { timeZone: zone },
+        })
+        return { timeZone: zone }
     })
-    return { timeZone: zone }
 }

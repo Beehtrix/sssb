@@ -2,7 +2,7 @@ import { sql } from 'kysely'
 import type { KeysetPosition } from '@sssb/kit/core/keyset'
 import { toIso } from '@sssb/kit/db/jobs'
 import { keysetPage } from '@sssb/kit/db/keyset'
-import type { DbPort } from '@sssb/kit/ports/db'
+import type { Alongside, DbPort } from '@sssb/kit/ports/db'
 import { TICKET_PAGE_SIZE, nextTicketRef, type TicketStatus, ticketMachine } from '@/domain/tickets'
 
 /** A ticket as its owning team sees it in the queue. */
@@ -99,6 +99,9 @@ function isRefCollision(error: unknown): boolean {
  * about their request was wrong). Each retry is a fresh transaction, so it re-reads the queue and
  * picks the number the winner did not take. Only a reference collision is retried; every other
  * failure propagates on the first attempt.
+ *
+ * `alongside` runs in the same transaction, after the insert (the ticket's audit row), so a retry runs it again with the
+ * ticket that committed and never leaves a row for the one that did not.
  */
 export async function createTicket(
     db: DbPort,
@@ -112,6 +115,7 @@ export async function createTicket(
         status?: TicketStatus
         assigneeUserId?: string | null
     },
+    alongside?: Alongside<TicketView>,
 ): Promise<TicketView> {
     for (let attempt = 0; ; attempt += 1) {
         try {
@@ -134,7 +138,9 @@ export async function createTicket(
                     })
                     .returning(COLUMNS)
                     .executeTakeFirstOrThrow()
-                return toView(row)
+                const ticket = toView(row)
+                await alongside?.(trx, ticket)
+                return ticket
             })
         } catch (error) {
             if (attempt >= REF_RACE_RETRIES || !isRefCollision(error)) throw error
@@ -171,6 +177,7 @@ export async function ticketForOrg(
  * 409 — then writes the change and bumps updated_at. Passing neither field is refused upstream.
  *
  * `assigneeUserId` is a THREE-state input: absent = leave alone, null = unassign, a string = assign.
+ * `alongside` runs in the same transaction, after the write (the edit's audit row).
  */
 export async function updateTicket(
     db: DbPort,
@@ -178,6 +185,7 @@ export async function updateTicket(
     orgId: string,
     ticketId: string,
     changes: { status?: TicketStatus; assigneeUserId?: string | null },
+    alongside?: Alongside<TicketView>,
 ): Promise<TicketView | null> {
     return db.withTenant(tenantId, async (trx) => {
         const current = await trx
@@ -202,7 +210,9 @@ export async function updateTicket(
             .where('org_id', '=', orgId)
             .returning(COLUMNS)
             .executeTakeFirstOrThrow()
-        return toView(row)
+        const ticket = toView(row)
+        await alongside?.(trx, ticket)
+        return ticket
     })
 }
 
@@ -214,11 +224,24 @@ export async function updateTicket(
  * log being a separate table.
  *
  * Returns the number of rows removed: 0 means "not this team's ticket, or already gone", which the
- * route turns into a 404 without distinguishing the two.
+ * route turns into a 404 without distinguishing the two. `alongside` (the delete's audit row) runs in the same
+ * transaction, only when a row was removed.
  */
-export async function deleteTicket(db: DbPort, tenantId: string, orgId: string, ticketId: string): Promise<number> {
-    const result = await db.withTenant(tenantId, (trx) =>
-        trx.deleteFrom('tickets').where('id', '=', ticketId).where('org_id', '=', orgId).execute(),
-    )
-    return Number(result[0]?.numDeletedRows ?? 0)
+export async function deleteTicket(
+    db: DbPort,
+    tenantId: string,
+    orgId: string,
+    ticketId: string,
+    alongside?: Alongside<{ id: string }>,
+): Promise<number> {
+    return db.withTenant(tenantId, async (trx) => {
+        const result = await trx
+            .deleteFrom('tickets')
+            .where('id', '=', ticketId)
+            .where('org_id', '=', orgId)
+            .executeTakeFirst()
+        const removed = Number(result.numDeletedRows)
+        if (removed > 0) await alongside?.(trx, { id: ticketId })
+        return removed
+    })
 }

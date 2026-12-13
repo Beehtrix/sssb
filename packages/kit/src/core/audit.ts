@@ -12,7 +12,7 @@
  * - **Who**: {@link resolveAuditActor}, from the members of the row's org the app already holds and may show.
  *
  * A row's columns are data, never markup: every value here comes back as plain text for the screen to escape (React
- * does), and a row inserted other than through `recordAuditEvent` is read the same, trusting nothing in it.
+ * does), and a row inserted other than through SSSB's writers is read the same, trusting nothing in it.
  */
 
 /**
@@ -70,7 +70,7 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
     'personal-data.export-expired',
 ] as const
 
-/** SSSB's own audit verbs (`recordAuditEvent` takes these and the app's `AppAuditAction`). */
+/** SSSB's own audit verbs (`recordAuditEventIn` and `recordAuditEvent` take these and the app's `AppAuditAction`). */
 export type FrameworkAuditAction = (typeof FRAMEWORK_AUDIT_ACTIONS)[number]
 
 /**

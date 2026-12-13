@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
 import { GET, POST } from './route'
+import { commits, TRX } from '../../../../tests/alongside'
 
 // Real authorize (pure abilities) runs — only the adapters and data modules are faked. Low-entropy
 // fixture ids/slugs (gitleaks): no hex, no UUIDs.
@@ -12,7 +13,7 @@ const h = vi.hoisted(() => ({
     listAttachments: vi.fn(),
     createUploadTarget: vi.fn(),
     getSignedDownloadUrl: vi.fn(),
-    recordAuditEvent: vi.fn(),
+    recordAuditEventIn: vi.fn(),
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({
     auth: { requireUser: h.requireUser },
@@ -21,7 +22,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({
 }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
 vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
-vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEvent: h.recordAuditEvent }))
+vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEventIn: h.recordAuditEventIn }))
 vi.mock('@/domain/db/attachments', () => ({ createAttachment: h.createAttachment, listAttachments: h.listAttachments }))
 
 function user(overrides: Partial<AuthUser> = {}): AuthUser {
@@ -54,7 +55,7 @@ beforeEach(() => {
     h.requireUser.mockResolvedValue(user())
     h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
     h.orgIdForSlug.mockResolvedValue('org-frontline')
-    h.createAttachment.mockResolvedValue({ id: 'art-1' })
+    h.createAttachment.mockImplementation(commits({ id: 'art-1' }))
     h.createUploadTarget.mockResolvedValue({ url: '/api/storage-upload', fields: { key: 'k' } })
 })
 
@@ -81,6 +82,7 @@ describe('POST /api/attachments (mint)', () => {
                 contentType: 'text/csv',
                 uploadedByUserId: 'user-ada',
             }),
+            expect.any(Function),
         )
         // The upload target is minted for that exact key with the size ceiling.
         expect(h.createUploadTarget).toHaveBeenCalledWith(passedKey, {
@@ -88,6 +90,11 @@ describe('POST /api/attachments (mint)', () => {
             maxBytes: 5 * 1024 * 1024,
             sizeBytes: 12,
         })
+        expect(h.recordAuditEventIn).toHaveBeenCalledWith(
+            {},
+            TRX,
+            expect.objectContaining({ action: 'attachment.minted', subjectId: 'art-1' }),
+        )
     })
 
     test('defaults content-type to octet-stream and kind to attachment', async () => {
@@ -98,6 +105,7 @@ describe('POST /api/attachments (mint)', () => {
                 contentType: 'application/octet-stream',
                 kind: 'attachment',
             }),
+            expect.any(Function),
         )
     })
 
@@ -133,7 +141,7 @@ describe('POST /api/attachments (mint)', () => {
         h.createUploadTarget.mockRejectedValue(new Error('storage createUploadTarget: refused'))
         await expect(post({ filename: 'x', sizeBytes: 1 })).rejects.toThrow(/refused/)
         expect(h.createAttachment).not.toHaveBeenCalled()
-        expect(h.recordAuditEvent).not.toHaveBeenCalled()
+        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
     })
 
     test('403 when a restricted member tries to upload', async () => {

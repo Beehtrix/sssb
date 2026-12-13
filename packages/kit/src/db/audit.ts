@@ -1,8 +1,10 @@
 import type { AppAuditAction } from '@sssb/app-config/audit'
+import type { Transaction } from 'kysely'
 import { type Actor, type Credential, principalIdOf, type SubjectType } from '../core/abilities'
 import type { FrameworkAuditAction } from '../core/audit'
 import type { DbPort } from '../ports/db'
 import { family } from './family'
+import type { DB } from './schema'
 
 /**
  * The FRAMEWORK's audit-action vocabulary is `FRAMEWORK_AUDIT_ACTIONS` (`@sssb/kit/core/audit`, where each verb's
@@ -13,25 +15,27 @@ import { family } from './family'
 type AuditAction = FrameworkAuditAction | AppAuditAction
 
 /**
- * The audit-trail write helper. ONE function, invoked on the mutation path — the natural
+ * What one audit row says. The row is written on the mutation path — the natural
  * choke point is NOT authorize() (a pure, side-effect-free decision) but the line immediately after
  * a successfully-authorized write, where the action's real subject id is finally known. Each mutating
- * product route calls this after its write with an `action` from the AuditAction vocabulary (e.g.
+ * product route records its write with an `action` from the AuditAction vocabulary (e.g.
  * `membership.invited`, or whichever verbs the app registered); it is a deliberate convention + helper,
  * not middleware magic, so the call is visible at every site (the same reasoning that made authorize()
  * an explicit per-handler call).
  *
- * One tenant-scoped INSERT through withTenant — RLS pins tenant_id, so an event can never be planted
+ * TWO WRITERS, by what made the change (safeinsights/sssb#613):
+ *
+ * - {@link recordAuditEventIn}, for a change made in THIS database: the row is written through the mutation's own
+ *   transaction, so both commit or neither does. The default choice.
+ * - {@link recordAuditEvent}, for a change made somewhere else (a role changed at the identity provider), which no
+ *   transaction of ours can hold: the row is written in a transaction of its own, after the change. A failure between
+ *   the two leaves the change without its row, and surfaces as the route's 500 (safeinsights/sssb#572).
+ *
+ * Each is one tenant-scoped INSERT through withTenant — RLS pins tenant_id, so an event can never be planted
  * into another tenant, and the table's SELECT/INSERT-only grant makes it append-only at the privilege
  * layer (`app_user` can never rewrite or erase a recorded event; proved in packages/kit/src/db/rls-proofs.ts). The
  * one exception is erasing a person (`sssb_erase_person`, migration 0023): it replaces their id and addresses with a
  * pseudonym, in the actor, the subject and the detail's string values, and changes nothing else.
- *
- * DELIBERATELY NON-ATOMIC with the mutation it records: this runs in its OWN transaction, strictly
- * after the mutation's commit. A rolled-back write therefore can never leave a phantom audit row
- * (the dangerous direction); the benign inverse — committed write, failed audit insert — surfaces as
- * a 500, never a silent gap. A shared transaction was rejected because some audited mutations (org
- * invites) happen on the auth port, not in the DB, so no single-txn shape covers all sites.
  *
  * SCOPE: only per-actor authorized product mutations are audited. Self-service (own profile),
  * session lifecycle (org switch, sign-in/out), and token-authorized flows (invite ACCEPTANCE — a
@@ -41,7 +45,7 @@ type AuditAction = FrameworkAuditAction | AppAuditAction
  */
 export interface AuditEventInput {
     // There is deliberately no `at`. An audit log's time must not be forgeable by whoever records the event,
-    // so it comes from the database port: the database's own `now()`, or, in a simulated world only, the
+    // so it comes from the database port: the database's own clock, or, in a simulated world only, the
     // Simulator's clock (DbPort.now). A caller that tried to pass one would be ignored.
     tenantId: string
     /** The active org the action happened in (NOT NULL in the table). */
@@ -83,7 +87,7 @@ export type AuditDetailValue =
  * An audit row's `detail` (migration 0016): codes and counts that say WHY, such as
  * `{ refusal: 'revoked' }` or `{ removed: 42 }`. The row's other columns already say who, what and when.
  *
- * `recordAuditEvent` checks it before it opens a transaction, and refuses it with an error that names
+ * Both writers check it before they write anything, and refuse it with an error that names
  * the rule and the path, never the value (a key that is long or fails a shape check is withheld from the
  * path too). In order:
  *
@@ -312,27 +316,83 @@ function writableDetail(detail: unknown): AuditDetail {
     return written as AuditDetail
 }
 
+/**
+ * What {@link recordAuditEventIn} records: an {@link AuditEventInput} without its tenant, which is the transaction's.
+ * `tenantId` is `never`, so an input spread from one that has a tenant does not compile; one that gets past the types
+ * is refused at run time.
+ */
+export type AuditEventInTransaction = Omit<AuditEventInput, 'tenantId'> & { tenantId?: never }
+
+/**
+ * Records an audit event in the transaction that makes the change it describes, so both commit or neither does
+ * (safeinsights/sssb#613):
+ *
+ *     await db.withTenant(tenantId, async (trx) => {
+ *         const ticket = await trx.insertInto('tickets').values(…).returning('id').executeTakeFirstOrThrow()
+ *         await recordAuditEventIn(db, trx, { orgId, …auditActorOf(actor), action: 'ticket.created', … })
+ *     })
+ *
+ * `trx` is a `withTenant` transaction. The row's tenant is the one that transaction is scoped to, read from the
+ * transaction itself: there is no `tenantId` to pass, so none to get wrong, and outside such a transaction there is no
+ * tenant and the database refuses the row. `db` is the port the transaction came from, and gives only the simulated
+ * world's clock (`DbPort.now`).
+ *
+ * Await it, and let what it throws end the transaction: a `catch` around it that carries on would commit the change
+ * without its row when a detail is refused. Never call {@link recordAuditEvent} inside a transaction: it opens one of
+ * its own.
+ */
+export async function recordAuditEventIn(
+    db: DbPort,
+    trx: Transaction<DB>,
+    input: AuditEventInTransaction,
+): Promise<void> {
+    if ('tenantId' in input) {
+        throw new Error(
+            'SSSB: recordAuditEventIn takes no tenantId: the event is recorded in the tenant its transaction is scoped to',
+        )
+    }
+    await insertEvent(db, trx, input, detailToWrite(input.detail))
+}
+
+/**
+ * Records an audit event in a transaction of its own: for a change that was NOT made in this database (a provider
+ * call), once it has been made. A change made in this database records its event in its own transaction, with
+ * {@link recordAuditEventIn}.
+ */
 export async function recordAuditEvent(db: DbPort, input: AuditEventInput): Promise<void> {
     // Checked before anything opens, so a refused detail never half-writes.
-    const detail = input.detail === undefined || input.detail === null ? null : writableDetail(input.detail)
-    await db.withTenant(input.tenantId, (trx) =>
-        trx
-            .insertInto('audit_events')
-            .values({
-                tenant_id: input.tenantId,
-                org_id: input.orgId,
-                actor_user_id: input.actorUserId,
-                action: input.action,
-                subject_type: input.subjectType,
-                subject_id: input.subjectId ?? null,
-                credential_kind: input.credential?.kind ?? null,
-                credential_id: input.credential?.id ?? null,
-                // Undefined means the column default, the database's `now()`: what a real adapter gets.
-                at: db.now?.().toISOString(),
-                detail: detail === null ? null : family.json(detail),
-            })
-            .execute(),
-    )
+    const detail = detailToWrite(input.detail)
+    await db.withTenant(input.tenantId, (trx) => insertEvent(db, trx, input, detail))
+}
+
+function detailToWrite(detail: AuditDetail | null | undefined): AuditDetail | null {
+    return detail === undefined || detail === null ? null : writableDetail(detail)
+}
+
+async function insertEvent(
+    db: DbPort,
+    trx: Transaction<DB>,
+    input: Omit<AuditEventInput, 'tenantId' | 'detail'>,
+    detail: AuditDetail | null,
+): Promise<void> {
+    await trx
+        .insertInto('audit_events')
+        .values({
+            // The tenant the transaction is scoped to, never one the caller names: NULL (refused) outside one.
+            tenant_id: family.scopedTenant(),
+            org_id: input.orgId,
+            actor_user_id: input.actorUserId,
+            action: input.action,
+            subject_type: input.subjectType,
+            subject_id: input.subjectId ?? null,
+            credential_kind: input.credential?.kind ?? null,
+            credential_id: input.credential?.id ?? null,
+            // Without a world clock, the database's own, at this statement: the column's default is the
+            // transaction's start, which two events of one transaction would share.
+            at: db.now?.().toISOString() ?? family.writeTime(),
+            detail: detail === null ? null : family.json(detail),
+        })
+        .execute()
 }
 
 /**

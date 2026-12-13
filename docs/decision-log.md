@@ -13573,3 +13573,44 @@ three release-note corrections and the erasure-stuck alarm going quiet. Decision
   `deferAfterResponse` swallows, `sms` in real mode). Rejected: writing the mark only once a notice was delivered, which
   needs delivery receipts no channel gives; and a second notice on each run, which repeats an alarm the log already
   repeats.
+
+## An audit row commits with the database change it describes (2026-12-12, `feat/audit-in-transaction`)
+
+safeinsights/sssb#613. Until now `recordAuditEvent` opened a transaction of its own after the mutation's had committed,
+on purpose (the audit slice's review, above): so a rolled-back write could leave no row, and because some audited
+changes are made at the auth port, where no transaction reaches. A shared transaction gives the first as well, and the
+second holds only for provider calls. What the old form cost is a committed change with no row, whenever anything failed
+between the two. Decisions:
+
+- **Two writers, by where the change is made.** `recordAuditEventIn(db, trx, input)` writes through the caller's
+  `withTenant` transaction; `recordAuditEvent(db, input)` keeps its signature for a change a provider made. This
+  reverses the earlier choice for changes made in the database, and leaves it for the rest (the gap that remains there
+  is safeinsights/sssb#572's).
+- **No `tenantId` to pass.** The row's tenant is `family.scopedTenant()`, the expression the isolation policies compare
+  with, so it cannot disagree with the transaction, and outside one it is NULL and refused for every role, the
+  privileged one included. Rejected: comparing a passed `tenantId` with the context, a check where there need be nothing
+  to check.
+- **`db` stays a parameter**, for the simulated world's clock alone. Rejected: an optional one, which a caller forgets
+  and then dates a demo's events by the real clock; and finding the clock from `trx` through a registry, which a
+  `trx.withSchema(…)` copy would miss in silence.
+- **A row's time is `clock_timestamp()`**, not the column's default `now()`, the transaction's start, which two events
+  of one transaction would share and then list in an arbitrary order.
+- **SSSB's functions an app audits take `alongside`**, an optional last argument run in their transaction after the
+  write (`Alongside`, `@sssb/kit/ports/db`). `setEndpointEnabled` and `deleteEndpoint` run it only for a row that
+  changed, so two deletes at once record one. Rejected: an `audit` argument holding the event, which serves one use; and
+  a `trx` overload of each function, which doubles the surface.
+- **The fake database refuses a connection asked for inside a transaction** (`PGliteDialect.insideTransaction`). It has
+  one connection, so a nested `withTenant` hung for good, and `alongside` makes the mistake easy: `recordAuditEvent` in
+  place of `recordAuditEventIn`. It is checked where a connection is taken, so a `getDb()` read counts too, and only
+  until the callback settles, so work it left running is served as before. Rejected: the same refusal on the real
+  drivers, which could break a deployed app whose nested transaction works; and a timeout, which says nothing about why.
+- **A webhook delivery's status and its event commit together.** A failure to write the event leaves the delivery due
+  again, and a receiver that already got it sees it twice, under the same delivery id, which the at-least-once contract
+  already asks it to handle. It is posted at most `MAX_DELIVERY_ATTEMPTS` times even so: a claim that finds the attempts
+  spent records the death instead of posting again, which also covers a crash on the last attempt. Accepted: while an
+  app's own rule on `audit_events` refuses every `webhook.dead` row, such a delivery stays due and takes one of its
+  tenant's turns each tick, posting nothing. Rejected: keeping the event outside for the sake of that case, which leaves a delivery with
+  no record.
+- **No lint rule asks for the new form.** It would turn red an app whose code works as it always did.
+- **The changeset for the refusal is Action `required`**: an un-awaited nested call used to run and is now rejected, and
+  a test that mocks the audit module by name lacks the new export.

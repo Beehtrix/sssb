@@ -1,6 +1,6 @@
 import { auth, db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
-import { recordAuditEvent } from '@sssb/kit/db/audit'
+import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { escalationForActiveOrg, transitionEscalation } from '@/domain/db/escalations'
 import { enqueueWebhookEvent } from '@sssb/kit/db/webhooks'
 import { ForbiddenError, NotFoundError } from '@sssb/kit/ports/errors'
@@ -45,16 +45,16 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
         }
 
         const next = decision === 'accept' ? 'accepted' : 'rejected'
-        await transitionEscalation(db, tenantId, id, next, { byUserId: user.id })
-        // Audit trail: recorded against the responder (active) side — the org that decided.
-        await recordAuditEvent(db, {
-            tenantId,
-            orgId: activeOrgId,
-            actorUserId: user.id,
-            action: decision === 'accept' ? 'escalation.accepted' : 'escalation.rejected',
-            subjectType: 'Escalation',
-            subjectId: id,
-        })
+        await transitionEscalation(db, tenantId, id, next, { byUserId: user.id }, (trx) =>
+            // Audit trail: recorded against the responder (active) side — the org that decided.
+            recordAuditEventIn(db, trx, {
+                orgId: activeOrgId,
+                actorUserId: user.id,
+                action: decision === 'accept' ? 'escalation.accepted' : 'escalation.rejected',
+                subjectType: 'Escalation',
+                subjectId: id,
+            }),
+        )
         // Outbound webhook: emit to the responder (active) org's endpoints — the org that decided.
         await enqueueWebhookEvent(db, {
             tenantId,

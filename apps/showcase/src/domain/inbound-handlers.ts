@@ -1,6 +1,6 @@
 import { abilityActorFromCredential } from '@sssb/kit/authz/authorize'
 import { defineAbilitiesFor } from '@sssb/kit/core/abilities'
-import { auditActorOf, recordAuditEvent } from '@sssb/kit/db/audit'
+import { auditActorOf, recordAuditEventIn } from '@sssb/kit/db/audit'
 import type { InboundContext, InboundHandlerResult } from '@sssb/kit/inbound-email/handlers'
 import { createTicket } from '@/domain/db/tickets'
 import type { TicketStatus } from '@/domain/tickets'
@@ -71,22 +71,25 @@ function ticketFromEmail(status: TicketStatus, auditAction: 'ticket.created') {
         const body = ctx.bodyText.trim()
         if (!subject && !body) return { status: 'unmatched', reason: 'empty email (no subject or body)' }
 
-        const ticket = await createTicket(ctx.db, {
-            tenantId: ctx.tenantId,
-            fallbackSlug: ctx.orgSlug,
-            orgId: ctx.orgId,
-            subject: subject || body.slice(0, 80),
-            body: body || subject,
-            status,
-        })
-        await recordAuditEvent(ctx.db, {
-            tenantId: ctx.tenantId,
-            orgId: ctx.orgId,
-            ...auditActorOf(actor),
-            action: auditAction,
-            subjectType: 'Ticket',
-            subjectId: ticket.id,
-        })
+        const ticket = await createTicket(
+            ctx.db,
+            {
+                tenantId: ctx.tenantId,
+                fallbackSlug: ctx.orgSlug,
+                orgId: ctx.orgId,
+                subject: subject || body.slice(0, 80),
+                body: body || subject,
+                status,
+            },
+            (trx, opened) =>
+                recordAuditEventIn(ctx.db, trx, {
+                    orgId: ctx.orgId,
+                    ...auditActorOf(actor),
+                    action: auditAction,
+                    subjectType: 'Ticket',
+                    subjectId: opened.id,
+                }),
+        )
         return { status: 'handled', ...auditActorOf(actor), subjectId: ticket.id }
     }
 }

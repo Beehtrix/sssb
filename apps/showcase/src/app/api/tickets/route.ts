@@ -1,7 +1,7 @@
 import { auth, db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
 import { clampKeysetLimit } from '@sssb/kit/core/keyset'
-import { recordAuditEvent } from '@sssb/kit/db/audit'
+import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { parseDbKeysetCursor } from '@sssb/kit/db/keyset'
 import { createTicket, listTickets } from '@/domain/db/tickets'
 import { TICKET_PAGE_SIZE } from '@/domain/tickets'
@@ -68,22 +68,25 @@ export async function POST(request: Request): Promise<Response> {
         // Authorization choke point: restricted members lose ticket-create even though they
         // can read the queue. Throws ForbiddenError → 403 via withPortErrors.
         authorize(user, orgId, 'create', { type: 'Ticket', orgId })
-        const ticket = await createTicket(db, {
-            tenantId,
-            fallbackSlug: user.tenantSlug,
-            orgId,
-            subject: subject.trim(),
-            body: body?.trim() ?? '',
-        })
-        // Audit trail: record the who/what/when immediately after the authorized write.
-        await recordAuditEvent(db, {
-            tenantId,
-            orgId,
-            actorUserId: user.id,
-            action: 'ticket.created',
-            subjectType: 'Ticket',
-            subjectId: ticket.id,
-        })
+        const ticket = await createTicket(
+            db,
+            {
+                tenantId,
+                fallbackSlug: user.tenantSlug,
+                orgId,
+                subject: subject.trim(),
+                body: body?.trim() ?? '',
+            },
+            (trx, opened) =>
+                // Audit trail: the who/what/when, in the transaction that opens the ticket.
+                recordAuditEventIn(db, trx, {
+                    orgId,
+                    actorUserId: user.id,
+                    action: 'ticket.created',
+                    subjectType: 'Ticket',
+                    subjectId: opened.id,
+                }),
+        )
         return Response.json({ ticket }, { status: 201 })
     })
 }

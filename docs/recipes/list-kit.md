@@ -151,7 +151,7 @@ like any other:
   matching the current filter" evaluated server-side, unless you are prepared to re-derive the filter
   server-side and audit it. "Select all" across pages is a different feature with a different failure
   mode; say which one you built.
-- Audit each item (`recordAuditEvent`), because an audit row per action is what makes the log usable.
+- Audit each item (`recordAuditEventIn`, in the transaction that changes it), because an audit row per action is what makes the log usable.
 
 ## 4. What this recipe deliberately does not do
 

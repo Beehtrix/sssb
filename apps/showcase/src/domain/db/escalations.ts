@@ -1,7 +1,7 @@
 import { sql } from 'kysely'
 import { toIso } from '@sssb/kit/db/jobs'
 import { type EscalationStatus, escalationMachine } from '@/domain/escalations'
-import type { DbPort } from '@sssb/kit/ports/db'
+import type { Alongside, DbPort } from '@sssb/kit/ports/db'
 
 /** An escalation as either party sees it in their list. The caller derives direction. */
 interface EscalationView {
@@ -25,6 +25,7 @@ export interface EscalationLists {
  * uuids (the route resolves the responder slug and derives the requester from the session), and RLS
  * pins tenant_id — so a request can never be planted into another tenant. The self-directed case is
  * rejected upstream (route 400) and by the table CHECK; it never reaches here.
+ * `alongside` runs in the same transaction, after the write: the place for its audit row.
  */
 export async function createEscalation(
     db: DbPort,
@@ -36,9 +37,10 @@ export async function createEscalation(
         subject: string
         body: string
     },
+    alongside?: Alongside<{ id: string }>,
 ): Promise<{ id: string }> {
-    return db.withTenant(input.tenantId, (trx) =>
-        trx
+    return db.withTenant(input.tenantId, async (trx) => {
+        const escalation = await trx
             .insertInto('escalations')
             .values({
                 tenant_id: input.tenantId,
@@ -49,8 +51,10 @@ export async function createEscalation(
                 body: input.body,
             })
             .returning('id')
-            .executeTakeFirstOrThrow(),
-    )
+            .executeTakeFirstOrThrow()
+        await alongside?.(trx, escalation)
+        return escalation
+    })
 }
 
 /**
@@ -59,7 +63,8 @@ export async function createEscalation(
  * the hop is legal (an illegal one — double-accept, accept-after-cancel — throws InvalidTransitionError
  * and rolls back), then updates status + updated_at and records who acted (decided_by_user_id). The
  * authorization that a given actor MAY perform this transition happens in the route before this call;
- * this guard is purely about the lifecycle being legal.
+ * this guard is purely about the lifecycle being legal. `alongside` runs in the same transaction, after the write: the
+ * place for its audit row.
  */
 export async function transitionEscalation(
     db: DbPort,
@@ -67,6 +72,7 @@ export async function transitionEscalation(
     escalationId: string,
     next: EscalationStatus,
     opts: { byUserId: string },
+    alongside?: Alongside<{ id: string }>,
 ): Promise<void> {
     await db.withTenant(tenantId, async (trx) => {
         const current = await trx
@@ -81,6 +87,7 @@ export async function transitionEscalation(
             .set({ status: next, updated_at: sql`now()`, decided_by_user_id: opts.byUserId })
             .where('id', '=', escalationId)
             .execute()
+        await alongside?.(trx, { id: escalationId })
     })
 }
 
