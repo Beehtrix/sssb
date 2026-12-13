@@ -237,6 +237,8 @@ export interface TourDialogProps {
     onEscape: () => void
     zIndex: number
     testId: string
+    /** The card's width, as a CSS length. A card with a lot to show (the email's body) asks for more than the default. */
+    width?: string | undefined
 }
 
 /** The base duration of the card's entrance, scaled by the driver's speed (Fast is fast here too). */
@@ -246,7 +248,7 @@ const ENTER_MS = 220
  * A card over a dimmed, blurred page. Reduced motion keeps the dim and drops the blur and the entrance. Focus moves
  * into the card when it opens and goes back where it was when it closes.
  */
-export function TourDialog({ heading, children, actions, onEscape, zIndex, testId }: TourDialogProps) {
+export function TourDialog({ heading, children, actions, onEscape, zIndex, testId, width }: TourDialogProps) {
     const headingId = useId()
     const reduced = usePrefersReducedMotion()
     const cardRef = useRef<HTMLDivElement | null>(null)
@@ -318,7 +320,7 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                     onMouseDown={stopPress}
                     onTouchStart={stopPress}
                     style={{
-                        width: 'min(560px, 100%)',
+                        width: width ?? 'min(560px, 100%)',
                         maxHeight: 'calc(100vh - 32px)',
                         overflowY: 'auto',
                         background: tourToken('dialog-bg'),
