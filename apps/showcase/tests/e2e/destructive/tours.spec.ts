@@ -1,8 +1,29 @@
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 import { openSimulatorPanel } from '../support/simulator'
 import { signInAs } from '../support/people'
 import { tours } from '../../../src/app-config/tours'
 import { coldRoute } from '../support/budgets'
+
+/**
+ * Press the tour bar's Next on `step`, as a viewer would, and press it again if the step has not moved: on this host a
+ * step's own script can reload the page (a team switch, a link that loads a new document), and a Next pressed on the
+ * page being replaced is lost with it. The step is read before every press, so a press never skips one.
+ */
+async function nextFrom(page: Page, step: number) {
+    for (let tries = 0; tries < 6; tries += 1) {
+        const now = await page.getByTestId('tour-progress').getAttribute('data-step', { timeout: coldRoute(60_000) })
+        if (now !== String(step)) return
+        await page
+            .getByTestId('tour-next')
+            .click({ timeout: coldRoute(30_000) })
+            .catch(() => undefined)
+        const moved = await expect(page.getByTestId('tour-progress'))
+            .not.toHaveAttribute('data-step', String(step), { timeout: 20_000 })
+            .then(() => true)
+            .catch(() => false)
+        if (moved || (await page.getByTestId('tour-report').count()) > 0) return
+    }
+}
 
 /**
  * Tours on the SERVER host. The whole walkthrough is gated from `file://`
@@ -147,7 +168,7 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
         // Step 1's Next is the switch to Dana, step 3's files an email: both change the world.
         for (const step of [1, 2, 3]) {
             await onStep(step)
-            await page.getByTestId('tour-next').click()
+            await nextFrom(page, step)
         }
         await onStep(4)
         await page.getByTestId('tour-back').click()
@@ -159,7 +180,7 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
         // lands on finds its analyze button.
         for (const step of [3, 4, 5, 6, 7, 8]) {
             await onStep(step)
-            await page.getByTestId('tour-next').click()
+            await nextFrom(page, step)
         }
         await onStep(9)
         await page.getByTestId('tour-back').click()
@@ -210,7 +231,7 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
                 'data-step-misses',
                 '0',
             )
-            await page.getByTestId('tour-next').click()
+            await nextFrom(page, step)
         }
         const report = page.getByTestId('tour-report')
         await expect(report).toBeVisible({ timeout: coldRoute(90_000) })
