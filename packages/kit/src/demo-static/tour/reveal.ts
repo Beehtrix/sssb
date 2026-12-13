@@ -224,7 +224,9 @@ function underHalf(box: { left: number; right: number }, rect: { left: number; r
     const left = Math.max(rect.left, 0)
     const right = Math.min(rect.right, lastColumn() + 1)
     const shown = right - left
-    if (shown <= 0) return false
+    if (shown < 0) return false
+    // A target with no width (an anchor) is under the box when the box spans its point.
+    if (shown === 0) return box.left <= left && box.right >= left
     return Math.min(box.right, right) - Math.max(box.left, left) >= shown / 2 - 0.5
 }
 

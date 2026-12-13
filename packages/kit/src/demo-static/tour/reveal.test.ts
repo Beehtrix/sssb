@@ -705,4 +705,19 @@ describe("an app's fixed and sticky bars", () => {
         expect((await reveal(target)).coveredBy).toBe('bar')
         expect(scroll).toHaveBeenCalledTimes(1)
     })
+
+    it('counts a footer over a target with no width (an anchor), and still a header under a backdrop that is not its layer', () => {
+        withBar(76)
+        const barTop = viewport() - 76
+        const footer = pinned(() => rectOf(barTop - 56, 56, 0, window.innerWidth), 'fixed')
+        const anchor = placed(() => rectOf(barTop - 40, 20, 300, 0))
+        document.elementsFromPoint = rows([footer, barTop - 56, barTop])
+        expect(bottomInset(anchor)).toBe(barTop - 56)
+        // A full-screen backdrop straight under the body, which the target is not in: the header under it still counts.
+        const header = pinned(() => rectOf(0, 64, 0, window.innerWidth), 'fixed')
+        const backdrop = pinned(() => rectOf(0, viewport(), 0, window.innerWidth), 'fixed')
+        const target = placed(() => rectOf(300, 30))
+        document.elementsFromPoint = rows([backdrop, 0, viewport()], [header, 0, 64])
+        expect(topInset(target)).toBe(64)
+    })
 })
