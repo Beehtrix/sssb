@@ -188,8 +188,11 @@ const cursor = () => document.getElementById(CURSOR_ID)
  * host's world, and the overlay that shows them (./tour-stage.tsx).
  */
 export interface StageBridge {
-    /** Open the cast switcher with `person` as the pick: the selector of their tile, or why the tour cannot. */
-    openCast: (person: string) => { tile: string } | { miss: string }
+    /**
+     * Open the cast switcher with `person` as the pick: the selector of their tile, and whether a switch scene already had
+     * it on stage (the viewer has been looking at it, so there is nothing to wait for), or why the tour cannot.
+     */
+    openCast: (person: string) => { tile: string; staged?: boolean } | { miss: string }
     /**
      * Switch to `person` through the host's own path (the People tab's). `made`, `refused`, or `cancelled` when the
      * stage came down first (Exit, Back, another engine). Never settles while the host reloads the page for it.
@@ -429,7 +432,8 @@ async function switchToAction(ctx: ScriptContext, person: string) {
         return
     }
     try {
-        await sleep(tourPace().castBeforeMs) // the viewer sees who is on stage before the cursor arrives
+        // The viewer sees who is on stage before the cursor arrives; a switch scene has been showing it since its step began.
+        if (!opened.staged) await sleep(tourPace().castBeforeMs)
         // The cursor picks the tile (glide and ripple), and the pick is the host's own switch.
         const tile = await moveTo(ctx, 'switchTo', opened.tile)
         if (!tile) {

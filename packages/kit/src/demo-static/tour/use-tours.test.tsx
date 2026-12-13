@@ -1365,7 +1365,7 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         expect(card()!.getAttribute('data-status')).toBe('running')
     })
 
-    it('shows only the entries its actor logs after the card opens, with the title from the app', async () => {
+    it('shows only the entries its actor logs after the card opens (an untagged actor: its noted ones), with the title from the app', async () => {
         await mountCards('card-actor', {})
         publishActorLog('fixture-actor', { at: '2026-12-11T10:00:00.000Z', line: 'GET /before' })
         await next()
@@ -1378,12 +1378,22 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
                 line: 'POST /claim',
                 note: 'Claimed it',
             })
-            publishActorLog('fixture-other', { at: '2026-12-11T10:00:01.000Z', line: 'GET /elsewhere' })
-            publishActorLog('fixture-actor', { at: '2026-12-11T10:00:02.000Z', line: 'POST /complete' })
+            publishActorLog('fixture-other', {
+                at: '2026-12-11T10:00:01.000Z',
+                line: 'GET /elsewhere',
+                note: 'Elsewhere',
+            })
+            // A poll with no note: an actor that tags nothing shows only its noted entries (safeinsights/sssb#624).
+            publishActorLog('fixture-actor', { at: '2026-12-11T10:00:02.000Z', line: 'GET /poll' })
+            publishActorLog('fixture-actor', {
+                at: '2026-12-11T10:00:03.000Z',
+                line: 'POST /complete',
+                note: 'Completed it',
+            })
         })
         const entries = () =>
             [...document.querySelectorAll('[data-testid="tour-stage-actor-entry"]')].map((n) => n.textContent)
-        expect(entries()).toEqual(['Claimed it', 'POST /complete'])
+        expect(entries()).toEqual(['Claimed it', 'Completed it'])
         expect(byTestId('tour-stage-actor-waiting')).toBeNull()
         // Leaving the tour takes the card down.
         await act(async () => {

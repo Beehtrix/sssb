@@ -3,7 +3,7 @@
 import { tours as appTours } from '@sssb/app-config/tours'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
-import { subscribeActorLog } from '../../components/simulator/actor-log-bus'
+import { setTourHold, subscribeActorLog } from '../../components/simulator/actor-log-bus'
 import type { ActorLogEntry } from '../../components/simulator/actor-runtime'
 import type { WorldJobLike } from '../../components/simulator/jobs-app'
 import type { MailItem } from '../../components/simulator/mail-app'
@@ -29,7 +29,7 @@ import {
     trackStart,
     withinDeadline,
 } from './driver'
-import { setDriverSpeed } from './pace'
+import { paceOverrides, readSpeed, setDriverSpeed, setTourPace, TOUR_SPEEDS, type TourSpeed } from './pace'
 import { registerTourStarter, type TourStarter } from './start-registry'
 import { useSpotlight } from './spotlight'
 import { barClearance } from './tokens'
@@ -69,10 +69,10 @@ import {
 const JOB_LIST_CAP = 50
 /** How often the derail guard samples the location (there is no event that covers every router). */
 const DERAIL_POLL_MS = 400
-/** Fast: a preview crawl, and the speed the CI walkthrough runs a whole tour at. */
-const FAST_SPEED = 0.02
 const RESUME_KEY = 'app-simulator-tour'
-const FAST_KEY = 'app-simulator-tour-fast'
+/** The viewer's speed (`slow`, `normal` or `fast`; the old Fast switch's `'true'` reads as Fast). The key keeps its name,
+ *  so a viewer who had Fast on still has it. */
+const SPEED_KEY = 'app-simulator-tour-fast'
 /** The viewer-facing "Show tour problems" switch (#615): off unless an author turned it on. */
 const PROBLEMS_KEY = 'app-simulator-tour-problems'
 /**
@@ -136,12 +136,72 @@ function releaseInert(frame: Element) {
 /** How many of an actor's entries its card keeps, as the actor's own shell does. */
 const ACTOR_CARD_ENTRIES = 50
 
-function readStoredFast(): boolean {
+function readStoredSpeed(): TourSpeed {
     try {
-        return window.localStorage.getItem(FAST_KEY) === 'true'
+        return readSpeed(window.localStorage.getItem(SPEED_KEY))
     } catch {
-        return false
+        return 'normal'
     }
+}
+
+/**
+ * The page's actor hold and tour pace are one each, as the driver is (safeinsights/sssb#516): the engine that last set
+ * one owns it, and an engine another mount idled clears neither, so its "no tour now" never undoes the driving engine's.
+ */
+const pageSettings: { hold: object | null; pace: object | null } = { hold: null, pace: null }
+
+function ownedHold(owner: object, actors: string[]) {
+    if (actors.length > 0) {
+        pageSettings.hold = owner
+        setTourHold(actors)
+    } else if (pageSettings.hold === owner) {
+        pageSettings.hold = null
+        setTourHold([])
+    }
+}
+
+function ownedPace(owner: object, own: ReturnType<typeof paceOverrides>) {
+    if (own) {
+        pageSettings.pace = owner
+        setTourPace(own)
+    } else if (pageSettings.pace === owner) {
+        pageSettings.pace = null
+        setTourPace()
+    }
+}
+
+/**
+ * The actors a tour holds from a step on (safeinsights/sssb#624): every actor a `showActor` names in that step or a later
+ * one, less those whose card that step has already put up (`shown`). Held, an actor skips its autonomous ticks, so a card
+ * that opens later sees the work from its start.
+ */
+export function heldActors(tour: TourDefinition, from: number, shown: ReadonlySet<string>): string[] {
+    const named = new Set<string>()
+    tour.steps.slice(Math.max(from, 0)).forEach((step) => {
+        for (const action of [...(step.script ?? []), ...(step.advance ?? [])])
+            if (action[0] === 'showActor') named.add(action[1].actor)
+    })
+    return [...named].filter((actor) => !shown.has(actor))
+}
+
+/**
+ * One piece of an actor's work, from the entries its card heard (safeinsights/sssb#624). With a job, the entries about it.
+ * Without one, for an actor that tags its entries: from its first entry about a job until the next that says it found
+ * nothing to do, that one included (which is how the card knows the work is done). An actor that tags nothing shows its
+ * noted entries.
+ */
+export function actorWork(heard: readonly ActorLogEntry[], job: string | null): ActorLogEntry[] {
+    if (job !== null) return heard.filter((entry) => entry.job === job)
+    if (!heard.some((entry) => entry.job !== undefined || entry.idle !== undefined))
+        return heard.filter((entry) => entry.note !== undefined)
+    const start = heard.findIndex((entry) => entry.job !== undefined)
+    if (start < 0) return []
+    const work: ActorLogEntry[] = []
+    for (const entry of heard.slice(start)) {
+        if (entry.idle) return [...work, entry]
+        if (entry.job !== undefined) work.push(entry)
+    }
+    return work
 }
 
 function readStoredProblems(): boolean {
@@ -378,6 +438,19 @@ function keepsBaseline(tour: TourDefinition): boolean {
 }
 
 /**
+ * Whether a job could be the viewer's own (safeinsights/sssb#579): in their tenant and, where it belongs to a team, one of
+ * theirs. A job of the kind that another tenant, or a team the viewer is not in, made inside the step's window is not the
+ * step's. No host says which of the viewer's teams is active, so a job of another of their own teams still matches. With
+ * no viewer (signed out), every row may be.
+ */
+export function viewersJob(row: WorldJobLike, viewer: Person | null): boolean {
+    if (!viewer) return true
+    if (row.tenantSlug !== viewer.tenantSlug) return false
+    if (row.orgSlug === null || !viewer.orgs) return true
+    return viewer.orgs.some((membership) => membership.orgSlug === row.orgSlug)
+}
+
+/**
  * The rows a show action may take, newest first: above `from` (the step's baseline) and, unless `until` is `open`, at
  * or below `until` (the baseline the step's own Next took, before its advance). A mark that is unknown, or a row no
  * longer in the list (a reset or a restore since, a cleared mailbox), is a miss with its reason: never a guess.
@@ -588,7 +661,7 @@ export function useTours(
     const [showProblems, setShowProblems] = useState(false)
     const [derailed, setDerailed] = useState(false)
     const [report, setReport] = useState<{ steps: number; misses: TourMiss[] } | null>(null)
-    const [fast, setFast] = useState(false)
+    const [speed, setSpeed] = useState<TourSpeed>('normal')
     // The click guard's prompt (safeinsights/sssb#520): up after a stray click or Esc, until Continue or Leave.
     const [guardPrompt, setGuardPrompt] = useState(false)
     // A start is building its world (a reset, a preset): the shield is already up, so a click cannot change the world
@@ -596,6 +669,11 @@ export function useTours(
     const [starting, setStarting] = useState(false)
     // The tour stage's card (the cast switcher), and the pick it waits for.
     const [castStage, setCastStage] = useState<CastStage | null>(null)
+    // Read by the driver's stage actions, which run after the render that put the stage up.
+    const castStageRef = useRef<CastStage | null>(null)
+    useEffect(() => {
+        castStageRef.current = castStage
+    }, [castStage])
     // A switch under way answers `cancelled` through this when the stage comes down first.
     const cancelSwitchRef = useRef<(() => void) | null>(null)
     // Set when a switch in the step's advance did not happen: the story must not move on as someone it is not.
@@ -632,8 +710,14 @@ export function useTours(
     // Where each step began (Back restores it), and how far the current step's script got (`ResumeMarker.ran`).
     const entriesRef = useRef<Record<string, string>>({})
     const ranRef = useRef<ScriptProgress | null>(null)
-    // Mirrors the Fast switch, so the speed a replay borrows goes back to the viewer's.
-    const fastRef = useRef(false)
+    // Mirrors the viewer's speed, so the speed a replay borrows goes back to theirs.
+    const speedRef = useRef<TourSpeed>('normal')
+    // The actors whose card the current step has put up (`heldActors`), and the step it is.
+    const shownActorsRef = useRef<{ idx: number; actors: Set<string> }>({ idx: -1, actors: new Set() })
+    // Bumped when a card lets its actor go, so the hold is set again.
+    const [holdTick, setHoldTick] = useState(0)
+    // This engine, as the owner of the page's hold and pace (`pageSettings`).
+    const [settingsOwner] = useState(() => ({}))
     // Counts the viewer's Next presses: a switch scene that opens late does not open once Next has been pressed.
     const nextPressesRef = useRef(0)
 
@@ -769,7 +853,7 @@ export function useTours(
 
     /** The driver's speed back to the viewer's own, after a replay borrowed it. */
     function restoreSpeed() {
-        setDriverSpeed(fastRef.current ? FAST_SPEED : 1)
+        setDriverSpeed(TOUR_SPEEDS[speedRef.current])
     }
 
     /**
@@ -830,7 +914,10 @@ export function useTours(
         setCard(null)
     }
 
-    /** Put a show action's card up; an actor card hears its actor's log from this moment on (./actor-log-bus.ts). */
+    /**
+     * Put a show action's card up; an actor card hears its actor's log from this moment on (./actor-log-bus.ts), and then
+     * lets the actor go, which the tour held until now (`heldActors`).
+     */
     function openCard(next: StageCard) {
         closeCard()
         // One card at a time: the cast switcher gives way.
@@ -844,6 +931,10 @@ export function useTours(
                         : current,
                 )
             })
+            const shown = shownActorsRef.current
+            if (shown.idx !== idxRef.current) shownActorsRef.current = { idx: idxRef.current, actors: new Set() }
+            shownActorsRef.current.actors.add(next.actor)
+            setHoldTick((count) => count + 1)
         }
         setCard(next)
     }
@@ -871,8 +962,10 @@ export function useTours(
         return { from: baselines[String(stepIndex)]?.[list], until: after ? after[list] : 'open' }
     }
 
-    /** The job a step's own Next started: the OLDEST of the kind in the step's window (a retry or a later run is
-     *  newer), or why the tour can never show one. */
+    /**
+     * The job a step's own Next started: the OLDEST of the kind in the step's window (a retry or a later run is newer),
+     * in the viewer's tenant and one of their teams (safeinsights/sssb#579), or why the tour can never show one.
+     */
     async function findJob(
         kind: string,
         stepIndex: number,
@@ -884,7 +977,8 @@ export function useTours(
         if (from === undefined) return { miss: "the step's baseline is unknown" }
         const rows = rowsWithin(await world.jobs(), from, until)
         if ('miss' in rows) return rows
-        return [...rows].reverse().find((row) => row.kind === kind) ?? null
+        const viewer = world.people().find((row) => row.key === world.viewpoint()) ?? null
+        return [...rows].reverse().find((row) => row.kind === kind && viewersJob(row, viewer)) ?? null
     }
 
     /** One look for what a show action asks for (./driver.ts `StageBridge.findCard`). */
@@ -940,12 +1034,14 @@ export function useTours(
             // One card at a time: a show action's card gives way.
             closeCard()
             // A switch scene's pick keeps its reason up while the cursor makes it (no Continue now: Next was pressed).
+            const scene = castStageRef.current
+            const staged = scene?.target === person && scene.reasonKey !== undefined
             setCastStage((current) =>
                 current?.target === person && current.reasonKey !== undefined
                     ? { target: person, reasonKey: current.reasonKey }
                     : { target: person },
             )
-            return { tile: `[data-testid="tour-cast-${person}"]` }
+            return { tile: `[data-testid="tour-cast-${person}"]`, ...(staged ? { staged } : {}) }
         },
         switchPerson: (person) => {
             const world = sourceRef.current
@@ -1198,6 +1294,9 @@ export function useTours(
         // Snapshot first: a tour begins from a world it can describe, not from wherever the last person
         // clicked. On a server host this reloads, and the resume marker takes over.
         writeResumeMarker({ ...markerFor(tourId, 0), ...(target.intro ? { intro: true } : {}) })
+        // The actors this tour shows at work are held from now on, before the world is built.
+        shownActorsRef.current = { idx: -1, actors: new Set() }
+        ownedHold(settingsOwner, heldActors(target, 0, new Set()))
         if (target.snapshot && onSnapshot) {
             // The bar says "Preparing…", with Exit (safeinsights/sssb#580), while the host builds the world.
             setStarting(true)
@@ -1549,12 +1648,12 @@ export function useTours(
         const unregisterStarter = registerTourStarter(starterRef.current)
         // Mount-only external-system reads: the persisted Fast preference, and a tour interrupted by a
         // reload (a snapshot restore, a person switch, a flag flip — all of which reload a server host).
-        const storedFast = readStoredFast()
+        const storedSpeed = readStoredSpeed()
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setShowProblems(readStoredProblems())
-        setFast(storedFast)
-        fastRef.current = storedFast
-        setDriverSpeed(storedFast ? FAST_SPEED : 1)
+        setSpeed(storedSpeed)
+        speedRef.current = storedSpeed
+        setDriverSpeed(TOUR_SPEEDS[storedSpeed])
         const marker = readResumeMarker()
         const resumable = marker && appTours.some((candidate) => candidate.id === marker.tourId)
         const starting = pendingStart()
@@ -1785,6 +1884,31 @@ export function useTours(
         return () => window.removeEventListener('beforeunload', onBeforeUnload)
     }, [guarding, worldSurvivesReload])
 
+    // The hold (safeinsights/sssb#624): the actors this tour shows later, held until their card is up. Set as the step
+    // changes and as a card lets its actor go; cleared when no tour runs. A start sets it before its world is built.
+    useEffect(() => {
+        if (!tour || idx < 0) {
+            if (!starting) ownedHold(settingsOwner, [])
+            return
+        }
+        const shown = shownActorsRef.current
+        ownedHold(settingsOwner, heldActors(tour, idx, shown.idx === idx ? shown.actors : new Set()))
+    }, [tour, idx, starting, holdTick, settingsOwner])
+
+    // The tour's own pace (`TourDefinition.pace`) while it runs; the kit's once it ends.
+    useEffect(() => {
+        ownedPace(settingsOwner, tour ? paceOverrides(tour.pace) : undefined)
+    }, [tour, settingsOwner])
+
+    // Unmounted: what this engine set goes with it.
+    useEffect(
+        () => () => {
+            ownedHold(settingsOwner, [])
+            ownedPace(settingsOwner, undefined)
+        },
+        [settingsOwner],
+    )
+
     // A job card follows its job: the row it pinned when it opened, read again while the card is up, and taken down
     // once a read no longer finds it.
     const followedJob = cardJob(card)?.id ?? null
@@ -1827,13 +1951,13 @@ export function useTours(
         }
     }, [followedJob])
 
-    const onFastChange = useCallback((value: boolean) => {
-        setFast(value)
-        fastRef.current = value
-        // A replay keeps its own speed until it hands over; the switch then takes effect.
-        if (replayToRef.current === null) setDriverSpeed(value ? FAST_SPEED : 1)
+    const onSpeedChange = useCallback((value: TourSpeed) => {
+        setSpeed(value)
+        speedRef.current = value
+        // A replay keeps its own speed until it hands over; the choice then takes effect.
+        if (replayToRef.current === null) setDriverSpeed(TOUR_SPEEDS[value])
         try {
-            window.localStorage.setItem(FAST_KEY, String(value))
+            window.localStorage.setItem(SPEED_KEY, value)
         } catch {
             // preference only
         }
@@ -1858,8 +1982,8 @@ export function useTours(
                       summary: t(candidate.summaryKey),
                   })),
                   activeId,
-                  fast,
-                  onFastChange,
+                  speed,
+                  onSpeedChange,
                   showProblems,
                   onShowProblemsChange,
                   onStart: (tourId: string) => void start(tourId),
@@ -1959,7 +2083,7 @@ export function useTours(
               ? {
                     variant: 'actor',
                     title: t(card.titleKey),
-                    entries: card.entries,
+                    entries: actorWork(card.entries, card.job?.id ?? null),
                     job: card.job,
                     outside: outsideView(card.outside, t(card.titleKey)),
                 }
@@ -2016,8 +2140,8 @@ export function useTours(
                     if (touring) end(introUp ? 0 : idx + 1)
                     else end(0, false)
                 }}
-                fast={fast}
-                onFastChange={onFastChange}
+                speed={speed}
+                onSpeedChange={onSpeedChange}
                 cast={castView}
                 intro={introView}
                 card={cardView}

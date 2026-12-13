@@ -82,8 +82,8 @@ async function renderPanel(
                 tours={{
                     tours: [],
                     activeId: null,
-                    fast: false,
-                    onFastChange: () => {},
+                    speed: 'normal',
+                    onSpeedChange: () => {},
                     showProblems: false,
                     onShowProblemsChange: () => {},
                     onStart: () => {},

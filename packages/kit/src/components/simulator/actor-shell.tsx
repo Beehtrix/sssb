@@ -4,7 +4,7 @@ import { Box, Group, Stack, Text, UnstyledButton } from '@mantine/core'
 import { useLocale, useTranslations } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { ActorId } from '@sssb/app-config/actors'
-import { publishActorLog } from './actor-log-bus'
+import { heldByTour, publishActorLog, watchTourHold } from './actor-log-bus'
 import type { ActorLog, ActorLogEntry } from './actor-runtime'
 import { formatTimeShort } from './format-when'
 import { useDisplayTimeZone } from '../time-zone'
@@ -46,7 +46,9 @@ export interface ActorShellProps {
     startPaused: boolean
     /** The WORLD's hold on its counterparties (e.g. a Simulator flag), asked before every AUTONOMOUS
      *  tick: while it answers true the loop keeps its schedule but does nothing. A manual Step is an
-     *  explicit operator act and ignores it. Omit for an actor the world never holds. */
+     *  explicit operator act and ignores it. Omit for an actor the world never holds. A running guided
+     *  tour that will show this actor at work holds it the same way until its card is up (./actor-log-bus.ts),
+     *  whatever this says. */
     held?: () => boolean | Promise<boolean>
     intervalMs?: number
     /** Compact skin for the Actors-tab card (vs. the full-page host frame). */
@@ -85,6 +87,8 @@ export function ActorShell({ actor, tick, startPaused, held, intervalMs, inline 
                 at: new Date().toISOString(),
                 line: entry.line,
                 ...(entry.note === undefined ? {} : { note: entry.note }),
+                ...(entry.job === undefined ? {} : { job: entry.job }),
+                ...(entry.idle === undefined ? {} : { idle: entry.idle }),
             }
             setEntries((prev) => {
                 const next = [...prev, written]
@@ -129,9 +133,11 @@ export function ActorShell({ actor, tick, startPaused, held, intervalMs, inline 
         // An async wrapper turns a synchronous throw into a rejection, so both count as "not held".
         const isHeld = await (async () => (await heldRef.current?.()) ?? false)().catch(() => false)
         if (!mountedRef.current) return
-        setWorldHeld(isHeld)
-        if (!isHeld) await runTickRef.current()
-    }, [])
+        // A running tour that will show this actor holds it until its card is up, so the card sees the work begin.
+        const tourHeld = heldByTour(actor)
+        setWorldHeld(isHeld || tourHeld)
+        if (!isHeld && !tourHeld) await runTickRef.current()
+    }, [actor])
 
     // The chain: clear any pending timer, then (unless paused/unmounted) arm the next tick, which
     // re-arms itself (via armRef — no self-reference) once it resolves. Stable (refs only) so
@@ -160,6 +166,23 @@ export function ActorShell({ actor, tick, startPaused, held, intervalMs, inline 
             if (timeoutRef.current) clearTimeout(timeoutRef.current)
         }
     }, [arm])
+
+    // The tour lets go of this actor (its card is up): tick now rather than at the end of the interval, so the card does
+    // not wait out a whole one before the work begins.
+    useEffect(() => {
+        let wasHeld = heldByTour(actor)
+        return watchTourHold(() => {
+            const now = heldByTour(actor)
+            if (wasHeld && !now && !pausedRef.current && mountedRef.current && !tickingRef.current) {
+                if (timeoutRef.current) clearTimeout(timeoutRef.current)
+                timeoutRef.current = setTimeout(() => {
+                    timeoutRef.current = null
+                    void autonomousTick().finally(() => armRef.current())
+                }, 0)
+            }
+            wasHeld = now
+        })
+    }, [actor, autonomousTick])
 
     function toggle() {
         const next = !pausedRef.current
