@@ -13878,19 +13878,30 @@ Two rounds of review (Opus) on the slice above, and its merge with `tour/s4-scen
 Slice S5 of `int-tour-polish`: safeinsights/sssb#614, #619, #580, #567, #578 and #582's two engine fixes. Decisions made
 here:
 
-- **Back is light or a replay** (the maintainer's decision J1, B). Back to a step whose Next changes nothing (no
-  `advance`, no switch scene) goes back to where that step began (`entries` in the resume marker) and re-runs its
-  script; a place in another document is a navigation, and the marker enters the step on the other side. Back to a step
-  whose Next changed the world rebuilds the tour's start world (`onSnapshot(tour.snapshot)`) and replays each earlier
-  step, script then advance, at replay speed (`setDriverSpeed(0.001)`, the cursor not rendered) under a "Going back…"
-  veil, then enters the step as usual. The replay rebuilds each step's baseline as the first pass took it, and keeps
-  its show actions: a later `expect` can wait on a card one of them put up (the showcase's step 9 waits on the job
-  card), so dropping them would make a replay diverge. Its marker carries `replay: { to }`, so a server host's reload on
-  the way (the reset, a switch) carries on from the step it reached without building the world again. A start that
-  fails, or a switch that does not happen, ends the replay on that step with its miss. A tour with no `snapshot`, or a
-  host with no `onSnapshot`, cannot replay: Back is off across such a Next. Rejected: A, a snapshot per step (every app
-  would supply capture and restore for its rows); C alone, the route and Back off across every advance (it is B's
-  fallback for a tour with no snapshot).
+- **Back replays wherever the tour can; light Back is the fallback** (the maintainer's decision J1, B, with its light
+  half narrowed). Back to an earlier step rebuilds the tour's start world (`onSnapshot(tour.snapshot)`) and replays each
+  earlier step, script then advance, at replay speed (`setDriverSpeed(0.001)`, the cursor not rendered) under a "Going
+  back…" veil, then enters the step as usual. J1 had Back go light (the step's place again, then its script) to a step
+  whose Next changes nothing, on the premise that a script only navigates. The showcase's own tours break it: a script
+  closes the Simulator panel (ticket step 15) or toggles a row (invite step 3, ticket step 14), and the step before it
+  then misses its targets on a light Back, as the review's walk of every step found. So light Back is kept only for a
+  tour that cannot replay (no `snapshot`, a host with no `onSnapshot`, or a start this run already failed to build),
+  where it goes back to where the step began (`entries` in the resume marker; another document's place is a navigation
+  the marker carries across) and re-runs its script; across a Next that changed the world, such a tour's Back is off.
+  The replay rebuilds each step's baseline as the first pass took it, and keeps its show actions: a later `expect` can
+  wait on a card one of them put up (the showcase's step 9 waits on the job card). Its marker carries `replay: { to }`
+  and the script's progress, so a server host's reload or a remount on the way carries on from where it got to without
+  building the world again; a resumed replay waits a moment for a host that has just reloaded to have its people before
+  a switch. A start that fails, or a switch that does not happen, ends the replay on that step with its miss. While it
+  runs, the derail guard treats the replay's own navigation as the tour's, and the bar shows no derail hint or "Back to
+  the tour". A replay to a late step costs seconds (the showcase's step 9 waits for the analyzer to finish its job).
+  Rejected: A, a snapshot per step (every app would supply capture and restore for its rows); J1's light Back to every
+  step whose Next changes nothing (it strands the showcase's own tours); making each script restore the state it needs
+  (a script has no "click only if closed", so a toggle cannot be made safe to re-run).
+- **The driver's `panel` action takes a panel as open only when it is shown.** A collapsed panel keeps its element in
+  the page, hidden, while a tab keeps running behind the pill (the Actors tab's frames), so the action took it for open,
+  pressed a hidden tab, and never opened it. Forward play never meets it (no step opens the panel after a collapse); a
+  replay after the ticket tour's last step did. Fixed in `driver.ts`, with a driver test.
 - **The two `use-tours.test.tsx` cases that pressed Back across an advance on a tour with no snapshot are gone**: Back is
   off there now. Their intent (a step's own card again after Back; a step's card after a repeated Next) is covered by
   `use-tours-lifecycle.test.tsx` against a tour that replays.
@@ -13910,10 +13921,14 @@ here:
   `ran: { idx, done, at }`). `runScript` gained `from` and `onProgress` (`driver.ts`, outside the slice's planned files
   but touched by no slice in this wave). A remount on the same page load, at the same place, carries on after the
   actions already run. A script whose own navigation remounts the engine does so before it finishes, so a flag set
-  only when the script ends would never be set, and the remount would re-run the navigation, and loop. After a reload,
-  or once the page has moved, the script runs from the top, as before: the reload has lost whatever state its earlier
-  actions left (a typed field, an open panel). Rejected: `ran` as "the script finished" (does not break the loop);
-  skipping the rest of the script on any same-page remount (loses the actions after the remount).
+  only when the script ends would never be set, and the remount would re-run the navigation, and loop. A press is
+  recorded just before it lands (`onPress`, `ran.pressed`), since a press that remounts the engine does so before its
+  action finishes; a remount after such a press carries on after it wherever it moved the page. After a reload, or once
+  the page has moved without such a press, the script runs from the top, as before: the reload has lost whatever state
+  its earlier actions left (a typed field, an open panel). Rejected: `ran` as "the script finished" (does not break the
+  loop); recording an action only once it finishes (a press that remounts the engine is never recorded, and loops, as
+  the review reproduced); skipping the rest of the script on any same-page remount (loses the actions after the
+  remount).
 - **A repeated Next drops the later steps' baselines** (#578). It keeps its own step's (the union of its presses'
   windows), and the steps after it take theirs again when they are reached, so a later step's window starts after
   whatever the repeat made. Since Back across an advance now rebuilds the world, a repeated Next is rare (a refused
@@ -13921,7 +13936,9 @@ here:
   the top read by the repeat (two marks per step for the same effect).
 - **`inert` is counted per frame across engines** (#582, a module-level map): an engine that lets go of a frame
   another still guards leaves it inert, and a frame the app made inert itself is never cleared. An unmount answers a
-  switch still under way `cancelled`.
+  switch still under way `cancelled`, and gives the driver's speed back only if it still held the driver (an engine
+  another mount idled must not take a replay's speed from the one driving now). Not probed through the hook: a takeover
+  idles the old engine before the new one guards, so no hook-level test reaches the overlap the count protects.
 
 ## Tour cards that show something outside the app are framed as outside it (2026-12-12, `tour/s8-cards`)
 

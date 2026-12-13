@@ -89,12 +89,13 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
     `@sssb/kit/demo-static/tour/start-tour`. Show the button only while `useCanStartTour` answers true: that is only on
     a page with a simulated host's Simulator, never in a real deployment, where `startTour` does nothing.
 
-    **Back** returns one step. To a step whose Next changes nothing (no `advance`, no switch) it returns at once: the
-    page goes back to where that step began and its `script` runs again. To a step whose Next changed the world, Back
-    builds the tour's start world again (its `snapshot`) and replays the tour to that step, every script and every
-    `advance`, at full speed under a "Going back…" veil, so the step's targets are there again. A tour with no
-    `snapshot` cannot replay, so Back is off across any Next that changed the world: give every tour a `snapshot`. A
-    replay re-sends what the tour's Nexts send (its mail, its jobs), in the rebuilt world, as the first pass did.
+    **Back** returns one step. It builds the tour's start world again (its `snapshot`) and replays the tour to that
+    step, every script and every `advance`, at full speed under a "Going back…" veil, so the step's targets are there
+    again whatever the steps after it did (a closed panel, a toggled row, a submission). A replay to a late step takes as
+    long as the world takes to catch up (an actor finishing its job). A tour with no `snapshot` cannot replay: its Back
+    goes back to where the step began and runs its script again, and only to a step whose Next changes nothing; across
+    any other Next it is off. Give every tour a `snapshot`. A replay re-sends what the tour's Nexts send (its mail, its
+    jobs), in the rebuilt world, as the first pass did.
 
 7. **Reload safety.** On the server host (the Simulator on `pnpm dev`) a snapshot restore, a feature-flag flip and a
    person switch all reload the page. The engine resumes from a sessionStorage marker written at the `advance`
