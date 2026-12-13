@@ -118,24 +118,27 @@ function lastColumn(): number {
 
 /**
  * Whether `hit` is the target's own layer showing at that point: it or an ancestor (short of the body and the root)
- * contains the target, and nothing between them is a fixed or sticky box of its own. `elementsFromPoint` answers topmost
- * first, so every hit after such a one is painted under the target's layer, and hides nothing of it. A pinned box on the
- * way up (a banner in the same app root as the target, a toolbar pinned inside the target's layer) is not the layer: it
- * is painted over it, and the hits under it still count. The body and the root contain everything, so they say nothing
- * about layers.
+ * contains the target, and no BAR lies between them: a fixed or sticky box less than half the viewport tall.
+ * `elementsFromPoint` answers topmost first, so every hit after such a one is painted under the target's layer, and hides
+ * nothing of it. A bar on the way up (a banner in the same app root as the target, a toolbar pinned inside the target's
+ * layer) is painted over the layer, and the hits under it still count. A pinned box as tall as the viewport is part of
+ * the layer: a modal's backdrop, a sibling of the box that holds the modal's content (which takes no pointer, so it is
+ * never a hit itself). The body and the root contain everything, so they say nothing about layers.
  */
 function inTargetsLayer(hit: Element, target: Element): boolean {
+    const half = viewportHeight() / 2
     for (let node: Element | null = hit; node; node = node.parentElement) {
         if (node === document.body || node === document.documentElement) return false
         if (node.contains(target)) return true
         const position = getComputedStyle(node).position
-        if (position === 'fixed' || position === 'sticky') return false
+        if ((position === 'fixed' || position === 'sticky') && node.getBoundingClientRect().height < half) return false
     }
     return false
 }
 
-/** The kit's own Simulator chrome (its pill and its panel), which a demo always shows: never an app's footer. */
-const SIMULATOR_CHROME = '[data-testid="simulator-pill"], [data-testid="simulator-panel"]'
+/** The kit's own Simulator chrome (its pill, its coachmark and its panel), which a demo shows: never an app's footer. */
+const SIMULATOR_CHROME =
+    '[data-testid="simulator-pill"], [data-testid="simulator-coachmark"], [data-testid="simulator-panel"]'
 
 /**
  * The app's fixed or sticky boxes at viewport row `y`, over the target's column (its left edge, middle and right edge),
@@ -188,7 +191,7 @@ const FOOTER_PROBES_PX = [1, 16]
  * Where the bottom edge's cover starts above `target`, as a viewport y (safeinsights/sssb#667): the top of the tour bar
  * (the viewport's foot with none), raised to the top of the highest fixed or sticky box an app pins to the bottom over
  * the target's column, just above the bar (a footer at `--sssb-tour-clearance`, `bottom` not `auto` for a sticky one,
- * running under the whole width of the target; not one the target sits in, nor one under the target's layer, nor a side
+ * running under at least half the width that shows of the target; not one the target sits in, nor one under the target's layer, nor a side
  * panel, nor a corner widget, nor the kit's own Simulator pill or panel), and to the root's
  * `scroll-padding-bottom` when an app sets one. The bar's strip is not counted here: `freeBand` adds it.
  */
@@ -205,15 +208,24 @@ export function bottomInset(target: Element): number {
                 box.top <= y &&
                 box.bottom >= y &&
                 box.height < height / 2 &&
-                // A footer runs under the whole of the target: a box in a corner (a launcher, a toast) does not.
-                box.left <= rect.left + 0.5 &&
-                box.right >= rect.right - 0.5 &&
+                // A footer runs under at least half of what shows of the target: a box in a corner (a launcher, a
+                // toast) over one end of a wide one does not.
+                underHalf(box, rect) &&
                 !node.closest(SIMULATOR_CHROME) &&
                 (getComputedStyle(node).position === 'fixed' || pinnedToBottom(node)),
         ).map((box) => box.top)
     })
     const padding = rootScrollPadding('bottom')
     return Math.min(bar, padding > 0 ? height - padding : bar, ...tops)
+}
+
+/** Whether `box` runs under at least half of the width that shows of `rect` (clipped to the viewport). */
+function underHalf(box: { left: number; right: number }, rect: { left: number; right: number }): boolean {
+    const left = Math.max(rect.left, 0)
+    const right = Math.min(rect.right, lastColumn() + 1)
+    const shown = right - left
+    if (shown <= 0) return false
+    return Math.min(box.right, right) - Math.max(box.left, left) >= shown / 2 - 0.5
 }
 
 /** Whether a sticky box sticks to the bottom: its `bottom` is set. One that sticks to the top is a header passing by. */
@@ -512,13 +524,15 @@ export async function reveal(target: Element, options: { instant?: () => boolean
     // Fast, a fast-forward, and a viewer who asked for less motion jump: a smooth scroll takes the browser's own time,
     // whatever the speed control says.
     const instant = hurry() || prefersReducedMotion() || driverSpeed() < 0.25
-    const band = freeBand(target)
-    await moveInto(el, rect.height, band, instant, hurry)
+    const edges = { top: topInset(target), bottom: bottomInset(target) }
+    await moveInto(el, rect.height, freeBand(target), instant, hurry)
     // The move can bring an edge's box into play: a form's sticky footer sticks once the form scrolls into view, over
-    // the target the move just placed. One more move, sized by the band as it is now, clears it.
-    const now = freeBand(target)
-    if (coverOf(target) && (now.bottom < band.bottom - 0.5 || now.top > band.top + 0.5))
-        await moveInto(el, rect.height, now, instant || hurry(), hurry)
+    // the target the move just placed. One more move, sized by the band as it is now, clears it. The edges are compared
+    // without the bar's strip, which comes and goes with the step.
+    const top = topInset(target)
+    const bottom = bottomInset(target)
+    if (coverOf(target) && (bottom < edges.bottom - 0.5 || top > edges.top + 0.5))
+        await moveInto(el, rect.height, freeBand(target), instant || hurry(), hurry)
     const coveredBy = coverOf(target)
     return { scrolled: true, underBar: coveredBy === 'bar', coveredBy }
 }

@@ -613,4 +613,96 @@ describe("an app's fixed and sticky bars", () => {
         target.scrollIntoView = vi.fn()
         expect((await reveal(target)).coveredBy).not.toBe('header')
     })
+
+    it("does not count a header under a modal's backdrop: the backdrop is part of the modal's layer", () => {
+        withBar(76)
+        const header = pinned(() => rectOf(0, 64, 0, window.innerWidth), 'fixed')
+        // A modal as Mantine builds it: a root holding a full-viewport backdrop and, beside it, a box (no pointer, so
+        // never a hit) that holds the content.
+        const modal = placed(() => rectOf(0, viewport(), 0, window.innerWidth))
+        const backdrop = pinned(() => rectOf(0, viewport(), 0, window.innerWidth), 'fixed', modal)
+        const inner = pinned(() => rectOf(0, viewport(), 0, window.innerWidth), 'fixed', modal)
+        inner.style.pointerEvents = 'none'
+        const close = document.createElement('button')
+        close.getBoundingClientRect = () => rectOf(40, 28)
+        inner.append(close)
+        document.elementsFromPoint = rows([backdrop, 0, viewport()], [header, 0, 64])
+        expect(topInset(close)).toBe(0)
+        expect(isRevealed(close)).toBe(true)
+    })
+
+    it('counts a sticky banner in the app root as a bar, as it does a fixed one', () => {
+        withBar(76)
+        const root = placed(() => rectOf(0, viewport(), 0, window.innerWidth))
+        const header = pinned(() => rectOf(0, 64, 0, window.innerWidth), 'fixed', root)
+        const banner = pinned(() => rectOf(0, 32, 0, window.innerWidth), 'sticky', root)
+        const target = document.createElement('button')
+        target.getBoundingClientRect = () => rectOf(300, 30)
+        root.append(target)
+        document.elementsFromPoint = rows([banner, 0, 32], [header, 0, 64], [root, 0, viewport()])
+        expect(topInset(target)).toBe(64)
+    })
+
+    it('counts a footer narrower than the target, or under one wider than the viewport, when it runs under most of it', () => {
+        withBar(76)
+        const barTop = viewport() - 76
+        // A footer inset 16 px from each edge, over a full-bleed row.
+        const inset = pinned(() => rectOf(barTop - 56, 56, 16, window.innerWidth - 32), 'fixed')
+        const fullBleed = placed(() => rectOf(barTop - 40, 30, 0, window.innerWidth))
+        document.elementsFromPoint = rows([inset, barTop - 56, barTop])
+        expect(bottomInset(fullBleed)).toBe(barTop - 56)
+        // A grid row wider than the viewport, under a full-width footer.
+        const full = pinned(() => rectOf(barTop - 56, 56, 0, window.innerWidth), 'fixed')
+        const wide = placed(() => rectOf(barTop - 40, 30, -2 * window.innerWidth, 6 * window.innerWidth))
+        document.elementsFromPoint = rows([full, barTop - 56, barTop])
+        expect(bottomInset(wide)).toBe(barTop - 56)
+    })
+
+    it('does not count a widget in the left corner over one end of a wide target, either', () => {
+        withBar(76)
+        const barTop = viewport() - 76
+        const launcher = pinned(() => rectOf(barTop - 56, 48, 16, 64), 'fixed')
+        const wide = placed(() => rectOf(barTop - 40, 30, 20, window.innerWidth - 40))
+        document.elementsFromPoint = rows([launcher, barTop - 56, barTop - 8])
+        expect(bottomInset(wide)).toBe(barTop)
+    })
+
+    it("does not count the Simulator's coachmark as a footer", () => {
+        withBar(76)
+        const barTop = viewport() - 76
+        const mark = pinned(() => rectOf(barTop - 60, 60, 16, 260), 'fixed')
+        mark.setAttribute('data-testid', 'simulator-coachmark')
+        const narrow = placed(() => rectOf(barTop - 40, 30, 40, 100))
+        document.elementsFromPoint = rows([mark, barTop - 60, barTop])
+        expect(bottomInset(narrow)).toBe(barTop)
+    })
+
+    it('makes a second move when the first brings a header over the target, too', async () => {
+        withBar(76)
+        const header = pinned(() => rectOf(0, 64, 0, window.innerWidth), 'sticky')
+        let top = -800
+        let stuck = false
+        const target = placed(() => rectOf(top, 30))
+        document.elementsFromPoint = (x, y) => (stuck ? rows([header, 0, 64])(x, y) : rows()(x, y))
+        const margins: string[] = []
+        target.scrollIntoView = (() => {
+            margins.push(target.style.scrollMarginTop)
+            if (margins.length === 1) {
+                top = 8
+                stuck = true
+            } else top = 64 + 8
+        }) as typeof target.scrollIntoView
+        expect(await reveal(target)).toEqual({ scrolled: true, underBar: false, coveredBy: null })
+        expect(margins).toEqual(['8px', `${64 + 8}px`])
+    })
+
+    it('makes one move only for a target the bar covers when no edge changed', async () => {
+        withBar(76)
+        document.elementsFromPoint = rows()
+        const target = placed(() => rectOf(viewport() - 40, 40))
+        const scroll = vi.fn()
+        target.scrollIntoView = scroll
+        expect((await reveal(target)).coveredBy).toBe('bar')
+        expect(scroll).toHaveBeenCalledTimes(1)
+    })
 })
