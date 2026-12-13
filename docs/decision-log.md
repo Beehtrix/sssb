@@ -13892,7 +13892,7 @@ the card view S4 built); these cards now draw them. Decisions:
   the frame is not mistaken for the yellow "simulated email" banner or the blue current-person accent. Rejected: reusing
   `banner-*` or `accent`, which would tie the frame's look to two unrelated cues.
 - **The email card is wider and its body taller through a `width` prop on `TourDialog`**, which S4's `tour-stage.tsx`
-  gains (nothing else in it changes): the email card takes `min(720px, 100%)`, every other card keeps 560. The body is
+  gains (and, below, the sticky actions row): the email card takes `min(720px, 100%)`, every other card keeps 560. The body is
   `clamp(160px, calc(100vh - 390px), 520px)`, up from 280 px on a screen taller than 670 px: the first draft, `min(60vh, 520px)`, left the Continue button under the fold below about 910 px of height (the review measured it at 1280 by 720, where Continue sat at 778 px), because the rest of the card is about 350 px. Rejected: widening every card, and sizing the frame to the email's content, which
   the sandboxed frame (`sandbox=""`, no script) cannot report.
 - **Every dialog's buttons are stuck to the foot of its scroll.** Round 2 of the review found the clamp above fails again
