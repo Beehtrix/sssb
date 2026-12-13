@@ -13902,7 +13902,8 @@ here:
   page starts to unload** (the review's second Fable pass). A click there can make a request whose answer reloads the
   page (the held-jobs flag, a person's row), and only a switch and a world start hand the engine a promise that never
   settles; at replay speed the next step would otherwise run on the document being replaced, and its marker move past a
-  step whose script never ran on the new one. The marker already points past the advance, so the new page carries on.
+  step whose script never ran on the new one. The marker already points past the advance, so the new page carries on;
+  once the unload begins, the marker freezes and the driver holds, as for any step.
   The static demo, which never reloads, waits nothing. Rejected: a host-side "a reload is coming" signal on
   `TourStageSource` (a contract change in a file another slice owned, for the same effect); no wait (a replay through
   the flag's step would lose the step after it). A replay also waits, at most 5 s, for a host that has just reloaded to
@@ -13933,13 +13934,19 @@ here:
   actions already run. A script whose own navigation remounts the engine does so before it finishes, so a flag set
   only when the script ends would never be set, and the remount would re-run the navigation, and loop. A press is
   recorded just before it lands (`onPress`, `ran.pressed`), since a press that remounts the engine does so before its
-  action finishes; a remount after such a press carries on after it wherever it moved the page, and on any page load: a
-  page that went away between a press landing and its action finishing was taken away by that press. The server
+  action finishes; a remount on the same page after such a press carries on after it wherever it moved the page. A new
+  page load does so only when the old page began to unload within a second of the press, the driver not paused
+  (`ran.unloadedAfterPress`, stamped on `beforeunload`): that press is what loaded the new document. The server
   walkthrough showed why: the showcase's nav items are plain links there, so step 8's `click nav-dashboard` loads a new
-  document while the viewer's Next still waits for the script, and the new page, counting the press only on the page
-  that made it, pressed it again, for ever. After a reload no press of the script's made, or once the page has moved
-  without such a press, the script runs from the top, as before: the reload has lost whatever state its earlier actions
-  left (a typed field, an open panel). Rejected: `ran` as "the script finished" (does not break the
+  document while the viewer's Next still waits for the script, and the new page ran the script from the top and pressed
+  it again, reloading every 300 ms. From that `beforeunload` the marker is frozen (the old page runs on for a moment, and
+  its script's progress would otherwise overwrite the stamp) and the driver held, so no step goes on on the document
+  being replaced; a page still there 2.5 s later did not unload (a download, a 204), and the latest marker the tour moved
+  to meanwhile is written and the tour goes on. After any other reload (the viewer's own, a press the prompt was
+  holding), or once the page has moved without such a press, the script runs from the top, as before: the reload has
+  lost whatever state its earlier actions left (a typed field, an open panel). Rejected: honouring a bare press record
+  across page loads (the old page's next write replaces it before the new page reads it, and a press long past would be
+  blamed for a reload it did not make, as the third review round showed). Rejected: `ran` as "the script finished" (does not break the
   loop); recording an action only once it finishes (a press that remounts the engine is never recorded, and loops, as
   the review reproduced); skipping the rest of the script on any same-page remount (loses the actions after the
   remount).
