@@ -6,12 +6,14 @@ import { Kysely, sql } from 'kysely'
  * A service token must name this app in `aud`, which is what stops a token minted for another service that trusts the
  * same key from being replayed here. Some counterparties cannot be changed and send none. `no_audience_reason`, set on
  * the one key such a counterparty signs with, accepts a token of that key's with no `aud` at all; its text says who
- * and why, so a list of the keys shows every exception with its reason. NULL, which every key has until an operator
+ * and why, so the exceptions can be read back with their reasons. NULL, which every key has until an operator
  * says otherwise, is no exception (../../service-auth/verify.ts holds both to it).
  *
  * - CHECK: at least one character that is not white space, and at most 500, so an exception always says something.
  * - `app_user` still has SELECT alone on the table (0005), so no tenant transaction sets it: an operator does, as the
- *   table's owner, the way keys are registered.
+ *   table's owner, the way keys are registered. The same grant lets every tenant's transactions READ it, as they read
+ *   every team's name (the table has no row-level security: a caller is verified before its tenant is known). So the
+ *   text is written as something any tenant may see: who and why, nothing confidential.
  *
  * It names the one table it touches (the order-independence rule in ./index.ts).
  */

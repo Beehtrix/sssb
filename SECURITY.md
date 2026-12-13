@@ -74,8 +74,9 @@ the interesting reports are about that shape being wrong:
     holds a team's slug, display name, the identity provider's id for the team
     (`packages/kit/src/db/migrations/0026_org_provider_binding.ts`) and the team's display time zone
     (`packages/kit/src/db/migrations/0027_org_time_zone.ts`); and `service_keys`
-    (`packages/kit/src/db/migrations/0005_service_keys.ts`), which holds only PUBLIC key material —
-    its boundary is cryptographic, a caller proving possession of the matching private key.
+    (`packages/kit/src/db/migrations/0005_service_keys.ts`), which holds PUBLIC key material, and an
+    operator's note on a key whose tokens may carry no audience (0031) — its boundary is cryptographic, a caller
+    proving possession of the matching private key.
 
     `tenants` and `service_keys` are `SELECT`-only. `organizations` also grants `INSERT` (of a team's
     tenant, slug and name), `UPDATE` (of its name, and of its display time zone since 0027) and `DELETE`,

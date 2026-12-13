@@ -1027,7 +1027,8 @@ the caller's team and an actor to authorize.
     WHERE id = '…';
     ```
 
-    A token of that key's may then leave `aud` out, and may be at most 5 minutes old. One that names another audience is
+    Write nothing confidential in the reason: the table has no row-level security, so code running for any tenant can
+    read it. A token of that key's may then leave `aud` out, and may be at most 5 minutes old. One that names another audience is
     still refused, and so is a token with no audience on any other key. Know what you accept: `aud` is what stops a token
     the partner signed for another service from being used here. If the partner signs with the same key for someone else,
     and also sends no `aud` there, that someone can call your app as this team for those 5 minutes. A route can refuse

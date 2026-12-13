@@ -49,6 +49,7 @@ export async function activeKeysForOrgSlug(db: DbPort, orgSlug: string): Promise
         tenantSlug: r.tenant_slug,
         orgId: r.org_id,
         orgSlug: r.org_slug,
-        acceptsNoAudience: r.no_audience_reason !== null,
+        // A string and nothing else: a row that came back without the column would otherwise name every key.
+        acceptsNoAudience: typeof r.no_audience_reason === 'string',
     }))
 }

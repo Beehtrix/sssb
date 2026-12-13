@@ -13591,6 +13591,10 @@ changed. Decisions:
   callers reported sign for one minute; five leaves room for a clock that runs slow.
 - **No request can set it, and SSSB ships no page for it.** `app_user` still holds SELECT alone on the table, proved
   for this column too. An operator sets it as keys are registered, in SQL.
+- **The reason is readable by every tenant's transactions**, as every team's name is: the table has no row-level security,
+  since a caller is verified before its tenant is known (a review's finding). The docs tell the operator to write nothing
+  confidential. Rejected: column grants that leave it out, which would refuse an app's own `SELECT *` on the table inside
+  `withTenant`, a break for every app to hide a note; and a table of its own, a fourth exemption from row-level security.
 - **The identity says so** (`noAudience`), absent for everyone else, so a route can refuse such a caller. Rejected: a
   required field, which breaks every app that builds an identity in a test; and asking each route to opt in, a second
   switch to forget for a caller that may already act only as its own team.
