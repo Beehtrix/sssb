@@ -1,0 +1,147 @@
+import { act, useRef } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { useFollowEnd } from './follow-end'
+
+/**
+ * `useFollowEnd` (safeinsights/sssb#675): a log that scrolls to its newest line while the viewer is at the end of it, stops
+ * while they have scrolled up to read, and follows again once they are back at the end. happy-dom has no layout, so the
+ * box says how tall it is and how far it has scrolled, and its `scrollTo` is a spy.
+ */
+
+const HEIGHT = 100
+let root: Root | null = null
+let box: HTMLDivElement
+let scrollTo: ReturnType<typeof vi.fn>
+const originalMatchMedia = window.matchMedia
+
+function Log({ count }: { count: number }) {
+    const ref = useRef<HTMLDivElement | null>(null)
+    useFollowEnd(ref, count)
+    return <div ref={ref} data-testid="log" />
+}
+
+async function render(count: number) {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    if (!root) {
+        const container = document.createElement('div')
+        document.body.append(container)
+        root = createRoot(container)
+    }
+    await act(async () => root!.render(<Log count={count} />))
+    box = document.querySelector<HTMLDivElement>('[data-testid="log"]')!
+}
+
+/** Say how tall the content is now: `lines` of 20 px in a box 100 px tall, scrolled to `top`. */
+function layout(lines: number, top: number) {
+    Object.defineProperty(box, 'scrollHeight', { configurable: true, value: lines * 20 })
+    Object.defineProperty(box, 'clientHeight', { configurable: true, value: HEIGHT })
+    box.scrollTop = top
+}
+
+async function scrolledTo(top: number) {
+    box.scrollTop = top
+    await act(async () => {
+        box.dispatchEvent(new Event('scroll'))
+    })
+}
+
+function reducedMotion(reduce: boolean) {
+    window.matchMedia = ((query: string) => ({
+        matches: reduce && query.includes('reduce'),
+        media: query,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+    })) as unknown as typeof window.matchMedia
+}
+
+async function mount(count: number) {
+    await render(count)
+    scrollTo = vi.fn()
+    box.scrollTo = scrollTo as unknown as typeof box.scrollTo
+}
+
+afterEach(async () => {
+    await act(async () => root?.unmount())
+    root = null
+    document.body.replaceChildren()
+    window.matchMedia = originalMatchMedia
+})
+
+describe('useFollowEnd', () => {
+    it('scrolls to the end on a new entry while the viewer is at the end', async () => {
+        reducedMotion(false)
+        await mount(1)
+        layout(10, 100)
+        await scrolledTo(100) // 200 px of content in a box of 100: this is its end
+        layout(11, 100)
+        await render(2)
+        expect(scrollTo).toHaveBeenCalledWith({ top: 11 * 20, behavior: 'smooth' })
+    })
+
+    it('follows from the start, before the viewer has scrolled at all', async () => {
+        reducedMotion(false)
+        await mount(0)
+        layout(6, 0)
+        await render(1)
+        expect(scrollTo).toHaveBeenCalledTimes(1)
+    })
+
+    it('stays put on a new entry once the viewer has scrolled up, and follows again when they are back at the end', async () => {
+        reducedMotion(false)
+        await mount(1)
+        layout(10, 50)
+        await scrolledTo(50) // 200 px of content in a box of 100: its end is 100, so this is up from it
+        layout(11, 50)
+        await render(2)
+        expect(scrollTo).not.toHaveBeenCalled()
+
+        // Back at the end of what is there now.
+        await scrolledTo(11 * 20 - HEIGHT)
+        layout(12, 11 * 20 - HEIGHT)
+        await render(3)
+        expect(scrollTo).toHaveBeenCalledTimes(1)
+    })
+
+    it('scrolls at once with reduced motion', async () => {
+        reducedMotion(true)
+        await mount(0)
+        layout(6, 0)
+        await render(1)
+        expect(scrollTo).toHaveBeenCalledWith({ top: 6 * 20, behavior: 'auto' })
+    })
+
+    it('does not take its own smooth scroll for the viewer leaving the end', async () => {
+        reducedMotion(false)
+        await mount(0)
+        layout(6, 0)
+        await render(1)
+        // The browser reports the scroll on its way to the end: short of it, and not the viewer's doing.
+        await scrolledTo(10)
+        layout(7, 10)
+        await render(2)
+        expect(scrollTo).toHaveBeenCalledTimes(2)
+    })
+
+    it('does take a wheel turn mid-scroll for the viewer leaving the end', async () => {
+        reducedMotion(false)
+        await mount(0)
+        layout(6, 0)
+        await render(1)
+        await act(async () => {
+            box.dispatchEvent(new Event('wheel'))
+        })
+        await scrolledTo(10)
+        layout(7, 10)
+        await render(2)
+        expect(scrollTo).toHaveBeenCalledTimes(1)
+    })
+
+    it('does nothing for a count that did not grow', async () => {
+        reducedMotion(false)
+        await mount(3)
+        layout(6, 0)
+        await render(3)
+        expect(scrollTo).not.toHaveBeenCalled()
+    })
+})

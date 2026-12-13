@@ -82,3 +82,48 @@ describe('TourActorCard', () => {
         expect(byTestId('tour-stage-actor-entry')).not.toBeNull()
     })
 })
+
+describe("the actor's log box (safeinsights/sssb#675)", () => {
+    const log = () => byTestId('tour-stage-actor-log')!
+    const entry = (n: number) => ({ at: `2026-12-12T10:00:0${n}.000Z`, line: `Line ${n}`, note: `Line ${n}` })
+
+    it('is there from the start, with the waiting line inside it', async () => {
+        await render({ entries: [], job: null })
+        expect(log()).not.toBeNull()
+        expect(log().contains(byTestId('tour-stage-actor-waiting'))).toBe(true)
+    })
+
+    it('holds its entries, and is the same box with none, one or several', async () => {
+        await render({ entries: [], job: null })
+        const empty = log().getAttribute('style')
+        await act(async () => root?.unmount())
+        root = null
+        document.body.replaceChildren()
+        await render({ entries: [entry(1), entry(2), entry(3)], job: null })
+        expect(log().getAttribute('style')).toBe(empty)
+        expect(log().querySelectorAll('[data-testid="tour-stage-actor-entry"]')).toHaveLength(3)
+    })
+
+    it('has a height of its own, and scrolls rather than grows', async () => {
+        await render({ entries: [entry(1)], job: null })
+        // happy-dom's style object drops a length it cannot parse (`clamp`), so read the attribute as written.
+        const style = log().getAttribute('style') ?? ''
+        expect(/height:\s*([^;]+);/.exec(style)?.[1]).toMatch(/^clamp\(96px, .*, 200px\)$/)
+        expect(style).toContain('overflow-y: auto')
+    })
+
+    it('can be reached by keyboard, and is named by the visible "Log" label', async () => {
+        await render()
+        expect(log().getAttribute('tabindex')).toBe('0')
+        const name = document.getElementById(log().getAttribute('aria-labelledby')!)
+        expect(name?.textContent).toBe(enFramework.simulator.tourActorLog)
+    })
+
+    it('puts the job\'s timeline in a box of its own that is named by the visible "Job" label', async () => {
+        await render()
+        const timeline = byTestId('tour-stage-job-timeline')!
+        expect(timeline.getAttribute('tabindex')).toBe('0')
+        const name = document.getElementById(timeline.getAttribute('aria-labelledby')!)
+        expect(name?.textContent).toBe(enFramework.simulator.tourActorJob)
+    })
+})

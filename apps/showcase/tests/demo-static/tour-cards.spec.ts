@@ -52,6 +52,7 @@ test('the email card says who it is from and to, with a taller body in a wider c
     page,
 }) => {
     test.setTimeout(180_000)
+    await page.setViewportSize({ width: 1440, height: 900 })
     await walkTo(page, stepShowing('showEmail'))
 
     const card = page.getByTestId('tour-stage-email')
@@ -64,8 +65,8 @@ test('the email card says who it is from and to, with a taller body in a wider c
     await expect(to).toHaveText(/^[^<]*\S[^<]*<[^>@\s]+@[^>\s]+>$/)
     await expect(page.getByTestId('tour-stage-email-banner')).toBeVisible()
 
-    // The frame is taller than the 280 px it was and no taller than 520; the card is wider than the 560 px of the other
-    // cards.
+    // The frame is taller than the 280 px it was and no taller than 520 (at 1440 by 900; a shorter screen leaves it less,
+    // the bar's room taken off); the card is wider than the 560 px of the other cards.
     const body = await page.getByTestId('tour-stage-email-body').boundingBox()
     expect(body?.height ?? 0).toBeGreaterThan(280)
     expect(body?.height ?? 0).toBeLessThanOrEqual(520)
@@ -146,5 +147,60 @@ for (const [width, height] of [
         // Above the tour bar, which sits over the stage: a button under it is on the page and still cannot be seen.
         const bar = await page.getByTestId('tour-bar').boundingBox()
         expect(button!.y + button!.height).toBeLessThanOrEqual(bar ? bar.y : height)
+    })
+}
+
+// The card's foot and the email frame at 1440 by 900 (safeinsights/sssb#669).
+test('at 1440 by 900 the email card holds its message without scrolling, and its foot covers none of it', async ({
+    page,
+}) => {
+    test.setTimeout(180_000)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await walkTo(page, stepShowing('showEmail'))
+    const card = page.getByTestId('tour-stage-email')
+    await expect(card).toBeVisible()
+    const fits = await card.evaluate((element) => ({ scroll: element.scrollHeight, client: element.clientHeight }))
+    expect(
+        fits.scroll,
+        `the card's content (${fits.scroll}) is no taller than the card (${fits.client})`,
+    ).toBeLessThanOrEqual(fits.client)
+    // The buttons are below the last of the content, not over it.
+    const [frame, actions] = await Promise.all([
+        page.getByTestId('tour-stage-email-body').boundingBox(),
+        page.getByTestId('tour-stage-email-actions').boundingBox(),
+    ])
+    expect(actions!.y).toBeGreaterThanOrEqual(frame!.y + frame!.height)
+})
+
+for (const [width, height] of [
+    [390, 844],
+    [1024, 600],
+] as const) {
+    test(`on a card that scrolls (${width} by ${height}) the foot reaches the card's edge, so no content shows below it`, async ({
+        page,
+    }) => {
+        test.setTimeout(180_000)
+        await page.setViewportSize({ width, height })
+        await walkTo(page, stepShowing('showEmail'))
+        const card = page.getByTestId('tour-stage-email')
+        await expect(card).toBeVisible()
+        const scrolls = await card.evaluate((element) => element.scrollHeight > element.clientHeight)
+        expect(scrolls, 'the card is taller than the screen leaves room for').toBe(true)
+        // The strip between the buttons' group and the card's lower edge, at the top of the scroll and at its foot.
+        for (const where of ['top', 'bottom']) {
+            await card.evaluate((element, at) => {
+                element.scrollTop = at === 'top' ? 0 : element.scrollHeight
+            }, where)
+            const strip = await page.evaluate(() => {
+                const card = document.querySelector('[data-testid="tour-stage-email"]') as HTMLElement
+                const actions = document.querySelector('[data-testid="tour-stage-email-actions"]') as HTMLElement
+                const edge = card.getBoundingClientRect().top + card.clientTop + card.clientHeight
+                return edge - actions.getBoundingClientRect().bottom
+            })
+            expect(
+                Math.abs(strip),
+                `scrolled to the ${where}: the buttons end ${strip} px from the card's edge`,
+            ).toBeLessThanOrEqual(1)
+        }
     })
 }
