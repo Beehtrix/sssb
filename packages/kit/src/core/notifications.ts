@@ -311,17 +311,19 @@ export function notificationNamespace(kind: NotificationKind): string {
  * is `namespace.key`, and the label is not asked for unless there is a link.
  *
  * The server's send (`server-lib/notify.ts`) and the static demo's (`demo-static/world.ts`) both build the link here,
- * so the two cannot differ in which kinds have one or what labels it. `href` is the caller's URL as given, neither
- * escaped nor rewritten: the app's template is handed it escaped by `appNotificationEmailHtml`, SSSB's by its own.
+ * so the two cannot differ in which kinds have one or what labels it. `href` is the URL as the platform parses it
+ * (`URL.href`: a stray space or control character in the caller's string is gone), not yet escaped: the app's template is
+ * handed it escaped by `appNotificationEmailHtml`, SSSB's by its own.
  */
 export function notificationEmailAction(
     copy: Pick<NotificationCopy, 'actionKey' | 'namespace' | 'values'>,
     actionUrl: string | undefined,
     t: (key: string, values?: Record<string, string>) => string,
 ): { href: string; label: string } | undefined {
-    if (!copy.actionKey || !actionUrl || absoluteHttpUrl(actionUrl) === undefined) return undefined
+    const url = copy.actionKey && actionUrl ? absoluteHttpUrl(actionUrl) : undefined
+    if (!copy.actionKey || !url) return undefined
     return {
-        href: actionUrl,
+        href: url.href,
         label: t(`${copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE}.${copy.actionKey}`, copy.values),
     }
 }

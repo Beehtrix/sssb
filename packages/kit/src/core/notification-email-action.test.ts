@@ -52,13 +52,14 @@ describe('notificationEmailAction', () => {
         expect(notificationEmailAction(copyWith(), URL_OK, t)?.label).toBe('notifications.actionOpen 3')
     })
 
-    it('hands the URL on as it was given, never rewritten', () => {
+    it('hands the URL on as the platform parses it, so every consumer sees the one URL', () => {
         expect(notificationEmailAction(copyWith(), 'https://app.example.test', t)?.href).toBe(
-            'https://app.example.test',
+            'https://app.example.test/',
         )
-        expect(notificationEmailAction(copyWith(), 'http://localhost:3000/a b', t)?.href).toBe(
-            'http://localhost:3000/a b',
+        expect(notificationEmailAction(copyWith(), ' HTTPS://App.Example.test/a b\t', t)?.href).toBe(
+            'https://app.example.test/a%20b',
         )
+        expect(notificationEmailAction(copyWith(), 'https:app.example.test', t)?.href).toBe('https://app.example.test/')
     })
 
     it('has no link for a kind whose copy has no actionKey', () => {

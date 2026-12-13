@@ -34,6 +34,14 @@ describe('buildNotificationEmailHtml', () => {
         expect(html.indexOf('<a ')).toBeLessThan(html.indexOf('<p>F</p>'))
     })
 
+    it('draws a link for an uppercase scheme, as the helper accepts one', () => {
+        const html = buildNotificationEmailHtml(
+            { title: 'T', body: 'B', footer: 'F' },
+            { href: 'HTTPS://app.example.test/x', label: 'Open' },
+        )
+        expect(html).toContain('<a href="HTTPS://app.example.test/x"')
+    })
+
     it.each([
         ['a script URL', 'javascript:alert(1)'],
         ['a relative path', '/en/profile'],
