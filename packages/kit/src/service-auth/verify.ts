@@ -1,4 +1,4 @@
-import { decodeJwt, importSPKI, jwtVerify } from 'jose'
+import { decodeJwt, importSPKI, jwtVerify, type JWTVerifyOptions } from 'jose'
 import { activeKeysForOrgSlug } from '../db/service-keys'
 import type { DbPort } from '../ports/db'
 import { AuthRequiredError } from '../ports/errors'
@@ -12,8 +12,27 @@ import { presentedCredential } from './credential'
  */
 export const SERVICE_TOKEN_HEADER = 'x-sssb-service-token'
 
-/** Audience every service JWT must carry — a token minted for one purpose can't be replayed at another. */
+/**
+ * Audience every service JWT must carry — a token minted for one purpose can't be replayed at another. The one
+ * exception is a key an operator named (`no_audience_reason`, {@link verifyServiceCaller}).
+ */
 export const SERVICE_JWT_AUDIENCE = `${APP_SLUG}-service`
+
+/** What every token is held to, whatever its key. `iat` and `exp` are required, and checked. */
+const EVERY_TOKEN = {
+    algorithms: ['RS256'],
+    requiredClaims: ['iat', 'exp'],
+    clockTolerance: '30s',
+} satisfies JWTVerifyOptions
+
+/** How old a token that names this app may be. */
+const MAX_TOKEN_AGE = '15m'
+
+/**
+ * How old a token with no audience may be: less, since its age is all that bounds its replay here by another service
+ * it was sent to.
+ */
+const MAX_TOKEN_AGE_NO_AUDIENCE = '5m'
 
 /** The verified caller behind an M2M request: which org (hence tenant) the signed token proves. */
 export interface ServiceIdentity {
@@ -24,6 +43,11 @@ export interface ServiceIdentity {
     tenantSlug: string
     orgId: string
     orgSlug: string
+    /**
+     * Present when the token carried no audience, which its key is named for: a route that such a caller has no business
+     * with can refuse it. Another service holding that counterparty's token can present it here until it ages out.
+     */
+    noAudience?: true
 }
 
 /**
@@ -37,6 +61,13 @@ export interface ServiceIdentity {
  * the identity — the slug never grants it). Every failure — missing/malformed header, undecodable
  * token, no matching key, expired/wrong-audience/wrong-alg — collapses to the SAME opaque
  * AuthRequiredError, so a caller learns only "not authorized", never which check tripped.
+ *
+ * NO AUDIENCE (safeinsights/sssb#611). A token with no `aud` claim at all is tried against the keys an operator named
+ * for it alone (`service_keys.no_audience_reason`), for a counterparty that cannot be changed, and may be at most
+ * `MAX_TOKEN_AGE_NO_AUDIENCE` old; everything else it is held to alike. A token that has the claim, whatever it holds
+ * (null and an empty list included), must name this app, on every key, the named ones included: what the exception
+ * gives up is only what the token never said. The claim is looked for here, not left to the library, which checks
+ * nothing about `aud` when it is given no audience to expect.
  */
 export async function verifyServiceCaller(db: DbPort, request: Request): Promise<ServiceIdentity> {
     const token = presentedCredential(request, SERVICE_TOKEN_HEADER)
@@ -44,25 +75,24 @@ export async function verifyServiceCaller(db: DbPort, request: Request): Promise
 
     // Unverified decode for routing ONLY — read `iss` to pick candidate keys. Never trusted.
     let iss: string
+    let noAudience: boolean
     try {
         const claims = decodeJwt(token)
         if (typeof claims.iss !== 'string' || claims.iss.length === 0) throw new Error('missing iss')
         iss = claims.iss
+        noAudience = !Object.hasOwn(claims, 'aud')
     } catch {
         throw new AuthRequiredError()
     }
 
+    const expected: JWTVerifyOptions = noAudience
+        ? { ...EVERY_TOKEN, issuer: iss, maxTokenAge: MAX_TOKEN_AGE_NO_AUDIENCE }
+        : { ...EVERY_TOKEN, issuer: iss, maxTokenAge: MAX_TOKEN_AGE, audience: SERVICE_JWT_AUDIENCE }
     const keys = await activeKeysForOrgSlug(db, iss)
     for (const key of keys) {
+        if (noAudience && !key.acceptsNoAudience) continue
         try {
-            await jwtVerify(token, await importSPKI(key.publicKeyPem, 'RS256'), {
-                algorithms: ['RS256'],
-                issuer: iss,
-                audience: SERVICE_JWT_AUDIENCE,
-                requiredClaims: ['iat', 'exp'],
-                maxTokenAge: '15m',
-                clockTolerance: '30s',
-            })
+            await jwtVerify(token, await importSPKI(key.publicKeyPem, 'RS256'), expected)
             return {
                 kind: 'org-service',
                 keyId: key.keyId,
@@ -70,6 +100,7 @@ export async function verifyServiceCaller(db: DbPort, request: Request): Promise
                 tenantSlug: key.tenantSlug,
                 orgId: key.orgId,
                 orgSlug: key.orgSlug,
+                ...(noAudience && { noAudience: true as const }),
             }
         } catch {
             // Signature/claims didn't check out against this candidate — try the next (rotation or a

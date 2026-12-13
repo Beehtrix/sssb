@@ -298,6 +298,8 @@ interface ServiceKeysTable {
     public_key_pem: string
     created_at: Generated<string>
     revoked_at: string | null
+    /** Why this key's tokens may carry no `aud`, and whose they are; NULL, the rule, is that they may not (0031). */
+    no_audience_reason: string | null
 }
 
 // The composed schema: framework tables + the app's registered tables (AppTables, from the seam).

@@ -13573,3 +13573,24 @@ three release-note corrections and the erasure-stuck alarm going quiet. Decision
   `deferAfterResponse` swallows, `sms` in real mode). Rejected: writing the mark only once a notice was delivered, which
   needs delivery receipts no channel gives; and a second notice on each run, which repeats an alarm the log already
   repeats.
+
+## A named service key may verify a token with no audience (2026-12-12, `feat/service-token-audience`)
+
+safeinsights/sssb#611, approved by the maintainer with the plan. An app replacing an existing one has partners whose
+systems sign service tokens as SSSB expects them but for `aud`, which they leave out, and those systems cannot be
+changed. Decisions:
+
+- **Per key, with a reason** (`service_keys.no_audience_reason`, migration 0031). The column is the switch and the
+  record: a list of the keys shows each exception, whose it is and why. Rejected: a flag on the org, which would cover
+  every key the org adds later; a boolean, which says nothing; and the issue's app-wide list of accepted audiences,
+  which widens every key to serve one caller, and none of the callers reported sends a different audience, only none.
+- **Only an absent claim.** The verifier looks for `aud` in the token itself, and one that has it, null or empty
+  included, is held to this app's audience on every key. The JWT library checks nothing about `aud` when given none to
+  expect, so dropping the option on named keys would have let in a token that names another service outright.
+- **Five minutes, not fifteen.** The token's age is all that bounds a replay by another service it was sent to. The
+  callers reported sign for one minute; five leaves room for a clock that runs slow.
+- **No request can set it, and SSSB ships no page for it.** `app_user` still holds SELECT alone on the table, proved
+  for this column too. An operator sets it as keys are registered, in SQL.
+- **The identity says so** (`noAudience`), absent for everyone else, so a route can refuse such a caller. Rejected: a
+  required field, which breaks every app that builds an identity in a test; and asking each route to opt in, a second
+  switch to forget for a caller that may already act only as its own team.

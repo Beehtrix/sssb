@@ -1000,6 +1000,39 @@ export async function POST(request: Request): Promise<Response> {
 
 SSSB issues, stores and revokes no tokens yet (safeinsights/sssb#108); when it does, its verifier plugs in here.
 
+## Machines that call your app: service keys
+
+Another system calls your app as one of your teams. It signs a short token with a private key of its own, and you
+register the public half for that team. A route for it lives under `apps/<app>/src/app/api/service/` and is wrapped in
+`withServiceCaller`, as the showcase's `apps/showcase/src/app/api/service/respond.ts` writes it, which hands the route
+the caller's team and an actor to authorize.
+
+- **The token** is a JWT signed with RS256: `iss` the team's slug, `aud` `<your app's slug>-service`, `iat` and `exp`.
+  It may be at most 15 minutes old. The caller sends it in `x-sssb-service-token`.
+- **Registering a key** is a row in `service_keys`, which an operator inserts as the table's owner; SSSB ships no page
+  for it, and no request can write the table:
+
+    ```sql
+    INSERT INTO service_keys (tenant_id, org_id, public_key_pem)
+    SELECT tenant_id, id, '-----BEGIN PUBLIC KEY-----…' FROM organizations WHERE slug = 'the-team' AND tenant_id = '…';
+    ```
+
+    Set `revoked_at` to end a key. To replace one, add the second, move the caller over, then revoke the first.
+
+- **A caller that cannot send `aud`.** A partner's existing system may sign tokens with no audience and not be yours to
+  change. Name its key, and only that key, with the reason:
+
+    ```sql
+    UPDATE service_keys SET no_audience_reason = 'Example Partner, existing export job; they move to aud in 2028'
+    WHERE id = '…';
+    ```
+
+    A token of that key's may then leave `aud` out, and may be at most 5 minutes old. One that names another audience is
+    still refused, and so is a token with no audience on any other key. Know what you accept: `aud` is what stops a token
+    the partner signed for another service from being used here. If the partner signs with the same key for someone else,
+    and also sends no `aud` there, that someone can call your app as this team for those 5 minutes. A route can refuse
+    such a caller with `identity.noAudience`. To end the exception, set the column back to NULL or revoke the key.
+
 ## Cutover — from hermetic to real
 
 Everything needing credentials, accounts or money is a row in your workspace's `docs/cutover-checklist.md` —

@@ -105,7 +105,9 @@ the interesting reports are about that shape being wrong:
 - **Authorization.** `authorize()` is the single choke point for resource-level decisions. A build-time
   scan fails any mutating API route that neither calls it nor carries a justified exemption.
 - **Service-to-service auth.** RS256 JWTs, audience-pinned, with a required `iat`/`exp` and a maximum
-  age. Key material is per-org.
+  age. Key material is per-org. One exception, off until an operator names a key for it with a reason
+  (`service_keys.no_audience_reason`, `packages/kit/src/db/migrations/0031_service_key_no_audience.ts`): that key's
+  tokens may carry no audience, for a third as long. A token that does carry one must name this app on every key.
 - **Webhook signatures.** Outbound deliveries are signed; inbound webhooks are verified before the
   handler runs, including freshness and single-use tokens. Note the recorded limit on the single-use
   half: the inbound replay store is an in-process map (`packages/kit/src/service-auth/mailgun.ts`), so

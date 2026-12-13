@@ -1,0 +1,28 @@
+import { Kysely, sql } from 'kysely'
+
+/**
+ * Lets one named service key verify a token that carries no audience (safeinsights/sssb#611).
+ *
+ * A service token must name this app in `aud`, which is what stops a token minted for another service that trusts the
+ * same key from being replayed here. Some counterparties cannot be changed and send none. `no_audience_reason`, set on
+ * the one key such a counterparty signs with, accepts a token of that key's with no `aud` at all; its text says who
+ * and why, so a list of the keys shows every exception with its reason. NULL, which every key has until an operator
+ * says otherwise, is no exception (../../service-auth/verify.ts holds both to it).
+ *
+ * - CHECK: at least one character that is not white space, and at most 500, so an exception always says something.
+ * - `app_user` still has SELECT alone on the table (0005), so no tenant transaction sets it: an operator does, as the
+ *   table's owner, the way keys are registered.
+ *
+ * It names the one table it touches (the order-independence rule in ./index.ts).
+ */
+export async function up(db: Kysely<any>): Promise<void> {
+    await sql`
+        ALTER TABLE service_keys ADD COLUMN no_audience_reason text
+        CONSTRAINT service_keys_no_audience_reason_check
+        CHECK (no_audience_reason IS NULL OR (no_audience_reason ~ '[^[:space:]]' AND length(no_audience_reason) <= 500))
+    `.execute(db)
+}
+
+export async function down(db: Kysely<any>): Promise<void> {
+    await sql`ALTER TABLE service_keys DROP COLUMN no_audience_reason`.execute(db)
+}
