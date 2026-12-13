@@ -14053,7 +14053,7 @@ Decisions made here, each with what it rejected:
   rendered), the light (`spotlight.tsx`, +9.9 KB, new), the overlay (`tour-overlay.tsx`, +9.0 KB), the reveal
   (`reveal.ts`, +8.6 KB, new), the stage (`tour-stage.tsx`, +3.3 KB), the Simulator panel (+3.2 KB), the actor-log bus
   (+2.7 KB), the actor card (+2.6 KB, new) and the driver (+2.3 KB). Every one is a feature of this branch; no new
-  dependency arrived (each Mantine module the tour uses was already in the bundle) and no module grew without one, so
+  dependency arrived (the bundle's third-party modules are exactly main's) and no module grew without one, so
   nothing was trimmed. S6's own +5,327 is the hold's frame messaging (the static demo carries it, though only the server
   host's frames use it), the speed control, and the engine's hold, filter and narrowing.
 - **The showcase's budget goes from 1126000 to 1161000, its rule of about 3% over what it measures** (1,128,020 plus 3%

@@ -16,7 +16,7 @@ const ENDED = new Set(['completed', 'failed'])
  * Whether the actor's piece of work is done (safeinsights/sssb#624): its job has ended, or, for a card with no job, its
  * work ends on the entry that says it found nothing more to do (the engine's `actorWork` keeps that one last).
  */
-export function actorDone(entries: readonly ActorLogEntry[], job: WorldJobLike | null): boolean {
+function actorDone(entries: readonly ActorLogEntry[], job: WorldJobLike | null): boolean {
     if (job) return ENDED.has(job.status)
     return entries.at(-1)?.idle === true
 }
