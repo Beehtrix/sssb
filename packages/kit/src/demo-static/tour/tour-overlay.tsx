@@ -178,6 +178,23 @@ export function Presence<T>({ value, children }: { value: T | null; children: (v
             cancellable(backdrop?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: 'ease-out' }))
     }, [present])
 
+    // Back before it went (a value came while it faded): it was inert, which sent the focus to the page, and the dialog's
+    // own focus is taken only as it mounts. Give it back, unless the viewer has put the focus somewhere since.
+    const wasLeavingRef = useRef(false)
+    useEffect(() => {
+        const was = wasLeavingRef.current
+        wasLeavingRef.current = leaving
+        if (!was || leaving || !present) return
+        const focused = document.activeElement
+        if (focused && focused !== document.body) return
+        // The dialog's own first choice (its `data-autofocus` button), else the dialog itself.
+        const wrap = wrapRef.current
+        const target =
+            wrap?.querySelector<HTMLElement>('[role="dialog"] [data-autofocus]') ??
+            wrap?.querySelector<HTMLElement>('[role="dialog"]')
+        target?.focus({ preventScroll: true })
+    }, [leaving, present])
+
     // Out: to clear, then gone. A value that comes back meanwhile cancels it.
     useEffect(() => {
         if (!leaving) return

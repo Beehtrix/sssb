@@ -218,6 +218,18 @@ function passesHits(target: Element): boolean {
     }
 }
 
+/** Whether `target` renders nothing: it, or an ancestor, is `display: none`, or it is `visibility: hidden`. */
+function rendersNothing(target: Element): boolean {
+    try {
+        if (getComputedStyle(target).visibility === 'hidden') return true
+        for (let node: Element | null = target; node; node = node.parentElement)
+            if (getComputedStyle(node).display === 'none') return true
+    } catch {
+        // no styles to ask: it is not known to be hidden
+    }
+    return false
+}
+
 const ease = (t: number) => 1 - (1 - t) ** 3
 
 const frame = () =>
@@ -355,6 +367,15 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
                 return
             }
             const target = asked.target
+            // A target that renders nothing (`display: none`, a responsive twin that is hidden) has nowhere to put a hole:
+            // the light stays out, and the viewer cannot see it, which is a miss.
+            if (rendersNothing(target)) {
+                if (opacity > 0 && !(await fadeTo(0, mine))) return
+                holeTarget = null
+                setHalo(null)
+                if (request === asked) asked.report('hidden')
+                return
+            }
             if (holeTarget === target) {
                 if (await fadeTo(1, mine)) check(asked, false)
                 return

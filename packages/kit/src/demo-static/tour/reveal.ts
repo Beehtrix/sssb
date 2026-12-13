@@ -42,6 +42,13 @@ export function isTourLayer(element: Element): boolean {
     return element.closest(TOUR_LAYERS) !== null
 }
 
+/** The tour's fixed chrome, always in view: the bar (its Simulator button), the report. A dialog's content is not: it can
+ *  scroll inside its card. */
+const TOUR_CHROME = '[data-testid="tour-bar"], [data-testid="tour-report"]'
+
+/** Inside one of the tour's own dialogs (the cast switcher, a card): it scrolls within the card, never the page. */
+const inTourDialog = (target: Element) => target.closest('[data-tour-control]') !== null
+
 /** A rect with no area has no layout (a hidden element, or a DOM without a layout engine): nothing to reveal. */
 function laidOut(rect: DOMRect): boolean {
     return rect.width > 0 || rect.height > 0
@@ -142,6 +149,12 @@ function clipOf(target: Element): Clip {
         left: 0,
         right: window.innerWidth || document.documentElement.clientWidth,
     }
+    try {
+        // A fixed target is clipped by nothing above it but the viewport.
+        if (getComputedStyle(target).position === 'fixed') return clip
+    } catch {
+        return clip
+    }
     for (let node = target.parentElement; node && node !== document.body; node = node.parentElement) {
         let style: CSSStyleDeclaration
         try {
@@ -149,26 +162,33 @@ function clipOf(target: Element): Clip {
         } catch {
             break
         }
-        if (style.position === 'fixed') {
-            // A fixed box is clipped by nothing above it but the viewport.
-            if (style.overflowX !== 'visible' || style.overflowY !== 'visible') narrow(clip, node)
-            break
-        }
-        if (style.overflowX !== 'visible' || style.overflowY !== 'visible') narrow(clip, node)
+        // Each axis only where it clips: `overflow-x: clip` with `overflow-y: visible` hides nothing above or below.
+        narrow(clip, node, clips(style.overflowX), clips(style.overflowY))
+        // A fixed box is clipped by nothing above it but the viewport.
+        if (style.position === 'fixed') break
     }
     return clip
 }
 
-function narrow(clip: Clip, node: Element) {
+/** Whether an `overflow` value clips what overflows (anything but `visible`, or a value the browser left unset). */
+const clips = (value: string) =>
+    value === 'auto' || value === 'scroll' || value === 'hidden' || value === 'clip' || value === 'overlay'
+
+function narrow(clip: Clip, node: Element, x: boolean, y: boolean) {
+    if (!x && !y) return
     const box = node.getBoundingClientRect()
     if (!laidOut(box)) return
     const el = node as HTMLElement
-    const top = box.top + (el.clientTop || 0)
-    const left = box.left + (el.clientLeft || 0)
-    clip.top = Math.max(clip.top, top)
-    clip.bottom = Math.min(clip.bottom, el.clientHeight ? top + el.clientHeight : box.bottom)
-    clip.left = Math.max(clip.left, left)
-    clip.right = Math.min(clip.right, el.clientWidth ? left + el.clientWidth : box.right)
+    if (y) {
+        const top = box.top + (el.clientTop || 0)
+        clip.top = Math.max(clip.top, top)
+        clip.bottom = Math.min(clip.bottom, el.clientHeight ? top + el.clientHeight : box.bottom)
+    }
+    if (x) {
+        const left = box.left + (el.clientLeft || 0)
+        clip.left = Math.max(clip.left, left)
+        clip.right = Math.min(clip.right, el.clientWidth ? left + el.clientWidth : box.right)
+    }
 }
 
 /** The band `target` can be seen in: the free band, cut down by what clips it. */
@@ -201,7 +221,14 @@ export function inBand(rect: { top: number; bottom: number }, band: { top: numbe
 /** Whether `target` is in view now, needing no scroll. A target with no layout is: there is nothing to move. */
 export function isRevealed(target: Element): boolean {
     const rect = target.getBoundingClientRect()
-    return !laidOut(rect) || isTourLayer(target) || inView(target, rect)
+    if (!laidOut(rect) || target.closest(TOUR_CHROME)) return true
+    return inTourDialog(target) ? inClip(target, rect) : inView(target, rect)
+}
+
+/** Whether `rect` shows through what clips it, with no band: a tour dialog's content, above the app and its header. */
+function inClip(target: Element, rect: DOMRect): boolean {
+    const clip = clipOf(target)
+    return inBand(rect, clip) && acrossClip(rect, clip)
 }
 
 /** Whether the bar mostly covers `rect`, given the band: less than half of it (or of the band, if it is taller) shows. */
@@ -225,10 +252,17 @@ const SMOOTH_START_MS = 150
  * smooth scroll may not move the page for its first frames, so until the rect has moved (or `SMOOTH_START_MS` has gone
  * by) neither stillness nor a `scrollend` (which may be another scroll's) counts.
  */
-async function settle(target: Element, smooth: boolean): Promise<void> {
+async function settle(target: Element, smooth: boolean, hurry: () => boolean): Promise<void> {
     const from = Date.now()
     const cap = from + tourPace().scrollSettle
-    const first = target.getBoundingClientRect().top
+    // Where it is, both ways: a reveal may move it only sideways.
+    const at = () => {
+        const rect = target.getBoundingClientRect()
+        return { top: rect.top, left: rect.left }
+    }
+    const differs = (a: { top: number; left: number }, b: { top: number; left: number }) =>
+        Math.abs(a.top - b.top) >= 0.5 || Math.abs(a.left - b.left) >= 0.5
+    const first = at()
     let moved = false
     const started = () => moved || !smooth || Date.now() - from >= SMOOTH_START_MS
     let ended = false
@@ -240,11 +274,13 @@ async function settle(target: Element, smooth: boolean): Promise<void> {
         let last = first
         let still = 0
         while (!ended && Date.now() < cap) {
+            // Hurried (Next fast-forwards the script) while a smooth scroll is under way: the caller jumps instead.
+            if (hurry()) return
             await nextFrame()
-            const top = target.getBoundingClientRect().top
-            if (Math.abs(top - first) >= 0.5) moved = true
-            still = Math.abs(top - last) < 0.5 ? still + 1 : 0
-            last = top
+            const now = at()
+            if (differs(now, first)) moved = true
+            still = differs(now, last) ? 0 : still + 1
+            last = now
             if (still >= 2 && started()) return
         }
     } finally {
@@ -289,9 +325,20 @@ const AIR_PX = 8
  * view. `instant` jumps rather than scrolls smoothly (the driver passes it while fast-forwarding a script). Never throws:
  * a page without a layout engine just answers that nothing moved.
  */
-export async function reveal(target: Element, options: { instant?: boolean } = {}): Promise<RevealResult> {
+export async function reveal(target: Element, options: { instant?: () => boolean } = {}): Promise<RevealResult> {
     const rect = target.getBoundingClientRect()
-    if (!laidOut(rect) || isTourLayer(target) || inView(target, rect)) return { scrolled: false, underBar: false }
+    const hurry = options.instant ?? (() => false)
+    if (isRevealed(target)) return { scrolled: false, underBar: false }
+    if (inTourDialog(target)) {
+        // Within its card only: the bar and the app's header are under the card, never over it.
+        try {
+            target.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'auto' })
+            await settle(target, false, hurry)
+        } catch {
+            // no layout engine: nothing moved
+        }
+        return { scrolled: true, underBar: false }
+    }
     // The move is sized by the header and the bar alone: an ancestor that clips the target moves with the scroll, so it
     // decides only whether the target is in view, never how far to scroll.
     const band = freeBand(target)
@@ -300,7 +347,7 @@ export async function reveal(target: Element, options: { instant?: boolean } = {
     const foot = viewportHeight() - barTop(true)
     // Fast, a fast-forward, and a viewer who asked for less motion jump: a smooth scroll takes the browser's own time,
     // whatever the speed control says.
-    const instant = options.instant === true || prefersReducedMotion() || driverSpeed() < 0.25
+    const instant = hurry() || prefersReducedMotion() || driverSpeed() < 0.25
     try {
         if (styled)
             holdMargins(
@@ -308,12 +355,19 @@ export async function reveal(target: Element, options: { instant?: boolean } = {
                 `${Math.max(0, band.top - rootScrollPadding('top')) + AIR_PX}px`,
                 `${Math.max(0, foot - rootScrollPadding('bottom')) + AIR_PX}px`,
             )
-        el.scrollIntoView({
-            block: rect.height <= band.bottom - band.top ? 'nearest' : 'start',
-            inline: 'nearest',
-            behavior: instant ? 'auto' : 'smooth',
-        })
-        await settle(target, !instant)
+        const move = (behavior: ScrollBehavior) =>
+            el.scrollIntoView({
+                block: rect.height <= band.bottom - band.top ? 'nearest' : 'start',
+                inline: 'nearest',
+                behavior,
+            })
+        move(instant ? 'auto' : 'smooth')
+        await settle(target, !instant, hurry)
+        // Hurried mid-scroll: jump to where the scroll was going, and settle that.
+        if (!instant && hurry()) {
+            move('auto')
+            await settle(target, false, () => false)
+        }
     } catch {
         // no layout engine: nothing moved
     } finally {

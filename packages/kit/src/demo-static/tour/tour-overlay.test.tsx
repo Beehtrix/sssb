@@ -60,7 +60,7 @@ function FocusCard({ id }: { id: string }) {
     return (
         <div data-testid={`${id}-backdrop`}>
             <div role="dialog">
-                <button type="button" ref={ref} data-testid={id} />
+                <button type="button" ref={ref} data-testid={id} data-autofocus />
             </div>
         </div>
     )
@@ -110,6 +110,18 @@ describe('Presence', () => {
         expect(byTestId('probe-backdrop')!.parentElement!.hasAttribute('inert')).toBe(false)
         await act(() => sleep(260))
         expect(byTestId('probe-card')!.textContent).toBe('two')
+    })
+
+    it('gives the focus back to a dialog that returns before it has gone', async () => {
+        const one = (on: boolean) => <Presence value={on ? true : null}>{() => <FocusCard id="card" />}</Presence>
+        await render(one(true))
+        expect(document.activeElement).toBe(byTestId('card'))
+        await render(one(false))
+        // Inert while it goes: the browser takes the focus out of it.
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        await render(one(true))
+        await act(() => sleep(20))
+        expect(document.activeElement).toBe(byTestId('card'))
     })
 
     it('takes a card away at once where the fade would not be seen (Fast)', async () => {

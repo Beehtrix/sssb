@@ -266,7 +266,7 @@ const UNDER_BAR = 'under the tour bar'
  * the miss recorded, when the bar still covers it.
  */
 async function revealFor(ctx: ScriptContext, action: string, selector: string, el: Element): Promise<boolean> {
-    const { scrolled, underBar } = await reveal(el, { instant: fastForwarding })
+    const { scrolled, underBar } = await reveal(el, { instant: () => fastForwarding })
     if (!ctx.alive()) return false
     if (underBar) {
         ctx.miss(action, `${selector} (${UNDER_BAR})`)

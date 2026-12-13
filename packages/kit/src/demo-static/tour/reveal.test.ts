@@ -226,6 +226,99 @@ describe('reveal', () => {
         expect(calls).toEqual([{ block: 'nearest', marginTop: '8px' }])
     })
 
+    it("scrolls a tour dialog's content within its card only: no margins, no band, never under the bar", async () => {
+        withBar(76)
+        const card = placed(() => rectOf(16, viewport() - 32), { 'data-tour-control': '' })
+        card.style.overflowY = 'auto'
+        let top = viewport() - 10 // a tile the card has scrolled below its foot, behind the bar
+        const tile = document.createElement('div')
+        tile.getBoundingClientRect = () => rectOf(top, 40)
+        card.append(tile)
+        const calls: Array<{ block: ScrollLogicalPosition | undefined; margin: string }> = []
+        tile.scrollIntoView = ((options: ScrollIntoViewOptions) => {
+            calls.push({ block: options.block, margin: tile.style.scrollMarginBottom })
+            top = viewport() - 100
+        }) as typeof tile.scrollIntoView
+        expect(await reveal(tile)).toEqual({ scrolled: true, underBar: false })
+        expect(calls).toEqual([{ block: 'nearest', margin: '' }])
+        // In its card, it is in view, though the bar is over it: the card is the tour's.
+        expect(isRevealed(tile)).toBe(true)
+    })
+
+    it('does not count a fixed target as clipped, nor an axis its ancestor leaves visible', () => {
+        const box = placed(() => rectOf(100, 100, 0, 300))
+        box.style.overflow = 'hidden'
+        const fixed = document.createElement('div')
+        fixed.style.position = 'fixed'
+        fixed.getBoundingClientRect = () => rectOf(400, 40)
+        box.append(fixed)
+        expect(isRevealed(fixed)).toBe(true)
+        const row = placed(() => rectOf(100, 100, 0, 600))
+        row.style.overflowX = 'clip'
+        const below = document.createElement('div')
+        below.getBoundingClientRect = () => rectOf(300, 40, 100, 200) // under the row's box, inside its width
+        row.append(below)
+        expect(isRevealed(below)).toBe(true)
+    })
+
+    it('waits for a sideways scroll to come to rest', async () => {
+        setDriverSpeed(1)
+        withBar(76)
+        const box = placed(() => rectOf(100, 300, 0, 400))
+        box.style.overflowX = 'auto'
+        let left = 600
+        let since = 0
+        const cell = document.createElement('div')
+        // A smooth sideways scroll, top unchanged, landing 700 ms after it starts: still moving well after the 150 ms a
+        // smooth scroll is given to start.
+        cell.getBoundingClientRect = () => {
+            if (since) left = Math.max(250, 600 - (Date.now() - since) / 2)
+            return rectOf(150, 40, left, 100)
+        }
+        box.append(cell)
+        cell.scrollIntoView = (() => {
+            since = Date.now()
+        }) as typeof cell.scrollIntoView
+        // Frames at a screen's pace: happy-dom runs them back to back, where a moving target looks still between two.
+        const raf = window.requestAnimationFrame
+        window.requestAnimationFrame = ((callback: FrameRequestCallback) =>
+            setTimeout(() => callback(performance.now()), 16)) as typeof window.requestAnimationFrame
+        try {
+            await reveal(cell)
+        } finally {
+            window.requestAnimationFrame = raf
+        }
+        expect(left).toBe(250)
+    })
+
+    it('jumps to the end of a smooth scroll when hurried mid-way', async () => {
+        setDriverSpeed(1)
+        withBar(76)
+        let top = 1200
+        let hurried = false
+        let creeping = false
+        // A smooth scroll that creeps on every frame, so it would not come to rest before the 1.2 s cap.
+        const target = placed(() => {
+            if (creeping) top -= 1
+            return rectOf(top, 40)
+        })
+        const behaviors: Array<ScrollBehavior | undefined> = []
+        target.scrollIntoView = ((options: ScrollIntoViewOptions) => {
+            behaviors.push(options.behavior)
+            if (options.behavior === 'auto') {
+                creeping = false
+                top = 400
+            } else {
+                creeping = true
+                setTimeout(() => (hurried = true), 30) // Next pressed while it creeps
+            }
+        }) as typeof target.scrollIntoView
+        const started = Date.now()
+        expect(await reveal(target, { instant: () => hurried })).toEqual({ scrolled: true, underBar: false })
+        expect(behaviors).toEqual(['smooth', 'auto'])
+        expect(Date.now() - started).toBeLessThan(1_000)
+    })
+
     it('scrolls a target off to the side of its scroll box', () => {
         const box = placed(() => rectOf(100, 300, 0, 400))
         box.style.overflowX = 'auto'
