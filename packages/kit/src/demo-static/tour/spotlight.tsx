@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { TourMiss } from './contracts'
 import { cancellable } from './driver'
 import { driverSpeed } from './pace'
-import { isRevealed, isTourLayer, reveal } from './reveal'
+import { coveredMiss, isRevealed, isTourLayer, type RevealCover, reveal } from './reveal'
 import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
 
 /**
@@ -28,8 +28,9 @@ import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
  * Once the hole is up on its target it checks that the viewer can see it: the first element at the target's middle,
  * past the tour's own layers, must be the target or inside it; one of its ancestors counts only for a target that takes
  * no pointer (`pointer-events: none`, or inert), which hit testing passes through. Anything else covers it (an ancestor's
- * own overlay, a `::after`, included), which is a miss (`… (covered)`), and so is a target the tour bar
- * still covers after its reveal (`… (under the tour bar)`).
+ * own overlay, a `::after`, included), which is a miss (`… (covered)`), and so is a target still covered after its
+ * reveal, named for what covers it (`… (under the tour bar)`, `… (under a fixed header)`, `… (under a fixed footer)`:
+ * ./reveal.ts, `coveredMiss`).
  */
 
 /** How long the spotlight effect waits for its target before calling it a miss. */
@@ -364,9 +365,9 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
         }
 
         /** Once the hole is up on its target: can the viewer see it? */
-        const check = (asked: LightRequest, underBar: boolean) => {
+        const check = (asked: LightRequest, coveredBy: RevealCover | null) => {
             if (request !== asked) return
-            if (underBar) asked.report('under the tour bar')
+            if (coveredBy) asked.report(coveredMiss(coveredBy))
             else if (isCovered(asked.target)) asked.report('covered')
         }
 
@@ -392,7 +393,7 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
                 return
             }
             if (holeTarget === target) {
-                if (await fadeTo(1, mine)) check(asked, false)
+                if (await fadeTo(1, mine)) check(asked, null)
                 return
             }
             // The app replaced the lit node (a keyed re-render): the hole moves to the new one where it stands, with no
@@ -401,7 +402,7 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
                 glide = null
                 holeTarget = target
                 setHalo(target)
-                if (await fadeTo(1, mine)) check(asked, false)
+                if (await fadeTo(1, mine)) check(asked, null)
                 return
             }
             // Still showing the last target (lit, or fading out) and close by: travel there.
@@ -411,19 +412,19 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
                 setHalo(target)
                 if (!(await fadeTo(1, mine))) return
                 while (glide && alive && mine === generation) await frame()
-                if (alive && mine === generation) check(asked, false)
+                if (alive && mine === generation) check(asked, null)
                 return
             }
             // Otherwise: out, reveal, in.
             if (opacity > 0 && !(await fadeTo(0, mine))) return
             holeTarget = null
             setHalo(null)
-            const { underBar } = await reveal(target)
+            const { coveredBy } = await reveal(target)
             if (!alive || mine !== generation) return
             glide = null
             holeTarget = target
             setHalo(target)
-            if (await fadeTo(1, mine)) check(asked, underBar)
+            if (await fadeTo(1, mine)) check(asked, coveredBy)
         }
 
         void follow()
