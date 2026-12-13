@@ -18,6 +18,7 @@ The signed-in frame is one component of your app, `apps/<app>/src/components/app
 | Part          | What it is                            |
 | ------------- | ------------------------------------- |
 | `appName`     | the product's name, from your catalog |
+| `homeHref`    | where the name leads: home (optional) |
 | `tenantName`  | the signed-in person's tenant         |
 | `nav`         | your primary nav (optional)           |
 | `bell`        | the notification bell (optional)      |
@@ -26,6 +27,15 @@ The signed-in frame is one component of your app, `apps/<app>/src/components/app
 | `children`    | the page, with any banners at its top |
 
 The frame lays the parts out. It does not build them: each host builds them, and hands them over.
+
+**The name links home.** `homeHref` is the address of home on the host that renders the frame, and the frame passes it
+to `AppHeader`'s `homeHref`, which wraps the name in a link in the tab order
+(safeinsights/sssb#663). Each host has its own home: the server's glue passes the dashboard,
+`/${locale}/dashboard`, and `DemoShell` passes the welcome route, `#/`, its front door, where the tours and the people
+are. A person's page is kept across the visit, so coming back to it from the People tab lands them where they were. Give
+`DemoShell` a `homeHref` of `#/dashboard` for the same place as the server. A frame with its own header links the name
+with `homeHref` itself; one that leaves it out gets no link, and the header without `homeHref` renders as it always
+did. A logo with no text of its own needs `homeLabel` (from your catalog) on `AppHeader`, to name the link.
 
 - **On the server**, the protected layout renders the frame through its client glue,
   `apps/<app>/src/app/[locale]/(protected)/frame-glue.tsx`. The glue builds the parts: the org switcher posts to your
@@ -149,6 +159,30 @@ creates, whose id is the same on every load; a record made during the visit is g
 `appRoute` is for signed-in pages. A public page of yours, which the server serves outside `(protected)`, has no twin
 in the demo yet.
 
+**The signed-out screen.** A signed-out visitor to any route of the demo sees the shell's people picker, with every
+seeded person. To show your own screen there, as your server's sign-in page does, pass `signedOut`
+(safeinsights/sssb#125):
+
+```tsx
+<DemoShell
+    signedOut={({ route, signIn }) => <AppSignInScreen asked={route} onPick={signIn} />}
+    …
+/>
+```
+
+`AppSignInScreen` stands for your own screen. It is shown on every route but three, which keep what they show without it:
+
+- the welcome route, `#/`;
+- `signin`, which keeps the full picker, since it is where the second-factor code step is seen and tested;
+- `accept-invite/…`.
+
+`signIn(personId)` signs that person in through the shell's own path. They land on `route` when SSSB or your `appRoute`
+can show it for them, and on the dashboard otherwise, as the server's `signin?returnTo=` does. A person with an
+authenticator app is not signed in by the call. The shell shows its own code step in place of your screen, on the same
+route, and the person lands on the route once the code is taken; its back button returns to your screen. Your screen
+is rendered as a component, so it may use hooks, and it is shown without your `frame`, which wraps only the pages of a
+signed-in person.
+
 ## 5. The bell
 
 `bell` is always handed to the demo's frame, built from the world's notifications. Render it in your frame only if your
@@ -186,6 +220,8 @@ The starter's specs check the frame in both hosts with one assertion list:
 - `apps/starter/tests/demo-static/page-frame.spec.ts` calls it in the static demo.
 
 A change to what the frame shows changes that one list, and a host whose frame shows something else fails its spec.
+The header's link has its own check, `expectHomeLink`, in the same file: the name is a link, Tab reaches it, and it goes
+to the host's home.
 
 The security page is outside the frame in both hosts. So a spec that signs out from it goes back to the app first,
 through its `security-home` link, and opens the user menu there.

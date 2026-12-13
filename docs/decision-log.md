@@ -14295,3 +14295,44 @@ hygiene, and size. Every finding was checked against the code before anything ch
     - One test harness for the engine's suites (#657).
     - The tour's remaining accessibility and motion leftovers (#658).
     - A written rule for the showcase's demo budget (#659).
+
+## The header's name links home, and the demo takes the app's signed-out screen (2026-12-13, `demo-layout/s3-home-signed-out`)
+
+Slice S3 of `int-demo-layout` (safeinsights/sssb#662, #663, #125). JP approved the plan, J6 included: the starter's header
+name links home on both hosts, `#/` in the demo and the dashboard on the server.
+
+- **#662, the welcome route keeps the remembered page.** The continuity effect in `world.ts` keeps the remembered route
+  while the route is `''` or `signin` (queries ignored), and still updates the team. A person who has no remembered
+  route is stored with `dashboard`. The effect used to store the route itself, `signin` for the sign-in route and `dashboard` for
+  the welcome route.
+    - Rejected: not storing at all on those routes. The team would then stop following the person while they are on the
+      welcome screen, and a switch back would land on a team they had left.
+- **#663, the link sits inside the `appName` part.** `AppHeader` wraps the name in an `a` inside its existing `span`, with
+  `color: inherit` and no underline set inline, so the link looks as the name did. Its accessible name is the name's own
+  text, or `homeLabel`, which has no default, since one framework catalog cannot name two products.
+    - Rejected: making the part itself the anchor. It changes the tag of a part an app may select, and `bare` and `styles`
+      on `appName` would then style a link.
+    - Rejected: a new `appNameLink` part. More public API for what `appName`'s own class and styles already reach.
+- **#663, the demo's default home is `#/`** (J6), and it applies to the shell's own header too, the one an app with no
+  `frame` shows: both headers lead the same way. `DemoShell`'s `homeHref` changes it. Rejected: the dashboard in the demo,
+  which matches the server but gives the welcome screen, where the tours and the people are, no way back from the header.
+- **#125, `signedOut` is rendered as a component, not called.** The prop's type is the plan's, a function returning
+  `ReactNode`, but the shell renders it through a small component, so the app's function may use hooks. Called inline in
+  `DemoShell`'s render, a hook in it would join `DemoShell`'s own hooks and change their order when a person signs in.
+- **#125, the code step is the shell's own, in place.** `signIn(personId)` calls the world's `signIn` through `returnTo`. A
+  person with an authenticator app gets a `SecondFactorStep` inside `SignInScreen`, with the route unchanged, and `verifySignIn`
+  lands them on `returnTo`'s route. The step's back button returns to the app's screen. A wrong code and too many wrong
+  codes both read as a wrong code and leave the step open.
+    - Rejected: returning to the picker with its lock-out notice, as the `PeoplePicker` does. The picker is not on this
+      route, and the app's screen cannot be asked to show a notice it was never told about.
+    - Rejected: handing the app the challenge to render. Every app would then rebuild the second step, which is the shell's
+      own and has its own tests.
+- **#125, the step belongs to the route it was asked at.** It is dropped when the route changes or a person is signed in,
+  by adjusting state during render. Left in place it would come back on a later visit to the route.
+- **#125, the app's screen has no frame.** It is shown where the shell shows the picker, which the frame never wraps, as
+  the server's sign-in page sits outside the protected layout.
+- **#125 closes with `signedOut` only.** The chrome override is `frame` (0.24.0, #514), and the narrower picker is
+  superseded by `signedOut`. `#/signin` keeps every seeded person by design.
+- **The showcase gets a server page-frame spec.** It had a static page-frame spec only, and the plan puts the header's
+  link check in each app's page-frame spec on both hosts. `apps/showcase/tests/e2e/page-frame.spec.ts` is new, with the check
+  in `apps/showcase/tests/page-frame.ts`, which both of the showcase's specs call.

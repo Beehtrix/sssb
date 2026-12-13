@@ -92,6 +92,7 @@ export function FrameGlue({
     return (
         <AppFrame
             appName={t('appName')}
+            homeHref={`/${locale}/dashboard`}
             tenantName={tenantName}
             nav={nav}
             bell={

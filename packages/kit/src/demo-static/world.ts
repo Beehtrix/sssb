@@ -1853,7 +1853,13 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     // A ref mutation, not state — this deliberately doesn't trigger a re-render.
     useEffect(() => {
         if (!person) return
-        continuityMap.current.set(`person:${person.id}`, { route: route || 'dashboard', org: activeOrgSlug })
+        const key = `person:${person.id}`
+        // The welcome route and the sign-in route both show the welcome screen to a signed-in person. A visit to one is
+        // not a page to come back to: the page they were on stays remembered (the team still follows), and a person
+        // who was never on a page comes back to the dashboard (safeinsights/sssb#662).
+        const onWelcome = ['', 'signin'].includes(route.split('?')[0] ?? '')
+        const kept = onWelcome ? continuityMap.current.get(key)?.route : undefined
+        continuityMap.current.set(key, { route: kept ?? (onWelcome ? 'dashboard' : route), org: activeOrgSlug })
     }, [route, activeOrgSlug, person])
 
     const path = route.split('?')[0]
