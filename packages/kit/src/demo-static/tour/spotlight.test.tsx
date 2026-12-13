@@ -313,18 +313,19 @@ describe('useSpotlight', () => {
         setDriverSpeed(0.02)
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
         const misses: string[] = []
+        // Stable, as the engine's is: the effect then runs once, and only its own poll can find the new node.
+        const addMiss = (miss: { target: string }) => void misses.push(miss.target)
         function Lit() {
-            useSpotlight({
-                spotlight: '[data-testid="lit"]',
-                touring: true,
-                addMiss: (miss) => misses.push(miss.target),
-            })
+            useSpotlight({ spotlight: '[data-testid="lit"]', touring: true, addMiss })
             return <SpotlightScrim lit />
         }
         const container = document.createElement('div')
         document.body.append(container)
         root = createRoot(container)
-        const first = placed(() => rectOf(120, 40), { 'data-testid': 'lit' })
+        // A detached node has no box, as in a browser.
+        const first: HTMLElement = placed(() => (first.isConnected ? rectOf(120, 40) : rectOf(0, 0, 0, 0)), {
+            'data-testid': 'lit',
+        })
         await act(async () => {
             root!.render(
                 <MantineProvider>
