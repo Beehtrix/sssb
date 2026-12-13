@@ -1008,7 +1008,11 @@ register the public half for that team. A route for it lives under `apps/<app>/s
 the caller's team and an actor to authorize.
 
 - **The token** is a JWT signed with RS256: `iss` the team's slug, `aud` `<your app's slug>-service`, `iat` and `exp`.
-  It may be at most 15 minutes old. The caller sends it in `x-sssb-service-token`.
+  It may be at most 15 minutes old. The caller sends it in `x-sssb-service-token`. Through your deployment's public host
+  `Authorization: Bearer` does not arrive, because CloudFront's signature replaces it; a caller that can send only that
+  needs `SssbApp`'s `serviceTokenFromBearer`.
+- **An existing caller you cannot change**, with its old address and its old header: the recipe
+  [`docs/recipes/legacy-machine-api.md`](recipes/legacy-machine-api.md).
 - **Registering a key** is a row in `service_keys`, which an operator inserts as the table's owner; SSSB ships no page
   for it, and no request can write the table:
 
@@ -1432,7 +1436,9 @@ addendum of that date.
     - A request body is capped at 1 MB; a larger one answers 413.
 - **The visitor's host and address.** CloudFront sends the server the Function URL's own `Host`. A CloudFront Function
   therefore sets `x-forwarded-host` (and `x-forwarded-port`) from the request the visitor made, and
-  `x-sssb-viewer-address` from the address CloudFront took from the connection, overwriting anything the visitor sent;
+  `x-sssb-viewer-address` from the address CloudFront took from the connection, overwriting anything the visitor sent
+  (with `serviceTokenFromBearer`, it also copies a machine caller's `Authorization: Bearer` into `x-sssb-service-token`,
+  before CloudFront's signature replaces it);
   and `SssbApp` sets `SSSB_EDGE=cloudfront` on the server, which tells SSSB to believe them. Clerk, Next's server-action
   origin check and next-intl read `x-forwarded-host`. Next's own `request.url` does not: it names the server's own
   address (`localhost` and its port). And the first `X-Forwarded-For` entry is whatever the visitor wrote there. So read

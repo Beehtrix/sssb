@@ -19,7 +19,7 @@ import { makeTestTmpDir } from '../../../tests/support/tmp-dir'
 import { dataApiShapeProblems, lambdaBundles, lambdaFunction, secretGrantProblems } from '@sssb/tools/assembly-checks'
 import { kitDirOf } from '@sssb/tools/kit'
 import { handler as bodyHashHandler } from './assets/body-hash/index.mjs'
-import { FORWARDED_HOST_SOURCE } from './forwarded-host.js'
+import { FORWARDED_HOST_SOURCE, forwardedHostSource } from './forwarded-host.js'
 import { databaseNameFor, SssbApp } from './index.js'
 import {
     AUTH_ACCOUNT_ERASURE_CHOICES,
@@ -94,11 +94,12 @@ function synthesize({
 /**
  * What is wrong with how viewers reach the distribution, or nothing: no behavior takes plain HTTP, and every behavior
  * whose origin is the server's Function URL runs the forwarded-host CloudFront Function on the viewer request, that
- * function being `FORWARDED_HOST_SOURCE` on the JS 2.0 runtime.
+ * function being `source` on the JS 2.0 runtime: `FORWARDED_HOST_SOURCE` unless the caller expects another.
  * @param {Resources} all
+ * @param {string} [source]
  * @returns {string[]}
  */
-function viewerProblems(all) {
+function viewerProblems(all, source = FORWARDED_HOST_SOURCE) {
     /** @type {string[]} */
     const problems = []
     const distributions = Object.values(all).filter((r) => r.Type === 'AWS::CloudFront::Distribution')
@@ -118,9 +119,7 @@ function viewerProblems(all) {
     const appBehaviors = behaviors.filter((b) => serverOrigins.has(b?.TargetOriginId))
     if (appBehaviors.length === 0) problems.push('a behavior reaches the server')
     const functions = Object.entries(all).filter(([, r]) => r.Type === 'AWS::CloudFront::Function')
-    const forwardedHost = functions.find(
-        ([, r]) => /** @type {any} */ (r.Properties)?.FunctionCode === FORWARDED_HOST_SOURCE,
-    )
+    const forwardedHost = functions.find(([, r]) => /** @type {any} */ (r.Properties)?.FunctionCode === source)
     if (forwardedHost === undefined) return [...problems, 'the forwarded-host function is deployed as its source']
     const [id, fn] = forwardedHost
     if (/** @type {any} */ (fn.Properties)?.FunctionConfig?.Runtime !== 'cloudfront-js-2.0') {
@@ -1806,6 +1805,109 @@ describe('the forwarded-host function', () => {
         const forged = { host: { value: 'app.example.org' }, 'x-sssb-viewer-address': { value: '1.2.3.4' } }
         expect(request(forged, null)).not.toHaveProperty(['x-sssb-viewer-address'])
         expect(request(forged, {})).not.toHaveProperty(['x-sssb-viewer-address'])
+    })
+})
+
+describe("a machine caller's Bearer token at the edge (safeinsights/sssb#611)", () => {
+    const COPIES = forwardedHostSource({ serviceTokenFromBearer: true })
+    /**
+     * The headers the function sends on.
+     * @param {string} source
+     * @param {Record<string, { value: string, multiValue?: { value: string }[] }>} headers
+     */
+    const sentOn = (source, headers) =>
+        /** @type {(event: any) => any} */ (vm.runInNewContext(`${source}\nhandler`, {}))({
+            viewer: { ip: '198.51.100.7' },
+            request: {
+                method: 'POST',
+                uri: '/api/x',
+                querystring: {},
+                headers: { host: { value: 'a.example' }, ...headers },
+            },
+        }).headers
+    const TOKEN = 'x-sssb-service-token'
+
+    it('is copied into the header the kit reads, whatever the letter case of the scheme', () => {
+        for (const scheme of ['Bearer', 'bearer', 'BEARER']) {
+            const headers = sentOn(COPIES, { authorization: { value: `${scheme} aaa.bbb.ccc` } })
+            expect(headers[TOKEN]).toEqual({ value: 'aaa.bbb.ccc' })
+            // CloudFront replaces it after this function; the function itself leaves it.
+            expect(headers['authorization']).toEqual({ value: `${scheme} aaa.bbb.ccc` })
+        }
+    })
+
+    it('never replaces a token the caller sent in its own header, and copies nothing else', () => {
+        const own = { value: 'own.token.here' }
+        expect(sentOn(COPIES, { authorization: { value: 'Bearer other' }, [TOKEN]: own })[TOKEN]).toEqual(own)
+        for (const value of [
+            'Basic dXNlcg==',
+            'Bearer',
+            'Bearer ',
+            'Bearertoken',
+            'AWS4-HMAC-SHA256 Credential=x',
+            '',
+        ]) {
+            expect(sentOn(COPIES, { authorization: { value } }), value).not.toHaveProperty([TOKEN])
+        }
+        expect(sentOn(COPIES, {})).not.toHaveProperty([TOKEN])
+        const twice = { value: 'Bearer b', multiValue: [{ value: 'Bearer a' }, { value: 'Bearer b' }] }
+        expect(sentOn(COPIES, { authorization: twice })).not.toHaveProperty([TOKEN])
+        // One value is how CloudFront may also hand over a header sent once.
+        const once = { value: 'Bearer a', multiValue: [{ value: 'Bearer a' }] }
+        expect(sentOn(COPIES, { authorization: once })[TOKEN]).toEqual({ value: 'a' })
+    })
+
+    it('still writes the host and address over what a viewer sent', () => {
+        const headers = sentOn(COPIES, {
+            'x-forwarded-host': { value: 'evil.example' },
+            'x-sssb-viewer-address': { value: '1.2.3.4' },
+            authorization: { value: 'Bearer t' },
+        })
+        expect(headers['x-forwarded-host']).toEqual({ value: 'a.example' })
+        expect(headers['x-sssb-viewer-address']).toEqual({ value: '198.51.100.7' })
+    })
+
+    it('is not copied unless the deployment asks, and the function is then what it was', () => {
+        expect(sentOn(FORWARDED_HOST_SOURCE, { authorization: { value: 'Bearer t' } })).not.toHaveProperty([TOKEN])
+        // The source deployed before the option existed, to the byte: an upgrade changes no function that did not ask.
+        expect(createHash('sha256').update(FORWARDED_HOST_SOURCE).digest('hex')).toBe(
+            '1927f2e22637bd1a5c33f63c59b9b636ff24aa42839c469f4d4a956c5912d476',
+        )
+        expect(COPIES.length).toBeLessThan(10_000)
+    })
+
+    /** @param {Partial<import('./index.d.ts').SssbAppProps>} props */
+    const synth = (props) => {
+        const app = new cdk.App({ outdir: makeTestTmpDir('sssb-cdk-'), context: { 'aws:cdk:bundling-stacks': [] } })
+        const stack = new cdk.Stack(app, 'Bearer')
+        const appDir = path.join(REPO, 'apps', /** @type {string} */ (APPS[0]))
+        const slug = /** @type {string} */ (
+            /export const APP_SLUG = '([^']+)'/.exec(readFileSync(path.join(appDir, 'config/app.ts'), 'utf8'))?.[1]
+        )
+        new SssbApp(stack, 'Default', {
+            appDir,
+            slug,
+            params: { database: { transport: 'data-api' } },
+            environment: 'Staging',
+            production: false,
+            ...props,
+        })
+        return /** @type {Resources} */ (Template.fromStack(stack).toJSON()['Resources'])
+    }
+
+    it("is SssbApp's serviceTokenFromBearer, off by default, and changes the one function alone", () => {
+        const off = synth({})
+        expect(viewerProblems(off)).toEqual([])
+        expect(synth({ serviceTokenFromBearer: false })).toEqual(off)
+        const on = synth({ serviceTokenFromBearer: true })
+        expect(viewerProblems(on, COPIES)).toEqual([])
+        const functions = Object.keys(off).filter((id) => off[id]?.Type === 'AWS::CloudFront::Function')
+        expect(functions).toHaveLength(1)
+        for (const id of functions) /** @type {any} */ (on[id]).Properties.FunctionCode = FORWARDED_HOST_SOURCE
+        expect(on).toEqual(off)
+        expect(() => synth({ serviceTokenFromBearer: /** @type {any} */ ('/api/*') })).toThrow(
+            /serviceTokenFromBearer must be true or false/,
+        )
     })
 })
 
