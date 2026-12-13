@@ -30,6 +30,11 @@ vi.mock('../db/audit', async (importOriginal) => {
             if (auditFault.failAt.has(auditFault.calls)) throw new Error('connection reset')
             return original.recordAuditEvent(...args)
         },
+        recordAuditEventIn: async (...args: Parameters<typeof original.recordAuditEventIn>) => {
+            auditFault.calls += 1
+            if (auditFault.failAt.has(auditFault.calls)) throw new Error('connection reset')
+            return original.recordAuditEventIn(...args)
+        },
     }
 })
 
@@ -244,8 +249,10 @@ describe('a run whose lease ran out', () => {
     })
 })
 
-describe('a start whose -requested write failed', () => {
-    it('an operator start retried and then cancelled still records -requested before -cancelled', async () => {
+describe('a request whose -requested event is missing, as a version that recorded it apart could leave it', () => {
+    const forgetEvents = (id: string) => db.deleteFrom('audit_events').where('subject_id', '=', id).execute()
+
+    it('an operator start retried and then cancelled records -requested before -cancelled', async () => {
         const w = world()
         const inv = inventory({ holdDays: 7, notifyDuringHold: 'team-admins' })
         const deps = { db: port, auth: w.auth, inventory: inv, notify: notify(), storage: null, erasureLog: null }
@@ -256,10 +263,7 @@ describe('a start whose -requested write failed', () => {
             subjectUserId: w.id,
             actor: OPERATOR,
         }
-        auditFault.calls = 0
-        auditFault.failAt = new Set([1])
-        await expect(requestErasure(deps, { ...input, now: T0 })).rejects.toThrow('connection reset')
-        auditFault.failAt = new Set()
+        await forgetEvents((await requestErasure(deps, { ...input, now: T0 })).request.id)
         const { request } = await requestErasure(deps, { ...input, now: at(120_000) })
         await cancelRequest(deps, { tenantId: harbor, requestId: request.id, actor: OPERATOR })
         // Two writes may share an instant, so compare the trail as a set.
@@ -269,16 +273,13 @@ describe('a start whose -requested write failed', () => {
         ])
     })
 
-    it("the person's own pending request cancelled by them still records -requested", async () => {
+    it("the person's own pending request cancelled by them records -requested", async () => {
         const w = world()
         const inv = inventory({ selfErase: 'request', holdDays: 7, notifyDuringHold: 'team-admins' })
         const deps = { db: port, auth: w.auth, inventory: inv, notify: notify(), storage: null, erasureLog: null }
         const me = { userId: w.id, credential: { kind: 'session' as const, id: null } }
         const input = { tenantId: harbor, orgId: orgs['depot']!, by: 'self' as const, subjectUserId: w.id, actor: me }
-        auditFault.calls = 0
-        auditFault.failAt = new Set([1])
-        await expect(requestErasure(deps, { ...input, now: T0 })).rejects.toThrow('connection reset')
-        auditFault.failAt = new Set()
+        await forgetEvents((await requestErasure(deps, { ...input, now: T0 })).request.id)
         const { request } = await requestErasure(deps, { ...input, now: at(DAY) })
         await cancelRequest(deps, { tenantId: harbor, requestId: request.id, actor: me })
         // Two writes may share an instant, so compare the trail as a set.
