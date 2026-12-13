@@ -1062,6 +1062,7 @@ the caller's team and an actor to authorize.
 
     // POST …/results, after authorize(): { sizeBytes } answers { uploadId, upload }
     const minted = await mintMachineUpload(storage, identity, RESULTS, { sizeBytes })
+    // Record minted.uploadId in a row of yours HERE, before you answer, or mint with the id of a row you have: see below
     // POST …/results/confirm, after authorize(): { uploadId } answers the key of an object that will not change
     const confirmed = await confirmMachineUpload(storage, identity, RESULTS, uploadId)
     ```
@@ -1070,13 +1071,20 @@ the caller's team and an actor to authorize.
     - The caller sends its bytes as `upload` says, within fifteen minutes: when `upload.method` is `PUT`, a `PUT` of the
       raw bytes with `upload.headers`; otherwise a `multipart/form-data` POST of every one of `upload.fields`, then the
       bytes as `file`. Which of the two is your store's setting, so a caller handles both.
-    - Confirming again gives the same answer, so a caller may retry. Record `uploadId` under a unique constraint with
-      what you make of the object, so that is done once.
-    - Nothing here counts uploads, so a caller can go on storing objects. Where the payload belongs to a row you already
-      have (a job's result), mint with that row's id, `{ sizeBytes, uploadId: job.id }`, and confirm with it too: the row
-      then has one upload, however often the caller asks, and the caller sends you no id. The showcase's routes do.
-    - A confirmed object stays until you delete it, with `deleteMachineUpload(storage, identity, RESULTS, uploadId)`: when
-      you are done with it, and in your `erase` hook if it can hold personal data.
+    - **Know every upload's id before its bytes arrive.** SSSB records nothing, and a confirmed object stays until you
+      delete it by that id. Where the payload belongs to a row you already have (a job's result), mint with that row's id,
+      `{ sizeBytes, uploadId: job.id }`, and confirm with it too: the caller then sends you no id, and cannot go on storing
+      objects, since what it sends once one is confirmed is not kept. The showcase's routes do this with the job's id.
+      Otherwise record `uploadId` in a row of your own when you mint, not when you confirm: a confirm whose request is cut
+      off, or whose insert fails, leaves an object that only the caller knows of.
+    - A caller may confirm again, and is given an object already confirmed. Confirms at the same instant can
+      each keep an object of their own (of other bytes, if the caller sent the file again in between), and a later one may
+      be given another of them. Every key returned stays good.
+      So record the first key your route gets, under a unique constraint on the upload's id, and use that one.
+    - Delete an upload with `deleteMachineUpload(storage, identity, RESULTS, uploadId)`, which removes every object it has:
+      when you are done with it, and in your `erase` hook if it can hold personal data. To look for one nothing in your
+      database names, list what is stored, `storage.list(machineUploadsPrefix(RESULTS, identity))`: the id is the part of
+      the key after that prefix, up to the next `/`.
     - Confirm copies the object inside its own request, which a deployment ends at 30 seconds. Nobody has measured how
       large a copy fits, so confirm one at your ceiling before you rely on it (cutover row `machine-upload`). The helper
       refuses a ceiling over 1 GB.
@@ -1597,7 +1605,8 @@ in them. The steps say why each is there:
     - **Seam changes**: what your app must say or satisfy to build (next section). `pnpm typecheck` and `pnpm lint`
       point at most of them, the conformance suite and `sssb doctor` at the rest.
     - **Framework migrations**: they run with your app's own migrations, in order; an entry says what to order
-      around or do before you deploy.
+      around or do before you deploy. When you deploy, run the migrator, and see it succeed, before the new server takes
+      traffic: the new code may read what a migration adds, and fails until it is there.
     - **Operator actions**: what whoever deploys does (a parameter, an environment variable, a secret, an IAM
       permission, a resource replaced), with any new cutover row for `docs/cutover-checklist.md`; `sssb doctor`
       reports a framework row the file does not mention.
