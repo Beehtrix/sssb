@@ -1,6 +1,6 @@
 ---
 '@sssb/kit': minor
-'@sssb/create': patch
+'@sssb/create': minor
 ---
 
 ### Tour actor card and pace: an actor held until its card is up, one piece of work, a done signal, and Slow, Normal or Fast
