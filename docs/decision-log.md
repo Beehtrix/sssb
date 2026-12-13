@@ -14347,3 +14347,40 @@ path and opacity, so the next paint at the same key returned before it set `visi
   lights at a new rect and the old key never matches: the spec passed on the unfixed build. At 4000px high nothing
   scrolls, the rect is the same each time, and the spec fails on the unfixed build (seen, 2026-12-13) and passes with
   the fix. Rejected: scrolling the page back by hand before Next, which the tour's own reveal undoes.
+
+## A tour's reveal reads an app's own header and footer by layer (2026-12-13, `tour-fixes/s5-reveal-insets`)
+
+safeinsights/sssb#667: the tour misjudged what was in view around an app's own pinned bars. A sticky header under a
+full-screen layer counted against a control inside the layer, so the control was never pressed, and the miss blamed the
+tour bar. An app's own footer above the tour bar did not count at all, so a lit target sat under it. `reveal.ts` now
+bounds the free band by both edges, and a miss names what covers the target. Decisions:
+
+- **A pinned box counts only when it is painted over the target's layer.** At each probe point the walk stops after the
+  first hit that is in the target's layer, meaning the hit or one of its ancestors (short of the body and the root)
+  contains the target. `elementsFromPoint` answers topmost first, so everything after that hit is painted under the
+  target. Rejected: working out stacking contexts and `z-index` by hand, which the browser has already done in the order
+  it answers.
+- **The bottom edge is probed on two rows, 1 px and 16 px above the bar's top** (`bottomInset`), over the target's left
+  edge, middle and right edge, as the top edge is. A box counts when it spans the row, is less than half the viewport
+  tall, and does not contain the target. Rejected: a single row, which misses a footer that keeps a small gap above the
+  bar; and scanning the whole lower part of the viewport, which would catch boxes passing through that no edge pins.
+- **At the bottom, a sticky box counts only when its `bottom` is set**, since a `top: 0` sticky section heading that
+  happens to cross the probe row is no footer. A fixed box counts as it is. The top edge's rule is unchanged.
+- **`scroll-padding-bottom` on the root ends the band in the decision, not only in the move.** A target under it is
+  "under a fixed footer": the app declared that area covered.
+- **What covers a target is the edge that hides more of it.** Rows above the band are the header's. Below it, rows down
+  to the bar's top are the footer's (or the scroll padding's), and rows from there down are the bar's. As before, the bar's
+  strip is not counted in this judgement, because it comes and goes with the step. `RevealResult` gains
+  `coveredBy: 'bar' | 'header' | 'footer' | null` and keeps `underBar` (`coveredBy === 'bar'`). The driver looks again a
+  few times for any cover, as it did for the bar, before recording the miss. Rejected: a header or footer cover as a
+  plain "covered", which would not tell an author what to move.
+- **One wording, `coveredMiss`, for the driver and the light**: `(under the tour bar)`, `(under a fixed header)` and
+  `(under a fixed footer)`. Rejected: a string in each caller, which is how the light's wording would drift from the
+  driver's.
+- **The move's bottom margin is sized from the same band** (the bar, or the footer above it), so one move clears both.
+- **For safeinsights/sssb#668** (S6, which waits on the light's reveal): the API is `reveal(target, { instant })`, which
+  resolves to `{ scrolled, underBar, coveredBy }` once its move has settled, plus `isRevealed`, `freeBand`, `topInset`,
+  `bottomInset` and `coveredMiss`, each with its contract in `reveal.ts`'s doc comments.
+- **E2E** (`tour-scroll.spec.ts`): the header in the layer test is 160 px tall, taller than the app's own, so the
+  Dashboard link at the top of the app's header always lies within its rows, whatever the page's height. Both new specs
+  were seen red on the base's engine and green on this one.
