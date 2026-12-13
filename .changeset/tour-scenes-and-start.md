@@ -17,7 +17,8 @@ own page can start a tour on either host. A spotlight whose script stays inside 
 runs. The tour's own late navigation (a person switch whose route lands a render later) no longer shows the derail
 hint. `DemoShell` and `SimulatorHost` take an optional `mailFrom` (`Name <address>`) for the email card's From line,
 and `showEmail` takes new optional fields (`show`, `outside`) and `showActor` one (`outside`) for the cards' extras and their
-outside-the-app frame, which a later release draws.
+outside-the-app frame, which this release draws (see "Tour cards that show something outside the app are framed as outside
+it").
 
 **To adopt.** Nothing is required: existing tours run as before. To use them, add `intro: { textKey: 'tours.myIntro' }`
 to a tour, turn a step whose `advance` is only `[['switchTo', 'person-x']]` into
