@@ -127,10 +127,42 @@ vi.mock('@sssb/app-config/tours', () => ({
             snapshot: 'reset',
             cast: [{ person: 'person-a', roleKey: 'probe.role' }],
             steps: [
-                { textKey: 'probe.one', advance: [['switchTo', 'person-a']] },
+                {
+                    textKey: 'probe.one',
+                    script: [['click', '[data-testid="app-go"]']],
+                    advance: [['switchTo', 'person-a']],
+                },
                 { textKey: 'probe.two' },
                 { textKey: 'probe.one' },
             ],
+        },
+        {
+            // A resumed replay carried on mid-script: the script waits between its two presses.
+            id: 'replay-progress',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['click', '[data-testid="app-go"]'],
+                        ['expect', '[data-testid="never-there"]'],
+                        ['click', '[data-testid="app-check"]'],
+                    ],
+                    advance: [['click', '[data-testid="app-send"]']],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
+            // An opening page on a start world: Back from the first step comes back to it, the world built again.
+            id: 'intro-replay',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            intro: { textKey: 'probe.one' },
+            steps: [{ textKey: 'probe.one', script: [['click', '[data-testid="app-go"]']] }, { textKey: 'probe.two' }],
         },
         {
             // #567: the script's first press moves the route and remounts the engine before the action finishes.
@@ -580,6 +612,103 @@ describe('useTours, a replay and what runs around it (safeinsights/sssb#614)', (
         await press('tour-next')
         await until(() => step() === '2' && !driver.isDriving())
         expect(byTestId('tour-back')!.hasAttribute('disabled')).toBe(true)
+    })
+})
+
+describe('useTours, round two of the replay (safeinsights/sssb#614)', () => {
+    it("waits for a host's people before Next's switch, and opens no scene once Next is pressed", async () => {
+        const select = vi.fn(async () => true)
+        const mounted = await mount({ select, peopleAfter: 2_000 })
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('cast')
+        })
+        await until(() => step() === '1')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving(), 15_000)
+        expect(select).toHaveBeenCalledWith('person:person-a')
+        expect(missTargets()).toEqual([])
+        expect(byTestId('tour-stage-cast')).toBeNull()
+    }, 30_000)
+
+    it("keeps a resumed replay's progress, so a second remount does not press again what the first carried on after", async () => {
+        // The page load's own id, from a marker an engine writes on it.
+        const probe = await mount()
+        await start(probe, 'no-start')
+        const pageLoad = (JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!) as { pageLoad: string })
+            .pageLoad
+        probe.unmount()
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'replay-progress',
+                idx: 0,
+                misses: [],
+                baselines: {},
+                replay: { to: 1 },
+                pageLoad,
+                ran: { idx: 0, done: 1, at: window.location.href, pressed: true },
+            }),
+        )
+        const second = await mount({ onSnapshot: () => true })
+        await act(() => sleep(400))
+        expect(marker()?.ran).toMatchObject({ idx: 0, done: 1 })
+        second.unmount()
+        const third = await mount({ onSnapshot: () => true })
+        await until(() => step() === '2' && byTestId('tour-replay-veil') === null && !driver.isDriving(), 20_000)
+        expect(second.counts.go + third.counts.go).toBe(0)
+        expect(third.counts.check).toBe(1)
+    }, 30_000)
+
+    it("does not run a step's script again when the replay stops on its refused switch", async () => {
+        let selects = 0
+        const mounted = await mount({ onSnapshot: () => true, select: async () => (selects += 1) === 1 })
+        await start(mounted, 'replay-switch')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        expect(mounted.counts.go).toBe(1)
+        await press('tour-back')
+        await until(() => step() === '1' && byTestId('tour-replay-veil') === null && !driver.isDriving())
+        await act(() => sleep(300))
+        // Once on the first pass, once in the replay, and not again as the replay stops there.
+        expect(mounted.counts.go).toBe(2)
+    })
+
+    it('builds the start world again when Back returns to the opening page', async () => {
+        let builds = 0
+        const mounted = await mount({ onSnapshot: () => ((builds += 1), true) })
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('intro-replay')
+        })
+        await until(() => byTestId('tour-intro') !== null)
+        expect(builds).toBe(1)
+        await press('tour-next')
+        await until(() => step() === '1' && !driver.isDriving())
+        await press('tour-back')
+        await until(() => byTestId('tour-intro') !== null && byTestId('tour-replay-veil') === null)
+        expect(builds).toBe(2)
+        expect(marker()).toMatchObject({ idx: 0, intro: true })
+    })
+
+    it('stops a replay dead once the page starts to unload, on a host that reloads', async () => {
+        const mounted = await mount({ onSnapshot: () => true })
+        await start(mounted, 'replay')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        await press('tour-back')
+        // The replayed advance has been made; its click's request is reloading the page.
+        await until(() => mounted.counts.send === 2)
+        await act(async () => {
+            window.dispatchEvent(new Event('beforeunload'))
+        })
+        await act(() => sleep(2_500))
+        // Nothing more ran on the document being replaced; the marker says where the new page carries on.
+        expect(byTestId('tour-replay-veil')).not.toBeNull()
+        expect(marker()).toMatchObject({ idx: 1, replay: { to: 1 } })
+        expect(mounted.counts.check).toBe(1)
     })
 })
 
