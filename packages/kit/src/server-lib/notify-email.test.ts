@@ -101,6 +101,43 @@ describe("the server's notification email with the app's template", () => {
         expect(message.subject).toBe(`es:appNotifications.subjectDocketFlagged ${HOSTILE_LABEL} Depot`)
     })
 
+    it("hands the template the kind's one link: the caller's URL escaped, the label from the copy's actionKey", async () => {
+        const received: Array<{ action?: { href: string; label: string } }> = []
+        await sendOne(
+            (input: { action?: { href: string; label: string } }) => {
+                received.push(input)
+                return '<p>app</p>'
+            },
+            undefined,
+            {
+                kind: 'personal-data.export-ready',
+                payload: { requestId: 'r-1', expiresAt: '2026-12-19' },
+                actionUrl: 'https://app.example.test/es/profile?a=1&b=2',
+            },
+        )
+        // The same `action` the static demo's twin hands its template (demo-static/world-notification-email.test.tsx).
+        expect(received[0]!.action).toEqual({
+            href: 'https://app.example.test/es/profile?a=1&amp;b=2',
+            label: 'es:notifications.actionPersonalDataExportReady 2026-12-19',
+        })
+    })
+
+    it.each([
+        ['a script URL', 'javascript:alert(1)'],
+        ['a relative path', '/es/profile'],
+    ])('hands the template no link for %s', async (_what, actionUrl) => {
+        const received: unknown[] = []
+        await sendOne(
+            (input: unknown) => {
+                received.push(input)
+                return '<p>app</p>'
+            },
+            undefined,
+            { kind: 'personal-data.export-ready', payload: { requestId: 'r-1', expiresAt: '2026-12-19' }, actionUrl },
+        )
+        expect(received[0]).not.toHaveProperty('action')
+    })
+
     it('hands the template only escaped copy, whatever the payload holds', async () => {
         const received: unknown[] = []
         await sendOne((input: unknown) => {
@@ -138,6 +175,28 @@ describe("the server's notification email with SSSB's template", () => {
         })
         expect(message.html).toBe(await render(template))
         expect(message.html).toContain(href)
+    })
+
+    it.each([
+        ['a script URL', 'javascript:alert(1)'],
+        ['a relative path', '/es/profile'],
+    ])('draws no link for %s, as the app’s template is handed none', async (_what, actionUrl) => {
+        const message = await sendOne(undefined, '', {
+            kind: 'personal-data.export-ready',
+            payload: { requestId: 'r-1', expiresAt: '2026-12-19' },
+            actionUrl,
+        })
+        const title = 'es:notifications.titlePersonalDataExportReady 2026-12-19'
+        const withoutLink = NotificationEmail({
+            labels: {
+                preview: title,
+                heading: title,
+                body: 'es:notifications.bodyPersonalDataExportReady 2026-12-19',
+                footer: 'es:notifications.emailFooter',
+            },
+        })
+        expect(message.html).toBe(await render(withoutLink))
+        expect(message.html).not.toContain(actionUrl)
     })
 
     it('is what it sends when the app’s template throws, with a warning naming the kind', async () => {
