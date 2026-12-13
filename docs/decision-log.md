@@ -14404,6 +14404,7 @@ script was driving, so a Back during a long `type` was never seen. The maintaine
       ends there with no report.
     - **The e2e specs assert the outcome they can predict**: the static demo's Back mid-`type` is held in Chromium, and the
       server host's Back to another document is not asked about and comes up derailed.
+
 ## A tour's reveal reads an app's own header and footer by layer (2026-12-13, `tour-fixes/s5-reveal-insets`)
 
 safeinsights/sssb#667: the tour misjudged what was in view around an app's own pinned bars. A sticky header under a
