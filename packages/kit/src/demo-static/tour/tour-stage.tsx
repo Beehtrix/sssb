@@ -344,7 +344,8 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                     onTouchStart={stopPress}
                     style={{
                         width: width ?? 'min(560px, 100%)',
-                        maxHeight: `calc(100dvh - 32px - var(${CLEARANCE}, 0px))`,
+                        // The backdrop fills the viewport less its padding (the bar's room included): the card fits in it.
+                        maxHeight: '100%',
                         overflowY: 'auto',
                         background: tourToken('dialog-bg'),
                         color: tourToken('dialog-fg'),

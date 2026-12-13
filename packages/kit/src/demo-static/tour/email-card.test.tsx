@@ -131,5 +131,9 @@ describe('the email card, for a reader', () => {
         expect(byTestId('tour-stage-email-body')?.getAttribute('aria-hidden')).toBe('true')
         expect((window as { x?: number }).x).toBeUndefined()
         expect(emailText('<p>Hello</p>\n\n<p>there</p>')).toBe('Hello there')
+        // Minified mail keeps its blocks apart, and a hidden preheader is not read.
+        expect(emailText('<p>Hi Ana,</p><p>Your ticket</p><div style="display:none">preheader</div>')).toBe(
+            'Hi Ana, Your ticket',
+        )
     })
 })

@@ -134,13 +134,14 @@ export function useSpotlight({
                 if (mine) {
                     releaseLight(mine)
                     mine = null
+                    setSpotlit(false)
                 } else if (!found && Date.now() > deadline) {
                     clearInterval(poll)
                     addMiss({ action: 'spotlight', target: spotlight })
                 }
                 return
             }
-            if (mine) releaseLight(mine)
+            // A replaced node takes over the light where it stands (no fade, no scroll): the new request supersedes the old.
             found = true
             mine = lightTarget(el, report)
             setSpotlit(true)
@@ -387,6 +388,15 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
                 return
             }
             if (holeTarget === target) {
+                if (await fadeTo(1, mine)) check(asked, false)
+                return
+            }
+            // The app replaced the lit node (a keyed re-render): the hole moves to the new one where it stands, with no
+            // fade and no scroll, since the viewer is already looking there.
+            if (holeTarget && !holeTarget.isConnected && opacity > 0) {
+                glide = null
+                holeTarget = target
+                setHalo(target)
                 if (await fadeTo(1, mine)) check(asked, false)
                 return
             }

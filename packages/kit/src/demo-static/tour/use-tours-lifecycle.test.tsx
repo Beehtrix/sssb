@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MailItem } from '../../components/simulator/mail-app'
 import type { Person } from '../../components/simulator/people-app'
 import enFramework from '../../i18n/messages/en.json'
+import { heldByTour } from '../../components/simulator/actor-log-bus'
 import * as driver from './driver'
 import { driverSpeed, setDriverSpeed } from './pace'
 import { useTours, type ToursHandle } from './use-tours'
@@ -26,6 +27,17 @@ const click = (testId: string) => ['click', `[data-testid="${testId}"]`] as ['cl
 
 vi.mock('@sssb/app-config/tours', () => ({
     tours: [
+        {
+            // A start world, and a later step that shows an actor at work: its actor is held from the start.
+            id: 'actor-hold',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            steps: [
+                { textKey: 'probe.one' },
+                { textKey: 'probe.two', script: [['showActor', { actor: 'probe-actor', titleKey: 'probe.title' }]] },
+            ],
+        },
         {
             // No start world, and its second step shows an actor at work: Back into that step stays off.
             id: 'light-actor',
@@ -757,6 +769,7 @@ describe('useTours, round two of the replay (safeinsights/sssb#614)', () => {
         await until(() => mounted.counts.send === 2)
         await act(async () => {
             window.dispatchEvent(new Event('beforeunload'))
+            window.dispatchEvent(new Event('pagehide'))
         })
         await act(() => sleep(2_500))
         // Nothing more ran on the document being replaced; the marker says where the new page carries on.
@@ -1081,12 +1094,15 @@ describe('useTours, the branch review', () => {
     it('stops a Next whose press starts the page unloading, on a host that reloads, rather than run the next step', async () => {
         const mounted = await mount({
             onSnapshot: () => true,
-            onSend: () => window.dispatchEvent(new Event('beforeunload')),
+            onSend: () => {
+                window.dispatchEvent(new Event('beforeunload'))
+                window.dispatchEvent(new Event('pagehide'))
+            },
         })
         await start(mounted, 'replay')
         vi.mocked(driver.runScript).mockClear()
         await press('tour-next')
-        await act(() => sleep(1_500))
+        await act(() => sleep(2_500))
         // The advance pressed once; nothing of step 2 ran on the document being replaced, and the marker names it.
         expect(mounted.counts.send).toBe(1)
         expect(scriptsRun().filter((run) => run.phase === 'script')).toEqual([])
@@ -1143,7 +1159,44 @@ describe('useTours, the branch review', () => {
         const mounted = await mount()
         await start(mounted, 'light')
         expect(keyed.hasAttribute('accesskey')).toBe(false)
+        // The app sets a key again mid-tour (a prop change): that one is set aside too, and is the one given back.
+        await act(async () => {
+            keyed.setAttribute('accesskey', 't')
+        })
+        expect(keyed.hasAttribute('accesskey')).toBe(false)
         await press('tour-exit')
-        expect(keyed.getAttribute('accesskey')).toBe('s')
+        expect(keyed.getAttribute('accesskey')).toBe('t')
+    })
+
+    it('carries on from the marker when a beforeunload is not followed by an unload', async () => {
+        const mounted = await mount({
+            onSnapshot: () => true,
+            onSend: () => window.dispatchEvent(new Event('beforeunload')),
+        })
+        await start(mounted, 'replay')
+        await press('tour-next')
+        // No unload came (a download, say): after a moment the tour goes on to the step the marker names.
+        await until(() => step() === '2' && !driver.isDriving(), 8_000)
+        expect(step()).toBe('2')
+        expect(byTestId('tour-next')!.hasAttribute('data-loading')).toBe(false)
+    }, 30_000)
+
+    it("keeps the tour's actors held while a remounted engine waits on a start still building", async () => {
+        let build: (made: boolean) => void = () => undefined
+        const mounted = await mount({
+            onSnapshot: () =>
+                new Promise<boolean>((resolve) => {
+                    build = resolve
+                }),
+        })
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('actor-hold')
+        })
+        expect(heldByTour('probe-actor')).toBe(true)
+        // The host remounts while the world builds; the engine that mounts takes the start over and keeps the hold.
+        await press('app-nav')
+        await act(() => sleep(100))
+        expect(heldByTour('probe-actor')).toBe(true)
+        await act(async () => build(true))
     })
 })

@@ -534,7 +534,7 @@ describe('useTours, light before the script', () => {
 })
 
 describe('useTours, a first light whose element the script replaced', () => {
-    it('lets go of the element it lit and lights the new one', async () => {
+    it('keeps the spotlight on its selector while the script replaces the lit element (the light finds the new one)', async () => {
         function App() {
             const [version, setVersion] = useState(0)
             return (
@@ -553,8 +553,8 @@ describe('useTours, a first light whose element the script replaced', () => {
             .mock.calls.map(([options]) => options.spotlight)
             .filter((value, index, all) => index === 0 || all[index - 1] !== value)
         const form = '[data-testid="app-form"]'
-        // Lit first, dark for a beat once the script replaced the form, then lit again on the new one.
-        expect(asked.slice(-3)).toEqual([form, null, form])
+        // Lit first, and never dark after: the light itself moves to the new form (./spotlight.tsx), with no fade.
+        expect(asked.slice(asked.indexOf(form))).toEqual([form])
     })
 })
 

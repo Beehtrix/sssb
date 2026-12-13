@@ -1750,3 +1750,27 @@ describe('cycleTourFocus', () => {
         document.body.replaceChildren()
     })
 })
+
+describe('cycleTourFocus, what counts as a stop', () => {
+    it('skips what Tab skips: tabindex -1, hidden inputs and controls, and every radio of a group but its checked one', () => {
+        document.body.innerHTML = `
+            <aside data-tour-control>
+                <button id="a">a</button>
+                <button id="skip" tabindex="-1">skip</button>
+                <input type="hidden" id="h" />
+                <button id="gone" style="display: none">gone</button>
+                <input type="radio" name="speed" id="slow" />
+                <input type="radio" name="speed" id="normal" checked />
+                <input type="radio" name="speed" id="fast" />
+                <button id="b">b</button>
+            </aside>`
+        const id = () => (document.activeElement as HTMLElement | null)?.id ?? null
+        const seen: Array<string | null> = []
+        for (let i = 0; i < 4; i += 1) {
+            cycleTourFocus(false)
+            seen.push(id())
+        }
+        expect(seen).toEqual(['a', 'normal', 'b', 'a'])
+        document.body.replaceChildren()
+    })
+})

@@ -28,7 +28,11 @@ import { Field, type OutsideView, STAGE_Z, TourDialog } from './tour-stage'
 export function emailText(html: string): string {
     try {
         const parsed = new DOMParser().parseFromString(html, 'text/html')
-        for (const node of parsed.body.querySelectorAll('script, style, template, noscript')) node.remove()
+        const hidden = 'script, style, template, noscript, [hidden], [style*="display:none"], [style*="display: none"]'
+        for (const node of parsed.body.querySelectorAll(hidden)) node.remove()
+        // Blocks keep apart in the text as they do on screen: minified mail has no space between its tags.
+        for (const node of parsed.body.querySelectorAll('p, div, br, li, tr, td, th, h1, h2, h3, h4, h5, h6, table'))
+            node.after(' ')
         return (parsed.body.textContent ?? '').replace(/\s+/g, ' ').trim()
     } catch {
         return ''

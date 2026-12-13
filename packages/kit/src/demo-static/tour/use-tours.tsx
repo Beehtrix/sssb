@@ -77,6 +77,10 @@ import {
 /** How many jobs a host lists at most (the server host's world list, newest first). A read that returns this many
  *  says nothing about a job it leaves out. */
 const JOB_LIST_CAP = 50
+/** How many times a switch scene waits `PEOPLE_DEADLINE_MS` for a host's people before it calls its pick missing. */
+const SCENE_PEOPLE_TRIES = 6
+/** How long a page that began to unload under a script may stay before the tour takes it as staying (no unload came). */
+const UNLOAD_GRACE_MS = 2_000
 /** How often the derail guard samples the location (there is no event that covers every router). */
 const DERAIL_POLL_MS = 400
 const RESUME_KEY = 'app-simulator-tour'
@@ -554,7 +558,6 @@ function settleDerailGuard(base: { current: string | null }, quietSince: { curre
     quietSince.current = Date.now()
 }
 
-/** Blur whatever the ghost left focused in the app or the panel (never the tour's own controls). */
 /**
  * The `accesskey`s set aside while a tour runs, counted across engines as frames' `inert` is: Chrome and Safari press an
  * access key's element before the page sees the keydown, so the key guard alone cannot hold it (safeinsights/sssb#581).
@@ -567,7 +570,19 @@ function holdAccessKey(node: Element) {
         held.count += 1
         return
     }
+    takeAccessKey(node)
+}
+
+/** A key on a node already held (the page set it again mid-tour) is taken too: the one given back is the latest. */
+function takeAccessKey(node: Element) {
+    const held = accessKeyHolds.get(node)
     const key = node.getAttribute('accesskey')
+    if (held) {
+        if (key === null) return
+        held.key = key
+        node.removeAttribute('accesskey')
+        return
+    }
     if (key === null) return
     accessKeyHolds.set(node, { count: 1, key })
     node.removeAttribute('accesskey')
@@ -584,7 +599,23 @@ function releaseAccessKey(node: Element) {
 }
 
 /** What Tab may reach while a tour runs: a focusable, enabled control of the tour's own, outside anything hidden. */
-const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+const FOCUSABLE = 'button, [href], input:not([type="hidden"]), select, textarea, [tabindex]'
+
+/** Whether Tab would stop on a control: in tab order, enabled, drawn, and one stop per radio group (its checked one). */
+function tabStop(node: HTMLElement): boolean {
+    if (node.getAttribute('tabindex') === '-1' || node.hasAttribute('disabled') || node.hidden) return false
+    if (node.closest('[aria-hidden="true"], [inert]')) return false
+    const style = getComputedStyle(node)
+    if (style.display === 'none' || style.visibility === 'hidden') return false
+    if (node instanceof HTMLInputElement && node.type === 'radio' && node.name) {
+        const group = [...document.querySelectorAll<HTMLInputElement>(`input[type="radio"]`)].filter(
+            (radio) => radio.name === node.name && radio.form === node.form,
+        )
+        const checked = group.find((radio) => radio.checked)
+        return checked ? checked === node : group[0] === node
+    }
+    return true
+}
 
 /**
  * Tab while a tour runs (safeinsights/sssb#581): the app is hidden from assistive technology, so focus must not walk into
@@ -593,16 +624,18 @@ const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabi
  */
 export function cycleTourFocus(backwards: boolean): boolean {
     const active = document.activeElement
-    if (active instanceof Element && active.closest('[role="dialog"]')) return false
-    const dialog = [...document.querySelectorAll<HTMLElement>(`[${TOUR_CONTROL_ATTR}] [role="dialog"]`)].pop()
+    const tourDialog = `[${TOUR_CONTROL_ATTR}] [role="dialog"]`
+    if (active instanceof Element && active.closest(tourDialog)) return false
+    // A card fading out is inert: the one to reach is the one arriving, or the bar.
+    const dialog = [...document.querySelectorAll<HTMLElement>(tourDialog)]
+        .filter((node) => !node.closest('[inert]'))
+        .pop()
     const scope = dialog
         ? [dialog]
         : [...document.querySelectorAll<HTMLElement>(`[${TOUR_CONTROL_ATTR}]`)].filter(
               (control) => !control.parentElement?.closest(`[${TOUR_CONTROL_ATTR}]`),
           )
-    const reachable = scope
-        .flatMap((root) => [...root.querySelectorAll<HTMLElement>(FOCUSABLE)])
-        .filter((node) => !node.hasAttribute('disabled') && !node.closest('[aria-hidden="true"], [inert]'))
+    const reachable = scope.flatMap((root) => [...root.querySelectorAll<HTMLElement>(FOCUSABLE)]).filter(tabStop)
     if (reachable.length === 0) return false
     const at = active instanceof HTMLElement ? reachable.indexOf(active) : -1
     const next =
@@ -615,6 +648,7 @@ export function cycleTourFocus(backwards: boolean): boolean {
     return true
 }
 
+/** Blur whatever the ghost left focused in the app or the panel (never the tour's own controls). */
 function releaseAppFocus() {
     const active = document.activeElement
     if (!(active instanceof HTMLElement) || active === document.body) return
@@ -1338,27 +1372,21 @@ export function useTours(
                 // started — a step whose script navigates has moved the story on purpose.
                 stepLocationRef.current = window.location.href
                 settleDerail()
-                if (litFirst && !litFirst.isConnected) {
-                    // The spotlight holds the element it found; this one is gone, so it goes dark for one commit and
-                    // then finds the new one (two updates in one render would be batched into none).
-                    setSpotlight(null)
-                    void new Promise<void>((resolve) => commitWaitersRef.current.push(resolve)).then(() => {
-                        if (runTokenRef.current === token) setSpotlight(lit)
-                    })
-                } else setSpotlight(lit)
+                // A lit target the script replaced is found again by the light itself (./spotlight.tsx).
+                setSpotlight(lit)
                 if (step.switchTo) {
                     // A host that has just reloaded may not have its people yet: the scene waits for them a moment.
                     const presses = nextPressesRef.current
-                    const open = (): void => {
+                    const open = (tries: number): void => {
                         void peopleLoaded().then(() => {
                             // Not once the viewer has pressed Next: the switch is then under way, and its own stage is up.
                             if (runTokenRef.current !== token || nextPressesRef.current !== presses) return
-                            // People still to come (a slow first summary): keep waiting, rather than call the pick missing.
-                            if ((sourceRef.current?.people().length ?? 1) === 0) open()
+                            // People still to come (a slow first summary): wait a while longer, then call the pick missing.
+                            if ((sourceRef.current?.people().length ?? 1) === 0 && tries > 1) open(tries - 1)
                             else openScene(target, step, next)
                         })
                     }
-                    open()
+                    open(SCENE_PEOPLE_TRIES)
                 }
                 // The ghost leaves focus where it typed. Take it back to the page, so a key the viewer presses next
                 // scrolls rather than reaching the app's field (the guard holds it either way); the value stays.
@@ -1534,13 +1562,11 @@ export function useTours(
             setSpotlight(null) // the vignette lifts before the cursor clicks through it
             // On a host that reloads on a world change, an advance whose press starts the page unloading stops there: the
             // next step would otherwise run (and miss) on the document being replaced, and the marker already names it.
-            const stop = () => {
-                runTokenRef.current += 1
-                cancelScript()
-            }
+            const leaving = () => stopForUnload(true)
+            const left = () => stopForUnload(false)
             if (worldSurvivesReload) {
-                window.addEventListener('beforeunload', stop)
-                window.addEventListener('pagehide', stop)
+                window.addEventListener('beforeunload', leaving)
+                window.addEventListener('pagehide', left)
             }
             try {
                 await runScript(advance, (miss) => addMiss(miss, idx), {
@@ -1548,8 +1574,8 @@ export function useTours(
                     stage: bridgeFor(tour, idx, 'advance'),
                 })
             } finally {
-                window.removeEventListener('beforeunload', stop)
-                window.removeEventListener('pagehide', stop)
+                window.removeEventListener('beforeunload', leaving)
+                window.removeEventListener('pagehide', left)
             }
         }
         // Exit (or anything else that moved the tour) while this awaited: that already settled the tour.
@@ -1786,6 +1812,36 @@ export function useTours(
     }
 
     /**
+     * The page has begun to unload under a script (a server host's reload): stop what runs, since the marker names where
+     * the new page carries on. `beforeunload` (`armed`) may not be followed by an unload (a link answered with a
+     * download, an app's "leave this page?" answered Stay): after a moment the tour carries on from the marker, as a new
+     * page would. `pagehide` is the unload itself; if the back-forward cache keeps the page and shows it again
+     * (`pageshow`), the tour carries on then. Anything that moves the tour meanwhile (Exit, a start) wins.
+     */
+    const unloadRef = useRef<{ id: number; token: number; timer?: ReturnType<typeof setTimeout> }>({ id: 0, token: -1 })
+    function stopForUnload(armed: boolean) {
+        runTokenRef.current += 1
+        cancelScript()
+        const pending = unloadRef.current
+        clearTimeout(pending.timer)
+        pending.token = runTokenRef.current
+        const mine = (pending.id += 1)
+        const recover = () => {
+            if (pending.id !== mine || runTokenRef.current !== pending.token) return
+            pending.id += 1
+            const marker = readResumeMarker()
+            if (marker && appTours.some((candidate) => candidate.id === marker.tourId)) resumeAt(marker)
+            else setAdvancing(false)
+        }
+        if (armed) pending.timer = setTimeout(recover, UNLOAD_GRACE_MS)
+        window.addEventListener('pageshow', recover, { once: true })
+    }
+    const stopForUnloadRef = useRef(stopForUnload)
+    useEffect(() => {
+        stopForUnloadRef.current = stopForUnload
+    })
+
+    /**
      * A viewer clicked the page while the tour runs: the click landed on the shield, never on the app. On the step's
      * own advance target it is Next (the ghost then makes the click); anywhere else it raises the prompt.
      */
@@ -1879,6 +1935,9 @@ export function useTours(
             runTokenRef.current += 1
             unregisterStarter()
             const held = releaseDriver(claim)
+            // An engine that drove lets go of the prompt's hold on the page's scripts too (its pause effect's own cleanup
+            // runs after this one, when it no longer holds the driver).
+            if (held) setDriverPaused(false)
             actorLogOffRef.current?.()
             actorLogOffRef.current = null
             // A switch still under way is answered `cancelled` (safeinsights/sssb#582): a host whose switch never settles
@@ -2042,7 +2101,11 @@ export function useTours(
         const held = new Set<Element>()
         const settle = () => {
             for (const node of document.querySelectorAll('[accesskey]')) {
-                if (held.has(node) || node.closest(`[${TOUR_CONTROL_ATTR}]`)) continue
+                if (node.closest(`[${TOUR_CONTROL_ATTR}]`)) continue
+                if (held.has(node)) {
+                    takeAccessKey(node)
+                    continue
+                }
                 holdAccessKey(node)
                 held.add(node)
             }
@@ -2083,19 +2146,16 @@ export function useTours(
 
     useEffect(() => {
         // A replay on a host that reloads on a world change (a server host) stops dead once the page starts to unload: what
-        // it would do next would land on the document being replaced, and its marker already says where to carry on. (A
-        // `beforeunload` that then does not unload, a replayed link answered with a download, leaves the veil up; Exit ends
-        // the tour.)
+        // it would do next would land on the document being replaced, and its marker already says where to carry on (`stopForUnload`, which also
+        // carries on when no unload follows).
         if (!worldSurvivesReload || replayTo === null) return
-        const stop = () => {
-            runTokenRef.current += 1
-            cancelScript()
-        }
-        window.addEventListener('beforeunload', stop)
-        window.addEventListener('pagehide', stop)
+        const leaving = () => stopForUnloadRef.current(true)
+        const left = () => stopForUnloadRef.current(false)
+        window.addEventListener('beforeunload', leaving)
+        window.addEventListener('pagehide', left)
         return () => {
-            window.removeEventListener('beforeunload', stop)
-            window.removeEventListener('pagehide', stop)
+            window.removeEventListener('beforeunload', leaving)
+            window.removeEventListener('pagehide', left)
         }
     }, [replayTo, worldSurvivesReload])
 
@@ -2116,7 +2176,8 @@ export function useTours(
     // changes and as a card lets its actor go; cleared when no tour runs. A start sets it before its world is built.
     useEffect(() => {
         if (!tour || idx < 0) {
-            if (!starting) ownedHold(settingsOwner, [])
+            // A start building its world keeps the hold it took (this engine's, or one a remount carries on for).
+            if (!starting && !pendingStart()) ownedHold(settingsOwner, [])
             return
         }
         // While Back replays, the step being replayed is the one whose hold applies: its actor must work, as it did.
