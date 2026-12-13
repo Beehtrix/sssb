@@ -13872,3 +13872,53 @@ Two rounds of review (Opus) on the slice above, and its merge with `tour/s4-scen
 - **The demo sizes after the merge:** showcase 1,112,292 of 1,126,000; starter 1,016,579 of 1,120,000.
 - **Left as they are, filed:** the pill sits under a tour bar taller than 76px (safeinsights/sssb#637); a local
   `claude plugin validate --strict` on a newer Claude Code asks for a README install line (safeinsights/sssb#368).
+
+## Tour Back, reload and start-up (2026-12-12, `tour/s5-back`)
+
+Slice S5 of `int-tour-polish`: safeinsights/sssb#614, #619, #580, #567, #578 and #582's two engine fixes. Decisions made
+here:
+
+- **Back is light or a replay** (the maintainer's decision J1, B). Back to a step whose Next changes nothing (no
+  `advance`, no switch scene) goes back to where that step began (`entries` in the resume marker) and re-runs its
+  script; a place in another document is a navigation, and the marker enters the step on the other side. Back to a step
+  whose Next changed the world rebuilds the tour's start world (`onSnapshot(tour.snapshot)`) and replays each earlier
+  step, script then advance, at replay speed (`setDriverSpeed(0.001)`, the cursor not rendered) under a "Going back…"
+  veil, then enters the step as usual. The replay rebuilds each step's baseline as the first pass took it, and keeps
+  its show actions: a later `expect` can wait on a card one of them put up (the showcase's step 9 waits on the job
+  card), so dropping them would make a replay diverge. Its marker carries `replay: { to }`, so a server host's reload on
+  the way (the reset, a switch) carries on from the step it reached without building the world again. A start that
+  fails, or a switch that does not happen, ends the replay on that step with its miss. A tour with no `snapshot`, or a
+  host with no `onSnapshot`, cannot replay: Back is off across such a Next. Rejected: A, a snapshot per step (every app
+  would supply capture and restore for its rows); C alone, the route and Back off across every advance (it is B's
+  fallback for a tour with no snapshot).
+- **The two `use-tours.test.tsx` cases that pressed Back across an advance on a tour with no snapshot are gone**: Back is
+  off there now. Their intent (a step's own card again after Back; a step's card after a repeated Next) is covered by
+  `use-tours-lifecycle.test.tsx` against a tour that replays.
+- **A static demo's reload ends the tour, with a notice in the overlay** (#619). `useTours({ worldSurvivesReload })`,
+  default true; `DemoShell` passes false. The marker carries the page load it was written on (`PAGE_LOAD_ID`, a module
+  value), so a remount within the page resumes and a reload does not; `beforeunload` asks while a tour runs, on that
+  host only. The notice is the overlay's (`tour-reload-notice`), not the Tours tab's. Rejected: the notice on the Tours
+  tab (a file another slice owns in this wave, and a tab the viewer may never open); restarting the tour from step 1
+  after the reload (the viewer did not ask for it); `beforeunload` on every host (a server host reloads itself on a
+  restore or a switch, and would ask the viewer about its own reload).
+- **A start races a 90-second deadline, and the bar says "Preparing…" with Exit while it builds** (#580). On the deadline
+  the tour goes on with the miss `snapshot <name> (no answer)`, as a start the host could not build does. Exit while
+  preparing ends it with no run report (no step began). Rejected: `withinDeadline`'s 5-second read deadline (a cold
+  server's reset and reload take tens of seconds); no deadline, Exit alone (a host that stalls would hold the
+  walkthrough gate for ever).
+- **The resume marker records how far a step's script got, action by action, not only that it finished** (#567,
+  `ran: { idx, done, at }`). `runScript` gained `from` and `onProgress` (`driver.ts`, outside the slice's planned files
+  but touched by no slice in this wave). A remount on the same page load, at the same place, carries on after the
+  actions already run. A script whose own navigation remounts the engine does so before it finishes, so a flag set
+  only when the script ends would never be set, and the remount would re-run the navigation, and loop. After a reload,
+  or once the page has moved, the script runs from the top, as before: the reload has lost whatever state its earlier
+  actions left (a typed field, an open panel). Rejected: `ran` as "the script finished" (does not break the loop);
+  skipping the rest of the script on any same-page remount (loses the actions after the remount).
+- **A repeated Next drops the later steps' baselines** (#578). It keeps its own step's (the union of its presses'
+  windows), and the steps after it take theirs again when they are reached, so a later step's window starts after
+  whatever the repeat made. Since Back across an advance now rebuilds the world, a repeated Next is rare (a refused
+  switch, a resume), but the window holds whichever way it happens. Rejected: capping the later step's open window at
+  the top read by the repeat (two marks per step for the same effect).
+- **`inert` is counted per frame across engines** (#582, a module-level map): an engine that lets go of a frame
+  another still guards leaves it inert, and a frame the app made inert itself is never cleared. An unmount answers a
+  switch still under way `cancelled`.

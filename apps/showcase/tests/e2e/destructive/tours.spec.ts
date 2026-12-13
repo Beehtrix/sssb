@@ -120,3 +120,73 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
         await expect(page.getByTestId('tour-report')).toHaveAttribute('data-misses', '0')
     })
 }
+
+// Back on this host (safeinsights/sssb#614): Back across a Next that changed the world builds the tour's start world again
+// and replays the tour to the step. Here the start is a reset and the switch a viewpoint POST, and each reloads the page,
+// so the replay has to carry on across two reloads (its marker says how far it got) and land on the step it was going
+// back to, as the person the story had become, with nothing missed.
+for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-end')) {
+    test('Back replays the tour across its reloads, and lands on the step it went back to', async ({ page }) => {
+        test.setTimeout(240_000)
+        await signInAs(page, 'person-staff')
+        await page.goto('/en/dashboard')
+        await openSimulatorPanel(page)
+        await page.getByTestId('simulator-tab-tours').click()
+        await page.getByTestId('tour-fast').click()
+        await page.getByTestId(`tour-start-${tour.id}`).click()
+        await expect(page.getByTestId('tour-intro')).toBeVisible({ timeout: coldRoute(60_000) })
+        await page.getByTestId('tour-next').click()
+
+        const onStep = async (step: number) => {
+            await expect(page.getByTestId('tour-replay-veil')).toHaveCount(0, { timeout: coldRoute(90_000) })
+            await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step), {
+                timeout: coldRoute(90_000),
+            })
+            await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
+        }
+        // Step 1's Next is the switch to Dana, step 3's files an email: both change the world.
+        for (const step of [1, 2, 3]) {
+            await onStep(step)
+            await page.getByTestId('tour-next').click()
+        }
+        await onStep(4)
+        await page.getByTestId('tour-back').click()
+        await onStep(3)
+        await expect(page.getByTestId('signed-in-as')).toContainText('Dana Okoye')
+
+        await page.getByTestId('tour-exit').click()
+        await expect(page.getByTestId('tour-report')).toHaveAttribute('data-misses', '0')
+    })
+}
+
+// The whole ticket tour on this host, with nothing missed (safeinsights/sssb#567). Its reloads (the reset, the switch,
+// the held-jobs flag) and its same-URL navigations remount the tour mid-step; each remount carries on where the step's
+// script had got to rather than running it again, so the step after the flag's reload presses the analyze button once, on
+// a page that has stopped changing under it.
+for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-end')) {
+    test('the whole ticket tour runs on the server host with nothing missed', async ({ page }) => {
+        test.setTimeout(420_000)
+        await signInAs(page, 'person-staff')
+        await page.goto('/en/dashboard')
+        await openSimulatorPanel(page)
+        await page.getByTestId('simulator-tab-tours').click()
+        await page.getByTestId('tour-fast').click()
+        await page.getByTestId(`tour-start-${tour.id}`).click()
+        await expect(page.getByTestId('tour-intro')).toBeVisible({ timeout: coldRoute(60_000) })
+        await page.getByTestId('tour-next').click()
+
+        for (let step = 1; step <= tour.steps.length; step += 1) {
+            await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step), {
+                timeout: coldRoute(90_000),
+            })
+            await expect(page.getByTestId('tour-bar'), `step ${step}: nothing missed`).toHaveAttribute(
+                'data-step-misses',
+                '0',
+            )
+            await page.getByTestId('tour-next').click()
+        }
+        const report = page.getByTestId('tour-report')
+        await expect(report).toBeVisible({ timeout: coldRoute(90_000) })
+        await expect(report).toHaveAttribute('data-misses', '0')
+    })
+}

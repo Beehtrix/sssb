@@ -89,11 +89,20 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
     `@sssb/kit/demo-static/tour/start-tour`. Show the button only while `useCanStartTour` answers true: that is only on
     a page with a simulated host's Simulator, never in a real deployment, where `startTour` does nothing.
 
-7. **Reload safety** (the server host only, the Simulator on `pnpm dev`): a snapshot restore, a feature-flag flip and a
-   person switch all reload the page there. The engine resumes from a
-   sessionStorage marker written at the `advance` boundary, so anything that reloads belongs in `advance`, and
-   anything in a `script` must be safe to re-run. Writing tours this way from the start costs nothing in the static
-   demo.
+    **Back** returns one step. To a step whose Next changes nothing (no `advance`, no switch) it returns at once: the
+    page goes back to where that step began and its `script` runs again. To a step whose Next changed the world, Back
+    builds the tour's start world again (its `snapshot`) and replays the tour to that step, every script and every
+    `advance`, at full speed under a "Going back…" veil, so the step's targets are there again. A tour with no
+    `snapshot` cannot replay, so Back is off across any Next that changed the world: give every tour a `snapshot`. A
+    replay re-sends what the tour's Nexts send (its mail, its jobs), in the rebuilt world, as the first pass did.
+
+7. **Reload safety.** On the server host (the Simulator on `pnpm dev`) a snapshot restore, a feature-flag flip and a
+   person switch all reload the page. The engine resumes from a sessionStorage marker written at the `advance`
+   boundary, so anything that reloads belongs in `advance`. A `script` that remounts the page (its own navigation)
+   carries on after the actions it had run, on that page and place, and runs from the top only after a reload or
+   once the page has moved; so anything in a `script` must still be safe to re-run. In the static demo the world lives
+   in the page: while a tour runs the browser asks before a reload, and a reload made anyway ends the tour, with a
+   notice, rather than resuming it in a fresh world. Writing tours this way from the start costs nothing in either.
 8. **The gate**: a static-demo spec that runs EVERY registered tour to its last step from `file://` and fails unless
    the end-of-run report is `data-misses="0"`. The app was generated without one, because it had no tours: with
    your first, create `tests/demo-static/tours.spec.ts` from the reference app's
