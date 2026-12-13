@@ -14,7 +14,10 @@
  * behind a spotlight), `halo` (the ring on the spotlit target) and `cursor-ring` (the click's ring). The dialog group,
  * for the guard's prompt and every stage card: `dialog-bg`, `dialog-fg`, `dialog-muted`, `dialog-border`,
  * `dialog-backdrop` (the dim and blur behind a card), `tile-bg` (the cast switcher's tiles), `accent` (the current
- * person's tile, and its "Now") and `banner-bg` with `banner-fg` (the simulated-email banner).
+ * person's tile, and its "Now") and `banner-bg` with `banner-fg` (the simulated-email banner). The outside group, for the
+ * frame a card that shows something outside the product wears (./outside-frame.tsx, safeinsights/sssb#633):
+ * `outside-border` (its dashed border), `outside-stripe` (the stripes in its margin) and `outside-badge-bg` with
+ * `outside-badge-fg` (the "Outside the app" badge).
  */
 
 /** What each token is when the app sets none. A colour is any CSS colour; `bar-height` is a length. */
@@ -36,6 +39,10 @@ export const TOUR_TOKEN_DEFAULTS = {
     accent: '#4dabf7',
     'banner-bg': 'rgba(252,196,25,0.12)',
     'banner-fg': '#ffe066',
+    'outside-border': '#9775fa',
+    'outside-stripe': 'rgba(151,117,250,0.14)',
+    'outside-badge-bg': '#7048e8',
+    'outside-badge-fg': '#ffffff',
 } as const
 
 export type TourToken = keyof typeof TOUR_TOKEN_DEFAULTS
