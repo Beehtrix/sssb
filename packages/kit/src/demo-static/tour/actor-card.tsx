@@ -2,12 +2,21 @@
 
 import { Box, Stack, Text } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import { type ReactNode, useEffect, useRef } from 'react'
+import { type ReactNode, useEffect, useId, useRef } from 'react'
 import type { ActorLogEntry } from '../../components/simulator/actor-runtime'
 import type { WorldJobLike } from '../../components/simulator/jobs-app'
+import { useFollowEnd } from './follow-end'
 import { OutsideFrame } from './outside-frame'
 import { colorAlpha, tourToken } from './tokens'
 import { type OutsideView, STAGE_Z, StageJob, TourDialog } from './tour-stage'
+
+/**
+ * The log's height, from the card's first moment: the card does not grow as lines arrive (safeinsights/sssb#675). About
+ * 200 px, and less on a short screen, where the tour bar's room and the rest of the card come off the screen's height
+ * (the rest is about 420 px with a job under the log, plus the card's 32 px of room and 2 of border: measured at 1280 by
+ * 720 and 1440 by 900).
+ */
+const LOG_HEIGHT = 'clamp(96px, calc(100vh - 460px - var(--sssb-tour-clearance, 0px)), 200px)'
 
 /** A job that has ended: what a card with a job waits for. */
 const ENDED = new Set(['completed', 'failed'])
@@ -46,6 +55,12 @@ export function TourActorCard({
 }) {
     const t = useTranslations('simulator')
     const done = actorDone(entries, job)
+    const logLabelId = useId()
+    const jobLabelId = useId()
+    const logRef = useRef<HTMLDivElement | null>(null)
+    const last = entries.at(-1)
+    // The newest line, not the number of them: a long log drops its oldest line as each new one comes.
+    useFollowEnd(logRef, last ? `${entries.length}|${last.at}|${last.note ?? last.line}` : '')
     // `data-done` goes on the dialog itself (`tour-stage-actor`), which `TourDialog` draws: it is set from inside it.
     const anchorRef = useRef<HTMLDivElement | null>(null)
     useEffect(() => {
@@ -59,6 +74,7 @@ export function TourActorCard({
             <Box ref={anchorRef} hidden />
             <OutsideFrame outside={outside}>
                 <Text
+                    id={logLabelId}
                     size="xs"
                     fw={700}
                     tt="uppercase"
@@ -66,8 +82,17 @@ export function TourActorCard({
                 >
                     {t('tourActorLog')}
                 </Text>
-                {/* One live region from the start, so the first entry is announced as it arrives. */}
-                <Box aria-live="polite">
+                {/* One live region from the start, so the first entry is announced as it arrives. It is a box of its own
+                    height whatever it holds, which the viewer can focus and scroll, and which follows its newest line. */}
+                <Box
+                    ref={logRef}
+                    role="log"
+                    aria-live="polite"
+                    aria-labelledby={logLabelId}
+                    tabIndex={0}
+                    data-testid="tour-stage-actor-log"
+                    style={{ height: LOG_HEIGHT, overflowY: 'auto' }}
+                >
                     {entries.length === 0 ? (
                         <Text
                             size="sm"
@@ -77,10 +102,10 @@ export function TourActorCard({
                             {t('tourActorWaiting')}
                         </Text>
                     ) : (
-                        <Stack gap={2} style={{ maxHeight: 200, overflowY: 'auto' }}>
+                        <Stack gap={2}>
                             {entries.map((entry, index) => (
                                 <Text
-                                    // Entries only ever append, so the index is a stable key.
+                                    // Entries append, and a long log drops its oldest as one comes: the time and the index make the key.
                                     key={`${entry.at}-${index}`}
                                     size="xs"
                                     data-testid="tour-stage-actor-entry"
@@ -100,6 +125,7 @@ export function TourActorCard({
             {job ? (
                 <Stack gap={6}>
                     <Text
+                        id={jobLabelId}
                         size="xs"
                         fw={700}
                         tt="uppercase"
@@ -107,7 +133,7 @@ export function TourActorCard({
                     >
                         {t('tourActorJob')}
                     </Text>
-                    <StageJob job={job} />
+                    <StageJob job={job} labelledBy={jobLabelId} />
                 </Stack>
             ) : null}
         </TourDialog>

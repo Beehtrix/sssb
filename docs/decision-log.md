@@ -14404,6 +14404,42 @@ script was driving, so a Back during a long `type` was never seen. The maintaine
       ends there with no report.
     - **The e2e specs assert the outcome they can predict**: the static demo's Back mid-`type` is held in Chromium, and the
       server host's Back to another document is not asked about and comes up derailed.
+## Tour cards: the foot, the email frame, and a log that keeps its size (2026-12-13, `tour-fixes/s3-cards`)
+
+safeinsights/sssb#669 and #675, kept small: safeinsights/sssb#677 will make the frame the card and scroll its content
+inside, and rewrites this foot and scrolling. Nothing here restructures the dialog.
+
+- **The foot (#669).** The sticky actions' `bottom` is `-20px`: the card's own padding, named once (`CARD_PADDING`) so
+  the two cannot drift. Stuck at 0 the group stopped 20 px short of the card's edge and the last lines of a long card
+  showed below it; stuck at -20 it reaches the edge. Where the content ends (scrolled to the foot) the group sits 10 px
+  above the edge with only the card's padding under it, as it always did. This is the smaller fix the manager asked for
+  after this slice was opened, with no padding restructure; the first version of this slice moved the foot padding onto
+  the actions group, which also worked and was dropped for being the larger change. Checked in Chromium only.
+- **The email frame (#669).** Its height takes the bar's `--sssb-tour-clearance` off, inside the same clamp. At 1440 by
+  900 the card now fits (content 784, card 784; it was 860 of 790); at 1280 by 720 (604 of 604 now) it fits too, where it scrolled before (680 of 610). The
+  frame is shorter on a 720 px screen (254 px, from 330), so the spec that wants a body over 280 px runs at 1440 by 900.
+- **The log's box (#675).** The actor's log is `role="log"` (`aria-live="polite"` as before), a focusable box with the
+  waiting line inside it, named by the visible "Log" label through `aria-labelledby`, `clamp(96px, calc(100vh - 460px -
+clearance), 200px)` high. The 460 is the rest of a card with a job under its log (about 420 px, measured at 1280 by 720
+  and 1440 by 900) plus the card's room and border; 1280 by 720 now fits (603 of 603). The job's timeline is a focusable
+  region 65 px high (three lines measured at 54 px, plus its border and padding), named by the actor card's "Job" label,
+  or on the job card by `tourJobTitle`. No catalog key is new. Rejected: a taller box the card scrolls, which is the
+  growth this removes.
+- **`useFollowEnd` (`follow-end.ts`).** It is told the newest line (a string naming it), not how many there are, because
+  an actor's log keeps its last 50 and drops the oldest as each new one comes: the count stops changing at 50. It also
+  listens to whichever element its ref holds, since a card that stops being framed draws its log box anew. A timeline box
+  clips sideways (`overflow-x: hidden`) rather than grow a scrollbar that takes the room of its third line. (All three
+  were found by the code review round.) Following is on until the viewer scrolls away from the end. The box's own smooth
+  scroll reports scroll events short of the end, so a scroll event does not turn following off while one is under way;
+  a wheel, touch, press or key turns that off. Lines already there when the box first appears (an actor's card opens on
+  the lines it kept) show their end at once. Rejected: a timer after each scroll, which guesses how long smooth takes.
+- **Not in the browser spec.** "A log scrolled up stays put" is a unit test (`follow-end.test.tsx`): the demo's actor
+  writes two lines, so there is nothing to arrive after the viewer scrolls. The browser spec shrinks the log to 40 px and
+  reads that its newest line is in view, and records the card's box on every frame to see it never changes.
+- **Sizes.** Showcase 1,134,136 to 1,135,590 (+1,454), starter 1,037,096 to 1,038,550, both under their budgets.
+- **A new internal module.** `follow-end.ts` is not in the `exports` map (an app has no use for it), so the count of
+  internal modules in `docs/adopting-reference.md` goes from 169 to 170: the public-surface test reads that sentence and
+  failed CI on it (a file this slice did not otherwise own).
 
 ## A tour's reveal reads an app's own header and footer by layer (2026-12-13, `tour-fixes/s5-reveal-insets`)
 
