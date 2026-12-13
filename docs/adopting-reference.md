@@ -1062,6 +1062,7 @@ the caller's team and an actor to authorize.
 
     // POST …/results, after authorize(): { sizeBytes } answers { uploadId, upload }
     const minted = await mintMachineUpload(storage, identity, RESULTS, { sizeBytes })
+    // Record minted.uploadId in a row of yours HERE, before you answer, or mint with the id of a row you have: see below
     // POST …/results/confirm, after authorize(): { uploadId } answers the key of an object that will not change
     const confirmed = await confirmMachineUpload(storage, identity, RESULTS, uploadId)
     ```
@@ -1076,8 +1077,9 @@ the caller's team and an actor to authorize.
       objects, since what it sends once one is confirmed is not kept. The showcase's routes do this with the job's id.
       Otherwise record `uploadId` in a row of your own when you mint, not when you confirm: a confirm whose request is cut
       off, or whose insert fails, leaves an object that only the caller knows of.
-    - A caller may confirm again, and is given an object already confirmed. Confirms at the same instant can each keep an
-      object of their own, with the same bytes, and a later one may be given another of them. Every key returned stays good.
+    - A caller may confirm again, and is given an object already confirmed. Confirms at the same instant can
+      each keep an object of their own (of other bytes, if the caller sent the file again in between), and a later one may
+      be given another of them. Every key returned stays good.
       So record the first key your route gets, under a unique constraint on the upload's id, and use that one.
     - Delete an upload with `deleteMachineUpload(storage, identity, RESULTS, uploadId)`, which removes every object it has:
       when you are done with it, and in your `erase` hook if it can hold personal data. To look for one nothing in your
