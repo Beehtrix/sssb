@@ -1,6 +1,6 @@
 import { findOrg, findTenant, type SeedPerson } from '@sssb/app-config/seed'
 import { presets } from '@sssb/app-config/presets'
-import { Anchor, Badge, Button, Group } from '@mantine/core'
+import { Anchor, Badge, Button, Group, Stack, Text } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { type ComponentType, type ReactElement, type ReactNode, useEffect, useRef, useState } from 'react'
 import { AcceptancesSection } from '../components/agreements/acceptances-section'
@@ -11,6 +11,7 @@ import { AppHeader } from '../components/app-header'
 import { AcceptInviteScreen, type AcceptInviteState } from '../components/auth/accept-invite-screen'
 import { OrgSwitcher } from '../components/auth/org-switcher'
 import { PeoplePicker } from '../components/auth/people-picker'
+import { type SecondFactor, SecondFactorStep } from '../components/auth/second-factor-step'
 import { SecurityScreen } from '../components/auth/security-screen'
 import { useSecondFactorStepUp } from '../components/auth/second-factor-step-up'
 import { SignInScreen } from '../components/auth/sign-in-screen'
@@ -84,8 +85,28 @@ export interface DemoShellProps {
     /** The product's display name for the header. REQUIRED, and passed straight to AppHeader — see the
      *  note there on why the framework catalog no longer carries a default for it. */
     appName: ReactNode
+    /**
+     * Where the header's product name leads: the shell's own header gets it, and an app `frame` is handed it as its
+     * `homeHref`. It defaults to the welcome route, `#/`, the demo's front door, the screen a signed-out visitor starts from; the
+     * server's frame leads to the dashboard. A person's page is kept across the visit (safeinsights/sssb#662). Give
+     * `#/dashboard` for the same place as the server.
+     */
+    homeHref?: string
     /** The app's legal links or text for the sign-in and accept-invite screens, as its server pages pass them. */
     legal?: ReactNode
+    /**
+     * The app's whole signed-out screen (safeinsights/sssb#125), for a visitor who is not signed in, on any route but
+     * three, which keep what they show without it: the welcome route (`welcome`), `signin` (the shell's picker, with
+     * every seeded person: the second-factor code step is seen and tested there), and `accept-invite/…`. Left out,
+     * those visitors see the picker, as they always did. `route` is the hash without its `#/`, query included, as
+     * `appRoute` reads it. `signIn(personId)` signs that person in through the shell's own path: they land on `route`
+     * when SSSB or the app's `appRoute` can show it for them, and on the dashboard otherwise, as the server's
+     * `signin?returnTo=` does. A person with an authenticator app is not signed in by it: the shell's own code step
+     * takes the screen's place, on the same route, and the person lands on `route` once the code is taken (its back
+     * button returns to this screen). It is rendered as a component, so it may use hooks. The page's chrome is the
+     * app's: it is shown without the app's `frame`, which wraps only signed-in pages.
+     */
+    signedOut?: (at: { route: string; signIn: (personId: string) => void }) => ReactNode
     /**
      * The app's page frame, the same component its server's protected layout renders (`AppFrameProps`). Given one, the
      * shell renders it around every page of a signed-in person, SSSB's own screens included, but what the server serves
@@ -136,6 +157,17 @@ const KIT_ROUTES = ['dashboard', 'profile', 'security', 'org', 'personal-data', 
 /** The twin of the age the showcase's endpoint and invitation routes ask for. */
 const GRANT_STEP_UP_MINUTES = 10
 
+/** The app's signed-out screen, rendered as a component of its own so that it may use hooks. */
+function SignedOutSlot({
+    render,
+    at,
+}: {
+    render: NonNullable<DemoShellProps['signedOut']>
+    at: Parameters<NonNullable<DemoShellProps['signedOut']>>[0]
+}) {
+    return <>{render(at)}</>
+}
+
 export function DemoShell({
     world,
     locale,
@@ -145,7 +177,9 @@ export function DemoShell({
     dashboard,
     extraTabs,
     appName,
+    homeHref = '#/',
     legal,
+    signedOut,
     frame,
     appRoute,
     notificationHref,
@@ -154,6 +188,7 @@ export function DemoShell({
 }: DemoShellProps) {
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
+    const tAuth = useTranslations('auth')
     const tOrg = useTranslations('org')
     const tActivity = useTranslations('auditList')
     // An invitation the step-up refused: the world did not run, so it has no error of its own to show.
@@ -276,6 +311,18 @@ export function DemoShell({
         }
     }
 
+    /** The sign-in the app's `signedOut` screen asked a person with an authenticator app for: the code is still to come. */
+    const [codeStep, setCodeStep] = useState<{
+        personId: string
+        route: string
+        factors: readonly [SecondFactor, ...SecondFactor[]]
+        /** Too many wrong codes: the world refuses every code now, which the step's own error would not say. */
+        lockedOut?: boolean
+    } | null>(null)
+    // It belongs to the route it was asked at, and to nobody being signed in: anything else drops it, so it is not shown
+    // again by a later visit to the route (a state change while rendering, which React re-renders at once).
+    if (codeStep !== null && (person !== null || codeStep.route !== route)) setCodeStep(null)
+
     const signInScreen = (
         <SignInScreen
             legal={legal}
@@ -326,7 +373,57 @@ export function DemoShell({
             )
         }
 
-        if (!person) return signInScreen
+        if (!person) {
+            if (!signedOut || path === 'signin') return signInScreen
+            if (codeStep) {
+                return (
+                    <SignInScreen
+                        legal={legal}
+                        body={
+                            <Stack gap="sm">
+                                {codeStep.lockedOut ? (
+                                    <Text size="sm" c="red.8" role="alert" data-testid="picker-too-many-attempts">
+                                        {tAuth('pickerTooManyAttempts')}
+                                    </Text>
+                                ) : null}
+                                <SecondFactorStep
+                                    key={codeStep.personId}
+                                    factors={codeStep.factors}
+                                    // The simulated world offers an authenticator and backup codes, neither of which is sent.
+                                    onSend={() => Promise.resolve(false)}
+                                    onVerify={async (kind, code) => {
+                                        const result = await world.verifySignIn(
+                                            codeStep.personId,
+                                            kind,
+                                            code,
+                                            returnTo(codeStep.personId),
+                                        )
+                                        // The step stays, with the notice the picker shows, and the person can go back.
+                                        if (result === 'too-many-attempts')
+                                            setCodeStep({ ...codeStep, lockedOut: true })
+                                        return result === true
+                                    }}
+                                    onBack={() => setCodeStep(null)}
+                                />
+                            </Stack>
+                        }
+                    />
+                )
+            }
+            return (
+                <SignedOutSlot
+                    render={signedOut}
+                    at={{
+                        route,
+                        signIn: (pickedId) => {
+                            const challenge = world.signIn(pickedId, returnTo(pickedId))
+                            const [first, ...rest] = challenge ? challenge.secondFactor : []
+                            if (first) setCodeStep({ personId: pickedId, route, factors: [first, ...rest] })
+                        },
+                    }}
+                />
+            )
+        }
         // Before the gates and every screen of the app's: nothing but the security screen is theirs yet.
         if (pending) {
             return (
@@ -553,6 +650,7 @@ export function DemoShell({
         framed && person !== null
             ? {
                   appName,
+                  homeHref,
                   tenantName: tenant.name,
                   bell: (
                       <NotificationBell
@@ -633,6 +731,7 @@ export function DemoShell({
                 <AppHeader
                     tenantName={parts.tenantName}
                     appName={parts.appName}
+                    homeHref={parts.homeHref}
                     bell={parts.bell}
                     nav={parts.nav}
                     controls={

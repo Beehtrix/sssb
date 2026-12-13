@@ -1,6 +1,7 @@
 import path from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
+import { expectHomeLink } from '../page-frame'
 
 /**
  * The showcase's sidebar frame (`src/components/app-frame.tsx`) in the static demo: the nav in a column from the `md`
@@ -82,4 +83,18 @@ test('an open drawer closes when the window widens to the sidebar layout, and st
     await page.waitForTimeout(500)
     await expect(page.getByTestId('app-drawer-nav')).toBeHidden()
     await expect(page.getByTestId('app-menu-burger')).toHaveAttribute('aria-expanded', 'false')
+})
+
+test("the header's product name links to the welcome route, and Tab reaches it", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await signIn(page, 'person-admin')
+    await page.getByTestId('app-sidebar').getByTestId('nav-org').click()
+    await expect(page).toHaveURL(/#\/org$/)
+    await expectHomeLink(page, {
+        href: '#/',
+        arrived: async () => {
+            await expect(page).toHaveURL(/#\/$/)
+            await expect(page.getByTestId('dashboard-link')).toBeVisible()
+        },
+    })
 })

@@ -1,6 +1,6 @@
 import path from 'node:path'
-import { test } from '@playwright/test'
-import { expectPageFrame, expectTeamLink } from '../page-frame'
+import { expect, test } from '@playwright/test'
+import { expectHomeLink, expectPageFrame, expectTeamLink } from '../page-frame'
 
 /**
  * The page frame (`src/components/app-frame.tsx`) around a signed-in page, as the static demo renders it through
@@ -16,4 +16,18 @@ test('the page frame shows the product, the tenant, the nav and the user menu, a
     await page.getByTestId('person-person-owner').click()
     await expectPageFrame(page)
     await expectTeamLink(page)
+})
+
+test("the header's product name links to the welcome route, and Tab reaches it", async ({ page }) => {
+    await page.goto(indexUrl)
+    await page.getByTestId('dashboard-link').click()
+    await page.getByTestId('person-person-owner').click()
+    await expectTeamLink(page)
+    await expectHomeLink(page, {
+        href: '#/',
+        arrived: async () => {
+            await expect(page).toHaveURL(/#\/$/)
+            await expect(page.getByTestId('dashboard-link')).toBeVisible()
+        },
+    })
 })

@@ -22,6 +22,20 @@ export interface AppHeaderProps extends Pick<MantineStyleProps, 'bg' | 'c' | 'p'
      * something the compiler checks (ADR-0012, docs/adopting-reference.md).
      */
     appName: ReactNode
+    /**
+     * Where the product's name leads: with it set, `appName` is wrapped in a link (an `a`, in the tab order), the usual
+     * way home from a header. Left out, the name is plain content, as it always was. The link takes the name's colour
+     * and shows no underline (a `bare` name leaves the underline to the app's own rules), and sits inside the `appName` part,
+     * so that part's class and styles still reach the name.
+     * Each host says where home is: the server's frame passes its dashboard, and `DemoShell` the welcome route.
+     */
+    homeHref?: string
+    /**
+     * The link's accessible name, from the app's catalog. Needed when `appName` is a logo with no text of its own; left
+     * out, the link is named by the name's own text. It has no default: one framework catalog cannot name two products.
+     * Used only with `homeHref`.
+     */
+    homeLabel?: string
     className?: string
     style?: MantineStyleProp
     /** A class for each part. */
@@ -59,6 +73,8 @@ export function AppHeader({
     nav,
     bell,
     appName,
+    homeHref,
+    homeLabel,
     className,
     style,
     classNames,
@@ -107,7 +123,17 @@ export function AppHeader({
         >
             <Box {...part('brand', ROW, { gap: 'var(--mantine-spacing-xs)' })}>
                 <Box component="span" {...part('appName', {}, { fontWeight: 700 })}>
-                    {appName}
+                    {homeHref === undefined ? (
+                        appName
+                    ) : (
+                        <a
+                            href={homeHref}
+                            style={{ color: 'inherit', ...(looks('appName') ? { textDecoration: 'none' } : {}) }}
+                            {...(homeLabel === undefined ? {} : { 'aria-label': homeLabel })}
+                        >
+                            {appName}
+                        </a>
+                    )}
                 </Box>
                 <Box
                     component="span"

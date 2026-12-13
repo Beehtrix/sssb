@@ -26,7 +26,7 @@ const CREW = 'fixture-crew'
 const STEWARD = 'fixture-steward'
 
 /** A sidebar layout: the nav and the team switcher at the side, the rest across the top. */
-function SidebarFrame({ appName, tenantName, nav, bell, orgSwitcher, userMenu, children }: AppFrameProps) {
+function SidebarFrame({ appName, homeHref, tenantName, nav, bell, orgSwitcher, userMenu, children }: AppFrameProps) {
     return (
         <div data-testid="frame">
             <aside data-testid="frame-sidebar">
@@ -34,7 +34,9 @@ function SidebarFrame({ appName, tenantName, nav, bell, orgSwitcher, userMenu, c
                 {orgSwitcher}
             </aside>
             <header data-testid="frame-top">
-                <span data-testid="frame-app-name">{appName}</span>
+                <span data-testid="frame-app-name">
+                    {homeHref === undefined ? appName : <a href={homeHref}>{appName}</a>}
+                </span>
                 <span data-testid="active-tenant">{tenantName}</span>
                 {bell}
                 {userMenu}
@@ -59,6 +61,7 @@ interface Mount {
     frame?: boolean
     appRoute?: boolean | ((route: string) => ReactElement | null)
     notificationHref?: (item: NotificationItem) => string | null | undefined
+    homeHref?: string
     options?: DemoWorldOptions
 }
 
@@ -68,7 +71,7 @@ afterEach(() => {
     window.location.hash = ''
 })
 
-async function mount({ frame = true, appRoute = true, notificationHref, options = {} }: Mount = {}) {
+async function mount({ frame = true, appRoute = true, notificationHref, homeHref, options = {} }: Mount = {}) {
     const messages = mergeMessages(enFramework, await loadAppMessages('en'))
     const world = {} as { current: World }
     function Harness() {
@@ -88,6 +91,7 @@ async function mount({ frame = true, appRoute = true, notificationHref, options 
                 {...(frame ? { frame: SidebarFrame } : {})}
                 {...(appRoute ? { appRoute: appRoute === true ? itemRoute : appRoute } : {})}
                 {...(notificationHref ? { notificationHref } : {})}
+                {...(homeHref === undefined ? {} : { homeHref })}
             />
         )
     }
@@ -210,6 +214,47 @@ describe("DemoShell's app frame", () => {
         expect(there('nav-personal-data')).toBe(true)
         await route('#/security')
         expect(there('active-tenant')).toBe(true)
+    })
+})
+
+describe("DemoShell's home link (safeinsights/sssb#663)", () => {
+    it("hands the frame the welcome route as home, and the app's own address when it gives one", async () => {
+        const { world, byId } = await mount()
+        await run(() => world.current.signIn(CREW))
+        expect(byId('frame-app-name')?.querySelector('a')?.getAttribute('href')).toBe('#/')
+        for (const unmount of unmounts.splice(0)) act(unmount)
+
+        const other = await mount({ homeHref: '#/dashboard' })
+        await run(() => other.world.current.signIn(CREW))
+        expect(other.byId('frame-app-name')?.querySelector('a')?.getAttribute('href')).toBe('#/dashboard')
+    })
+
+    it("links the name of the shell's own header home too, when the app has no frame", async () => {
+        const { world, page } = await mount({ frame: false })
+        await run(() => world.current.signIn(CREW))
+        const name = page().querySelector('[data-sssb-app-header] [data-part="appName"] a')
+        expect(name?.getAttribute('href')).toBe('#/')
+        expect(name?.textContent).toBe('Fixture')
+        for (const unmount of unmounts.splice(0)) act(unmount)
+
+        const other = await mount({ frame: false, homeHref: '#/dashboard' })
+        await run(() => other.world.current.signIn(CREW))
+        expect(other.page().querySelector('[data-sssb-app-header] [data-part="appName"] a')?.getAttribute('href')).toBe(
+            '#/dashboard',
+        )
+    })
+
+    it('leads the name to the welcome route, and the page they were on is still theirs', async () => {
+        const { world, byId, there } = await mount()
+        await run(() => world.current.signIn(CREW))
+        await route('#/org')
+        await run(() => byId('frame-app-name')?.querySelector('a')?.click())
+        expect(window.location.hash).toBe('#/')
+        expect(there('welcome')).toBe(true)
+        // Back to the page they were on, as the Simulator's People tab does (safeinsights/sssb#662).
+        await run(() => world.current.selectPerson(`person:${STEWARD}`))
+        await run(() => world.current.selectPerson(`person:${CREW}`))
+        expect(window.location.hash).toBe('#/org')
     })
 })
 

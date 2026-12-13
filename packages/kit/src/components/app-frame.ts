@@ -13,6 +13,12 @@ import type { ReactNode } from 'react'
 export interface AppFrameProps {
     /** The product's display name, from the app's own catalog (see `AppHeader`'s `appName`). */
     appName: ReactNode
+    /**
+     * Where the product's name leads, the address of home on this host: the server's glue passes the dashboard, and
+     * `DemoShell` the welcome route (its `homeHref`). Pass it on to `AppHeader`'s `homeHref`, or link the name with it
+     * in a header of your own. Left out, the name is not a link.
+     */
+    homeHref?: string
     /** The signed-in person's tenant, by name. */
     tenantName: string
     /** The app's primary nav, as each host wires it. */

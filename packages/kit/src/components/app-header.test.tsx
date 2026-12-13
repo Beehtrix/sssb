@@ -132,4 +132,59 @@ describe('AppHeader', () => {
         expect(partOf(root, 'tenant').style.color).toContain('--mantine-color-gray-7')
         expect(root.style.background).toContain('--mantine-color-gray-0')
     })
+
+    describe('the home link (safeinsights/sssb#663)', () => {
+        it('renders the name as plain content without a home address, exactly as it did', () => {
+            const { root, host } = render()
+            expect(root.querySelector('a')).toBeNull()
+            expect(partOf(root, 'appName').innerHTML).toBe('Product')
+            // `homeLabel` alone is no link, so it adds nothing either.
+            expect(render({ homeLabel: 'Home' }).host.innerHTML).toBe(host.innerHTML)
+        })
+
+        it("wraps the name in a link to the home address, whose accessible name is the name's own text", () => {
+            const { root } = render({ homeHref: '/en/dashboard' })
+            const link = partOf(root, 'appName').querySelector('a')!
+            expect(link.getAttribute('href')).toBe('/en/dashboard')
+            expect(link.textContent).toBe('Product')
+            expect(link.getAttribute('aria-label')).toBeNull()
+            // A real anchor with an href is in the tab order, and nothing here takes it out.
+            expect(link.getAttribute('tabindex')).toBeNull()
+            // The name keeps its part: the app's classes and styles on `appName` reach it.
+            expect(partOf(root, 'appName').getAttribute('data-part')).toBe('appName')
+        })
+
+        it('names a logo link by `homeLabel`', () => {
+            const { root } = render({
+                appName: <svg aria-hidden="true" width="16" height="16" />,
+                homeHref: '#/',
+                homeLabel: 'Go home',
+            })
+            const link = partOf(root, 'appName').querySelector('a')!
+            expect(link.getAttribute('href')).toBe('#/')
+            expect(link.getAttribute('aria-label')).toBe('Go home')
+        })
+
+        it("takes the name's colour and shows no underline, so the link looks as the plain name did", () => {
+            const link = partOf(render({ homeHref: '#/' }).root, 'appName').querySelector('a')!
+            expect(link.style.color).toBe('inherit')
+            expect(link.style.textDecoration).toBe('none')
+        })
+
+        it('keeps the name part restylable, bare or not', () => {
+            const { root } = render({
+                homeHref: '#/',
+                classNames: { appName: 'brand-name' },
+                styles: { appName: { letterSpacing: '1px' } },
+                bare: ['appName'],
+            })
+            const name = partOf(root, 'appName')
+            expect(name.className).toBe('brand-name')
+            expect(name.style.letterSpacing).toBe('1px')
+            expect(name.style.fontWeight).toBe('')
+            expect(name.querySelector('a')).not.toBeNull()
+            // A bare name leaves the underline to the app's own rules, which a hover or focus style needs.
+            expect(name.querySelector('a')!.style.textDecoration).toBe('')
+        })
+    })
 })
