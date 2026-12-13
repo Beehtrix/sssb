@@ -9,14 +9,17 @@
 export default {
     outsideApi: {
         files: {
-            // The locale layout and the (protected) group's layout share this URL, so this one entry covers both.
+            // The locale layout, the (protected) group's layout and the (account) group's layout share this URL, so this
+            // one entry covers all three.
             '[locale]/layout.tsx': {
                 reason:
-                    "The seed's tenants, the instance's own list, not an org's data: the signed-in header names the " +
-                    "caller's tenant (findTenant).",
+                    "The page frame's parts for the caller (frameGlueProps): the caller's own teams, which the session " +
+                    "gives (listMyOrgs), and the seed's tenants, the instance's own list, not an org's data, since the " +
+                    "signed-in header names the caller's tenant (findTenant). The (account) layout hands them to a " +
+                    'person who is signed in only.',
                 mustMatch: {
                     kind: 'reads-only',
-                    names: { findTenant: 'src/seed/index.ts' },
+                    names: { frameGlueProps: 'src/app/[locale]/(protected)/frame-glue-props.tsx' },
                 },
             },
             '[locale]/signin/page.tsx': {

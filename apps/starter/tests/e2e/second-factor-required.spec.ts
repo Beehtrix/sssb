@@ -38,6 +38,8 @@ test('a person with no second factor sets one up, gives a code and gets in', asy
     await page.getByTestId(`person-${PERSON}`).click()
     await page.waitForURL('**/en/security?returnTo=%2Fen%2Fdashboard')
     await expect(page.getByTestId('security-pending-lead')).toBeVisible()
+    // A session pending a second factor is nobody to the app: the page is bare, with no frame around it.
+    await expect(page.locator('[data-sssb-app-header]')).toHaveCount(0)
 
     // A route refuses the session, and says why.
     const refused = await page.evaluate(async () => {
@@ -67,6 +69,9 @@ test('a person with no second factor sets one up, gives a code and gets in', asy
     await page.getByTestId('security-verify').click()
     await page.getByTestId('confirm-identity-code').fill(totpCode(secret, Date.now() + TOTP_PERIOD_SECONDS * 1000))
     await page.getByTestId('confirm-identity-submit').click()
+    // The session now counts, so the page is framed, which mounts the screen again: it still offers the way on, from
+    // the `returnTo` in the address (safeinsights/sssb#543).
+    await expect(page.locator('[data-sssb-app-header]')).toBeVisible()
     await page.getByTestId('security-continue').click()
 
     await page.waitForURL('**/en/dashboard')

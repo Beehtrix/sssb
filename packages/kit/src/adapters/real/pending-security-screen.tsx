@@ -2,7 +2,11 @@
 
 import { useAuth, useClerk } from '@clerk/nextjs'
 import { useRouter } from 'next/navigation'
-import { SecurityScreenContext, type SecurityScreenExtras } from '../../components/auth/security-screen'
+import {
+    SecurityScreenContext,
+    type SecurityScreenExtras,
+    type SecurityScreenProps,
+} from '../../components/auth/security-screen'
 import type { SecondFactorState } from '../../core/second-factor'
 import { RealSecurityScreen } from './security-form'
 
@@ -30,6 +34,8 @@ export function RealPendingSecurityScreen({
     returnTo,
     signInHref,
     homeHref,
+    continueTo,
+    ...screen
 }: {
     /** The person's `secondFactor`, a user's or a pending person's. */
     initial?: SecondFactorState | undefined
@@ -39,7 +45,13 @@ export function RealPendingSecurityScreen({
     signInHref: string
     /** Where a signed-in person goes back to the app. */
     homeHref?: string | undefined
-}) {
+    /**
+     * For a person who is signed in: where they were going, a path on this origin (check it with `sameOriginPath`). The
+     * screen offers Continue to it, which it must do after the page is framed once the session counts, since the
+     * screen then mounts again and no longer holds `returnTo`.
+     */
+    continueTo?: string | undefined
+} & Pick<SecurityScreenProps, 'headingId' | 'embedded' | 'bare' | 'classNames' | 'styles'>) {
     const router = useRouter()
     const { signOut } = useClerk()
     const { isLoaded, sessionId } = useAuth()
@@ -66,11 +78,12 @@ export function RealPendingSecurityScreen({
     const extras: SecurityScreenExtras = {
         pending: returnTo === undefined ? undefined : { returnTo, signInAgain: () => signInAgain(returnTo) },
         homeHref,
+        continueTo,
     }
 
     return (
         <SecurityScreenContext.Provider value={extras}>
-            <RealSecurityScreen initial={initial} onChanged={() => router.refresh()} />
+            <RealSecurityScreen initial={initial} onChanged={() => router.refresh()} {...screen} />
         </SecurityScreenContext.Provider>
     )
 }
