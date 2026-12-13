@@ -14358,5 +14358,5 @@ one new subpath, `@sssb/kit/components/screen-layout`, with a `ScreenLayout` pro
   person this screen saw pending; a host passes `continueTo` to any signed-in person with a same-origin `returnTo`, who
   may have no factor at all. Found by the review. Rejected: the sentence whenever a factor is on file, which still
   claims what this session did, not what the account holds.
-- **Sizes.** Showcase's static demo 1,136,112 of 1,161,000 bytes (+1,981 over the base's 1,134,131), the starter's
-  1,039,072 of 1,130,000 (+1,981 over 1,037,091). No budget raised.
+- **Sizes.** Showcase's static demo 1,136,393 of 1,161,000 bytes (+2,262 over the base's 1,134,131), the starter's
+  1,039,353 of 1,130,000 (+2,262 over 1,037,091). No budget raised.
