@@ -14298,8 +14298,8 @@ hygiene, and size. Every finding was checked against the code before anything ch
 
 ## The machine-callers branch, reviewed as one before its release (2026-12-13, `docs/machine-release-review`)
 
-The whole-branch review found no blocker, no security hole and no code to change. What it corrected was words, three of
-them this log's own:
+The whole-branch review found no blocker, no security hole and no code to change. What it corrected was words, two
+statements of this log's own among them:
 
 - **An upload's id is known before its bytes arrive, or an erasure cannot find it.** The docs had a route record the id
   with what it made of the object, after the confirm. A confirm cut off there left a file nothing expires and nobody but
@@ -14307,8 +14307,8 @@ them this log's own:
   the job's id.
 - **"One object per job", above, holds apart from confirms at the same instant.** Ten at once kept ten, in the review's
   run, and a later confirm gave another of them. Nor are the bytes always the same, as that entry has it: a caller that
-  sends the file again between two overlapping confirms leaves two that differ. Each key stays good and one delete removes them all, so the code stands;
-  the docs say to use the key the route itself recorded.
+  sends the file again between two overlapping confirms leaves two that differ. Each key stays good and one delete
+  removes them all, so the code stands; the docs say to use the key the route itself recorded.
 - **The mocked-audit case moved to the entry for SSSB's writers**, which is now Action `required` too: what turns red is a
   test that mocks the audit module by name, which has nothing to do with a nested transaction. The simulated database's
   entry stays `required` for its own case, a nested call nobody awaits.
