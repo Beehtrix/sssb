@@ -418,16 +418,18 @@ describe('a prop over ScreenLayout, and ScreenLayout over one around it', () => 
             { classNames: { card: 'frame-card', table: 'frame-table' } },
         )
         expectEmbedded(container)
-        for (const card of parts(container, 'card')) expect(card.classList).toContain('page-card')
+        for (const card of parts(container, 'card')) {
+            expect(card.classList).toContain('page-card')
+            expect(card.classList).not.toContain('frame-card')
+        }
         for (const table of parts(container, 'table')) expect(table.classList).toContain('frame-table')
     })
 
     it("lets styles.root change a whole page's vertical padding", async () => {
         const plain = await mount(profile.render({}))
-        expect(rootOf(plain).style.paddingTop).toBe('var(--mantine-spacing-xl)')
-        const container = await mount(profile.render({ styles: { root: { paddingTop: '4px' } } }))
-        expect(rootOf(container).style.paddingTop).toBe('4px')
-        expect(rootOf(container).style.paddingBottom).toBe('var(--mantine-spacing-xl)')
+        expect(rootOf(plain).style.paddingBlock).toBe('var(--mantine-spacing-xl)')
+        const container = await mount(profile.render({ styles: { root: { paddingBlock: '4px' } } }))
+        expect(rootOf(container).style.paddingBlock).toBe('4px')
     })
 
     it("keeps a button's own layout under the app's styles", async () => {
@@ -436,5 +438,12 @@ describe('a prop over ScreenLayout, and ScreenLayout over one around it', () => 
             expect(button(container, testId).style.alignSelf).toBe('start')
             expect(button(container, testId).style.outlineColor).toBe('purple')
         }
+    })
+
+    it("keeps the context's class for a part the prop gives undefined", async () => {
+        const container = await mount(org.render({ classNames: { card: undefined } }), {
+            classNames: { card: 'frame-card' },
+        })
+        for (const card of parts(container, 'card')) expect(card.classList).toContain('frame-card')
     })
 })

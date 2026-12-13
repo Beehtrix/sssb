@@ -1122,6 +1122,8 @@ describe('continueTo', () => {
         expect(link.getAttribute('href')).toBe('/en/tickets')
         expect(link.textContent).toBe(copy.securityContinue)
         expect(id(container, 'security-home')).toBeNull()
+        // It cannot say this session passed a second factor: nothing here saw it do so.
+        expect(text(container)).not.toContain(copy.securityPendingDone)
     })
 
     it('reads it from the context too, a prop winning', async () => {

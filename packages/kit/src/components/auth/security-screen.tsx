@@ -626,7 +626,8 @@ export function SecurityScreen({
                     </Stack>
                 ) : continueHref !== undefined ? (
                     <Stack gap="sm" align="flex-start">
-                        <Text size="sm">{t('securityPendingDone')}</Text>
+                        {/* Said only to the person this screen saw pending: `continueTo` alone proves no second factor. */}
+                        {returnTo !== undefined ? <Text size="sm">{t('securityPendingDone')}</Text> : null}
                         <Anchor href={continueHref} data-testid="security-continue">
                             {t('securityContinue')}
                         </Anchor>

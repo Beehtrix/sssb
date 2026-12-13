@@ -29,9 +29,9 @@ export interface ScreenLayoutOptions {
      */
     embedded?: boolean | undefined
     /** A class for each part, added to the part's own. */
-    classNames?: Partial<Record<ScreenPart, string>> | undefined
+    classNames?: Partial<Record<ScreenPart, string | undefined>> | undefined
     /** Inline styles for each part, over everything the screen sets on it. */
-    styles?: Partial<Record<ScreenPart, CSSProperties>> | undefined
+    styles?: Partial<Record<ScreenPart, CSSProperties | undefined>> | undefined
     /**
      * Cards carry none of the screen's look (no border, padding or radius of its setting), so the app's `card` class
      * decides it. Buttons keep Mantine's look, which an app restyles through its Mantine theme.
@@ -65,8 +65,8 @@ export interface PartProps {
 function partProps<P extends string>(
     names: P | readonly P[],
     layout: {
-        classNames?: Partial<Record<P, string>> | undefined
-        styles?: Partial<Record<P, CSSProperties>> | undefined
+        classNames?: Partial<Record<P, string | undefined>> | undefined
+        styles?: Partial<Record<P, CSSProperties | undefined>> | undefined
     },
     {
         structure = {},
@@ -106,9 +106,14 @@ export function mergeLayout(outer: ScreenLayoutOptions, inner: ScreenLayoutOptio
     return {
         embedded: inner.embedded ?? outer.embedded,
         bare: inner.bare ?? outer.bare,
-        classNames: { ...outer.classNames, ...inner.classNames },
-        styles: { ...outer.styles, ...inner.styles },
+        classNames: { ...outer.classNames, ...defined(inner.classNames) },
+        styles: { ...outer.styles, ...defined(inner.styles) },
     }
+}
+
+/** The entries that are set: a part given `undefined` keeps what the outer layout gives it. */
+function defined<T extends object>(entries: T | undefined): Partial<T> {
+    return Object.fromEntries(Object.entries(entries ?? {}).filter(([, value]) => value !== undefined)) as Partial<T>
 }
 
 /**
@@ -133,10 +138,7 @@ export function useScreenParts(props: ScreenLayoutOptions): ScreenParts {
 }
 
 /** What `py="xl"` gave a whole-page screen's root. */
-const PAGE_PADDING: CSSProperties = {
-    paddingTop: 'var(--mantine-spacing-xl)',
-    paddingBottom: 'var(--mantine-spacing-xl)',
-}
+const PAGE_PADDING: CSSProperties = { paddingBlock: 'var(--mantine-spacing-xl)' }
 
 /**
  * A page screen's root, the `root` part: a `main` of the screen's width with vertical padding, or, embedded, a plain

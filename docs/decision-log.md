@@ -14340,5 +14340,18 @@ one new subpath, `@sssb/kit/components/screen-layout`, with a `ScreenLayout` pro
   `backup-codes-panel.tsx`), outside this slice's files, as are the cards and buttons an app passes in a slot
   (`OrgScreen`'s `children`, `ProfileScreen`'s `extraSection`). Filed as safeinsights/sssb#695. Rejected: widening the
   slice's files without the manager.
+- **Nested `ScreenLayout`s merge, and a part given `undefined` is no part given.** A page's own `ScreenLayout` inside
+  its frame's adds to it by the same rule as a screen's props, and `{ card: undefined }` keeps the frame's card class
+  (the part types admit `undefined`, for an app that builds them conditionally). Found by the review. Rejected: an inner
+  provider replacing the outer, which loses the frame's classes to a page that only wants `embedded`.
+- **A whole page's vertical padding is inline structure, not Mantine's `py`.** `py="xl"` was an inline style prop, which
+  Mantine applies after `style`, so `styles.root` could not change it; the root now sets `paddingBlock` to the same
+  value through its `structure`, under `styles.root`. A theme that gives `Container` a default `py` now changes these six
+  screens' padding, where the explicit `py` used to override it; accepted, since that is what such a theme asks for.
+  Found by the review. Rejected: `py={0}` with the inline padding, which would hide a theme's default and add a prop.
+- **Continue from `continueTo` alone does not say the session passed a second factor.** That sentence is true for a
+  person this screen saw pending; a host passes `continueTo` to any signed-in person with a same-origin `returnTo`, who
+  may have no factor at all. Found by the review. Rejected: the sentence whenever a factor is on file, which still
+  claims what this session did, not what the account holds.
 - **Sizes.** Showcase's static demo 1,136,112 of 1,161,000 bytes (+1,981 over the base's 1,134,131), the starter's
   1,039,072 of 1,130,000 (+1,981 over 1,037,091). No budget raised.
