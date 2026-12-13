@@ -14,7 +14,13 @@ import type {
     SecondFactorOutcome,
     SecondFactorProof,
 } from '../../ports/second-factor'
-import { SecurityScreen, SecurityScreenContext, type SecurityScreenExtras } from './security-screen'
+import { ScreenLayout } from '../screen-layout'
+import {
+    SecurityScreen,
+    SecurityScreenContext,
+    type SecurityScreenExtras,
+    type SecurityScreenProps,
+} from './security-screen'
 
 /**
  * The security screen over a stub client: what each state shows and asks, that nothing is changed without the proof
@@ -86,6 +92,9 @@ afterEach(() => {
     for (const unmount of unmounts.splice(0)) act(unmount)
 })
 
+/** What a test may pass the screen beside its client, its initial state and `onChanged`. */
+type ScreenExtras = Omit<SecurityScreenProps, 'client' | 'initial' | 'onChanged'>
+
 async function render(
     initial: SecondFactorState | undefined,
     {
@@ -94,12 +103,15 @@ async function render(
         strict = false,
         extras = {},
         context,
+        appPage = false,
     }: {
         state?: { current: SecondFactorState }
         locale?: 'en' | 'es'
         strict?: boolean
-        extras?: SecurityScreenExtras
+        extras?: ScreenExtras
         context?: SecurityScreenExtras
+        /** The screen inside an app's own page: its `main`, its `h1` (`app-heading`), and `ScreenLayout` embedding. */
+        appPage?: boolean
     } = {},
 ) {
     const client = stubClient(state)
@@ -107,19 +119,33 @@ async function render(
     const container = document.createElement('div')
     document.body.append(container)
     const root = createRoot(container)
-    const screenWith = (props: SecurityScreenExtras, provided: SecurityScreenExtras | undefined) => (
-        <NextIntlClientProvider locale={locale} messages={locale === 'en' ? enFramework : esFramework}>
-            <MantineProvider>
-                <SecurityScreenContext.Provider value={provided ?? {}}>
-                    <SecurityScreen client={client} initial={initial} onChanged={onChanged} {...props} />
-                </SecurityScreenContext.Provider>
-            </MantineProvider>
-        </NextIntlClientProvider>
-    )
+    const screenWith = (props: ScreenExtras, provided: SecurityScreenExtras | undefined) => {
+        const screen = (
+            <SecurityScreenContext.Provider value={provided ?? {}}>
+                <SecurityScreen client={client} initial={initial} onChanged={onChanged} {...props} />
+            </SecurityScreenContext.Provider>
+        )
+        return (
+            <NextIntlClientProvider locale={locale} messages={locale === 'en' ? enFramework : esFramework}>
+                <MantineProvider>
+                    {appPage ? (
+                        <main>
+                            <h1 id="app-heading" tabIndex={-1}>
+                                {copy.securityTitle}
+                            </h1>
+                            <ScreenLayout embedded>{screen}</ScreenLayout>
+                        </main>
+                    ) : (
+                        screen
+                    )}
+                </MantineProvider>
+            </NextIntlClientProvider>
+        )
+    }
     const screen = screenWith(extras, context)
     await act(async () => root.render(strict ? <StrictMode>{screen}</StrictMode> : screen))
     /** The host's page read again from the server: the same screen, given what it says now. */
-    const rerender = (props: SecurityScreenExtras, provided?: SecurityScreenExtras) =>
+    const rerender = (props: ScreenExtras, provided?: SecurityScreenExtras) =>
         act(async () => root.render(screenWith(props, provided)))
     const unmount = () => {
         root.unmount()
@@ -1032,5 +1058,97 @@ describe('accessibility', () => {
         await click(container, 'security-cancel')
         expect(document.activeElement?.hasAttribute('data-view-heading')).toBe(true)
         expect(document.activeElement?.tagName).toBe('H1')
+    })
+})
+
+describe('inside an app page (embedded, headed by the app)', () => {
+    const appHeading = () => document.getElementById('app-heading')
+
+    it('renders no heading of its own and no landmark', async () => {
+        const { container } = await render(APP, { appPage: true, extras: { headingId: 'app-heading' } })
+        expect(container.querySelectorAll('h1')).toHaveLength(1)
+        expect(container.querySelectorAll('main')).toHaveLength(1)
+        expect(id(container, 'security-screen')?.tagName).toBe('DIV')
+    })
+
+    it("focuses the app's heading when a step returns to the overview, and a step's own heading in it", async () => {
+        const { container } = await render(APP, { appPage: true, extras: { headingId: 'app-heading' } })
+        await click(container, 'security-remove')
+        expect(document.activeElement?.tagName).toBe('H2')
+        expect(document.activeElement?.hasAttribute('data-view-heading')).toBe(true)
+        await click(container, 'security-cancel')
+        expect(document.activeElement).toBe(appHeading())
+    })
+
+    it("focuses the app's heading after Done on the backup codes", async () => {
+        const state = { current: NONE }
+        const screen = await render(NONE, { state, appPage: true, extras: { headingId: 'app-heading' } })
+        state.current = APP
+        await setUp(screen)
+        await act(async () => (screen.container.querySelector('input[type="checkbox"]') as HTMLInputElement).click())
+        await click(screen.container, 'security-done')
+        expect(id(screen.container, 'security-backup-codes')).toBeNull()
+        expect(document.activeElement).toBe(appHeading())
+    })
+
+    it('keeps its own h1, and focuses it, when embedded without headingId', async () => {
+        const { container } = await render(APP, { extras: { embedded: true } })
+        expect(container.querySelector('main')).toBeNull()
+        await click(container, 'security-remove')
+        await click(container, 'security-cancel')
+        expect(document.activeElement?.tagName).toBe('H1')
+        expect(container.contains(document.activeElement)).toBe(true)
+    })
+
+    it.each(['en', 'es'] as const)('has no accessibility violations (%s)', async (locale) => {
+        const scan = async (container: HTMLElement) =>
+            expect((await axe.run(container, { rules: { 'color-contrast': { enabled: false } } })).violations).toEqual(
+                [],
+            )
+        const screen = await render(APP, { locale, appPage: true, extras: { headingId: 'app-heading' } })
+        await scan(screen.container)
+        await click(screen.container, 'security-remove')
+        await scan(screen.container)
+        await screen.rerender({ headingId: 'app-heading', continueTo: '/en/tickets' })
+        await click(screen.container, 'security-cancel')
+        await scan(screen.container)
+    })
+})
+
+describe('continueTo', () => {
+    it('offers Continue to a signed-in person with no pending state, as a screen mounted after the step would', async () => {
+        const { container } = await render(APP, { extras: { continueTo: '/en/tickets', homeHref: '/en/dashboard' } })
+        const link = id(container, 'security-continue')!
+        expect(link.getAttribute('href')).toBe('/en/tickets')
+        expect(link.textContent).toBe(copy.securityContinue)
+        expect(id(container, 'security-home')).toBeNull()
+    })
+
+    it('reads it from the context too, a prop winning', async () => {
+        const fromContext = await render(APP, { context: { continueTo: '/en/a' } })
+        expect(id(fromContext.container, 'security-continue')?.getAttribute('href')).toBe('/en/a')
+        const both = await render(APP, { extras: { continueTo: '/en/b' }, context: { continueTo: '/en/a' } })
+        expect(id(both.container, 'security-continue')?.getAttribute('href')).toBe('/en/b')
+    })
+
+    it('waits while the person is pending, and still offers it once the screen mounts again without pending', async () => {
+        const pending = await render(APP, {
+            extras: { continueTo: '/en/tickets', pending: { returnTo: '/en/tickets', signInAgain: () => {} } },
+        })
+        expect(id(pending.container, 'security-continue')).toBeNull()
+        expect(id(pending.container, 'security-sign-in-again')).not.toBeNull()
+        pending.unmount()
+        unmounts.pop()
+        // The frame appears around the page once the session counts: a new screen, which never saw `pending`.
+        const framed = await render(APP, { appPage: true, extras: { continueTo: '/en/tickets' } })
+        expect(id(framed.container, 'security-continue')?.getAttribute('href')).toBe('/en/tickets')
+    })
+
+    it("prefers where the pending person was going, held from this screen's own pending state", async () => {
+        const screen = await render(APP, {
+            extras: { pending: { returnTo: '/en/was-going', signInAgain: () => {} } },
+        })
+        await screen.rerender({ continueTo: '/en/elsewhere' })
+        expect(id(screen.container, 'security-continue')?.getAttribute('href')).toBe('/en/was-going')
     })
 })

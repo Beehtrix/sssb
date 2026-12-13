@@ -133,6 +133,12 @@ export const SecurityScreenContext = createContext<SecurityScreenExtras>({})
  * (`onChanged`); when `pending` is then gone, the session counts and the screen offers Continue to where the person was
  * going. All of it stays out of the way while a step is open, backup codes above all, since leaving would lose them.
  *
+ * `continueTo` offers the same Continue to a person who is signed in and not pending, for a screen that mounts after
+ * the session came to count (the page is framed then, or reloaded) and so never held `pending`'s `returnTo`.
+ *
+ * Inside an app's page (`ScreenLayout`, or the same keys as props) it renders no `main`; with `headingId` it renders no
+ * `h1` either, and focuses the app's heading where it would focus its own.
+ *
  * The backup codes are held in this component's state while they are shown and dropped when the person presses Done
  * (or leaves). They are never put in a URL, a log, storage or an attribute.
  */
