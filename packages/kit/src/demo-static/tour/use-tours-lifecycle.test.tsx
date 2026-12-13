@@ -6,6 +6,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MailItem } from '../../components/simulator/mail-app'
 import type { Person } from '../../components/simulator/people-app'
 import enFramework from '../../i18n/messages/en.json'
+import { heldByTour } from '../../components/simulator/actor-log-bus'
 import * as driver from './driver'
 import { driverSpeed, setDriverSpeed } from './pace'
 import { useTours, type ToursHandle } from './use-tours'
@@ -26,6 +27,40 @@ const click = (testId: string) => ['click', `[data-testid="${testId}"]`] as ['cl
 
 vi.mock('@sssb/app-config/tours', () => ({
     tours: [
+        {
+            // The first step's Next starts the page unloading (a server host's reload); the next step's script then runs on
+            // the outgoing page and finds nothing. The third step's script finds nothing either.
+            id: 'unload-miss',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', advance: [['click', '[data-testid="app-send"]']] },
+                { textKey: 'probe.two', script: [['click', '[data-testid="app-not-there"]']] },
+                { textKey: 'probe.one', script: [['click', '[data-testid="app-not-there-either"]']] },
+            ],
+        },
+        {
+            // A start world, and a later step that shows an actor at work: its actor is held from the start.
+            id: 'actor-hold',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            steps: [
+                { textKey: 'probe.one' },
+                { textKey: 'probe.two', script: [['showActor', { actor: 'probe-actor', titleKey: 'probe.title' }]] },
+            ],
+        },
+        {
+            // No start world, and its second step shows an actor at work: Back into that step stays off.
+            id: 'light-actor',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', script: [['click', '[data-testid="app-hash-a"]']] },
+                { textKey: 'probe.two', script: [['showActor', { actor: 'probe-actor', titleKey: 'probe.title' }]] },
+                { textKey: 'probe.one' },
+            ],
+        },
         {
             // Light Back: no step changes the world on Next; each script moves the hash route.
             id: 'light',
@@ -746,6 +781,7 @@ describe('useTours, round two of the replay (safeinsights/sssb#614)', () => {
         await until(() => mounted.counts.send === 2)
         await act(async () => {
             window.dispatchEvent(new Event('beforeunload'))
+            window.dispatchEvent(new Event('pagehide'))
         })
         await act(() => sleep(2_500))
         // Nothing more ran on the document being replaced; the marker says where the new page carries on.
@@ -1063,5 +1099,109 @@ describe('useTours, an engine letting go (safeinsights/sssb#582), and frames (R6
         await start(mounted, 'guarded')
         await press('tour-exit')
         expect(byTestId('app-frame')!.hasAttribute('inert')).toBe(true)
+    })
+})
+
+describe('useTours, the branch review', () => {
+    it("drops what misses on a page a Next's press started unloading, until the viewer presses Next again", async () => {
+        const mounted = await mount({ onSend: () => window.dispatchEvent(new Event('beforeunload')) })
+        await start(mounted, 'unload-miss')
+        await press('tour-next')
+        // Step 2's script runs on the outgoing page, and its click finds nothing: not the tour's miss.
+        await until(() => step() === '2' && !driver.isDriving())
+        expect(stepMisses()).toBe('0')
+        expect(marker()).not.toHaveProperty('misses.0')
+        // No unload came, and the viewer pressed Next: the page is the tour's again, and step 3's miss counts.
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        expect(stepMisses()).toBe('1')
+    }, 30_000)
+
+    it('keeps Back off into a step that showed an actor at work, for a tour with no start world', async () => {
+        const mounted = await mount()
+        await start(mounted, 'light-actor')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        expect(byTestId('tour-back')!.hasAttribute('disabled')).toBe(true)
+        expect(mounted.counts.go).toBe(0)
+    })
+
+    it('clears a marker that names a step its tour no longer has, and resumes nothing', async () => {
+        window.sessionStorage.setItem('app-simulator-tour', JSON.stringify({ tourId: 'light', idx: 9 }))
+        await mount()
+        await act(() => sleep(200))
+        expect(step()).toBeNull()
+        expect(marker()).toBeNull()
+    })
+
+    it("stops a running tour's script and bar when another start takes over, while its world builds", async () => {
+        let build: (made: boolean) => void = () => undefined
+        const mounted = await mount({
+            onSnapshot: () =>
+                new Promise<boolean>((resolve) => {
+                    build = resolve
+                }),
+        })
+        await start(mounted, 'light')
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('replay')
+        })
+        // The first tour's bar and Next are gone: only the start's "Preparing…" shows while the world builds, and a
+        // reader hears it from the one region that is always there.
+        expect(byTestId('tour-next')).toBeNull()
+        expect(byTestId('tour-preparing')).not.toBeNull()
+        expect(byTestId('tour-announce')?.textContent).toBe(enFramework.simulator.tourPreparing)
+        expect(driver.isDriving()).toBe(false)
+        await act(async () => build(true))
+        await until(() => step() === '1' && !driver.isDriving())
+        expect(JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!)).toMatchObject({ tourId: 'replay' })
+    })
+
+    it("sets an app's accesskey aside while a tour runs, and gives it back after", async () => {
+        const keyed = document.createElement('button')
+        keyed.setAttribute('accesskey', 's')
+        document.body.append(keyed)
+        cleanups.push(() => keyed.remove())
+        const mounted = await mount()
+        await start(mounted, 'light')
+        expect(keyed.hasAttribute('accesskey')).toBe(false)
+        // The app sets a key again mid-tour (a prop change): that one is set aside too, and is the one given back.
+        await act(async () => {
+            keyed.setAttribute('accesskey', 't')
+        })
+        expect(keyed.hasAttribute('accesskey')).toBe(false)
+        await press('tour-exit')
+        expect(keyed.getAttribute('accesskey')).toBe('t')
+    })
+
+    it("lets the tour's actors work again when Exit abandons a start still building", async () => {
+        const mounted = await mount({ onSnapshot: () => new Promise<boolean>(() => undefined) })
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('actor-hold')
+        })
+        expect(heldByTour('probe-actor')).toBe(true)
+        await press('tour-preparing-exit')
+        expect(heldByTour('probe-actor')).toBe(false)
+    })
+
+    it("keeps the tour's actors held while a remounted engine waits on a start still building", async () => {
+        let build: (made: boolean) => void = () => undefined
+        const mounted = await mount({
+            onSnapshot: () =>
+                new Promise<boolean>((resolve) => {
+                    build = resolve
+                }),
+        })
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('actor-hold')
+        })
+        expect(heldByTour('probe-actor')).toBe(true)
+        // The host remounts while the world builds; the engine that mounts takes the start over and keeps the hold.
+        await press('app-nav')
+        await act(() => sleep(100))
+        expect(heldByTour('probe-actor')).toBe(true)
+        await act(async () => build(true))
     })
 })

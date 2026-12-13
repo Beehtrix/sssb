@@ -18,7 +18,7 @@ describe('the tour theme tokens', () => {
         }
     })
 
-    it('has a token for the bar, its height, the scrim, the halo, the ring, the dialogs, the cards and the outside frame', () => {
+    it('has a token for the bar, its height, the scrim, the halo, the ring, the dialogs, the cards, the outside frame and the status colours', () => {
         expect(Object.keys(TOUR_TOKEN_DEFAULTS).sort()).toEqual(
             [
                 'accent',
@@ -41,6 +41,9 @@ describe('the tour theme tokens', () => {
                 'outside-border',
                 'outside-stripe',
                 'scrim',
+                'status-bad',
+                'status-ok',
+                'status-warn',
                 'tile-bg',
             ].sort(),
         )
@@ -55,8 +58,8 @@ describe('the tour theme tokens', () => {
         element.remove()
     })
 
-    it('makes a colour a share of itself, and the page clearance from the bar height', () => {
+    it('makes a colour a share of itself, and the page clearance from the bar as measured, else its height token', () => {
         expect(colorAlpha('#fcc419', 18)).toBe('color-mix(in srgb, #fcc419 18%, transparent)')
-        expect(barClearance()).toBe('calc(var(--sssb-tour-bar-height, 76px) + 24px)')
+        expect(barClearance()).toBe('calc(var(--sssb-tour-clearance, var(--sssb-tour-bar-height, 76px)) + 24px)')
     })
 })

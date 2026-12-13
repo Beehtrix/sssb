@@ -83,7 +83,8 @@ export type TourAction =
      * Show one of the app's Simulator actors at work: one piece of its work, as its log tells it, and with `job`, the job
      * it is working (found and followed as `showJob` finds it; a job that never starts is a miss, a quiet actor is not).
      * From the moment the tour starts, an actor a `showActor` names is HELD (its autonomous ticks wait) until its card is
-     * up, so the card sees the work from its start. With `job`, the card shows only the entries about that job; without,
+     * up, so the card sees the work from its start; no step before the card may therefore wait on that actor's work. With `job`, the card shows only the entries about that job (and any noted entry about no job in particular, such as
+     * an error); without,
      * the work from the actor's first entry about a job until it next finds nothing to do (an actor whose entries carry no
      * `job` or `idle` tag shows its noted entries). The card carries `data-done="true"` once its job has ended, or once a
      * card with no job has seen the actor go idle after working:
@@ -246,8 +247,9 @@ export interface TourPaceOverrides {
     dwellMs?: number
 }
 
-/** Something a script asked for and did not get. Surfaced in the bar while a tour runs, counted in its
- *  end-of-run report, and asserted to be zero by the CI walkthrough — this is what stops tours rotting. */
+/** Something a script asked for and did not get. Counted on the bar (`data-step-misses`) and in the end-of-run report
+ *  (`data-misses`), named on screen only while "Show tour problems" is on, and asserted to be zero by the CI walkthrough —
+ *  this is what stops tours rotting. */
 export interface TourMiss {
     /** The action that missed, e.g. `click`. */
     action: string

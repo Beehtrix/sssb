@@ -574,8 +574,9 @@ handed already translated and escaped and which serves the server and the static
 blurred app, its **stage**, showing what the world did: `['switchTo', personId]` (in an `advance`, a person from the
 tour's `cast`), `['showEmail', { to, subject? }]` (an email the world sent: `to` a seed person id or an address,
 `subject` a piece of the subject), `['showJob', kind]` (a job of that kind, followed live) and
-`['showActor', { actor, titleKey, job? }]` (one of your `actors.ts` actors, its log from the moment the card opens, and
-with `job` the job it works). A tour may open on an **intro page** (`intro: { textKey }`: its title, cast, length and a
+`['showActor', { actor, titleKey, job? }]` (one of your `actors.ts` actors at work: one piece of its work, held until its card is up so the card sees it
+from its start, with `job` the job it works, and `data-done="true"` on the card once that work has ended; so no step
+before an actor's card may wait on that actor's work). A tour may open on an **intro page** (`intro: { textKey }`: its title, cast, length and a
 line on how a tour works, waiting for Start), and a step may be a **switch scene** (`switchTo: { person, reasonKey }`:
 the cast switcher says who the viewer becomes and why, and the cursor picks only after Next), which `/sssb:new-tour`
 recommends over the quick `['switchTo', personId]` beside other work in an `advance`. A show action takes only a row its step's own Next made (by its place in the list, never its

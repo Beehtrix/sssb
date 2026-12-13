@@ -10,12 +10,21 @@ import type { MailItem } from '../../components/simulator/mail-app'
 import type { Person } from '../../components/simulator/people-app'
 import type { SimulatorFocus } from '../../components/simulator/simulator-panel'
 import type { ToursAppProps } from '../../components/simulator/tours-app'
-import type { TourAction, TourDefinition, TourEmailMatch, TourMiss, TourOutside, TourStep } from './contracts'
+import type {
+    TourAction,
+    TourCastMember,
+    TourDefinition,
+    TourEmailMatch,
+    TourMiss,
+    TourOutside,
+    TourStep,
+} from './contracts'
 import {
     cancelScript,
     isDriverPaused,
     setDriverPaused,
     claimDriver,
+    holdsDriver,
     hideCursor,
     isDriving,
     pendingStart,
@@ -55,7 +64,8 @@ import {
  * A tour SURVIVES A RELOAD. That is not a nicety: on a server host, restoring a snapshot, switching
  * person and flipping a feature flag all reload the page, and a walkthrough that died on its own second
  * step would be useless there. The current tour + step is written to sessionStorage on every step and
- * resumed on mount; ending the tour clears it.
+ * resumed on mount; ending the tour clears it. A host whose world lives in memory (`worldSurvivesReload: false`, the
+ * static demo) resumes only a remount on the same page load: a reload there ends the tour with a notice.
  *
  * ONE ENGINE PER PAGE (safeinsights/sssb#516). The driver and its cursor are the page's, one of each, so only one
  * mounted engine may drive them: the latest to mount. A host remounted mid-tour (a provider keyed by person above
@@ -67,6 +77,8 @@ import {
 /** How many jobs a host lists at most (the server host's world list, newest first). A read that returns this many
  *  says nothing about a job it leaves out. */
 const JOB_LIST_CAP = 50
+/** How many times a switch scene waits `PEOPLE_DEADLINE_MS` for a host's people before it calls its pick missing. */
+const SCENE_PEOPLE_TRIES = 6
 /** How often the derail guard samples the location (there is no event that covers every router). */
 const DERAIL_POLL_MS = 400
 const RESUME_KEY = 'app-simulator-tour'
@@ -318,10 +330,29 @@ function readBaselines(value: unknown): StageBaselines {
     return baselines
 }
 
+/**
+ * Whether a place read back from the marker is one of this page's own: Back navigates to it, so a value written by
+ * anything else on the origin (a `javascript:` URL, another site) is never followed.
+ */
+export function isOwnPlace(at: string): boolean {
+    try {
+        const url = new URL(at)
+        const here = window.location
+        return (
+            ['http:', 'https:', 'file:'].includes(url.protocol) &&
+            url.protocol === here.protocol &&
+            url.origin === here.origin
+        )
+    } catch {
+        return false
+    }
+}
+
 function readEntries(value: unknown): Record<string, string> {
     const entries: Record<string, string> = {}
     if (typeof value !== 'object' || value === null) return entries
-    for (const [step, at] of Object.entries(value)) if (/^\d+$/.test(step) && typeof at === 'string') entries[step] = at
+    for (const [step, at] of Object.entries(value))
+        if (/^\d+$/.test(step) && typeof at === 'string' && isOwnPlace(at)) entries[step] = at
     return entries
 }
 
@@ -523,6 +554,114 @@ const NAVIGATION_KEYS = new Set([
 function settleDerailGuard(base: { current: string | null }, quietSince: { current: number }) {
     base.current = window.location.href
     quietSince.current = Date.now()
+}
+
+/**
+ * The `accesskey`s set aside while a tour runs, counted across engines as frames' `inert` is: the browser activates an
+ * access key's element itself, which the key guard's `preventDefault` is not relied on to stop (safeinsights/sssb#581).
+ */
+const accessKeyHolds = new Map<Element, { count: number; key: string }>()
+
+function holdAccessKey(node: Element) {
+    const held = accessKeyHolds.get(node)
+    if (held) {
+        held.count += 1
+        return
+    }
+    takeAccessKey(node)
+}
+
+/** A key on a node already held (the page set it again mid-tour) is taken too: the one given back is the latest. */
+function takeAccessKey(node: Element) {
+    const held = accessKeyHolds.get(node)
+    const key = node.getAttribute('accesskey')
+    if (held) {
+        if (key === null) return
+        held.key = key
+        node.removeAttribute('accesskey')
+        return
+    }
+    if (key === null) return
+    accessKeyHolds.set(node, { count: 1, key })
+    node.removeAttribute('accesskey')
+}
+
+function releaseAccessKey(node: Element) {
+    const held = accessKeyHolds.get(node)
+    if (!held) return
+    held.count -= 1
+    if (held.count > 0) return
+    accessKeyHolds.delete(node)
+    // A key the page has set again meanwhile is the page's.
+    if (!node.hasAttribute('accesskey')) node.setAttribute('accesskey', held.key)
+}
+
+/** What Tab may reach while a tour runs: a focusable, enabled control of the tour's own, outside anything hidden. */
+const FOCUSABLE = 'button, [href], input:not([type="hidden"]), select, textarea, [tabindex]'
+
+/** Whether a control is drawn: neither it nor anything above it is hidden. */
+function drawn(node: HTMLElement): boolean {
+    // `hidden` is checked itself: not every engine styles it `display: none` by default.
+    if (node.closest('[hidden]')) return false
+    if (typeof node.checkVisibility === 'function') return node.checkVisibility({ visibilityProperty: true })
+    // `visibility` is inherited, so the node's own says it; `display: none` anywhere above hides it.
+    if (getComputedStyle(node).visibility === 'hidden') return false
+    for (let at: HTMLElement | null = node; at; at = at.parentElement)
+        if (getComputedStyle(at).display === 'none') return false
+    return true
+}
+
+/** Whether Tab would stop on a control, among `candidates`: in tab order, enabled, drawn, and one stop per radio group. */
+function tabStop(node: HTMLElement, candidates: readonly HTMLElement[]): boolean {
+    if (node.getAttribute('tabindex') === '-1' || node.hasAttribute('disabled')) return false
+    if (node.closest('[aria-hidden="true"], [inert]') || !drawn(node)) return false
+    if (node instanceof HTMLInputElement && node.type === 'radio' && node.name) {
+        // The group's stop is its checked radio, else its first that Tab could reach, as the browser does.
+        const group = candidates.filter(
+            (radio): radio is HTMLInputElement =>
+                radio instanceof HTMLInputElement &&
+                radio.type === 'radio' &&
+                radio.name === node.name &&
+                radio.form === node.form &&
+                !radio.hasAttribute('disabled') &&
+                drawn(radio),
+        )
+        const checked = group.find((radio) => radio.checked)
+        return checked ? checked === node : group[0] === node
+    }
+    return true
+}
+
+/**
+ * Tab while a tour runs (safeinsights/sssb#581): the app is hidden from assistive technology, so focus must not walk into
+ * it. Tab moves among the tour's own controls instead (a dialog's, when one is up), wrapping at the ends. Inside a dialog
+ * its own focus trap already does this, so the guard leaves it be. Answers whether it moved the focus.
+ */
+export function cycleTourFocus(backwards: boolean): boolean {
+    const active = document.activeElement
+    const tourDialog = `[${TOUR_CONTROL_ATTR}] [role="dialog"]`
+    if (active instanceof Element && active.closest(tourDialog)) return false
+    // A card fading out is inert: the one to reach is the one arriving, or the bar.
+    const dialog = [...document.querySelectorAll<HTMLElement>(tourDialog)]
+        .filter((node) => !node.closest('[inert]'))
+        .pop()
+    const scope = dialog
+        ? [dialog]
+        : [...document.querySelectorAll<HTMLElement>(`[${TOUR_CONTROL_ATTR}]`)].filter(
+              (control) => !control.parentElement?.closest(`[${TOUR_CONTROL_ATTR}]`),
+          )
+    const candidates = scope.flatMap((root) => [...root.querySelectorAll<HTMLElement>(FOCUSABLE)])
+    const reachable = candidates.filter((node) => tabStop(node, candidates))
+    if (reachable.length === 0) return false
+    const at = active instanceof HTMLElement ? reachable.indexOf(active) : -1
+    const next =
+        at < 0
+            ? backwards
+                ? reachable.length - 1
+                : 0
+            : (at + (backwards ? -1 : 1) + reachable.length) % reachable.length
+    reachable[next]?.focus({ preventScroll: true })
+    return true
 }
 
 /** Blur whatever the ghost left focused in the app or the panel (never the tour's own controls). */
@@ -766,6 +905,9 @@ export function useTours(
     // abandoned step's spotlight on the screen they are now looking at, and a Next whose advance script was
     // running when the viewer pressed Exit cannot re-open the tour they just closed.
     const runTokenRef = useRef(0)
+    // A `beforeunload` came on a host that reloads on a world change, and no Next has been pressed since: the page may be
+    // on its way out, and what misses there (the next step's script on the document being replaced) is not the tour's.
+    const unloadingRef = useRef(false)
     // This engine's claim on the page's driver (one engine per page, safeinsights/sssb#516), taken when it mounts.
     const claimRef = useRef<ReturnType<typeof claimDriver> | null>(null)
     // What an app's `startTour` (./start-tour.ts) reaches: this engine's tours, and its start (this render's, through
@@ -788,6 +930,8 @@ export function useTours(
     // advance miss would otherwise vanish from the report (and from the CI gate that asserts on it).
     const missesRef = useRef<StepMiss[]>([])
     const addMiss = useCallback((miss: TourMiss, step: number) => {
+        // On a page that may be on its way out, a miss is the outgoing document's, not the tour's.
+        if (unloadingRef.current) return
         // The same target missing again on the same step (a Back, a re-run) is the one miss.
         if (
             missesRef.current.some(
@@ -1249,22 +1393,21 @@ export function useTours(
                 // started — a step whose script navigates has moved the story on purpose.
                 stepLocationRef.current = window.location.href
                 settleDerail()
-                if (litFirst && !litFirst.isConnected) {
-                    // The spotlight holds the element it found; this one is gone, so it goes dark for one commit and
-                    // then finds the new one (two updates in one render would be batched into none).
-                    setSpotlight(null)
-                    void new Promise<void>((resolve) => commitWaitersRef.current.push(resolve)).then(() => {
-                        if (runTokenRef.current === token) setSpotlight(lit)
-                    })
-                } else setSpotlight(lit)
+                // A lit target the script replaced is found again by the light itself (./spotlight.tsx).
+                setSpotlight(lit)
                 if (step.switchTo) {
                     // A host that has just reloaded may not have its people yet: the scene waits for them a moment.
                     const presses = nextPressesRef.current
-                    void peopleLoaded().then(() => {
-                        // Not once the viewer has pressed Next: the switch is then under way, and its own stage is up.
-                        if (runTokenRef.current === token && nextPressesRef.current === presses)
-                            openScene(target, step, next)
-                    })
+                    const open = (tries: number): void => {
+                        void peopleLoaded().then(() => {
+                            // Not once the viewer has pressed Next: the switch is then under way, and its own stage is up.
+                            if (runTokenRef.current !== token || nextPressesRef.current !== presses) return
+                            // People still to come (a slow first summary): wait a while longer, then call the pick missing.
+                            if ((sourceRef.current?.people().length ?? 1) === 0 && tries > 1) open(tries - 1)
+                            else openScene(target, step, next)
+                        })
+                    }
+                    open(SCENE_PEOPLE_TRIES)
                 }
                 // The ghost leaves focus where it typed. Take it back to the page, so a key the viewer presses next
                 // scrolls rather than reaching the app's field (the guard holds it either way); the value stays.
@@ -1275,6 +1418,9 @@ export function useTours(
     /** End the run: its report (unless it never began, as an Exit while its world was being built), and the marker cleared. */
     function end(stepsRun: number, withReport = true) {
         runTokenRef.current += 1
+        unloadingRef.current = false
+        // The tour's actors work again: a start still building (Exit while preparing) never comes back to let them go.
+        ownedHold(settingsOwner, [])
         baselinePendingRef.current = null
         cancelScript()
         hideCursor()
@@ -1297,6 +1443,13 @@ export function useTours(
 
     /** Where a resume marker stands: the tour's opening page, or a step. */
     function resumeAt(marker: ResumeMarker) {
+        // A marker naming a step its tour no longer has (the tour was edited since) resumes nothing, and is cleared, so a
+        // later mount does not stop on it too.
+        const steps = appTours.find((candidate) => candidate.id === marker.tourId)?.steps.length ?? 0
+        if (marker.idx < 0 || marker.idx >= steps || (marker.replay && marker.replay.to >= steps)) {
+            writeResumeMarker(null)
+            return
+        }
         // A marker from a tour that has since lost its opening page resumes on its first step.
         const hasIntro = appTours.some((candidate) => candidate.id === marker.tourId && candidate.intro)
         if (marker.intro && marker.idx === 0 && hasIntro) {
@@ -1328,7 +1481,23 @@ export function useTours(
         // The latest start wins: a start, or a mount's resume, still waiting on an earlier world drives nothing more. An
         // engine another mount idled takes the driver back before it touches the world.
         const token = (runTokenRef.current += 1)
+        unloadingRef.current = false
         holdDriver()
+        // A tour already running (an app's `startTour` takes it over) stops here: its script, its stage, its bar and its
+        // Next, so nothing of it acts on the world this start is about to build.
+        cancelScript()
+        hideCursor()
+        clearStage()
+        restoreSpeed()
+        setActiveId(null)
+        setIdx(-1)
+        setIntroUp(false)
+        setAdvancing(false)
+        setSpotlight(null)
+        setDerailed(false)
+        setGuardPrompt(false)
+        setReplayTo(null)
+        setReplayStep(-1)
         missesRef.current = []
         setMisses([])
         setReport(null)
@@ -1360,6 +1529,8 @@ export function useTours(
 
     async function next() {
         if (advancing || !tour) return
+        // The viewer pressed Next, so the page stayed: what misses from here on is the tour's again.
+        unloadingRef.current = false
         // The opening page's Start: the first step begins.
         if (introUp) {
             goto(tour.id, 0)
@@ -1459,13 +1630,16 @@ export function useTours(
      * the page in a state the step before it never had (a panel closed, a row toggled), so only a replay brings the step
      * back as it was. A tour that cannot replay (no start world to build again, or one this run already failed to build)
      * goes back `light`ly to a step whose Next changes nothing (no `advance`, no switch), since nothing has changed the
-     * world since that step began; across any other Next, Back is off.
+     * world since that step began; across any other Next, Back is off. Back is off into a step that shows an actor at
+     * work, too: the work it showed is done, and its card would open on an actor with nothing left to do.
      */
     function backKind(target: TourDefinition, at: number, runMisses: StepMiss[]): 'intro' | 'light' | 'replay' | null {
         if (at <= 0) return target.intro ? 'intro' : null
         const startFailed = runMisses.some((miss) => miss.step === 0 && miss.action === 'snapshot')
         if (target.snapshot && onSnapshot && !startFailed) return 'replay'
-        return stepAdvance(target.steps[at - 1]) ? null : 'light'
+        const into = target.steps[at - 1]
+        if (stepAdvance(into) || into?.script?.some((action) => action[0] === 'showActor')) return null
+        return 'light'
     }
 
     /**
@@ -1719,10 +1893,15 @@ export function useTours(
             writeResumeMarker(null)
             setReloadNotice(true)
         } else if (marker && resumable && starting) {
-            // A start was in flight when this engine mounted: resume once its world is built, with its miss.
+            // A start was in flight when this engine mounted: resume once its world is built, with its miss. Meanwhile the
+            // page is guarded and says "Preparing…", and the tour's actors stay held, as under the engine that began it.
             const token = runTokenRef.current
+            const building = appTours.find((candidate) => candidate.id === marker.tourId)
+            setStarting(true)
+            if (building) ownedHold(settingsOwner, heldActors(building, Math.max(marker.idx, 0), new Set()))
             void starting.then((miss) => {
                 if (runTokenRef.current !== token) return
+                setStarting(false)
                 const current = readResumeMarker()
                 if (current) carryMarker(current)
                 if (miss) addMiss(miss, 0)
@@ -1740,6 +1919,9 @@ export function useTours(
             runTokenRef.current += 1
             unregisterStarter()
             const held = releaseDriver(claim)
+            // An engine that drove lets go of the prompt's hold on the page's scripts too (its pause effect's own cleanup
+            // runs after this one, when it no longer holds the driver).
+            if (held) setDriverPaused(false)
             actorLogOffRef.current?.()
             actorLogOffRef.current = null
             // A switch still under way is answered `cancelled` (safeinsights/sssb#582): a host whose switch never settles
@@ -1829,6 +2011,14 @@ export function useTours(
         // key aimed at the page is decided before the app's own handlers see it.
         if (!guarding) return
         const onKeyDown = (event: KeyboardEvent) => {
+            // Tab stays among the tour's own controls: the app under the shield is hidden from assistive technology.
+            if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+                if (cycleTourFocus(event.shiftKey)) {
+                    event.preventDefault()
+                    event.stopPropagation()
+                }
+                return
+            }
             const verdict = guardKey(event)
             if (verdict === 'pass') return
             event.preventDefault()
@@ -1880,9 +2070,38 @@ export function useTours(
     useEffect(() => {
         // The prompt pauses the ghost where it is: a script that went on typing would pull focus out of the dialog,
         // and one that went on clicking would change the world while the viewer is being asked.
+        // Only the engine that drives holds the page's scripts: an idled one leaves the live one's prompt alone.
+        if (!holdsDriver(claimRef.current)) return
         setDriverPaused(touring && guardPrompt)
-        return () => setDriverPaused(false)
+        return () => {
+            if (holdsDriver(claimRef.current)) setDriverPaused(false)
+        }
     }, [touring, guardPrompt])
+
+    useEffect(() => {
+        // An `accesskey` is set aside while the guard is up, and given back after: the browser activates its element
+        // itself, which the key guard is not relied on to stop. The tour's own controls declare none.
+        if (!guarding) return
+        const held = new Set<Element>()
+        const settle = () => {
+            for (const node of document.querySelectorAll('[accesskey]')) {
+                if (node.closest(`[${TOUR_CONTROL_ATTR}]`)) continue
+                if (held.has(node)) {
+                    takeAccessKey(node)
+                    continue
+                }
+                holdAccessKey(node)
+                held.add(node)
+            }
+        }
+        settle()
+        const observer = new MutationObserver(settle)
+        observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['accesskey'] })
+        return () => {
+            observer.disconnect()
+            for (const node of held) releaseAccessKey(node)
+        }
+    }, [guarding])
 
     useEffect(() => {
         // Frames are out of the guard's reach: a key inside one never reaches this window, and Tab can walk into it
@@ -1928,6 +2147,18 @@ export function useTours(
     }, [replayTo, worldSurvivesReload])
 
     useEffect(() => {
+        // On a host that reloads on a world change, a `beforeunload` marks the page as maybe on its way out: an advance's
+        // click that reloads the page lets the engine go on to the next step on the outgoing document, whose misses are not
+        // the tour's (the new page runs the step again), so they are dropped until the viewer next presses Next.
+        if (!worldSurvivesReload || !guarding) return
+        const leaving = () => {
+            unloadingRef.current = true
+        }
+        window.addEventListener('beforeunload', leaving)
+        return () => window.removeEventListener('beforeunload', leaving)
+    }, [guarding, worldSurvivesReload])
+
+    useEffect(() => {
         // On a host whose world does not outlive a reload (safeinsights/sssb#619), the browser asks before a reload or a
         // close while a tour runs. A server host reloads itself on a restore or a switch, so it never asks there.
         if (worldSurvivesReload || !guarding) return
@@ -1944,7 +2175,8 @@ export function useTours(
     // changes and as a card lets its actor go; cleared when no tour runs. A start sets it before its world is built.
     useEffect(() => {
         if (!tour || idx < 0) {
-            if (!starting) ownedHold(settingsOwner, [])
+            // A start building its world keeps the hold it took (this engine's, or one a remount carries on for).
+            if (!starting && !pendingStart()) ownedHold(settingsOwner, [])
             return
         }
         // While Back replays, the step being replayed is the one whose hold applies: its actor must work, as it did.
@@ -2013,7 +2245,7 @@ export function useTours(
         setSpeed(value)
         speedRef.current = value
         // A replay keeps its own speed until it hands over; the choice then takes effect.
-        if (replayToRef.current === null) setDriverSpeed(TOUR_SPEEDS[value])
+        if (replayToRef.current === null && holdsDriver(claimRef.current)) setDriverSpeed(TOUR_SPEEDS[value])
         try {
             window.localStorage.setItem(SPEED_KEY, value)
         } catch {
@@ -2065,22 +2297,25 @@ export function useTours(
     // The cast switcher's tiles: who each cast member is in the world (name, address), and their part in this tour.
     const viewpoint = source?.viewpoint() ?? null
     const rich = (key: string) => t.rich(key, { b: (chunks) => <b>{chunks}</b> })
+    // Each cast member as the world has them (name, address) with their part in this tour; one the world lacks is left out.
+    const castRows = (members: readonly TourCastMember[]) =>
+        members.flatMap((member) => {
+            const row = source?.people().find((candidate) => candidate.key === `person:${member.person}`)
+            return row
+                ? [
+                      {
+                          person: member.person,
+                          name: row.name ?? row.email,
+                          email: row.email,
+                          role: t(member.roleKey),
+                          key: row.key,
+                      },
+                  ]
+                : []
+        })
     const castTiles =
         castStage && tour?.cast && source
-            ? tour.cast.flatMap((member) => {
-                  const row = source.people().find((candidate) => candidate.key === `person:${member.person}`)
-                  return row
-                      ? [
-                            {
-                                person: member.person,
-                                name: row.name ?? row.email,
-                                email: row.email,
-                                role: t(member.roleKey),
-                                current: viewpoint === row.key,
-                            },
-                        ]
-                      : []
-              })
+            ? castRows(tour.cast).map(({ key, ...tile }) => ({ ...tile, current: viewpoint === key }))
             : null
     const castView: CastStageView | null =
         castTiles && castStage
@@ -2102,19 +2337,12 @@ export function useTours(
                   summary: t(tour.summaryKey),
                   text: rich(tour.intro.textKey),
                   steps: tour.steps.length,
-                  cast: (tour.cast ?? []).flatMap((member) => {
-                      const row = source?.people().find((candidate) => candidate.key === `person:${member.person}`)
-                      return row
-                          ? [
-                                {
-                                    person: member.person,
-                                    name: row.name ?? row.email,
-                                    email: row.email,
-                                    role: t(member.roleKey),
-                                },
-                            ]
-                          : []
-                  }),
+                  cast: castRows(tour.cast ?? []).map(({ person, name, email, role }) => ({
+                      person,
+                      name,
+                      email,
+                      role,
+                  })),
               }
             : null
 

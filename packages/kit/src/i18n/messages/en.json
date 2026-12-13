@@ -381,6 +381,7 @@
         "toursProblemsHint": "Name what a tour could not find, in its bar and its report. For whoever writes tours.",
         "toursStart": "Start",
         "toursRunning": "Running",
+        "tourNarrationLabel": "What this step says",
         "tourBarLabel": "Guided walkthrough",
         "tourProgress": "{step} / {total}",
         "tourNext": "Next",

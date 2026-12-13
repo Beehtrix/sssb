@@ -11,7 +11,7 @@
 **What changed.** Fixes to the guided tour's overlay.
 
 - A viewer no longer sees a tour's misses (a target it did not find). The bar names only the current step's, and only
-  while the Tours tab's new "Show tour problems" switch is on (off by default, kept in the browser like Fast); the run
+  while the Tours tab's new "Show tour problems" switch is on (off by default, kept in the browser like the speed); the run
   report then says only that the tour finished. The bar always carries `data-step-misses` and the report
   `data-misses`, which is what a CI walkthrough reads.
 - The tour's colours are CSS custom properties, `--sssb-tour-<name>`, each with a default of the tour's own:
@@ -37,7 +37,7 @@
 ```
 
 A static-demo spec that counts the bar's `tour-miss` elements to fail on a missing target now finds none, because a
-viewer's bar no longer lists them: assert `data-step-misses="0"` on `tour-bar` at each step instead, and keep
+viewer's bar no longer lists them, so it passes without checking anything until it is changed: assert `data-step-misses="0"` on `tour-bar` at each step instead, and keep
 `data-misses="0"` on `tour-report` at the end. Turn on "Show tour problems" while writing a tour to see what a step did
 not find.
 

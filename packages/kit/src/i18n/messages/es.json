@@ -381,6 +381,7 @@
         "toursProblemsHint": "Nombra lo que un recorrido no encontró, en su barra y su informe. Para quien escribe recorridos.",
         "toursStart": "Empezar",
         "toursRunning": "En marcha",
+        "tourNarrationLabel": "Qué dice este paso",
         "tourBarLabel": "Recorrido guiado",
         "tourProgress": "{step} / {total}",
         "tourNext": "Siguiente",

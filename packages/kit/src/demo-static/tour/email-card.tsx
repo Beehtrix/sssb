@@ -2,7 +2,7 @@
 
 import { Stack, Text } from '@mantine/core'
 import { useLocale, useTranslations } from 'next-intl'
-import type { ReactNode } from 'react'
+import { type ReactNode, useMemo } from 'react'
 import { formatWhen } from '../../components/simulator/format-when'
 import type { MailItem } from '../../components/simulator/mail-app'
 import { useDisplayTimeZone } from '../../components/time-zone'
@@ -21,6 +21,37 @@ import { Field, type OutsideView, STAGE_Z, TourDialog } from './tour-stage'
  * (./outside-frame.tsx; null drops it). The body is the caught email itself, in a frame that runs no script and takes no
  * pointer or focus, so the card can be read and never used.
  */
+/**
+ * The email's words, for a reader: its frame is inert while a tour runs, which takes the body out of reach of assistive
+ * technology too. Parsed into a document that is never shown and runs nothing; only its text is kept.
+ */
+export function emailText(html: string): string {
+    try {
+        const parsed = new DOMParser().parseFromString(html, 'text/html')
+        const hidden = 'script, style, template, noscript, [hidden], [style*="display:none"], [style*="display: none"]'
+        for (const node of parsed.body.querySelectorAll(hidden)) node.remove()
+        // Blocks keep apart in the text as they do on screen: minified mail has no space between its tags.
+        for (const node of parsed.body.querySelectorAll('p, div, br, li, tr, td, th, h1, h2, h3, h4, h5, h6, table'))
+            node.after(' ')
+        return (parsed.body.textContent ?? '').replace(/\s+/g, ' ').trim()
+    } catch {
+        return ''
+    }
+}
+
+/** In the page for a reader, out of sight. */
+const forReaders = {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    margin: -1,
+    padding: 0,
+    overflow: 'hidden',
+    clip: 'rect(0 0 0 0)',
+    whiteSpace: 'normal',
+    border: 0,
+} as const
+
 export function TourEmailCard({
     email,
     to,
@@ -41,6 +72,7 @@ export function TourEmailCard({
     const t = useTranslations('simulator')
     const locale = useLocale()
     const timeZone = useDisplayTimeZone()
+    const words = useMemo(() => emailText(email.html), [email.html])
     return (
         <TourDialog
             testId="tour-stage-email"
@@ -74,10 +106,14 @@ export function TourEmailCard({
                         <Field label={t('tourEmailSent')}>{formatWhen(email.at, locale, timeZone)}</Field>
                     ) : null}
                 </Stack>
+                <div style={forReaders} data-testid="tour-stage-email-text">
+                    {words}
+                </div>
                 <iframe
                     srcDoc={email.html}
                     sandbox=""
                     tabIndex={-1}
+                    aria-hidden
                     // Out of reach entirely, as every other frame is while a tour runs: no focus, no pointer, no keys.
                     inert
                     title={t('tourEmailFrameTitle')}

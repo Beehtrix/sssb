@@ -10,8 +10,8 @@ import { isTourLayer, pointUnderBar, reveal } from './reveal'
  * Ported from the tourable-prototype template's `src/tour/driver.js`. What the port keeps, because it
  * is what makes a walkthrough watchable rather than a screen recording:
  *
- * - Clicks pause about half a second between the click animation and the actual click. There is no
- *   page-load delay to pace the viewer, so the driver supplies one.
+ * - Clicks pause between the click animation and the actual click (./pace.ts `clickBeforeMs`, 700 ms at
+ *   Normal). There is no page-load delay to pace the viewer, so the driver supplies one.
  * - The cursor hides while typing (it would cover the text) and reappears on its next move.
  * - Cancellation is checked INSIDE actions, before every real click and every typed character, so
  *   Back or Exit mid-script can never let a stale click land on the next step's screen.
@@ -67,6 +67,11 @@ export function reclaimDriver(claim: DriverClaim) {
     if (engine === claim) return
     engine?.stop()
     engine = claim
+}
+
+/** Whether `claim` is the engine that drives now. */
+export function holdsDriver(claim: DriverClaim | null): boolean {
+    return claim !== null && engine === claim
 }
 
 /** An engine unmounts: if it still holds the driver, its script is cancelled and the cursor hidden. Answers whether it

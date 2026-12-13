@@ -24,11 +24,13 @@ import { tourToken } from './tokens'
  *
  * Nothing here renders outside a tour: the Simulator's own feedback stays inside its panel, as it always has.
  *
- * Z-INDEX BUDGET (extends ./tour-overlay.tsx's): spotlight 1100, spotlit target 1150, shield and stage 1190, bar 1200,
+ * Z-INDEX BUDGET (extends ./tour-overlay.tsx's): spotlight 1100, shield and stage 1190, bar 1200,
  * guard prompt 1250, cursor 1300. The bar sits above the shield, so Next always works; the cursor travels over a card.
  */
 
 const SHIELD_Z = 1190
+/** The bar's height as the overlay publishes it while a tour runs (./tour-overlay.tsx `CLEARANCE_PROPERTY`). */
+const CLEARANCE = '--sssb-tour-clearance'
 /** A stage card sits on the shield's layer, after it in the page, so above it. */
 export const STAGE_Z = SHIELD_Z
 export const PROMPT_Z = 1250
@@ -260,6 +262,25 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
     }, [])
 
     useEffect(() => {
+        // The control that held the focus can go while the card stays (a scene's Continue once its Next is pressed): the
+        // focus then falls to the page, under a modal. Take it back to the card itself, which its heading names.
+        const card = cardRef.current
+        if (!card) return
+        const keep = () => {
+            const active = document.activeElement
+            if (card.isConnected && (active === null || active === document.body)) card.focus({ preventScroll: true })
+        }
+        const onFocusOut = () => setTimeout(keep, 0)
+        card.addEventListener('focusout', onFocusOut)
+        const observer = new MutationObserver(keep)
+        observer.observe(card, { childList: true, subtree: true })
+        return () => {
+            card.removeEventListener('focusout', onFocusOut)
+            observer.disconnect()
+        }
+    }, [])
+
+    useEffect(() => {
         if (reduced) return
         cancellable(
             cardRef.current?.animate?.(
@@ -296,6 +317,8 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                 alignItems: 'center',
                 justifyContent: 'center',
                 padding: 16,
+                // The tour bar sits above the stage: the card is laid out in the room above it, so its Continue is seen.
+                paddingBottom: `calc(16px + var(${CLEARANCE}, 0px))`,
                 background: tourToken('dialog-backdrop'),
                 backdropFilter: reduced ? undefined : 'blur(6px)',
                 WebkitBackdropFilter: reduced ? undefined : 'blur(6px)',
@@ -321,7 +344,8 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                     onTouchStart={stopPress}
                     style={{
                         width: width ?? 'min(560px, 100%)',
-                        maxHeight: 'calc(100vh - 32px)',
+                        // The backdrop fills the viewport less its padding (the bar's room included): the card fits in it.
+                        maxHeight: '100%',
                         overflowY: 'auto',
                         background: tourToken('dialog-bg'),
                         color: tourToken('dialog-fg'),
@@ -425,8 +449,11 @@ export function TourCastStage({
                         size="xs"
                         data-testid="tour-scene-continue"
                         data-autofocus
-                        disabled={continueDisabled}
-                        onClick={onContinue}
+                        data-disabled={continueDisabled}
+                        aria-disabled={continueDisabled}
+                        onClick={() => {
+                            if (!continueDisabled) onContinue()
+                        }}
                     >
                         {t('tourStageContinue')}
                     </Button>
@@ -546,8 +573,11 @@ export function TourIntroCard({
                     size="xs"
                     data-testid="tour-intro-start"
                     data-autofocus
-                    disabled={startDisabled}
-                    onClick={onStart}
+                    data-disabled={startDisabled}
+                    aria-disabled={startDisabled}
+                    onClick={() => {
+                        if (!startDisabled) onStart()
+                    }}
                 >
                     {t('tourIntroStart')}
                 </Button>

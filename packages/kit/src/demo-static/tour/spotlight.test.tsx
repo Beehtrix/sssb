@@ -3,7 +3,7 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setDriverSpeed } from './pace'
-import { holePath, isCovered, lightTarget, mayGlide, releaseLight, SpotlightScrim } from './spotlight'
+import { holePath, isCovered, lightTarget, mayGlide, releaseLight, SpotlightScrim, useSpotlight } from './spotlight'
 
 /**
  * The light (safeinsights/sssb#616): one dim with a hole that follows its target, never restyling it, fading between
@@ -305,5 +305,41 @@ describe('the covered check', () => {
         lightTarget(target, report)
         await until(() => report.mock.calls.length > 0)
         expect(report).toHaveBeenCalledWith('covered')
+    })
+})
+
+describe('useSpotlight', () => {
+    it('finds its target again when the app replaces the lit node, without a second miss', async () => {
+        setDriverSpeed(0.02)
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        const misses: string[] = []
+        // Stable, as the engine's is: the effect then runs once, and only its own poll can find the new node.
+        const addMiss = (miss: { target: string }) => void misses.push(miss.target)
+        function Lit() {
+            useSpotlight({ spotlight: '[data-testid="lit"]', touring: true, addMiss })
+            return <SpotlightScrim lit />
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        root = createRoot(container)
+        // A detached node has no box, as in a browser.
+        const first: HTMLElement = placed(() => (first.isConnected ? rectOf(120, 40) : rectOf(0, 0, 0, 0)), {
+            'data-testid': 'lit',
+        })
+        await act(async () => {
+            root!.render(
+                <MantineProvider>
+                    <Lit />
+                </MantineProvider>,
+            )
+        })
+        await until(() => scrim().style.clipPath.includes('M44 114'))
+        expect(scrim().style.clipPath).toContain('M44 114')
+        // A keyed re-render: the node goes, and a new one with the same hook arrives somewhere else.
+        first.remove()
+        placed(() => rectOf(300, 40), { 'data-testid': 'lit' })
+        await until(() => scrim().style.clipPath.includes('M44 294'))
+        expect(scrim().style.clipPath).toContain('M44 294')
+        expect(misses).toEqual([])
     })
 })

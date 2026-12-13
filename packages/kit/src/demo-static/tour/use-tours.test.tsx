@@ -10,7 +10,7 @@ import type { MailItem } from '../../components/simulator/mail-app'
 import enFramework from '../../i18n/messages/en.json'
 import * as driver from './driver'
 import { setDriverSpeed } from './pace'
-import { useTours, type ToursHandle } from './use-tours'
+import { cycleTourFocus, isOwnPlace, useTours, type ToursHandle } from './use-tours'
 
 /**
  * Exit while a step's advance script runs ends the tour: the pending Next must not re-open it on the next step. And
@@ -1619,13 +1619,17 @@ describe('useTours, what a miss shows and what the bar is (safeinsights/sssb#615
         window.location.hash = ''
     })
 
-    it('keeps the page clear under the bar by the same token', async () => {
+    it('keeps the page clear under the bar by its measured height, else the same token', async () => {
         await mountTour('lit')
         await until(() => step() === '1')
-        expect(document.body.style.paddingBottom).toBe('calc(var(--sssb-tour-bar-height, 76px) + 24px)')
+        expect(document.body.style.paddingBottom).toBe(
+            'calc(var(--sssb-tour-clearance, var(--sssb-tour-bar-height, 76px)) + 24px)',
+        )
         await act(async () => {
             byTestId('tour-exit')!.click()
         })
+        // The tour ended with nothing holding the focus: the report's Dismiss takes it, never the page.
+        expect(document.activeElement?.getAttribute('data-testid')).toBe('tour-report-dismiss')
         await act(async () => {
             byTestId('tour-report-dismiss')!.click()
         })
@@ -1706,5 +1710,67 @@ describe('useTours, the cast switcher keeps its tiles the same (safeinsights/sss
         expect(email.querySelectorAll('wbr')).toHaveLength(3)
         expect(email.style.overflowWrap).toBe('anywhere')
         expect(email.style.wordBreak).toBe('')
+    })
+})
+
+describe('isOwnPlace', () => {
+    it("takes back from the marker only a place on this page's own origin and scheme, never one Back must not follow", () => {
+        const here = window.location
+        expect(isOwnPlace(here.href)).toBe(true)
+        expect(isOwnPlace(`${here.origin}/somewhere#/route`)).toBe(true)
+        expect(isOwnPlace('javascript:alert(1)')).toBe(false)
+        expect(isOwnPlace('https://elsewhere.example.test/')).toBe(false)
+        expect(isOwnPlace('data:text/html,<p>')).toBe(false)
+        expect(isOwnPlace('not a url')).toBe(false)
+    })
+})
+
+describe('cycleTourFocus', () => {
+    it("moves Tab among the tour's own controls, wrapping, never into the app; a dialog's own trap is left be", () => {
+        document.body.innerHTML = `
+            <button id="app">app</button>
+            <aside data-tour-control><button id="back">back</button><button id="off" disabled>off</button><button id="next">next</button></aside>`
+        const id = () => (document.activeElement as HTMLElement | null)?.id ?? null
+        expect(cycleTourFocus(false)).toBe(true)
+        expect(id()).toBe('back')
+        cycleTourFocus(false)
+        expect(id()).toBe('next')
+        cycleTourFocus(false)
+        expect(id()).toBe('back')
+        cycleTourFocus(true)
+        expect(id()).toBe('next')
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            '<div data-tour-control><div role="dialog"><button id="go">go</button></div></div>',
+        )
+        // With a card up, Tab from outside it goes into it; inside it, the card's own trap decides.
+        cycleTourFocus(false)
+        expect(id()).toBe('go')
+        expect(cycleTourFocus(false)).toBe(false)
+        document.body.replaceChildren()
+    })
+})
+
+describe('cycleTourFocus, what counts as a stop', () => {
+    it('skips what Tab skips: tabindex -1, hidden inputs and controls, and every radio of a group but its checked one', () => {
+        document.body.innerHTML = `
+            <aside data-tour-control>
+                <button id="a">a</button>
+                <button id="skip" tabindex="-1">skip</button>
+                <input type="hidden" id="h" />
+                <button id="gone" style="display: none">gone</button>
+                <input type="radio" name="speed" id="slow" />
+                <input type="radio" name="speed" id="normal" checked />
+                <input type="radio" name="speed" id="fast" />
+                <button id="b">b</button>
+            </aside>`
+        const id = () => (document.activeElement as HTMLElement | null)?.id ?? null
+        const seen: Array<string | null> = []
+        for (let i = 0; i < 4; i += 1) {
+            cycleTourFocus(false)
+            seen.push(id())
+        }
+        expect(seen).toEqual(['a', 'normal', 'b', 'a'])
+        document.body.replaceChildren()
     })
 })

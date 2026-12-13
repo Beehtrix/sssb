@@ -123,9 +123,10 @@ test("the actor's card wears the outside frame around its log, and the app's own
     await expect(frame.getByTestId('tour-stage-job')).toHaveCount(0)
 })
 
-// Continue is in view at every screen size: the body is as tall as a desktop screen leaves room for (`clamp(160px,
-// calc(100vh - 390px), 520px)`), and where the card is still taller than the screen (a phone's narrow card has more
-// rows to wrap) its actions row is stuck to the foot of the card's scroll.
+// Continue is in view at every screen size, above the tour bar: the stage keeps the bar's height clear, the body is as
+// tall as a desktop screen leaves room for (`clamp(160px, calc(100vh - 390px), 520px)`), and where the card is still
+// taller than the room above the bar (a phone's narrow card has more rows to wrap; a laptop's bar takes its own height)
+// its actions row is stuck to the foot of the card's scroll.
 for (const [width, height] of [
     [1280, 720],
     [1366, 768],
@@ -142,6 +143,8 @@ for (const [width, height] of [
         const button = await page.getByTestId('tour-stage-continue').boundingBox()
         expect(button, 'the Continue button is on the page').not.toBeNull()
         expect(button!.y).toBeGreaterThanOrEqual(0)
-        expect(button!.y + button!.height).toBeLessThanOrEqual(height)
+        // Above the tour bar, which sits over the stage: a button under it is on the page and still cannot be seen.
+        const bar = await page.getByTestId('tour-bar').boundingBox()
+        expect(button!.y + button!.height).toBeLessThanOrEqual(bar ? bar.y : height)
     })
 }

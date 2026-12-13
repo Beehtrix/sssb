@@ -14090,3 +14090,72 @@ Decisions made here, each with what it rejected:
   card clear, and the one reveal measured it there. A target stuck under the bar (a footer's) still misses, about
   1.6 seconds later. Rejected: no under-bar miss for an `expect` (it would hide a target a viewer cannot see), and a longer
   settle for every reveal (it would slow every scroll).
+
+## The tour polish, reviewed as one branch (2026-12-13, `tour/branch-review-fixes`)
+
+The tour-polish branch's slices were each reviewed alone. Before the branch goes to `main` it was reviewed as one change,
+by six independent reviewers, one each on engine correctness, seams and what ships, accessibility, the CodeQL class,
+hygiene, and size. Every finding was checked against the code before anything changed.
+
+- **The names the entries above use, stated here.** They come from the branch's plan, which is not in the repository.
+    - The slices: S1, the overlay's chrome; S2, the notification email seam; S3, the light, motion and reach; S4, scenes
+      and start; S5, Back and reload; S6, the actor card and pacing; S7, the coachmark; S8, the outside-the-app cards.
+    - "J1, B" is the maintainer's choice for Back: rebuild the start world and replay, with light Back as the fallback.
+      S5 then made replay the rule wherever a tour can replay, and light Back the fallback.
+    - "J2" is an optional `notificationEmailHtml` on the notifications seam. "J3" is the published `start-tour` subpath.
+    - "Addendum 2" is the second round of watching the tours: the opening page and the switch scene (#620), the light's
+      fades (#616), the card fades (#632), the outside-the-app frame (#633) and the foot clearance (#634).
+    - The maintainer's answers to it: the opening page is opt-in, the quick `switchTo` action stays, the outside frame is
+      on by default, and the light fades and glides only between close targets in view.
+- **The engine, where the slices meet.**
+    - A start (`startTour`) now stops the tour already running: its script, its stage, its bar and its Next. Before, the
+      old tour's script kept acting on the world the new start was building, and a Next pressed then ran the old tour's
+      advance.
+    - On a host that reloads on a world change, what misses after a `beforeunload` is dropped until the viewer next presses
+      Next. An advance's click that reloads the page lets the engine go on to the next step on the outgoing document,
+      whose script missed there and put a miss in the run report, so a correct tour failed CI's gate whenever the reload
+      was slow. Rejected, after review rounds 2 and 3: stopping the advance on `beforeunload`, then resuming after a grace
+      period (a slow reload outlasts any grace, and the dying page acted twice) or on the viewer's Next (Next is then
+      free on a page still unloading). Both stopped work a `beforeunload` that never unloads (a download) still needed.
+      The cost: such a page hides the next step's misses until a Next.
+    - Light Back no longer returns into a step that shows an actor at work: the work it showed is done, and its card would
+      open on an actor with nothing left to do.
+    - An engine that mounts while a start is building its world now guards the page, says "Preparing…" and keeps the
+      actors held.
+    - A marker naming a step its tour no longer has is cleared rather than stopped on.
+    - A switch scene waits for a host's people up to six times the people deadline (about 30 seconds) before it calls
+      its pick missing, rather than once (5 seconds).
+    - Only the engine that drives sets the page's driver speed and pause.
+    - The light finds its target again when the app replaces the lit node.
+    - A place read back from the marker for Back is followed only on this page's own origin and scheme.
+    - Rejected: holding an actor only from the step before its card (the plan holds from the tour's start, so no earlier
+      work is lost to the card). The consequence is now written where an author reads it: in the `showActor` contract,
+      `/sssb:new-tour`, the adopting reference and the changeset.
+- **Accessibility.**
+    - The stage keeps the tour bar's height clear (`--sssb-tour-clearance`), so a card's Continue is never under the bar.
+    - Below 720px the bar puts its narration on a row of its own above the buttons and grows to hold both. The page's
+      bottom padding follows the bar's measured height.
+    - The narration is a named, focusable region that announces each step. One persistent live region carries
+      "Going back…" and "Preparing…".
+    - Tab moves among the tour's own controls, a dialog's when one is up, never into the app hidden under the shield.
+    - An app's `accesskey` attributes are set aside while a tour runs and given back after: the browser activates an
+      access key's element itself, and the key guard's `preventDefault` on the keydown is not something to rely on to stop
+      it (unverified in a browser here; a real-browser spec is part of safeinsights/sssb#658's follow-ups).
+    - A disabled Continue or Start is `aria-disabled`, so focus is never left on a disabled control. A dialog takes the
+      focus back when the control that held it goes. The report's Dismiss takes the focus when a tour ends.
+    - A reader gets the email card's body as text beside its inert frame.
+    - The status colours are tokens (`status-warn`, `status-bad`, `status-ok`), set with the bar's.
+- **What did not hold.** The aria-hidden handover between two engines: the old shield's unmount is itself a DOM change,
+  which the live shield's observer answers by hiding the app again. A counted hold was written, seen to change nothing
+  that a test could fail, and removed.
+- **Changesets.**
+    - The two starter-budget entries are one: the release has a single budget, 1130000.
+    - The actor-and-pace changeset is `required` (`minor`). An app that overrode the removed `simulator.toursFastLabel` or
+      `simulator.tourBarFast` fails the `i18n-partition` check. A tour that waits on an actor's work before its card now
+      misses.
+- **Filed, not fixed here:**
+    - Leave the tour engine out of a static demo with no tours (safeinsights/sssb#656). It was 67,475 bytes of the starter's
+      demo at the branch's head before this review, and the starter's tours comment, which said about 11 KB, now says over 60 KB.
+    - One test harness for the engine's suites (#657).
+    - The tour's remaining accessibility and motion leftovers (#658).
+    - A written rule for the showcase's demo budget (#659).
