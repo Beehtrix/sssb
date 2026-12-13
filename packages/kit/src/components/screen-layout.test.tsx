@@ -13,7 +13,7 @@ import type { ScreenLayoutProps } from './parts'
 import { PersonalDataHeldNoticeScreen } from './personal-data/held-notice-screen'
 import { PersonalDataRequestsScreen } from './personal-data/requests-screen'
 import { ProfileScreen } from './profile-screen'
-import { ScreenLayout, type ScreenLayoutOptions } from './screen-layout'
+import { ScreenLayout, type ScreenLayoutOptions, type ScreenPart } from './screen-layout'
 
 /**
  * SSSB's six page screens inside an app's own page (safeinsights/sssb#650) and styled by part (safeinsights/sssb#651):
@@ -284,7 +284,8 @@ describe.each(CASES)('$name', (screen) => {
     })
 
     it('gives every card, table and button its class and data-part, buttons by weight', async () => {
-        const classNames = {
+        // Every part, so a part added to `ScreenPart` without a case here fails to compile.
+        const classNames: Record<ScreenPart, string> = {
             root: 'c-root',
             heading: 'c-heading',
             card: 'c-card',
