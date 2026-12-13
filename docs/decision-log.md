@@ -14353,6 +14353,7 @@ An independent code review found nothing at MEDIUM or above, and four low findin
 - **Left as it is: Back from the code step shows a fresh app screen.** The step takes the screen's place, so the screen's
   own state is gone. The alternative, keeping the screen mounted but hidden, would leave its focus and its fields live
   under the step.
+
 ## SSSB's page screens embed in an app's page and take its classes by part (2026-12-13, `demo-layout/s1-screen-layout`)
 
 safeinsights/sssb#650, #651, and #543's `continueTo`. The maintainer chose the shape (J1 of the `int-demo-layout` plan):
