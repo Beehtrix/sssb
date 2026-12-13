@@ -1,3 +1,5 @@
+import { Title } from '@mantine/core'
+import { useTranslations } from 'next-intl'
 import { useEffect, useState } from 'react'
 import { secondFactorState, type SecondFactorState } from '../../core/second-factor'
 import type {
@@ -10,6 +12,7 @@ import { AuthenticatorSetup } from './authenticator-setup'
 import { BackupCodesPanel } from './backup-codes-panel'
 import { ConfirmIdentityStep } from './confirm-identity-step'
 import { SecurityScreen } from './security-screen'
+import { ScreenLayout } from '../screen-layout'
 
 /** Made up, and belonging to no account: the stories' secret and codes. */
 const KEY: AuthenticatorKey = {
@@ -117,6 +120,39 @@ export const RequiredPhoneOnly = () => <Pending initial={PHONE} />
 
 /** Once the server counts the session: Continue to where the person was going. */
 export const RequiredContinue = () => <Pending initial={APP} passed />
+
+/**
+ * Inside an app's own page, which brings the `main`, the width and the heading (`headingId`), with the screen's card
+ * bare and its parts restyled inline through `ScreenLayout`, as an app frame sets it once.
+ */
+export const EmbeddedInAppPage = () => {
+    const [client] = useState(() => memoryClient(APP))
+    const t = useTranslations('auth')
+    return (
+        <main style={{ maxWidth: 520, margin: '0 auto', padding: 24 }}>
+            {/* The app's own heading, from its own catalog in a real app; the story borrows the screen's copy. */}
+            <Title order={1} id="story-app-heading" tabIndex={-1}>
+                {t('securityTitle')}
+            </Title>
+            <ScreenLayout
+                embedded
+                bare
+                styles={{
+                    card: { borderLeft: '4px solid var(--mantine-color-blue-6)', paddingLeft: 16 },
+                    dangerButton: { textTransform: 'uppercase' },
+                }}
+            >
+                <SecurityScreen client={client} initial={APP} headingId="story-app-heading" />
+            </ScreenLayout>
+        </main>
+    )
+}
+
+/** A screen mounted after the step (the page framed once the session counts): Continue from the host's `continueTo`. */
+export const ContinueAfterTheFrameAppears = () => {
+    const [client] = useState(() => memoryClient(APP))
+    return <SecurityScreen client={client} initial={APP} continueTo="#" homeHref="#" />
+}
 
 /** A signed-in person on a page outside the app's header: the way back to the app. */
 export const BackToTheApp = () => {

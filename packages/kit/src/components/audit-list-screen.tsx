@@ -3,7 +3,6 @@
 import {
     Anchor,
     Button,
-    Container,
     Group,
     NativeSelect,
     Stack,
@@ -25,11 +24,27 @@ import {
     auditWireActorLabel,
 } from '../core/audit-list'
 import { formatInstant } from '../core/time-zone'
+import { ScreenRoot, useScreenParts, type ScreenLayoutProps, type ScreenParts } from './parts'
 import { useDisplayTimeZone } from './time-zone'
 
 /** The earliest and latest day a day filter takes (`parseAuditListQuery` refuses the rest). */
 const FIRST_DAY = '1970-01-01'
 const LAST_DAY = '9998-12-31'
+
+/** `AuditListScreen`'s props: its own, and the layout keys (`ScreenLayout`) with `headingId`. */
+export interface AuditListScreenProps extends ScreenLayoutProps {
+    rows: readonly AuditListItem[]
+    query: AuditListQuery
+    groups: ReadonlyArray<Pick<AuditGroup, 'id' | 'owner'>>
+    /** The people the actor filter offers; an empty list hides the filter (unless one is already chosen). */
+    actors: ReadonlyArray<{ id: string; label: string }>
+    hasMore: boolean
+    loading?: boolean
+    /** The server refused or could not be reached: said above the rows, which are kept. */
+    failed?: boolean
+    onLoadMore: () => Promise<void>
+    onQueryChange: (query: AuditListQuery) => void
+}
 
 /**
  * A team's activity (safeinsights/sssb#473): the audit rows a server loaded with `loadAuditPage`, with the filters
@@ -49,20 +64,11 @@ export function AuditListScreen({
     failed = false,
     onLoadMore,
     onQueryChange,
-}: {
-    rows: readonly AuditListItem[]
-    query: AuditListQuery
-    groups: ReadonlyArray<Pick<AuditGroup, 'id' | 'owner'>>
-    /** The people the actor filter offers; an empty list hides the filter (unless one is already chosen). */
-    actors: ReadonlyArray<{ id: string; label: string }>
-    hasMore: boolean
-    loading?: boolean
-    /** The server refused or could not be reached: said above the rows, which are kept. */
-    failed?: boolean
-    onLoadMore: () => Promise<void>
-    onQueryChange: (query: AuditListQuery) => void
-}) {
+    headingId,
+    ...layout
+}: AuditListScreenProps) {
     const t = useTranslations('auditList')
+    const parts = useScreenParts(layout)
     const [loadingMore, setLoadingMore] = useState(false)
     const filtered = auditListQueryString(query) !== ''
     const status = useRef<HTMLDivElement>(null)
@@ -76,10 +82,15 @@ export function AuditListScreen({
     }, [loadingMore, hasMore])
 
     return (
-        <Container component="main" size="lg" py="xl">
+        <ScreenRoot parts={parts} size="lg">
             <Stack gap="lg">
-                <Title order={1}>{t('title')}</Title>
+                {headingId === undefined ? (
+                    <Title order={1} {...parts.part('heading')}>
+                        {t('title')}
+                    </Title>
+                ) : null}
                 <Filters
+                    parts={parts}
                     query={query}
                     groups={groups}
                     actors={actors}
@@ -93,7 +104,7 @@ export function AuditListScreen({
                         {t('failed')}
                     </Text>
                 ) : null}
-                <Rows rows={rows} />
+                <Rows rows={rows} parts={parts} />
                 {/* Always there, so a screen reader hears what changes inside it. */}
                 <div role="status" tabIndex={-1} ref={status} data-testid="audit-list-status">
                     <Text size="sm" c="gray.7">
@@ -110,6 +121,7 @@ export function AuditListScreen({
                     <Button
                         variant="light"
                         data-testid="audit-list-load-more"
+                        {...parts.button('secondary')}
                         // Not `disabled`, which would drop the focus of whoever pressed it.
                         aria-disabled={loadingMore}
                         onClick={() => {
@@ -123,16 +135,18 @@ export function AuditListScreen({
                     </Button>
                 ) : null}
             </Stack>
-        </Container>
+        </ScreenRoot>
     )
 }
 
 function Filters({
+    parts,
     query,
     groups,
     actors,
     onQueryChange,
 }: {
+    parts: ScreenParts
     query: AuditListQuery
     groups: ReadonlyArray<Pick<AuditGroup, 'id' | 'owner'>>
     actors: ReadonlyArray<{ id: string; label: string }>
@@ -230,7 +244,7 @@ function Filters({
                     value={draft.q ?? ''}
                     onChange={(event) => field('q', event.currentTarget.value)}
                 />
-                <Button type="submit" data-testid="audit-list-apply">
+                <Button type="submit" data-testid="audit-list-apply" {...parts.button('primary')}>
                     {t('apply')}
                 </Button>
                 {/* Always there: a button that vanishes when pressed would take the focus with it. */}
@@ -239,6 +253,7 @@ function Filters({
                     variant="subtle"
                     color="gray"
                     data-testid="audit-list-clear"
+                    {...parts.button('secondary')}
                     onClick={() => {
                         // What was typed and not applied goes too, even when the applied query is already empty.
                         setDraft({})
@@ -253,7 +268,7 @@ function Filters({
     )
 }
 
-function Rows({ rows }: { rows: readonly AuditListItem[] }) {
+function Rows({ rows, parts }: { rows: readonly AuditListItem[]; parts: ScreenParts }) {
     const t = useTranslations('auditList')
     const locale = useLocale()
     const timeZone = useDisplayTimeZone()
@@ -262,7 +277,7 @@ function Rows({ rows }: { rows: readonly AuditListItem[] }) {
     if (rows.length === 0) return null
     return (
         <Table.ScrollContainer minWidth={420}>
-            <Table data-testid="audit-list-table" verticalSpacing="sm">
+            <Table data-testid="audit-list-table" verticalSpacing="sm" {...parts.part('table')}>
                 <VisuallyHidden component="caption">{t('title')}</VisuallyHidden>
                 <Table.Thead>
                     <Table.Tr>
