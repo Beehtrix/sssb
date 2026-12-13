@@ -13902,8 +13902,9 @@ here:
   page starts to unload** (the review's second Fable pass). A click there can make a request whose answer reloads the
   page (the held-jobs flag, a person's row), and only a switch and a world start hand the engine a promise that never
   settles; at replay speed the next step would otherwise run on the document being replaced, and its marker move past a
-  step whose script never ran on the new one. The marker already points past the advance, so the new page carries on;
-  once the unload begins, the marker freezes and the driver holds, as for any step.
+  step whose script never ran on the new one. The marker already points past the advance, so the new page carries on.
+  A `beforeunload` that then does not unload (a replayed link answered with a download) leaves the veil up; Exit ends
+  the tour.
   The static demo, which never reloads, waits nothing. Rejected: a host-side "a reload is coming" signal on
   `TourStageSource` (a contract change in a file another slice owned, for the same effect); no wait (a replay through
   the flag's step would lose the step after it). A replay also waits, at most 5 s, for a host that has just reloaded to
@@ -13929,27 +13930,24 @@ here:
   server's reset and reload take tens of seconds); no deadline, Exit alone (a host that stalls would hold the
   walkthrough gate for ever).
 - **The resume marker records how far a step's script got, action by action, not only that it finished** (#567,
-  `ran: { idx, done, at }`). `runScript` gained `from` and `onProgress` (`driver.ts`, outside the slice's planned files
-  but touched by no slice in this wave). A remount on the same page load, at the same place, carries on after the
-  actions already run. A script whose own navigation remounts the engine does so before it finishes, so a flag set
-  only when the script ends would never be set, and the remount would re-run the navigation, and loop. A press is
-  recorded just before it lands (`onPress`, `ran.pressed`), since a press that remounts the engine does so before its
-  action finishes; a remount on the same page after such a press carries on after it wherever it moved the page. A new
-  page load does so only when the old page began to unload within a second of the press, the driver not paused
-  (`ran.unloadedAfterPress`, stamped on `beforeunload`): that press is what loaded the new document. The server
-  walkthrough showed why: the showcase's nav items are plain links there, so step 8's `click nav-dashboard` loads a new
-  document while the viewer's Next still waits for the script, and the new page ran the script from the top and pressed
-  it again, reloading every 300 ms. From that `beforeunload` the marker is frozen (the old page runs on for a moment, and
-  its script's progress would otherwise overwrite the stamp) and the driver held, so no step goes on on the document
-  being replaced; a page still there 2.5 s later did not unload (a download, a 204), and the latest marker the tour moved
-  to meanwhile is written and the tour goes on. After any other reload (the viewer's own, a press the prompt was
-  holding), or once the page has moved without such a press, the script runs from the top, as before: the reload has
-  lost whatever state its earlier actions left (a typed field, an open panel). Rejected: honouring a bare press record
-  across page loads (the old page's next write replaces it before the new page reads it, and a press long past would be
-  blamed for a reload it did not make, as the third review round showed). Rejected: `ran` as "the script finished" (does not break the
-  loop); recording an action only once it finishes (a press that remounts the engine is never recorded, and loops, as
-  the review reproduced); skipping the rest of the script on any same-page remount (loses the actions after the
-  remount).
+  `ran: { idx, done, at, pressed, navigated }`). `runScript` gained `from`, `onProgress` and `onPress` (`driver.ts`,
+  outside the slice's planned files but touched by no slice in this wave). A remount on the same page load carries on
+  after the actions already run: at the same place, or after a press that had just landed (a press that remounts the
+  engine does so before its action finishes, so a record made only when an action ends would never be made, and the
+  remount would press again, and loop). A press that loads another document (a link the app did not take over, read from
+  the click's `defaultPrevented` once it is dispatched) is the script's last act on that page: the driver stops the
+  script there, the engine stops driving the page, and the marker says `navigated`, so the new page load carries on
+  after it. The server walkthrough showed why: the showcase's nav items are plain links there, so step 8's
+  `click nav-dashboard` loads a new document while the viewer's Next still waits for the script, and the new page ran
+  the script from the top and pressed it again, reloading every 300 ms. After any other reload (the viewer's own, a
+  world change's), or once the page has moved without such a press, the script runs from the top, as before: the reload
+  has lost whatever state its earlier actions left (a typed field, an open panel). Rejected: `ran` as "the script
+  finished" (does not break the loop); a bare press record honoured on a new page load (the old page's next write
+  replaces it before the new page reads it, and a press long past is blamed for a reload it did not make); stamping the
+  marker on `beforeunload` and freezing it, with a timer to tell a page that stays (built, then dropped after review: a
+  navigation slower than the timer brings the loop back, and the freeze shares the driver's pause with the guard's
+  prompt). The server walkthrough also presses Next again when a step's own reload (a team switch, such a link) lost the
+  viewer's press with the old page, as a viewer would.
 - **A repeated Next drops the later steps' baselines** (#578). It keeps its own step's (the union of its presses'
   windows), and the steps after it take theirs again when they are reached, so a later step's window starts after
   whatever the repeat made. Since Back across an advance now rebuilds the world, a repeated Next is rare (a refused
