@@ -13,6 +13,15 @@ import { tours } from '../../src/app-config/tours'
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
 const TOUR = tours.find((tour) => tour.id === 'ticket-end-to-end')!
 const LINK = '[data-testid="nav-dashboard"]'
+const TOUR_HAS_INTRO = TOUR.intro !== undefined
+/** Past the tour's opening page, when it has one: its Start is the bar's Next. */
+async function passIntro(page: Page) {
+    if (!TOUR_HAS_INTRO) return
+    await expect(page.getByTestId('tour-intro')).toBeVisible()
+    await page.getByTestId('tour-next').click()
+    await expect(page.getByTestId('tour-intro')).toHaveCount(0)
+}
+
 const STEP = TOUR.steps.findIndex((step) => step.script?.some((action) => action[0] === 'click' && action[1] === LINK))
 
 const clearance = (page: Page) =>
@@ -24,6 +33,7 @@ async function runTo(page: Page, last: number) {
     await page.getByTestId('tour-fast').click()
     await page.getByTestId('tour-problems').click()
     await page.getByTestId(`tour-start-${TOUR.id}`).click()
+    await passIntro(page)
     for (let step = 1; step < last; step += 1) {
         await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step))
         await page.getByTestId('tour-next').click()

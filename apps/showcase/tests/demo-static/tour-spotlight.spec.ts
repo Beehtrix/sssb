@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
+import { tours } from '../../src/app-config/tours'
 
 /**
  * The light (safeinsights/sssb#616): a spotlit target inside a stacking context of its own is still seen, because the
@@ -10,12 +11,22 @@ import { expect, type Page, test } from '@playwright/test'
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
 const TOUR = 'ticket-end-to-end'
 const TARGET = '[data-testid="tickets-card"]'
+const TOUR_HAS_INTRO = tours.find((tour) => tour.id === TOUR)?.intro !== undefined
+
+/** Past the tour's opening page, when it has one: its Start is the bar's Next. */
+async function passIntro(page: Page) {
+    if (!TOUR_HAS_INTRO) return
+    await expect(page.getByTestId('tour-intro')).toBeVisible()
+    await page.getByTestId('tour-next').click()
+    await expect(page.getByTestId('tour-intro')).toHaveCount(0)
+}
 
 async function toLitStep(page: Page) {
     await page.getByTestId('simulator-pill').click()
     await page.getByTestId('simulator-tab-tours').click()
     await page.getByTestId('tour-fast').click()
     await page.getByTestId(`tour-start-${TOUR}`).click()
+    await passIntro(page)
     await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '1')
     await page.getByTestId('tour-next').click()
     await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '2')
@@ -100,6 +111,7 @@ test('a target the app covers is a miss', async ({ page }) => {
     await page.getByTestId('tour-fast').click()
     await page.getByTestId('tour-problems').click()
     await page.getByTestId(`tour-start-${TOUR}`).click()
+    await passIntro(page)
     await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '1')
     await page.getByTestId('tour-next').click()
     await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '2')

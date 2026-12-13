@@ -282,7 +282,7 @@ describe('reveal', () => {
         // Frames at a screen's pace: happy-dom runs them back to back, where a moving target looks still between two.
         const raf = window.requestAnimationFrame
         window.requestAnimationFrame = ((callback: FrameRequestCallback) =>
-            setTimeout(() => callback(performance.now()), 16)) as typeof window.requestAnimationFrame
+            setTimeout(() => callback(performance.now()), 16)) as unknown as typeof window.requestAnimationFrame
         try {
             await reveal(cell)
         } finally {

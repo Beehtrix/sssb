@@ -1,5 +1,5 @@
 import path from 'node:path'
-import { expect, test } from '@playwright/test'
+import { expect, type Page, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
 
 /**
@@ -12,6 +12,15 @@ import { tours } from '../../src/app-config/tours'
 
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
 const TOUR = tours.find((tour) => tour.id === 'ticket-end-to-end')!
+const TOUR_HAS_INTRO = TOUR.intro !== undefined
+/** Past the tour's opening page, when it has one: its Start is the bar's Next. */
+async function passIntro(page: Page) {
+    if (!TOUR_HAS_INTRO) return
+    await expect(page.getByTestId('tour-intro')).toBeVisible()
+    await page.getByTestId('tour-next').click()
+    await expect(page.getByTestId('tour-intro')).toHaveCount(0)
+}
+
 const STEP = TOUR.steps.findIndex((step) =>
     step.script?.some((action) => action[0] === 'scrollTo' && action[1] === '[data-testid="webhook-endpoints-card"]'),
 )
@@ -27,6 +36,7 @@ test('the actions inside one card move the page at most once', async ({ page }) 
     await page.getByTestId('simulator-tab-tours').click()
     await page.getByTestId('tour-fast').click()
     await page.getByTestId(`tour-start-${TOUR.id}`).click()
+    await passIntro(page)
     for (let step = 1; step <= STEP; step += 1) {
         await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step))
         await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
