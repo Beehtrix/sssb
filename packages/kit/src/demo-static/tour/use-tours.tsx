@@ -145,6 +145,20 @@ function readStoredSpeed(): TourSpeed {
 }
 
 /**
+ * What an actor card keeps as each entry arrives (safeinsights/sssb#624), bounded and never losing its piece of work
+ * however long the card stays up: with a job, only the entries about it; without one, nothing more once the work is done
+ * (`actorWork` ends on its idle entry), the entries from the work's first one while it runs, and only the latest before
+ * it begins (an actor that tags nothing keeps its latest, its notes among them).
+ */
+export function heardNext(kept: readonly ActorLogEntry[], entry: ActorLogEntry, job: string | null): ActorLogEntry[] {
+    if (job !== null) return entry.job === job ? [...kept, entry].slice(-ACTOR_CARD_ENTRIES) : [...kept]
+    if (actorWork(kept, null).at(-1)?.idle === true) return [...kept]
+    const heard = [...kept, entry]
+    const start = heard.findIndex((each) => each.job !== undefined)
+    return (start < 0 ? heard : heard.slice(start)).slice(-ACTOR_CARD_ENTRIES)
+}
+
+/**
  * The page's actor hold and tour pace are one each, as the driver is (safeinsights/sssb#516): the engine that last set
  * one owns it, and an engine another mount idled clears neither, so its "no tour now" never undoes the driving engine's.
  */
@@ -699,6 +713,8 @@ export function useTours(
     const [expandRequest, setExpandRequest] = useState(0)
     // Back is replaying the tour to this step under the veil (safeinsights/sssb#614), or null.
     const [replayTo, setReplayTo] = useState<number | null>(null)
+    // The step a replay is running now: the hold is the one that step would have.
+    const [replayStep, setReplayStep] = useState(-1)
     const replayToRef = useRef<number | null>(null)
     useEffect(() => {
         replayToRef.current = replayTo
@@ -907,6 +923,17 @@ export function useTours(
     // is manual memoization the React Compiler cannot verify (it reports the module-level array as
     // "may be modified later"). `addMiss` above stays memoized because an effect depends on it.
 
+    /**
+     * Start a step's record of the cards it has put up (`heldActors`): none yet, but for the `showActor` actions among the
+     * first `ran` actions of its script, which a remount that carries on mid-script will not run again.
+     */
+    function markShown(stepIndex: number, script: readonly TourAction[] | undefined, ran: number) {
+        const actors = new Set<string>()
+        for (const action of (script ?? []).slice(0, ran)) if (action[0] === 'showActor') actors.add(action[1].actor)
+        shownActorsRef.current = { idx: stepIndex, actors }
+        setHoldTick((count) => count + 1)
+    }
+
     /** Take a show action's card down, and stop hearing its actor. */
     function closeCard() {
         actorLogOffRef.current?.()
@@ -918,7 +945,7 @@ export function useTours(
      * Put a show action's card up; an actor card hears its actor's log from this moment on (./actor-log-bus.ts), and then
      * lets the actor go, which the tour held until now (`heldActors`).
      */
-    function openCard(next: StageCard) {
+    function openCard(next: StageCard, stepIndex: number) {
         closeCard()
         // One card at a time: the cast switcher gives way.
         setCastStage(null)
@@ -927,12 +954,13 @@ export function useTours(
                 if (actor !== next.actor) return
                 setCard((current) =>
                     current?.variant === 'actor' && current.actor === actor
-                        ? { ...current, entries: [...current.entries, entry].slice(-ACTOR_CARD_ENTRIES) }
+                        ? { ...current, entries: heardNext(current.entries, entry, current.job?.id ?? null) }
                         : current,
                 )
             })
+            // Its step's card is up: that step lets the actor go (`heldActors`).
             const shown = shownActorsRef.current
-            if (shown.idx !== idxRef.current) shownActorsRef.current = { idx: idxRef.current, actors: new Set() }
+            if (shown.idx !== stepIndex) shownActorsRef.current = { idx: stepIndex, actors: new Set() }
             shownActorsRef.current.actors.add(next.actor)
             setHoldTick((count) => count + 1)
         }
@@ -1008,19 +1036,21 @@ export function useTours(
                     row.to.toLowerCase() === address.toLowerCase() &&
                     (subject === undefined || row.subject.includes(subject)),
             )
-            return email ? { open: () => openCard({ variant: 'email', email, match: request.match }) } : null
+            return email ? { open: () => openCard({ variant: 'email', email, match: request.match }, stepIndex) } : null
         }
         if (request.variant === 'job') {
             const job = await findJob(request.kind, stepIndex, phase)
             if (job === null || 'miss' in job) return job
-            return { open: () => openCard({ variant: 'job', job }) }
+            return { open: () => openCard({ variant: 'job', job }, stepIndex) }
         }
         const { actor, titleKey, job: kind, outside } = request.card
         if (kind === undefined)
-            return { open: () => openCard({ variant: 'actor', actor, titleKey, entries: [], job: null, outside }) }
+            return {
+                open: () => openCard({ variant: 'actor', actor, titleKey, entries: [], job: null, outside }, stepIndex),
+            }
         const job = await findJob(kind, stepIndex, phase)
         if (job === null || 'miss' in job) return job
-        return { open: () => openCard({ variant: 'actor', actor, titleKey, entries: [], job, outside }) }
+        return { open: () => openCard({ variant: 'actor', actor, titleKey, entries: [], job, outside }, stepIndex) }
     }
 
     // What the driver's stage actions (./driver.ts `StageBridge`) reach through, for one step of a tour and one of its
@@ -1141,6 +1171,8 @@ export function useTours(
         restoreSpeed()
         // Where the step begins (Back returns here without replaying), unless a remount carries on its script mid-way.
         if (from === 0) entriesRef.current = { ...entriesRef.current, [String(next)]: window.location.href }
+        // The step's own cards are yet to come, but for those a script carried on mid-way has already put up.
+        markShown(next, step.script, from)
         ranRef.current = { idx: next, done: from, at: window.location.href }
         // A Next still awaiting something when the story moved (a resume, Back to the tour) returns at its token check:
         // the new step starts with Next free.
@@ -1540,6 +1572,8 @@ export function useTours(
             }
             // The first step a resumed replay runs may carry on mid-script, after the actions it had already run (#567).
             const first = at === from ? scriptFrom : 0
+            setReplayStep(at)
+            markShown(at, step.script, first)
             if (first === 0) entriesRef.current = { ...entriesRef.current, [String(at)]: window.location.href }
             // A step carried on mid-script keeps its progress in the marker, so a second remount does not start it over.
             ranRef.current = first > 0 ? { idx: at, done: first, at: window.location.href } : null
@@ -1891,9 +1925,11 @@ export function useTours(
             if (!starting) ownedHold(settingsOwner, [])
             return
         }
+        // While Back replays, the step being replayed is the one whose hold applies: its actor must work, as it did.
+        const at = replayTo !== null && replayStep >= 0 ? replayStep : idx
         const shown = shownActorsRef.current
-        ownedHold(settingsOwner, heldActors(tour, idx, shown.idx === idx ? shown.actors : new Set()))
-    }, [tour, idx, starting, holdTick, settingsOwner])
+        ownedHold(settingsOwner, heldActors(tour, at, shown.idx === at ? shown.actors : new Set()))
+    }, [tour, idx, replayTo, replayStep, starting, holdTick, settingsOwner])
 
     // The tour's own pace (`TourDefinition.pace`) while it runs; the kit's once it ends.
     useEffect(() => {

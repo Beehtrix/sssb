@@ -20,7 +20,7 @@ afterEach(() => {
     setTourHold([])
 })
 
-async function mount(tick: () => Promise<void>, intervalMs: number) {
+async function mount(tick: () => Promise<void>, intervalMs: number, held?: () => Promise<boolean>) {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const container = document.createElement('div')
     document.body.append(container)
@@ -29,7 +29,14 @@ async function mount(tick: () => Promise<void>, intervalMs: number) {
         root.render(
             <NextIntlClientProvider locale="en" messages={enFramework}>
                 <MantineProvider>
-                    <ActorShell actor="fixture-tug" tick={tick} startPaused={false} intervalMs={intervalMs} inline />
+                    <ActorShell
+                        actor="fixture-tug"
+                        tick={tick}
+                        startPaused={false}
+                        intervalMs={intervalMs}
+                        inline
+                        {...(held ? { held } : {})}
+                    />
                 </MantineProvider>
             </NextIntlClientProvider>,
         )
@@ -56,6 +63,20 @@ describe('ActorShell, held by a tour', () => {
             setTourHold([])
         })
         await act(() => sleep(150))
+        expect(tick).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not start a second tick on release while one is asking the world', async () => {
+        setTourHold(['fixture-tug'])
+        const tick = vi.fn(async () => undefined)
+        // The world's answer takes a while, as a server host's request does.
+        await mount(tick, 1_000, () => sleep(300).then(() => false))
+        // The chain's tick starts at 1,000 ms and asks the world; let go while it waits.
+        await act(() => sleep(1_100))
+        await act(async () => {
+            setTourHold([])
+        })
+        await act(() => sleep(600))
         expect(tick).toHaveBeenCalledTimes(1)
     })
 

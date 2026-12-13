@@ -10,7 +10,7 @@ import type { Person } from '../../components/simulator/people-app'
 import enFramework from '../../i18n/messages/en.json'
 import type { TourDefinition } from './contracts'
 import { DEFAULT_PACE, driverSpeed, setDriverSpeed, tourPace } from './pace'
-import { actorWork, heldActors, type ToursHandle, useTours, viewersJob } from './use-tours'
+import { actorWork, heardNext, heldActors, type ToursHandle, useTours, viewersJob } from './use-tours'
 
 /**
  * The actor card and the pace (safeinsights/sssb#624, #579, #621): the tour holds an actor until its card is up, the card
@@ -48,6 +48,26 @@ vi.mock('@sssb/app-config/tours', () => ({
                     textKey: 'probe.two',
                     script: [['showActor', { actor: 'fixture-courier', titleKey: 'probe.actor' }]],
                 },
+            ],
+        },
+        {
+            // One actor shown twice, with a world to rebuild: Back replays the first showing while the second is still to
+            // come. The first step's script waits for that actor's work to be done.
+            id: 'actor-twice',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['showActor', { actor: 'fixture-worker', titleKey: 'probe.actor' }],
+                        ['expect', '[data-testid="tour-stage-actor"][data-done="true"]'],
+                    ],
+                    advance: [['pause', 10]],
+                },
+                { textKey: 'probe.two' },
+                { textKey: 'probe.one', script: [['showActor', { actor: 'fixture-worker', titleKey: 'probe.actor' }]] },
             ],
         },
     ] satisfies TourDefinition[],
@@ -98,12 +118,15 @@ afterEach(() => {
 })
 
 /** The engine over a world whose jobs the test controls; `onStart` is the app button the first step's Next presses. */
-async function mount(options: { jobs?: () => WorldJobLike[]; onStart?: () => void; speed?: string | null } = {}) {
+async function mount(
+    options: { jobs?: () => WorldJobLike[]; onStart?: () => void; speed?: string | null; snapshot?: boolean } = {},
+) {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     if (options.speed !== null) window.localStorage.setItem('app-simulator-tour-fast', options.speed ?? 'true')
     const handle = {} as { current: ToursHandle }
     function Probe() {
         handle.current = useTours({
+            ...(options.snapshot ? { onSnapshot: () => true } : {}),
             stage: {
                 people: () => [viewer],
                 viewpoint: () => viewer.key,
@@ -201,6 +224,25 @@ describe('one piece of an actor’s work (safeinsights/sssb#624)', () => {
     })
 })
 
+describe('what an actor card keeps as entries arrive (safeinsights/sssb#624)', () => {
+    const at = '2026-12-11T10:00:00.000Z'
+    const idle = { at, line: 'GET → 200 (0 actionable)', note: 'Idle', idle: true }
+    const work = (id: string) => ({ at, line: `POST /${id}`, note: `Worked ${id}`, job: id })
+    const feed = (job: string | null, entries: ActorLogEntry[]) =>
+        entries.reduce<ActorLogEntry[]>((kept, entry) => heardNext(kept, entry, job), [])
+    const idling = Array.from({ length: 200 }, () => idle)
+
+    it('keeps its piece of work however long the actor idles after it', () => {
+        expect(feed('j1', [...idling, work('j1'), work('j1'), ...idling])).toEqual([work('j1'), work('j1')])
+        const plain = feed(null, [...idling, work('j1'), ...idling, work('j2')])
+        expect(actorWork(plain, null)).toEqual([work('j1'), idle])
+    })
+
+    it('keeps no more than its cap before the work begins', () => {
+        expect(feed(null, idling).length).toBeLessThanOrEqual(50)
+    })
+})
+
 describe('whose job a show action takes (safeinsights/sssb#579)', () => {
     it("takes a job in the viewer's tenant and one of their teams, or a tenant-wide one, and nothing else", () => {
         expect(viewersJob(job('j', 'queued'), viewer)).toBe(true)
@@ -264,6 +306,9 @@ describe('the actor card on stage (safeinsights/sssb#624)', () => {
         await log('fixture-analyzer', { line: 'POST /j9 → 200 running', note: 'Claimed j9', job: 'j9' })
         await log('fixture-other', { line: 'POST /j1', note: 'Not its actor', job: 'j1' })
         expect(entries()).toEqual(['Claimed j1'])
+        // The actor polls on while the card stays up: its piece of work stays on the card.
+        for (let poll = 0; poll < 60; poll += 1) await log('fixture-analyzer', { line: 'GET /jobs → 200 (1 jobs)' })
+        expect(entries()).toEqual(['Claimed j1'])
 
         // Its job ends: the card follows it and says so.
         world[0] = job('j1', 'completed')
@@ -298,6 +343,67 @@ describe('the actor card on stage (safeinsights/sssb#624)', () => {
         })
         expect(heldByTour('fixture-courier')).toBe(false)
     }, 30_000)
+})
+
+describe('the hold across a resume and a replay (safeinsights/sssb#624)', () => {
+    it('lets the actor go when a remount carries a step on past its showActor', async () => {
+        // As after a press that loaded another page, mid-script: the step's showActor has run, and will not run again.
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'actor-plain',
+                idx: 1,
+                misses: [],
+                ran: { idx: 1, done: 1, at: window.location.href, navigated: true },
+            }),
+        )
+        await mount()
+        await until(() => step() === '2')
+        await act(() => sleep(100))
+        expect(heldByTour('fixture-courier')).toBe(false)
+    })
+
+    it("lets a replayed step's actor work though a later step shows it again", async () => {
+        // A fake actor: it works, then idles, only while the tour does not hold it.
+        const working = setInterval(() => {
+            if (heldByTour('fixture-worker')) return
+            publishActorLog('fixture-worker', {
+                at: '2026-12-11T10:00:00.000Z',
+                line: 'POST /w',
+                note: 'Work',
+                job: 'w1',
+            })
+            publishActorLog('fixture-worker', { at: '2026-12-11T10:00:01.000Z', line: 'GET', note: 'Idle', idle: true })
+        }, 40)
+        try {
+            const handle = await mount({ snapshot: true })
+            await act(async () => {
+                handle.current.tab!.onStart('actor-twice')
+            })
+            await until(() => byTestId('tour-stage-actor')?.getAttribute('data-done') === 'true')
+            await next()
+            await until(() => step() === '2')
+            await next()
+            await until(() => step() === '3')
+            // Back replays the first step, whose script waits for the actor's work: it must not be held there.
+            await act(async () => {
+                byTestId('tour-back')!.click()
+            })
+            await until(
+                () =>
+                    step() === '2' &&
+                    byTestId('tour-back') !== null &&
+                    !byTestId('tour-next')!.hasAttribute('data-loading'),
+                20_000,
+            )
+            await act(async () => {
+                byTestId('tour-exit')!.click()
+            })
+            expect(byTestId('tour-report')!.getAttribute('data-misses')).toBe('0')
+        } finally {
+            clearInterval(working)
+        }
+    }, 40_000)
 })
 
 describe('the pace (safeinsights/sssb#621)', () => {

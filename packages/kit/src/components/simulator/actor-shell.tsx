@@ -129,14 +129,21 @@ export function ActorShell({ actor, tick, startPaused, held, intervalMs, inline 
     useEffect(() => {
         heldRef.current = held
     }, [held])
+    // An autonomous tick is under way, from asking the world to the end of the tick it runs: a release then waits for it.
+    const autonomousRef = useRef(false)
     const autonomousTick = useCallback(async () => {
-        // An async wrapper turns a synchronous throw into a rejection, so both count as "not held".
-        const isHeld = await (async () => (await heldRef.current?.()) ?? false)().catch(() => false)
-        if (!mountedRef.current) return
-        // A running tour that will show this actor holds it until its card is up, so the card sees the work begin.
-        const tourHeld = heldByTour(actor)
-        setWorldHeld(isHeld || tourHeld)
-        if (!isHeld && !tourHeld) await runTickRef.current()
+        autonomousRef.current = true
+        try {
+            // An async wrapper turns a synchronous throw into a rejection, so both count as "not held".
+            const isHeld = await (async () => (await heldRef.current?.()) ?? false)().catch(() => false)
+            if (!mountedRef.current) return
+            // A running tour that will show this actor holds it until its card is up, so the card sees the work begin.
+            const tourHeld = heldByTour(actor)
+            setWorldHeld(isHeld || tourHeld)
+            if (!isHeld && !tourHeld) await runTickRef.current()
+        } finally {
+            autonomousRef.current = false
+        }
     }, [actor])
 
     // The chain: clear any pending timer, then (unless paused/unmounted) arm the next tick, which
@@ -173,7 +180,8 @@ export function ActorShell({ actor, tick, startPaused, held, intervalMs, inline 
         let wasHeld = heldByTour(actor)
         return watchTourHold(() => {
             const now = heldByTour(actor)
-            if (wasHeld && !now && !pausedRef.current && mountedRef.current && !tickingRef.current) {
+            // Not while a tick is under way (it may be asking the world): two hops would then run back to back.
+            if (wasHeld && !now && !pausedRef.current && mountedRef.current && !autonomousRef.current) {
                 if (timeoutRef.current) clearTimeout(timeoutRef.current)
                 timeoutRef.current = setTimeout(() => {
                     timeoutRef.current = null
