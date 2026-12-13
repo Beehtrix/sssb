@@ -9,7 +9,8 @@ import { withServiceCaller } from '../../../respond'
 /**
  * A worker with a result too large to post (a request body stops at 1 MB in a deployment) asks where to send it:
  * `{ sizeBytes }` answers 201 `{ upload }`. It sends the bytes to `upload` itself, then calls ./confirm. The upload's id
- * is the job's, so a job has one result however often this is asked, and a worker cannot store files without end.
+ * is the job's own, so the app knows it before any bytes arrive, and a job keeps one result, apart from confirms at the
+ * same instant: a worker that goes on uploading stores nothing more.
  * Authorized and looked up as the status report is: the caller's own org, and one of its own jobs, which must still be
  * open.
  */

@@ -1,5 +1,14 @@
 # @sssb/cdk
 
+## 0.26.0
+
+### Patch Changes
+
+- The storage bucket expires machine uploads that were never confirmed
+- A machine caller can send its token as `Authorization: Bearer` through the distribution
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.26.0/docs/releases/v0.26.0.md
+
 ## 0.25.0
 
 No changes in this release.

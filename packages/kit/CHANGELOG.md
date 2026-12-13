@@ -1,5 +1,22 @@
 # @sssb/kit
 
+## 0.26.0
+
+### Minor Changes
+
+- An audit row can commit with the change it describes
+- The simulated database refuses a transaction inside a transaction
+- A framework migration adds a column to the service keys
+
+### Patch Changes
+
+- A machine caller can upload a payload past the 1 MB request cap
+- A personal-data request moves only with its audit event
+- One named service key may verify a token with no audience
+- A machine caller can send its token as `Authorization: Bearer` through the distribution
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.26.0/docs/releases/v0.26.0.md
+
 ## 0.25.0
 
 ### Minor Changes
