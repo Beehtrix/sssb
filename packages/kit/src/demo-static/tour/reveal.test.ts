@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setDriverSpeed } from './pace'
-import { freeBand, inBand, isRevealed, pointUnderBar, reveal, topInset } from './reveal'
+import { bottomInset, coveredMiss, freeBand, inBand, isRevealed, pointUnderBar, reveal, topInset } from './reveal'
 
 /**
  * The free band and the one move (safeinsights/sssb#618, #634), against stubbed rects: happy-dom has no layout, so each
@@ -42,6 +42,7 @@ afterEach(() => {
     setDriverSpeed(1)
     document.body.replaceChildren()
     document.documentElement.style.removeProperty('scroll-padding-top')
+    document.documentElement.style.removeProperty('scroll-padding-bottom')
     document.elementsFromPoint = originalElementsFromPoint
 })
 
@@ -108,7 +109,7 @@ describe('reveal', () => {
         const scroll = vi.fn()
         target.scrollIntoView = scroll
         expect(isRevealed(target)).toBe(true)
-        expect(await reveal(target)).toEqual({ scrolled: false, underBar: false })
+        expect(await reveal(target)).toEqual({ scrolled: false, underBar: false, coveredBy: null })
         expect(scroll).not.toHaveBeenCalled()
     })
 
@@ -122,7 +123,7 @@ describe('reveal', () => {
             calls.push({ options, marginBottom: target.style.scrollMarginBottom })
             top = 400
         }) as typeof target.scrollIntoView
-        expect(await reveal(target)).toEqual({ scrolled: true, underBar: false })
+        expect(await reveal(target)).toEqual({ scrolled: true, underBar: false, coveredBy: null })
         expect(calls).toHaveLength(1)
         expect(calls[0]!.options.block).toBe('nearest')
         // The bar's height and a little air, while the move is made.
@@ -140,7 +141,7 @@ describe('reveal', () => {
             block = options.block
             top = 8
         }) as typeof target.scrollIntoView
-        expect(await reveal(target)).toEqual({ scrolled: true, underBar: false })
+        expect(await reveal(target)).toEqual({ scrolled: true, underBar: false, coveredBy: null })
         expect(block).toBe('start')
     })
 
@@ -149,7 +150,7 @@ describe('reveal', () => {
         // A sticky footer: no scroll moves it.
         const target = placed(() => rectOf(viewport() - 40, 40))
         target.scrollIntoView = vi.fn()
-        expect(await reveal(target)).toEqual({ scrolled: true, underBar: true })
+        expect(await reveal(target)).toEqual({ scrolled: true, underBar: true, coveredBy: 'bar' })
     })
 
     it('does not count a list whose last rows the bar covers, when most of it shows', async () => {
@@ -157,7 +158,7 @@ describe('reveal', () => {
         // A list in a panel that cannot scroll further: its foot is under the bar, three quarters of it shows.
         const list = placed(() => rectOf(viewport() - 76 - 300, 400))
         list.scrollIntoView = vi.fn()
-        expect(await reveal(list)).toEqual({ scrolled: true, underBar: false })
+        expect(await reveal(list)).toEqual({ scrolled: true, underBar: false, coveredBy: null })
     })
 
     it('says whether a point is under the bar, and keeps a reveal clear of the strip above it while it shows', () => {
@@ -183,7 +184,7 @@ describe('reveal', () => {
         const scroll = vi.fn()
         button.scrollIntoView = scroll
         expect(isRevealed(button)).toBe(true)
-        expect(await reveal(button)).toEqual({ scrolled: false, underBar: false })
+        expect(await reveal(button)).toEqual({ scrolled: false, underBar: false, coveredBy: null })
         expect(scroll).not.toHaveBeenCalled()
     })
 
@@ -201,7 +202,7 @@ describe('reveal', () => {
         })
         row.scrollIntoView = scroll as unknown as typeof row.scrollIntoView
         expect(isRevealed(row)).toBe(false)
-        expect(await reveal(row)).toEqual({ scrolled: true, underBar: false })
+        expect(await reveal(row)).toEqual({ scrolled: true, underBar: false, coveredBy: null })
         expect(scroll).toHaveBeenCalledTimes(1)
     })
 
@@ -222,7 +223,7 @@ describe('reveal', () => {
             calls.push({ block: options.block, marginTop: list.style.scrollMarginTop })
             shift = listTop + 490 - (barTop - 8) // nearest: its bottom just above the bar
         }) as typeof list.scrollIntoView
-        expect(await reveal(list)).toEqual({ scrolled: true, underBar: false })
+        expect(await reveal(list)).toEqual({ scrolled: true, underBar: false, coveredBy: null })
         // It fits the band between the top of the viewport and the bar: nearest, with no margin for the card's top.
         expect(calls).toEqual([{ block: 'nearest', marginTop: '8px' }])
     })
@@ -240,7 +241,7 @@ describe('reveal', () => {
             calls.push({ block: options.block, margin: tile.style.scrollMarginBottom })
             top = viewport() - 100
         }) as typeof tile.scrollIntoView
-        expect(await reveal(tile)).toEqual({ scrolled: true, underBar: false })
+        expect(await reveal(tile)).toEqual({ scrolled: true, underBar: false, coveredBy: null })
         expect(calls).toEqual([{ block: 'nearest', margin: '' }])
         // In its card, it is in view, though the bar is over it: the card is the tour's.
         expect(isRevealed(tile)).toBe(true)
@@ -325,7 +326,11 @@ describe('reveal', () => {
             }
         }) as typeof target.scrollIntoView
         const started = Date.now()
-        expect(await reveal(target, { instant: () => hurried })).toEqual({ scrolled: true, underBar: false })
+        expect(await reveal(target, { instant: () => hurried })).toEqual({
+            scrolled: true,
+            underBar: false,
+            coveredBy: null,
+        })
         expect(behaviors).toEqual(['smooth', 'auto'])
         expect(Date.now() - started).toBeLessThan(1_000)
     })
@@ -349,7 +354,7 @@ describe('reveal', () => {
                 top = 400
             }, 80)
         }) as typeof target.scrollIntoView
-        expect(await reveal(target)).toEqual({ scrolled: true, underBar: false })
+        expect(await reveal(target)).toEqual({ scrolled: true, underBar: false, coveredBy: null })
     })
 
     it("puts the app's own scroll-margin back when two reveals of one target overlap", async () => {
@@ -374,7 +379,132 @@ describe('reveal', () => {
         const target = placed(() => rectOf(0, 0, 0, 0))
         const scroll = vi.fn()
         target.scrollIntoView = scroll
-        expect(await reveal(target)).toEqual({ scrolled: false, underBar: false })
+        expect(await reveal(target)).toEqual({ scrolled: false, underBar: false, coveredBy: null })
         expect(scroll).not.toHaveBeenCalled()
+    })
+})
+
+/**
+ * An app's own pinned boxes at either edge (safeinsights/sssb#667). `elementsFromPoint` answers in paint order, topmost
+ * first, as a browser does; each stub below says what lies at a point.
+ */
+describe("an app's fixed and sticky bars", () => {
+    /** A box pinned with `position`, at a stubbed place. */
+    function pinned(where: () => DOMRect, position: 'fixed' | 'sticky', parent: Element = document.body): HTMLElement {
+        const el = document.createElement('div')
+        el.style.position = position
+        el.getBoundingClientRect = where
+        parent.append(el)
+        return el
+    }
+
+    it('does not count a header painted under the layer the target is in (a full-screen layer over a sticky header)', () => {
+        withBar(76)
+        const header = pinned(() => rectOf(0, 64, 0, window.innerWidth), 'sticky')
+        const layer = pinned(() => rectOf(0, viewport(), 0, window.innerWidth), 'fixed')
+        const control = document.createElement('button')
+        control.getBoundingClientRect = () => rectOf(22, 30)
+        layer.append(control)
+        // At the top edge: the layer's own surface first, then the header it covers, then the page.
+        document.elementsFromPoint = () => [layer, header, document.body, document.documentElement]
+        expect(topInset(control)).toBe(0)
+        expect(isRevealed(control)).toBe(true)
+    })
+
+    it('still counts a header painted over that layer, and a toolbar pinned inside it above the target', () => {
+        withBar(76)
+        const over = pinned(() => rectOf(0, 48, 0, window.innerWidth), 'fixed')
+        const layer = pinned(() => rectOf(0, viewport(), 0, window.innerWidth), 'fixed')
+        const toolbar = pinned(() => rectOf(0, 56, 0, window.innerWidth), 'sticky', layer)
+        const control = document.createElement('button')
+        control.getBoundingClientRect = () => rectOf(300, 30)
+        layer.append(control)
+        document.elementsFromPoint = () => [over, document.body]
+        expect(topInset(control)).toBe(48)
+        document.elementsFromPoint = () => [toolbar, layer, document.body]
+        expect(topInset(control)).toBe(56)
+    })
+
+    it('ends the free band at the top of a sticky footer that sits above the bar', () => {
+        withBar(76)
+        const barTop = viewport() - 76
+        const footer = pinned(() => rectOf(barTop - 56, 56, 0, window.innerWidth), 'sticky')
+        const target = placed(() => rectOf(barTop - 40, 30))
+        document.elementsFromPoint = (_x: number, y: number) =>
+            y >= barTop - 56 && y < barTop ? [footer, document.body] : [document.body]
+        expect(bottomInset(target)).toBe(barTop - 56)
+        expect(freeBand(target)).toEqual({ top: 0, bottom: barTop - 56 })
+        expect(isRevealed(target)).toBe(false)
+    })
+
+    it('scrolls a target under that footer clear of it, its margin sized by the footer and the bar', async () => {
+        withBar(76)
+        const barTop = viewport() - 76
+        const footer = pinned(() => rectOf(barTop - 56, 56, 0, window.innerWidth), 'sticky')
+        let top = barTop - 40
+        const target = placed(() => rectOf(top, 30))
+        document.elementsFromPoint = (_x: number, y: number) =>
+            y >= barTop - 56 && y < barTop ? [footer, document.body] : [document.body]
+        const margins: string[] = []
+        target.scrollIntoView = (() => {
+            margins.push(target.style.scrollMarginBottom)
+            top = 300
+        }) as typeof target.scrollIntoView
+        expect(await reveal(target)).toEqual({ scrolled: true, underBar: false, coveredBy: null })
+        expect(margins).toEqual([`${76 + 56 + 8}px`])
+    })
+
+    it('does not count a footer the target sits in, or one painted under the target’s layer', () => {
+        withBar(76)
+        const barTop = viewport() - 76
+        const footer = pinned(() => rectOf(barTop - 56, 56, 0, window.innerWidth), 'sticky')
+        const save = document.createElement('button')
+        save.getBoundingClientRect = () => rectOf(barTop - 46, 30)
+        footer.append(save)
+        document.elementsFromPoint = () => [save, footer, document.body]
+        expect(bottomInset(save)).toBe(barTop)
+        const layer = pinned(() => rectOf(0, viewport(), 0, window.innerWidth), 'fixed')
+        const inLayer = document.createElement('button')
+        inLayer.getBoundingClientRect = () => rectOf(barTop - 40, 30)
+        layer.append(inLayer)
+        document.elementsFromPoint = () => [layer, footer, document.body]
+        expect(bottomInset(inLayer)).toBe(barTop)
+        expect(isRevealed(inLayer)).toBe(true)
+    })
+
+    it("honours the root's scroll-padding-bottom in the decision, not only in the move", () => {
+        withBar(76)
+        document.documentElement.style.setProperty('scroll-padding-bottom', '140px')
+        document.elementsFromPoint = () => [document.body]
+        const target = placed(() => rectOf(viewport() - 120, 30))
+        expect(freeBand(target).bottom).toBe(viewport() - 140)
+        expect(isRevealed(target)).toBe(false)
+    })
+
+    it('names what still covers a target no scroll can move: the bar, a header or a footer', async () => {
+        withBar(76)
+        const barTop = viewport() - 76
+        const header = pinned(() => rectOf(0, 64, 0, window.innerWidth), 'fixed')
+        const footer = pinned(() => rectOf(barTop - 56, 56, 0, window.innerWidth), 'fixed')
+        document.elementsFromPoint = (_x: number, y: number) =>
+            y < 64
+                ? [header, document.body]
+                : y >= barTop - 56 && y < barTop
+                  ? [footer, document.body]
+                  : [document.body]
+        const stuck = (top: number) => {
+            const el = placed(() => rectOf(top, 30))
+            el.scrollIntoView = vi.fn()
+            return el
+        }
+        expect(await reveal(stuck(10))).toEqual({ scrolled: true, underBar: false, coveredBy: 'header' })
+        expect(await reveal(stuck(barTop - 40))).toEqual({ scrolled: true, underBar: false, coveredBy: 'footer' })
+        expect(await reveal(stuck(viewport() - 40))).toEqual({ scrolled: true, underBar: true, coveredBy: 'bar' })
+    })
+
+    it('words each as the miss a script records', () => {
+        expect(coveredMiss('bar')).toBe('under the tour bar')
+        expect(coveredMiss('header')).toBe('under a fixed header')
+        expect(coveredMiss('footer')).toBe('under a fixed footer')
     })
 })

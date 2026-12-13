@@ -81,6 +81,42 @@ describe('the driver and the tour bar', () => {
         expect(misses).toEqual([{ action: 'expect', target: '#footer (under the tour bar)' }])
     })
 
+    it("records a target an app's fixed header or footer covers as that, not as the bar (safeinsights/sssb#667)", async () => {
+        setUp()
+        const barTop = viewport() - 76
+        const header = placed(() => rectOf(0, 64, 0, window.innerWidth), {}, 'header')
+        header.style.position = 'fixed'
+        const footer = placed(() => rectOf(barTop - 56, 56, 0, window.innerWidth), {}, 'footer')
+        footer.style.position = 'fixed'
+        const original = document.elementsFromPoint
+        document.elementsFromPoint = (_x: number, y: number) =>
+            y < 64
+                ? [header, document.body]
+                : y >= barTop - 56 && y < barTop
+                  ? [footer, document.body]
+                  : [document.body]
+        try {
+            const top = placed(() => rectOf(10, 30), { id: 'top' })
+            top.scrollIntoView = vi.fn()
+            const foot = placed(() => rectOf(barTop - 40, 30), { id: 'foot' })
+            foot.scrollIntoView = vi.fn()
+            const misses: TourMiss[] = []
+            await runScript(
+                [
+                    ['click', '#top'],
+                    ['click', '#foot'],
+                ],
+                (miss) => misses.push(miss),
+            )
+            expect(misses).toEqual([
+                { action: 'click', target: '#top (under a fixed header)' },
+                { action: 'click', target: '#foot (under a fixed footer)' },
+            ])
+        } finally {
+            document.elementsFromPoint = original
+        }
+    })
+
     it('looks again at a target the bar covers while the page is still growing, and presses it once it is clear', async () => {
         setUp()
         // A page whose lists are still loading: too short to scroll the target clear at first, long enough a moment later.
