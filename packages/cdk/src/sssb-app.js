@@ -14,6 +14,7 @@ import { databaseNameFor, SLUG } from './database-name.js'
 import { forwardedHostSource } from './forwarded-host.js'
 import { authEnvironment } from './auth-tenancy.js'
 import { uiEnvironment } from './display-time-zone.js'
+import { MACHINE_UPLOAD_STAGED_EXPIRY_DAYS, MACHINE_UPLOAD_STAGED_PREFIX } from './machine-upload-lifecycle.js'
 import { PERSONAL_DATA_COPY_EXPIRY_DAYS, PERSONAL_DATA_COPY_PREFIX } from './personal-data-lifecycle.js'
 import { portsEnvironment } from './optional-ports.js'
 import { assertUiTheme } from './theme-tokens.js'
@@ -531,10 +532,11 @@ export class SssbApp extends Construct {
         // its logical id, is the same whenever it exists (the stateful logical ids snapshot). Switching an existing
         // deployment to `none` or `s3-compatible` removes it from the stack: in production its removal policy retains it, orphaned with
         // its objects; elsewhere it is emptied and deleted, as on the stack's own deletion.
-        // Its one lifecycle rule is a backstop for copies of a person's data (safeinsights/sssb#388): a copy whose export
+        // Its first lifecycle rule is a backstop for copies of a person's data (safeinsights/sssb#388): a copy whose export
         // row a database restore lost is deleted by nothing else, so everything under `personal-data/` expires a little
         // past a copy's life (./personal-data-lifecycle.js). A non-current version, should the bucket ever be versioned,
-        // goes a day after it stops being current, so a deleted copy does not linger as one. Nothing else in the bucket
+        // goes a day after it stops being current, so a deleted copy does not linger as one. The second expires a machine
+        // caller's upload that was never confirmed (./machine-upload-lifecycle.js). Nothing else in the bucket
         // expires: the erasure log (`personal-data-log/`) must outlive every backup.
         const storageBucket = storesObjects
             ? new aws_s3.Bucket(this, 'StorageBucket', {
@@ -547,6 +549,11 @@ export class SssbApp extends Construct {
                       {
                           prefix: PERSONAL_DATA_COPY_PREFIX,
                           expiration: cdk.Duration.days(PERSONAL_DATA_COPY_EXPIRY_DAYS),
+                          noncurrentVersionExpiration: cdk.Duration.days(1),
+                      },
+                      {
+                          prefix: MACHINE_UPLOAD_STAGED_PREFIX,
+                          expiration: cdk.Duration.days(MACHINE_UPLOAD_STAGED_EXPIRY_DAYS),
                           noncurrentVersionExpiration: cdk.Duration.days(1),
                       },
                   ],

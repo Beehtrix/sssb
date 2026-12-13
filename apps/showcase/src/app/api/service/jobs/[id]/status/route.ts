@@ -2,6 +2,8 @@ import { db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
 import { exportKeyPrefix, isJobStatus } from '@sssb/kit/core/jobs'
 import { jobForOrg, recordJobStatus } from '@sssb/kit/db/jobs'
+import { machineUploadsPrefix } from '@sssb/kit/server-lib/machine-upload'
+import { JOB_ARTIFACT } from '@/domain/job-artifacts'
 import { readJsonObject, requireUuidParam } from '../../../../respond'
 import { withServiceCaller } from '../../../respond'
 
@@ -28,8 +30,13 @@ export const POST = withServiceCaller<{ id: string }>(async ({ identity, actor, 
     // A caller-supplied resultKey is later signed verbatim by GET /api/jobs, and storage isolation
     // is purely by key convention — so the key MUST stay inside the caller's own ORG namespace
     // (export keys encode tenant AND org for exactly this): a planted foreign key would otherwise
-    // become a signed download of another org's — or tenant's — artifact.
-    if (resultKey !== undefined && !resultKey.startsWith(exportKeyPrefix(identity.tenantId, identity.orgId))) {
+    // become a signed download of another org's — or tenant's — artifact. So do the keys of the results this org
+    // uploaded itself (../artifact/confirm).
+    const own = [
+        exportKeyPrefix(identity.tenantId, identity.orgId),
+        machineUploadsPrefix(JOB_ARTIFACT, { tenantId: identity.tenantId, orgId: identity.orgId }),
+    ]
+    if (resultKey !== undefined && !own.some((prefix) => resultKey.startsWith(prefix))) {
         return Response.json({ error: 'invalid-payload' }, { status: 400 })
     }
 

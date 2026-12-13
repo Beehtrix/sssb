@@ -476,7 +476,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 193 subpaths your app may
+lists the 194 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
 other 161 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
@@ -1023,6 +1023,45 @@ the caller's team and an actor to authorize.
 
     Set `revoked_at` to end a key. To replace one, add the second, move the caller over, then revoke the first.
 
+- **A payload over 1 MB.** The 1 MB cap on a request body ("What `SssbApp`'s distribution decides for you", below) holds
+  for a machine as for a browser. The answer is a direct upload to the store: one `service/` route mints a target, the
+  caller sends its bytes there, and a second route confirms. `@sssb/kit/server-lib/machine-upload` does both halves, and
+  the showcase's `apps/showcase/src/app/api/service/jobs/[id]/artifact/` uses them for a job's result:
+
+    ```ts
+    const RESULTS = { name: 'results', contentType: 'application/gzip', maxBytes: 50 * 1024 * 1024 }
+
+    // POST …/results, after authorize(): { sizeBytes } answers { uploadId, upload }
+    const minted = await mintMachineUpload(storage, identity, RESULTS, { sizeBytes })
+    // POST …/results/confirm, after authorize(): { uploadId } answers the key of an object that will not change
+    const confirmed = await confirmMachineUpload(storage, identity, RESULTS, uploadId)
+    ```
+
+    - Each answers `{ ok: true, … }`, or `{ ok: false, reason }` for your route to turn into a 400.
+    - The caller sends its bytes as `upload` says, within fifteen minutes: when `upload.method` is `PUT`, a `PUT` of the
+      raw bytes with `upload.headers`; otherwise a `multipart/form-data` POST of every one of `upload.fields`, then the
+      bytes as `file`. Which of the two is your store's setting, so a caller handles both.
+    - Confirming again gives the same answer, so a caller may retry. Record `uploadId` under a unique constraint with
+      what you make of the object, so that is done once.
+    - Nothing here counts uploads, so a caller can go on storing objects. Where the payload belongs to a row you already
+      have (a job's result), mint with that row's id, `{ sizeBytes, uploadId: job.id }`, and confirm with it too: the row
+      then has one upload, however often the caller asks, and the caller sends you no id. The showcase's routes do.
+    - A confirmed object stays until you delete it, with `deleteMachineUpload(storage, identity, RESULTS, uploadId)`: when
+      you are done with it, and in your `erase` hook if it can hold personal data.
+    - Confirm copies the object inside its own request, which a deployment ends at 30 seconds. Nobody has measured how
+      large a copy fits, so confirm one at your ceiling before you rely on it (cutover row `machine-upload`). The helper
+      refuses a ceiling over 1 GB.
+    - Under `pnpm dev` the target is a route of your own app, `/api/storage-upload`, which the generated app does not
+      have: copy the showcase's `apps/showcase/src/app/api/storage-upload/route.ts`, with your own ceilings in place of
+      the two it imports. The bytes then pass through your
+      proxy, where Next takes 10 MB of a body, so a larger ceiling also needs `experimental.proxyClientMaxBodySize` in
+      `next.config.ts`.
+    - An upload nobody confirmed is expired after 2 days by a rule `SssbApp` puts on its bucket. A bucket of your own
+      needs the same rule on `machine-uploads-staged/`.
+    - A caller you cannot change, and that posts more than 1 MB, cannot be served behind the distribution. An API Gateway
+      in front of your server would only raise the cap to what a Lambda takes, a few megabytes, at the cost the recipe
+      above describes.
+
 - **A caller that cannot send `aud`.** A partner's existing system may sign tokens with no audience and not be yours to
   change. Name its key, and only that key, with the reason:
 
@@ -1433,7 +1472,8 @@ addendum of that date.
     - For any other region, give the stack an explicit `env`. The construct then puts that function in a us-east-1
       stack of its own, `edge-<region>-…`, carrying your stack's tags, so bootstrap us-east-1 too.
     - Deploy by naming your stack, which deploys that one first, or with `--all`.
-    - A request body is capped at 1 MB; a larger one answers 413.
+    - A request body is capped at 1 MB, whoever sends it; a larger one answers 413. A browser's file goes straight to the
+      store (`createUploadTarget`), and so does a machine's large payload ("Machines that call your app: service keys").
 - **The visitor's host and address.** CloudFront sends the server the Function URL's own `Host`. A CloudFront Function
   therefore sets `x-forwarded-host` (and `x-forwarded-port`) from the request the visitor made, and
   `x-sssb-viewer-address` from the address CloudFront took from the connection, overwriting anything the visitor sent
