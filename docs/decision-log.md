@@ -14325,7 +14325,7 @@ statements of this log's own among them:
   workspaces, which start from the committed seed. It and `notesRecipe` now start from the lockfile the multi-app workspace
   has just installed, and fail if they resolve a third-party version it does not hold (safeinsights/sssb#701).
 - **Rejected.** Another length for the guard, which only moves the window. Waiting for the cutoff, which keeps the fresh
-  resolution. Exempting the vendor, or leaving the guard out of the recipes, which prove that `@sssb/*` is exempt from it.
-- **What is given up.** The recipe was the one install that met each day's newest third-party versions, and so could show
-  a break in them before an adopter met it. It did so only when a pull request or a release happened to run, and stopped
-  that instead.
+  resolution. Exempting the vendor, or leaving the guard out of the recipes, which install under it as an adopter does.
+- **What is given up.** The recipes were the installs that resolved everything afresh, and so could show a break in a new
+  third-party version before an adopter met it. They did so only when a pull request or a release happened to run, and
+  stopped that instead.
