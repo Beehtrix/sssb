@@ -14052,22 +14052,22 @@ Decisions made here, each with what it rejected:
   scale the slower table to a few milliseconds (at Fast, 36 ms of rest around a click, from 24), so neither slows
   noticeably.
 - **Where the branch's static-demo growth went** (showcase, against `origin/main` at 0.24.0, 1,084,593 bytes, to this
-  slice's 1,128,606: +44,013). By slice, from the built file at each merge: S1, S2 and S7 together +8,717, S4 +7,266,
+  slice's 1,128,667: +44,074). By slice, from the built file at each merge: S1, S2 and S7 together +8,717, S4 +7,266,
   S3 +11,716, S8 +1,857, S5 +8,544 (`int-tour-polish` at 164a28e6 builds to 1,122,693; S5's entry gives no size),
-  S6 +5,913. By module, from a recorder of each module's rendered size (the build notes'
+  S6 +5,974. By module, from a recorder of each module's rendered size (the build notes'
   method: it ranks, it does not add up to the file), the largest growths are the engine (`use-tours.tsx`, +20.5 KB
   rendered), the light (`spotlight.tsx`, +9.9 KB, new), the overlay (`tour-overlay.tsx`, +9.0 KB), the reveal
   (`reveal.ts`, +8.6 KB, new), the stage (`tour-stage.tsx`, +3.3 KB), the Simulator panel (+3.2 KB), the actor-log bus
   (+2.7 KB), the actor card (+2.6 KB, new) and the driver (+2.3 KB). Every one is a feature of this branch; no new
   dependency arrived (the bundle's third-party modules are exactly main's) and no module grew without one, so
-  nothing was trimmed. S6's own +5,913 is the hold's frame messaging (the static demo carries it, though only the server
+  nothing was trimmed. S6's own +5,974 is the hold's frame messaging (the static demo carries it, though only the server
   host's frames use it), the speed control, and the engine's hold, filter and narrowing.
-- **The showcase's budget goes from 1126000 to 1161000, its rule of about 3% over what it measures** (it measures 1,128,606 at
-  the end of review, and 1161000 is 2.9% over that: 32,394 bytes of room). It sits below the unpruned demo (1,267,715 bytes with `pruneMantineCss()` taken
+- **The showcase's budget goes from 1126000 to 1161000, its rule of about 3% over what it measures** (it measures 1,128,667 at
+  the end of review, and 1161000 is 2.9% over that: 32,333 bytes of room). It sits below the unpruned demo (1,267,776 bytes with `pruneMantineCss()` taken
   out), so a pruning that stops still turns it red. Rejected: holding the budget by dropping the bar's speed control or
   the frame half of the hold (both are what the issues ask for).
 - **The starter's budget goes from 1120000 to 1130000, by its own rule** (`apps/starter/DEMO-SIZE.md`: room to grow to
-  the size of SSSB's showcase, rounded up; the starter measures 1,031,569, and 1,173,150 unpruned).
+  the size of SSSB's showcase, rounded up; the starter measures 1,031,627, and 1,173,208 unpruned).
 - **What review changed** (two Opus rounds). Round 1: the card kept the last 50 RAW entries and filtered them when it
   drew, so about 70 seconds of an idling actor pushed its work off the card, and a card with no job lost `data-done`;
   it now keeps what it shows as each entry arrives (`heardNext`: a job card only its job's entries; a card with no job
