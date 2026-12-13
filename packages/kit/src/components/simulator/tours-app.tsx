@@ -1,7 +1,8 @@
 'use client'
 
-import { Group, Stack, Switch, Text, UnstyledButton } from '@mantine/core'
+import { Group, SegmentedControl, Stack, Switch, Text, UnstyledButton } from '@mantine/core'
 import { useTranslations } from 'next-intl'
+import type { TourSpeed } from '../../demo-static/tour/pace'
 
 /** One registered tour, with its copy already resolved by the host (the seam carries keys, the host
  *  translates — the same contract every other app registration on this panel uses). */
@@ -15,10 +16,63 @@ export interface ToursAppProps {
     tours: TourListing[]
     /** The tour currently running, if any — its row says so, and the others are unavailable. */
     activeId: string | null
-    /** Preview speed: the ghost cursor stops pausing for a human to read. */
-    fast: boolean
-    onFastChange: (fast: boolean) => void
+    /** The viewer's speed (safeinsights/sssb#621): Slow, Normal, or Fast, where the ghost cursor stops pausing for a human
+     *  to read. */
+    speed: TourSpeed
+    onSpeedChange: (speed: TourSpeed) => void
+    /** Name a tour's problems (a target it did not find) in its bar and its report. Off by default: for the author,
+     *  never the viewer. The CI walkthrough reads the bar's and the report's counts either way. */
+    showProblems: boolean
+    onShowProblemsChange: (show: boolean) => void
     onStart: (id: string) => void
+}
+
+/**
+ * The speed control, on the Tours tab and on the tour bar: Slow, Normal and Fast. Each option carries a test id, Fast's
+ * the one the old Fast switch had (`fastTestId`), so a spec that chose Fast still does.
+ */
+export function TourSpeedControl({
+    value,
+    onChange,
+    testIdPrefix,
+    fastTestId,
+    label,
+    colors,
+}: {
+    value: TourSpeed
+    onChange: (speed: TourSpeed) => void
+    /** The control's test id, and its Slow and Normal options' (`<prefix>-slow`, `<prefix>-normal`). */
+    testIdPrefix: string
+    fastTestId: string
+    /** What names the control for a reader (the Tours tab shows a label; the bar has no room for one). */
+    label: string
+    /** Its colours on the dark surface it sits on: the root, the selected option's indicator, and the labels. */
+    colors: { root: string; indicator: string; label: string }
+}) {
+    const t = useTranslations('simulator')
+    const option = (speed: TourSpeed, testId: string, text: string) => ({
+        value: speed,
+        label: <span data-testid={testId}>{text}</span>,
+    })
+    return (
+        <SegmentedControl
+            size="xs"
+            aria-label={label}
+            data-testid={testIdPrefix}
+            value={value}
+            onChange={(next) => onChange(next as TourSpeed)}
+            styles={{
+                root: { background: colors.root },
+                indicator: { background: colors.indicator },
+                label: { color: colors.label },
+            }}
+            data={[
+                option('slow', `${testIdPrefix}-slow`, t('tourSpeedSlow')),
+                option('normal', `${testIdPrefix}-normal`, t('tourSpeedNormal')),
+                option('fast', fastTestId, t('tourSpeedFast')),
+            ]}
+        />
+    )
 }
 
 const tourActionStyle = {
@@ -42,7 +96,15 @@ const tourActionStyle = {
  * The tab renders only when the app registers at least one tour (@sssb/kit/demo-static/tour/use-tours), so
  * an adopter who registers none never sees it.
  */
-export function ToursApp({ tours, activeId, fast, onFastChange, onStart }: ToursAppProps) {
+export function ToursApp({
+    tours,
+    activeId,
+    speed,
+    onSpeedChange,
+    showProblems,
+    onShowProblemsChange,
+    onStart,
+}: ToursAppProps) {
     const t = useTranslations('simulator')
 
     return (
@@ -54,13 +116,27 @@ export function ToursApp({ tours, activeId, fast, onFastChange, onStart }: Tours
                 <Text size="xs" c="gray.5">
                     {t('toursHint')}
                 </Text>
+                <Group gap="xs" wrap="nowrap">
+                    <Text size="xs" c="gray.2">
+                        {t('toursSpeedLabel')}
+                    </Text>
+                    <TourSpeedControl
+                        value={speed}
+                        onChange={onSpeedChange}
+                        testIdPrefix="tour-speed"
+                        fastTestId="tour-fast"
+                        label={t('toursSpeedLabel')}
+                        colors={{ root: 'rgba(255,255,255,0.06)', indicator: '#373a40', label: '#f8f9fa' }}
+                    />
+                </Group>
                 <Switch
-                    label={t('toursFastLabel')}
-                    checked={fast}
+                    label={t('toursProblemsLabel')}
+                    description={t('toursProblemsHint')}
+                    checked={showProblems}
                     size="xs"
-                    styles={{ label: { color: '#f8f9fa' } }}
-                    data-testid="tour-fast"
-                    onChange={(event) => onFastChange(event.currentTarget.checked)}
+                    styles={{ label: { color: '#f8f9fa' }, description: { color: '#909296' } }}
+                    data-testid="tour-problems"
+                    onChange={(event) => onShowProblemsChange(event.currentTarget.checked)}
                 />
             </Stack>
 

@@ -1,0 +1,219 @@
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { TourMiss } from './contracts'
+import { CURSOR_ID, runScript } from './driver'
+import { setDriverSpeed } from './pace'
+
+/**
+ * The driver's reach (safeinsights/sssb#618, #634): every action reveals its target the least it takes, and a target the
+ * tour bar covers is a miss, its press never made. happy-dom has no layout, so each element says where it is.
+ */
+
+function rectOf(top: number, height = 40, left = 100, width = 200): DOMRect {
+    return {
+        top,
+        bottom: top + height,
+        left,
+        right: left + width,
+        width,
+        height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+    } as DOMRect
+}
+
+function placed(where: () => DOMRect, attrs: Record<string, string> = {}, tag = 'button'): HTMLElement {
+    const el = document.createElement(tag)
+    for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value)
+    el.getBoundingClientRect = where
+    document.body.append(el)
+    return el
+}
+
+const viewport = () => window.innerHeight
+
+function setUp() {
+    setDriverSpeed(0.02)
+    placed(() => rectOf(viewport() - 76, 76, 0, window.innerWidth), { 'data-testid': 'tour-bar' }, 'aside')
+    const cursor = placed(() => rectOf(0, 0, 0, 0), { id: CURSOR_ID }, 'div')
+    return { cursor }
+}
+
+afterEach(() => {
+    document.body.replaceChildren()
+    setDriverSpeed(1)
+})
+
+describe('the driver and the tour bar', () => {
+    it('presses a target in view without scrolling it', async () => {
+        setUp()
+        const target = placed(() => rectOf(300), { id: 'go' })
+        const scroll = vi.fn()
+        target.scrollIntoView = scroll
+        const clicks = vi.fn()
+        target.addEventListener('click', clicks)
+        const misses: TourMiss[] = []
+        await runScript([['click', '#go']], (miss) => misses.push(miss))
+        expect(misses).toEqual([])
+        expect(clicks).toHaveBeenCalledTimes(1)
+        expect(scroll).not.toHaveBeenCalled()
+    })
+
+    it('records a target stuck under the bar as a miss, and never presses it', async () => {
+        setUp()
+        // A sticky footer's button: no scroll takes it out from under the bar.
+        const target = placed(() => rectOf(viewport() - 50), { id: 'foot' })
+        target.scrollIntoView = vi.fn()
+        const clicks = vi.fn()
+        target.addEventListener('click', clicks)
+        const misses: TourMiss[] = []
+        await runScript([['click', '#foot']], (miss) => misses.push(miss))
+        expect(misses).toEqual([{ action: 'click', target: '#foot (under the tour bar)' }])
+        expect(clicks).not.toHaveBeenCalled()
+    })
+
+    it('records an expect whose element the bar covers as a miss: the viewer cannot see it', async () => {
+        setUp()
+        const footer = placed(() => rectOf(viewport() - 40), { id: 'footer' }, 'div')
+        footer.scrollIntoView = vi.fn()
+        const misses: TourMiss[] = []
+        await runScript([['expect', '#footer']], (miss) => misses.push(miss))
+        expect(misses).toEqual([{ action: 'expect', target: '#footer (under the tour bar)' }])
+    })
+
+    it('looks again at a target the bar covers while the page is still growing, and presses it once it is clear', async () => {
+        setUp()
+        // A page whose lists are still loading: too short to scroll the target clear at first, long enough a moment later.
+        let top = viewport() - 50
+        let grown = false
+        setTimeout(() => (grown = true), 500)
+        const target = placed(() => rectOf(top), { id: 'late' })
+        target.scrollIntoView = (() => {
+            if (grown) top = 300
+        }) as typeof target.scrollIntoView
+        const clicks = vi.fn()
+        target.addEventListener('click', clicks)
+        const misses: TourMiss[] = []
+        await runScript([['click', '#late']], (miss) => misses.push(miss))
+        expect(misses).toEqual([])
+        expect(clicks).toHaveBeenCalledTimes(1)
+    })
+
+    it('does not press a target the page moved under the bar after it was revealed', async () => {
+        const { cursor } = setUp()
+        let top = 300
+        const target = placed(() => rectOf(top), { id: 'drift' })
+        const clicks = vi.fn()
+        target.addEventListener('click', clicks)
+        // The cursor lands on it, and then the page shifts it down under the bar before the press.
+        new MutationObserver(() => {
+            if (cursor.style.opacity === '1') top = viewport() - 30
+        }).observe(cursor, { attributes: true })
+        const misses: TourMiss[] = []
+        await runScript([['click', '#drift']], (miss) => misses.push(miss))
+        expect(misses).toEqual([{ action: 'click', target: '#drift (under the tour bar)' }])
+        expect(clicks).not.toHaveBeenCalled()
+    })
+
+    it("presses the tour bar's own Simulator button, which is in the bar", async () => {
+        setUp()
+        const bar = document.querySelector('[data-testid="tour-bar"]')!
+        const button = document.createElement('button')
+        button.setAttribute('data-testid', 'tour-simulator')
+        button.getBoundingClientRect = () => rectOf(viewport() - 50, 30, 900, 100)
+        button.scrollIntoView = vi.fn()
+        bar.append(button)
+        const clicks = vi.fn()
+        button.addEventListener('click', clicks)
+        const misses: TourMiss[] = []
+        await runScript([['click', '[data-testid="tour-simulator"]']], (miss) => misses.push(miss))
+        expect(misses).toEqual([])
+        expect(clicks).toHaveBeenCalledTimes(1)
+    })
+
+    it('scrolls a target out of view once, clear of the bar', async () => {
+        setUp()
+        let top = 1200
+        const target = placed(() => rectOf(top), { id: 'far' })
+        const scroll = vi.fn((options: ScrollIntoViewOptions) => {
+            expect(options.block).toBe('nearest')
+            top = 400
+        })
+        target.scrollIntoView = scroll as unknown as typeof target.scrollIntoView
+        const clicks = vi.fn()
+        target.addEventListener('click', clicks)
+        const misses: TourMiss[] = []
+        await runScript(
+            [
+                ['click', '#far'],
+                ['click', '#far'],
+            ],
+            (miss) => misses.push(miss),
+        )
+        expect(misses).toEqual([])
+        expect(scroll).toHaveBeenCalledTimes(1)
+        expect(clicks).toHaveBeenCalledTimes(2)
+    })
+})
+
+describe('the driver and the Simulator panel', () => {
+    it('opens a collapsed panel that keeps its element in the page, hidden, before it picks a tab', async () => {
+        setUp()
+        // Collapsed, with a kept-mounted tab: the panel is in the page but not shown, and the pill is what opens it.
+        const panel = placed(() => rectOf(100, 400, 600, 300), { 'data-testid': 'simulator-panel' }, 'div')
+        panel.style.display = 'none'
+        const tab = placed(() => rectOf(120, 30, 620, 80), { 'data-testid': 'simulator-tab-mail' })
+        panel.append(tab)
+        const pill = placed(() => rectOf(300, 40, 600, 120), { 'data-testid': 'simulator-pill' })
+        pill.addEventListener('click', () => {
+            panel.style.display = 'flex'
+        })
+        const tabClicks = vi.fn()
+        tab.addEventListener('click', tabClicks)
+        const misses: TourMiss[] = []
+        await runScript([['panel', 'mail']], (miss) => misses.push(miss))
+        expect(misses).toEqual([])
+        expect(panel.style.display).toBe('flex')
+        expect(tabClicks).toHaveBeenCalledTimes(1)
+    })
+})
+
+describe('the driver and a press that loads another document', () => {
+    async function pressLink(attrs: Record<string, string>, prevent = false) {
+        setUp()
+        const link = placed(() => rectOf(300), { id: 'go', ...attrs }, 'a')
+        link.textContent = 'go'
+        link.addEventListener('click', (event) => {
+            if (prevent) event.preventDefault()
+        })
+        const after = vi.fn()
+        placed(() => rectOf(360), { id: 'after' }).addEventListener('click', after)
+        const presses: Array<[number, boolean]> = []
+        await runScript(
+            [
+                ['click', '#go'],
+                ['click', '#after'],
+            ],
+            () => undefined,
+            { onPress: (index, navigates) => presses.push([index, navigates]) },
+        )
+        return { presses, after }
+    }
+
+    it('says a link to another document leaves it, and runs nothing after it', async () => {
+        const { presses, after } = await pressLink({ href: '/elsewhere' })
+        expect(presses).toEqual([[0, true]])
+        expect(after).not.toHaveBeenCalled()
+    })
+
+    it.each([
+        ['a link the app takes over', { href: '/elsewhere' }, true],
+        ['a hash route', { href: '#/dashboard' }, false],
+        ['a link opened elsewhere', { href: '/elsewhere', target: '_blank' }, false],
+        ['a download', { href: '/file.zip', download: '' }, false],
+    ])('keeps the page for %s, and goes on', async (_what, attrs, prevent) => {
+        const { presses, after } = await pressLink(attrs, prevent)
+        expect(presses[0]).toEqual([0, false])
+        expect(after).toHaveBeenCalledTimes(1)
+    })
+})

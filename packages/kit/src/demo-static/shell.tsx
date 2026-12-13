@@ -15,7 +15,7 @@ import { SecurityScreen } from '../components/auth/security-screen'
 import { useSecondFactorStepUp } from '../components/auth/second-factor-step-up'
 import { SignInScreen } from '../components/auth/sign-in-screen'
 import { UserMenu } from '../components/auth/user-menu'
-import { SimulatorPanel, type SimulatorExtraTab } from '../components/simulator/simulator-panel'
+import { type CoachmarkSetting, SimulatorPanel, type SimulatorExtraTab } from '../components/simulator/simulator-panel'
 import type { ScrubResult } from '../components/simulator/errors-app'
 import type { HookDeliveryRow, HookEndpointRow } from '../components/simulator/hooks-app'
 import { DemoBanner } from '../components/demo-banner'
@@ -112,6 +112,19 @@ export interface DemoShellProps {
      * app's own glue.
      */
     notificationHref?: (item: NotificationItem) => string | null | undefined
+    /**
+     * Where the Simulator's first-visit coachmark sits, `false` for none, or a function of the route answering either,
+     * so the app can move it, or turn it off, on the pages where it covers its own layout (`CoachmarkSetting`). The
+     * route is the hash without its `#/`, query included, as `appRoute` reads it. Left out, the coachmark sits where it
+     * always has. The server's Simulator takes the same prop on `SimulatorHost`, with the page's pathname for a route.
+     */
+    coachmark?: CoachmarkSetting
+    /**
+     * Who the app's email comes from, as `Name <address>`: the From line of the email card a tour shows (`showEmail`).
+     * The static world sends from no configured address, so the app says who its email would come from. Left out, the
+     * card has no From line. The server's Simulator takes the same prop on `SimulatorHost`.
+     */
+    mailFrom?: string | undefined
 }
 
 /**
@@ -136,6 +149,8 @@ export function DemoShell({
     frame,
     appRoute,
     notificationHref,
+    coachmark,
+    mailFrom,
 }: DemoShellProps) {
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
@@ -220,6 +235,8 @@ export function DemoShell({
     }
 
     const tours = useTours({
+        // This world lives in the page: a reload rebuilds it from nothing, so a tour must not resume into it (#619).
+        worldSurvivesReload: false,
         onSnapshot: async (snapshot) => {
             const start = resolveWorldStart(snapshot, presets)
             if (start.kind === 'reset') world.resetWorld()
@@ -238,6 +255,7 @@ export function DemoShell({
             // Rebuilt each render, and read by the engine through the latest one: the world as it is now.
             mail: async () => world.mail.all,
             jobs: async () => world.jobs,
+            mailFrom,
         },
     })
 
@@ -744,6 +762,8 @@ export function DemoShell({
                 tours={tours.tab}
                 focus={tours.focus}
                 expandRequest={tours.expandRequest}
+                coachmark={coachmark}
+                route={route}
             />
             {tours.overlay}
         </div>

@@ -9,6 +9,7 @@ import { SimulatorHost, useSimulatorWorld } from '@sssb/kit/components/simulator
 import type { SimulatorExtraTab } from '@sssb/kit/components/simulator/simulator-panel'
 import { actors } from '@sssb/app-config/actors'
 import { tabs as appSimulatorTabs } from '@sssb/app-config/simulator'
+import { useMailFrom } from '@/components/mail-from'
 
 /**
  * This app's Simulator: SSSB's host (`@sssb/kit/components/simulator/simulator-host`, served by
@@ -27,6 +28,8 @@ export function SimulatorGlue({ locale, children }: { locale: string; children: 
 
 function SimulatorWithActors({ locale, children }: { locale: string; children: ReactNode }) {
     const t = useTranslations('simulator')
+    // Who the tour's email card says the app's email comes from.
+    const mailFrom = useMailFrom()
     // The registered tabs (Actors today) slot into the panel between Hooks and Errors. Their content is this app's
     // (ADR-0006); Actors is the only one, so a second would branch on `tab.id` below.
     const extraTabs: SimulatorExtraTab[] = useMemo(
@@ -40,7 +43,7 @@ function SimulatorWithActors({ locale, children }: { locale: string; children: R
         [t, locale],
     )
     return (
-        <SimulatorHost locale={locale} extraTabs={extraTabs}>
+        <SimulatorHost locale={locale} extraTabs={extraTabs} mailFrom={mailFrom}>
             {children}
         </SimulatorHost>
     )

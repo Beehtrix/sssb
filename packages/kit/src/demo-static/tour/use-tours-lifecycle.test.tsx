@@ -1,0 +1,1207 @@
+import { MantineProvider } from '@mantine/core'
+import { NextIntlClientProvider } from 'next-intl'
+import { act, useState } from 'react'
+import { createRoot } from 'react-dom/client'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import type { MailItem } from '../../components/simulator/mail-app'
+import type { Person } from '../../components/simulator/people-app'
+import enFramework from '../../i18n/messages/en.json'
+import { heldByTour } from '../../components/simulator/actor-log-bus'
+import * as driver from './driver'
+import { driverSpeed, setDriverSpeed } from './pace'
+import { useTours, type ToursHandle } from './use-tours'
+
+/**
+ * A tour's life around its steps: Back (safeinsights/sssb#614), a reload on a host whose world lives in the page
+ * (#619), a start that builds its world (#580), a remount part-way through a script (#567), a repeated Next's windows
+ * (#578), and an engine letting go (#582), with frames kept inert while the app's own controls stay drivable (R6).
+ */
+
+// The real driver, its entry point watched: which script the engine hands it.
+vi.mock('./driver', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('./driver')>()
+    return { ...actual, runScript: vi.fn(actual.runScript) }
+})
+
+const click = (testId: string) => ['click', `[data-testid="${testId}"]`] as ['click', string]
+
+vi.mock('@sssb/app-config/tours', () => ({
+    tours: [
+        {
+            // The first step's Next starts the page unloading (a server host's reload); the next step's script then runs on
+            // the outgoing page and finds nothing. The third step's script finds nothing either.
+            id: 'unload-miss',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', advance: [['click', '[data-testid="app-send"]']] },
+                { textKey: 'probe.two', script: [['click', '[data-testid="app-not-there"]']] },
+                { textKey: 'probe.one', script: [['click', '[data-testid="app-not-there-either"]']] },
+            ],
+        },
+        {
+            // A start world, and a later step that shows an actor at work: its actor is held from the start.
+            id: 'actor-hold',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            steps: [
+                { textKey: 'probe.one' },
+                { textKey: 'probe.two', script: [['showActor', { actor: 'probe-actor', titleKey: 'probe.title' }]] },
+            ],
+        },
+        {
+            // No start world, and its second step shows an actor at work: Back into that step stays off.
+            id: 'light-actor',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', script: [['click', '[data-testid="app-hash-a"]']] },
+                { textKey: 'probe.two', script: [['showActor', { actor: 'probe-actor', titleKey: 'probe.title' }]] },
+                { textKey: 'probe.one' },
+            ],
+        },
+        {
+            // Light Back: no step changes the world on Next; each script moves the hash route.
+            id: 'light',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', script: [['click', '[data-testid="app-hash-a"]']] },
+                { textKey: 'probe.two', script: [['click', '[data-testid="app-hash-b"]']] },
+            ],
+        },
+        {
+            // Replay Back: each of the first two steps changes the world on Next.
+            id: 'replay',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [['click', '[data-testid="app-go"]']],
+                    advance: [['click', '[data-testid="app-send"]']],
+                },
+                { textKey: 'probe.two', advance: [['click', '[data-testid="app-check"]']] },
+                { textKey: 'probe.one' },
+            ],
+        },
+        {
+            // A card on the step Back replays to: the first step's Next sends it, the second step shows it.
+            id: 'replay-card',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            steps: [
+                { textKey: 'probe.one', advance: [['click', '[data-testid="app-send"]']] },
+                {
+                    textKey: 'probe.two',
+                    script: [['showEmail', { to: 'person-a', subject: 'REF-7' }]],
+                    advance: [['click', '[data-testid="app-check"]']],
+                },
+                { textKey: 'probe.one' },
+            ],
+        },
+        {
+            // No start world to build again: Back is off across the first step's advance, on beyond it.
+            id: 'no-start',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', advance: [['click', '[data-testid="app-go"]']] },
+                { textKey: 'probe.two' },
+                { textKey: 'probe.one' },
+            ],
+        },
+        {
+            // #578: the first two steps send mail on Next; the third shows the first step's kind of email.
+            id: 'chain',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', advance: [['click', '[data-testid="app-send"]']] },
+                { textKey: 'probe.two', advance: [['click', '[data-testid="app-check"]']] },
+                { textKey: 'probe.one', script: [['showEmail', { to: 'person-a', subject: 'REF-E' }]] },
+            ],
+        },
+        {
+            // #567: a script of three actions, to be remounted part-way through.
+            id: 'progress',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['click', '[data-testid="app-go"]'],
+                        ['pause', 600],
+                        ['click', '[data-testid="app-check"]'],
+                    ],
+                },
+            ],
+        },
+        {
+            id: 'staged',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            steps: [{ textKey: 'probe.one', script: [['pause', 100]] }],
+        },
+        {
+            id: 'guarded',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [{ textKey: 'probe.one', advance: [['click', '[data-testid="app-go"]']] }, { textKey: 'probe.two' }],
+        },
+        {
+            // A replay through a switch: the first step's Next becomes person-a.
+            id: 'replay-switch',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            cast: [{ person: 'person-a', roleKey: 'probe.role' }],
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [['click', '[data-testid="app-go"]']],
+                    advance: [['switchTo', 'person-a']],
+                },
+                { textKey: 'probe.two' },
+                { textKey: 'probe.one' },
+            ],
+        },
+        {
+            // A resumed replay carried on mid-script: the script waits between its two presses.
+            id: 'replay-progress',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['click', '[data-testid="app-go"]'],
+                        ['expect', '[data-testid="never-there"]'],
+                        ['click', '[data-testid="app-check"]'],
+                    ],
+                    advance: [['click', '[data-testid="app-send"]']],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
+            // An opening page on a start world: Back from the first step comes back to it, the world built again.
+            id: 'intro-replay',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            intro: { textKey: 'probe.one' },
+            steps: [{ textKey: 'probe.one', script: [['click', '[data-testid="app-go"]']] }, { textKey: 'probe.two' }],
+        },
+        {
+            // A script whose first press is a link: to another document, or one the app takes over.
+            id: 'linking',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['click', '[data-testid="app-link"]'],
+                        ['click', '[data-testid="app-check"]'],
+                    ],
+                },
+            ],
+        },
+        {
+            id: 'soft-linking',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['click', '[data-testid="app-soft-link"]'],
+                        ['click', '[data-testid="app-check"]'],
+                    ],
+                },
+            ],
+        },
+        {
+            // #567: the script's first press moves the route and remounts the engine before the action finishes.
+            id: 'remounting',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['click', '[data-testid="app-nav"]'],
+                        ['click', '[data-testid="app-check"]'],
+                    ],
+                },
+            ],
+        },
+        {
+            id: 'cast',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            cast: [{ person: 'person-a', roleKey: 'probe.role' }],
+            steps: [{ textKey: 'probe.one', advance: [['switchTo', 'person-a']] }, { textKey: 'probe.two' }],
+        },
+    ],
+}))
+
+const messages = {
+    ...enFramework,
+    probe: { title: 'Probe', summary: 'Probe', one: 'One', two: 'Two', role: 'Has a part' },
+}
+
+const person: Person = {
+    key: 'person:person-a',
+    name: 'Ada',
+    email: 'ada@example.test',
+    role: 'member',
+    tenantSlug: 'harbor',
+    status: 'active',
+    hasAccount: true,
+    unreadMail: 0,
+}
+
+const email = (id: string, subject: string): MailItem => ({
+    id,
+    to: 'ada@example.test',
+    subject,
+    at: '2026-12-12T10:00:00.000Z',
+    html: `<p>${subject}</p>`,
+})
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+const byTestId = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+const step = () => byTestId('tour-progress')?.getAttribute('data-step') ?? null
+const stepMisses = () => byTestId('tour-bar')?.getAttribute('data-step-misses') ?? null
+const missTargets = () => [...document.querySelectorAll('[data-testid="tour-miss"]')].map((node) => node.textContent)
+const marker = () =>
+    JSON.parse(window.sessionStorage.getItem('app-simulator-tour') ?? 'null') as {
+        idx: number
+        replay?: { to: number }
+        ran?: { idx: number; done: number; pressed?: boolean; navigated?: boolean }
+    } | null
+
+/** Wait for the world rather than for a clock: a loaded machine runs the driver's timers late. */
+async function until(done: () => boolean, ms = 12_000) {
+    const deadline = Date.now() + ms
+    while (!done() && Date.now() < deadline) await act(() => sleep(25))
+}
+
+interface Mounted {
+    handle: { current: ToursHandle }
+    counts: { go: number; send: number; check: number; nav: number; link: number }
+    unmount: () => void
+}
+
+const cleanups: Array<() => void> = []
+afterEach(() => {
+    for (const cleanup of cleanups.splice(0).reverse()) cleanup()
+    window.sessionStorage.clear()
+    window.localStorage.removeItem('app-simulator-tour-fast')
+    window.localStorage.removeItem('app-simulator-tour-problems')
+    setDriverSpeed(1)
+    vi.mocked(driver.runScript).mockClear()
+    if (window.location.hash) window.location.hash = ''
+})
+
+/**
+ * The app under a tour and a host around it. The app's buttons count their presses (`onSend`, `onCheck` add to that);
+ * `app-hash-a` and `app-hash-b` move the hash route. `fast` runs at the CI walkthrough's speed.
+ */
+async function mount(
+    options: {
+        onSnapshot?: (snapshot: string) => void | boolean | Promise<void | boolean>
+        select?: (key: string) => Promise<boolean>
+        mail?: MailItem[]
+        onSend?: () => void
+        onCheck?: () => void
+        worldSurvivesReload?: boolean
+        frame?: 'plain' | 'app-inert'
+        fast?: boolean
+        /** The host's people arrive this long after it mounts (a server host's, with its first summary). */
+        peopleAfter?: number
+    } = {},
+): Promise<Mounted> {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    if (options.fast !== false) window.localStorage.setItem('app-simulator-tour-fast', 'true')
+    window.localStorage.setItem('app-simulator-tour-problems', 'true')
+    const counts = { go: 0, send: 0, check: 0, nav: 0, link: 0 }
+    const handle = {} as { current: ToursHandle }
+    const mail = options.mail ?? []
+    const mountedAt = Date.now()
+    function Probe() {
+        // `app-nav` moves the hash route and remounts the engine, as a host keyed by its route would.
+        const [generation, setGeneration] = useState(0)
+        return (
+            <Engine
+                key={generation}
+                onNav={() => {
+                    window.location.hash = '#/x'
+                    setGeneration((value) => value + 1)
+                }}
+            />
+        )
+    }
+    function Engine({ onNav }: { onNav: () => void }) {
+        handle.current = useTours({
+            ...(options.onSnapshot ? { onSnapshot: options.onSnapshot } : {}),
+            ...(options.worldSurvivesReload === undefined ? {} : { worldSurvivesReload: options.worldSurvivesReload }),
+            stage: {
+                people: () => (Date.now() - mountedAt >= (options.peopleAfter ?? 0) ? [person] : []),
+                viewpoint: () => null,
+                select: options.select ?? (async () => true),
+                mail: async () => [...mail],
+                jobs: async () => [],
+            },
+        })
+        return (
+            <>
+                <div data-testid="app-around-frame">
+                    <button type="button" data-testid="app-go" onClick={() => (counts.go += 1)} />
+                    {options.frame ? (
+                        <iframe
+                            title="frame"
+                            data-testid="app-frame"
+                            {...(options.frame === 'app-inert' ? { inert: true } : {})}
+                        />
+                    ) : null}
+                </div>
+                <button
+                    type="button"
+                    data-testid="app-send"
+                    onClick={() => {
+                        counts.send += 1
+                        options.onSend?.()
+                    }}
+                />
+                <button
+                    type="button"
+                    data-testid="app-check"
+                    onClick={() => {
+                        counts.check += 1
+                        options.onCheck?.()
+                    }}
+                />
+                {/* A link to another document, and one the app takes over (as a client-side router does). */}
+                <a data-testid="app-link" href="https://elsewhere.example.test/" onClick={() => (counts.link += 1)}>
+                    {messages.probe.one}
+                </a>
+                <a
+                    data-testid="app-soft-link"
+                    href="https://soft.example.test/"
+                    onClick={(event) => {
+                        event.preventDefault()
+                        counts.link += 1
+                    }}
+                >
+                    {messages.probe.two}
+                </a>
+                <button type="button" data-testid="app-hash-a" onClick={() => (window.location.hash = '#/a')} />
+                <button type="button" data-testid="app-hash-b" onClick={() => (window.location.hash = '#/b')} />
+                <button
+                    type="button"
+                    data-testid="app-nav"
+                    onClick={() => {
+                        counts.nav += 1
+                        onNav()
+                    }}
+                />
+                {handle.current.overlay}
+            </>
+        )
+    }
+    const container = document.createElement('div')
+    document.body.append(container)
+    const root = createRoot(container)
+    await act(async () => {
+        root.render(
+            <NextIntlClientProvider locale="en" messages={messages}>
+                <MantineProvider>
+                    <Probe />
+                </MantineProvider>
+            </NextIntlClientProvider>,
+        )
+    })
+    let mounted = true
+    const unmount = () => {
+        if (!mounted) return
+        mounted = false
+        act(() => root.unmount())
+        container.remove()
+    }
+    cleanups.push(unmount)
+    return { handle, counts, unmount }
+}
+
+async function start(mounted: Mounted, tourId: string) {
+    await act(async () => {
+        mounted.handle.current.tab!.onStart(tourId)
+    })
+    await until(() => step() === '1' && !driver.isDriving())
+}
+
+async function press(testId: string) {
+    await act(async () => {
+        byTestId(testId)!.click()
+    })
+}
+
+/** The scripts the driver was handed since the last clear, each by its first action and phase. */
+const scriptsRun = () =>
+    vi.mocked(driver.runScript).mock.calls.map(([script, , runOptions]) => ({
+        first: script?.[0] ?? null,
+        phase: runOptions?.phase ?? 'script',
+    }))
+
+describe('useTours, Back (safeinsights/sssb#614)', () => {
+    it('returns to a step whose Next changed nothing where it began, and runs only its script again', async () => {
+        window.location.hash = '#/start'
+        const mounted = await mount()
+        await start(mounted, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '2' && window.location.hash === '#/b' && !driver.isDriving())
+
+        const visited: string[] = []
+        const onHash = () => visited.push(window.location.hash)
+        window.addEventListener('hashchange', onHash)
+        cleanups.push(() => window.removeEventListener('hashchange', onHash))
+        vi.mocked(driver.runScript).mockClear()
+        await press('tour-back')
+        await until(() => step() === '1' && window.location.hash === '#/a' && !driver.isDriving())
+
+        // Back to where the step began, then the step's own script (which moves on to its place again), and nothing else.
+        expect(visited).toEqual(['#/start', '#/a'])
+        expect(scriptsRun()).toEqual([{ first: click('app-hash-a'), phase: 'script' }])
+        expect(byTestId('tour-replay-veil')).toBeNull()
+        expect(missTargets()).toEqual([])
+    })
+
+    it("builds the tour's start world again and replays to the step, under the veil", async () => {
+        let snapshots = 0
+        const mounted = await mount({
+            onSnapshot: () => {
+                snapshots += 1
+                mounted.counts.go = 0
+                mounted.counts.send = 0
+                mounted.counts.check = 0
+                return true
+            },
+        })
+        await start(mounted, 'replay')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        expect(mounted.counts).toMatchObject({ go: 1, send: 1, check: 1 })
+
+        await press('tour-back')
+        // The veil is up from the press, and Back is locked until it lifts.
+        expect(byTestId('tour-replay-veil')).not.toBeNull()
+        expect(byTestId('tour-back')!.hasAttribute('disabled')).toBe(true)
+        expect(marker()).toMatchObject({ replay: { to: 1 } })
+        await until(() => byTestId('tour-replay-veil') === null && step() === '2' && !driver.isDriving())
+
+        // The world was built again, and the first step replayed on it (its script, then its Next's advance); the step
+        // Back returned to has begun, and its own Next has not run.
+        expect(snapshots).toBe(2)
+        expect(mounted.counts).toMatchObject({ go: 1, send: 1, check: 0 })
+        expect(marker()).toMatchObject({ idx: 1 })
+        expect(marker()?.replay).toBeUndefined()
+        expect(missTargets()).toEqual([])
+        // And the story goes on from there as it did the first time.
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        expect(mounted.counts.check).toBe(1)
+    })
+
+    it("shows the step's own card again after the replay, never a row a later step made", async () => {
+        const mail: MailItem[] = [email('m-seed', 'Welcome')]
+        let sends = 0
+        const mounted = await mount({
+            mail,
+            onSnapshot: () => {
+                mail.splice(0, mail.length, email('m-seed', 'Welcome'))
+                return true
+            },
+            onSend: () => {
+                sends += 1
+                mail.unshift(email(`m-sent-${sends}`, 'REF-7 assigned to you'))
+            },
+            // The step's own Next sends another that matches as well.
+            onCheck: () => mail.unshift(email('m-later', 'REF-7 reopened')),
+        })
+        await start(mounted, 'replay-card')
+        await press('tour-next')
+        await until(() => byTestId('tour-stage-email') !== null)
+        await press('tour-stage-continue')
+        await until(() => step() === '3' && !driver.isDriving())
+
+        await press('tour-back')
+        await until(
+            () => step() === '2' && byTestId('tour-replay-veil') === null && byTestId('tour-stage-email') !== null,
+        )
+        expect(byTestId('tour-stage-email')!.textContent).toContain('REF-7 assigned to you')
+        expect(byTestId('tour-stage-email')!.textContent).not.toContain('REF-7 reopened')
+        expect(sends).toBe(2)
+        expect(missTargets()).toEqual([])
+    })
+
+    it('is off across a Next that changed the world, for a tour with no start world to build again', async () => {
+        const mounted = await mount()
+        await start(mounted, 'no-start')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        expect(byTestId('tour-back')!.hasAttribute('disabled')).toBe(true)
+        // The step before step 3 changed nothing on its Next: Back to it is light, so it is on.
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        expect(byTestId('tour-back')!.hasAttribute('disabled')).toBe(false)
+        await press('tour-back')
+        await until(() => step() === '2' && !driver.isDriving())
+        expect(mounted.counts.go).toBe(1)
+    })
+
+    it('carries on a replay a reload interrupted, from the step it reached, without building the world again', async () => {
+        // As a server host leaves it after the replay's first switch reloaded the page: step 2 is the replay's next.
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({ tourId: 'replay', idx: 1, misses: [], baselines: {}, replay: { to: 2 } }),
+        )
+        const onSnapshot = vi.fn(() => true)
+        const mounted = await mount({ onSnapshot })
+        await until(() => step() === '3' && byTestId('tour-replay-veil') === null && !driver.isDriving())
+        expect(onSnapshot).not.toHaveBeenCalled()
+        expect(mounted.counts).toMatchObject({ go: 0, send: 0, check: 1 })
+        expect(marker()).toMatchObject({ idx: 2 })
+        expect(marker()?.replay).toBeUndefined()
+    })
+
+    it('ends a replay whose start fails on the first step, with the miss', async () => {
+        let builds = 0
+        const mounted = await mount({ onSnapshot: () => (builds += 1) === 1 })
+        await start(mounted, 'replay')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        await press('tour-back')
+        await until(() => step() === '1' && byTestId('tour-replay-veil') === null && !driver.isDriving())
+        expect(stepMisses()).toBe('1')
+        expect(missTargets()).toEqual([expect.stringContaining('reset')])
+    })
+})
+
+describe('useTours, a replay and what runs around it (safeinsights/sssb#614)', () => {
+    it("shows no derail hint while a replay's own build moves the page", async () => {
+        let builds = 0
+        const mounted = await mount({
+            onSnapshot: async () => {
+                builds += 1
+                if (builds === 1) return true
+                // The build lands on the home route, a while later, as a host's reset does.
+                window.location.hash = '#/home'
+                await sleep(900)
+                return true
+            },
+        })
+        await start(mounted, 'replay')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        // The viewer reads for a while first: the guard's quiet time is long past.
+        await act(() => sleep(1_500))
+        await press('tour-back')
+        let hinted = false
+        const deadline = Date.now() + 12_000
+        while (byTestId('tour-replay-veil') !== null && Date.now() < deadline) {
+            if (byTestId('tour-derailed') || byTestId('tour-resume')) hinted = true
+            await act(() => sleep(25))
+        }
+        await until(() => step() === '2' && !driver.isDriving())
+        expect(hinted).toBe(false)
+        expect(byTestId('tour-derailed')).toBeNull()
+        expect(missTargets()).toEqual([])
+    }, 30_000)
+
+    it("gives the viewer's speed back when a replay lands, and when Exit ends one", async () => {
+        let builds = 0
+        const mounted = await mount({
+            onSnapshot: async () => {
+                builds += 1
+                if (builds === 3) await sleep(10_000)
+                return true
+            },
+        })
+        await start(mounted, 'replay')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        await press('tour-back')
+        await until(() => byTestId('tour-replay-veil') === null && step() === '2' && !driver.isDriving())
+        expect(driverSpeed()).toBe(0.02)
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        await press('tour-back')
+        expect(driverSpeed()).toBe(0.001)
+        await press('tour-exit')
+        expect(driverSpeed()).toBe(0.02)
+    }, 30_000)
+
+    it('waits for a host that has just reloaded to have its people before a replayed switch', async () => {
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({ tourId: 'replay-switch', idx: 0, misses: [], baselines: {}, replay: { to: 1 } }),
+        )
+        const select = vi.fn(async () => true)
+        await mount({ select, peopleAfter: 1_500, onSnapshot: () => true })
+        await until(() => step() === '2' && byTestId('tour-replay-veil') === null && !driver.isDriving())
+        expect(select).toHaveBeenCalledWith('person:person-a')
+        expect(missTargets()).toEqual([])
+    })
+
+    it('stops a replay on the step whose switch does not happen, with the miss', async () => {
+        let selects = 0
+        const mounted = await mount({ onSnapshot: () => true, select: async () => (selects += 1) === 1 })
+        await start(mounted, 'replay-switch')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        await press('tour-back')
+        await until(() => step() === '1' && byTestId('tour-replay-veil') === null && !driver.isDriving())
+        expect(stepMisses()).toBe('1')
+        expect(missTargets()).toEqual([expect.stringContaining('person-a (the switch was refused)')])
+    })
+
+    it('is off across a Next that changed the world once the run failed to build its start', async () => {
+        const mounted = await mount({ onSnapshot: () => false })
+        await start(mounted, 'replay')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        expect(byTestId('tour-back')!.hasAttribute('disabled')).toBe(true)
+    })
+})
+
+describe('useTours, round two of the replay (safeinsights/sssb#614)', () => {
+    it("waits for a host's people before Next's switch, and opens no scene once Next is pressed", async () => {
+        const select = vi.fn(async () => true)
+        const mounted = await mount({ select, peopleAfter: 2_000 })
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('cast')
+        })
+        await until(() => step() === '1')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving(), 15_000)
+        expect(select).toHaveBeenCalledWith('person:person-a')
+        expect(missTargets()).toEqual([])
+        expect(byTestId('tour-stage-cast')).toBeNull()
+    }, 30_000)
+
+    it("keeps a resumed replay's progress, so a second remount does not press again what the first carried on after", async () => {
+        // The page load's own id, from a marker an engine writes on it.
+        const probe = await mount()
+        await start(probe, 'no-start')
+        const pageLoad = (JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!) as { pageLoad: string })
+            .pageLoad
+        probe.unmount()
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'replay-progress',
+                idx: 0,
+                misses: [],
+                baselines: {},
+                replay: { to: 1 },
+                pageLoad,
+                ran: { idx: 0, done: 1, at: window.location.href, pressed: true },
+            }),
+        )
+        const second = await mount({ onSnapshot: () => true })
+        await act(() => sleep(400))
+        expect(marker()?.ran).toMatchObject({ idx: 0, done: 1 })
+        second.unmount()
+        const third = await mount({ onSnapshot: () => true })
+        await until(() => step() === '2' && byTestId('tour-replay-veil') === null && !driver.isDriving(), 20_000)
+        expect(second.counts.go + third.counts.go).toBe(0)
+        expect(third.counts.check).toBe(1)
+    }, 30_000)
+
+    it("does not run a step's script again when the replay stops on its refused switch", async () => {
+        let selects = 0
+        const mounted = await mount({ onSnapshot: () => true, select: async () => (selects += 1) === 1 })
+        await start(mounted, 'replay-switch')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        expect(mounted.counts.go).toBe(1)
+        await press('tour-back')
+        await until(() => step() === '1' && byTestId('tour-replay-veil') === null && !driver.isDriving())
+        await act(() => sleep(300))
+        // Once on the first pass, once in the replay, and not again as the replay stops there.
+        expect(mounted.counts.go).toBe(2)
+    })
+
+    it('builds the start world again when Back returns to the opening page', async () => {
+        let builds = 0
+        const mounted = await mount({ onSnapshot: () => ((builds += 1), true) })
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('intro-replay')
+        })
+        await until(() => byTestId('tour-intro') !== null)
+        expect(builds).toBe(1)
+        await press('tour-next')
+        await until(() => step() === '1' && !driver.isDriving())
+        await press('tour-back')
+        await until(() => byTestId('tour-intro') !== null && byTestId('tour-replay-veil') === null)
+        expect(builds).toBe(2)
+        expect(marker()).toMatchObject({ idx: 0, intro: true })
+    })
+
+    it('stops a replay dead once the page starts to unload, on a host that reloads', async () => {
+        const mounted = await mount({ onSnapshot: () => true })
+        await start(mounted, 'replay')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        await press('tour-back')
+        // The replayed advance has been made; its click's request is reloading the page.
+        await until(() => mounted.counts.send === 2)
+        await act(async () => {
+            window.dispatchEvent(new Event('beforeunload'))
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        await act(() => sleep(2_500))
+        // Nothing more ran on the document being replaced; the marker says where the new page carries on.
+        expect(byTestId('tour-replay-veil')).not.toBeNull()
+        expect(marker()).toMatchObject({ idx: 1, replay: { to: 1 } })
+        expect(mounted.counts.check).toBe(1)
+    }, 30_000)
+})
+
+describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () => {
+    it('carries on after it on the new page, rather than pressing it again and reloading again', async () => {
+        // As a server host leaves it when a script's link loads a new document: the press had landed, its action had not
+        // finished, and the page that resumes is another page load.
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'progress',
+                idx: 0,
+                misses: [],
+                pageLoad: 'the-page-before',
+                ran: { idx: 0, done: 1, at: 'http://elsewhere.example.test/', pressed: true, navigated: true },
+            }),
+        )
+        const mounted = await mount()
+        await until(() => mounted.counts.check === 1 && !driver.isDriving(), 15_000)
+        expect(mounted.counts.go).toBe(0)
+    }, 30_000)
+
+    it('records a press on a link to another document, and stops the script there', async () => {
+        const mounted = await mount()
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('linking')
+        })
+        await until(() => marker()?.ran?.navigated === true)
+        await act(() => sleep(300))
+        expect(mounted.counts.link).toBe(1)
+        // The rest of the script belongs to the page the link opens, and the record stays as the press left it.
+        expect(mounted.counts.check).toBe(0)
+        expect(marker()?.ran).toMatchObject({ idx: 0, done: 1, pressed: true, navigated: true })
+    })
+
+    it('goes on after a link the app takes over, which stays in the page', async () => {
+        const mounted = await mount()
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('soft-linking')
+        })
+        await until(() => mounted.counts.check === 1 && !driver.isDriving())
+        expect(mounted.counts.link).toBe(1)
+        expect(marker()?.ran).not.toHaveProperty('navigated')
+    })
+
+    it('runs the script from the top on a new page after a press that did not unload it', async () => {
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'progress',
+                idx: 0,
+                misses: [],
+                pageLoad: 'the-page-before',
+                ran: { idx: 0, done: 1, at: window.location.href, pressed: true },
+            }),
+        )
+        const mounted = await mount()
+        await until(() => mounted.counts.check === 1 && !driver.isDriving(), 15_000)
+        expect(mounted.counts.go).toBe(1)
+    }, 30_000)
+
+    it('runs the script from the top after a reload that no press of its own made', async () => {
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'progress',
+                idx: 0,
+                misses: [],
+                pageLoad: 'the-page-before',
+                ran: { idx: 0, done: 1, at: window.location.href },
+            }),
+        )
+        const mounted = await mount()
+        await until(() => mounted.counts.check === 1 && !driver.isDriving(), 15_000)
+        expect(mounted.counts.go).toBe(1)
+    }, 30_000)
+})
+
+describe('useTours, a press that remounts the engine (safeinsights/sssb#567)', () => {
+    it('is made once: the remount carries on after it, wherever it moved the page', async () => {
+        const mounted = await mount()
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('remounting')
+        })
+        await until(() => mounted.counts.check === 1 && !driver.isDriving(), 15_000)
+        await act(() => sleep(300))
+        expect(mounted.counts.nav).toBe(1)
+        expect(mounted.counts.check).toBe(1)
+    }, 30_000)
+})
+
+describe('useTours, a reload on a host whose world lives in the page (safeinsights/sssb#619)', () => {
+    it('ends the tour with a notice rather than resuming its step in the new world', async () => {
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({ tourId: 'no-start', idx: 1, misses: [], pageLoad: 'an-earlier-load' }),
+        )
+        await mount({ worldSurvivesReload: false })
+        await act(() => sleep(100))
+        expect(byTestId('tour-bar')).toBeNull()
+        expect(marker()).toBeNull()
+        expect(byTestId('tour-reload-notice')).not.toBeNull()
+        await press('tour-reload-notice-dismiss')
+        expect(byTestId('tour-reload-notice')).toBeNull()
+    })
+
+    it('still resumes after a remount on the same page', async () => {
+        const first = await mount({ worldSurvivesReload: false })
+        await start(first, 'no-start')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        first.unmount()
+        await mount({ worldSurvivesReload: false })
+        await until(() => step() === '2' && !driver.isDriving())
+        expect(byTestId('tour-reload-notice')).toBeNull()
+    })
+
+    it('resumes a server host after its reload, as before', async () => {
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({ tourId: 'no-start', idx: 1, misses: [], pageLoad: 'an-earlier-load' }),
+        )
+        await mount()
+        await until(() => step() === '2' && !driver.isDriving())
+        expect(byTestId('tour-reload-notice')).toBeNull()
+    })
+
+    it('asks before a reload only while a tour runs there', async () => {
+        const asks = () => {
+            const event = new Event('beforeunload', { cancelable: true })
+            window.dispatchEvent(event)
+            return event.defaultPrevented
+        }
+        const mounted = await mount({ worldSurvivesReload: false })
+        expect(asks()).toBe(false)
+        await start(mounted, 'no-start')
+        expect(asks()).toBe(true)
+        await press('tour-exit')
+        expect(asks()).toBe(false)
+        mounted.unmount()
+
+        // A host whose world outlives a reload never asks: it reloads itself on a restore or a switch.
+        const server = await mount()
+        await start(server, 'no-start')
+        expect(asks()).toBe(false)
+    })
+})
+
+describe('useTours, a start building its world (safeinsights/sssb#580)', () => {
+    it('says it is preparing, with an Exit that abandons the start', async () => {
+        const mounted = await mount({ onSnapshot: () => new Promise<boolean>(() => {}) })
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('staged')
+        })
+        expect(byTestId('tour-preparing')).not.toBeNull()
+        expect(byTestId('tour-bar')).toBeNull()
+        // Esc offers to leave here too.
+        await act(async () => {
+            document.body.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
+            )
+        })
+        expect(byTestId('tour-guard')).not.toBeNull()
+        await press('tour-guard-continue')
+        await press('tour-preparing-exit')
+        expect(byTestId('tour-preparing')).toBeNull()
+        expect(byTestId('tour-shield')).toBeNull()
+        expect(byTestId('tour-report')).toBeNull()
+        expect(marker()).toBeNull()
+        expect(mounted.handle.current.tab!.activeId).toBeNull()
+    })
+
+    it('gives up on a start whose host never answers, and goes on with the miss', async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'Date'] })
+        try {
+            const mounted = await mount({ onSnapshot: () => new Promise<boolean>(() => {}) })
+            await act(async () => {
+                mounted.handle.current.tab!.onStart('staged')
+            })
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(89_000)
+            })
+            expect(byTestId('tour-preparing')).not.toBeNull()
+            await act(async () => {
+                await vi.advanceTimersByTimeAsync(2_000)
+            })
+            expect(byTestId('tour-preparing')).toBeNull()
+            expect(step()).toBe('1')
+            expect(stepMisses()).toBe('1')
+            expect(missTargets()).toEqual([expect.stringContaining('reset (no answer)')])
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+})
+
+describe('useTours, a remount part-way through a script (safeinsights/sssb#567)', () => {
+    it('carries on after the actions it had run, on the page and the place they left', async () => {
+        const first = await mount({ fast: false })
+        await act(async () => {
+            first.handle.current.tab!.onStart('progress')
+        })
+        await until(() => first.counts.go === 1 && marker()?.ran?.done === 1 && !marker()?.ran?.pressed, 15_000)
+        first.unmount()
+        const second = await mount({ fast: false })
+        await until(() => second.counts.check === 1 && !driver.isDriving(), 15_000)
+        expect(second.counts.go).toBe(0)
+        expect(first.counts.check).toBe(0)
+        expect(marker()).toMatchObject({ idx: 0, ran: { idx: 0, done: 3 } })
+    }, 40_000)
+
+    it('runs it from the top again once the page has moved since', async () => {
+        const first = await mount({ fast: false })
+        await act(async () => {
+            first.handle.current.tab!.onStart('progress')
+        })
+        await until(() => first.counts.go === 1 && marker()?.ran?.done === 1 && !marker()?.ran?.pressed, 15_000)
+        first.unmount()
+        window.location.hash = '#/elsewhere'
+        const second = await mount({ fast: false })
+        await until(() => second.counts.check === 1 && !driver.isDriving(), 15_000)
+        expect(second.counts.go).toBe(1)
+    }, 40_000)
+})
+
+describe("useTours, a repeated Next's window (safeinsights/sssb#578)", () => {
+    it("never shows a row an earlier step's second Next made as a later step's own", async () => {
+        // The first pass is done: step 1's Next took the baseline T0 and sent E1, step 2's took E1 and sent F1. The tour
+        // stands on step 1 again, with that pass's later baselines still in its marker.
+        const mail = [email('m-f1', 'REF-F first'), email('m-e1', 'REF-E first'), email('m-t0', 'Welcome')]
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'chain',
+                idx: 0,
+                misses: [],
+                baselines: {
+                    0: { mail: null, jobs: null },
+                    1: { mail: 'm-t0', jobs: null },
+                    2: { mail: 'm-e1', jobs: null },
+                },
+            }),
+        )
+        await mount({
+            mail,
+            // Step 1's Next sends its email again; step 2's sends nothing the second time.
+            onSend: () => mail.unshift(email('m-e2', 'REF-E second')),
+        })
+        await until(() => step() === '1' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && missTargets().length > 0, 20_000)
+        // Step 3's window starts after step 2's second Next, so step 1's second email is not its own.
+        expect(missTargets()).toEqual([expect.stringContaining('person-a — REF-E (never arrived)')])
+        expect(byTestId('tour-stage-email')).toBeNull()
+    }, 30_000)
+})
+
+describe('useTours, an engine letting go (safeinsights/sssb#582), and frames (R6)', () => {
+    it('answers a switch still under way when it unmounts, so the script waiting on it ends', async () => {
+        let asked = false
+        const mounted = await mount({
+            select: () => {
+                asked = true
+                return new Promise<boolean>(() => {})
+            },
+        })
+        await start(mounted, 'cast')
+        await press('tour-next')
+        await until(() => asked)
+        expect(driver.isDriving()).toBe(true)
+        mounted.unmount()
+        await until(() => !driver.isDriving(), 2_000)
+        expect(driver.isDriving()).toBe(false)
+    })
+
+    it('keeps a frame inert while another engine still guards it', async () => {
+        const first = await mount({ frame: 'plain' })
+        await start(first, 'guarded')
+        const frame = byTestId('app-frame')!
+        expect(frame.hasAttribute('inert')).toBe(true)
+        // A second engine takes the page over and runs a tour; the first, idled, lets go of the frame.
+        const second = await mount()
+        await start(second, 'guarded')
+        await act(() => sleep(50))
+        expect(frame.hasAttribute('inert')).toBe(true)
+        await press('tour-exit')
+        await act(() => sleep(50))
+        expect(frame.hasAttribute('inert')).toBe(false)
+    })
+
+    it("keeps every frame inert while a tour runs, and the driver still presses the app's own controls around it", async () => {
+        const mounted = await mount({ frame: 'plain' })
+        await start(mounted, 'guarded')
+        const frame = byTestId('app-frame')!
+        expect(frame.hasAttribute('inert')).toBe(true)
+        expect(byTestId('app-go')!.closest('[inert]')).toBeNull()
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        expect(mounted.counts.go).toBe(1)
+        expect(frame.hasAttribute('inert')).toBe(true)
+        await press('tour-exit')
+        expect(frame.hasAttribute('inert')).toBe(false)
+    })
+
+    it('leaves a frame the app made inert itself inert after the tour', async () => {
+        const mounted = await mount({ frame: 'app-inert' })
+        await start(mounted, 'guarded')
+        await press('tour-exit')
+        expect(byTestId('app-frame')!.hasAttribute('inert')).toBe(true)
+    })
+})
+
+describe('useTours, the branch review', () => {
+    it("drops what misses on a page a Next's press started unloading, until the viewer presses Next again", async () => {
+        const mounted = await mount({ onSend: () => window.dispatchEvent(new Event('beforeunload')) })
+        await start(mounted, 'unload-miss')
+        await press('tour-next')
+        // Step 2's script runs on the outgoing page, and its click finds nothing: not the tour's miss.
+        await until(() => step() === '2' && !driver.isDriving())
+        expect(stepMisses()).toBe('0')
+        expect(marker()).not.toHaveProperty('misses.0')
+        // No unload came, and the viewer pressed Next: the page is the tour's again, and step 3's miss counts.
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        expect(stepMisses()).toBe('1')
+    }, 30_000)
+
+    it('keeps Back off into a step that showed an actor at work, for a tour with no start world', async () => {
+        const mounted = await mount()
+        await start(mounted, 'light-actor')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        expect(byTestId('tour-back')!.hasAttribute('disabled')).toBe(true)
+        expect(mounted.counts.go).toBe(0)
+    })
+
+    it('clears a marker that names a step its tour no longer has, and resumes nothing', async () => {
+        window.sessionStorage.setItem('app-simulator-tour', JSON.stringify({ tourId: 'light', idx: 9 }))
+        await mount()
+        await act(() => sleep(200))
+        expect(step()).toBeNull()
+        expect(marker()).toBeNull()
+    })
+
+    it("stops a running tour's script and bar when another start takes over, while its world builds", async () => {
+        let build: (made: boolean) => void = () => undefined
+        const mounted = await mount({
+            onSnapshot: () =>
+                new Promise<boolean>((resolve) => {
+                    build = resolve
+                }),
+        })
+        await start(mounted, 'light')
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('replay')
+        })
+        // The first tour's bar and Next are gone: only the start's "Preparing…" shows while the world builds, and a
+        // reader hears it from the one region that is always there.
+        expect(byTestId('tour-next')).toBeNull()
+        expect(byTestId('tour-preparing')).not.toBeNull()
+        expect(byTestId('tour-announce')?.textContent).toBe(enFramework.simulator.tourPreparing)
+        expect(driver.isDriving()).toBe(false)
+        await act(async () => build(true))
+        await until(() => step() === '1' && !driver.isDriving())
+        expect(JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!)).toMatchObject({ tourId: 'replay' })
+    })
+
+    it("sets an app's accesskey aside while a tour runs, and gives it back after", async () => {
+        const keyed = document.createElement('button')
+        keyed.setAttribute('accesskey', 's')
+        document.body.append(keyed)
+        cleanups.push(() => keyed.remove())
+        const mounted = await mount()
+        await start(mounted, 'light')
+        expect(keyed.hasAttribute('accesskey')).toBe(false)
+        // The app sets a key again mid-tour (a prop change): that one is set aside too, and is the one given back.
+        await act(async () => {
+            keyed.setAttribute('accesskey', 't')
+        })
+        expect(keyed.hasAttribute('accesskey')).toBe(false)
+        await press('tour-exit')
+        expect(keyed.getAttribute('accesskey')).toBe('t')
+    })
+
+    it("lets the tour's actors work again when Exit abandons a start still building", async () => {
+        const mounted = await mount({ onSnapshot: () => new Promise<boolean>(() => undefined) })
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('actor-hold')
+        })
+        expect(heldByTour('probe-actor')).toBe(true)
+        await press('tour-preparing-exit')
+        expect(heldByTour('probe-actor')).toBe(false)
+    })
+
+    it("keeps the tour's actors held while a remounted engine waits on a start still building", async () => {
+        let build: (made: boolean) => void = () => undefined
+        const mounted = await mount({
+            onSnapshot: () =>
+                new Promise<boolean>((resolve) => {
+                    build = resolve
+                }),
+        })
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('actor-hold')
+        })
+        expect(heldByTour('probe-actor')).toBe(true)
+        // The host remounts while the world builds; the engine that mounts takes the start over and keeps the hold.
+        await press('app-nav')
+        await act(() => sleep(100))
+        expect(heldByTour('probe-actor')).toBe(true)
+        await act(async () => build(true))
+    })
+})

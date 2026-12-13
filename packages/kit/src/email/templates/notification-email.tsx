@@ -23,7 +23,9 @@ export interface NotificationEmailProps {
  * The generic notification email — the `email` fan-out channel. Deliberately ONE template
  * with kind-based copy rather than a template per kind: the channel is the reusable thing, and a new
  * NotificationKind ships copy in the i18n `notifications` namespace, not a new react-email file.
- * Previewed in Ladle, rendered by packages/kit/src/email/send.ts, caught by the Simulator Mail tab.
+ * Previewed in Ladle, rendered by packages/kit/src/email/send.ts, caught by the Simulator Mail tab. An app that registers
+ * `notificationEmailHtml` (the notifications seam, safeinsights/sssb#623) replaces its HTML part; this template still
+ * renders the plain-text part.
  */
 export function NotificationEmail({ labels, action }: NotificationEmailProps) {
     return (

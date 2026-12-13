@@ -1,0 +1,345 @@
+import { MantineProvider } from '@mantine/core'
+import { act } from 'react'
+import { createRoot, type Root } from 'react-dom/client'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { setDriverSpeed } from './pace'
+import { holePath, isCovered, lightTarget, mayGlide, releaseLight, SpotlightScrim, useSpotlight } from './spotlight'
+
+/**
+ * The light (safeinsights/sssb#616): one dim with a hole that follows its target, never restyling it, fading between
+ * targets and gliding only between close ones in view. happy-dom has no layout, so every element says where it is.
+ */
+
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+function rectOf(top: number, left: number, height = 40, width = 200): DOMRect {
+    return {
+        top,
+        left,
+        bottom: top + height,
+        right: left + width,
+        width,
+        height,
+        x: left,
+        y: top,
+        toJSON: () => ({}),
+    } as DOMRect
+}
+
+function placed(
+    where: () => DOMRect,
+    attrs: Record<string, string> = {},
+    parent: Element = document.body,
+): HTMLElement {
+    const el = document.createElement('div')
+    for (const [name, value] of Object.entries(attrs)) el.setAttribute(name, value)
+    el.getBoundingClientRect = where
+    parent.append(el)
+    return el
+}
+
+const scrim = () => document.querySelector<HTMLElement>('[data-testid="tour-spotlight"]')!
+const halo = () => document.querySelector<HTMLElement>('[data-testid="tour-spotlight-halo"]')!
+
+let root: Root | null = null
+const originalElementsFromPoint = document.elementsFromPoint
+
+async function mountScrim() {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+    const container = document.createElement('div')
+    document.body.append(container)
+    root = createRoot(container)
+    await act(async () => {
+        root!.render(
+            <MantineProvider>
+                <SpotlightScrim lit />
+            </MantineProvider>,
+        )
+    })
+}
+
+async function until(done: () => boolean, ms = 3_000) {
+    const deadline = Date.now() + ms
+    while (!done() && Date.now() < deadline) await act(() => sleep(10))
+}
+
+beforeEach(() => {
+    // Nothing covers anything unless a test says so.
+    document.elementsFromPoint = () => []
+})
+
+afterEach(async () => {
+    await act(async () => root?.unmount())
+    root = null
+    document.body.replaceChildren()
+    document.elementsFromPoint = originalElementsFromPoint
+    setDriverSpeed(1)
+})
+
+describe('the hole', () => {
+    it('is the whole page less a rounded rect at the target', () => {
+        const path = holePath({ left: 10, top: 20, width: 100, height: 50 })
+        expect(path.startsWith('path(evenodd, "M-10 -10H100000V100000H-10Z M20 20H100')).toBe(true)
+        // A rect smaller than twice the radius takes the radius it has room for.
+        expect(holePath({ left: 0, top: 0, width: 8, height: 8 })).toContain('A4 4 0 0 1')
+    })
+
+    it('follows the target as it moves, and never restyles it', async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        let top = 120
+        const target = placed(() => rectOf(top, 40))
+        const before = target.getAttribute('style')
+        const light = lightTarget(target, () => undefined)
+        await until(() => scrim().getAttribute('data-shown') === 'true')
+        expect(scrim().style.visibility).toBe('visible')
+        // The hole is the target's rect, padded by 6px.
+        expect(scrim().style.clipPath).toContain('M44 114')
+        top = 300
+        await until(() => scrim().style.clipPath.includes('M44 294'))
+        expect(scrim().style.clipPath).toContain('M44 294')
+        expect(halo().style.transform).toBe('translate(34px, 294px)')
+        // Nothing lifted, nothing repositioned: the target is exactly as the app left it.
+        expect(target.getAttribute('style')).toBe(before)
+        expect(scrim().style.background).toContain('var(--sssb-tour-scrim, rgba(16,30,42,0.66))')
+
+        await act(async () => releaseLight(light))
+        await until(() => scrim().style.visibility === 'hidden')
+        expect(scrim().style.visibility).toBe('hidden')
+        expect(target.getAttribute('style')).toBe(before)
+    })
+
+    it('cancels the halo when the light moves on', async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        const cancels: Array<ReturnType<typeof vi.fn>> = []
+        const animate = vi.spyOn(halo(), 'animate').mockImplementation(() => {
+            const cancel = vi.fn()
+            cancels.push(cancel)
+            return { cancel, finished: new Promise(() => undefined) } as unknown as Animation
+        })
+        const first = lightTarget(
+            placed(() => rectOf(100, 40)),
+            () => undefined,
+        )
+        await until(() => scrim().getAttribute('data-shown') === 'true')
+        expect(animate).toHaveBeenCalledTimes(1)
+        await act(async () => releaseLight(first))
+        await until(() => scrim().style.visibility === 'hidden')
+        expect(cancels[0]).toHaveBeenCalled()
+    })
+
+    it('a later light is not put out by an earlier one releasing', async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        const first = lightTarget(
+            placed(() => rectOf(100, 40)),
+            () => undefined,
+        )
+        lightTarget(
+            placed(() => rectOf(400, 40)),
+            () => undefined,
+        )
+        releaseLight(first)
+        await until(() => scrim().style.clipPath.includes('M34 394'))
+        expect(scrim().getAttribute('data-shown')).toBe('true')
+    })
+})
+
+describe('the motion between two targets', () => {
+    /** Light `a`, then `b`, sampling the dim's opacity every few ms until it is shown on `b`. */
+    async function sampleMove(a: HTMLElement, b: HTMLElement) {
+        await mountScrim()
+        lightTarget(a, () => undefined)
+        await until(() => scrim().getAttribute('data-shown') === 'true')
+        const opacities: number[] = []
+        const paths: string[] = []
+        const bHole = holePath({
+            left: b.getBoundingClientRect().left - 6,
+            top: b.getBoundingClientRect().top - 6,
+            width: b.getBoundingClientRect().width + 12,
+            height: b.getBoundingClientRect().height + 12,
+        })
+        lightTarget(b, () => undefined)
+        const deadline = Date.now() + 3_000
+        while (Date.now() < deadline) {
+            await act(() => sleep(8))
+            opacities.push(Number(scrim().style.opacity))
+            paths.push(scrim().style.clipPath)
+            if (scrim().style.clipPath === bHole && scrim().getAttribute('data-shown') === 'true') break
+        }
+        return { opacities, paths, bHole }
+    }
+
+    it('glides between two close targets in view: the dim never lifts, and the hole passes between them', async () => {
+        const a = placed(() => rectOf(100, 40))
+        const b = placed(() => rectOf(220, 40))
+        expect(mayGlide(a, b)).toBe(true)
+        const { opacities, paths, bHole } = await sampleMove(a, b)
+        expect(Math.min(...opacities)).toBe(1)
+        expect(paths.at(-1)).toBe(bHole)
+        // At least one frame between the two holes.
+        expect(paths.some((path) => !path.includes('M50 94') && path !== bHole)).toBe(true)
+    })
+
+    it('fades between two targets far apart: out, then in on the new one', async () => {
+        const a = placed(() => rectOf(20, 20, 40, 100))
+        const b = placed(() => rectOf(650, 880, 40, 100))
+        expect(mayGlide(a, b)).toBe(false)
+        const { opacities, paths, bHole } = await sampleMove(a, b)
+        // Down to (nearly) clear: a hidden dim is not painted again, so the last opacity sampled may be a frame short of 0.
+        expect(Math.min(...opacities)).toBeLessThan(0.1)
+        expect(paths.at(-1)).toBe(bHole)
+        // Never a hole between the two: it is on one target or the other.
+        const aHole = holePath({ left: 14, top: 14, width: 112, height: 52 })
+        expect(paths.every((path) => path === aHole || path === bHole)).toBe(true)
+    })
+
+    it('fades when the new target needs a scroll, however close', async () => {
+        const a = placed(() => rectOf(700, 40))
+        const b = placed(() => rectOf(790, 40)) // below the viewport's foot
+        expect(mayGlide(a, b)).toBe(false)
+    })
+
+    it('does not glide with reduced motion', () => {
+        const original = window.matchMedia
+        window.matchMedia = ((query: string) => ({
+            matches: query.includes('reduce'),
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        })) as unknown as typeof window.matchMedia
+        try {
+            expect(
+                mayGlide(
+                    placed(() => rectOf(100, 40)),
+                    placed(() => rectOf(220, 40)),
+                ),
+            ).toBe(false)
+        } finally {
+            window.matchMedia = original
+        }
+    })
+})
+
+describe('the covered check', () => {
+    it('passes the target and what is inside it, and an ancestor only for a target hit testing passes through', () => {
+        const parent = placed(() => rectOf(100, 40, 200, 400))
+        const target = placed(() => rectOf(120, 60), {}, parent)
+        const inside = document.createElement('span')
+        target.append(inside)
+        document.elementsFromPoint = () => [inside, target, parent, document.body]
+        expect(isCovered(target)).toBe(false)
+        // The parent answering at the target's middle: its own overlay (a ::after) is over the target...
+        document.elementsFromPoint = () => [parent, document.body]
+        expect(isCovered(target)).toBe(true)
+        // ...unless the target takes no pointer, and the parent answers for it.
+        target.style.pointerEvents = 'none'
+        expect(isCovered(target)).toBe(false)
+    })
+
+    it('skips the tour’s own layers, and fails what the app puts over the target', () => {
+        const target = placed(() => rectOf(120, 60))
+        const shield = placed(() => rectOf(0, 0, 768, 1024), { 'data-testid': 'tour-shield' })
+        const modal = placed(() => rectOf(0, 0, 768, 1024))
+        document.elementsFromPoint = () => [shield, target, document.body]
+        expect(isCovered(target)).toBe(false)
+        document.elementsFromPoint = () => [shield, modal, target, document.body]
+        expect(isCovered(target)).toBe(true)
+    })
+
+    it('does not count a frame beside the target (its sibling controls stay lit), and does count one over it', () => {
+        const row = placed(() => rectOf(100, 0, 300, 1000))
+        const frame = document.createElement('iframe')
+        frame.setAttribute('inert', '')
+        frame.getBoundingClientRect = () => rectOf(100, 0, 300, 600)
+        row.append(frame)
+        const button = placed(() => rectOf(200, 700, 40, 120), {}, row)
+        // A hit test over the rects: the last-placed box on top, as in document order with no z-index.
+        const boxes = [row, frame, button]
+        document.elementsFromPoint = (x: number, y: number) =>
+            boxes
+                .filter((box) => {
+                    const r = box.getBoundingClientRect()
+                    return x >= r.left && x <= r.right && y >= r.top && y <= r.bottom
+                })
+                .reverse()
+        expect(isCovered(button)).toBe(false)
+        // The frame laid over the button instead: that is covered.
+        frame.getBoundingClientRect = () => rectOf(100, 0, 300, 1000)
+        boxes.splice(0, 3, row, button, frame)
+        expect(isCovered(button)).toBe(true)
+    })
+
+    it('keeps the light out of a target that renders nothing, and reports it hidden', async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        const nav = placed(() => rectOf(0, 0, 0, 0))
+        nav.style.display = 'none'
+        const target = placed(() => rectOf(0, 0, 0, 0), {}, nav)
+        const report = vi.fn()
+        lightTarget(target, report)
+        await until(() => report.mock.calls.length > 0)
+        expect(report).toHaveBeenCalledWith('hidden')
+        expect(scrim().style.visibility).toBe('hidden')
+    })
+
+    it('reports a target with visibility: hidden, too', async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60))
+        target.style.visibility = 'hidden'
+        const report = vi.fn()
+        lightTarget(target, report)
+        await until(() => report.mock.calls.length > 0)
+        expect(report).toHaveBeenCalledWith('hidden')
+    })
+
+    it('reports a covered target once the hole is up on it', async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60))
+        const cover = placed(() => rectOf(0, 0, 768, 1024))
+        document.elementsFromPoint = () => [cover, target]
+        const report = vi.fn()
+        lightTarget(target, report)
+        await until(() => report.mock.calls.length > 0)
+        expect(report).toHaveBeenCalledWith('covered')
+    })
+})
+
+describe('useSpotlight', () => {
+    it('finds its target again when the app replaces the lit node, without a second miss', async () => {
+        setDriverSpeed(0.02)
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        const misses: string[] = []
+        // Stable, as the engine's is: the effect then runs once, and only its own poll can find the new node.
+        const addMiss = (miss: { target: string }) => void misses.push(miss.target)
+        function Lit() {
+            useSpotlight({ spotlight: '[data-testid="lit"]', touring: true, addMiss })
+            return <SpotlightScrim lit />
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        root = createRoot(container)
+        // A detached node has no box, as in a browser.
+        const first: HTMLElement = placed(() => (first.isConnected ? rectOf(120, 40) : rectOf(0, 0, 0, 0)), {
+            'data-testid': 'lit',
+        })
+        await act(async () => {
+            root!.render(
+                <MantineProvider>
+                    <Lit />
+                </MantineProvider>,
+            )
+        })
+        await until(() => scrim().style.clipPath.includes('M44 114'))
+        expect(scrim().style.clipPath).toContain('M44 114')
+        // A keyed re-render: the node goes, and a new one with the same hook arrives somewhere else.
+        first.remove()
+        placed(() => rectOf(300, 40), { 'data-testid': 'lit' })
+        await until(() => scrim().style.clipPath.includes('M44 294'))
+        expect(scrim().style.clipPath).toContain('M44 294')
+        expect(misses).toEqual([])
+    })
+})
