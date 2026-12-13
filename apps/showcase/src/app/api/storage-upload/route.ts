@@ -1,6 +1,7 @@
 import { isSimulated, storage } from '@sssb/kit/adapters/index'
 import { verifyUploadFields } from '@sssb/kit/adapters/fake/storage'
 import { ATTACHMENT_MAX_BYTES } from '@/domain/attachments'
+import { JOB_ARTIFACT } from '@/domain/job-artifacts'
 
 /**
  * The simulated-mode-only twin of an S3 presigned POST target (and, below, of a presigned PUT). Real mode
@@ -42,7 +43,8 @@ export async function POST(request: Request): Promise<Response> {
     // uploads go straight to S3, which enforces content-length-range pre-storage), but rejecting on
     // the declared length first costs nothing. The post-read byteLength check remains the real limit.
     const declared = Number(request.headers.get('content-length') ?? 0)
-    if (declared > ATTACHMENT_MAX_BYTES * 2) return Response.json({ error: 'too-large' }, { status: 400 })
+    if (declared > Math.max(ATTACHMENT_MAX_BYTES, JOB_ARTIFACT.maxBytes) * 2)
+        return Response.json({ error: 'too-large' }, { status: 400 })
 
     const form = await request.formData()
     const fields = {

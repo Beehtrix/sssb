@@ -1054,7 +1054,7 @@ describe('the storage port', () => {
             },
         )
 
-        it('expires copies of personal data under `personal-data/` after 8 days, and nothing else (safeinsights/sssb#388)', () => {
+        it('expires copies of personal data under `personal-data/` after 8 days, uploads never confirmed after 2, and nothing else (safeinsights/sssb#388, #612)', () => {
             const { all } = synthesize({ appDir, slug, transport, bundle: false, production })
             const bucket = /** @type {{ Properties: Record<string, any> }} */ (all[STORAGE_BUCKET_ID])
             // A backstop for a copy whose export row a database restore lost: 7 days plus the cleanup's settle window,
@@ -1065,6 +1065,12 @@ describe('the storage port', () => {
                     {
                         Prefix: 'personal-data/',
                         ExpirationInDays: 8,
+                        NoncurrentVersionExpiration: { NoncurrentDays: 1 },
+                        Status: 'Enabled',
+                    },
+                    {
+                        Prefix: 'machine-uploads-staged/',
+                        ExpirationInDays: 2,
                         NoncurrentVersionExpiration: { NoncurrentDays: 1 },
                         Status: 'Enabled',
                     },
