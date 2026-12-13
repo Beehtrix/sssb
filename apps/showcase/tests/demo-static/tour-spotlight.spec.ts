@@ -77,7 +77,7 @@ test('a target inside its own stacking context shows through the hole, unlifted'
     // Never restyled: the card carries no inline z-index or position of the tour's.
     expect(seen.style ?? '').not.toMatch(/z-index|position/)
 
-    // What the viewer sees at the card's middle is the card itself, undimmed: the same pixel with the dim hidden.
+    // What the viewer sees just inside the card's corner is the card itself, undimmed: the same pixel with the dim hidden.
     const box0 = (await page.locator(TARGET).boundingBox())!
     const [x, y] = [Math.round(box0.x + 12), Math.round(box0.y + 12)]
     const lit = await pixelAt(page, x, y)

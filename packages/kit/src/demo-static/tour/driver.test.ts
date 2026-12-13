@@ -72,6 +72,15 @@ describe('the driver and the tour bar', () => {
         expect(clicks).not.toHaveBeenCalled()
     })
 
+    it('records an expect whose element the bar covers as a miss: the viewer cannot see it', async () => {
+        setUp()
+        const footer = placed(() => rectOf(viewport() - 40), { id: 'footer' }, 'div')
+        footer.scrollIntoView = vi.fn()
+        const misses: TourMiss[] = []
+        await runScript([['expect', '#footer']], (miss) => misses.push(miss))
+        expect(misses).toEqual([{ action: 'expect', target: '#footer (under the tour bar)' }])
+    })
+
     it('does not press a target the page moved under the bar after it was revealed', async () => {
         const { cursor } = setUp()
         let top = 300

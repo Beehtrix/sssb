@@ -33,8 +33,9 @@ tour step that presses something in it a miss; let it sit above the bar while a 
 }
 ```
 
-A static-demo spec that waited for `tour-spotlight` to appear can keep doing so (it is visible only while something is
-lit, and carries `data-shown="true"` once the light is fully up).
+A static-demo spec that waited for `tour-spotlight` to appear can keep doing so: it is visible while something is lit,
+and for the fade after a light goes out (at presentation speed). To wait for a step's own light, wait for
+`data-shown="true"`, which it carries once the light is fully up.
 
 **Now deletable.** A stylesheet that raises a spotlit element's `z-index` or its stacking context so a tour's halo is
 not dimmed, and a tour step that adds a `scrollTo` or `scrollTop` only to undo the ghost's centring.

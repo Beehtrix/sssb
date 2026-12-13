@@ -25,7 +25,7 @@ const STEP = TOUR.steps.findIndex((step) =>
     step.script?.some((action) => action[0] === 'scrollTo' && action[1] === '[data-testid="webhook-endpoints-card"]'),
 )
 
-test('the actions inside one card move the page at most once', async ({ page }) => {
+test('the actions inside one card move the page at most twice: the card, and its dropdown', async ({ page }) => {
     test.setTimeout(180_000)
     expect(STEP, 'the ticket tour has its webhook step').toBeGreaterThan(0)
     await page.goto(indexUrl)

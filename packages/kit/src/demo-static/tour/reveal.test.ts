@@ -212,7 +212,8 @@ describe('reveal', () => {
         const listTop = barTop - 40 // all but 40px of it below the bar
         let shift = 0
         const card = placed(() => rectOf(listTop - 95 - shift, 900))
-        card.style.overflow = 'hidden'
+        // The longhand: happy-dom computes no `overflow-y` from the `overflow` shorthand, which would clip nothing.
+        card.style.overflowY = 'hidden'
         const list = document.createElement('div')
         list.getBoundingClientRect = () => rectOf(listTop - shift, 490)
         card.append(list)
@@ -247,12 +248,22 @@ describe('reveal', () => {
 
     it('does not count a fixed target as clipped, nor an axis its ancestor leaves visible', () => {
         const box = placed(() => rectOf(100, 100, 0, 300))
-        box.style.overflow = 'hidden'
+        box.style.overflowY = 'hidden'
         const fixed = document.createElement('div')
         fixed.style.position = 'fixed'
         fixed.getBoundingClientRect = () => rectOf(400, 40)
         box.append(fixed)
         expect(isRevealed(fixed)).toBe(true)
+        // Inside a fixed box (a drawer) inside that clipping box: the drawer is clipped by the viewport alone.
+        const drawer = document.createElement('div')
+        drawer.style.position = 'fixed'
+        drawer.style.overflowY = 'auto'
+        drawer.getBoundingClientRect = () => rectOf(300, 400)
+        box.append(drawer)
+        const item = document.createElement('div')
+        item.getBoundingClientRect = () => rectOf(400, 40)
+        drawer.append(item)
+        expect(isRevealed(item)).toBe(true)
         const row = placed(() => rectOf(100, 100, 0, 600))
         row.style.overflowX = 'clip'
         const below = document.createElement('div')

@@ -13756,15 +13756,17 @@ if close" decision shape them. Each call below names what was rejected.
   their existing test ids and `data-tour-control`.
 - **Card presence keeps the same instance mounted, inert, while it fades** (state adjusted during render), so the
   dialog neither plays its entrance again nor hands focus back before it goes. Rejected: re-mounting a copy for the
-  fade-out. A new card while one goes replaces it at once, so two cards never share a test id.
+  fade-out. A new card while one goes replaces it at once, so one kind of card is never on screen twice (cards of
+  different kinds, such as the cast and a stage card, can overlap while one fades).
 - **The clearance is published only while a tour runs**, not while its report shows, as #634 says; the body's padding
   still covers the report.
 - **The Simulator panel's scroll box keeps `--sssb-tour-clearance` free at its foot**, one style block in
   `simulator-panel.tsx` (outside this slice's files; no running slice owns it, and the manager agreed). Without it the
   invite tour's People row sat under the bar and could not scroll clear, which the old driver had clicked unseen. The
   box's padding moved from Mantine's `p` prop to the style, which `p` would otherwise override.
-- **The demo's size:** 1,102,118 of 1,126,000 bytes, +8,808 over int-tour-polish's 1,093,310, above the plan's
-  2.5 KB estimate (the reveal maths, the scrim's motion and the card presence); the budget is unchanged.
+- **The demo's size:** 1,103,874 of 1,126,000 bytes after review, +10,564 over int-tour-polish's 1,093,310, above
+  the plan's 2.5 KB estimate (the reveal maths, the scrim's motion and the card presence); the budget is unchanged.
+  Against int-tour-polish with the scenes merged (1,100,576), the slice adds 11,716.
 
 ## Tour scenes and start: an opening page, switch scenes, `startTour`, light first (2026-12-12, `tour/s4-scenes`)
 
@@ -13851,7 +13853,8 @@ Two rounds of review (Opus) on the slice above, and its merge with `tour/s4-scen
   before then is another scroll's. A fast-forward that comes mid-scroll jumps to the scroll's end.
 - **The strip above the bar** (the derail hint, an author's misses) is kept clear by a reveal, but only the bar makes a
   miss or refuses a press. Rejected: counting the strip as bar, which made the ticket tour's tall list a miss on the step
-  after the tour's own person switch, while the derail hint that switch still raises (safeinsights/sssb#527) shows.
+  after the tour's own person switch, while the derail hint that switch raised then showed (the scenes slice has since
+  fixed that, safeinsights/sssb#527; the strip still shows misses and a real derail).
 - **A spotlit target that renders nothing** (`display: none`, `visibility: hidden`) keeps the light out and is a miss,
   `(hidden)`, rather than a hole in the top-left corner.
 - **Focus across fades.** A dialog going while another opens does not take the focus back to where it was before it

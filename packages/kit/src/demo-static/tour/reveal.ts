@@ -170,7 +170,8 @@ function clipOf(target: Element): Clip {
     return clip
 }
 
-/** Whether an `overflow` value clips what overflows (anything but `visible`, or a value the browser left unset). */
+/** Whether an `overflow` value clips what overflows: anything but `visible`. An unset value (happy-dom computes none
+ *  from the `overflow` shorthand) does not clip. */
 const clips = (value: string) =>
     value === 'auto' || value === 'scroll' || value === 'hidden' || value === 'clip' || value === 'overlay'
 

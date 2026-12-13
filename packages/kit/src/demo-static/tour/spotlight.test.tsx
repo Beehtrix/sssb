@@ -284,6 +284,17 @@ describe('the covered check', () => {
         expect(scrim().style.visibility).toBe('hidden')
     })
 
+    it('reports a target with visibility: hidden, too', async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60))
+        target.style.visibility = 'hidden'
+        const report = vi.fn()
+        lightTarget(target, report)
+        await until(() => report.mock.calls.length > 0)
+        expect(report).toHaveBeenCalledWith('hidden')
+    })
+
     it('reports a covered target once the hole is up on it', async () => {
         setDriverSpeed(0.02)
         await mountScrim()
