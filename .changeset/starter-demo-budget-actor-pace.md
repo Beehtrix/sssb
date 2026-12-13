@@ -8,8 +8,9 @@
 
 **Action.** optional
 
-**What changed.** SSSB's showcase demo grew past the starter's budget of 1120000, so the budget, the argument of
-`check:demo-size` in the app's `package.json`, is now 1130000, by the rule `DEMO-SIZE.md` keeps: room to grow to the
+**What changed.** The guided tour's polish grew the starter's static demo from 991893 to 1031755 bytes, past its budget
+of 1010000, and SSSB's showcase demo to 1128795. The budget, the argument of `check:demo-size` in the app's
+`package.json`, is now 1130000, by the rule `DEMO-SIZE.md` keeps: room to grow to the
 size of SSSB's showcase, rounded up.
 
 **To adopt.** A workspace generated earlier keeps its own number. If `pnpm check:demo-size` fails after the upgrade and

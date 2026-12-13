@@ -55,7 +55,8 @@ import {
  * A tour SURVIVES A RELOAD. That is not a nicety: on a server host, restoring a snapshot, switching
  * person and flipping a feature flag all reload the page, and a walkthrough that died on its own second
  * step would be useless there. The current tour + step is written to sessionStorage on every step and
- * resumed on mount; ending the tour clears it.
+ * resumed on mount; ending the tour clears it. A host whose world lives in memory (`worldSurvivesReload: false`, the
+ * static demo) resumes only a remount on the same page load: a reload there ends the tour with a notice.
  *
  * ONE ENGINE PER PAGE (safeinsights/sssb#516). The driver and its cursor are the page's, one of each, so only one
  * mounted engine may drive them: the latest to mount. A host remounted mid-tour (a provider keyed by person above

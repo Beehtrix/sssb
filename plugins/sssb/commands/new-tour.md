@@ -67,7 +67,8 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
       its end.
     - `['showActor', { actor: 'id', titleKey: 'namespace.key', job: 'kind' }]` shows one of the app's actors
       (`src/app-config/actors.ts`, titled from the app catalog) at work, and the job it works. The tour holds that
-      actor from its start until the card is up, so the card sees the work begin. With `job`, the card shows the actor's
+      actor from its start until the card is up, so the card sees the work begin, and no step before the card may wait
+      on that actor's work (put such a wait after the `showActor`). With `job`, the card shows the actor's
       entries about that job (and any noted entry about no job, such as an error); without it, its work from its first entry about a job until it next finds
       nothing to do. Follow it with `['expect', '[data-testid="tour-stage-actor"][data-done="true"]']` to wait until
       that work is done, on either host. An actor built on `serviceTick` or `builderTick` tags its entries already;

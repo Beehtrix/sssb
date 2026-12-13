@@ -24,7 +24,7 @@ import { tourToken } from './tokens'
  *
  * Nothing here renders outside a tour: the Simulator's own feedback stays inside its panel, as it always has.
  *
- * Z-INDEX BUDGET (extends ./tour-overlay.tsx's): spotlight 1100, spotlit target 1150, shield and stage 1190, bar 1200,
+ * Z-INDEX BUDGET (extends ./tour-overlay.tsx's): spotlight 1100, shield and stage 1190, bar 1200,
  * guard prompt 1250, cursor 1300. The bar sits above the shield, so Next always works; the cursor travels over a card.
  */
 

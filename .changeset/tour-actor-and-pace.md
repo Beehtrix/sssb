@@ -1,5 +1,5 @@
 ---
-'@sssb/kit': patch
+'@sssb/kit': minor
 '@sssb/create': patch
 ---
 
@@ -7,7 +7,7 @@
 
 **Kind.** seam
 
-**Action.** optional
+**Action.** required
 
 **What changed.** The guided tour's actor card, how it matches a job, and its pace.
 
@@ -30,7 +30,11 @@
   the viewer to see the switcher, which has been up since its step began.
 - A tour can set its own pace: `pace: { clickRestMs, typeCharMs, dwellMs }` on `TourDefinition`.
 
-**To adopt.** Nothing is needed. To wait for an actor card's work in a script, replace a wait on the job card's status
+**To adopt.** A tour holds every actor a later step shows in a card from the tour's start (and again between two cards
+of the same actor) until that card is up, so no step before an actor's card may wait on that actor's work: move such a
+wait into the card's own step, after the `showActor`. The kit's catalog drops `simulator.toursFastLabel` and
+`simulator.tourBarFast` for `simulator.toursSpeedLabel` and `simulator.tourSpeedFast`: an app that overrode either in
+its own catalog renames the key, or the conformance suite's `i18n-partition` check fails it. To wait for an actor card's work in a script, replace a wait on the job card's status
 with
 
 ```ts

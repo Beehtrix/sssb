@@ -28,10 +28,11 @@ import {
 /**
  * Everything a running tour puts ON TOP of the app: the ghost cursor the driver moves, the vignette
  * backdrop a spotlight dims the page with, the shield that keeps a viewer's clicks off the app (./tour-stage.tsx) and
- * the prompt it raises, the narration bar, and the end-of-run report.
+ * the prompt it raises, the opening page, the cast switcher and the stage cards, the narration bar, and the end-of-run
+ * report.
  *
- * Deliberately one component: all four are the same overlay layer, they share a z-index budget, and a
- * host should mount ONE node beside the Simulator panel rather than remember four.
+ * Deliberately one component: all of them are the same overlay layer, they share a z-index budget, and a
+ * host should mount ONE node beside the Simulator panel rather than remember each.
  *
  * Z-INDEX BUDGET (the panel's pill sits at 1000): the spotlight's dim and halo 1100 (./spotlight.tsx: the target is
  * never lifted, the dim has a hole where it is), shield 1190, bar 1200, guard prompt 1250, cursor 1300. The cursor stays
