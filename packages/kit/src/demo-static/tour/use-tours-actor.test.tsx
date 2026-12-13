@@ -71,6 +71,26 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // An actor at work on the second step, whose script waits for it: Back from the third replays that step.
+            id: 'actor-late',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            steps: [
+                { textKey: 'probe.one', advance: [['pause', 10]] },
+                {
+                    textKey: 'probe.two',
+                    script: [
+                        ['showActor', { actor: 'fixture-late', titleKey: 'probe.actor' }],
+                        ['expect', '[data-testid="tour-stage-actor"][data-done="true"]'],
+                    ],
+                    advance: [['pause', 10]],
+                },
+                { textKey: 'probe.one', advance: [['pause', 10]] },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
             // An actor at work only on the first step: Back from the third replays it, the world rebuilt first.
             id: 'actor-early',
             titleKey: 'probe.title',
@@ -233,6 +253,9 @@ describe('which actors a tour holds (safeinsights/sssb#624)', () => {
     })
 })
 
+const feedJob = (job: string, entries: ActorLogEntry[]) =>
+    entries.reduce<ActorLogEntry[]>((kept, entry) => heardNext(kept, entry, job), [])
+
 describe('one piece of an actor’s work (safeinsights/sssb#624)', () => {
     const at = '2026-12-11T10:00:00.000Z'
     const poll = { at, line: 'GET /jobs → 200 (1 jobs)' }
@@ -240,11 +263,16 @@ describe('one piece of an actor’s work (safeinsights/sssb#624)', () => {
     const claim = (id: string) => ({ at, line: `POST /${id} → 200 running`, note: `Claimed ${id}`, job: id })
     const done = (id: string) => ({ at, line: `POST /${id} → 200 completed`, note: `Completed ${id}`, job: id })
 
-    it('with a job, keeps only the entries about it', () => {
+    it('with a job, keeps the entries about it, and the noted ones about no job (an error, an untagged actor)', () => {
         expect(actorWork([poll, claim('j1'), claim('j2'), poll, done('j1'), idle], 'j1')).toEqual([
             claim('j1'),
             done('j1'),
         ])
+        const error = { at, line: 'tick error → 500', note: 'It failed' }
+        expect(actorWork([poll, claim('j1'), error, idle], 'j1')).toEqual([claim('j1'), error])
+        const noted = { at, line: 'POST /x', note: 'Did x' }
+        expect(actorWork([poll, noted, poll], 'j1')).toEqual([noted])
+        expect(feedJob('j1', [poll, noted, idle, poll])).toEqual([noted])
     })
 
     it('with none, keeps the work from its first job entry to the idle entry that ends it', () => {
@@ -404,8 +432,9 @@ describe('the hold across a resume and a replay (safeinsights/sssb#624)', () => 
         expect(heldByTour('fixture-courier')).toBe(false)
     })
 
-    it('holds the first step’s actor again when Back returns to the opening page', async () => {
-        const handle = await mount({ snapshot: true })
+    it('holds the first step’s actor again when Back returns to the opening page, through its rebuild', async () => {
+        const heldWhileBuilding: boolean[] = []
+        const handle = await mount({ snapshot: () => heldWhileBuilding.push(heldByTour('fixture-first')) })
         await act(async () => {
             handle.current.tab!.onStart('actor-intro')
         })
@@ -420,7 +449,81 @@ describe('the hold across a resume and a replay (safeinsights/sssb#624)', () => 
         await until(() => byTestId('tour-intro') !== null && byTestId('tour-stage-actor') === null)
         expect(byTestId('tour-intro')).not.toBeNull()
         expect(heldByTour('fixture-first')).toBe(true)
+        // The start's build and Back's: the actor held through both.
+        expect(heldWhileBuilding).toEqual([true, true])
     }, 20_000)
+
+    it('holds the first step’s actor again when Back returns to the opening page on a host that cannot rebuild', async () => {
+        const handle = await mount()
+        await act(async () => {
+            handle.current.tab!.onStart('actor-intro')
+        })
+        await until(() => byTestId('tour-intro') !== null)
+        await next()
+        await until(() => byTestId('tour-stage-actor') !== null)
+        expect(heldByTour('fixture-first')).toBe(false)
+        await act(async () => {
+            byTestId('tour-back')!.click()
+        })
+        await until(() => byTestId('tour-intro') !== null && byTestId('tour-stage-actor') === null)
+        expect(heldByTour('fixture-first')).toBe(true)
+    }, 20_000)
+
+    it('lets the actor go when a replay a remount resumed carries a step on past its showActor', async () => {
+        // As after a reload in the middle of a replay, on the second step, its showActor already run.
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'actor-late',
+                idx: 1,
+                misses: [],
+                replay: { to: 3 },
+                ran: { idx: 1, done: 1, at: window.location.href, navigated: true },
+            }),
+        )
+        await mount({ snapshot: true })
+        await act(() => sleep(300))
+        // The step carries on after its showActor (its expect waiting): that actor is not held.
+        expect(heldByTour('fixture-late')).toBe(false)
+    }, 20_000)
+
+    it("lets a later replayed step's actor work: the hold follows each step Back replays", async () => {
+        // A fake actor: it works, then idles, only while the tour does not hold it.
+        const working = setInterval(() => {
+            if (heldByTour('fixture-late')) return
+            publishActorLog('fixture-late', {
+                at: '2026-12-11T10:00:00.000Z',
+                line: 'POST /w',
+                note: 'Work',
+                job: 'w1',
+            })
+            publishActorLog('fixture-late', { at: '2026-12-11T10:00:01.000Z', line: 'GET', note: 'Idle', idle: true })
+        }, 40)
+        try {
+            const handle = await mount({ snapshot: true })
+            await act(async () => {
+                handle.current.tab!.onStart('actor-late')
+            })
+            await until(() => step() === '1')
+            await next()
+            await until(() => byTestId('tour-stage-actor')?.getAttribute('data-done') === 'true')
+            await next()
+            await until(() => step() === '3')
+            await next()
+            await until(() => step() === '4')
+            // Back to the third step replays the first two, the second waiting for its actor's work.
+            await act(async () => {
+                byTestId('tour-back')!.click()
+            })
+            await until(() => step() === '3' && !byTestId('tour-next')!.hasAttribute('data-loading'), 20_000)
+            await act(async () => {
+                byTestId('tour-exit')!.click()
+            })
+            expect(byTestId('tour-report')!.getAttribute('data-misses')).toBe('0')
+        } finally {
+            clearInterval(working)
+        }
+    }, 40_000)
 
     it('holds the replayed step’s actor while Back rebuilds the world', async () => {
         // The actor is shown only on the first step, which Back from the third replays.

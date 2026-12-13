@@ -151,7 +151,7 @@ function readStoredSpeed(): TourSpeed {
  * it begins (an actor that tags nothing keeps its latest, its notes among them).
  */
 export function heardNext(kept: readonly ActorLogEntry[], entry: ActorLogEntry, job: string | null): ActorLogEntry[] {
-    if (job !== null) return entry.job === job ? [...kept, entry].slice(-ACTOR_CARD_ENTRIES) : [...kept]
+    if (job !== null) return forJob(entry, job) ? [...kept, entry].slice(-ACTOR_CARD_ENTRIES) : [...kept]
     if (actorWork(kept, null).at(-1)?.idle === true) return [...kept]
     const heard = [...kept, entry]
     const start = heard.findIndex((each) => each.job !== undefined)
@@ -199,13 +199,22 @@ export function heldActors(tour: TourDefinition, from: number, shown: ReadonlySe
 }
 
 /**
- * One piece of an actor's work, from the entries its card heard (safeinsights/sssb#624). With a job, the entries about it.
- * Without one, for an actor that tags its entries: from its first entry about a job until the next that says it found
- * nothing to do, that one included (which is how the card knows the work is done). An actor that tags nothing shows its
- * noted entries.
+ * Whether a card with a job shows an entry: one about that job, or a noted one about no job in particular (an error the
+ * shell logs, or anything an actor that tags nothing notes). A poll, an idle tick and another job's hop are left out.
+ */
+function forJob(entry: ActorLogEntry, job: string): boolean {
+    if (entry.job !== undefined) return entry.job === job
+    return entry.idle === undefined && entry.note !== undefined
+}
+
+/**
+ * One piece of an actor's work, from the entries its card heard (safeinsights/sssb#624). With a job, the entries about it
+ * (and the noted ones about no job: `forJob`). Without one, for an actor that tags its entries: from its first entry about
+ * a job until the next that says it found nothing to do, that one included (which is how the card knows the work is
+ * done). An actor that tags nothing shows its noted entries, with a job or without.
  */
 export function actorWork(heard: readonly ActorLogEntry[], job: string | null): ActorLogEntry[] {
-    if (job !== null) return heard.filter((entry) => entry.job === job)
+    if (job !== null) return heard.filter((entry) => forJob(entry, job))
     if (!heard.some((entry) => entry.job !== undefined || entry.idle !== undefined))
         return heard.filter((entry) => entry.note !== undefined)
     const start = heard.findIndex((entry) => entry.job !== undefined)
@@ -1583,8 +1592,8 @@ export function useTours(
             }
             // The first step a resumed replay runs may carry on mid-script, after the actions it had already run (#567).
             const first = at === from ? scriptFrom : 0
+            // The hold is this step's now (a card it puts up lets its actor go: `openCard` records it under this step).
             setReplayStep(at)
-            markShown(at, step.script, first)
             if (first === 0) entriesRef.current = { ...entriesRef.current, [String(at)]: window.location.href }
             // A step carried on mid-script keeps its progress in the marker, so a second remount does not start it over.
             ranRef.current = first > 0 ? { idx: at, done: first, at: window.location.href } : null
