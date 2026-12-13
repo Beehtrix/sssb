@@ -14434,3 +14434,7 @@ statements of this log's own among them:
     - **A move to another document the page cannot cancel passes** rather than derailing: a leave prompt answered "Stay"
       keeps the page, and a page that does go is taken up by the page that loads (or comes back from the cache).
     - Phase 1 ends here: round 2 found nothing at MEDIUM or above.
+- **Claims pass (2026-12-13).** Two lines above are out of date and stand corrected here: "a move the guard cannot hold
+  derails at once" holds for a move within the document only (round 2: one to another document passes), and "unless the
+  step's last action was a press" went in round 1. The demo sizes, measured again on the head merged with v0.26.0: the
+  showcase's 1,138,525 bytes (+3,858 on its base, 1,134,667), the starter's 1,041,557 (+3,858 on 1,037,699).

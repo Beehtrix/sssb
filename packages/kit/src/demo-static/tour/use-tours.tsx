@@ -1000,7 +1000,7 @@ export function useTours(
         setGuardPrompt(true)
     }
 
-    /** Take the prompt down: Continue, Esc, or anything that moves the tour on. A move it held is dropped. */
+    /** Take the prompt down: Continue, Esc, Leave or a derail (`derailNow`). A move it held is dropped. */
     function closePrompt() {
         heldMoveRef.current = null
         setGuardPrompt(false)
@@ -1977,9 +1977,10 @@ export function useTours(
     /**
      * The browser brought this page back from its back-forward cache (safeinsights/sssb#665): this engine is as it was when
      * the page was left, and the tour may have gone on since on the pages after it. The resume marker says where it got
-     * to, so the engine takes it up as an engine mounting on a freshly loaded page would: derailed, if the step's script
-     * left the page somewhere else. A tour that has ended since ends here too, with no report (the page that ended it
-     * gave one).
+     * to, so the engine takes it up from there with `resumeAt`, as a mount does: derailed, if the step's script left the
+     * page somewhere else. A tour that has ended since ends here too, with no report (the page that ended it gave one),
+     * and so does one whose marker another page load wrote on a host whose world lives in the page, with the reload
+     * notice, as the mount effect does.
      */
     function restoreFromCache() {
         runTokenRef.current += 1
@@ -2005,10 +2006,10 @@ export function useTours(
     }
 
     /**
-     * The browser moved the page and the guard could not hold the move (safeinsights/sssb#665): whatever the tour was doing
+     * The browser moved the page within the document and the guard could not hold the move (safeinsights/sssb#665): whatever the tour was doing
      * stops here (a script, a Next's advance, a replay), so nothing it would go on to do on the wrong page is a miss, and
-     * the bar offers the way back. A remount from here (a host that reloads) comes up derailed too: the marker keeps the
-     * step's place.
+     * the bar offers the way back. The marker keeps the step's place, so a remount from here where the page is not at that
+     * place comes up derailed too.
      */
     function derailNow() {
         if (!tour || idx < 0) return
@@ -2208,7 +2209,8 @@ export function useTours(
 
     useEffect(() => {
         // The NAVIGATION GUARD (safeinsights/sssb#665, ./navigation-guard.ts): the browser's Back, Forward and address bar,
-        // which the shield cannot reach. A move it can hold raises the prompt; one it cannot stops the tour where it is.
+        // which the shield cannot reach. A move it can hold raises the prompt; one within the document that it cannot hold
+        // stops the tour where it is; one to another document passes, and the page that loads takes the tour up.
         if (!touring) return
         const stop = watchNavigation(pageNavigation(), {
             ownMoves: () => isDriving() || replayToRef.current !== null,

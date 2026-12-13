@@ -10,7 +10,9 @@
  * - A reload passes: a host whose world lives in the page asks about that itself (`beforeunload`).
  * - The viewer's move (`userInitiated`: the browser's buttons, its keys, its address bar), and a traverse made while
  *   nothing of the tour is moving the page, is held when the browser lets the page cancel it, and reported as made when
- *   it does not (a traverse with no fresh user activation). One to another document passes: it may yet not happen (a
+ *   it does not. A traverse is cancelable only within the document and in the top frame, and, when the browser's own
+ *   buttons made it, only with a user activation to consume (web-platform-tests PR 37460, "Allow the navigate event to
+ *   cancel same-document main-frame traversals"). One to another document passes: it may yet not happen (a
  *   leave prompt answered "Stay"), and if it does, the page that loads takes the tour up from the resume marker.
  * - Everything else passes: the tour's own moves (an assign, a push or a replace, a synthetic click on a link) are never
  *   user-initiated, and a traverse the app makes while the ghost drives it (a "back" control of its own) is the tour's.

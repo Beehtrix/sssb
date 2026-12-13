@@ -103,7 +103,7 @@ test("a Back during step 3's long typing ends with the page and the bar on the s
     expect(await body.inputValue()).not.toContain('re-loaded the roll')
 
     // Held, though the ghost is typing (the browser calls its Back the viewer's): the ghost waits under the prompt, then
-    // finishes its typing on the page it began on. A move the page could not hold is the unit tests' (derailed at once).
+    // finishes its typing on the page it began on. A move within the page that it could not hold is the unit tests' (derailed at once).
     expect(await browserBack(page)).toBe(true)
     await page.getByTestId('tour-guard-continue').click()
     await onStep(page, 3)
