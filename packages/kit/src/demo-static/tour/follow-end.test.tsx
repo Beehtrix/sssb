@@ -11,17 +11,18 @@ import { useFollowEnd } from './follow-end'
 
 const HEIGHT = 100
 let root: Root | null = null
-let box: HTMLDivElement
+let box: HTMLElement
 let scrollTo: ReturnType<typeof vi.fn>
 const originalMatchMedia = window.matchMedia
 
-function Log({ count }: { count: number }) {
-    const ref = useRef<HTMLDivElement | null>(null)
+function Log({ count, tag = 'div' }: { count: number | string; tag?: 'div' | 'section' }) {
+    const ref = useRef<HTMLElement | null>(null)
     useFollowEnd(ref, count)
-    return <div ref={ref} data-testid="log" />
+    const Tag = tag
+    return <Tag ref={ref as never} data-testid="log" />
 }
 
-async function render(count: number) {
+async function render(count: number | string) {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     if (!root) {
         const container = document.createElement('div')
@@ -29,7 +30,7 @@ async function render(count: number) {
         root = createRoot(container)
     }
     await act(async () => root!.render(<Log count={count} />))
-    box = document.querySelector<HTMLDivElement>('[data-testid="log"]')!
+    box = document.querySelector<HTMLElement>('[data-testid="log"]')!
 }
 
 /** Say how tall the content is now: `lines` of 20 px in a box 100 px tall, scrolled to `top`. */
@@ -55,7 +56,7 @@ function reducedMotion(reduce: boolean) {
     })) as unknown as typeof window.matchMedia
 }
 
-async function mount(count: number) {
+async function mount(count: number | string) {
     await render(count)
     scrollTo = vi.fn()
     box.scrollTo = scrollTo as unknown as typeof box.scrollTo
@@ -123,18 +124,56 @@ describe('useFollowEnd', () => {
         expect(scrollTo).toHaveBeenCalledTimes(2)
     })
 
-    it('does take a wheel turn mid-scroll for the viewer leaving the end', async () => {
+    it.each(['wheel', 'touchstart', 'pointerdown', 'keydown'])(
+        'takes %s mid-scroll for the viewer leaving the end',
+        async (input) => {
+            reducedMotion(false)
+            await mount(0)
+            layout(6, 0)
+            await render(1)
+            await act(async () => {
+                box.dispatchEvent(new Event(input))
+            })
+            await scrolledTo(10)
+            layout(7, 10)
+            await render(2)
+            expect(scrollTo).toHaveBeenCalledTimes(1)
+        },
+    )
+
+    it('follows a log that keeps a fixed number of lines, whose count does not change', async () => {
+        reducedMotion(false)
+        await mount('3|a')
+        layout(6, 0)
+        await render('3|b')
+        expect(scrollTo).toHaveBeenCalledTimes(1)
+    })
+
+    it('takes its listeners off when it unmounts', async () => {
         reducedMotion(false)
         await mount(0)
-        layout(6, 0)
+        const remove = vi.spyOn(box, 'removeEventListener')
+        await act(async () => root?.unmount())
+        root = null
+        expect(remove.mock.calls.map(([type]) => type).sort()).toEqual(
+            ['keydown', 'pointerdown', 'scroll', 'touchstart', 'wheel'].sort(),
+        )
+    })
+
+    it('listens to a box the app draws anew, as it did the one it replaced', async () => {
+        reducedMotion(false)
+        await mount(0)
+        const first = box
+        await act(async () => root!.render(<Log count={0} tag="section" />))
+        box = document.querySelector<HTMLElement>('[data-testid="log"]')!
+        expect(box).not.toBe(first)
+        scrollTo = vi.fn()
+        box.scrollTo = scrollTo as unknown as typeof box.scrollTo
+        layout(10, 100)
+        await scrolledTo(50) // up from the end of the new box
+        layout(11, 50)
         await render(1)
-        await act(async () => {
-            box.dispatchEvent(new Event('wheel'))
-        })
-        await scrolledTo(10)
-        layout(7, 10)
-        await render(2)
-        expect(scrollTo).toHaveBeenCalledTimes(1)
+        expect(scrollTo).not.toHaveBeenCalled()
     })
 
     it('shows the end at once when the box opens on lines that are already there', async () => {

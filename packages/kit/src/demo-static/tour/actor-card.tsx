@@ -58,7 +58,9 @@ export function TourActorCard({
     const logLabelId = useId()
     const jobLabelId = useId()
     const logRef = useRef<HTMLDivElement | null>(null)
-    useFollowEnd(logRef, entries.length)
+    const last = entries.at(-1)
+    // The newest line, not the number of them: a long log drops its oldest line as each new one comes.
+    useFollowEnd(logRef, last ? `${entries.length}|${last.at}|${last.note ?? last.line}` : '')
     // `data-done` goes on the dialog itself (`tour-stage-actor`), which `TourDialog` draws: it is set from inside it.
     const anchorRef = useRef<HTMLDivElement | null>(null)
     useEffect(() => {
@@ -103,7 +105,7 @@ export function TourActorCard({
                         <Stack gap={2}>
                             {entries.map((entry, index) => (
                                 <Text
-                                    // Entries only ever append, so the index is a stable key.
+                                    // Entries append, and a long log drops its oldest as one comes: the time and the index make the key.
                                     key={`${entry.at}-${index}`}
                                     size="xs"
                                     data-testid="tour-stage-actor-entry"

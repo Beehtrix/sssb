@@ -14367,7 +14367,11 @@ clearance), 200px)` high. The 460 is the rest of a card with a job under its log
   region 65 px high (three lines measured at 54 px, plus its border and padding), named by the actor card's "Job" label,
   or on the job card by `tourJobTitle`. No catalog key is new. Rejected: a taller box the card scrolls, which is the
   growth this removes.
-- **`useFollowEnd` (`follow-end.ts`).** Following is on until the viewer scrolls away from the end. The box's own smooth
+- **`useFollowEnd` (`follow-end.ts`).** It is told the newest line (a string naming it), not how many there are, because
+  an actor's log keeps its last 50 and drops the oldest as each new one comes: the count stops changing at 50. It also
+  listens to whichever element its ref holds, since a card that stops being framed draws its log box anew. A timeline box
+  clips sideways (`overflow-x: hidden`) rather than grow a scrollbar that takes the room of its third line. (All three
+  were found by the code review round.) Following is on until the viewer scrolls away from the end. The box's own smooth
   scroll reports scroll events short of the end, so a scroll event does not turn following off while one is under way;
   a wheel, touch, press or key turns that off. Lines already there when the box first appears (an actor's card opens on
   the lines it kept) show their end at once. Rejected: a timer after each scroll, which guesses how long smooth takes.

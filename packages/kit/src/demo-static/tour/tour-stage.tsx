@@ -704,7 +704,8 @@ const TIMELINE_HEIGHT = 8 + 1 + 56
 export function StageJob({ job, labelledBy }: { job: WorldJobLike; labelledBy?: string | undefined }) {
     const t = useTranslations('simulator')
     const timelineRef = useRef<HTMLDivElement | null>(null)
-    useFollowEnd(timelineRef, job.timeline.length)
+    const lastStep = job.timeline.at(-1)
+    useFollowEnd(timelineRef, `${job.timeline.length}|${lastStep?.status}|${lastStep?.at}`)
     const tStatus = useTranslations('jobTimeline')
     const statusKey = JOB_STATUS_LABELS[job.status]
     return (
@@ -729,6 +730,8 @@ export function StageJob({ job, labelledBy }: { job: WorldJobLike; labelledBy?: 
                     // (safeinsights/sssb#675). A longer timeline (a retry) scrolls.
                     height: TIMELINE_HEIGHT,
                     overflowY: 'auto',
+                    // Rows do not wrap: a narrow card clips them rather than add a scrollbar that takes the box's height.
+                    overflowX: 'hidden',
                 }}
             >
                 <JobTimeline timeline={job.timeline} />
