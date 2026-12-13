@@ -99,17 +99,27 @@ export interface ScreenParts {
 }
 
 /**
+ * `inner` over `outer`: each of `embedded` and `bare` from `inner` when set, `classNames` and `styles` part by part.
+ * A screen's props over `ScreenLayout`'s, and a `ScreenLayout` over one around it.
+ */
+export function mergeLayout(outer: ScreenLayoutOptions, inner: ScreenLayoutOptions) {
+    return {
+        embedded: inner.embedded ?? outer.embedded,
+        bare: inner.bare ?? outer.bare,
+        classNames: { ...outer.classNames, ...inner.classNames },
+        styles: { ...outer.styles, ...inner.styles },
+    }
+}
+
+/**
  * Reads a page screen's layout: each of `embedded` and `bare` from the screen's props when set, else `ScreenLayout`'s;
  * `classNames` and `styles` part by part, the props' entry for a part over the context's.
  */
 export function useScreenParts(props: ScreenLayoutOptions): ScreenParts {
-    const context = useContext(ScreenLayoutContext)
-    const embedded = props.embedded ?? context.embedded ?? false
-    const bare = props.bare ?? context.bare ?? false
-    const layout = {
-        classNames: { ...context.classNames, ...props.classNames },
-        styles: { ...context.styles, ...props.styles },
-    }
+    const merged = mergeLayout(useContext(ScreenLayoutContext), props)
+    const embedded = merged.embedded ?? false
+    const bare = merged.bare ?? false
+    const layout = { classNames: merged.classNames, styles: merged.styles }
     return {
         embedded,
         part: (name, structure) => partProps(name, layout, structure ? { structure } : {}),
@@ -120,6 +130,12 @@ export function useScreenParts(props: ScreenLayoutOptions): ScreenParts {
         button: (weight, structure) =>
             partProps<ScreenPart>(['button', `${weight}Button`], layout, structure ? { structure } : {}),
     }
+}
+
+/** What `py="xl"` gave a whole-page screen's root. */
+const PAGE_PADDING: CSSProperties = {
+    paddingTop: 'var(--mantine-spacing-xl)',
+    paddingBottom: 'var(--mantine-spacing-xl)',
 }
 
 /**
@@ -139,9 +155,14 @@ export function ScreenRoot({
     ref?: Ref<HTMLDivElement>
     testId?: string
 }) {
-    const root = { ...parts.part('root'), ...(testId ? { 'data-testid': testId } : {}), ref }
+    // The page's vertical padding is the root's structure, not Mantine's `py`, whose inline style would beat `styles.root`.
+    const root = {
+        ...parts.part('root', parts.embedded ? undefined : PAGE_PADDING),
+        ...(testId ? { 'data-testid': testId } : {}),
+        ref,
+    }
     // Mantine's polymorphic props are more than `createElement` can check; the props here are Box's and Container's own.
     return parts.embedded
         ? createElement(Box as ElementType, root, children)
-        : createElement(Container as ElementType, { component: 'main', size, py: 'xl', ...root }, children)
+        : createElement(Container as ElementType, { component: 'main', size, ...root }, children)
 }

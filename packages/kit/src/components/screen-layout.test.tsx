@@ -389,3 +389,52 @@ describe('the weight of a button a step shows', () => {
         )
     })
 })
+
+describe('a prop over ScreenLayout, and ScreenLayout over one around it', () => {
+    const profile = CASES.find((screen) => screen.name === 'ProfileScreen')!
+    const org = CASES.find((screen) => screen.name === 'OrgScreen')!
+
+    it("takes the prop's bare over the context's", async () => {
+        const container = await mount(profile.render({ bare: false }), { bare: true })
+        for (const card of parts(container, 'card')) expect(card.hasAttribute('data-with-border')).toBe(true)
+    })
+
+    it("takes a prop's class for a part over the context's, keeping the context's other parts", async () => {
+        const container = await mount(org.render({ classNames: { card: 'prop-card' } }), {
+            classNames: { card: 'ctx-card', primaryButton: 'ctx-primary' },
+        })
+        for (const card of parts(container, 'card')) {
+            expect(card.classList).toContain('prop-card')
+            expect(card.classList).not.toContain('ctx-card')
+        }
+        expect(button(container, 'invite-submit').classList).toContain('ctx-primary')
+    })
+
+    it('merges a ScreenLayout inside another, the inner one winning part by part', async () => {
+        const container = await mount(
+            <ScreenLayout embedded classNames={{ card: 'page-card' }}>
+                {org.render({})}
+            </ScreenLayout>,
+            { classNames: { card: 'frame-card', table: 'frame-table' } },
+        )
+        expectEmbedded(container)
+        for (const card of parts(container, 'card')) expect(card.classList).toContain('page-card')
+        for (const table of parts(container, 'table')) expect(table.classList).toContain('frame-table')
+    })
+
+    it("lets styles.root change a whole page's vertical padding", async () => {
+        const plain = await mount(profile.render({}))
+        expect(rootOf(plain).style.paddingTop).toBe('var(--mantine-spacing-xl)')
+        const container = await mount(profile.render({ styles: { root: { paddingTop: '4px' } } }))
+        expect(rootOf(container).style.paddingTop).toBe('4px')
+        expect(rootOf(container).style.paddingBottom).toBe('var(--mantine-spacing-xl)')
+    })
+
+    it("keeps a button's own layout under the app's styles", async () => {
+        const container = await mount(profile.render({}), { styles: { button: { outlineColor: 'purple' } } })
+        for (const testId of ['profile-save', 'profile-security']) {
+            expect(button(container, testId).style.alignSelf).toBe('start')
+            expect(button(container, testId).style.outlineColor).toBe('purple')
+        }
+    })
+})

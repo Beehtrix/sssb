@@ -1,7 +1,7 @@
 'use client'
 
-import type { ReactNode } from 'react'
-import { ScreenLayoutContext, type ScreenLayoutOptions } from './parts'
+import { useContext, type ReactNode } from 'react'
+import { mergeLayout, ScreenLayoutContext, type ScreenLayoutOptions } from './parts'
 
 export type { ScreenLayoutOptions, ScreenPart } from './parts'
 
@@ -16,9 +16,11 @@ export type { ScreenLayoutOptions, ScreenPart } from './parts'
  *   a button's names its weight too (`data-part="button primaryButton"`), selected with `[data-part~="…"]`.
  * - `bare`: cards carry no border, padding or radius of the screen's setting, so a `card` class decides their look.
  *
- * A screen's own props win, key by key; for `classNames` and `styles`, part by part. Every value is plain data, so a
- * server component's frame can pass them.
+ * A screen's own props win, key by key; for `classNames` and `styles`, part by part. A `ScreenLayout` inside another
+ * wins over it the same way, so a page can add to its frame's. Every value is plain data, so a server component's frame
+ * can pass them.
  */
 export function ScreenLayout({ children, ...options }: ScreenLayoutOptions & { children?: ReactNode }) {
-    return <ScreenLayoutContext.Provider value={options}>{children}</ScreenLayoutContext.Provider>
+    const outer = useContext(ScreenLayoutContext)
+    return <ScreenLayoutContext.Provider value={mergeLayout(outer, options)}>{children}</ScreenLayoutContext.Provider>
 }
