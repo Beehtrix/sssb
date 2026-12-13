@@ -13999,3 +13999,66 @@ the card view S4 built); these cards now draw them. Decisions:
 - **Sizes.** Showcase's static demo 1,114,149 of 1,126,000 bytes (+1,857 over S3's 1,112,292; 11,851 left), the starter's
   1,018,386 of 1,120,000 (+1,807 over S3's 1,016,579). No budget raised.
 - **S4's changeset said the frame "a later release draws"**; this release draws it, so that sentence now points here.
+
+## Tour actor card and pace (2026-12-12, `tour/s6-actor-pace`)
+
+Slice S6 of `int-tour-polish`: safeinsights/sssb#624, #579 and #621, with the stale `scrollSettle` doc in `pace.ts`.
+Decisions made here, each with what it rejected:
+
+- **The hold lives on the actor-log bus and is computed per step.** The engine holds every actor a `showActor` names in
+  the current step or a later one, less the actor whose card that step has put up; a start sets it before its world is
+  built, and it empties when no tour runs. The card subscribes, then lets its actor go. `ActorShell` asks the hold before
+  each autonomous tick (beside the world's own `held`, and shown as "held"), and ticks at once when it is let go, rather
+  than at the end of its interval: at the 3-second default the card would otherwise wait up to one interval for the
+  first call. On the server host the parent posts the hold to its same-origin frames whenever it changes, and a frame
+  asks for it when its shell starts watching; each side takes only the other's messages, of its own origin, in exactly
+  the bus's shapes (at most 50 actors, each bounded like a log field). Back's replay (S5) sets the step it replays to as
+  the engine's step, so an actor shown before that step runs freely during the replay, and one shown at or after it is
+  held, as forward play would hold it. Rejected: holding every shown actor until the tour ends (the card's own actor
+  would never run), and holding until the card's step alone (a later step's actor would run before its card).
+- **The hold and a tour's pace are page-wide, owned by the engine that last set them.** An engine another mount idled
+  clears neither (a module-level owner token, as the driver claim is), so its "no tour now" never undoes the driving
+  engine's. Rejected: clearing on every engine's render with no tour (a remount's old engine could release the actor
+  the new one holds).
+- **One piece of work, by two optional tags on `ActorLogEntry`, `job` and `idle`**, which `serviceTick` and
+  `builderTick` set (a hop names the job it acted on; the tick that finds nothing says so). With `job`, the card shows the
+  actor's entries about that job; without, its work from its first entry about a job up to the next idle entry, which it
+  keeps last. Polls name no job and are left out. An actor that tags nothing shows its noted entries. Rejected:
+  inferring the work from the log's wording (the line is verbatim HTTP text, never translated, and an app's own actor
+  words its own), and showing everything from the card's opening (the request's "one piece of work").
+- **`data-done` is computed by the card, not the engine**: its job has ended (`completed` or `failed`), or, with no job,
+  its last kept entry is the idle one. The card sets it on its own dialog, which `TourDialog` (the scenes slice's file)
+  draws, from inside it. Rejected: a new prop on `TourDialog` for one attribute.
+- **A job is the viewer's when it is in their tenant and, if it belongs to a team, one of theirs** (#579). The issue
+  allows narrowing by the active team "where the host knows it"; neither host's stage says which team is active, and
+  both hosts' files are outside this slice, so a job of another of the viewer's own teams still matches. With no viewer
+  (signed out) every row may be. Rejected: `requestedBy` on the stage's job rows (a change to both hosts' job reads and
+  the server's job list, for a case the showcase never meets).
+- **Slow / Normal / Fast is one `SegmentedControl`**, already in the bundle (the panel's language switch), on the Tours
+  tab and the bar, with Fast under the old switch's test ids (`tour-fast`, `tour-bar-fast`); the speed keeps the old
+  storage key, and its old `'true'` and `'false'` read as Fast and Normal. The scales are the plan's (1.6, 1, 0.02). On a
+  screen narrower than 480 px the bar has no room for it beside Next (the walkthrough at 360 by 640 pushed Next off the
+  bar), so it shows only on the Tours tab there. Rejected: a cycling button on the bar (one control that hides two of
+  its three choices), and a native select (its options cannot carry the test ids).
+- **Normal's slower defaults are the plan's** (click 700 before and 1,100 after, typing 40 ms a character, card and
+  switcher dwell 900). A tour's own `pace: { clickRestMs, typeCharMs, dwellMs }` maps onto `clickAfterMs`, `typeCharMs`,
+  and `cardDwellMs` with `castAfterMs`. A switch scene's pick skips `castBeforeMs`: the switcher has been up since its
+  step began (the plan's "a scene needs no switcher dwell"; one line in `driver.ts`, which no slice owns now). Replay
+  speed (0.001) and the walkthrough's Fast (0.02) scale the slower table to the same few milliseconds, so neither S5's
+  replay nor the CI walkthroughs slow down.
+- **Where the branch's static-demo growth went** (showcase, against `origin/main` at 0.24.0, 1,084,593 bytes, to this
+  slice's 1,128,020: +43,427). By slice, from the built file at each merge: S1, S2 and S7 together +8,717, S4 +7,266,
+  S3 +11,716, S8 +1,857, S5 +8,544, S6 +5,327. By module, from a recorder of each module's rendered size (the build notes'
+  method: it ranks, it does not add up to the file), the largest growths are the engine (`use-tours.tsx`, +20.5 KB
+  rendered), the light (`spotlight.tsx`, +9.9 KB, new), the overlay (`tour-overlay.tsx`, +9.0 KB), the reveal
+  (`reveal.ts`, +8.6 KB, new), the stage (`tour-stage.tsx`, +3.3 KB), the Simulator panel (+3.2 KB), the actor-log bus
+  (+2.7 KB), the actor card (+2.6 KB, new) and the driver (+2.3 KB). Every one is a feature of this branch; no new
+  dependency arrived (each Mantine module the tour uses was already in the bundle) and no module grew without one, so
+  nothing was trimmed. S6's own +5,327 is the hold's frame messaging (the static demo carries it, though only the server
+  host's frames use it), the speed control, and the engine's hold, filter and narrowing.
+- **The showcase's budget goes from 1126000 to 1161000, its rule of about 3% over what it measures** (1,128,020 plus 3%
+  is 1,161,860; 32,980 bytes of room). It sits below the unpruned demo (1,267,129 bytes with `pruneMantineCss()` taken
+  out), so a pruning that stops still turns it red. Rejected: holding the budget by dropping the bar's speed control or
+  the frame half of the hold (both are what the issues ask for).
+- **The starter's budget goes from 1120000 to 1130000, by its own rule** (`apps/starter/DEMO-SIZE.md`: room to grow to
+  the size of SSSB's showcase, rounded up; the starter measures 1,031,035, and 1,172,616 unpruned).
