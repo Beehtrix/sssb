@@ -1,6 +1,6 @@
 import { auth, db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
-import { recordAuditEvent } from '@sssb/kit/db/audit'
+import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { createEscalation, listEscalations } from '@/domain/db/escalations'
 import { listOrgsInTenant, orgForId, orgIdForSlug } from '@sssb/kit/db/org-lookup'
 import { enqueueWebhookEvent } from '@sssb/kit/db/webhooks'
@@ -66,23 +66,26 @@ export async function POST(request: Request): Promise<Response> {
         // side may raise a request. Enforced with the real resolved org ids — never a slug anchor.
         authorize(user, requesterOrgId, 'create', { type: 'Escalation', requesterOrgId, responderOrgId })
 
-        const { id } = await createEscalation(db, {
-            tenantId,
-            requesterOrgId,
-            responderOrgId,
-            createdByUserId: user.id,
-            subject: subject.trim(),
-            body: body.trim(),
-        })
-        // Audit trail: recorded against the requester side — the org that took the action.
-        await recordAuditEvent(db, {
-            tenantId,
-            orgId: requesterOrgId,
-            actorUserId: user.id,
-            action: 'escalation.created',
-            subjectType: 'Escalation',
-            subjectId: id,
-        })
+        const { id } = await createEscalation(
+            db,
+            {
+                tenantId,
+                requesterOrgId,
+                responderOrgId,
+                createdByUserId: user.id,
+                subject: subject.trim(),
+                body: body.trim(),
+            },
+            (trx, escalation) =>
+                // Audit trail: recorded against the requester side — the org that took the action.
+                recordAuditEventIn(db, trx, {
+                    orgId: requesterOrgId,
+                    actorUserId: user.id,
+                    action: 'escalation.created',
+                    subjectType: 'Escalation',
+                    subjectId: escalation.id,
+                }),
+        )
         // Outbound webhook: emit to the requester org's endpoints — the org that acted.
         await enqueueWebhookEvent(db, {
             tenantId,

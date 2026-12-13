@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { TICKET_PAGE_SIZE } from '@/domain/tickets'
 import type { AuthUser } from '@sssb/kit/ports/auth'
 import { GET, POST } from './route'
+import { commits, TRX } from '../../../../tests/alongside'
 
 // Real authorize (pure abilities) runs — only the adapters and data modules are faked. Low-entropy
 // fixture ids/slugs (gitleaks): no hex, no UUIDs.
@@ -11,12 +12,12 @@ const h = vi.hoisted(() => ({
     orgIdForSlug: vi.fn(),
     createTicket: vi.fn(),
     listTickets: vi.fn(),
-    recordAuditEvent: vi.fn(),
+    recordAuditEventIn: vi.fn(),
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({ auth: { requireUser: h.requireUser }, db: {} }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
 vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
-vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEvent: h.recordAuditEvent }))
+vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEventIn: h.recordAuditEventIn }))
 vi.mock('@/domain/db/tickets', () => ({ createTicket: h.createTicket, listTickets: h.listTickets }))
 
 function user(overrides: Partial<AuthUser> = {}): AuthUser {
@@ -51,7 +52,7 @@ beforeEach(() => {
     h.requireUser.mockResolvedValue(user())
     h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
     h.orgIdForSlug.mockImplementation(async (_db: unknown, _tenantId: string, slug: string) => ORG_IDS[slug] ?? null)
-    h.createTicket.mockResolvedValue({ id: 'ticket-1', ref: 'NW-1042' })
+    h.createTicket.mockImplementation(commits({ id: 'ticket-1', ref: 'NW-1042' }))
     h.listTickets.mockResolvedValue({ tickets: [], nextCursor: null })
 })
 
@@ -70,20 +71,26 @@ describe('POST /api/tickets (open)', () => {
                 subject: 'Printer prints blank labels',
                 body: 'Both machines.',
             },
+            expect.any(Function),
         )
-        expect(h.recordAuditEvent).toHaveBeenCalledWith(
+        expect(h.recordAuditEventIn).toHaveBeenCalledWith(
             {},
+            TRX,
             expect.objectContaining({ action: 'ticket.created', subjectType: 'Ticket', subjectId: 'ticket-1' }),
         )
     })
 
     test('trims the subject and body, and treats an absent body as empty', async () => {
         await post({ subject: '  spaced  ', body: '  padded  ' })
-        expect(h.createTicket).toHaveBeenCalledWith({}, expect.objectContaining({ subject: 'spaced', body: 'padded' }))
+        expect(h.createTicket).toHaveBeenCalledWith(
+            {},
+            expect.objectContaining({ subject: 'spaced', body: 'padded' }),
+            expect.any(Function),
+        )
 
         h.createTicket.mockClear()
         await post({ subject: 'no body' })
-        expect(h.createTicket).toHaveBeenCalledWith({}, expect.objectContaining({ body: '' }))
+        expect(h.createTicket).toHaveBeenCalledWith({}, expect.objectContaining({ body: '' }), expect.any(Function))
     })
 
     test('400 on a missing or blank subject', async () => {
@@ -99,7 +106,7 @@ describe('POST /api/tickets (open)', () => {
 
         expect(response.status).toBe(403)
         expect(h.createTicket).not.toHaveBeenCalled()
-        expect(h.recordAuditEvent).not.toHaveBeenCalled()
+        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
     })
 
     test('404 when the tenant or the active org cannot be resolved', async () => {
@@ -117,7 +124,7 @@ describe('POST /api/tickets (open)', () => {
         h.createTicket.mockRejectedValue(new Error('db down'))
 
         await expect(post({ subject: 'x' })).rejects.toThrow('db down')
-        expect(h.recordAuditEvent).not.toHaveBeenCalled()
+        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
     })
 })
 

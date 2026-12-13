@@ -15,19 +15,20 @@ import { fakeStorage } from './storage'
 // cached alongside db/ready (not just derivable from `db`) so closeFakeDb() below can actually
 // close it — Kysely's own PGliteDriver.destroy() is a no-op (see pglite-dialect.ts).
 const globalStore = globalThis as unknown as {
-    __appFakeDb?: { db: Kysely<DB>; ready: Promise<void>; client: PGlite }
+    __appFakeDb?: { db: Kysely<DB>; ready: Promise<void>; client: PGlite; dialect: PGliteDialect }
 }
 
 function instance() {
     if (!globalStore.__appFakeDb) {
         // Persisted under .data so dev data survives restarts; delete .data/pglite to reset.
         const client = openPglite(dataDir('pglite'))
-        const db = new Kysely<DB>({ dialect: new PGliteDialect(client) })
+        const dialect = new PGliteDialect(client)
+        const db = new Kysely<DB>({ dialect })
         // Seeding is a FAKE-mode concern (real deployments migrate but never seed), so the fake
         // adapters are the natural place to hand the seeder the storage and email it needs to furnish
         // a world: an app's seeded attachments need bytes, and its opening state may include mail.
         const ready = migrateToLatest(db).then(() => seedDb(db, { storage: fakeStorage, email: fakeEmail }))
-        globalStore.__appFakeDb = { db, ready, client }
+        globalStore.__appFakeDb = { db, ready, client, dialect }
     }
     return globalStore.__appFakeDb
 }
@@ -62,9 +63,10 @@ export const fakeDb: DbPort = {
         await instance().ready
     },
     async withTenant<T>(tenantId: string, fn: (trx: Transaction<DB>) => Promise<T>): Promise<T> {
-        const { db, ready } = instance()
+        const { db, ready, dialect } = instance()
         await ready
-        return family.runWithTenant(db, tenantId, fn)
+        // Marked, so that a nested `withTenant` or `getDb()` read throws instead of waiting on itself forever.
+        return family.runWithTenant(db, tenantId, (trx) => dialect.insideTransaction(() => fn(trx)))
     },
     async migrateToLatest() {
         await instance().ready

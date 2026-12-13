@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { PGlite, types } from '@electric-sql/pglite'
 import {
     CompiledQuery,
@@ -40,9 +41,16 @@ export function openPglite(dataDir?: string, options: { loadDataDir?: Blob | Fil
  * pglite is a single connection with no concurrent transactions, so the driver hands out one
  * shared connection serialized by a mutex — fine for dev and tests, and one more reason all
  * tenant context is transaction-scoped (`SET LOCAL`), never session-level.
+ *
+ * One connection also means that code inside a transaction which asks for a connection of its own (a nested
+ * `withTenant`, a `getDb()` read) waits for the transaction that is waiting for it, forever and without a word. On real
+ * Postgres the same code runs, in a second transaction, which is the other half of the mistake. So the work that
+ * `insideTransaction` runs is marked, and a connection asked for from inside it, before it has settled, is refused.
  */
 export class PGliteDialect implements Dialect {
     private readonly client: PGlite
+    /** Whether the calling code runs inside work `insideTransaction` started, and that work has not settled yet. */
+    readonly #inside = new AsyncLocalStorage<{ open: boolean }>()
 
     constructor(client: PGlite) {
         this.client = client
@@ -52,7 +60,17 @@ export class PGliteDialect implements Dialect {
         return new PostgresAdapter()
     }
     createDriver(): Driver {
-        return new PGliteDriver(this.client)
+        return new PGliteDriver(this.client, () => this.#inside.getStore()?.open === true)
+    }
+    /** Runs `work`, the body of a transaction of this dialect's, so that a connection asked for inside it is refused. */
+    async insideTransaction<T>(work: () => Promise<T>): Promise<T> {
+        const scope = { open: true }
+        try {
+            return await this.#inside.run(scope, work)
+        } finally {
+            // Whatever the work left running keeps this store: from here it may wait its turn like any other code.
+            scope.open = false
+        }
     }
     createQueryCompiler() {
         return new PostgresQueryCompiler()
@@ -67,14 +85,24 @@ class PGliteDriver implements Driver {
     readonly #connection: PGliteConnection
     #tail: Promise<void> = Promise.resolve()
     #release: () => void = () => {}
+    readonly #insideTransaction: () => boolean
 
-    constructor(client: PGlite) {
+    constructor(client: PGlite, insideTransaction: () => boolean) {
         this.#connection = new PGliteConnection(client)
+        this.#insideTransaction = insideTransaction
     }
 
     async init(): Promise<void> {}
 
     async acquireConnection(): Promise<DatabaseConnection> {
+        if (this.#insideTransaction()) {
+            throw new Error(
+                'SSSB fake database: code inside a withTenant transaction asked for a connection of its own (a nested ' +
+                    'withTenant, or a getDb() read). There is one connection here, so it would wait forever; on real ' +
+                    'Postgres it would run in a separate transaction. Use the `trx` the callback was handed. To write ' +
+                    'an audit row in it, call recordAuditEventIn(db, trx, …) from @sssb/kit/db/audit, not recordAuditEvent.',
+            )
+        }
         const prev = this.#tail
         let release!: () => void
         this.#tail = new Promise<void>((resolve) => (release = resolve))

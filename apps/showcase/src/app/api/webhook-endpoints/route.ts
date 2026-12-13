@@ -3,7 +3,7 @@ import { auth, db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
 import { requireRecentSecondFactor } from '@sssb/kit/server-lib/second-factor'
 import { isWebhookEventKind, type WebhookEventKind } from '@sssb/kit/core/webhook-events'
-import { recordAuditEvent } from '@sssb/kit/db/audit'
+import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { createEndpoint, listEndpointsForOrg } from '@sssb/kit/db/webhooks'
 import { resolveOrgContext } from '../org-context'
 import { readJsonObject, withPortErrors } from '../respond'
@@ -54,22 +54,25 @@ export async function POST(request: Request): Promise<Response> {
         // Server-generated shared secret, shown once. node:crypto is a node builtin (not a vendor SDK),
         // so it's allowed outside packages/kit/src/adapters — the service-auth/storage precedent.
         const secret = `whsec_${randomBytes(24).toString('hex')}`
-        const { id } = await createEndpoint(db, {
-            tenantId,
-            orgId,
-            url,
-            eventKinds: kinds,
-            secret,
-            createdBy: user.id,
-        })
-        await recordAuditEvent(db, {
-            tenantId,
-            orgId,
-            actorUserId: user.id,
-            action: 'webhook-endpoint.created',
-            subjectType: 'WebhookEndpoint',
-            subjectId: id,
-        })
+        const { id } = await createEndpoint(
+            db,
+            {
+                tenantId,
+                orgId,
+                url,
+                eventKinds: kinds,
+                secret,
+                createdBy: user.id,
+            },
+            (trx, endpoint) =>
+                recordAuditEventIn(db, trx, {
+                    orgId,
+                    actorUserId: user.id,
+                    action: 'webhook-endpoint.created',
+                    subjectType: 'WebhookEndpoint',
+                    subjectId: endpoint.id,
+                }),
+        )
         return Response.json({ id, secret }, { status: 201 })
     })
 }

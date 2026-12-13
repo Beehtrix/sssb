@@ -1,5 +1,5 @@
 import { db } from '@sssb/kit/adapters/index'
-import { recordAuditEvent } from '@sssb/kit/db/audit'
+import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { NotFoundError } from '@sssb/kit/ports/errors'
 import { resolvePresetOrg, type ServerPresetOperationHandler } from '@sssb/kit/server-lib/preset-operations'
 import { flagDocket } from '../../../../domain/dockets'
@@ -10,15 +10,14 @@ import type { DocketFlagArgs } from './definition'
 export const docketFlagServer: ServerPresetOperationHandler<DocketFlagArgs> = async (args, ctx) => {
     const { tenantId, orgId } = await resolvePresetOrg(args.org)
     const docketId = ctx.refs.resolve(args.docket)
-    if (!(await flagDocket(db, { tenantId, orgId, docketId }))) {
-        throw new NotFoundError(`no docket "${args.docket}" in ${args.org}`)
-    }
-    await recordAuditEvent(db, {
-        tenantId,
-        orgId,
-        actorUserId: args.by,
-        action: 'docket.flagged',
-        subjectType: 'Docket',
-        subjectId: docketId,
-    })
+    const flagged = await flagDocket(db, { tenantId, orgId, docketId }, (trx, docket) =>
+        recordAuditEventIn(db, trx, {
+            orgId,
+            actorUserId: args.by,
+            action: 'docket.flagged',
+            subjectType: 'Docket',
+            subjectId: docket.id,
+        }),
+    )
+    if (!flagged) throw new NotFoundError(`no docket "${args.docket}" in ${args.org}`)
 }

@@ -1,7 +1,7 @@
 import { auth, db, jobs, storage } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
 import { isJobKind } from '@sssb/kit/core/jobs'
-import { recordAuditEvent } from '@sssb/kit/db/audit'
+import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { listJobs, submitJob } from '@sssb/kit/db/jobs'
 import { resolveOrgContext } from '../org-context'
 import { readJsonObject, withPortErrors } from '../respond'
@@ -54,24 +54,28 @@ export async function POST(request: Request): Promise<Response> {
         // Authorization choke point: restricted members may read jobs but not submit them.
         authorize(user, orgId, 'create', { type: 'Job', orgId })
         // The submitter is recorded, so the job's end reaches them when the org has no admin to tell.
-        const { id } = await submitJob(db, jobs, {
-            tenantId,
-            orgId,
-            kind,
-            payload: payload ?? {},
-            requestedBy: user.id,
-        })
-        // Audit trail: record the submission immediately after the authorized write.
-        await recordAuditEvent(db, {
-            tenantId,
-            orgId,
-            actorUserId: user.id,
-            action: 'job.submitted',
-            subjectType: 'Job',
-            subjectId: id,
-            // Which kind, so the trail says what was started (safeinsights/sssb#455); never the payload.
-            detail: { jobKind: kind },
-        })
+        const { id } = await submitJob(
+            db,
+            jobs,
+            {
+                tenantId,
+                orgId,
+                kind,
+                payload: payload ?? {},
+                requestedBy: user.id,
+            },
+            (trx, job) =>
+                // Audit trail: the submission, in the transaction that writes the job.
+                recordAuditEventIn(db, trx, {
+                    orgId,
+                    actorUserId: user.id,
+                    action: 'job.submitted',
+                    subjectType: 'Job',
+                    subjectId: job.id,
+                    // Which kind, so the trail says what was started (safeinsights/sssb#455); never the payload.
+                    detail: { jobKind: kind },
+                }),
+        )
         return Response.json({ id }, { status: 201 })
     })
 }

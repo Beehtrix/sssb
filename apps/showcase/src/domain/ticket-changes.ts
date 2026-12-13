@@ -1,5 +1,5 @@
 import { auth } from '@sssb/kit/adapters/index'
-import { recordAuditEvent } from '@sssb/kit/db/audit'
+import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import type { DbPort } from '@sssb/kit/ports/db'
 import { notifyMember } from '@sssb/kit/server-lib/notify'
 import { makeNotifyDeps } from '@sssb/kit/server-lib/notify-deps'
@@ -13,7 +13,7 @@ export interface TicketChanges {
 }
 
 /**
- * THE ticket edit, once it is allowed: the write, the audit verb, and the assignee's notification — named
+ * THE ticket edit, once it is allowed: the write and its audit verb, together, and the assignee's notification — named
  * so that every caller that edits a ticket does all three the same way. Two call it today: PATCH
  * /api/tickets/[id] (a person at the desk) and the `ticket.assign` demo-preset operation
  * (src/app-config/presets/operations/ticket-assign/server.ts, a scripted step). That is the pattern for
@@ -43,24 +43,25 @@ export async function applyTicketChanges(
     },
 ): Promise<TicketView | null> {
     const { tenantId, orgId, orgSlug, changes, actor } = input
-    const ticket = await updateTicket(db, tenantId, orgId, input.ticket.id, changes)
-    if (!ticket) return null
-
     const reassigned = changes.assigneeUserId !== undefined && changes.assigneeUserId !== input.ticket.assigneeUserId
-    await recordAuditEvent(db, {
-        tenantId,
-        orgId,
-        actorUserId: actor.id,
-        // Two verbs, because "who did this ticket get handed to" is a question an audit log should
-        // answer without the reader diffing payloads.
-        action: reassigned ? 'ticket.assigned' : 'ticket.updated',
-        subjectType: 'Ticket',
-        subjectId: ticket.id,
-        // Whom it was handed to, as an id (null when unassigned): the audit list names them through the reader's own
-        // people source, and an erasure replaces the id with the person's pseudonym.
-        // Never an id shaped like an address, which the audit detail's rules refuse after the ticket is written.
-        ...(reassigned && !ticket.assigneeUserId?.includes('@') ? { detail: { assignee: ticket.assigneeUserId } } : {}),
-    })
+    const ticket = await updateTicket(db, tenantId, orgId, input.ticket.id, changes, (trx, edited) =>
+        recordAuditEventIn(db, trx, {
+            orgId,
+            actorUserId: actor.id,
+            // Two verbs, because "who did this ticket get handed to" is a question an audit log should
+            // answer without the reader diffing payloads.
+            action: reassigned ? 'ticket.assigned' : 'ticket.updated',
+            subjectType: 'Ticket',
+            subjectId: edited.id,
+            // Whom it was handed to, as an id (null when unassigned): the audit list names them through the reader's
+            // own people source, and an erasure replaces the id with the person's pseudonym.
+            // Never an id shaped like an address, which the audit detail's rules refuse, and the edit with it.
+            ...(reassigned && !edited.assigneeUserId?.includes('@')
+                ? { detail: { assignee: edited.assigneeUserId } }
+                : {}),
+        }),
+    )
+    if (!ticket) return null
 
     // Notification fan-out: being handed a ticket is news for the ASSIGNEE, not for the team's
     // admins — the registry's second recipient shape. Claiming a ticket yourself notifies nobody

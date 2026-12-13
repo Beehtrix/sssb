@@ -7,7 +7,7 @@ import {
     parseInboundRecipient,
     type SenderVerdict,
 } from '../core/inbound-email'
-import { recordAuditEvent } from '../db/audit'
+import { recordAuditEventIn } from '../db/audit'
 import { orgIdentityForSlug } from '../db/org-lookup'
 import {
     insertInboundEmail,
@@ -16,7 +16,7 @@ import {
     type ResolvedInboundOrg,
 } from '../db/inbound-email'
 import type { AuthPort } from '../ports/auth'
-import type { DbPort } from '../ports/db'
+import type { Alongside, DbPort } from '../ports/db'
 import { inboundHandlers } from './handlers'
 
 /**
@@ -47,7 +47,8 @@ import { inboundHandlers } from './handlers'
  * `ctx.claimedFrom` is what the message says, for a record or a reply, never for identity. The row keeps the claimed
  * address.
  *
- * AUDIT. Every STORED row records an `inbound-email.received` event (subject 'InboundEmail'); an app's
+ * AUDIT. Every STORED row records an `inbound-email.received` event (subject 'InboundEmail'), in the transaction that
+ * writes its final status; an app's
  * handler additionally records its own domain verb, so what it produced appears in the audit trail exactly as
  * a UI-created one would. The event's `detail` says why the email was filed as it was
  * (`InboundReceivedDetail`, @sssb/kit/core/inbound-email): handled, no handler, declined by its handler, the
@@ -85,28 +86,28 @@ export interface IntakeOutcome {
     subjectId?: string | null
 }
 
-async function auditReceived(
+/** The `inbound-email.received` event, written alongside the row's final status (`setInboundStatus`). */
+function auditReceived(
     db: DbPort,
     org: ResolvedInboundOrg,
-    emailId: string,
     actorUserId: string,
     detail: InboundReceivedDetail,
     credential: Credential | null = null,
-): Promise<void> {
-    await recordAuditEvent(db, {
-        tenantId: org.tenantId,
-        orgId: org.orgId,
-        actorUserId,
-        // The credential is the one the HANDLER reports for the actor it matched (the email, for a member).
-        // Nothing is inferred from the actor id: a row the SYSTEM actor writes (no handler, an unmatched or
-        // refused sender, a handler that threw), or one for a synthetic actor a handler names, records
-        // none, like SSSB's other `system:*` writers.
-        credential,
-        action: 'inbound-email.received',
-        subjectType: 'InboundEmail',
-        subjectId: emailId,
-        detail,
-    })
+): Alongside<{ id: string }> {
+    return (trx, email) =>
+        recordAuditEventIn(db, trx, {
+            orgId: org.orgId,
+            actorUserId,
+            // The credential is the one the HANDLER reports for the actor it matched (the email, for a member).
+            // Nothing is inferred from the actor id: a row the SYSTEM actor writes (no handler, an unmatched or
+            // refused sender, a handler that threw), or one for a synthetic actor a handler names, records
+            // none, like SSSB's other `system:*` writers.
+            credential,
+            action: 'inbound-email.received',
+            subjectType: 'InboundEmail',
+            subjectId: email.id,
+            detail,
+        })
 }
 
 export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: IntakeInput): Promise<IntakeOutcome> {
@@ -151,12 +152,13 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
     // An own entry only: `<org>+constructor@…` must not find Object.prototype's `constructor`.
     const handler = Object.hasOwn(inboundHandlers, parsed.handler) ? (inboundHandlers[parsed.handler] ?? null) : null
     if (!handler) {
-        await setInboundStatus(db, org.tenantId, id, {
-            status: 'unmatched',
-            handler: null,
-            error: `no handler: ${parsed.handler}`,
-        })
-        await auditReceived(db, org, id, SYSTEM_ACTOR, { outcome: 'unmatched', cause: 'no-handler' })
+        await setInboundStatus(
+            db,
+            org.tenantId,
+            id,
+            { status: 'unmatched', handler: null, error: `no handler: ${parsed.handler}` },
+            auditReceived(db, org, SYSTEM_ACTOR, { outcome: 'unmatched', cause: 'no-handler' }),
+        )
         return { stored: true, id, status: 'unmatched', handler: null, reason: `no handler: ${parsed.handler}` }
     }
 
@@ -181,25 +183,36 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
         })
         handlerReturned = true
         if (result.status === 'handled') {
-            await setInboundStatus(db, org.tenantId, id, { status: 'handled', handler: parsed.handler, error: null })
-            await auditReceived(db, org, id, result.actorUserId, { outcome: 'handled' }, result.credential ?? null)
+            await setInboundStatus(
+                db,
+                org.tenantId,
+                id,
+                { status: 'handled', handler: parsed.handler, error: null },
+                auditReceived(db, org, result.actorUserId, { outcome: 'handled' }, result.credential ?? null),
+            )
             return { stored: true, id, status: 'handled', handler: parsed.handler, subjectId: result.subjectId ?? null }
         }
-        await setInboundStatus(db, org.tenantId, id, {
-            status: 'unmatched',
-            handler: parsed.handler,
-            error: result.reason,
-        })
-        await auditReceived(db, org, id, SYSTEM_ACTOR, { outcome: 'unmatched', cause: 'declined' })
+        await setInboundStatus(
+            db,
+            org.tenantId,
+            id,
+            { status: 'unmatched', handler: parsed.handler, error: result.reason },
+            auditReceived(db, org, SYSTEM_ACTOR, { outcome: 'unmatched', cause: 'declined' }),
+        )
         return { stored: true, id, status: 'unmatched', handler: parsed.handler, reason: result.reason }
     } catch (error) {
         // Poison-message isolation: record 'failed', keep the row, do NOT re-raise (the caller 200s).
         const message = error instanceof Error ? error.message : String(error)
-        await setInboundStatus(db, org.tenantId, id, { status: 'failed', handler: parsed.handler, error: message })
-        await auditReceived(db, org, id, SYSTEM_ACTOR, {
-            outcome: 'failed',
-            cause: handlerReturned ? 'intake-threw' : 'handler-threw',
-        })
+        await setInboundStatus(
+            db,
+            org.tenantId,
+            id,
+            { status: 'failed', handler: parsed.handler, error: message },
+            auditReceived(db, org, SYSTEM_ACTOR, {
+                outcome: 'failed',
+                cause: handlerReturned ? 'intake-threw' : 'handler-threw',
+            }),
+        )
         return { stored: true, id, status: 'failed', handler: parsed.handler, reason: message }
     }
 }

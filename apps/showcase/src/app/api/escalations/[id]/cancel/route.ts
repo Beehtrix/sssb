@@ -1,6 +1,6 @@
 import { auth, db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
-import { recordAuditEvent } from '@sssb/kit/db/audit'
+import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { escalationForActiveOrg, transitionEscalation } from '@/domain/db/escalations'
 import { enqueueWebhookEvent } from '@sssb/kit/db/webhooks'
 import { ForbiddenError, NotFoundError } from '@sssb/kit/ports/errors'
@@ -42,16 +42,16 @@ export async function POST(request: Request, context: { params: Promise<{ id: st
             throw error instanceof ForbiddenError ? new NotFoundError() : error
         }
 
-        await transitionEscalation(db, tenantId, id, 'cancelled', { byUserId: user.id })
-        // Audit trail: recorded against the requester (active) side — the org that withdrew.
-        await recordAuditEvent(db, {
-            tenantId,
-            orgId: activeOrgId,
-            actorUserId: user.id,
-            action: 'escalation.cancelled',
-            subjectType: 'Escalation',
-            subjectId: id,
-        })
+        await transitionEscalation(db, tenantId, id, 'cancelled', { byUserId: user.id }, (trx) =>
+            // Audit trail: recorded against the requester (active) side — the org that withdrew.
+            recordAuditEventIn(db, trx, {
+                orgId: activeOrgId,
+                actorUserId: user.id,
+                action: 'escalation.cancelled',
+                subjectType: 'Escalation',
+                subjectId: id,
+            }),
+        )
         // Outbound webhook: emit to the requester (active) org's endpoints — the org that withdrew.
         await enqueueWebhookEvent(db, {
             tenantId,

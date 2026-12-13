@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
 import { GET, POST } from './route'
+import { commits, TRX } from '../../../../tests/alongside'
 
 // Real authorize (pure abilities) runs — only the adapters and data modules are faked. Low-entropy
 // fixture ids/slugs (gitleaks): no hex, no UUIDs.
@@ -13,7 +14,7 @@ const h = vi.hoisted(() => ({
     listOrgsInTenant: vi.fn(),
     createEscalation: vi.fn(),
     listEscalations: vi.fn(),
-    recordAuditEvent: vi.fn(),
+    recordAuditEventIn: vi.fn(),
     enqueueWebhookEvent: vi.fn(),
     notifyAdmins: vi.fn(),
     makeNotifyDeps: vi.fn(),
@@ -28,7 +29,7 @@ vi.mock('@sssb/kit/db/org-lookup', () => ({
     orgForId: h.orgForId,
     listOrgsInTenant: h.listOrgsInTenant,
 }))
-vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEvent: h.recordAuditEvent }))
+vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEventIn: h.recordAuditEventIn }))
 vi.mock('@/domain/db/escalations', () => ({
     createEscalation: h.createEscalation,
     listEscalations: h.listEscalations,
@@ -74,7 +75,7 @@ beforeEach(() => {
     h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
     h.orgIdForSlug.mockImplementation(async (_db: unknown, _tenantId: string, slug: string) => ORG_IDS[slug] ?? null)
     h.orgForId.mockResolvedValue({ slug: 'frontline', name: 'Frontline Desk' })
-    h.createEscalation.mockResolvedValue({ id: 'req-1' })
+    h.createEscalation.mockImplementation(commits({ id: 'req-1' }))
     h.notifyAdmins.mockResolvedValue(0)
     h.makeNotifyDeps.mockResolvedValue({})
 })
@@ -95,6 +96,12 @@ describe('POST /api/escalations (create)', () => {
                 subject: 'collab',
                 body: 'lets work together',
             },
+            expect.any(Function),
+        )
+        expect(h.recordAuditEventIn).toHaveBeenCalledWith(
+            {},
+            TRX,
+            expect.objectContaining({ action: 'escalation.created', subjectId: 'req-1' }),
         )
     })
 
