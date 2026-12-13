@@ -429,6 +429,7 @@ describe("an app's fixed and sticky bars", () => {
         withBar(76)
         const barTop = viewport() - 76
         const footer = pinned(() => rectOf(barTop - 56, 56, 0, window.innerWidth), 'sticky')
+        footer.style.bottom = '76px' // sticks to the bottom, at the bar's clearance
         const target = placed(() => rectOf(barTop - 40, 30))
         document.elementsFromPoint = (_x: number, y: number) =>
             y >= barTop - 56 && y < barTop ? [footer, document.body] : [document.body]
@@ -441,6 +442,7 @@ describe("an app's fixed and sticky bars", () => {
         withBar(76)
         const barTop = viewport() - 76
         const footer = pinned(() => rectOf(barTop - 56, 56, 0, window.innerWidth), 'sticky')
+        footer.style.bottom = '76px' // sticks to the bottom, at the bar's clearance
         let top = barTop - 40
         const target = placed(() => rectOf(top, 30))
         document.elementsFromPoint = (_x: number, y: number) =>
@@ -458,6 +460,7 @@ describe("an app's fixed and sticky bars", () => {
         withBar(76)
         const barTop = viewport() - 76
         const footer = pinned(() => rectOf(barTop - 56, 56, 0, window.innerWidth), 'sticky')
+        footer.style.bottom = '76px' // sticks to the bottom, at the bar's clearance
         const save = document.createElement('button')
         save.getBoundingClientRect = () => rectOf(barTop - 46, 30)
         footer.append(save)

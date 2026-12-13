@@ -4,26 +4,44 @@ import { driverSpeed, tourPace } from './pace'
  * REVEAL: bring what a tour is about to touch or light into view, the least it takes (safeinsights/sssb#618, #634).
  *
  * The FREE BAND is the part of the viewport a viewer can see the app in: below whatever is pinned to the top edge above
- * the target (a fixed or sticky header, or `scroll-padding-top` on the root, whichever is deeper), and above the tour
- * bar. A target already inside the band does not scroll. Otherwise there is ONE move: `scrollIntoView` with a temporary
- * `scroll-margin` that keeps it clear of the header and the bar, `block: 'nearest'` when it fits the band and `'start'`
+ * the target (a fixed or sticky header, or `scroll-padding-top` on the root, whichever is deeper: `topInset`), and above
+ * whatever is pinned to the bottom edge over it (the tour bar, an app's own fixed or sticky footer above the bar, or
+ * `scroll-padding-bottom` on the root, whichever is highest: `bottomInset`, safeinsights/sssb#667). A pinned box counts
+ * only where it is painted over the target's own layer: a header under a full-screen layer the target sits in hides
+ * nothing of it. A target already inside the band does not scroll. Otherwise there is ONE move: `scrollIntoView` with a
+ * temporary `scroll-margin` that keeps it clear of both edges, `block: 'nearest'` when it fits the band and `'start'`
  * when it is taller, and then a wait for the scroll to settle (the target's rect still for two frames, or `scrollend`,
  * capped by the pace table's `scrollSettle`, real time).
  *
- * A target the bar still mostly covers after that move is UNDER THE BAR, which the caller records as a miss: a viewer
- * cannot see what the tour does there (a footer stuck to the bottom of the viewport cannot scroll clear of it). Mostly:
- * less than half of it shows in the band (half the band, for one taller than it), so a list whose last rows sit under
- * the bar in a panel that cannot scroll further is still in view. A press is held to the exact point it presses
- * (`pointUnderBar`).
+ * A target still mostly hidden after that move is COVERED (`RevealResult.coveredBy`), which the caller records as a miss
+ * named for what covers it (`coveredMiss`): a viewer cannot see what the tour does there (a button stuck to the bottom
+ * of the viewport cannot scroll clear of the bar). Mostly: less than half of it shows in the band (half the band, for one
+ * taller than it), so a list whose last rows sit under the bar in a panel that cannot scroll further is still in view. A
+ * press is held to the exact point it presses (`pointUnderBar`).
  *
  * A target that fits the band is in view when all of it is. One taller than the band is in view when its top is in the
  * band and it fills at least half of it: the reader starts at its top, and scrolling would move what they are reading.
  */
 
-/** What a reveal found: whether it scrolled, and whether the bar still covers the target. */
+/** What still covers a target after its reveal: the tour bar, or an app's own fixed or sticky header or footer. */
+export type RevealCover = 'bar' | 'header' | 'footer'
+
+/**
+ * What a reveal found. `scrolled`: whether it moved anything. `coveredBy`: what still covers the target after the move
+ * (null when it is in view), which the caller records as a miss worded by `coveredMiss`. `underBar` is
+ * `coveredBy === 'bar'`, kept for callers that ask only about the bar.
+ */
 export interface RevealResult {
     scrolled: boolean
     underBar: boolean
+    coveredBy: RevealCover | null
+}
+
+/** The words of a miss for a covered target, as a script's report shows it: `#save (under a fixed footer)`. */
+export function coveredMiss(by: RevealCover): string {
+    if (by === 'header') return 'under a fixed header'
+    if (by === 'footer') return 'under a fixed footer'
+    return 'under the tour bar'
 }
 
 /** The tour's own layers: never a header, never what covers a target. Matched by the test ids they already carry. */
@@ -93,22 +111,39 @@ function rootScrollPadding(side: 'top' | 'bottom'): number {
     }
 }
 
+/** The viewport's width, less a pixel: the last column a probe can hit. */
+function lastColumn(): number {
+    return (window.innerWidth || document.documentElement.clientWidth) - 1
+}
+
 /**
- * How far down the top edge is covered above `target`: the deepest fixed or sticky box pinned to the top that spans the
- * target's column (a side panel the full height of the viewport is not a header, and a header the target sits in does
- * not hide it), or the root's `scroll-padding-top` when an app sets one.
+ * Whether `hit` is in the layer `target` sits in: it or an ancestor (short of the body and the root) contains the target.
+ * `elementsFromPoint` answers topmost first, so every hit after one in the target's layer is painted under that layer,
+ * and hides nothing of the target. The body and the root contain everything, so they say nothing about layers.
  */
-export function topInset(target: Element): number {
-    let inset = rootScrollPadding('top')
-    if (typeof document.elementsFromPoint !== 'function') return inset
+function inTargetsLayer(hit: Element, target: Element): boolean {
+    for (let node: Element | null = hit; node; node = node.parentElement) {
+        if (node === document.body || node === document.documentElement) return false
+        if (node.contains(target)) return true
+    }
+    return false
+}
+
+/**
+ * The app's fixed or sticky boxes at viewport row `y`, over the target's column (its left edge, middle and right edge),
+ * painted over the target's own layer: each hit's chain of ancestors, past the tour's own layers and past every box that
+ * contains the target, until a hit in the target's layer (`inTargetsLayer`). `keep` says which of them count.
+ */
+function pinnedOver(target: Element, y: number, keep: (box: DOMRect, node: Element) => boolean): DOMRect[] {
+    if (typeof document.elementsFromPoint !== 'function') return []
     const rect = target.getBoundingClientRect()
-    const height = viewportHeight()
     const xs = [rect.left + 4, rect.left + rect.width / 2, rect.right - 4].map((x) =>
-        Math.min(Math.max(x, 0), (window.innerWidth || document.documentElement.clientWidth) - 1),
+        Math.min(Math.max(x, 0), lastColumn()),
     )
+    const found: DOMRect[] = []
     const seen = new Set<Element>()
     for (const x of xs) {
-        for (const hit of document.elementsFromPoint(x, 1)) {
+        for (const hit of document.elementsFromPoint(x, y)) {
             if (isTourLayer(hit)) continue
             for (let node: Element | null = hit; node && node !== document.body; node = node.parentElement) {
                 if (seen.has(node)) break
@@ -117,17 +152,69 @@ export function topInset(target: Element): number {
                 const position = getComputedStyle(node).position
                 if (position !== 'fixed' && position !== 'sticky') continue
                 const box = node.getBoundingClientRect()
-                if (box.top > 1 || box.height >= height / 2) continue
-                inset = Math.max(inset, box.bottom)
+                if (keep(box, node)) found.push(box)
             }
+            if (inTargetsLayer(hit, target)) break
         }
     }
-    return inset
+    return found
 }
 
-/** The free band: from below the header over `target` to the top of the bar, and of its strip while it shows. */
+/**
+ * How far down the top edge is covered above `target`: the deepest fixed or sticky box pinned to the top that spans the
+ * target's column, painted over the target's layer (`pinnedOver`: a side panel the full height of the viewport is not a
+ * header, a header the target sits in does not hide it, and nor does one under a full-screen layer the target is in),
+ * or the root's `scroll-padding-top` when an app sets one.
+ */
+export function topInset(target: Element): number {
+    const height = viewportHeight()
+    const headers = pinnedOver(target, 1, (box) => box.top <= 1 && box.height < height / 2)
+    return Math.max(rootScrollPadding('top'), ...headers.map((box) => box.bottom))
+}
+
+/** How far above the bar's top the bottom edge is probed for an app's footer: just above it, and a little higher, for
+ *  a footer that keeps a gap above the bar. */
+const FOOTER_PROBES_PX = [1, 16]
+
+/**
+ * Where the bottom edge's cover starts above `target`, as a viewport y (safeinsights/sssb#667): the top of the tour bar
+ * (the viewport's foot with none), raised to the top of the highest fixed or sticky box an app pins to the bottom over
+ * the target's column, just above the bar (a footer at `--sssb-tour-clearance`, `bottom` not `auto` for a sticky one;
+ * not one the target sits in, nor one under the target's layer, nor a side panel), and to the root's
+ * `scroll-padding-bottom` when an app sets one. The bar's strip is not counted here: `freeBand` adds it.
+ */
+export function bottomInset(target: Element): number {
+    const height = viewportHeight()
+    const bar = barTop(false)
+    const tops = FOOTER_PROBES_PX.flatMap((above) => {
+        const y = Math.max(0, bar - above)
+        return pinnedOver(
+            target,
+            y,
+            (box, node) =>
+                box.top <= y &&
+                box.bottom >= y &&
+                box.height < height / 2 &&
+                (getComputedStyle(node).position === 'fixed' || pinnedToBottom(node)),
+        ).map((box) => box.top)
+    })
+    const padding = rootScrollPadding('bottom')
+    return Math.min(bar, padding > 0 ? height - padding : bar, ...tops)
+}
+
+/** Whether a sticky box sticks to the bottom: its `bottom` is set. One that sticks to the top is a header passing by. */
+function pinnedToBottom(node: Element): boolean {
+    const bottom = getComputedStyle(node).bottom
+    return bottom !== '' && bottom !== 'auto'
+}
+
+/**
+ * The free band: from below the header over `target` (`topInset`) to above what covers the bottom edge over it
+ * (`bottomInset`: the bar, an app's footer above it, or the root's scroll padding), and above the bar's strip while it
+ * shows.
+ */
 export function freeBand(target: Element): { top: number; bottom: number } {
-    return { top: topInset(target), bottom: barTop(true) }
+    return { top: topInset(target), bottom: Math.min(barTop(true), bottomInset(target)) }
 }
 
 interface Clip {
@@ -232,11 +319,34 @@ function inClip(target: Element, rect: DOMRect): boolean {
     return inBand(rect, clip) && acrossClip(rect, clip)
 }
 
-/** Whether the bar mostly covers `rect`, given the band: less than half of it (or of the band, if it is taller) shows. */
-function coveredByBar(rect: { top: number; bottom: number }, band: { top: number; bottom: number }): boolean {
+/** Whether `rect` is mostly hidden outside the band: less than half of it (or of the band, if it is taller) shows. */
+function mostlyHidden(rect: { top: number; bottom: number }, band: { top: number; bottom: number }): boolean {
     const room = band.bottom - band.top
     const shows = Math.min(rect.bottom, band.bottom) - Math.max(rect.top, band.top)
     return shows < Math.min(rect.bottom - rect.top, room) / 2 - 0.5
+}
+
+/** How much of `rect` lies within the rows from `from` to `to`. */
+function rowsOf(rect: { top: number; bottom: number }, from: number, to: number): number {
+    return Math.max(0, Math.min(rect.bottom, to) - Math.max(rect.top, from))
+}
+
+/**
+ * What covers `target`, as it is now, or null when enough of it shows (`mostlyHidden`). The band here leaves out the
+ * bar's strip, which comes and goes with the step. What hides more of it names the cover: the header above the band;
+ * below it, an app's footer (or the root's scroll padding) down to the bar's top, and the bar from there.
+ */
+function coverOf(target: Element): RevealCover | null {
+    const rect = target.getBoundingClientRect()
+    const top = topInset(target)
+    const bottom = bottomInset(target)
+    if (!mostlyHidden(rect, { top, bottom })) return null
+    const bar = barTop(false)
+    const header = rowsOf(rect, -Infinity, top)
+    const footer = rowsOf(rect, bottom, bar)
+    const underBar = rowsOf(rect, Math.max(bottom, bar), Infinity)
+    if (header > footer && header > underBar) return 'header'
+    return footer > underBar ? 'footer' : 'bar'
 }
 
 const nextFrame = () =>
@@ -329,7 +439,7 @@ const AIR_PX = 8
 export async function reveal(target: Element, options: { instant?: () => boolean } = {}): Promise<RevealResult> {
     const rect = target.getBoundingClientRect()
     const hurry = options.instant ?? (() => false)
-    if (isRevealed(target)) return { scrolled: false, underBar: false }
+    if (isRevealed(target)) return { scrolled: false, underBar: false, coveredBy: null }
     if (inTourDialog(target)) {
         // Within its card only: the bar and the app's header are under the card, never over it.
         try {
@@ -338,14 +448,14 @@ export async function reveal(target: Element, options: { instant?: () => boolean
         } catch {
             // no layout engine: nothing moved
         }
-        return { scrolled: true, underBar: false }
+        return { scrolled: true, underBar: false, coveredBy: null }
     }
-    // The move is sized by the header and the bar alone: an ancestor that clips the target moves with the scroll, so it
+    // The move is sized by the two edges alone: an ancestor that clips the target moves with the scroll, so it
     // decides only whether the target is in view, never how far to scroll.
     const band = freeBand(target)
     const el = target as HTMLElement
     const styled = Boolean(el.style)
-    const foot = viewportHeight() - barTop(true)
+    const foot = viewportHeight() - band.bottom
     // Fast, a fast-forward, and a viewer who asked for less motion jump: a smooth scroll takes the browser's own time,
     // whatever the speed control says.
     const instant = hurry() || prefersReducedMotion() || driverSpeed() < 0.25
@@ -374,6 +484,6 @@ export async function reveal(target: Element, options: { instant?: () => boolean
     } finally {
         if (styled) releaseMargins(el)
     }
-    const after = target.getBoundingClientRect()
-    return { scrolled: true, underBar: coveredByBar(after, { top: topInset(target), bottom: barTop(false) }) }
+    const coveredBy = coverOf(target)
+    return { scrolled: true, underBar: coveredBy === 'bar', coveredBy }
 }
