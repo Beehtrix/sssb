@@ -14298,7 +14298,7 @@ hygiene, and size. Every finding was checked against the code before anything ch
 
 ## The header's name links home, and the demo takes the app's signed-out screen (2026-12-13, `demo-layout/s3-home-signed-out`)
 
-Slice S3 of `int-demo-layout` (safeinsights/sssb#662, #663, #125). JP approved the plan, J6 included: the starter's header
+Slice S3 of `int-demo-layout` (safeinsights/sssb#662, #663, #125). The maintainer approved the plan, J6 included: the starter's header
 name links home on both hosts, `#/` in the demo and the dashboard on the server.
 
 - **#662, the welcome route keeps the remembered page.** The continuity effect in `world.ts` keeps the remembered route
@@ -14315,7 +14315,7 @@ name links home on both hosts, `#/` in the demo and the dashboard on the server.
     - Rejected: a new `appNameLink` part. More public API for what `appName`'s own class and styles already reach.
 - **#663, the demo's default home is `#/`** (J6), and it applies to the shell's own header too, the one an app with no
   `frame` shows: both headers lead the same way. `DemoShell`'s `homeHref` changes it. Rejected: the dashboard in the demo,
-  which matches the server but gives the welcome screen, where the tours and the people are, no way back from the header.
+  which matches the server but gives the welcome screen, the demo's front door, no way back from the header.
 - **#125, `signedOut` is rendered as a component, not called.** The prop's type is the plan's, a function returning
   `ReactNode`, but the shell renders it through a small component, so the app's function may use hooks. Called inline in
   `DemoShell`'s render, a hook in it would join `DemoShell`'s own hooks and change their order when a person signs in.
@@ -14346,9 +14346,10 @@ An independent code review found nothing at MEDIUM or above, and four low findin
   and stays open. The step's own button still goes back to the app's screen.
 - **Fixed: the underline.** The link's `text-decoration: none` is inline, so an app's hover or focus underline could not
   beat it. It is set only while the `appName` part has its look: a `bare` name leaves it to the app's rules.
-- **Left as it is: a stale `signIn`.** `signIn` captures the route of the render that handed it out. An app that calls it
-  after the route moved on lands on the route it was asked at, and a code step asked for there is dropped at once.
-  The screen is unmounted when the route moves, so a call after that is the app's own late call.
+- **Left as it is: a stale `signIn`.** `signIn` captures the route of the render that handed it out, and the app's screen
+  stays mounted when the route moves. An app that calls it late signs the person in at the older route (or the dashboard,
+  where the shell cannot show it), and a code step asked for at the older route is dropped at once, since the route has
+  moved. The screen's own state is the app's to keep current.
 - **Left as it is: Back from the code step shows a fresh app screen.** The step takes the screen's place, so the screen's
   own state is gone. The alternative, keeping the screen mounted but hidden, would leave its focus and its fields live
   under the step.

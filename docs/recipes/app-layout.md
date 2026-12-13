@@ -31,8 +31,8 @@ The frame lays the parts out. It does not build them: each host builds them, and
 **The name links home.** `homeHref` is the address of home on the host that renders the frame, and the frame passes it
 to `AppHeader`'s `homeHref`, which wraps the name in a link in the tab order
 (safeinsights/sssb#663). Each host has its own home: the server's glue passes the dashboard,
-`/${locale}/dashboard`, and `DemoShell` passes the welcome route, `#/`, its front door, where the tours and the people
-are. A person's page is kept across the visit, so coming back to it from the People tab lands them where they were. Give
+`/${locale}/dashboard`, and `DemoShell` passes the welcome route, `#/`, its front door, the screen a signed-out
+visitor starts from. A person's page is kept across the visit, so coming back to it from the People tab lands them where they were. Give
 `DemoShell` a `homeHref` of `#/dashboard` for the same place as the server. A frame with its own header links the name
 with `homeHref` itself; one that leaves it out gets no link, and the header without `homeHref` renders as it always
 did. A logo with no text of its own needs `homeLabel` (from your catalog) on `AppHeader`, to name the link.

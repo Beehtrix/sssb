@@ -9,7 +9,7 @@
 **Action.** optional
 
 **What changed.** The starter's header shows its product name as a link: on the server to the dashboard, in the static
-demo to the welcome screen, where the people and the tours are. The frame component takes `homeHref` from its props and
+demo to the welcome screen. The frame component takes `homeHref` from its props and
 passes it to `AppHeader`, and the server's frame glue passes `/${locale}/dashboard`. The starter's page-frame specs check
 the link in both hosts: reached by Tab, and it goes home.
 

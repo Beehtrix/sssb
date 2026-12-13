@@ -87,7 +87,7 @@ export interface DemoShellProps {
     appName: ReactNode
     /**
      * Where the header's product name leads: the shell's own header gets it, and an app `frame` is handed it as its
-     * `homeHref`. It defaults to the welcome route, `#/`, the demo's front door, where the tours and the people are; the
+     * `homeHref`. It defaults to the welcome route, `#/`, the demo's front door, the screen a signed-out visitor starts from; the
      * server's frame leads to the dashboard. A person's page is kept across the visit (safeinsights/sssb#662). Give
      * `#/dashboard` for the same place as the server.
      */

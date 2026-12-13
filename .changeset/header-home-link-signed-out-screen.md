@@ -23,8 +23,9 @@ the demo's header and the last item below.
   `appRoute` can show it, and on the dashboard otherwise. A person with an authenticator app is asked for the code in the
   shell's own step in place of your screen, on the same route, and lands on it once it is taken. Your screen may use
   hooks. `#/signin` keeps the full picker.
-- A person's page is remembered by the demo's People tab across a visit to the welcome route or `signin`, where it was
-  replaced by the dashboard before. A person who was never on a page still returns to the dashboard.
+- The demo's People tab brings a person back to their page after a visit to the welcome route or `signin`. It used to
+  bring them back to the welcome route's dashboard or to `signin` itself. A person who was never on a page still
+  returns to the dashboard.
 
 **To adopt.** Nothing is required. To link the header's name home, pass `homeHref` to your `AppHeader` from the
 frame's props, and have your server's frame glue pass your dashboard's path as the frame's `homeHref`. To show your own
