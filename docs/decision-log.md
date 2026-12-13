@@ -14353,6 +14353,70 @@ An independent code review found nothing at MEDIUM or above, and four low findin
 - **Left as it is: Back from the code step shows a fresh app screen.** The step takes the screen's place, so the screen's
   own state is gone. The alternative, keeping the screen mounted but hidden, would leave its focus and its fields live
   under the step.
+## SSSB's page screens embed in an app's page and take its classes by part (2026-12-13, `demo-layout/s1-screen-layout`)
+
+safeinsights/sssb#650, #651, and #543's `continueTo`. The maintainer chose the shape (J1 of the `int-demo-layout` plan):
+one new subpath, `@sssb/kit/components/screen-layout`, with a `ScreenLayout` provider (`embedded`, `classNames`,
+`styles`, `bare`) and the types `ScreenLayoutOptions` and `ScreenPart`; the same keys as props on the six page screens;
+`headingId` per screen; parts named by weight; `bare` for cards only. Decided here:
+
+- **The count is 196, not 195.** The plan counted 194 published subpaths at the branch's base (fc18adf7); counted there,
+  it was already 195, and CLAUDE.md and `docs/adopting-reference.md` said so. The new subpath makes 196, and `parts.ts`
+  makes the internal modules 170. Rejected: nothing; the plan's number was a miscount, and the gate counts.
+- **A button's `data-part` names both its parts**, space-separated: `data-part="button dangerButton"`, selected with
+  `[data-part~="button"]` or `[data-part~="dangerButton"]`. Its classes are both parts' classes, and its inline style is
+  `button`'s, then its weight's. Rejected: `data-part` naming the weight alone (a stylesheet could not select every
+  button by one attribute), and a second attribute for the weight (two names for one idea).
+- **A button's weight follows how it looks today**, so restyling by weight agrees with what Mantine shows: a filled
+  button in the theme's colour is `primaryButton`; a red one, filled or outlined, is `dangerButton` (confirming a
+  member's removal or an invitation's revocation, confirming the authenticator's removal, starting and confirming an
+  erasure, cancelling a request); every other (`default`, `subtle`, `light`) is `secondaryButton`, cancels included, and
+  so is the button that opens a member's removal, which is `default` today. The pending person's "sign in again" is primary when it is filled
+  (their way on) and secondary when it is not. Rejected: a weight by action, which the plan rejected as names that
+  differ on each screen.
+- **`classNames` and `styles` merge part by part; `embedded` and `bare` key by key.** A screen's `classNames.card`
+  replaces `ScreenLayout`'s `classNames.card` and leaves its `primaryButton` in place. Rejected: a prop's whole
+  `classNames` replacing the context's, which would make one screen's single override drop the frame's every class.
+- **`bare` is a boolean**, since only cards have a look it can take away. A bare card gets no `withBorder`, `padding` or
+  `radius`; Mantine's Card stylesheet still gives it its default padding, radius and background, never inline, so an
+  app's `card` class loaded after Mantine's styles replaces them (the apps import `@mantine/core/styles.css` unlayered,
+  so the two tie on specificity). Rejected: `AppHeader`'s `boolean | parts[]`, whose list could only
+  ever hold `card`.
+- **Every screen's root carries `data-part="root"`, embedded or not**, and its cards and buttons their parts, whether
+  or not a key is passed. That adds attributes to every screen's markup and changes nothing else. Rejected: attributes
+  only when a key is set, which would leave a stylesheet that selects `data-part` without a hook on a plain page.
+- **What reads the layout stays internal.** The context, `useScreenParts`, `partProps` (the helper `AppHeader` moves
+  onto in S4b) and the root (`ScreenRoot`) live in the internal `components/parts.ts`; the subpath publishes only
+  `ScreenLayout` and the two types, and each screen's exported `*Props` carries the keys. Rejected: publishing
+  `useScreenParts` for an app's own screens, a hook with no caller yet.
+- **`continueTo` yields to the screen's own pending state.** While the screen holds a pending person's `returnTo`, its
+  Continue goes there; `continueTo` is for a screen that mounts after the session came to count and never held one.
+  `SecurityScreenContext` carries it too, for a host that renders the screen through a component; but
+  `RealPendingSecurityScreen` provides that context itself with only `pending` and `homeHref`, so passing `continueTo`
+  there, and `headingId` and the layout keys through `RealSecurityScreen`, is the real-mode adapters' change, outside
+  this slice (the plan's server slice owns `pending-security-screen.tsx`). The host checks it is a path on its own
+  origin; the screen does not, as it does not for `returnTo`. Rejected: `continueTo` over
+  `returnTo`, when both name where this person was going and the held one is this session's own.
+- **Buttons inside the security screen's steps are not parts yet.** The authenticator set-up, the identity check and
+  the backup-codes panel are their own components (`authenticator-setup.tsx`, `confirm-identity-step.tsx`,
+  `backup-codes-panel.tsx`), outside this slice's files, as are the cards and buttons an app passes in a slot
+  (`OrgScreen`'s `children`, `ProfileScreen`'s `extraSection`). Filed as safeinsights/sssb#695. Rejected: widening the
+  slice's files without the manager.
+- **Nested `ScreenLayout`s merge, and a part given `undefined` is no part given.** A page's own `ScreenLayout` inside
+  its frame's adds to it by the same rule as a screen's props, and `{ card: undefined }` keeps the frame's card class
+  (the part types admit `undefined`, for an app that builds them conditionally). Found by the review. Rejected: an inner
+  provider replacing the outer, which loses the frame's classes to a page that only wants `embedded`.
+- **A whole page's vertical padding is inline structure, not Mantine's `py`.** `py="xl"` was an inline style prop, which
+  Mantine applies after `style`, so `styles.root` could not change it; the root now sets `paddingBlock` to the same
+  value through its `structure`, under `styles.root`. A theme that gives `Container` a default `py` now changes these six
+  screens' padding, where the explicit `py` used to override it; accepted, since that is what such a theme asks for.
+  Found by the review. Rejected: `py={0}` with the inline padding, which would hide a theme's default and add a prop.
+- **Continue from `continueTo` alone does not say the session passed a second factor.** That sentence is true for a
+  person this screen saw pending; a host passes `continueTo` to any signed-in person with a same-origin `returnTo`, who
+  may have no factor at all. Found by the review. Rejected: the sentence whenever a factor is on file, which still
+  claims what this session did, not what the account holds.
+- **Sizes.** Showcase's static demo 1,136,393 of 1,161,000 bytes (+2,262 over the base's 1,134,131), the starter's
+  1,039,353 of 1,130,000 (+2,262 over 1,037,091). No budget raised.
 
 ## The machine-callers branch, reviewed as one before its release (2026-12-13, `docs/machine-release-review`)
 
