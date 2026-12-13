@@ -14111,10 +14111,13 @@ hygiene, and size. Every finding was checked against the code before anything ch
     - A start (`startTour`) now stops the tour already running: its script, its stage, its bar and its Next. Before, the
       old tour's script kept acting on the world the new start was building, and a Next pressed then ran the old tour's
       advance.
-    - A Next whose advance press starts the page unloading stops there on a host that reloads, as a replay already did.
-      Before, the next step ran on the outgoing document and recorded a miss that reached the run report, so a correct
-      tour failed CI's gate whenever the reload was slow. A `beforeunload` that does not unload (a link answered with a
-      download) leaves the tour waiting on that Next; Exit ends it.
+    - On a host that reloads on a world change, what misses after a `beforeunload` is dropped until the viewer next presses
+      Next. An advance's click that reloads the page lets the engine go on to the next step on the outgoing document,
+      whose script missed there and put a miss in the run report, so a correct tour failed CI's gate whenever the reload
+      was slow. Rejected, after review rounds 2 and 3: stopping the advance on `beforeunload`, then resuming after a grace
+      period (a slow reload outlasts any grace, and the dying page acted twice) or on the viewer's Next (Next is then
+      free on a page still unloading). Both stopped work a `beforeunload` that never unloads (a download) still needed.
+      The cost: such a page hides the next step's misses until a Next.
     - Light Back no longer returns into a step that shows an actor at work: the work it showed is done, and its card would
       open on an actor with nothing left to do.
     - An engine that mounts while a start is building its world now guards the page, says "Preparing…" and keeps the

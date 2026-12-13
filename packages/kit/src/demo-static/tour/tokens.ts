@@ -10,8 +10,8 @@
  *
  * The status group: `status-warn` (the derail hint), `status-bad` (a miss) and `status-ok` (a clean run), set with the
  * bar's colours, since they are drawn on it. The bar group: `bar-bg`, `bar-fg`, `bar-muted` and `bar-border`, and
- * `bar-height`, which is the bar's whole height
- * (see ./tour-overlay.tsx) and the room the page keeps clear under it. The page group: `scrim` (the dim over the app
+ * `bar-height`, which is the bar's whole height on a wide screen (the least on a narrow one,
+ * see ./tour-overlay.tsx) and, until the bar's measured height is published, the room the page keeps clear under it. The page group: `scrim` (the dim over the app
  * behind a spotlight), `halo` (the ring on the spotlit target) and `cursor-ring` (the click's ring). The dialog group,
  * for the guard's prompt and every stage card: `dialog-bg`, `dialog-fg`, `dialog-muted`, `dialog-border`,
  * `dialog-backdrop` (the dim and blur behind a card), `tile-bg` (the cast switcher's tiles), `accent` (the current

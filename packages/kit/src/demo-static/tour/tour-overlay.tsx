@@ -46,8 +46,9 @@ import {
  * `--sssb-tour-clearance`, and removed when it ends, so an app's own sticky footer can sit above the bar
  * (`bottom: var(--sssb-tour-clearance, 0px)`).
  *
- * THE BAR HAS ONE HEIGHT (safeinsights/sssb#626), `--sssb-tour-bar-height` (./tokens.ts), whatever the step says:
- * the buttons never move under a longer narration (it scrolls inside the bar) or a hint (it sits in a strip above the
+ * THE BAR HAS ONE HEIGHT (safeinsights/sssb#626), `--sssb-tour-bar-height` (./tokens.ts), whatever the step says (on a
+ * screen narrower than 720px it takes two rows, the narration's and the buttons', and grows to hold them): the buttons
+ * never move under a longer narration (it scrolls inside the bar) or a hint (it sits in a strip above the
  * bar, never in it), and the page keeps that much clear under it. The colours that make up its look are tokens (#625).
  */
 
@@ -329,7 +330,7 @@ const barBase = {
     boxSizing: 'border-box',
 } as const
 
-/** The bar: one height. */
+/** The bar: one height (on a wide screen; `stackedBarStyle` below it). */
 const barStyle = { ...barBase, height: tourToken('bar-height') } as const
 /** On a narrow screen: two rows, the narration's and the buttons', so the bar is as tall as they need. */
 const stackedBarStyle = { ...barBase, minHeight: tourToken('bar-height') } as const
@@ -568,7 +569,7 @@ export function TourOverlay({
                     onTouchStart={stopPress}
                     style={oneRow ? barStyle : stackedBarStyle}
                 >
-                    {/* What the step says besides its narration, above the bar rather than in it: the bar never grows. */}
+                    {/* What the step says besides its narration, above the bar rather than in it: the bar does not grow for it. */}
                     {derailed || (showProblems && misses.length > 0) ? (
                         <Stack gap={2} data-testid="tour-strip" style={stripStyle}>
                             {derailed ? (
@@ -611,8 +612,6 @@ export function TourOverlay({
                         >
                             {t('tourProgress', { step: stepIndex + 1, total })}
                         </Text>
-                        {/* The bar's height is fixed, so a longer narration scrolls inside it: two lines fit, which is as
-                            long as narration should be at the narrow end of the layout (panel open on a small laptop). */}
                         {/* On a narrow screen the narration takes a row of its own, above the buttons. It is a named,
                             focusable region, so a keyboard can scroll what does not fit, and a reader hears each step's. */}
                         <Stack

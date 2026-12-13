@@ -1630,8 +1630,8 @@ export function useTours(
      * the page in a state the step before it never had (a panel closed, a row toggled), so only a replay brings the step
      * back as it was. A tour that cannot replay (no start world to build again, or one this run already failed to build)
      * goes back `light`ly to a step whose Next changes nothing (no `advance`, no switch), since nothing has changed the
-     * world since that step began; across any other Next, Back is off. So it is into a step that shows an actor at work:
-     * the work it showed is done, and its card would open on an actor with nothing left to do.
+     * world since that step began; across any other Next, Back is off. Back is off into a step that shows an actor at
+     * work, too: the work it showed is done, and its card would open on an actor with nothing left to do.
      */
     function backKind(target: TourDefinition, at: number, runMisses: StepMiss[]): 'intro' | 'light' | 'replay' | null {
         if (at <= 0) return target.intro ? 'intro' : null
