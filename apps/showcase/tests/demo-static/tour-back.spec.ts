@@ -30,8 +30,9 @@ async function startTicketTour(page: Page) {
 
 /** The bar is on `step`, with nothing missed there and the replay's veil gone. */
 async function onStep(page: Page, step: number) {
+    // A replay to a late step waits for the world as the first pass did (an actor finishing its job): seconds, not more.
     await expect(page.getByTestId('tour-replay-veil'), `step ${step}: the veil is gone`).toHaveCount(0, {
-        timeout: 30_000,
+        timeout: 60_000,
     })
     await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step), { timeout: 30_000 })
     await expect(page.getByTestId('tour-bar'), `step ${step}: nothing missed`).toHaveAttribute('data-step-misses', '0')
@@ -93,3 +94,39 @@ test('a reload mid-tour asks first, and one made anyway ends the tour with a not
     await page.getByTestId('tour-reload-notice-dismiss').click()
     await expect(page.getByTestId('tour-reload-notice')).toHaveCount(0)
 })
+
+// Every tour, forwards and backwards (safeinsights/sssb#614): on every step past the first, after the viewer has read a
+// while, Back and then Next again. Each Back replays the tour to the step before, so a script that leaves the page in a
+// state the step before never had (a panel closed, a row toggled) cannot strand it, and the replay's own navigation never
+// reads as the viewer wandering off.
+for (const each of tours) {
+    test(`tour "${each.id}" walks forwards and backwards with nothing missed`, async ({ page }) => {
+        test.setTimeout(420_000)
+        await page.goto(indexUrl)
+        await page.getByTestId('simulator-pill').click()
+        await page.getByTestId('simulator-tab-tours').click()
+        await page.getByTestId('tour-fast').click()
+        await page.getByTestId(`tour-start-${each.id}`).click()
+        if (each.intro) {
+            await expect(page.getByTestId('tour-intro')).toBeVisible()
+            await page.getByTestId('tour-next').click()
+        }
+        for (let step = 1; step <= each.steps.length; step += 1) {
+            await onStep(page, step)
+            if (step > 1) {
+                // A dwell first: the derail guard's quiet time is long past, as a viewer's would be.
+                await page.waitForTimeout(500)
+                await page.getByTestId('tour-back').click()
+                await expect(page.getByTestId('tour-derailed'), `step ${step}: Back is not a derail`).toHaveCount(0)
+                await onStep(page, step - 1)
+                await expect(page.getByTestId('tour-derailed')).toHaveCount(0)
+                await page.getByTestId('tour-next').click()
+                await onStep(page, step)
+            }
+            await page.getByTestId('tour-next').click()
+        }
+        const report = page.getByTestId('tour-report')
+        await expect(report).toBeVisible()
+        await expect(report).toHaveAttribute('data-misses', '0')
+    })
+}

@@ -137,3 +137,25 @@ describe('the driver and the tour bar', () => {
         expect(clicks).toHaveBeenCalledTimes(2)
     })
 })
+
+describe('the driver and the Simulator panel', () => {
+    it('opens a collapsed panel that keeps its element in the page, hidden, before it picks a tab', async () => {
+        setUp()
+        // Collapsed, with a kept-mounted tab: the panel is in the page but not shown, and the pill is what opens it.
+        const panel = placed(() => rectOf(100, 400, 600, 300), { 'data-testid': 'simulator-panel' }, 'div')
+        panel.style.display = 'none'
+        const tab = placed(() => rectOf(120, 30, 620, 80), { 'data-testid': 'simulator-tab-mail' })
+        panel.append(tab)
+        const pill = placed(() => rectOf(300, 40, 600, 120), { 'data-testid': 'simulator-pill' })
+        pill.addEventListener('click', () => {
+            panel.style.display = 'flex'
+        })
+        const tabClicks = vi.fn()
+        tab.addEventListener('click', tabClicks)
+        const misses: TourMiss[] = []
+        await runScript([['panel', 'mail']], (miss) => misses.push(miss))
+        expect(misses).toEqual([])
+        expect(panel.style.display).toBe('flex')
+        expect(tabClicks).toHaveBeenCalledTimes(1)
+    })
+})

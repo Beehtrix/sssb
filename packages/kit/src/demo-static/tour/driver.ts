@@ -475,7 +475,12 @@ async function selectAction(ctx: ScriptContext, selector: string, value: string)
  * tab itself is required.
  */
 async function panelAction(ctx: ScriptContext, tab?: string) {
-    const expanded = () => query('[data-testid="simulator-panel"]')
+    // Expanded is shown, not only mounted: a collapsed panel can keep its element in the page, hidden, for a tab that
+    // keeps running behind the pill (an actor's frame).
+    const expanded = () => {
+        const panel = query('[data-testid="simulator-panel"]')
+        return panel !== null && panel.style.display !== 'none' && getComputedStyle(panel).display !== 'none'
+    }
     if (tab === undefined) {
         if (expanded()) await clickAction(ctx, '[data-testid="simulator-collapse"]')
         return
