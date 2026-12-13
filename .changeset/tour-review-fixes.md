@@ -21,7 +21,7 @@
 - The narration and the "Going back…" and "Preparing…" statuses are announced.
 - Tab stays among the tour's own controls.
 - An app's `accesskey` attributes are set aside while a tour runs, and given back after.
-- Focus is never left on a disabled button or on the page.
+- Focus is no longer left on a disabled button, or dropped to the page when a card's button goes.
 - A reader gets an email card's body as text.
 - Three new theme tokens: `--sssb-tour-status-warn`, `--sssb-tour-status-bad` and `--sssb-tour-status-ok` (the derail
   hint, a miss, a clean run).

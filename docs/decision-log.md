@@ -14123,7 +14123,8 @@ hygiene, and size. Every finding was checked against the code before anything ch
     - An engine that mounts while a start is building its world now guards the page, says "Preparing…" and keeps the
       actors held.
     - A marker naming a step its tour no longer has is cleared rather than stopped on.
-    - A switch scene waits for a host's people however long they take to arrive.
+    - A switch scene waits for a host's people up to six times the people deadline (about 30 seconds) before it calls
+      its pick missing, rather than once (5 seconds).
     - Only the engine that drives sets the page's driver speed and pause.
     - The light finds its target again when the app replaces the lit node.
     - A place read back from the marker for Back is followed only on this page's own origin and scheme.
@@ -14137,8 +14138,9 @@ hygiene, and size. Every finding was checked against the code before anything ch
     - The narration is a named, focusable region that announces each step. One persistent live region carries
       "Going back…" and "Preparing…".
     - Tab moves among the tour's own controls, a dialog's when one is up, never into the app hidden under the shield.
-    - An app's `accesskey` attributes are set aside while a tour runs and given back after: Chrome and Safari press an
-      access key's element before the page sees the key.
+    - An app's `accesskey` attributes are set aside while a tour runs and given back after: the browser activates an
+      access key's element itself, and the key guard's `preventDefault` on the keydown is not something to rely on to stop
+      it (unverified in a browser here; a real-browser spec is part of safeinsights/sssb#658's follow-ups).
     - A disabled Continue or Start is `aria-disabled`, so focus is never left on a disabled control. A dialog takes the
       focus back when the control that held it goes. The report's Dismiss takes the focus when a tour ends.
     - A reader gets the email card's body as text beside its inert frame.
@@ -14152,8 +14154,8 @@ hygiene, and size. Every finding was checked against the code before anything ch
       `simulator.tourBarFast` fails the `i18n-partition` check. A tour that waits on an actor's work before its card now
       misses.
 - **Filed, not fixed here:**
-    - Leave the tour engine out of a static demo with no tours (safeinsights/sssb#656). It is about 67 KB of the starter's
-      demo, and the starter's tours comment now says so.
+    - Leave the tour engine out of a static demo with no tours (safeinsights/sssb#656). It was 67,475 bytes of the starter's
+      demo at the branch's head before this review, and the starter's tours comment, which said about 11 KB, now says over 60 KB.
     - One test harness for the engine's suites (#657).
     - The tour's remaining accessibility and motion leftovers (#658).
     - A written rule for the showcase's demo budget (#659).

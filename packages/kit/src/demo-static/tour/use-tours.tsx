@@ -557,8 +557,8 @@ function settleDerailGuard(base: { current: string | null }, quietSince: { curre
 }
 
 /**
- * The `accesskey`s set aside while a tour runs, counted across engines as frames' `inert` is: Chrome and Safari press an
- * access key's element before the page sees the keydown, so the key guard alone cannot hold it (safeinsights/sssb#581).
+ * The `accesskey`s set aside while a tour runs, counted across engines as frames' `inert` is: the browser activates an
+ * access key's element itself, which the key guard's `preventDefault` is not relied on to stop (safeinsights/sssb#581).
  */
 const accessKeyHolds = new Map<Element, { count: number; key: string }>()
 
@@ -2079,8 +2079,8 @@ export function useTours(
     }, [touring, guardPrompt])
 
     useEffect(() => {
-        // An `accesskey` is set aside while the guard is up, and given back after: the browser would press its element
-        // before the key guard hears the key. The tour's own controls declare none.
+        // An `accesskey` is set aside while the guard is up, and given back after: the browser activates its element
+        // itself, which the key guard is not relied on to stop. The tour's own controls declare none.
         if (!guarding) return
         const held = new Set<Element>()
         const settle = () => {
