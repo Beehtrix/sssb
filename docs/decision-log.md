@@ -13598,6 +13598,7 @@ changed. Decisions:
 - **The identity says so** (`noAudience`), absent for everyone else, so a route can refuse such a caller. Rejected: a
   required field, which breaks every app that builds an identity in a test; and asking each route to opt in, a second
   switch to forget for a caller that may already act only as its own team.
+
 ## An audit row commits with the database change it describes (2026-12-12, `feat/audit-in-transaction`)
 
 safeinsights/sssb#613. Until now `recordAuditEvent` opened a transaction of its own after the mutation's had committed,

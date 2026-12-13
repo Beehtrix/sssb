@@ -2,6 +2,7 @@ import { exportSPKI, generateKeyPair, SignJWT } from 'jose'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import { fakeDb } from '../adapters/fake/db'
+import type { DbPort } from '../ports/db'
 import { AuthRequiredError } from '../ports/errors'
 import { SERVICE_JWT_AUDIENCE, verifyServiceCaller } from './verify'
 
@@ -385,6 +386,84 @@ describe('a token with no audience', () => {
             .where('id', '=', legacy.keyId)
             .execute()
         await expectReject(await legacy.sign())
+    })
+
+    test('a clock half a minute out still passes, with an audience or without', async () => {
+        const legacy = await caller('svc-legacy-clock', 'the old caller')
+        for (const aud of [undefined, SERVICE_JWT_AUDIENCE]) {
+            // Ahead of ours, and behind it with a token that has just run out.
+            for (const claims of [
+                { iat: now() + 20, exp: now() + 80 },
+                { iat: now() - 80, exp: now() - 20 },
+            ]) {
+                expect((await verify(await legacy.sign({ ...claims, aud }))).keyId).toBe(legacy.keyId)
+            }
+        }
+    })
+
+    test('two tenants whose teams share a slug and a key: only the row that is named lets a token leave it out', async () => {
+        const kp = await genKeypair()
+        const named = await makeOrg('svc-shared')
+        const db = fakeDb.getDb()
+        const lakeside = await db
+            .selectFrom('tenants')
+            .select('id')
+            .where('slug', '=', 'lakeside')
+            .executeTakeFirstOrThrow()
+        const plain = await db
+            .insertInto('organizations')
+            .values({ tenant_id: lakeside.id, slug: 'svc-shared', name: 'svc-shared' })
+            .returning('id')
+            .executeTakeFirstOrThrow()
+        await db
+            .insertInto('service_keys')
+            .values([
+                { tenant_id: lakeside.id, org_id: plain.id, public_key_pem: kp.publicKeyPem },
+                {
+                    tenant_id: named.tenantId,
+                    org_id: named.orgId,
+                    public_key_pem: kp.publicKeyPem,
+                    no_audience_reason: 'the old caller',
+                },
+            ])
+            .execute()
+        const token = await new SignJWT({ iss: 'svc-shared', iat: now(), exp: now() + 60 })
+            .setProtectedHeader({ alg: 'RS256' })
+            .sign(kp.privateKey)
+        expect(await verify(token)).toMatchObject({ orgId: named.orgId, noAudience: true })
+    })
+
+    test('a row that came back without the column is no exception', async () => {
+        const legacy = await caller('svc-legacy-column', 'the old caller')
+        const keys = await fakeDb
+            .getDb()
+            .selectFrom('service_keys')
+            .select('public_key_pem')
+            .where('id', '=', legacy.keyId)
+            .executeTakeFirstOrThrow()
+        // A stand-in database, as a test double writes one: every row, less the column its author did not know of.
+        const query: object = new Proxy(
+            {},
+            {
+                get: (_, name) =>
+                    name === 'execute'
+                        ? async () => [
+                              {
+                                  key_id: legacy.keyId,
+                                  public_key_pem: keys.public_key_pem,
+                                  tenant_id: 't',
+                                  tenant_slug: 't',
+                                  org_id: 'o',
+                                  org_slug: legacy.org.orgSlug,
+                              },
+                          ]
+                        : () => query,
+            },
+        )
+        const standIn = { ready: async () => {}, getDb: () => query } as unknown as DbPort
+        await expect(verifyServiceCaller(standIn, req(await legacy.sign()))).rejects.toBeInstanceOf(AuthRequiredError)
+        const ordinary = await legacy.sign({ aud: SERVICE_JWT_AUDIENCE })
+        expect((await verifyServiceCaller(standIn, req(ordinary))).keyId).toBe(legacy.keyId)
     })
 
     test('the exception always says something: the database refuses a blank reason', async () => {
