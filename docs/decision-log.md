@@ -14336,3 +14336,19 @@ name links home on both hosts, `#/` in the demo and the dashboard on the server.
 - **The showcase gets a server page-frame spec.** It had a static page-frame spec only, and the plan puts the header's
   link check in each app's page-frame spec on both hosts. `apps/showcase/tests/e2e/page-frame.spec.ts` is new, with the check
   in `apps/showcase/tests/page-frame.ts`, which both of the showcase's specs call.
+
+### Review round 1 of the same slice (2026-12-13)
+
+An independent code review found nothing at MEDIUM or above, and four low findings.
+
+- **Fixed: the lockout.** After too many wrong codes the world refuses every code, so the step's single generic error would
+  have kept saying "didn't work", even for the right one. The step now shows the picker's own lockout notice above it
+  and stays open. The step's own button still goes back to the app's screen.
+- **Fixed: the underline.** The link's `text-decoration: none` is inline, so an app's hover or focus underline could not
+  beat it. It is set only while the `appName` part has its look: a `bare` name leaves it to the app's rules.
+- **Left as it is: a stale `signIn`.** `signIn` captures the route of the render that handed it out. An app that calls it
+  after the route moved on lands on the route it was asked at, and a code step asked for there is dropped at once.
+  The screen is unmounted when the route moves, so a call after that is the app's own late call.
+- **Left as it is: Back from the code step shows a fresh app screen.** The step takes the screen's place, so the screen's
+  own state is gone. The alternative, keeping the screen mounted but hidden, would leave its focus and its fields live
+  under the step.

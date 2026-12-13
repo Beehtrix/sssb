@@ -94,6 +94,15 @@ describe("the demo's continuity across the welcome route", () => {
         expect(world.current.route).toBe('dashboard')
     })
 
+    it('lands a person who was only ever on the sign-in route on the dashboard, not on the sign-in route', async () => {
+        const world = await renderWorld()
+        await act(async () => world.current.signIn(LEAD))
+        await visit('signin')
+        await select(world, CREW)
+        await select(world, LEAD)
+        expect(world.current.route).toBe('dashboard')
+    })
+
     it('still follows the team while the welcome route is showing', async () => {
         const world = await renderWorld()
         await act(async () => world.current.signIn(LEAD))

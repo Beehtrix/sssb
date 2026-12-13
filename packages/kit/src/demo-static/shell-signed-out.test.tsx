@@ -188,7 +188,9 @@ describe("DemoShell's signed-out screen", () => {
     })
 
     it('lets the app’s screen keep state of its own, which a hook in it needs', async () => {
-        function Counting() {
+        // The hook is called in the function the app gives, so it needs the shell to render that function as a component.
+        const counting: SignedOut = () => {
+            // eslint-disable-next-line react-hooks/rules-of-hooks
             const [n, setN] = useState(0)
             return (
                 <button type="button" data-testid="count" onClick={() => setN(n + 1)}>
@@ -196,12 +198,14 @@ describe("DemoShell's signed-out screen", () => {
                 </button>
             )
         }
-        const counting: SignedOut = () => <Counting />
-        const { byId, press } = await mount({ signedOut: counting })
+        const { world, byId, press, there } = await mount({ signedOut: counting })
         await route('#/items/7')
         await press('count')
         await press('count')
         expect(byId('count')?.textContent).toBe('2')
+        // Signing in takes the screen away: the shell's own hooks must not change under it.
+        await run(() => world.current.signIn(CREW))
+        expect(there('dashboard')).toBe(true)
     })
 
     it('shows the shell’s own code step in place for a person with an authenticator app, and lands them on the route', async () => {
@@ -232,6 +236,19 @@ describe("DemoShell's signed-out screen", () => {
         await press('second-factor-back')
         expect(there('second-factor-step')).toBe(false)
         expect(there('app-signed-out')).toBe(true)
+    })
+
+    it('says so when too many wrong codes lock the person out, even for the right code after', async () => {
+        const { world, press, pickerCode, there } = await mount({ signedOut: appScreen })
+        const secret = await withAuthenticator(world)
+        await route('#/items/7')
+        await press('app-sign-in')
+        for (let wrong = 0; wrong < 6; wrong += 1) await pickerCode('000000')
+        expect(there('picker-too-many-attempts')).toBe(true)
+        expect(there('second-factor-step')).toBe(true)
+        await pickerCode(totpCode(secret, Date.now() + 30_000))
+        expect(world.current.person).toBeNull()
+        expect(there('picker-too-many-attempts')).toBe(true)
     })
 
     it('drops the code step when the route changes, rather than showing it again later', async () => {

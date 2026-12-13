@@ -183,6 +183,8 @@ describe('AppHeader', () => {
             expect(name.style.letterSpacing).toBe('1px')
             expect(name.style.fontWeight).toBe('')
             expect(name.querySelector('a')).not.toBeNull()
+            // A bare name leaves the underline to the app's own rules, which a hover or focus style needs.
+            expect(name.querySelector('a')!.style.textDecoration).toBe('')
         })
     })
 })

@@ -1,6 +1,6 @@
 import { findOrg, findTenant, type SeedPerson } from '@sssb/app-config/seed'
 import { presets } from '@sssb/app-config/presets'
-import { Anchor, Badge, Button, Group } from '@mantine/core'
+import { Anchor, Badge, Button, Group, Stack, Text } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { type ComponentType, type ReactElement, type ReactNode, useEffect, useRef, useState } from 'react'
 import { AcceptancesSection } from '../components/agreements/acceptances-section'
@@ -188,6 +188,7 @@ export function DemoShell({
 }: DemoShellProps) {
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
+    const tAuth = useTranslations('auth')
     const tOrg = useTranslations('org')
     const tActivity = useTranslations('auditList')
     // An invitation the step-up refused: the world did not run, so it has no error of its own to show.
@@ -315,6 +316,8 @@ export function DemoShell({
         personId: string
         route: string
         factors: readonly [SecondFactor, ...SecondFactor[]]
+        /** Too many wrong codes: the world refuses every code now, which the step's own error would not say. */
+        lockedOut?: boolean
     } | null>(null)
     // It belongs to the route it was asked at, and to nobody being signed in: anything else drops it, so it is not shown
     // again by a later visit to the route (a state change while rendering, which React re-renders at once).
@@ -377,22 +380,32 @@ export function DemoShell({
                     <SignInScreen
                         legal={legal}
                         body={
-                            <SecondFactorStep
-                                key={codeStep.personId}
-                                factors={codeStep.factors}
-                                // The simulated world offers an authenticator and backup codes, neither of which is sent.
-                                onSend={() => Promise.resolve(false)}
-                                onVerify={async (kind, code) =>
-                                    // Too many wrong codes reads as any wrong one does: the step stays, and the person can go back.
-                                    (await world.verifySignIn(
-                                        codeStep.personId,
-                                        kind,
-                                        code,
-                                        returnTo(codeStep.personId),
-                                    )) === true
-                                }
-                                onBack={() => setCodeStep(null)}
-                            />
+                            <Stack gap="sm">
+                                {codeStep.lockedOut ? (
+                                    <Text size="sm" c="red.8" role="alert" data-testid="picker-too-many-attempts">
+                                        {tAuth('pickerTooManyAttempts')}
+                                    </Text>
+                                ) : null}
+                                <SecondFactorStep
+                                    key={codeStep.personId}
+                                    factors={codeStep.factors}
+                                    // The simulated world offers an authenticator and backup codes, neither of which is sent.
+                                    onSend={() => Promise.resolve(false)}
+                                    onVerify={async (kind, code) => {
+                                        const result = await world.verifySignIn(
+                                            codeStep.personId,
+                                            kind,
+                                            code,
+                                            returnTo(codeStep.personId),
+                                        )
+                                        // The step stays, with the notice the picker shows, and the person can go back.
+                                        if (result === 'too-many-attempts')
+                                            setCodeStep({ ...codeStep, lockedOut: true })
+                                        return result === true
+                                    }}
+                                    onBack={() => setCodeStep(null)}
+                                />
+                            </Stack>
                         }
                     />
                 )

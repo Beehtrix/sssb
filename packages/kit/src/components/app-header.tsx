@@ -25,7 +25,8 @@ export interface AppHeaderProps extends Pick<MantineStyleProps, 'bg' | 'c' | 'p'
     /**
      * Where the product's name leads: with it set, `appName` is wrapped in a link (an `a`, in the tab order), the usual
      * way home from a header. Left out, the name is plain content, as it always was. The link takes the name's colour
-     * and shows no underline, and sits inside the `appName` part, so that part's class and styles still reach the name.
+     * and shows no underline (a `bare` name leaves the underline to the app's own rules), and sits inside the `appName` part,
+     * so that part's class and styles still reach the name.
      * Each host says where home is: the server's frame passes its dashboard, and `DemoShell` the welcome route.
      */
     homeHref?: string
@@ -127,7 +128,7 @@ export function AppHeader({
                     ) : (
                         <a
                             href={homeHref}
-                            style={{ color: 'inherit', textDecoration: 'none' }}
+                            style={{ color: 'inherit', ...(looks('appName') ? { textDecoration: 'none' } : {}) }}
                             {...(homeLabel === undefined ? {} : { 'aria-label': homeLabel })}
                         >
                             {appName}
