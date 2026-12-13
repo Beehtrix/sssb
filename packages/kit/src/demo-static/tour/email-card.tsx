@@ -2,7 +2,7 @@
 
 import { Stack, Text } from '@mantine/core'
 import { useLocale, useTranslations } from 'next-intl'
-import type { ReactNode } from 'react'
+import { type ReactNode, useMemo } from 'react'
 import { formatWhen } from '../../components/simulator/format-when'
 import type { MailItem } from '../../components/simulator/mail-app'
 import { useDisplayTimeZone } from '../../components/time-zone'
@@ -21,6 +21,33 @@ import { Field, type OutsideView, STAGE_Z, TourDialog } from './tour-stage'
  * (./outside-frame.tsx; null drops it). The body is the caught email itself, in a frame that runs no script and takes no
  * pointer or focus, so the card can be read and never used.
  */
+/**
+ * The email's words, for a reader: its frame is inert while a tour runs, which takes the body out of reach of assistive
+ * technology too. Parsed into a document that is never shown and runs nothing; only its text is kept.
+ */
+export function emailText(html: string): string {
+    try {
+        const parsed = new DOMParser().parseFromString(html, 'text/html')
+        for (const node of parsed.body.querySelectorAll('script, style, template, noscript')) node.remove()
+        return (parsed.body.textContent ?? '').replace(/\s+/g, ' ').trim()
+    } catch {
+        return ''
+    }
+}
+
+/** In the page for a reader, out of sight. */
+const forReaders = {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    margin: -1,
+    padding: 0,
+    overflow: 'hidden',
+    clip: 'rect(0 0 0 0)',
+    whiteSpace: 'normal',
+    border: 0,
+} as const
+
 export function TourEmailCard({
     email,
     to,
@@ -41,6 +68,7 @@ export function TourEmailCard({
     const t = useTranslations('simulator')
     const locale = useLocale()
     const timeZone = useDisplayTimeZone()
+    const words = useMemo(() => emailText(email.html), [email.html])
     return (
         <TourDialog
             testId="tour-stage-email"
@@ -74,10 +102,14 @@ export function TourEmailCard({
                         <Field label={t('tourEmailSent')}>{formatWhen(email.at, locale, timeZone)}</Field>
                     ) : null}
                 </Stack>
+                <div style={forReaders} data-testid="tour-stage-email-text">
+                    {words}
+                </div>
                 <iframe
                     srcDoc={email.html}
                     sandbox=""
                     tabIndex={-1}
+                    aria-hidden
                     // Out of reach entirely, as every other frame is while a tour runs: no focus, no pointer, no keys.
                     inert
                     title={t('tourEmailFrameTitle')}
@@ -88,7 +120,7 @@ export function TourEmailCard({
                         // As tall as a desktop screen leaves room for: the rest of the card is about 350 px (measured at 1024
                         // to 1440 wide) and the dialog may be as tall as the viewport less 32 px. A narrower or shorter screen
                         // scrolls the card, and its Continue button (stuck to the card's foot, ./tour-stage.tsx) stays in view.
-                        height: 'clamp(160px, calc(100vh - 390px), 520px)',
+                        height: 'clamp(160px, calc(100vh - 390px - var(--sssb-tour-clearance, 0px)), 520px)',
                         border: 0,
                         borderRadius: 8,
                         background: '#fff',

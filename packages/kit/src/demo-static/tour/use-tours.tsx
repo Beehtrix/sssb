@@ -555,6 +555,66 @@ function settleDerailGuard(base: { current: string | null }, quietSince: { curre
 }
 
 /** Blur whatever the ghost left focused in the app or the panel (never the tour's own controls). */
+/**
+ * The `accesskey`s set aside while a tour runs, counted across engines as frames' `inert` is: Chrome and Safari press an
+ * access key's element before the page sees the keydown, so the key guard alone cannot hold it (safeinsights/sssb#581).
+ */
+const accessKeyHolds = new Map<Element, { count: number; key: string }>()
+
+function holdAccessKey(node: Element) {
+    const held = accessKeyHolds.get(node)
+    if (held) {
+        held.count += 1
+        return
+    }
+    const key = node.getAttribute('accesskey')
+    if (key === null) return
+    accessKeyHolds.set(node, { count: 1, key })
+    node.removeAttribute('accesskey')
+}
+
+function releaseAccessKey(node: Element) {
+    const held = accessKeyHolds.get(node)
+    if (!held) return
+    held.count -= 1
+    if (held.count > 0) return
+    accessKeyHolds.delete(node)
+    // A key the page has set again meanwhile is the page's.
+    if (!node.hasAttribute('accesskey')) node.setAttribute('accesskey', held.key)
+}
+
+/** What Tab may reach while a tour runs: a focusable, enabled control of the tour's own, outside anything hidden. */
+const FOCUSABLE = 'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+
+/**
+ * Tab while a tour runs (safeinsights/sssb#581): the app is hidden from assistive technology, so focus must not walk into
+ * it. Tab moves among the tour's own controls instead (a dialog's, when one is up), wrapping at the ends. Inside a dialog
+ * its own focus trap already does this, so the guard leaves it be. Answers whether it moved the focus.
+ */
+export function cycleTourFocus(backwards: boolean): boolean {
+    const active = document.activeElement
+    if (active instanceof Element && active.closest('[role="dialog"]')) return false
+    const dialog = [...document.querySelectorAll<HTMLElement>(`[${TOUR_CONTROL_ATTR}] [role="dialog"]`)].pop()
+    const scope = dialog
+        ? [dialog]
+        : [...document.querySelectorAll<HTMLElement>(`[${TOUR_CONTROL_ATTR}]`)].filter(
+              (control) => !control.parentElement?.closest(`[${TOUR_CONTROL_ATTR}]`),
+          )
+    const reachable = scope
+        .flatMap((root) => [...root.querySelectorAll<HTMLElement>(FOCUSABLE)])
+        .filter((node) => !node.hasAttribute('disabled') && !node.closest('[aria-hidden="true"], [inert]'))
+    if (reachable.length === 0) return false
+    const at = active instanceof HTMLElement ? reachable.indexOf(active) : -1
+    const next =
+        at < 0
+            ? backwards
+                ? reachable.length - 1
+                : 0
+            : (at + (backwards ? -1 : 1) + reachable.length) % reachable.length
+    reachable[next]?.focus({ preventScroll: true })
+    return true
+}
+
 function releaseAppFocus() {
     const active = document.activeElement
     if (!(active instanceof HTMLElement) || active === document.body) return
@@ -1908,6 +1968,14 @@ export function useTours(
         // key aimed at the page is decided before the app's own handlers see it.
         if (!guarding) return
         const onKeyDown = (event: KeyboardEvent) => {
+            // Tab stays among the tour's own controls: the app under the shield is hidden from assistive technology.
+            if (event.key === 'Tab' && !event.ctrlKey && !event.metaKey && !event.altKey) {
+                if (cycleTourFocus(event.shiftKey)) {
+                    event.preventDefault()
+                    event.stopPropagation()
+                }
+                return
+            }
             const verdict = guardKey(event)
             if (verdict === 'pass') return
             event.preventDefault()
@@ -1966,6 +2034,27 @@ export function useTours(
             if (holdsDriver(claimRef.current)) setDriverPaused(false)
         }
     }, [touring, guardPrompt])
+
+    useEffect(() => {
+        // An `accesskey` is set aside while the guard is up, and given back after: the browser would press its element
+        // before the key guard hears the key. The tour's own controls declare none.
+        if (!guarding) return
+        const held = new Set<Element>()
+        const settle = () => {
+            for (const node of document.querySelectorAll('[accesskey]')) {
+                if (held.has(node) || node.closest(`[${TOUR_CONTROL_ATTR}]`)) continue
+                holdAccessKey(node)
+                held.add(node)
+            }
+        }
+        settle()
+        const observer = new MutationObserver(settle)
+        observer.observe(document.body, { childList: true, subtree: true, attributeFilter: ['accesskey'] })
+        return () => {
+            observer.disconnect()
+            for (const node of held) releaseAccessKey(node)
+        }
+    }, [guarding])
 
     useEffect(() => {
         // Frames are out of the guard's reach: a key inside one never reaches this window, and Tab can walk into it

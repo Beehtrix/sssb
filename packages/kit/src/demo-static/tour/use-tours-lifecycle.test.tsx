@@ -1124,12 +1124,26 @@ describe('useTours, the branch review', () => {
         await act(async () => {
             mounted.handle.current.tab!.onStart('replay')
         })
-        // The first tour's bar and Next are gone: only the start's "Preparing…" shows while the world builds.
+        // The first tour's bar and Next are gone: only the start's "Preparing…" shows while the world builds, and a
+        // reader hears it from the one region that is always there.
         expect(byTestId('tour-next')).toBeNull()
         expect(byTestId('tour-preparing')).not.toBeNull()
+        expect(byTestId('tour-announce')?.textContent).toBe(enFramework.simulator.tourPreparing)
         expect(driver.isDriving()).toBe(false)
         await act(async () => build(true))
         await until(() => step() === '1' && !driver.isDriving())
         expect(JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!)).toMatchObject({ tourId: 'replay' })
+    })
+
+    it("sets an app's accesskey aside while a tour runs, and gives it back after", async () => {
+        const keyed = document.createElement('button')
+        keyed.setAttribute('accesskey', 's')
+        document.body.append(keyed)
+        cleanups.push(() => keyed.remove())
+        const mounted = await mount()
+        await start(mounted, 'light')
+        expect(keyed.hasAttribute('accesskey')).toBe(false)
+        await press('tour-exit')
+        expect(keyed.getAttribute('accesskey')).toBe('s')
     })
 })

@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { MailItem } from '../../components/simulator/mail-app'
 import enFramework from '../../i18n/messages/en.json'
-import { TourEmailCard } from './email-card'
+import { emailText, TourEmailCard } from './email-card'
 import type { OutsideView } from './tour-stage'
 
 /**
@@ -121,5 +121,15 @@ describe('TourEmailCard', () => {
         await render({ outside: null })
         expect(byTestId('tour-outside-frame')).toBeNull()
         expect(byTestId('tour-stage-email-body')).not.toBeNull()
+    })
+})
+
+describe('the email card, for a reader', () => {
+    it("carries the body's words outside its inert frame, and keeps only text", async () => {
+        await render({ email: { ...EMAIL, html: '<p>Hello <b>Sam</b></p><script>window.x = 1</script>' } })
+        expect(text('tour-stage-email-text')).toBe('Hello Sam')
+        expect(byTestId('tour-stage-email-body')?.getAttribute('aria-hidden')).toBe('true')
+        expect((window as { x?: number }).x).toBeUndefined()
+        expect(emailText('<p>Hello</p>\n\n<p>there</p>')).toBe('Hello there')
     })
 })

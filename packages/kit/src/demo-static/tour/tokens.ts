@@ -6,10 +6,11 @@
  * `bar-height` on `body`, and the halo reads its colour from the spotlit element, so a property set below those does not
  * reach them), without `!important`, and a property it leaves unset takes its default below. The colours of the bar, the
  * report, the scrim, the halo, the cursor's ring, the dialogs and the stage's cards come through here. What stays
- * literal: the status colours (a miss's red, the report's teal, a hint's yellow), which say what a thing is and not what
- * the app looks like, the shadows, the cursor arrow's own fill and stroke, and the white page an email's body is drawn on.
+ * literal: the shadows, the cursor arrow's own fill and stroke, and the white page an email's body is drawn on.
  *
- * The bar group: `bar-bg`, `bar-fg`, `bar-muted` and `bar-border`, and `bar-height`, which is the bar's whole height
+ * The status group: `status-warn` (the derail hint), `status-bad` (a miss) and `status-ok` (a clean run), set with the
+ * bar's colours, since they are drawn on it. The bar group: `bar-bg`, `bar-fg`, `bar-muted` and `bar-border`, and
+ * `bar-height`, which is the bar's whole height
  * (see ./tour-overlay.tsx) and the room the page keeps clear under it. The page group: `scrim` (the dim over the app
  * behind a spotlight), `halo` (the ring on the spotlit target) and `cursor-ring` (the click's ring). The dialog group,
  * for the guard's prompt and every stage card: `dialog-bg`, `dialog-fg`, `dialog-muted`, `dialog-border`,
@@ -37,6 +38,9 @@ export const TOUR_TOKEN_DEFAULTS = {
     'dialog-backdrop': 'rgba(16,30,42,0.45)',
     'tile-bg': 'rgba(255,255,255,0.04)',
     accent: '#4dabf7',
+    'status-warn': '#ffd43b',
+    'status-bad': '#ff8787',
+    'status-ok': '#38d9a9',
     'banner-bg': 'rgba(252,196,25,0.12)',
     'banner-fg': '#ffe066',
     'outside-border': '#9775fa',
@@ -77,5 +81,6 @@ export function colorAlpha(color: string, percent: number): string {
 
 /** The room the page keeps clear under a running tour's bar: the bar's height, and a little air. */
 export function barClearance(): string {
-    return `calc(${tourToken('bar-height')} + 24px)`
+    // The bar's measured height while it is up (./tour-overlay.tsx publishes it: taller on a narrow screen), else its token.
+    return `calc(var(--sssb-tour-clearance, ${tourToken('bar-height')}) + 24px)`
 }

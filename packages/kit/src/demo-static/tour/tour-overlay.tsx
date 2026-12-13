@@ -142,8 +142,11 @@ function TourStageCard({
             size="xs"
             data-testid="tour-stage-continue"
             data-autofocus
-            disabled={continueDisabled}
-            onClick={onContinue}
+            data-disabled={continueDisabled}
+            aria-disabled={continueDisabled}
+            onClick={() => {
+                if (!continueDisabled) onContinue()
+            }}
         >
             {t('tourStageContinue')}
         </Button>
@@ -158,21 +161,37 @@ function TourStageCard({
 const SPEED_ON_BAR = '(min-width: 480px)'
 
 /**
- * Whether the bar shows its speed control: not on a phone-sized screen, where it would push Next off the bar (the Tours
- * tab keeps it, for a choice made before the tour starts). Followed as the screen changes.
+ * The narrowest viewport the bar fits its narration beside its buttons in; below it the narration takes a row of its own
+ * above them, and the bar grows to hold both (its published clearance follows).
  */
-function useSpeedOnBar(): boolean {
-    const [wide, setWide] = useState(true)
+const ONE_ROW_BAR = '(min-width: 720px)'
+
+/** Whether a media query matches, followed as the screen changes (true before the first read, as on a wide screen). */
+function useMediaMatch(media: string): boolean {
+    const [matches, setMatches] = useState(true)
     useEffect(() => {
         if (typeof window.matchMedia !== 'function') return
-        const query = window.matchMedia(SPEED_ON_BAR)
-        const follow = () => setWide(query.matches)
+        const query = window.matchMedia(media)
+        const follow = () => setMatches(query.matches)
         follow()
         query.addEventListener('change', follow)
         return () => query.removeEventListener('change', follow)
-    }, [])
-    return wide
+    }, [media])
+    return matches
 }
+
+/** What a reader is told without being moved there: in the page, out of sight. */
+const visuallyHidden = {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    margin: -1,
+    padding: 0,
+    overflow: 'hidden',
+    clip: 'rect(0 0 0 0)',
+    whiteSpace: 'nowrap',
+    border: 0,
+} as const
 
 /** The custom property the bar's height is published as while a tour runs. */
 export const CLEARANCE_PROPERTY = '--sssb-tour-clearance'
@@ -312,6 +331,8 @@ const barBase = {
 
 /** The bar: one height. */
 const barStyle = { ...barBase, height: tourToken('bar-height') } as const
+/** On a narrow screen: two rows, the narration's and the buttons', so the bar is as tall as they need. */
+const stackedBarStyle = { ...barBase, minHeight: tourToken('bar-height') } as const
 
 /** The report: at least the bar's height, and taller when it lists what was missing. */
 const reportStyle = { ...barBase, minHeight: tourToken('bar-height') } as const
@@ -365,7 +386,18 @@ export function TourOverlay({
     const t = useTranslations('simulator')
     const barRef = useRef<HTMLDivElement | null>(null)
     usePublishedClearance(barRef, active)
-    const speedOnBar = useSpeedOnBar()
+    // Not on a phone-sized screen, where the speed control would push Next off the bar (the Tours tab keeps it, for a
+    // choice made before the tour starts).
+    const speedOnBar = useMediaMatch(SPEED_ON_BAR)
+    const oneRow = useMediaMatch(ONE_ROW_BAR)
+    // The report's Dismiss takes the focus when a tour ends with nothing else holding it.
+    const dismissRef = useRef<HTMLButtonElement | null>(null)
+    const reported = report !== null
+    useEffect(() => {
+        const active = document.activeElement
+        if (reported && (active === null || active === document.body))
+            dismissRef.current?.focus({ preventScroll: true })
+    }, [reported])
     const preparingBarRef = useRef<HTMLDivElement | null>(null)
     usePublishedClearance(preparingBarRef, preparing && !active)
 
@@ -413,6 +445,18 @@ export function TourOverlay({
                 </Box>
             ) : null}
 
+            {/* What a reader is told while Back replays or a start builds: one region that is always there, so what is
+                written into it is announced (a status that mounts with its text often is not). */}
+            <Box
+                aria-live="polite"
+                aria-atomic="true"
+                data-testid="tour-announce"
+                {...{ [TOUR_CONTROL_ATTR]: '' }}
+                style={visuallyHidden}
+            >
+                {active && replaying ? t('tourGoingBack') : preparing && !active ? t('tourPreparing') : ''}
+            </Box>
+
             {/* The click guard (safeinsights/sssb#520): over the app and the Simulator panel, under the bar. */}
             {shielded ? <TourShield onPoint={onShieldPoint} /> : null}
 
@@ -446,7 +490,6 @@ export function TourOverlay({
             {active && replaying ? (
                 <Box
                     data-testid="tour-replay-veil"
-                    role="status"
                     {...{ [TOUR_CONTROL_ATTR]: '' }}
                     onPointerDown={stopPress}
                     onMouseDown={stopPress}
@@ -523,13 +566,13 @@ export function TourOverlay({
                     onPointerDown={stopPress}
                     onMouseDown={stopPress}
                     onTouchStart={stopPress}
-                    style={barStyle}
+                    style={oneRow ? barStyle : stackedBarStyle}
                 >
                     {/* What the step says besides its narration, above the bar rather than in it: the bar never grows. */}
                     {derailed || (showProblems && misses.length > 0) ? (
                         <Stack gap={2} data-testid="tour-strip" style={stripStyle}>
                             {derailed ? (
-                                <Text size="xs" c="yellow.4" data-testid="tour-derailed">
+                                <Text size="xs" data-testid="tour-derailed" style={{ color: tourToken('status-warn') }}>
                                     {t('tourDerailedHint')}
                                 </Text>
                             ) : null}
@@ -538,8 +581,8 @@ export function TourOverlay({
                                       <Text
                                           key={`${miss.action}:${miss.target}`}
                                           size="xs"
-                                          c="red.4"
                                           data-testid="tour-miss"
+                                          style={{ color: tourToken('status-bad') }}
                                       >
                                           {t('tourMiss', { action: miss.action, target: miss.target })}
                                       </Text>
@@ -547,7 +590,12 @@ export function TourOverlay({
                                 : null}
                         </Stack>
                     ) : null}
-                    <Group gap="md" wrap="nowrap" align="center" style={{ height: '100%' }}>
+                    <Group
+                        gap="md"
+                        wrap={oneRow ? 'nowrap' : 'wrap'}
+                        align="center"
+                        style={{ height: oneRow ? '100%' : undefined, rowGap: 6 }}
+                    >
                         <Text
                             size="xs"
                             fw={800}
@@ -565,20 +613,37 @@ export function TourOverlay({
                         </Text>
                         {/* The bar's height is fixed, so a longer narration scrolls inside it: two lines fit, which is as
                             long as narration should be at the narrow end of the layout (panel open on a small laptop). */}
+                        {/* On a narrow screen the narration takes a row of its own, above the buttons. It is a named,
+                            focusable region, so a keyboard can scroll what does not fit, and a reader hears each step's. */}
                         <Stack
                             gap={4}
+                            tabIndex={0}
+                            role="group"
+                            aria-label={t('tourNarrationLabel')}
                             style={{
-                                flex: 1,
+                                flex: oneRow ? 1 : '1 1 100%',
+                                order: oneRow ? 0 : -1,
                                 minWidth: 0,
                                 maxHeight: `calc(${tourToken('bar-height')} - 20px)`,
                                 overflowY: 'auto',
                             }}
                         >
-                            <Text size="sm" data-testid="tour-narration" style={{ color: tourToken('bar-fg') }}>
+                            <Text
+                                size="sm"
+                                data-testid="tour-narration"
+                                aria-live="polite"
+                                aria-atomic="true"
+                                style={{ color: tourToken('bar-fg') }}
+                            >
                                 {narration}
                             </Text>
                         </Stack>
-                        <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
+                        <Group
+                            gap="xs"
+                            wrap={oneRow ? 'nowrap' : 'wrap'}
+                            justify="flex-end"
+                            style={{ flexShrink: oneRow ? 0 : 1, marginLeft: 'auto' }}
+                        >
                             {speedOnBar ? (
                                 <TourSpeedControl
                                     value={speed}
@@ -646,7 +711,7 @@ export function TourOverlay({
                     style={barStyle}
                 >
                     <Group gap="md" wrap="nowrap" align="center" style={{ height: '100%' }}>
-                        <Text size="sm" role="status" style={{ flex: 1, minWidth: 0, color: tourToken('bar-fg') }}>
+                        <Text size="sm" style={{ flex: 1, minWidth: 0, color: tourToken('bar-fg') }}>
                             {t('tourPreparing')}
                         </Text>
                         <UnstyledButton
@@ -706,7 +771,11 @@ export function TourOverlay({
                             <Text
                                 size="sm"
                                 fw={700}
-                                c={!showProblems || report.misses.length === 0 ? 'teal.4' : 'red.4'}
+                                style={{
+                                    color: tourToken(
+                                        !showProblems || report.misses.length === 0 ? 'status-ok' : 'status-bad',
+                                    ),
+                                }}
                             >
                                 {!showProblems
                                     ? t('tourReportFinished', { steps: report.steps })
@@ -723,15 +792,21 @@ export function TourOverlay({
                                           // The same target can miss on two steps.
                                           key={`${index}:${miss.action}:${miss.target}`}
                                           size="xs"
-                                          c="red.4"
                                           data-testid="tour-report-miss"
+                                          style={{ color: tourToken('status-bad') }}
                                       >
                                           {t('tourMiss', { action: miss.action, target: miss.target })}
                                       </Text>
                                   ))
                                 : null}
                         </Stack>
-                        <Button size="xs" variant="default" data-testid="tour-report-dismiss" onClick={onDismissReport}>
+                        <Button
+                            ref={dismissRef}
+                            size="xs"
+                            variant="default"
+                            data-testid="tour-report-dismiss"
+                            onClick={onDismissReport}
+                        >
                             {t('tourReportDismiss')}
                         </Button>
                     </Group>
