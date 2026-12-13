@@ -14295,3 +14295,36 @@ hygiene, and size. Every finding was checked against the code before anything ch
     - One test harness for the engine's suites (#657).
     - The tour's remaining accessibility and motion leftovers (#658).
     - A written rule for the showcase's demo budget (#659).
+
+## The demo's notification email takes its link from its caller (2026-12-13, `tour-fixes/s2-demo-email-action`)
+
+safeinsights/sssb#671: an app's `notificationEmailHtml` was handed `action` (the email's one link) on the server and
+never in the static demo, so the demo's email could lack the button the real one has. This reverses the 2026-12-12
+line "the demo's notification email still carries no link": a kind that has an `actionKey` gets one in the demo when
+its caller names the URL. Decisions:
+
+- **One helper builds the link for both senders**: `notificationEmailAction(copy, actionUrl, t)` in
+  `core/notifications.ts`, called by `server-lib/notify.ts` and by the demo's `notifyPerson`. Rejected: a second copy
+  of the `copy.actionKey && actionUrl` rule in the world, which is how the two would drift on which kinds have a link
+  or in which namespace the label lives.
+- **The caller passes the absolute URL**, `options.actionUrl` on `notifyMemberOf` and `notifyAdminsOf`, as the server's
+  caller passes `actionUrl`. Both twins take it as an optional trailing parameter, so an existing call is unchanged.
+  Rejected: the world building a URL from `window.location`, since the demo has no public origin (a `file://` walkthrough,
+  a hosted demo under a path) and a URL the world guessed is one the real send would never have made; and carrying the
+  URL in the notification's payload, which is stored with the bell's row and read by the copy mapper.
+- **The helper drops a URL that is not an absolute `http:` or `https:` one**, so both templates, SSSB's and the app's,
+  see no `action` for it. `appNotificationEmailHtml` still checks and escapes again, and stays the only caller of the
+  app's function. One consequence on the server: SSSB's own react-email template used to be handed whatever `actionUrl`
+  said; it now draws no link for `javascript:` or a relative path. No caller in the repository passes one (the
+  personal-data sender builds its URL from the public origin), so nothing shipped changes. Rejected: leaving the server's
+  own template unchecked, which would make "the same `action` in both" true for the app's template only.
+- **SSSB's framework kinds keep no link in the demo.** `personal-data.export-ready` is the one with an `actionKey`, and
+  the demo's personal-data twin does not pass a URL (it has no public origin to build one from). The twin is ready for a
+  caller that does. Rejected: pointing it at the demo's `#/profile` route, a decision about the demo's shell that this
+  slice does not own.
+- **The demo's hand-built email draws the button** when given an `action`, in the markup of the invitation twin, and
+  only for an `href` that is an absolute http(s) URL, since `buildNotificationEmailHtml` is exported.
+- **Tests.** `core/notification-email-action.test.ts` (the helper), `demo-static/email-html.test.ts` (the twin's
+  button and its escaping), `demo-static/world-notification-email.test.tsx` (the world hands the template what the
+  server's send does, and a hostile or relative URL reaches it as no link) and `server-lib/notify-email.test.ts`.
+  The escaping boundary's own suite, `core/notification-email-html.test.ts`, is unchanged and green.

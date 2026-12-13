@@ -26,6 +26,13 @@ function copyWith(overrides: Partial<NotificationCopy> = {}): NotificationCopy {
     }
 }
 
+/** A kind whose copy has no link. */
+function copyWithoutAction(): NotificationCopy {
+    const copy = copyWith()
+    delete copy.actionKey
+    return copy
+}
+
 describe('notificationEmailAction', () => {
     it("labels the link with the copy's actionKey in the kind's namespace, with the copy's values", () => {
         expect(notificationEmailAction(copyWith({ namespace: 'appNotifications' }), URL_OK, t)).toEqual({
@@ -55,7 +62,7 @@ describe('notificationEmailAction', () => {
     })
 
     it('has no link for a kind whose copy has no actionKey', () => {
-        expect(notificationEmailAction(copyWith({ actionKey: undefined }), URL_OK, t)).toBeUndefined()
+        expect(notificationEmailAction(copyWithoutAction(), URL_OK, t)).toBeUndefined()
     })
 
     it('has no link when the caller gave no URL', () => {
@@ -78,7 +85,7 @@ describe('notificationEmailAction', () => {
         const asked: string[] = []
         const spy = (key: string) => (asked.push(key), key)
         notificationEmailAction(copyWith(), 'javascript:alert(1)', spy)
-        notificationEmailAction(copyWith({ actionKey: undefined }), URL_OK, spy)
+        notificationEmailAction(copyWithoutAction(), URL_OK, spy)
         expect(asked).toEqual([])
     })
 })

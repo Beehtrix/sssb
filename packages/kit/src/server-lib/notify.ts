@@ -4,6 +4,7 @@ import { isJobNotify, type JobNotify, notifiesOn } from '../core/jobs'
 import { DEFAULT_LOCALE, type Locale } from '../core/locale'
 import {
     appNotificationEmailHtml,
+    notificationEmailAction,
     FRAMEWORK_NOTIFICATION_NAMESPACE,
     type NotificationKind,
     type NotificationPayload,
@@ -111,10 +112,8 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<void> {
                 body: t(`${ns}.${copy.bodyKey}`, copy.values),
                 footer: t(`${FRAMEWORK_NOTIFICATION_NAMESPACE}.emailFooter`),
             }
-            const action =
-                copy.actionKey && actionUrl
-                    ? { href: actionUrl, label: t(`${ns}.${copy.actionKey}`, copy.values) }
-                    : undefined
+            // The link, built as the static demo's twin builds it (`notificationEmailAction`): an absolute http(s) URL only.
+            const action = notificationEmailAction(copy, actionUrl, (key, values) => t(key, values))
             // The app's template, if it registers one (`notificationEmailHtml`), makes the HTML part from escaped copy;
             // SSSB's template still makes the plain-text part, from the same copy.
             const html = appNotificationEmailHtml(

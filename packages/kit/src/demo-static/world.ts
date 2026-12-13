@@ -51,6 +51,7 @@ import {
     type NotificationPayload,
     type NotificationPrefRow,
     appNotificationEmailHtml,
+    notificationEmailAction,
     FRAMEWORK_NOTIFICATION_NAMESPACE,
     notificationCopy,
     resolveEnabledChannels,
@@ -78,6 +79,7 @@ import type {
     DemoPersonalData,
     DemoWorld,
     DemoWorldOptions,
+    NotifyOptions,
     StaticPresetOperationContext,
     StaticPresetOperationHandler,
 } from './contracts'
@@ -555,6 +557,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         orgSlug: string,
         kind: NotificationKind,
         payload: NotificationPayload,
+        options?: NotifyOptions,
     ) {
         const prefs = notifPrefs[`${recipient.id}:${orgSlug}`] ?? []
         const channels = resolveEnabledChannels(prefs, kind)
@@ -581,6 +584,9 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 const title = c(copy.titleKey, copy.values)
                 const body = c(copy.bodyKey, copy.values)
                 const footer = tNotifications('emailFooter')
+                // The email's one link (safeinsights/sssb#671), built as the server's send builds it from the URL its
+                // caller passes: the demo has no public origin, so a caller that wants a link names the URL itself.
+                const action = notificationEmailAction(copy, options?.actionUrl, (key, values) => tRoot(key, values))
                 // The app's template when it registers one (`notificationEmailHtml`), handed the same escaped copy as
                 // the server's send; else the hand-built twin of SSSB's.
                 const html =
@@ -588,7 +594,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                         kind,
                         locale: (LOCALES as readonly string[]).includes(locale) ? (locale as Locale) : DEFAULT_LOCALE,
                         labels: { preview: title, heading: title, body, footer },
-                    }) ?? buildNotificationEmailHtml({ title, body, footer })
+                        ...(action && { action }),
+                    }) ?? buildNotificationEmailHtml({ title, body, footer }, action)
                 const id = nextMailId()
                 setEmails((prev) => [
                     {
@@ -627,12 +634,13 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         kind: NotificationKind,
         payload: NotificationPayload,
         excludePersonId?: string,
+        options?: NotifyOptions,
     ) {
         if (recipientPersonId === excludePersonId) return
         const recipient = allPeople.find(
             (p) => p.id === recipientPersonId && p.memberships.some((m) => m.orgSlug === orgSlug),
         )
-        if (recipient) notifyPerson(recipient, orgSlug, kind, payload)
+        if (recipient) notifyPerson(recipient, orgSlug, kind, payload, options)
     }
 
     /** Twin of notifyAdmins: fan a notification to every person who is an ACTIVE member of `orgSlug`
@@ -643,12 +651,13 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         kind: NotificationKind,
         payload: NotificationPayload,
         excludePersonId?: string,
+        options?: NotifyOptions,
     ) {
         for (const p of allPeople) {
             if (p.id === excludePersonId) continue
             if (!p.memberships.some((m) => m.orgSlug === orgSlug)) continue
             if (!canManageOrg(roleInOrg(p, orgSlug))) continue
-            notifyPerson(p, orgSlug, kind, payload)
+            notifyPerson(p, orgSlug, kind, payload, options)
         }
     }
 
