@@ -26,6 +26,12 @@ None yet: this app's own changes go here.
 
 ## How it started (SSSB's history for the starter)
 
+Raised 2026-12-12, 1010000 → 1120000, for the guided tour's polish (its cut-out spotlight, its reveal and its
+opening and switch scenes). The starter's demo grew to 1016579 bytes, past the number, and the showcase's to 1112292,
+so the number keeps its rule, room to grow to the size of SSSB's showcase rounded up: 1120000 leaves 103421 bytes
+(9.2%). Built with the Mantine pruning taken out, the starter's demo is 1158160 bytes, over the number, so it still
+sits below the unpruned starter.
+
 Raised 2026-12-04, 980000 → 1010000, for the required second factor. Since the last entry the starter's demo has
 grown from 894972 to 927492 bytes, most of it (about 26 KB) the step-up dialog, and the showcase's to 1005535, which
 is past this number, so the number no longer kept its rule, room to grow to the size of SSSB's showcase rounded up.
