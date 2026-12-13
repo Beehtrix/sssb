@@ -70,7 +70,7 @@ test('a person with no second factor sets one up, gives a code and gets in', asy
     await page.getByTestId('confirm-identity-code').fill(totpCode(secret, Date.now() + TOTP_PERIOD_SECONDS * 1000))
     await page.getByTestId('confirm-identity-submit').click()
     // The session now counts, so the page is framed, which mounts the screen again: it still offers the way on, from
-    // the `returnTo` in the address (safeinsights/sssb#543).
+    // the `returnTo` in the address.
     await expect(page.locator('[data-sssb-app-header]')).toBeVisible()
     await page.getByTestId('security-continue').click()
 
