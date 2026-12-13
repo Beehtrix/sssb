@@ -14295,3 +14295,22 @@ hygiene, and size. Every finding was checked against the code before anything ch
     - One test harness for the engine's suites (#657).
     - The tour's remaining accessibility and motion leftovers (#658).
     - A written rule for the showcase's demo budget (#659).
+
+## The light shows again at the same rect after a release (2026-12-13, `tour-fixes/s1-relight`)
+
+safeinsights/sssb#666: the light stayed dark when it came back on the same node, at the same rect, with no fade
+(reduced motion, or Fast). `SpotlightScrim`'s `paint()` hid the dim and the halo but kept `drawn`, the key of the last
+path and opacity, so the next paint at the same key returned before it set `visibility` again.
+
+- **Fix.** The hide branch of `paint()` sets `drawn` to the empty string. That one branch is also where a target that
+  renders nothing ends up, so both ways of going dark are covered.
+- **Rejected: put `visibility` in the key.** It would repaint on every frame the dim is hidden, and it spreads the
+  rule ("what was drawn") over two places. Forgetting what was drawn when nothing is drawn is the truth, in one line.
+- **Rejected: reset `drawn` in `follow()`'s release path.** `paint()` is also what hides the light when a fade ends,
+  from the frame loop, so only the branch that hides can be sure it never misses one.
+- **Test.** The unit test (reduced motion: light, release, light the same node at the same rect) was seen to fail
+  before the fix. The static-demo spec lights a step at Fast, goes Back, then Next, and checks the dim is shown.
+- **The spec runs in a tall viewport.** In a normal one, Back's replay leaves the page scrolled differently, so the step
+  lights at a new rect and the old key never matches: the spec passed on the unfixed build. At 4000px high nothing
+  scrolls, the rect is the same each time, and the spec fails on the unfixed build (seen, 2026-12-13) and passes with
+  the fix. Rejected: scrolling the page back by hand before Next, which the tour's own reveal undoes.
