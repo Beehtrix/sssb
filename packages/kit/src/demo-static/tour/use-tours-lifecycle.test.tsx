@@ -1440,6 +1440,53 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         expect(step()).toBe('1')
     }, 30_000)
 
+    it("writes no place into a replay's marker, so the reload of its build does not come up derailed", async () => {
+        let builds = 0
+        const mounted = await mount({
+            // The replay's build never finishes: the marker is read while the host would be reloading.
+            onSnapshot: () => ((builds += 1) === 1 ? true : new Promise<boolean>(() => {})),
+        })
+        await start(mounted, 'replay')
+        expect(marker()).toMatchObject({ idx: 0, place: expect.any(String) })
+        await act(() => sleep(900))
+        window.location.hash = '#/somewhere-else'
+        await until(() => byTestId('tour-derailed') !== null)
+        await press('tour-next')
+        await until(() => builds === 2)
+        expect(marker()).toMatchObject({ idx: 0, replay: { to: 0 } })
+        expect(marker()).not.toHaveProperty('place')
+    })
+
+    it('takes up where the tour got to on later pages when the browser brings this page back from its cache', async () => {
+        const mounted = await mount()
+        await start(mounted, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        // The tour went on to step 2 on a later page, whose script left it at #/b; the browser's Back restores this one.
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'light',
+                idx: 1,
+                misses: [],
+                pageLoad: 'a-later-load',
+                place: `${window.location.origin}${window.location.pathname}#/b`,
+            }),
+        )
+        vi.mocked(driver.runScript).mockClear()
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        await until(() => step() === '2' && byTestId('tour-derailed') !== null)
+        expect(scriptsRun()).toEqual([])
+        // A tour that has ended since ends here too, with no report.
+        window.sessionStorage.removeItem('app-simulator-tour')
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        expect(byTestId('tour-bar')).toBeNull()
+        expect(byTestId('tour-report')).toBeNull()
+    })
+
     it('resumes as before on a remount where its step left the page', async () => {
         const first = await mount()
         await start(first, 'light')

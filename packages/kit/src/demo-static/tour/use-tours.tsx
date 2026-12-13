@@ -1513,10 +1513,8 @@ export function useTours(
             return
         }
         // The step had finished its script, and the page is not where it left it (safeinsights/sssb#665): the browser's
-        // Back loaded another page on a host that reloads. Running the step here would run it on the wrong page. Unless
-        // its last action was a press, whose own reload may land anywhere.
-        const pressedLast = ran?.idx === marker.idx && ran.pressed === true
-        if (marker.place !== undefined && marker.place !== window.location.href && !pressedLast) {
+        // Back loaded another page on a host that reloads. Running the step here would run it on the wrong page.
+        if (marker.place !== undefined && !marker.replay && marker.place !== window.location.href) {
             resumeDerailed(marker, marker.place)
             return
         }
@@ -1538,6 +1536,10 @@ export function useTours(
         ranRef.current = marker.ran?.idx === marker.idx ? marker.ran : null
         stepLocationRef.current = place
         markShown(marker.idx, step.script, step.script?.length ?? 0)
+        // A replay this engine was running (a page back from the back-forward cache) is over: the veil lifts.
+        setReplayTo(null)
+        setReplayStep(-1)
+        restoreSpeed()
         setActiveId(marker.tourId)
         setIdx(marker.idx)
         setIntroUp(false)
@@ -1830,6 +1832,8 @@ export function useTours(
         markShown(from, target.steps[from]?.script, scriptFrom)
         setDriverSpeed(REPLAY_SPEED)
         ranRef.current = null
+        // Every step it replays begins again: none has a place for a remount to measure from until it is entered.
+        settledRef.current = null
         const replayMarker = (at: number): ResumeMarker => ({ ...markerFor(tourId, at), replay: { to } })
         if (build) {
             // The run's baselines and places are taken again, from the world about to be built.
@@ -1966,6 +1970,26 @@ export function useTours(
             () => markerFor(tourId, at),
             () => goto(tourId, at),
         )
+    }
+
+    /**
+     * The browser brought this page back from its back-forward cache (safeinsights/sssb#665): this engine is as it was when
+     * the page was left, and the tour may have gone on since on the pages after it. The resume marker says where it got
+     * to, so the engine takes it up as an engine mounting on a freshly loaded page would: derailed, if the step's script
+     * left the page somewhere else. A tour that has ended since ends here too, with no report (the page that ended it
+     * gave one).
+     */
+    function restoreFromCache() {
+        runTokenRef.current += 1
+        cancelScript()
+        hideCursor()
+        const stored = readResumeMarker()
+        if (!stored || !appTours.some((candidate) => candidate.id === stored.tourId)) {
+            end(0, false)
+            return
+        }
+        carryMarker(stored)
+        resumeAt(stored)
     }
 
     /**
@@ -2144,10 +2168,18 @@ export function useTours(
 
     // The prompt's own controls, for the listeners registered once per tour (the keyboard and navigation guards).
     const promptRef = useRef({ raise: () => raisePrompt('click'), close: closePrompt })
-    const navigationRef = useRef({ hold: (move: HeldMove) => raisePrompt('browser', move), moved: derailNow })
+    const navigationRef = useRef({
+        hold: (move: HeldMove) => raisePrompt('browser', move),
+        moved: derailNow,
+        restored: restoreFromCache,
+    })
     useEffect(() => {
         promptRef.current = { raise: () => raisePrompt('click'), close: closePrompt }
-        navigationRef.current = { hold: (move) => raisePrompt('browser', move), moved: derailNow }
+        navigationRef.current = {
+            hold: (move) => raisePrompt('browser', move),
+            moved: derailNow,
+            restored: restoreFromCache,
+        }
     })
 
     useEffect(() => {
@@ -2161,9 +2193,9 @@ export function useTours(
         })
         stopNavigationRef.current = stop
         // A page the browser's Back or Forward brings back from its back-forward cache comes back with this engine as it
-        // was when the page was left, which is not where the story has got to since: the same as a move made anyway.
+        // was when the page was left, which is not where the story has got to since (`restoreFromCache`).
         const onPageShow = (event: PageTransitionEvent) => {
-            if (event.persisted) navigationRef.current.moved()
+            if (event.persisted) navigationRef.current.restored()
         }
         window.addEventListener('pageshow', onPageShow)
         return () => {

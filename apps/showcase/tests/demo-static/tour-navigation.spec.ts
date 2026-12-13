@@ -102,14 +102,10 @@ test("a Back during step 3's long typing ends with the page and the bar on the s
     // Still typing: the Back lands in the middle of it.
     expect(await body.inputValue()).not.toContain('re-loaded the roll')
 
-    if (await browserBack(page)) {
-        // Held: the ghost waits under the prompt, then finishes its typing on the page it began on.
-        await page.getByTestId('tour-guard-continue').click()
-    } else {
-        // Moved anyway: the tour derailed at once, and Next replays to the step rather than run its advance.
-        await expect(page.getByTestId('tour-derailed')).toBeVisible()
-        await page.getByTestId('tour-next').click()
-    }
+    // Held, though the ghost is typing (the browser calls its Back the viewer's): the ghost waits under the prompt, then
+    // finishes its typing on the page it began on. A move the page could not hold is the unit tests' (derailed at once).
+    expect(await browserBack(page)).toBe(true)
+    await page.getByTestId('tour-guard-continue').click()
     await onStep(page, 3)
     await expect.poll(() => body.inputValue(), { timeout: 120_000 }).toContain('re-loaded the roll')
 

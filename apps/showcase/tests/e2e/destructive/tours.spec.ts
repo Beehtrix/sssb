@@ -193,10 +193,10 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
 }
 
 // The browser's own Back on this host (safeinsights/sssb#665). Step 4's script presses a nav link, which here loads a new
-// document, so the Back after it is a move to another document, which the page cannot hold: the page before loads, the
-// tour comes up derailed there (its step's script left the page somewhere else), and Next replays to step 4 across this
-// host's reloads rather than run step 4's Next on the wrong page. A Back the page can hold asks first instead. Either
-// way the test ends with the page and the bar on step 4, nothing missed, and the story going on from there.
+// document, so the Back after it is a move to another document, which the page has no say in: the page before loads,
+// the tour comes up derailed there (its step's script left the page somewhere else), and Next replays to step 4 across
+// this host's reloads rather than run step 4's Next on the wrong page. The test ends with the page and the bar on step
+// 4, nothing missed, and the story going on from there.
 for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-end')) {
     test("the browser's Back mid-tour ends with the page and the bar on the same step", async ({ page }) => {
         test.setTimeout(420_000)
@@ -225,26 +225,14 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
         await expect(page).toHaveURL(/\/dashboard/, { timeout: coldRoute(60_000) })
         const settled = page.url()
 
-        // A Back the page holds never commits, so the wait for it may give up: that is expected.
-        await page.goBack({ waitUntil: 'commit', timeout: coldRoute(30_000) }).catch(() => null)
-        const asked = await page
-            .getByTestId('tour-guard-body')
-            .waitFor({ timeout: 3_000 })
-            .then(() => true)
-            .catch(() => false)
-        test.info().annotations.push({
-            type: 'browser Back',
-            description: asked ? 'held, and asked' : 'moved the page',
-        })
-        if (asked) {
-            await page.getByTestId('tour-guard-continue').click()
-            expect(page.url()).toBe(settled)
-        } else {
-            // The page before, with the bar still on step 4: derailed, and Next brings the story back.
-            await expect(page.getByTestId('tour-derailed')).toBeVisible({ timeout: coldRoute(60_000) })
-            await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '4')
-            await page.getByTestId('tour-next').click()
-        }
+        // A move to another document, which the page has no say in: no prompt, and the page before loads.
+        await page.goBack({ waitUntil: 'commit', timeout: coldRoute(30_000) })
+        await expect(page).not.toHaveURL(settled)
+        await expect(page.getByTestId('tour-guard')).toHaveCount(0)
+        // The bar still on step 4, over the page before: derailed, and Next brings the story back.
+        await expect(page.getByTestId('tour-derailed')).toBeVisible({ timeout: coldRoute(60_000) })
+        await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '4')
+        await page.getByTestId('tour-next').click()
         await onStep(4)
         await expect(page.getByTestId('tour-derailed')).toHaveCount(0)
         await expect(page).toHaveURL(/\/dashboard/, { timeout: coldRoute(90_000) })

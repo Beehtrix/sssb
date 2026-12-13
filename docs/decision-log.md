@@ -14391,3 +14391,16 @@ script was driving, so a Back during a long `type` was never seen. The maintaine
   1,041,146 (budget 1,130,000). The showcase was already past the starter's number on the base (1,134,667), so the
   starter's rule (room to grow to the showcase's size, rounded up) was broken before this slice; this slice owns
   neither `apps/starter/DEMO-SIZE.md` nor its `package.json`, so it leaves the number to the branch.
+- **Review round 1 (2026-12-13).** An Opus reviewer found four things in the original work, all fixed:
+    - **A replay carried the step's old place**, so recovering at the first step on a server host came back derailed after its
+      build's reload, for ever. `replay()` now clears it (every step it replays begins again), and `resumeAt` reads no place
+      from a replay's marker.
+    - **The "last action was a press" exemption is gone.** A press's progress is overwritten by the next `onProgress`, so
+      it never held for a marker written after the script finished; it held only for one `derailNow` wrote, where it ran
+      the step on the page the browser loaded. Rejected: deciding it from the step's definition, which would re-run a
+      step whose last press reloads elsewhere, as the code before this slice did.
+    - **A page back from the back-forward cache** takes up the resume marker, as an engine mounting on a fresh load would
+      (`restoreFromCache`), rather than writing its own older step over the tour's later progress. A tour ended since
+      ends there with no report.
+    - **The e2e specs assert the outcome they can predict**: the static demo's Back mid-`type` is held in Chromium, and the
+      server host's Back to another document is not asked about and comes up derailed.
