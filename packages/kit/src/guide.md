@@ -337,9 +337,12 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `mintMachineUpload` and `confirmMachineUpload` (`@sssb/kit/server-lib/machine-upload`), each called by a `service/`
   route of yours after it authorizes. Pass the owner from the verified `identity`, never from the request, and keep the
   name, the content type and the ceiling constants of the route's. Use only the key confirm returns: the upload's own
-  key can still be written to. Record the upload id under a unique constraint, or mint with
-  the id of the row the payload belongs to (`uploadId`), which bounds that row to one upload; and delete each upload with
-  `deleteMachineUpload` when you are done with it, and in the `erase` hook where it holds personal data. Confirm copies
+  key can still be written to. Mint with the id of the row the payload belongs to
+  (`uploadId`), or record the id you are given in a row of your own when you mint: nothing expires a confirmed object, and
+  without its id you can neither delete it nor find it in the `erase` hook. That row then has one upload, apart from
+  confirms at the same instant, which can each keep an object; use the key your own route recorded. Delete each upload
+  with `deleteMachineUpload` when you are done with it, and in the `erase` hook where it holds personal data;
+  `storage.list(machineUploadsPrefix(spec, owner))` finds one that nothing names. Confirm copies
   the object within its own request, so keep the ceiling to what the store copies well inside 30 seconds.
 - The check proves that a handler can reach `authorize(...)`, not that every path through it does, nor that it
   comes before the mutation. Call it before the mutation and before any `try` (except one whose `catch` always
