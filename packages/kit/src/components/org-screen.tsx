@@ -1,11 +1,12 @@
 'use client'
 
-import { Badge, Button, Card, Container, Group, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
+import { Badge, Button, Card, Group, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
 import { useForm } from '@mantine/form'
 import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
 import { isRole, mayManageMemberWithRole } from '../core/roles'
+import { ScreenRoot, useScreenParts, type ScreenLayoutProps, type ScreenParts } from './parts'
 
 export interface OrgMember {
     id: string
@@ -38,11 +39,13 @@ function RoleBadge({ role }: { role: string }) {
 
 /** Inline "are you sure" for one row's destructive action. */
 function Confirm({
+    parts,
     text,
     busy,
     onConfirm,
     onCancel,
 }: {
+    parts: ScreenParts
     text: string
     busy: boolean
     onConfirm: () => void
@@ -66,36 +69,26 @@ function Confirm({
                 onClick={onConfirm}
                 ref={confirmRef}
                 data-testid="confirm-action"
+                {...parts.button('danger')}
             >
                 {t('confirm')}
             </Button>
-            <Button size="xs" variant="default" disabled={busy} onClick={onCancel} data-testid="cancel-action">
+            <Button
+                size="xs"
+                variant="default"
+                disabled={busy}
+                onClick={onCancel}
+                data-testid="cancel-action"
+                {...parts.button('secondary')}
+            >
                 {t('cancel')}
             </Button>
         </Group>
     )
 }
 
-/**
- * Lean take on Clerk's OrganizationProfile (ADR-0003): an active-members section and a separate
- * pending-invitations section, plus the invite flow (exercises auth + email + db ports together).
- */
-export function OrgScreen({
-    orgName,
-    members,
-    roles,
-    canManage,
-    onInvite,
-    error,
-    children,
-    viewer,
-    onChangeRole,
-    onRemove,
-    onRevoke,
-    onRename,
-    memberError,
-    renameError,
-}: {
+/** `OrgScreen`'s props: its own, and the layout keys (`ScreenLayout`) with `headingId`. */
+export interface OrgScreenProps extends ScreenLayoutProps {
     orgName: string
     members: OrgMember[]
     roles: string[]
@@ -119,7 +112,31 @@ export function OrgScreen({
     memberError?: string | null
     /** Already-localized failure from the caller for the rename. */
     renameError?: string | null
-}) {
+}
+
+/**
+ * Lean take on Clerk's OrganizationProfile (ADR-0003): an active-members section and a separate
+ * pending-invitations section, plus the invite flow (exercises auth + email + db ports together).
+ */
+export function OrgScreen({
+    orgName,
+    members,
+    roles,
+    canManage,
+    onInvite,
+    error,
+    children,
+    viewer,
+    onChangeRole,
+    onRemove,
+    onRevoke,
+    onRename,
+    memberError,
+    renameError,
+    headingId,
+    ...layout
+}: OrgScreenProps) {
+    const parts = useScreenParts(layout)
     const t = useTranslations('org')
     const [busy, setBusy] = useState(false)
     const [sentTo, setSentTo] = useState<string | null>(null)
@@ -169,11 +186,15 @@ export function OrgScreen({
     const pendingHasActions = pending.some(pendingControls)
 
     return (
-        <Container component="main" size="md" py="xl">
+        <ScreenRoot parts={parts} size="md">
             <Stack gap="lg">
-                <Title order={1}>{t('title', { org: orgName })}</Title>
+                {headingId === undefined ? (
+                    <Title order={1} {...parts.part('heading')}>
+                        {t('title', { org: orgName })}
+                    </Title>
+                ) : null}
 
-                <Card withBorder padding="lg" radius="md">
+                <Card {...parts.card()}>
                     <Group justify="space-between" mb="sm">
                         <Title order={2} size="h3">
                             {t('membersHeading')}
@@ -182,7 +203,7 @@ export function OrgScreen({
                             {active.length}
                         </Badge>
                     </Group>
-                    <Table data-testid="member-table" verticalSpacing="sm">
+                    <Table data-testid="member-table" verticalSpacing="sm" {...parts.part('table')}>
                         <Table.Thead>
                             <Table.Tr>
                                 <Table.Th>{t('colName')}</Table.Th>
@@ -236,6 +257,7 @@ export function OrgScreen({
                                                 {controls && onRemove ? (
                                                     confirming === key ? (
                                                         <Confirm
+                                                            parts={parts}
                                                             text={t('removeConfirm', { name: who })}
                                                             busy={working.has(key)}
                                                             onConfirm={() => run(key, () => onRemove(member.id))}
@@ -248,6 +270,7 @@ export function OrgScreen({
                                                             aria-label={t('removeLabel', { name: who })}
                                                             onClick={() => setConfirming(key)}
                                                             data-testid={`member-remove-${member.email}`}
+                                                            {...parts.button('secondary')}
                                                         >
                                                             {t('remove')}
                                                         </Button>
@@ -268,11 +291,11 @@ export function OrgScreen({
                 </Card>
 
                 {pending.length > 0 && (
-                    <Card withBorder padding="lg" radius="md">
+                    <Card {...parts.card()}>
                         <Title order={2} size="h3" mb="sm">
                             {t('pendingHeading')}
                         </Title>
-                        <Table data-testid="pending-table" verticalSpacing="sm">
+                        <Table data-testid="pending-table" verticalSpacing="sm" {...parts.part('table')}>
                             <Table.Thead>
                                 <Table.Tr>
                                     <Table.Th>{t('colEmail')}</Table.Th>
@@ -300,6 +323,7 @@ export function OrgScreen({
                                                     {pendingControls(member) && onRevoke ? (
                                                         confirming === key ? (
                                                             <Confirm
+                                                                parts={parts}
                                                                 text={t('revokeConfirm', { email: member.email })}
                                                                 busy={working.has(key)}
                                                                 onConfirm={() => run(key, () => onRevoke(member.id))}
@@ -312,6 +336,7 @@ export function OrgScreen({
                                                                 aria-label={t('revokeLabel', { email: member.email })}
                                                                 onClick={() => setConfirming(key)}
                                                                 data-testid={`invite-revoke-${member.email}`}
+                                                                {...parts.button('secondary')}
                                                             >
                                                                 {t('revoke')}
                                                             </Button>
@@ -328,7 +353,7 @@ export function OrgScreen({
                 )}
 
                 {canManage && (
-                    <Card withBorder padding="lg" radius="md">
+                    <Card {...parts.card()}>
                         <Title order={2} size="h3" mb="sm">
                             {t('inviteHeading')}
                         </Title>
@@ -362,7 +387,12 @@ export function OrgScreen({
                                     data-testid="invite-role"
                                     {...form.getInputProps('role')}
                                 />
-                                <Button type="submit" loading={busy} data-testid="invite-submit">
+                                <Button
+                                    type="submit"
+                                    loading={busy}
+                                    data-testid="invite-submit"
+                                    {...parts.button('primary')}
+                                >
                                     {t('inviteButton')}
                                 </Button>
                             </Group>
@@ -381,7 +411,7 @@ export function OrgScreen({
                 )}
 
                 {onRename && (
-                    <Card withBorder padding="lg" radius="md">
+                    <Card {...parts.card()}>
                         <Title order={2} size="h3" mb="sm">
                             {t('renameHeading')}
                         </Title>
@@ -408,7 +438,12 @@ export function OrgScreen({
                                     onChange={(event) => setNewName(event.currentTarget.value)}
                                     data-testid="rename-input"
                                 />
-                                <Button type="submit" loading={renaming} data-testid="rename-submit">
+                                <Button
+                                    type="submit"
+                                    loading={renaming}
+                                    data-testid="rename-submit"
+                                    {...parts.button('primary')}
+                                >
                                     {t('renameButton')}
                                 </Button>
                             </Group>
@@ -428,6 +463,6 @@ export function OrgScreen({
 
                 {children}
             </Stack>
-        </Container>
+        </ScreenRoot>
     )
 }

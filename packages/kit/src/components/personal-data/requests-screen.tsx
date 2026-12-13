@@ -1,6 +1,6 @@
 'use client'
 
-import { Button, Card, Container, Group, List, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
+import { Button, Card, Group, List, Select, Stack, Table, Text, TextInput, Title } from '@mantine/core'
 import { useLocale, useTranslations } from 'next-intl'
 import { useState } from 'react'
 import {
@@ -9,8 +9,24 @@ import {
     type PersonalDataPauseReason,
     type PersonalDataPersonFound,
 } from '../../core/personal-data-view'
+import { ScreenRoot, useScreenParts, type ScreenLayoutProps, type ScreenParts } from '../parts'
 import { formatDay, pauseReasonOptions } from './shared'
 import { useDisplayTimeZone } from '../time-zone'
+
+/** `PersonalDataRequestsScreen`'s props: its own, and the layout keys (`ScreenLayout`) with `headingId`. */
+export interface PersonalDataRequestsScreenProps extends ScreenLayoutProps {
+    requests: readonly PersonalDataOperatorRow[]
+    found: PersonalDataPersonFound | null | 'not-found'
+    acceptanceHits: readonly PersonalDataAcceptanceHit[] | null
+    onFind: (email: string) => Promise<void>
+    onApprove: (requestId: string) => Promise<void>
+    onPause: (requestId: string, reason: PersonalDataPauseReason) => Promise<void>
+    onResume: (requestId: string) => Promise<void>
+    onCancel: (requestId: string) => Promise<void>
+    onRequestExportFor: (userId: string) => Promise<void>
+    onRequestEraseFor: (userId: string) => Promise<void>
+    onFindAcceptances: (email: string) => Promise<void>
+}
 
 /**
  * The operators' screen for personal-data requests: find a person and start a copy or an erasure for them, work
@@ -31,19 +47,10 @@ export function PersonalDataRequestsScreen({
     onRequestExportFor,
     onRequestEraseFor,
     onFindAcceptances,
-}: {
-    requests: readonly PersonalDataOperatorRow[]
-    found: PersonalDataPersonFound | null | 'not-found'
-    acceptanceHits: readonly PersonalDataAcceptanceHit[] | null
-    onFind: (email: string) => Promise<void>
-    onApprove: (requestId: string) => Promise<void>
-    onPause: (requestId: string, reason: PersonalDataPauseReason) => Promise<void>
-    onResume: (requestId: string) => Promise<void>
-    onCancel: (requestId: string) => Promise<void>
-    onRequestExportFor: (userId: string) => Promise<void>
-    onRequestEraseFor: (userId: string) => Promise<void>
-    onFindAcceptances: (email: string) => Promise<void>
-}) {
+    headingId,
+    ...layout
+}: PersonalDataRequestsScreenProps) {
+    const parts = useScreenParts(layout)
     const t = useTranslations('personalDataRequests')
     const [busy, setBusy] = useState(false)
     const [failed, setFailed] = useState(false)
@@ -63,15 +70,20 @@ export function PersonalDataRequestsScreen({
     }
 
     return (
-        <Container component="main" size="lg" py="xl">
+        <ScreenRoot parts={parts} size="lg">
             <Stack gap="lg">
-                <Title order={1}>{t('title')}</Title>
+                {headingId === undefined ? (
+                    <Title order={1} {...parts.part('heading')}>
+                        {t('title')}
+                    </Title>
+                ) : null}
                 {failed ? (
                     <Text role="alert" c="red.8" size="sm" data-testid="personal-data-error">
                         {t('error')}
                     </Text>
                 ) : null}
                 <FindPerson
+                    parts={parts}
                     found={found}
                     busy={busy}
                     run={run}
@@ -80,6 +92,7 @@ export function PersonalDataRequestsScreen({
                     onRequestEraseFor={onRequestEraseFor}
                 />
                 <OpenRequests
+                    parts={parts}
                     requests={requests}
                     busy={busy}
                     run={run}
@@ -88,15 +101,22 @@ export function PersonalDataRequestsScreen({
                     onResume={onResume}
                     onCancel={onCancel}
                 />
-                <Acceptances hits={acceptanceHits} busy={busy} run={run} onFindAcceptances={onFindAcceptances} />
+                <Acceptances
+                    parts={parts}
+                    hits={acceptanceHits}
+                    busy={busy}
+                    run={run}
+                    onFindAcceptances={onFindAcceptances}
+                />
             </Stack>
-        </Container>
+        </ScreenRoot>
     )
 }
 
 type Run = (action: () => Promise<void>, onDone?: () => void) => Promise<void>
 
 function FindPerson({
+    parts,
     found,
     busy,
     run,
@@ -104,6 +124,7 @@ function FindPerson({
     onRequestExportFor,
     onRequestEraseFor,
 }: {
+    parts: ScreenParts
     found: PersonalDataPersonFound | null | 'not-found'
     busy: boolean
     run: Run
@@ -116,7 +137,7 @@ function FindPerson({
     const [confirmingErase, setConfirmingErase] = useState(false)
 
     return (
-        <Card withBorder padding="lg" radius="md" data-testid="personal-data-find">
+        <Card {...parts.card()} data-testid="personal-data-find">
             <Title order={2} size="h3" mb="md">
                 {t('findHeading')}
             </Title>
@@ -142,6 +163,7 @@ function FindPerson({
                         type="submit"
                         disabled={busy || email.trim() === ''}
                         data-testid="personal-data-find-submit"
+                        {...parts.button('primary')}
                     >
                         {t('findSubmit')}
                     </Button>
@@ -161,6 +183,7 @@ function FindPerson({
                             variant="light"
                             disabled={busy || found.openExport}
                             data-testid="personal-data-find-export"
+                            {...parts.button('secondary')}
                             onClick={() => void run(() => onRequestExportFor(found.userId))}
                         >
                             {t('findExport')}
@@ -171,6 +194,7 @@ function FindPerson({
                                     color="red"
                                     disabled={busy}
                                     data-testid="personal-data-find-erase-confirm"
+                                    {...parts.button('danger')}
                                     onClick={() =>
                                         void run(
                                             () => onRequestEraseFor(found.userId),
@@ -185,6 +209,7 @@ function FindPerson({
                                     color="gray"
                                     disabled={busy}
                                     data-testid="personal-data-find-erase-dismiss"
+                                    {...parts.button('secondary')}
                                     onClick={() => setConfirmingErase(false)}
                                 >
                                     {t('findEraseDismiss')}
@@ -196,6 +221,7 @@ function FindPerson({
                                 color="red"
                                 disabled={busy || found.openErase}
                                 data-testid="personal-data-find-erase"
+                                {...parts.button('danger')}
                                 onClick={() => setConfirmingErase(true)}
                             >
                                 {t('findErase')}
@@ -214,6 +240,7 @@ function FindPerson({
 }
 
 function OpenRequests({
+    parts,
     requests,
     busy,
     run,
@@ -222,6 +249,7 @@ function OpenRequests({
     onResume,
     onCancel,
 }: {
+    parts: ScreenParts
     requests: readonly PersonalDataOperatorRow[]
     busy: boolean
     run: Run
@@ -241,7 +269,7 @@ function OpenRequests({
         code === null ? t('blank') : t.has(`pauseReasons.${code}`) ? t(`pauseReasons.${code}`) : code
 
     return (
-        <Card withBorder padding="lg" radius="md" data-testid="personal-data-requests">
+        <Card {...parts.card()} data-testid="personal-data-requests">
             <Title order={2} size="h3" mb="md">
                 {t('requestsHeading')}
             </Title>
@@ -251,7 +279,7 @@ function OpenRequests({
                 </Text>
             ) : (
                 <Table.ScrollContainer minWidth={720}>
-                    <Table>
+                    <Table {...parts.part('table')}>
                         <Table.Thead>
                             <Table.Tr>
                                 <Table.Th>{t('colKind')}</Table.Th>
@@ -299,6 +327,7 @@ function OpenRequests({
                                                     size="xs"
                                                     disabled={busy || reason === null}
                                                     data-testid="personal-data-pause-confirm"
+                                                    {...parts.button('primary')}
                                                     onClick={() => {
                                                         if (reason === null) return
                                                         void run(
@@ -318,6 +347,7 @@ function OpenRequests({
                                                     color="gray"
                                                     disabled={busy}
                                                     data-testid="personal-data-pause-dismiss"
+                                                    {...parts.button('secondary')}
                                                     onClick={() => {
                                                         setPausing(null)
                                                         setReason(null)
@@ -336,6 +366,7 @@ function OpenRequests({
                                                         {...(action === 'cancel' ? { color: 'red' } : {})}
                                                         disabled={busy}
                                                         data-testid={`personal-data-${action}`}
+                                                        {...parts.button(action === 'cancel' ? 'danger' : 'secondary')}
                                                         onClick={() => {
                                                             if (action === 'pause') {
                                                                 setPausing(row.requestId)
@@ -366,11 +397,13 @@ function OpenRequests({
 }
 
 function Acceptances({
+    parts,
     hits,
     busy,
     run,
     onFindAcceptances,
 }: {
+    parts: ScreenParts
     hits: readonly PersonalDataAcceptanceHit[] | null
     busy: boolean
     run: Run
@@ -382,7 +415,7 @@ function Acceptances({
     const [email, setEmail] = useState('')
 
     return (
-        <Card withBorder padding="lg" radius="md" data-testid="personal-data-acceptances">
+        <Card {...parts.card()} data-testid="personal-data-acceptances">
             <Title order={2} size="h3" mb="xs">
                 {t('acceptancesHeading')}
             </Title>
@@ -408,6 +441,7 @@ function Acceptances({
                         type="submit"
                         disabled={busy || email.trim() === ''}
                         data-testid="personal-data-acceptance-submit"
+                        {...parts.button('primary')}
                     >
                         {t('acceptanceSubmit')}
                     </Button>

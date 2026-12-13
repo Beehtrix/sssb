@@ -1,11 +1,19 @@
 'use client'
 
-import { Button, Container, Select, Stack, Text, Title } from '@mantine/core'
+import { Button, Select, Stack, Text, Title } from '@mantine/core'
 import { useLocale, useTranslations } from 'next-intl'
 import { useState } from 'react'
 import type { PersonalDataHeldNotice, PersonalDataPauseReason } from '../../core/personal-data-view'
+import { ScreenRoot, useScreenParts, type ScreenLayoutProps } from '../parts'
 import { formatDay, pauseReasonOptions } from './shared'
 import { useDisplayTimeZone } from '../time-zone'
+
+/** `PersonalDataHeldNoticeScreen`'s props: its own, and the layout keys (`ScreenLayout`) with `headingId`. */
+export interface PersonalDataHeldNoticeScreenProps extends ScreenLayoutProps {
+    notice: PersonalDataHeldNotice | null
+    paused: boolean
+    onPause: (reason: PersonalDataPauseReason) => Promise<void>
+}
 
 /**
  * Where a team admin lands from a held notice: someone on their team asked to be erased and it is held. The admin
@@ -18,12 +26,11 @@ export function PersonalDataHeldNoticeScreen({
     notice,
     paused,
     onPause,
-}: {
-    notice: PersonalDataHeldNotice | null
-    paused: boolean
-    onPause: (reason: PersonalDataPauseReason) => Promise<void>
-}) {
+    headingId,
+    ...layout
+}: PersonalDataHeldNoticeScreenProps) {
     const t = useTranslations('heldNotice')
+    const parts = useScreenParts(layout)
     const tReasons = useTranslations('personalDataRequests')
     const locale = useLocale()
     const timeZone = useDisplayTimeZone()
@@ -33,9 +40,9 @@ export function PersonalDataHeldNoticeScreen({
 
     if (notice === null) {
         return (
-            <Container component="main" size="sm" py="xl">
+            <ScreenRoot parts={parts} size="sm">
                 <Text data-testid="held-notice-none">{t('none')}</Text>
-            </Container>
+            </ScreenRoot>
         )
     }
 
@@ -53,9 +60,13 @@ export function PersonalDataHeldNoticeScreen({
     }
 
     return (
-        <Container component="main" size="sm" py="xl">
+        <ScreenRoot parts={parts} size="sm">
             <Stack gap="md">
-                <Title order={1}>{t('title', { email: notice.email })}</Title>
+                {headingId === undefined ? (
+                    <Title order={1} {...parts.part('heading')}>
+                        {t('title', { email: notice.email })}
+                    </Title>
+                ) : null}
                 <Text>{t('willBeErased', { holdUntil: formatDay(notice.holdUntil, locale, timeZone) })}</Text>
                 {paused ? (
                     <Text data-testid="held-notice-paused" aria-live="polite">
@@ -78,6 +89,7 @@ export function PersonalDataHeldNoticeScreen({
                             <Button
                                 disabled={busy || reason === null}
                                 data-testid="held-notice-pause"
+                                {...parts.button('primary')}
                                 onClick={() => void pause()}
                             >
                                 {t('pause')}
@@ -91,6 +103,6 @@ export function PersonalDataHeldNoticeScreen({
                     </>
                 )}
             </Stack>
-        </Container>
+        </ScreenRoot>
     )
 }

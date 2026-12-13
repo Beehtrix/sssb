@@ -1,10 +1,11 @@
 'use client'
 
-import { Button, Card, Container, Select, Stack, Text, TextInput, Title } from '@mantine/core'
+import { Button, Card, Select, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useForm } from '@mantine/form'
 import { useTranslations } from 'next-intl'
 import { type ReactNode, useState } from 'react'
 import { hasSecondFactor, type SecondFactorState } from '../core/second-factor'
+import { ScreenRoot, useScreenParts, type ScreenLayoutProps } from './parts'
 import { TIME_ZONE_UNSET, TimeZoneSelect } from './time-zone'
 
 export interface ProfileValues {
@@ -19,6 +20,20 @@ export interface ProfileValues {
 
 /** The longest display name SSSB's auth adapters accept; a blank one is refused too. */
 const PROFILE_NAME_MAX_LENGTH = 256
+
+/** `ProfileScreen`'s props: its own, and the layout keys (`ScreenLayout`) with `headingId`. */
+export interface ProfileScreenProps extends ScreenLayoutProps {
+    initial: ProfileValues
+    email: string
+    locales: string[]
+    /** Rejects when the profile was not saved: the screen then keeps the form and says so. */
+    onSave: (values: ProfileValues) => Promise<void>
+    extraSection?: ReactNode
+    /** What the person has set up, for the Security card's status line; without it the card says nothing of it. */
+    secondFactor?: SecondFactorState
+    /** Opens the security screen. Omit in an app that mounts none: the Security card is then not rendered at all. */
+    onSecurity?: () => void
+}
 
 /**
  * Lean take on Clerk's UserProfile (ADR-0003): a sectioned account page. The Profile section is live;
@@ -35,19 +50,11 @@ export function ProfileScreen({
     extraSection,
     secondFactor,
     onSecurity,
-}: {
-    initial: ProfileValues
-    email: string
-    locales: string[]
-    /** Rejects when the profile was not saved: the screen then keeps the form and says so. */
-    onSave: (values: ProfileValues) => Promise<void>
-    extraSection?: ReactNode
-    /** What the person has set up, for the Security card's status line; without it the card says nothing of it. */
-    secondFactor?: SecondFactorState
-    /** Opens the security screen. Omit in an app that mounts none: the Security card is then not rendered at all. */
-    onSecurity?: () => void
-}) {
+    headingId,
+    ...layout
+}: ProfileScreenProps) {
     const t = useTranslations('profile')
+    const parts = useScreenParts(layout)
     const [saved, setSaved] = useState(false)
     const [busy, setBusy] = useState(false)
     const [saveFailed, setSaveFailed] = useState(false)
@@ -64,11 +71,15 @@ export function ProfileScreen({
     })
 
     return (
-        <Container component="main" size="sm" py="xl">
+        <ScreenRoot parts={parts} size="sm">
             <Stack gap="lg">
-                <Title order={1}>{t('title')}</Title>
+                {headingId === undefined ? (
+                    <Title order={1} {...parts.part('heading')}>
+                        {t('title')}
+                    </Title>
+                ) : null}
 
-                <Card withBorder padding="lg" radius="md">
+                <Card {...parts.card()}>
                     <Title order={2} size="h3" mb="md">
                         {t('profileSection')}
                     </Title>
@@ -114,7 +125,7 @@ export function ProfileScreen({
                                 type="submit"
                                 loading={busy}
                                 data-testid="profile-save"
-                                style={{ alignSelf: 'start' }}
+                                {...parts.button('primary', { alignSelf: 'start' })}
                             >
                                 {t('saveButton')}
                             </Button>
@@ -135,7 +146,7 @@ export function ProfileScreen({
                 {extraSection}
 
                 {onSecurity ? (
-                    <Card withBorder padding="lg" radius="md">
+                    <Card {...parts.card()}>
                         <Title order={2} size="h3" mb="xs">
                             {t('securitySection')}
                         </Title>
@@ -149,7 +160,7 @@ export function ProfileScreen({
                                 variant="default"
                                 onClick={onSecurity}
                                 data-testid="profile-security"
-                                style={{ alignSelf: 'start' }}
+                                {...parts.button('secondary', { alignSelf: 'start' })}
                             >
                                 {t('securityManage')}
                             </Button>
@@ -157,6 +168,6 @@ export function ProfileScreen({
                     </Card>
                 ) : null}
             </Stack>
-        </Container>
+        </ScreenRoot>
     )
 }
