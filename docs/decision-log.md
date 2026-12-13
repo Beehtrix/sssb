@@ -14401,6 +14401,7 @@ bounds the free band by both edges, and a miss names what covers the target. Dec
 - **E2E** (`tour-scroll.spec.ts`): the header in the layer test is 160 px tall, taller than the app's own, so the
   Dashboard link at the top of the app's header always lies within its rows, whatever the page's height. Both new specs
   were seen red on the base's engine and green on this one.
+
 ## The machine-callers branch, reviewed as one before its release (2026-12-13, `docs/machine-release-review`)
 
 The whole-branch review found no blocker, no security hole and no code to change. What it corrected was words, two
