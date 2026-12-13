@@ -72,6 +72,9 @@ both headers itself, and route nothing but the service paths to your server.
 Name its key, and only its key: "Machines that call your app: service keys" in
 [`docs/adopting-reference.md`](../adopting-reference.md) has the statement, and what you accept by running it.
 
+With an audience or without, a service token is not single-use: whoever captures one can use it until it
+expires, at most 15 minutes after it was issued, or 5 without an audience. Keep the old caller's tokens out of logs.
+
 ## What this cannot do
 
 A body over 1 MB answers 413 at the distribution, whoever sends it. A caller that sends more must change, to the direct
