@@ -14012,9 +14012,11 @@ Decisions made here, each with what it rejected:
   than at the end of its interval: at the 3-second default the card would otherwise wait up to one interval for the
   first call. On the server host the parent posts the hold to its same-origin frames whenever it changes, and a frame
   asks for it when its shell starts watching; each side takes only the other's messages, of its own origin, in exactly
-  the bus's shapes (at most 50 actors, each bounded like a log field). Back's replay (S5) sets the step it replays to as
-  the engine's step, so an actor shown before that step runs freely during the replay, and one shown at or after it is
-  held, as forward play would hold it. Rejected: holding every shown actor until the tour ends (the card's own actor
+  the bus's shapes (at most 50 actors, each bounded like a log field). While Back replays (S5), the hold is the one
+  the step being replayed would have, from before the world is rebuilt; Back to the opening page holds the first step's
+  actors again, through its rebuild; and a remount that carries a step on past its `showActor` counts that card as up.
+  The cards a step has put up are recorded by the card's own step, never the engine's (which a replay sets to its
+  target). Rejected: holding every shown actor until the tour ends (the card's own actor
   would never run), and holding until the card's step alone (a later step's actor would run before its card).
 - **The hold and a tour's pace are page-wide, owned by the engine that last set them.** An engine another mount idled
   clears neither (a module-level owner token, as the driver claim is), so its "no tour now" never undoes the driving
@@ -14062,3 +14064,13 @@ Decisions made here, each with what it rejected:
   the frame half of the hold (both are what the issues ask for).
 - **The starter's budget goes from 1120000 to 1130000, by its own rule** (`apps/starter/DEMO-SIZE.md`: room to grow to
   the size of SSSB's showcase, rounded up; the starter measures 1,031,035, and 1,172,616 unpruned).
+- **What review changed** (two Opus rounds). Round 1: the card kept the last 50 RAW entries and filtered them when it
+  drew, so about 70 seconds of an idling actor pushed its work off the card, and a card with no job lost `data-done`;
+  it now keeps what it shows as each entry arrives (`heardNext`: a job card only its job's entries; a card with no job
+  stops at the idle entry that ends its work). The cards a step had put up were recorded under the engine's step, which a
+  replay sets to its target, so a replayed step whose actor a later step shows again stayed held and its `expect` would
+  time out; they are recorded by the card's own step, and the hold follows the step being replayed. A remount past a
+  `showActor` left its actor held. On release, the shell could start a second tick while one was still asking the world
+  (server host): two hops back to back. Round 2, on those fixes: Back to the opening page, and a replay's world build,
+  left the first step's actors free until their card; both now hold them, as a start does. Each fix has a test that a
+  mutation of it turns red.
