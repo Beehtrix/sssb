@@ -1138,14 +1138,14 @@ export function useTours(
             return
         }
         // A replay a reload or a remount interrupted carries on from the step it had reached, on the world it had built.
-        // On the page whose script got this far, still where it left the page (or after a press it had just made, which
-        // may be what moved and remounted it): carry on after it (#567), never run it again.
+        // Carry on after the actions the step's script had run (#567), never run them again: on the page that ran them, while
+        // it is still where they left it; and after a press that had just landed when the page went away, on any page,
+        // since that press is what moved or reloaded it (a link that loads a new document is a press like any other).
         const ran = marker.ran
         const from =
             ran &&
-            marker.pageLoad === PAGE_LOAD_ID &&
             ran.idx === marker.idx &&
-            (ran.pressed === true || ran.at === window.location.href)
+            (ran.pressed === true || (marker.pageLoad === PAGE_LOAD_ID && ran.at === window.location.href))
                 ? ran.done
                 : 0
         if (marker.replay && marker.replay.to > marker.idx) {

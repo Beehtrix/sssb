@@ -712,6 +712,42 @@ describe('useTours, round two of the replay (safeinsights/sssb#614)', () => {
     })
 })
 
+describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () => {
+    it('carries on after it on the new page, rather than pressing it again and reloading again', async () => {
+        // As a server host leaves it when a script's link loads a new document: the press had landed, its action had not
+        // finished, and the page that resumes is another page load.
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'progress',
+                idx: 0,
+                misses: [],
+                pageLoad: 'the-page-before',
+                ran: { idx: 0, done: 1, at: 'http://elsewhere.example.test/', pressed: true },
+            }),
+        )
+        const mounted = await mount()
+        await until(() => mounted.counts.check === 1 && !driver.isDriving(), 15_000)
+        expect(mounted.counts.go).toBe(0)
+    }, 30_000)
+
+    it('runs the script from the top after a reload that no press of its own made', async () => {
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'progress',
+                idx: 0,
+                misses: [],
+                pageLoad: 'the-page-before',
+                ran: { idx: 0, done: 1, at: window.location.href },
+            }),
+        )
+        const mounted = await mount()
+        await until(() => mounted.counts.check === 1 && !driver.isDriving(), 15_000)
+        expect(mounted.counts.go).toBe(1)
+    }, 30_000)
+})
+
 describe('useTours, a press that remounts the engine (safeinsights/sssb#567)', () => {
     it('is made once: the remount carries on after it, wherever it moved the page', async () => {
         const mounted = await mount()
