@@ -14404,6 +14404,7 @@ script was driving, so a Back during a long `type` was never seen. The maintaine
       ends there with no report.
     - **The e2e specs assert the outcome they can predict**: the static demo's Back mid-`type` is held in Chromium, and the
       server host's Back to another document is not asked about and comes up derailed.
+
 ## The machine-callers branch, reviewed as one before its release (2026-12-13, `docs/machine-release-review`)
 
 The whole-branch review found no blocker, no security hole and no code to change. What it corrected was words, two
