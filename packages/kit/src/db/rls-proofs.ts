@@ -217,18 +217,24 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     }
     expect(keyInsertRejected).toBe(true)
 
-    // ...and UPDATE fails the same way — a key row can never be rewritten by the app role
-    let keyUpdateRejected = false
-    try {
-        await appDb.transaction().execute(async (trx) => {
-            await sql`SET LOCAL ROLE app_user`.execute(trx)
-            await sql`SELECT set_config('app.current_tenant', ${alphaTenantId}, true)`.execute(trx)
-            await sql`UPDATE service_keys SET public_key_pem = 'tampered'`.execute(trx)
-        })
-    } catch (error) {
-        keyUpdateRejected = /permission denied/.test(String(error))
+    // ...and UPDATE fails the same way — a key row can never be rewritten by the app role, nor named as one whose
+    // tokens may carry no audience (0031)
+    for (const change of [
+        sql`UPDATE service_keys SET public_key_pem = 'tampered'`,
+        sql`UPDATE service_keys SET no_audience_reason = 'smuggled'`,
+    ]) {
+        let keyUpdateRejected = false
+        try {
+            await appDb.transaction().execute(async (trx) => {
+                await sql`SET LOCAL ROLE app_user`.execute(trx)
+                await sql`SELECT set_config('app.current_tenant', ${alphaTenantId}, true)`.execute(trx)
+                await change.execute(trx)
+            })
+        } catch (error) {
+            keyUpdateRejected = /permission denied/.test(String(error))
+        }
+        expect(keyUpdateRejected).toBe(true)
     }
-    expect(keyUpdateRejected).toBe(true)
 
     // ...and DELETE fails the same way — revocation is an owner-only write
     let keyDeleteRejected = false

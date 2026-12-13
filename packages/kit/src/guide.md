@@ -328,6 +328,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `headers()` inside itself passes the check unseen, which is the shape this rule replaces. A login trade (a route that
   turns a one-time code a signed-in person approved into a token) acts as nobody: name it in `authz-exemptions.mjs`
   with a `calls` gate on the function that redeems the code.
+- A service key's token must name the app in `aud`. Only a counterparty that cannot be changed is let off: an operator
+  sets `no_audience_reason` on that one row of `service_keys`, saying who and why, and its tokens may then leave `aud`
+  out, for at most five minutes each (`@sssb/kit/service-auth/verify`). Never set it for a caller you can change, nor on
+  a key the counterparty also signs with for another service: whoever it sends such a token to can use it here. The
+  identity then has `noAudience: true`; a route that caller has no business with refuses it.
 - The check proves that a handler can reach `authorize(...)`, not that every path through it does, nor that it
   comes before the mutation. Call it before the mutation and before any `try` (except one whose `catch` always
   rethrows, as in the next rule), on a path every request takes: after `auth.requireUser()` and the lookups that give it the org, never

@@ -95,7 +95,7 @@ const RLS_EXEMPT: Record<string, Exemption> = {
         writes: ['INSERT', 'UPDATE', 'DELETE'],
     },
     'public.service_keys': {
-        reason: 'read to verify a service token before a tenant context exists; holds PUBLIC key material only, so its boundary is cryptographic',
+        reason: "read to verify a service token before a tenant context exists; holds PUBLIC key material, and for a key whose tokens may carry no audience an operator's note of why, so its boundary is cryptographic",
     },
 }
 
