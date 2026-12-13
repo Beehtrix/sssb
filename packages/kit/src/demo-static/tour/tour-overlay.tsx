@@ -1,33 +1,55 @@
 'use client'
 
-import { Box, Button, Group, Stack, Switch, Text, UnstyledButton } from '@mantine/core'
+import { Box, Button, Group, Stack, Text, UnstyledButton } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import type { ReactNode } from 'react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { TourSpeedControl } from '../../components/simulator/tours-app'
 import type { TourMiss } from './contracts'
-import { CURSOR_ID, CURSOR_RING_ID } from './driver'
+import { cancellable, CURSOR_ID, CURSOR_RING_ID } from './driver'
+import type { TourSpeed } from './pace'
+import { TourActorCard } from './actor-card'
+import { TourEmailCard } from './email-card'
+import { motionMs, SpotlightScrim, TOUR_FADE_MS } from './spotlight'
+import { colorAlpha, tourToken } from './tokens'
 import {
-    type CastTile,
+    type CastStageView,
     PROMPT_Z,
     type StageCardView,
     stopPress,
     TOUR_CONTROL_ATTR,
     TourCastStage,
     TourDialog,
+    TourIntroCard,
+    type TourIntroView,
+    TourJobCard,
     TourShield,
-    TourStageCard,
 } from './tour-stage'
 
 /**
  * Everything a running tour puts ON TOP of the app: the ghost cursor the driver moves, the vignette
  * backdrop a spotlight dims the page with, the shield that keeps a viewer's clicks off the app (./tour-stage.tsx) and
- * the prompt it raises, the narration bar, and the end-of-run report.
+ * the prompt it raises, the opening page, the cast switcher and the stage cards, the narration bar, and the end-of-run
+ * report.
  *
- * Deliberately one component: all four are the same overlay layer, they share a z-index budget, and a
- * host should mount ONE node beside the Simulator panel rather than remember four.
+ * Deliberately one component: all of them are the same overlay layer, they share a z-index budget, and a
+ * host should mount ONE node beside the Simulator panel rather than remember each.
  *
- * Z-INDEX BUDGET (the panel's pill sits at 1000): backdrop 1100, spotlit target 1150 (set inline by
- * the engine), shield 1190, bar 1200, guard prompt 1250, cursor 1300. The cursor stays above the bar so it can
- * visibly travel over it.
+ * Z-INDEX BUDGET (the panel's pill sits at 1000): the spotlight's dim and halo 1100 (./spotlight.tsx: the target is
+ * never lifted, the dim has a hole where it is), shield 1190, bar 1200, guard prompt 1250, cursor 1300. The cursor stays
+ * above the bar so it can visibly travel over it.
+ *
+ * THE CARDS FADE (safeinsights/sssb#632): the cast switcher, the opening page, a stage card and the guard's prompt fade
+ * in with their backdrop, and fade out the same way, kept on screen (inert) while they go (`Presence`), with the
+ * spotlight's timing.
+ *
+ * THE FOOT CLEARANCE (safeinsights/sssb#634): while a tour runs, the bar's measured height is published on `:root` as
+ * `--sssb-tour-clearance`, and removed when it ends, so an app's own sticky footer can sit above the bar
+ * (`bottom: var(--sssb-tour-clearance, 0px)`).
+ *
+ * THE BAR HAS ONE HEIGHT (safeinsights/sssb#626), `--sssb-tour-bar-height` (./tokens.ts), whatever the step says (on a
+ * screen narrower than 720px it takes two rows, the narration's and the buttons', and grows to hold them): the buttons
+ * never move under a longer narration (it scrolls inside the bar) or a hint (it sits in a strip above the
+ * bar, never in it), and the page keeps that much clear under it. The colours that make up its look are tokens (#625).
  */
 
 export interface TourOverlayProps {
@@ -40,17 +62,21 @@ export interface TourOverlayProps {
     narration: ReactNode
     /** An `advance` script is mid-flight — the buttons lock so a double Next cannot skip a beat. */
     advancing: boolean
-    /** Whether a spotlight is currently lit (the engine only reports true once its target exists). */
+    /** Whether a spotlight is asked for and its target exists (the light itself, and its motion, is ./spotlight.tsx's). */
     spotlit: boolean
-    /** Targets this run has asked for and not found. Shown as they happen, so an author sees the break
-     *  where it happened rather than in a log. */
+    /** Targets the CURRENT step has asked for and not found. The bar always counts them (`data-step-misses`, which the
+     *  CI walkthrough reads); it names them in its strip only while `showProblems` is on. */
     misses: TourMiss[]
+    /** Name the misses to the viewer: the bar's strip, and the report's list. Off, the viewer sees none of it. */
+    showProblems: boolean
     /** The viewer navigated away from the tour's storyline under their own steam. */
     derailed: boolean
     /** Set when the run ends (finished or exited) — the strip CI reads to decide whether the tour is
      *  still true. Cleared by the viewer. */
     report: { steps: number; misses: TourMiss[] } | null
     onNext: () => void
+    /** Whether there is somewhere to go back to (an earlier step, or the tour's opening page). */
+    canBack: boolean
     onBack: () => void
     onExit: () => void
     onResume: () => void
@@ -63,30 +89,264 @@ export interface TourOverlayProps {
     guardPrompt: boolean
     onGuardContinue: () => void
     onGuardLeave: () => void
-    /** The Fast switch, here as well as on the Tours tab: the shield covers the panel while a tour runs. */
-    fast: boolean
-    onFastChange: (value: boolean) => void
-    /** The cast switcher, while a `switchTo` is on stage: its tiles, the pick, and what a tile's press does. */
-    cast: { tiles: CastTile[]; target: string } | null
+    /** The viewer's speed (Slow, Normal, Fast), here as well as on the Tours tab: the shield covers the panel while a tour
+     *  runs. */
+    speed: TourSpeed
+    onSpeedChange: (value: TourSpeed) => void
+    /** The cast switcher, while a `switchTo` is on stage: its tiles, the pick, and a switch scene's reason. A waiting
+     *  scene's Continue is `onNext`. */
+    cast: CastStageView | null
+    /** The tour's opening page, while it is up. Its Start is `onNext`. */
+    intro: TourIntroView | null
     /** A show action's card (`showEmail`, `showJob`, `showActor`), while it is on stage. Its Continue is `onNext`. */
     card: StageCardView | null
     /** Esc on a stage card: the guard's prompt, as anywhere else in a tour. */
     onStageEscape: () => void
     /** The bar's Simulator button, for a tour that hides the pill: opens or closes the panel. */
     onToggleSimulator?: (() => void) | undefined
+    /** Back is replaying the tour to an earlier step (safeinsights/sssb#614): the "Going back…" veil covers the page. */
+    replaying?: boolean
+    /** A start is building the tour's world, before its first step (safeinsights/sssb#580): the bar says so, with Exit. */
+    preparing?: boolean
+    /** The bar's Exit while preparing: the start is abandoned. */
+    onCancelStart?: () => void
+    /** A tour ended because the page reloaded on a host whose world does not outlive it (safeinsights/sssb#619). */
+    reloadNotice?: boolean
+    onDismissReloadNotice?: () => void
 }
 
-const barStyle = {
+/**
+ * The veil a replay runs under (safeinsights/sssb#614): over the app, the shield and the stage, under the bar and the
+ * guard's prompt, so the viewer sees "Going back…" rather than the tour racing through its steps again. A tour control
+ * (`data-tour-control`), so a press on it is no stray click, and the tour's own checks never take it for a cover.
+ */
+const VEIL_Z = 1195
+
+/**
+ * A show action's card, on the shield's layer like the cast switcher: the email, job or actor card, with the stage's
+ * Continue button (the bar's Next) and Esc as the guard's prompt.
+ */
+function TourStageCard({
+    card,
+    onContinue,
+    continueDisabled,
+    onEscape,
+}: {
+    card: StageCardView
+    onContinue: () => void
+    continueDisabled: boolean
+    onEscape: () => void
+}) {
+    const t = useTranslations('simulator')
+    const actions = (
+        <Button
+            size="xs"
+            data-testid="tour-stage-continue"
+            data-autofocus
+            data-disabled={continueDisabled}
+            aria-disabled={continueDisabled}
+            onClick={() => {
+                if (!continueDisabled) onContinue()
+            }}
+        >
+            {t('tourStageContinue')}
+        </Button>
+    )
+    // The whole view, so a card can show every string the engine resolved for it.
+    if (card.variant === 'email') return <TourEmailCard {...card} actions={actions} onEscape={onEscape} />
+    if (card.variant === 'job') return <TourJobCard job={card.job} actions={actions} onEscape={onEscape} />
+    return <TourActorCard {...card} actions={actions} onEscape={onEscape} />
+}
+
+/** The narrowest viewport the bar has room for its speed control in, beside its buttons. */
+const SPEED_ON_BAR = '(min-width: 480px)'
+
+/**
+ * The narrowest viewport the bar fits its narration beside its buttons in; below it the narration takes a row of its own
+ * above them, and the bar grows to hold both (its published clearance follows).
+ */
+const ONE_ROW_BAR = '(min-width: 720px)'
+
+/** Whether a media query matches, followed as the screen changes (true before the first read, as on a wide screen). */
+function useMediaMatch(media: string): boolean {
+    const [matches, setMatches] = useState(true)
+    useEffect(() => {
+        if (typeof window.matchMedia !== 'function') return
+        const query = window.matchMedia(media)
+        const follow = () => setMatches(query.matches)
+        follow()
+        query.addEventListener('change', follow)
+        return () => query.removeEventListener('change', follow)
+    }, [media])
+    return matches
+}
+
+/** What a reader is told without being moved there: in the page, out of sight. */
+const visuallyHidden = {
+    position: 'absolute',
+    width: 1,
+    height: 1,
+    margin: -1,
+    padding: 0,
+    overflow: 'hidden',
+    clip: 'rect(0 0 0 0)',
+    whiteSpace: 'nowrap',
+    border: 0,
+} as const
+
+/** The custom property the bar's height is published as while a tour runs. */
+export const CLEARANCE_PROPERTY = '--sssb-tour-clearance'
+
+/**
+ * Keep what `value` shows on screen while it fades out, and fade it in when it comes: a card (or the prompt) is a
+ * `TourDialog`, whose backdrop is the one element under this wrapper, so the fade is that backdrop's opacity; the card's
+ * own entrance inside it is the dialog's. While it goes the copy is inert: no focus, no press, nothing for a reader.
+ * A new value while one goes replaces it at once. Where the fade would not be seen (reduced motion, Fast), it goes at once.
+ */
+export function Presence<T>({ value, children }: { value: T | null; children: (value: T) => ReactNode }) {
+    // The last value shown, and whether it is on its way out.
+    const [last, setLast] = useState<T | null>(value)
+    const [leaving, setLeaving] = useState(false)
+    // Adjusting state to a prop during render (React's documented pattern): the same instance stays mounted as it goes,
+    // so the dialog neither re-enters nor hands its focus back early.
+    if (value !== null && (value !== last || leaving)) {
+        setLast(value)
+        setLeaving(false)
+    } else if (value === null && last !== null && !leaving) {
+        if (motionMs(TOUR_FADE_MS) > 0) setLeaving(true)
+        else setLast(null)
+    }
+    const wrapRef = useRef<HTMLDivElement | null>(null)
+    const keepFocusRef = useRef<HTMLElement | null>(null)
+    const shown = value ?? (leaving ? last : null)
+    const present = shown !== null
+
+    // After the going dialog's own unmount (a passive cleanup, which runs before this passive effect), give the focus back
+    // to the dialog that held it.
+    useEffect(() => {
+        const keep = keepFocusRef.current
+        keepFocusRef.current = null
+        if (!present && keep?.isConnected && document.activeElement !== keep) keep.focus({ preventScroll: true })
+    }, [present])
+
+    // In: the backdrop from clear, as it mounts and before it paints.
+    useLayoutEffect(() => {
+        if (!present) return
+        const ms = motionMs(TOUR_FADE_MS)
+        const backdrop = wrapRef.current?.firstElementChild
+        if (ms > 0)
+            cancellable(backdrop?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: 'ease-out' }))
+    }, [present])
+
+    // Back before it went (a value came while it faded): it was inert, which sent the focus to the page, and the dialog's
+    // own focus is taken only as it mounts. Give it back, unless the viewer has put the focus somewhere since.
+    const wasLeavingRef = useRef(false)
+    useEffect(() => {
+        const was = wasLeavingRef.current
+        wasLeavingRef.current = leaving
+        if (!was || leaving || !present) return
+        const focused = document.activeElement
+        if (focused && focused !== document.body) return
+        // The dialog's own first choice (its `data-autofocus` button), else the dialog itself.
+        const wrap = wrapRef.current
+        const target =
+            wrap?.querySelector<HTMLElement>('[role="dialog"] [data-autofocus]') ??
+            wrap?.querySelector<HTMLElement>('[role="dialog"]')
+        target?.focus({ preventScroll: true })
+    }, [leaving, present])
+
+    // Out: to clear, then gone. A value that comes back meanwhile cancels it.
+    useEffect(() => {
+        if (!leaving) return
+        const ms = motionMs(TOUR_FADE_MS)
+        const backdrop = wrapRef.current?.firstElementChild
+        const fade = cancellable(
+            backdrop?.animate?.([{ opacity: 1 }, { opacity: 0 }], {
+                duration: ms,
+                easing: 'ease-in',
+                fill: 'forwards',
+            }),
+        )
+        const done = setTimeout(() => {
+            // Another tour dialog that opened while this one went holds the focus now: the going dialog hands focus back to
+            // where it was before it opened as it unmounts, and must not take it from the one that is up.
+            const focused = document.activeElement
+            keepFocusRef.current =
+                focused instanceof HTMLElement &&
+                !wrapRef.current?.contains(focused) &&
+                focused.closest('[role="dialog"]') !== null
+                    ? focused
+                    : null
+            setLeaving(false)
+            setLast(null)
+        }, ms)
+        return () => {
+            clearTimeout(done)
+            fade?.cancel()
+        }
+    }, [leaving])
+
+    if (shown === null) return null
+    return (
+        <div ref={wrapRef} style={{ display: 'contents' }} inert={leaving} data-leaving={leaving ? 'true' : undefined}>
+            {children(shown)}
+        </div>
+    )
+}
+
+/**
+ * Publish the bar's height as `--sssb-tour-clearance` on `:root` while `bar` is mounted, following it as it changes, and
+ * take it away after.
+ */
+function usePublishedClearance(bar: { current: HTMLElement | null }, active: boolean) {
+    useEffect(() => {
+        const node = bar.current
+        if (!active || !node) return
+        const root = document.documentElement
+        const publish = () => root.style.setProperty(CLEARANCE_PROPERTY, `${node.getBoundingClientRect().height}px`)
+        publish()
+        const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(publish) : null
+        observer?.observe(node)
+        window.addEventListener('resize', publish)
+        return () => {
+            observer?.disconnect()
+            window.removeEventListener('resize', publish)
+            root.style.removeProperty(CLEARANCE_PROPERTY)
+        }
+    }, [bar, active])
+}
+
+const barBase = {
     position: 'fixed',
     left: 0,
     right: 0,
     bottom: 0,
     zIndex: 1200,
-    background: '#1a1b1e',
-    color: '#f8f9fa',
-    borderTop: '1px solid #373a40',
+    background: tourToken('bar-bg'),
+    color: tourToken('bar-fg'),
+    borderTop: `1px solid ${tourToken('bar-border')}`,
     boxShadow: '0 -6px 30px rgba(0,0,0,0.35)',
     padding: '10px 16px',
+    boxSizing: 'border-box',
+} as const
+
+/** The bar: one height (on a wide screen; `stackedBarStyle` below it). */
+const barStyle = { ...barBase, height: tourToken('bar-height') } as const
+/** On a narrow screen: two rows, the narration's and the buttons', so the bar is as tall as they need. */
+const stackedBarStyle = { ...barBase, minHeight: tourToken('bar-height') } as const
+
+/** The report: at least the bar's height, and taller when it lists what was missing. */
+const reportStyle = { ...barBase, minHeight: tourToken('bar-height') } as const
+
+/** Above the bar and outside it: what a step says besides its narration (the derail hint, a miss). */
+const stripStyle = {
+    position: 'absolute',
+    left: 0,
+    right: 0,
+    bottom: '100%',
+    background: tourToken('bar-bg'),
+    borderTop: `1px solid ${tourToken('bar-border')}`,
+    padding: '6px 16px',
 } as const
 
 export function TourOverlay({
@@ -97,9 +357,11 @@ export function TourOverlay({
     advancing,
     spotlit,
     misses,
+    showProblems,
     derailed,
     report,
     onNext,
+    canBack,
     onBack,
     onExit,
     onResume,
@@ -109,35 +371,47 @@ export function TourOverlay({
     guardPrompt,
     onGuardContinue,
     onGuardLeave,
-    fast,
-    onFastChange,
+    speed,
+    onSpeedChange,
     cast,
+    intro,
     card,
     onStageEscape,
     onToggleSimulator,
+    replaying = false,
+    preparing = false,
+    onCancelStart,
+    reloadNotice = false,
+    onDismissReloadNotice,
 }: TourOverlayProps) {
     const t = useTranslations('simulator')
+    const barRef = useRef<HTMLDivElement | null>(null)
+    usePublishedClearance(barRef, active)
+    // Not on a phone-sized screen, where the speed control would push Next off the bar (the Tours tab keeps it, for a
+    // choice made before the tour starts).
+    const speedOnBar = useMediaMatch(SPEED_ON_BAR)
+    const oneRow = useMediaMatch(ONE_ROW_BAR)
+    // The report's Dismiss takes the focus when a tour ends with nothing else holding it.
+    const dismissRef = useRef<HTMLButtonElement | null>(null)
+    const reported = report !== null
+    useEffect(() => {
+        const active = document.activeElement
+        if (reported && (active === null || active === document.body))
+            dismissRef.current?.focus({ preventScroll: true })
+    }, [reported])
+    const preparingBarRef = useRef<HTMLDivElement | null>(null)
+    usePublishedClearance(preparingBarRef, preparing && !active)
 
     return (
         <>
-            {/* The vignette. Pointer-events off: it dims, it never intercepts. The shield above it takes a viewer's
-                clicks, and one on the step's advance target counts as Next. */}
-            {active && spotlit ? (
-                <Box
-                    data-testid="tour-spotlight"
-                    style={{
-                        position: 'fixed',
-                        inset: 0,
-                        zIndex: 1100,
-                        background: 'rgba(16,30,42,0.66)',
-                        pointerEvents: 'none',
-                    }}
-                />
-            ) : null}
+            {/* The light: one dim with a hole, mounted for the whole tour and hidden while nothing is lit, so it can fade
+                and glide between steps. Pointer-events off: it dims, it never intercepts. */}
+            {active ? <SpotlightScrim lit={spotlit} /> : null}
 
             {/* The ghost cursor. Positioned only by the driver (transform), so React never re-renders
-                on movement; the transition is what makes it glide rather than teleport. */}
-            {active ? (
+                on movement; the transition is what makes it glide rather than teleport. A replay runs without it: the
+                driver then has no cursor to move, and the veil says what is happening. */}
+            {active && !replaying ? (
                 <Box
                     id={CURSOR_ID}
                     aria-hidden
@@ -164,100 +438,225 @@ export function TourOverlay({
                             width: 50,
                             height: 50,
                             borderRadius: '50%',
-                            border: '3.5px solid #fcc419',
-                            background: 'rgba(252,196,25,0.18)',
+                            border: `3.5px solid ${tourToken('cursor-ring')}`,
+                            background: colorAlpha(tourToken('cursor-ring'), 18),
                             opacity: 0,
                         }}
                     />
                 </Box>
             ) : null}
 
+            {/* What a reader is told while Back replays or a start builds: one region that is always there, so what is
+                written into it is announced (a status that mounts with its text often is not). */}
+            <Box
+                aria-live="polite"
+                aria-atomic="true"
+                data-testid="tour-announce"
+                {...{ [TOUR_CONTROL_ATTR]: '' }}
+                style={visuallyHidden}
+            >
+                {active && replaying ? t('tourGoingBack') : preparing && !active ? t('tourPreparing') : ''}
+            </Box>
+
             {/* The click guard (safeinsights/sssb#520): over the app and the Simulator panel, under the bar. */}
             {shielded ? <TourShield onPoint={onShieldPoint} /> : null}
 
             {/* The stage (safeinsights/sssb#522): a card on the shield's layer. Esc there is the guard's prompt. */}
-            {active && cast ? <TourCastStage tiles={cast.tiles} target={cast.target} onEscape={onStageEscape} /> : null}
-            {active && card ? (
-                <TourStageCard card={card} onContinue={onNext} continueDisabled={advancing} onEscape={onStageEscape} />
-            ) : null}
+            <Presence value={active ? cast : null}>
+                {(shown) => (
+                    <TourCastStage
+                        {...shown}
+                        onContinue={onNext}
+                        continueDisabled={advancing}
+                        onEscape={onStageEscape}
+                    />
+                )}
+            </Presence>
+            <Presence value={active ? intro : null}>
+                {(shown) => (
+                    <TourIntroCard {...shown} onStart={onNext} startDisabled={advancing} onEscape={onStageEscape} />
+                )}
+            </Presence>
+            <Presence value={active ? card : null}>
+                {(shown) => (
+                    <TourStageCard
+                        card={shown}
+                        onContinue={onNext}
+                        continueDisabled={advancing}
+                        onEscape={onStageEscape}
+                    />
+                )}
+            </Presence>
 
-            {active && guardPrompt ? (
-                <TourDialog
-                    testId="tour-guard"
-                    heading={t('tourGuardTitle')}
-                    zIndex={PROMPT_Z}
-                    onEscape={onGuardContinue}
-                    actions={
-                        <>
-                            <Button size="xs" variant="default" data-testid="tour-guard-leave" onClick={onGuardLeave}>
-                                {t('tourGuardLeave')}
-                            </Button>
-                            <Button
-                                size="xs"
-                                data-testid="tour-guard-continue"
-                                data-autofocus
-                                onClick={onGuardContinue}
-                            >
-                                {t('tourGuardContinue')}
-                            </Button>
-                        </>
-                    }
-                >
-                    <Text size="sm" c="gray.3">
-                        {t('tourGuardBody')}
-                    </Text>
-                </TourDialog>
-            ) : null}
-
-            {active ? (
+            {active && replaying ? (
                 <Box
-                    component="aside"
-                    aria-label={t('tourBarLabel')}
-                    data-testid="tour-bar"
+                    data-testid="tour-replay-veil"
                     {...{ [TOUR_CONTROL_ATTR]: '' }}
                     onPointerDown={stopPress}
                     onMouseDown={stopPress}
                     onTouchStart={stopPress}
-                    style={barStyle}
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        zIndex: VEIL_Z,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        background: tourToken('dialog-backdrop'),
+                    }}
                 >
-                    <Group gap="md" wrap="nowrap" align="center">
+                    <Text
+                        size="sm"
+                        fw={700}
+                        style={{
+                            color: tourToken('dialog-fg'),
+                            background: tourToken('dialog-bg'),
+                            border: `1px solid ${tourToken('dialog-border')}`,
+                            borderRadius: 8,
+                            padding: '10px 16px',
+                        }}
+                    >
+                        {t('tourGoingBack')}
+                    </Text>
+                </Box>
+            ) : null}
+
+            <Presence value={(active || preparing) && guardPrompt ? true : null}>
+                {() => (
+                    <TourDialog
+                        testId="tour-guard"
+                        heading={t('tourGuardTitle')}
+                        zIndex={PROMPT_Z}
+                        onEscape={onGuardContinue}
+                        actions={
+                            <>
+                                <Button
+                                    size="xs"
+                                    variant="default"
+                                    data-testid="tour-guard-leave"
+                                    onClick={onGuardLeave}
+                                >
+                                    {t('tourGuardLeave')}
+                                </Button>
+                                <Button
+                                    size="xs"
+                                    data-testid="tour-guard-continue"
+                                    data-autofocus
+                                    onClick={onGuardContinue}
+                                >
+                                    {t('tourGuardContinue')}
+                                </Button>
+                            </>
+                        }
+                    >
+                        <Text size="sm" style={{ color: tourToken('dialog-fg') }}>
+                            {t('tourGuardBody')}
+                        </Text>
+                    </TourDialog>
+                )}
+            </Presence>
+
+            {active ? (
+                <Box
+                    ref={barRef}
+                    component="aside"
+                    aria-label={t('tourBarLabel')}
+                    data-testid="tour-bar"
+                    data-step-misses={misses.length}
+                    {...{ [TOUR_CONTROL_ATTR]: '' }}
+                    onPointerDown={stopPress}
+                    onMouseDown={stopPress}
+                    onTouchStart={stopPress}
+                    style={oneRow ? barStyle : stackedBarStyle}
+                >
+                    {/* What the step says besides its narration, above the bar rather than in it: the bar does not grow for it. */}
+                    {derailed || (showProblems && misses.length > 0) ? (
+                        <Stack gap={2} data-testid="tour-strip" style={stripStyle}>
+                            {derailed ? (
+                                <Text size="xs" data-testid="tour-derailed" style={{ color: tourToken('status-warn') }}>
+                                    {t('tourDerailedHint')}
+                                </Text>
+                            ) : null}
+                            {showProblems
+                                ? misses.map((miss) => (
+                                      <Text
+                                          key={`${miss.action}:${miss.target}`}
+                                          size="xs"
+                                          data-testid="tour-miss"
+                                          style={{ color: tourToken('status-bad') }}
+                                      >
+                                          {t('tourMiss', { action: miss.action, target: miss.target })}
+                                      </Text>
+                                  ))
+                                : null}
+                        </Stack>
+                    ) : null}
+                    <Group
+                        gap="md"
+                        wrap={oneRow ? 'nowrap' : 'wrap'}
+                        align="center"
+                        style={{ height: oneRow ? '100%' : undefined, rowGap: 6 }}
+                    >
                         <Text
                             size="xs"
                             fw={800}
                             data-testid="tour-progress"
                             data-step={stepIndex + 1}
                             data-total={total}
-                            style={{ flexShrink: 0, background: '#373a40', borderRadius: 8, padding: '4px 8px' }}
+                            style={{
+                                flexShrink: 0,
+                                background: tourToken('bar-border'),
+                                borderRadius: 8,
+                                padding: '4px 8px',
+                            }}
                         >
                             {t('tourProgress', { step: stepIndex + 1, total })}
                         </Text>
-                        {/* Constant-ish height with its own scroll, so the buttons never move under a
-                            longer step. 120px is five lines at the narrow end of the layout (panel
-                            open on a small laptop), which is as long as narration should ever be. */}
-                        <Stack gap={4} style={{ flex: 1, minWidth: 0, maxHeight: 120, overflowY: 'auto' }}>
-                            <Text size="sm" c="gray.2" data-testid="tour-narration">
+                        {/* On a narrow screen the narration takes a row of its own, above the buttons. It is a named,
+                            focusable region, so a keyboard can scroll what does not fit, and a reader hears each step's. */}
+                        <Stack
+                            gap={4}
+                            tabIndex={0}
+                            role="group"
+                            aria-label={t('tourNarrationLabel')}
+                            style={{
+                                flex: oneRow ? 1 : '1 1 100%',
+                                order: oneRow ? 0 : -1,
+                                minWidth: 0,
+                                maxHeight: `calc(${tourToken('bar-height')} - 20px)`,
+                                overflowY: 'auto',
+                            }}
+                        >
+                            <Text
+                                size="sm"
+                                data-testid="tour-narration"
+                                aria-live="polite"
+                                aria-atomic="true"
+                                style={{ color: tourToken('bar-fg') }}
+                            >
                                 {narration}
                             </Text>
-                            {derailed ? (
-                                <Text size="xs" c="yellow.4" data-testid="tour-derailed">
-                                    {t('tourDerailedHint')}
-                                </Text>
-                            ) : null}
-                            {misses.map((miss) => (
-                                <Text key={`${miss.action}:${miss.target}`} size="xs" c="red.4" data-testid="tour-miss">
-                                    {t('tourMiss', { action: miss.action, target: miss.target })}
-                                </Text>
-                            ))}
                         </Stack>
-                        <Group gap="xs" wrap="nowrap" style={{ flexShrink: 0 }}>
-                            <Switch
-                                size="xs"
-                                data-testid="tour-bar-fast"
-                                label={t('tourBarFast')}
-                                checked={fast}
-                                onChange={(event) => onFastChange(event.currentTarget.checked)}
-                                styles={{ label: { color: '#c1c2c5' } }}
-                            />
+                        <Group
+                            gap="xs"
+                            wrap={oneRow ? 'nowrap' : 'wrap'}
+                            justify="flex-end"
+                            style={{ flexShrink: oneRow ? 0 : 1, marginLeft: 'auto' }}
+                        >
+                            {speedOnBar ? (
+                                <TourSpeedControl
+                                    value={speed}
+                                    onChange={onSpeedChange}
+                                    testIdPrefix="tour-bar-speed"
+                                    fastTestId="tour-bar-fast"
+                                    label={t('toursSpeedLabel')}
+                                    colors={{
+                                        root: tourToken('bar-border'),
+                                        indicator: tourToken('bar-bg'),
+                                        label: tourToken('bar-fg'),
+                                    }}
+                                />
+                            ) : null}
                             {onToggleSimulator ? (
                                 <Button
                                     size="xs"
@@ -276,7 +675,7 @@ export function TourOverlay({
                             <UnstyledButton
                                 data-testid="tour-exit"
                                 onClick={onExit}
-                                style={{ fontSize: 12, color: '#909296', textDecoration: 'underline' }}
+                                style={{ fontSize: 12, color: tourToken('bar-muted'), textDecoration: 'underline' }}
                             >
                                 {t('tourExit')}
                             </UnstyledButton>
@@ -284,7 +683,7 @@ export function TourOverlay({
                                 size="xs"
                                 variant="default"
                                 data-testid="tour-back"
-                                disabled={stepIndex === 0 || advancing}
+                                disabled={!canBack || advancing}
                                 onClick={onBack}
                             >
                                 {t('tourBack')}
@@ -293,6 +692,61 @@ export function TourOverlay({
                                 {stepIndex >= total - 1 ? t('tourFinish') : t('tourNext')}
                             </Button>
                         </Group>
+                    </Group>
+                </Box>
+            ) : null}
+
+            {/* While a start builds the tour's world (safeinsights/sssb#580): the bar says so, and Exit abandons it. */}
+            {preparing && !active ? (
+                <Box
+                    ref={preparingBarRef}
+                    component="aside"
+                    aria-label={t('tourBarLabel')}
+                    data-testid="tour-preparing"
+                    {...{ [TOUR_CONTROL_ATTR]: '' }}
+                    onPointerDown={stopPress}
+                    onMouseDown={stopPress}
+                    onTouchStart={stopPress}
+                    style={barStyle}
+                >
+                    <Group gap="md" wrap="nowrap" align="center" style={{ height: '100%' }}>
+                        <Text size="sm" style={{ flex: 1, minWidth: 0, color: tourToken('bar-fg') }}>
+                            {t('tourPreparing')}
+                        </Text>
+                        <UnstyledButton
+                            data-testid="tour-preparing-exit"
+                            onClick={onCancelStart}
+                            style={{ fontSize: 12, color: tourToken('bar-muted'), textDecoration: 'underline' }}
+                        >
+                            {t('tourExit')}
+                        </UnstyledButton>
+                    </Group>
+                </Box>
+            ) : null}
+
+            {/* A tour the page's reload ended, on a host whose world starts again on every load (safeinsights/sssb#619). */}
+            {reloadNotice && !active && !report ? (
+                <Box
+                    role="status"
+                    data-testid="tour-reload-notice"
+                    {...{ [TOUR_CONTROL_ATTR]: '' }}
+                    onPointerDown={stopPress}
+                    onMouseDown={stopPress}
+                    onTouchStart={stopPress}
+                    style={reportStyle}
+                >
+                    <Group gap="md" wrap="nowrap" align="center">
+                        <Text size="sm" style={{ flex: 1, minWidth: 0, color: tourToken('bar-fg') }}>
+                            {t('tourReloadedNotice')}
+                        </Text>
+                        <Button
+                            size="xs"
+                            variant="default"
+                            data-testid="tour-reload-notice-dismiss"
+                            onClick={onDismissReloadNotice}
+                        >
+                            {t('tourReportDismiss')}
+                        </Button>
                     </Group>
                 </Box>
             ) : null}
@@ -308,30 +762,50 @@ export function TourOverlay({
                     onPointerDown={stopPress}
                     onMouseDown={stopPress}
                     onTouchStart={stopPress}
-                    style={barStyle}
+                    style={reportStyle}
                 >
                     <Group gap="md" wrap="nowrap" align="center">
                         <Stack gap={2} style={{ flex: 1, minWidth: 0 }}>
-                            <Text size="sm" fw={700} c={report.misses.length === 0 ? 'teal.4' : 'red.4'}>
-                                {report.misses.length === 0
-                                    ? t('tourReportClean', { steps: report.steps })
-                                    : t('tourReportProblems', {
-                                          steps: report.steps,
-                                          count: report.misses.length,
-                                      })}
+                            {/* Only "finished" for a viewer: what was missing is for the author (`showProblems`) and CI (`data-misses`). */}
+                            <Text
+                                size="sm"
+                                fw={700}
+                                style={{
+                                    color: tourToken(
+                                        !showProblems || report.misses.length === 0 ? 'status-ok' : 'status-bad',
+                                    ),
+                                }}
+                            >
+                                {!showProblems
+                                    ? t('tourReportFinished', { steps: report.steps })
+                                    : report.misses.length === 0
+                                      ? t('tourReportClean', { steps: report.steps })
+                                      : t('tourReportProblems', {
+                                            steps: report.steps,
+                                            count: report.misses.length,
+                                        })}
                             </Text>
-                            {report.misses.map((miss) => (
-                                <Text
-                                    key={`${miss.action}:${miss.target}`}
-                                    size="xs"
-                                    c="red.4"
-                                    data-testid="tour-report-miss"
-                                >
-                                    {t('tourMiss', { action: miss.action, target: miss.target })}
-                                </Text>
-                            ))}
+                            {showProblems
+                                ? report.misses.map((miss, index) => (
+                                      <Text
+                                          // The same target can miss on two steps.
+                                          key={`${index}:${miss.action}:${miss.target}`}
+                                          size="xs"
+                                          data-testid="tour-report-miss"
+                                          style={{ color: tourToken('status-bad') }}
+                                      >
+                                          {t('tourMiss', { action: miss.action, target: miss.target })}
+                                      </Text>
+                                  ))
+                                : null}
                         </Stack>
-                        <Button size="xs" variant="default" data-testid="tour-report-dismiss" onClick={onDismissReport}>
+                        <Button
+                            ref={dismissRef}
+                            size="xs"
+                            variant="default"
+                            data-testid="tour-report-dismiss"
+                            onClick={onDismissReport}
+                        >
                             {t('tourReportDismiss')}
                         </Button>
                     </Group>

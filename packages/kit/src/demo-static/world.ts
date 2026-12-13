@@ -45,10 +45,12 @@ import {
     normalizeInboundBody,
     parseInboundRecipient,
 } from '../core/inbound-email'
+import { DEFAULT_LOCALE, type Locale, LOCALES } from '../core/locale'
 import {
     type NotificationKind,
     type NotificationPayload,
     type NotificationPrefRow,
+    appNotificationEmailHtml,
     FRAMEWORK_NOTIFICATION_NAMESPACE,
     notificationCopy,
     resolveEnabledChannels,
@@ -576,11 +578,17 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             const c = (key: string, values?: Record<string, string>) =>
                 tRoot(`${copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE}.${key}`, values)
             if (channels.includes('email')) {
-                const html = buildNotificationEmailHtml({
-                    title: c(copy.titleKey, copy.values),
-                    body: c(copy.bodyKey, copy.values),
-                    footer: tNotifications('emailFooter'),
-                })
+                const title = c(copy.titleKey, copy.values)
+                const body = c(copy.bodyKey, copy.values)
+                const footer = tNotifications('emailFooter')
+                // The app's template when it registers one (`notificationEmailHtml`), handed the same escaped copy as
+                // the server's send; else the hand-built twin of SSSB's.
+                const html =
+                    appNotificationEmailHtml({
+                        kind,
+                        locale: (LOCALES as readonly string[]).includes(locale) ? (locale as Locale) : DEFAULT_LOCALE,
+                        labels: { preview: title, heading: title, body, footer },
+                    }) ?? buildNotificationEmailHtml({ title, body, footer })
                 const id = nextMailId()
                 setEmails((prev) => [
                     {

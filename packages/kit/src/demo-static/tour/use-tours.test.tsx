@@ -9,7 +9,8 @@ import type { WorldJobLike } from '../../components/simulator/jobs-app'
 import type { MailItem } from '../../components/simulator/mail-app'
 import enFramework from '../../i18n/messages/en.json'
 import * as driver from './driver'
-import { useTours, type ToursHandle } from './use-tours'
+import { setDriverSpeed } from './pace'
+import { cycleTourFocus, isOwnPlace, useTours, type ToursHandle } from './use-tours'
 
 /**
  * Exit while a step's advance script runs ends the tour: the pending Next must not re-open it on the next step. And
@@ -49,6 +50,23 @@ vi.mock('@sssb/app-config/tours', () => ({
             steps: [
                 { textKey: 'probe.one', advance: [['click', '[data-testid="app-go"]']] },
                 { textKey: 'probe.two', script: [['click', '[data-testid="app-go"]']] },
+            ],
+        },
+        {
+            // Misses on two steps: two on the first, one on the second, none on the third.
+            id: 'missy',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['click', '#nope-a'],
+                        ['click', '#nope-b'],
+                    ],
+                },
+                { textKey: 'probe.two', script: [['click', '#nope-c']] },
+                { textKey: 'probe.one' },
             ],
         },
         {
@@ -177,6 +195,7 @@ const unmounts: Array<() => void> = []
 afterEach(() => {
     for (const unmount of unmounts.splice(0)) act(unmount)
     window.sessionStorage.clear()
+    window.localStorage.removeItem('app-simulator-tour-problems')
     vi.mocked(driver.runScript).mockClear()
 })
 
@@ -337,6 +356,8 @@ describe('useTours, a second engine mounted beside a running one', () => {
 describe("useTours, remounted while the host builds a tour's world", () => {
     it("resumes the first step only once the world is built, and carries the host's miss", async () => {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        // The bar names the miss only for an author who asked to see problems.
+        window.localStorage.setItem('app-simulator-tour-problems', 'true')
         const handle = {} as { current: ToursHandle }
         const remount = {} as { current: () => void }
         const built = {} as { current: (produced: boolean) => void }
@@ -395,6 +416,7 @@ describe("useTours, remounted while the host builds a tour's world", () => {
 describe("useTours, started again while the host builds the first start's world", () => {
     it('runs the latest start alone: the first neither begins the step nor reports its miss', async () => {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        window.localStorage.setItem('app-simulator-tour-problems', 'true')
         const handle = {} as { current: ToursHandle }
         const builds: Array<(produced: boolean) => void> = []
         const onSnapshot = () => new Promise<boolean>((resolve) => builds.push(resolve))
@@ -448,7 +470,7 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
     /** The app under the tour: a button that counts its clicks, and a document listener a click-outside would use. */
     async function mountGuarded(options: { reducedMotion?: boolean; tour?: string } = {}) {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-        // Fast, as the Tours tab's switch would leave it: the engine reads the preference when it mounts.
+        // Fast, as the Tours tab's speed control would leave it: the engine reads the preference when it mounts.
         window.localStorage.setItem('app-simulator-tour-fast', 'true')
         const original = window.matchMedia
         window.matchMedia = ((query: string) => ({
@@ -488,7 +510,7 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
             document.removeEventListener('mousedown', documentClicks)
             window.matchMedia = original
             window.localStorage.removeItem('app-simulator-tour-fast')
-            driver.setDriverSpeed(1)
+            setDriverSpeed(1)
         })
         await act(async () => {
             handle.current.tab!.onStart(options.tour ?? 'guarded')
@@ -709,6 +731,83 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
         }
     })
 
+    it("hides the app from assistive technology while the tour runs, the tour's own controls outside it, and shows it again after (#581)", async () => {
+        const hidden = document.createElement('main')
+        hidden.setAttribute('aria-hidden', 'false')
+        const root = document.createElement('div')
+        document.body.append(hidden, root)
+        try {
+            await mountGuarded()
+            const app = byTestId('app-go')!
+            expect(app.getAttribute('aria-hidden')).toBe('true')
+            // The bar, and everything it sits in, stays reachable.
+            for (
+                let node: Element | null = byTestId('tour-bar');
+                node && node !== document.body;
+                node = node.parentElement
+            )
+                expect(node.getAttribute('aria-hidden')).not.toBe('true')
+            // An `aria-hidden="false"` the page wrote is hidden too, and put back as it was; a node it adds later is hidden.
+            expect(hidden.getAttribute('aria-hidden')).toBe('true')
+            const late = document.createElement('section')
+            document.body.append(late)
+            await act(() => sleep(20))
+            expect(late.getAttribute('aria-hidden')).toBe('true')
+            await act(async () => {
+                byTestId('tour-exit')!.click()
+            })
+            expect(app.hasAttribute('aria-hidden')).toBe(false)
+            expect(late.hasAttribute('aria-hidden')).toBe(false)
+            expect(hidden.getAttribute('aria-hidden')).toBe('false')
+            late.remove()
+        } finally {
+            hidden.remove()
+            root.remove()
+        }
+    })
+
+    it('holds an accesskey chord the page declares, and lets other Alt chords through (#581)', async () => {
+        await mountGuarded()
+        const target = document.createElement('button')
+        target.setAttribute('accesskey', 's x')
+        document.body.append(target)
+        try {
+            const chord = (key: string, code: string, altKey = true) =>
+                new KeyboardEvent('keydown', { key, code, altKey, bubbles: true, cancelable: true })
+            const declared = chord('s', 'KeyS')
+            const secondOfTwo = chord('x', 'KeyX')
+            // A Mac's Option+S writes another character: the physical key still says which was pressed.
+            const optioned = chord('ß', 'KeyS')
+            const undeclared = chord('q', 'KeyQ')
+            const plain = chord('s', 'KeyS', false)
+            // Focus on one of the tour's own controls does not let it through, and Cmd+Option is the browser's.
+            const fromControl = chord('s', 'KeyS')
+            const withMeta = new KeyboardEvent('keydown', {
+                key: 's',
+                code: 'KeyS',
+                altKey: true,
+                metaKey: true,
+                bubbles: true,
+                cancelable: true,
+            })
+            await act(async () => {
+                for (const event of [declared, secondOfTwo, optioned, undeclared, plain])
+                    document.body.dispatchEvent(event)
+                byTestId('tour-next')!.dispatchEvent(fromControl)
+                document.body.dispatchEvent(withMeta)
+            })
+            expect(fromControl.defaultPrevented).toBe(true)
+            // 's' with Cmd+Option is not an accesskey chord, and is a modified key: the browser's, so it passes.
+            expect(withMeta.defaultPrevented).toBe(false)
+            expect([declared, secondOfTwo, optioned].map((event) => event.defaultPrevented)).toEqual([true, true, true])
+            expect(undeclared.defaultPrevented).toBe(false)
+            // 's' alone is a typed letter, held by the guard as any key that would type into the app.
+            expect(plain.defaultPrevented).toBe(true)
+        } finally {
+            target.remove()
+        }
+    })
+
     it("cancels a spotlight's halo, as the step moves on, without an unhandled rejection", async () => {
         // Cancelling an animation rejects its `finished` promise; the tour must expect that, in every host.
         const unhandled: unknown[] = []
@@ -716,8 +815,10 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
         process.on('unhandledRejection', onUnhandled)
         try {
             await mountGuarded({ tour: 'lit' })
-            for (let tries = 0; tries < 100 && !byTestId('tour-spotlight'); tries += 1) await act(() => sleep(20))
-            expect(byTestId('tour-spotlight')).not.toBeNull()
+            // The dim layer is up for the whole tour (#616): the step's light is its `data-shown`.
+            const shown = () => byTestId('tour-spotlight')?.getAttribute('data-shown') === 'true'
+            for (let tries = 0; tries < 100 && !shown(); tries += 1) await act(() => sleep(20))
+            expect(shown()).toBe(true)
             await act(async () => {
                 byTestId('tour-next')!.click()
             })
@@ -749,21 +850,26 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
     it("keeps a press on the bar from the document, where a menu's click-outside listens", async () => {
         const { documentClicks } = await mountGuarded()
         await act(async () => {
-            byTestId('tour-bar-fast')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
+            byTestId('tour-back')!.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }))
         })
         expect(documentClicks).not.toHaveBeenCalled()
     })
 
     it('writes a miss into the resume marker as it is recorded', async () => {
         await mountGuarded()
+        // The first step's advance clicks the app's button; take its hook away first, so the click misses. A miss of an
+        // advance belongs to the step whose Next ran it. (The second step's script then misses the same button, as its
+        // own: that one comes later, and is not what this waits for.)
+        byTestId('app-go')!.setAttribute('data-testid', 'app-gone')
         await act(async () => {
             byTestId('tour-next')!.click()
         })
-        // The second step's script clicks the app's button; take its hook away first, so the click misses.
-        byTestId('app-go')!.setAttribute('data-testid', 'app-gone')
-        await act(() => sleep(3_000))
-        const marker = JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!) as { misses: unknown[] }
-        expect(marker.misses).toEqual([{ action: 'click', target: '[data-testid="app-go"]' }])
+        const stored = () =>
+            (JSON.parse(window.sessionStorage.getItem('app-simulator-tour') ?? '{}') as { misses?: unknown[] })
+                .misses ?? []
+        const deadline = Date.now() + 8_000
+        while (stored().length === 0 && Date.now() < deadline) await act(() => sleep(50))
+        expect(stored()).toContainEqual({ action: 'click', target: '[data-testid="app-go"]', step: 0 })
     })
 
     it('drops the blur under reduced motion and keeps the dim', async () => {
@@ -795,9 +901,18 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
 describe('useTours, misses across a reload', () => {
     it('carries the misses the resume marker holds into the resumed run', async () => {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        window.localStorage.setItem('app-simulator-tour-problems', 'true')
         window.sessionStorage.setItem(
             'app-simulator-tour',
-            JSON.stringify({ tourId: 'probe', idx: 1, misses: [{ action: 'click', target: '#gone' }] }),
+            JSON.stringify({
+                tourId: 'probe',
+                idx: 1,
+                misses: [
+                    { action: 'click', target: '#gone', step: 1 },
+                    // Another step's: carried, counted, and not the bar's to show on this one.
+                    { action: 'click', target: '#elsewhere', step: 0 },
+                ],
+            }),
         )
         function Probe() {
             return <>{useTours().overlay}</>
@@ -817,9 +932,9 @@ describe('useTours, misses across a reload', () => {
         unmounts.push(() => root.unmount())
         await act(() => sleep(50))
         expect(document.querySelectorAll('[data-testid="tour-miss"]')).toHaveLength(1)
-        // And it stays in the marker for the next reload.
+        // And both stay in the marker for the next reload.
         const marker = JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!) as { misses: unknown[] }
-        expect(marker.misses).toHaveLength(1)
+        expect(marker.misses).toHaveLength(2)
     })
 })
 
@@ -834,7 +949,12 @@ describe('useTours, the guard while a start builds its world', () => {
             })
         function Probe() {
             handle.current = useTours({ onSnapshot })
-            return <>{handle.current.overlay}</>
+            return (
+                <>
+                    <button type="button" data-testid="app-go" />
+                    {handle.current.overlay}
+                </>
+            )
         }
         const container = document.createElement('div')
         document.body.append(container)
@@ -855,6 +975,9 @@ describe('useTours, the guard while a start builds its world', () => {
             handle.current.tab!.onStart('staged')
         })
         expect(shield()).not.toBeNull()
+        // No bar yet, and the app is already out of assistive technology's reach (#581).
+        expect(document.querySelector('[data-testid="tour-bar"]')).toBeNull()
+        expect(document.querySelector('[data-testid="app-go"]')!.getAttribute('aria-hidden')).toBe('true')
         const typed = new KeyboardEvent('keydown', { key: 'a', bubbles: true, cancelable: true })
         await act(async () => {
             document.body.dispatchEvent(typed)
@@ -896,6 +1019,7 @@ describe('useTours, the cast switcher (safeinsights/sssb#522) and the focus (#52
     async function mountCast(select: (key: string) => Promise<boolean>) {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
         window.localStorage.setItem('app-simulator-tour-fast', 'true')
+        window.localStorage.setItem('app-simulator-tour-problems', 'true')
         const people = [row('person-a', 'Ada'), row('person-b', 'Bo')]
         const handle = {} as { current: ToursHandle }
         function Probe() {
@@ -1077,6 +1201,7 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
     ) {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
         window.localStorage.setItem('app-simulator-tour-fast', 'true')
+        window.localStorage.setItem('app-simulator-tour-problems', 'true')
         const mail = world.mail ?? []
         const jobs = world.jobs ?? []
         const handle = {} as { current: ToursHandle }
@@ -1114,7 +1239,7 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
             root.unmount()
             container.remove()
             window.localStorage.removeItem('app-simulator-tour-fast')
-            driver.setDriverSpeed(1)
+            setDriverSpeed(1)
         })
         if (world.resume) return { mail, jobs, handle }
         await act(async () => {
@@ -1200,6 +1325,10 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         const card = () => byTestId('tour-stage-job')
         await until(() => card() !== null)
         expect(card()!.getAttribute('data-status')).toBe('queued')
+        // The status is said in the Jobs tab's words (the attribute stays the raw value), and the kind as it is (#582).
+        expect(card()!.textContent).toContain('StatusQueued')
+        expect(card()!.textContent).not.toContain('queued')
+        expect(card()!.textContent).toContain('fixture-sweep')
         // The job runs on, and a newer one of the kind starts above it: the card stays with its own.
         await act(async () => {
             world.jobs[1] = { ...job('j-mine', 'completed') }
@@ -1236,7 +1365,7 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         expect(card()!.getAttribute('data-status')).toBe('running')
     })
 
-    it('shows only the entries its actor logs after the card opens, with the title from the app', async () => {
+    it('shows only the entries its actor logs after the card opens (an untagged actor: its noted ones), with the title from the app', async () => {
         await mountCards('card-actor', {})
         publishActorLog('fixture-actor', { at: '2026-12-11T10:00:00.000Z', line: 'GET /before' })
         await next()
@@ -1249,41 +1378,28 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
                 line: 'POST /claim',
                 note: 'Claimed it',
             })
-            publishActorLog('fixture-other', { at: '2026-12-11T10:00:01.000Z', line: 'GET /elsewhere' })
-            publishActorLog('fixture-actor', { at: '2026-12-11T10:00:02.000Z', line: 'POST /complete' })
+            publishActorLog('fixture-other', {
+                at: '2026-12-11T10:00:01.000Z',
+                line: 'GET /elsewhere',
+                note: 'Elsewhere',
+            })
+            // A poll with no note: an actor that tags nothing shows only its noted entries (safeinsights/sssb#624).
+            publishActorLog('fixture-actor', { at: '2026-12-11T10:00:02.000Z', line: 'GET /poll' })
+            publishActorLog('fixture-actor', {
+                at: '2026-12-11T10:00:03.000Z',
+                line: 'POST /complete',
+                note: 'Completed it',
+            })
         })
         const entries = () =>
             [...document.querySelectorAll('[data-testid="tour-stage-actor-entry"]')].map((n) => n.textContent)
-        expect(entries()).toEqual(['Claimed it', 'POST /complete'])
+        expect(entries()).toEqual(['Claimed it', 'Completed it'])
         expect(byTestId('tour-stage-actor-waiting')).toBeNull()
         // Leaving the tour takes the card down.
         await act(async () => {
             byTestId('tour-exit')!.click()
         })
         expect(byTestId('tour-stage-actor')).toBeNull()
-    })
-
-    it("shows a step's own card again on Back, never a row a later step made", async () => {
-        const world = {
-            mail: [email('m-seed', 'someone@example.test', 'Welcome')],
-            onSend: () => world.mail.unshift(email('m-sent', 'ada@example.test', 'REF-7 assigned to you')),
-            // The step's own advance sends another email that matches as well.
-            onCheck: () => world.mail.unshift(email('m-later', 'ada@example.test', 'REF-7 reopened')),
-        }
-        await mountCards('card-email', world)
-        await next()
-        await until(() => byTestId('tour-stage-email') !== null)
-        await act(async () => {
-            byTestId('tour-stage-continue')!.click()
-        })
-        await until(() => step() === '3' && !driver.isDriving())
-        await act(async () => {
-            byTestId('tour-back')!.click()
-        })
-        await until(() => step() === '2' && byTestId('tour-stage-email') !== null)
-        expect(byTestId('tour-stage-email')!.textContent).toContain('REF-7 assigned to you')
-        expect(byTestId('tour-stage-email')!.textContent).not.toContain('REF-7 reopened')
-        expect(missTargets()).toEqual([])
     })
 
     it("resumes with the step's baseline from the marker, an empty list's included", async () => {
@@ -1320,30 +1436,6 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         await next()
         await until(() => reads > 1)
         expect(JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!)).toMatchObject({ idx: 1 })
-    })
-
-    it("shows a step's card again after Back and Next, when the repeated advance sends nothing new", async () => {
-        // The world sends the email once: pressing the first step's Next again (after Back) changes nothing.
-        const mail: MailItem[] = []
-        let sent = false
-        await mountCards('card-email', {
-            mail,
-            onSend: () => {
-                if (sent) return
-                sent = true
-                mail.unshift(email('m-1', 'ada@example.test', 'REF-7 assigned to you'))
-            },
-        })
-        await next()
-        await until(() => byTestId('tour-stage-email') !== null)
-        await act(async () => {
-            byTestId('tour-back')!.click()
-        })
-        await until(() => step() === '1')
-        await next()
-        await until(() => byTestId('tour-stage-email') !== null)
-        expect(byTestId('tour-stage-email')!.textContent).toContain('REF-7')
-        expect(missTargets()).toEqual([])
     })
 
     it("reads the first step's baseline from the world the start built, not the one before it", async () => {
@@ -1384,7 +1476,7 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
             root.unmount()
             container.remove()
             window.localStorage.removeItem('app-simulator-tour-fast')
-            driver.setDriverSpeed(1)
+            setDriverSpeed(1)
         })
         // Started outside `act`, as a real click is: React renders the reset on its own schedule, after the start's
         // promise chain has reached the first step (inside `act` the render would come first and prove nothing).
@@ -1415,5 +1507,270 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         expect(byTestId('tour-stage-email')).not.toBeNull()
         await until(() => step() === '2')
         expect(byTestId('tour-stage-email')).toBeNull()
+    })
+})
+
+describe('useTours, what a miss shows and what the bar is (safeinsights/sssb#615, #625, #626)', () => {
+    const byTestId = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+    const all = (testId: string) => [...document.querySelectorAll<HTMLElement>(`[data-testid="${testId}"]`)]
+    const step = () => byTestId('tour-progress')?.getAttribute('data-step') ?? null
+    const stepMisses = () => byTestId('tour-bar')?.getAttribute('data-step-misses') ?? null
+    async function until(done: () => boolean, ms = 12_000) {
+        const deadline = Date.now() + ms
+        while (!done() && Date.now() < deadline) await act(() => sleep(25))
+    }
+
+    async function mountTour(tourId: string) {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        window.localStorage.setItem('app-simulator-tour-fast', 'true')
+        const handle = {} as { current: ToursHandle }
+        function Probe() {
+            handle.current = useTours()
+            return (
+                <>
+                    <button type="button" data-testid="app-go" />
+                    {handle.current.overlay}
+                </>
+            )
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={messages}>
+                    <MantineProvider>
+                        <Probe />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        unmounts.push(() => {
+            root.unmount()
+            container.remove()
+            window.localStorage.removeItem('app-simulator-tour-fast')
+            setDriverSpeed(1)
+        })
+        await act(async () => {
+            handle.current.tab!.onStart(tourId)
+        })
+        return handle
+    }
+
+    it('hides misses from the viewer by default, scopes them to the step, and always counts them', async () => {
+        const handle = await mountTour('missy')
+        expect(handle.current.tab!.showProblems).toBe(false)
+        await until(() => stepMisses() === '2')
+        // Counted for CI, named to no one.
+        expect(stepMisses()).toBe('2')
+        expect(all('tour-miss')).toHaveLength(0)
+
+        // The next step has one of its own: the first step's two are not the bar's to count now.
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => step() === '2' && stepMisses() === '1')
+        expect(stepMisses()).toBe('1')
+        expect(all('tour-miss')).toHaveLength(0)
+
+        // An author who turns problems on sees the step's own, and the preference is kept.
+        await act(async () => {
+            handle.current.tab!.onShowProblemsChange(true)
+        })
+        expect(all('tour-miss').map((node) => node.textContent)).toEqual(['Not found (click): #nope-c'])
+        expect(window.localStorage.getItem('app-simulator-tour-problems')).toBe('true')
+
+        // The report counts all three, and lists them only while problems are shown.
+        await act(async () => {
+            byTestId('tour-exit')!.click()
+        })
+        expect(byTestId('tour-report')!.getAttribute('data-misses')).toBe('3')
+        expect(all('tour-report-miss')).toHaveLength(3)
+        await act(async () => {
+            handle.current.tab!.onShowProblemsChange(false)
+        })
+        expect(byTestId('tour-report')!.getAttribute('data-misses')).toBe('3')
+        expect(all('tour-report-miss')).toHaveLength(0)
+        expect(byTestId('tour-report')!.textContent).toContain('Tour finished: 2 steps.')
+        expect(byTestId('tour-report')!.textContent).not.toContain('missing')
+    }, 40_000)
+
+    it('keeps the bar one height, with its hints in a strip above it and every colour a token', async () => {
+        await mountTour('lit')
+        await until(() => step() === '1' && byTestId('tour-spotlight')?.getAttribute('data-shown') === 'true')
+        const bar = byTestId('tour-bar')!
+        expect(bar.style.height).toBe('var(--sssb-tour-bar-height, 76px)')
+        expect(bar.style.background).toContain('var(--sssb-tour-bar-bg, #1a1b1e)')
+        expect(bar.style.color).toBe('var(--sssb-tour-bar-fg, #f8f9fa)')
+        expect(byTestId('tour-spotlight')!.style.background).toContain('var(--sssb-tour-scrim, rgba(16,30,42,0.66))')
+        expect(byTestId('tour-strip')).toBeNull()
+
+        // The viewer wanders off: the hint is in the strip, never in the narration's box, and the bar is as it was. Past
+        // the poll after the step's script ended, so the move is the viewer's, never the tour's own (#527).
+        await act(() => sleep(900))
+        window.location.hash = '#elsewhere'
+        await until(() => byTestId('tour-derailed') !== null)
+        const hint = byTestId('tour-derailed')!
+        expect(hint.closest('[data-testid="tour-strip"]')).not.toBeNull()
+        expect(byTestId('tour-narration')!.parentElement!.contains(hint)).toBe(false)
+        expect(byTestId('tour-strip')!.style.bottom).toBe('100%')
+        expect(byTestId('tour-strip')!.style.position).toBe('absolute')
+        expect(bar.style.height).toBe('var(--sssb-tour-bar-height, 76px)')
+        window.location.hash = ''
+    })
+
+    it('keeps the page clear under the bar by its measured height, else the same token', async () => {
+        await mountTour('lit')
+        await until(() => step() === '1')
+        expect(document.body.style.paddingBottom).toBe(
+            'calc(var(--sssb-tour-clearance, var(--sssb-tour-bar-height, 76px)) + 24px)',
+        )
+        await act(async () => {
+            byTestId('tour-exit')!.click()
+        })
+        // The tour ended with nothing holding the focus: the report's Dismiss takes it, never the page.
+        expect(document.activeElement?.getAttribute('data-testid')).toBe('tour-report-dismiss')
+        await act(async () => {
+            byTestId('tour-report-dismiss')!.click()
+        })
+        expect(document.body.style.paddingBottom).toBe('')
+    })
+})
+
+describe('useTours, the cast switcher keeps its tiles the same (safeinsights/sssb#617)', () => {
+    const byTestId = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
+    async function until(done: () => boolean, ms = 8_000) {
+        const deadline = Date.now() + ms
+        while (!done() && Date.now() < deadline) await act(() => sleep(25))
+    }
+
+    it('has the current-person line on every tile, hidden where it does not apply, and breaks an address at @ and dots', async () => {
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        window.localStorage.setItem('app-simulator-tour-fast', 'true')
+        const row = (id: string) => ({
+            key: `person:${id}`,
+            name: id,
+            email: `${id}.longname@example.test`,
+            role: 'member',
+            tenantSlug: 'harbor',
+            status: 'active' as const,
+            hasAccount: true,
+            unreadMail: 0,
+        })
+        const people = [row('person-a'), row('person-b')]
+        const handle = {} as { current: ToursHandle }
+        function Probe() {
+            handle.current = useTours({
+                stage: { people: () => people, viewpoint: () => 'person:person-b', select: async () => true },
+            })
+            return <>{handle.current.overlay}</>
+        }
+        const container = document.createElement('div')
+        document.body.append(container)
+        const root = createRoot(container)
+        await act(async () => {
+            root.render(
+                <NextIntlClientProvider locale="en" messages={messages}>
+                    <MantineProvider>
+                        <Probe />
+                    </MantineProvider>
+                </NextIntlClientProvider>,
+            )
+        })
+        unmounts.push(() => {
+            root.unmount()
+            container.remove()
+            window.localStorage.removeItem('app-simulator-tour-fast')
+            setDriverSpeed(1)
+        })
+        await act(async () => {
+            handle.current.tab!.onStart('cast')
+        })
+        await act(() => sleep(100))
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => byTestId('tour-cast-person-a') !== null)
+
+        const a = byTestId('tour-cast-now-person-a')!
+        const b = byTestId('tour-cast-now-person-b')!
+        // The line is there on both tiles; only the current person's shows.
+        expect(a.textContent).toBe('Now')
+        expect(b.textContent).toBe('Now')
+        expect(a.style.visibility).toBe('hidden')
+        expect(b.style.visibility).toBe('visible')
+        // Every tile is set to its row's height, whoever is current (the e2e spec measures it).
+        for (const person of ['person-a', 'person-b'])
+            expect(byTestId(`tour-cast-${person}`)!.style.height).toBe('100%')
+        // The address reads as itself, with a place to break before the @ and each dot, and never one mid-word.
+        const email = [...byTestId('tour-cast-person-a')!.querySelectorAll('p')].find((node) =>
+            node.textContent?.includes('@'),
+        )!
+        expect(email.textContent).toBe('person-a.longname@example.test')
+        expect(email.querySelectorAll('wbr')).toHaveLength(3)
+        expect(email.style.overflowWrap).toBe('anywhere')
+        expect(email.style.wordBreak).toBe('')
+    })
+})
+
+describe('isOwnPlace', () => {
+    it("takes back from the marker only a place on this page's own origin and scheme, never one Back must not follow", () => {
+        const here = window.location
+        expect(isOwnPlace(here.href)).toBe(true)
+        expect(isOwnPlace(`${here.origin}/somewhere#/route`)).toBe(true)
+        expect(isOwnPlace('javascript:alert(1)')).toBe(false)
+        expect(isOwnPlace('https://elsewhere.example.test/')).toBe(false)
+        expect(isOwnPlace('data:text/html,<p>')).toBe(false)
+        expect(isOwnPlace('not a url')).toBe(false)
+    })
+})
+
+describe('cycleTourFocus', () => {
+    it("moves Tab among the tour's own controls, wrapping, never into the app; a dialog's own trap is left be", () => {
+        document.body.innerHTML = `
+            <button id="app">app</button>
+            <aside data-tour-control><button id="back">back</button><button id="off" disabled>off</button><button id="next">next</button></aside>`
+        const id = () => (document.activeElement as HTMLElement | null)?.id ?? null
+        expect(cycleTourFocus(false)).toBe(true)
+        expect(id()).toBe('back')
+        cycleTourFocus(false)
+        expect(id()).toBe('next')
+        cycleTourFocus(false)
+        expect(id()).toBe('back')
+        cycleTourFocus(true)
+        expect(id()).toBe('next')
+        document.body.insertAdjacentHTML(
+            'beforeend',
+            '<div data-tour-control><div role="dialog"><button id="go">go</button></div></div>',
+        )
+        // With a card up, Tab from outside it goes into it; inside it, the card's own trap decides.
+        cycleTourFocus(false)
+        expect(id()).toBe('go')
+        expect(cycleTourFocus(false)).toBe(false)
+        document.body.replaceChildren()
+    })
+})
+
+describe('cycleTourFocus, what counts as a stop', () => {
+    it('skips what Tab skips: tabindex -1, hidden inputs and controls, and every radio of a group but its checked one', () => {
+        document.body.innerHTML = `
+            <aside data-tour-control>
+                <button id="a">a</button>
+                <button id="skip" tabindex="-1">skip</button>
+                <input type="hidden" id="h" />
+                <button id="gone" style="display: none">gone</button>
+                <input type="radio" name="speed" id="slow" />
+                <input type="radio" name="speed" id="normal" checked />
+                <input type="radio" name="speed" id="fast" />
+                <button id="b">b</button>
+            </aside>`
+        const id = () => (document.activeElement as HTMLElement | null)?.id ?? null
+        const seen: Array<string | null> = []
+        for (let i = 0; i < 4; i += 1) {
+            cycleTourFocus(false)
+            seen.push(id())
+        }
+        expect(seen).toEqual(['a', 'normal', 'b', 'a'])
+        document.body.replaceChildren()
     })
 })

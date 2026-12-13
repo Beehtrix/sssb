@@ -34,7 +34,12 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
       landing) gets its OWN step.
     - **Navigate by clicking real nav**, so a viewer learns how they would get there themselves.
     - **`spotlight` at most one target per step.** It lights after the step's script finishes, so it can point at
-      something the script had to go and reveal.
+      something the script had to go and reveal. When the target is already on screen and everything the script
+      touches is inside it (a form the script fills), it lights first instead, so the viewer watches the typing in the
+      light; that is automatic.
+    - **Open with an opening page** for a tour a newcomer starts cold: `intro: { textKey }` on the tour shows its title,
+      summary, cast, length and your text, with a line on how a tour works, and waits for Start. Back from step 1
+      returns to it.
     - End with "everything you just watched is yours to click now".
 4. **Drive targets**: reuse the `data-testid` already on the element; those are role-named and stable. Add
    `data-tour="…"` ONLY where nothing stable exists, naming the ROLE, not the styling (a testid that carries a row
@@ -47,15 +52,33 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
 6. **Show what the world did, over the app**, rather than sending the viewer into the Simulator panel. A tour may
    declare a `cast` (seed person ids, each with a `roleKey`), the `tabs` it uses and the job kinds it is about
    (`focus: { jobs }`); then:
-    - `['switchTo', 'person-…']` (in `advance` only) shows the cast as tiles and switches person through the
-      Simulator's own path.
+    - **Becoming someone is a step of its own**: `switchTo: { person: 'person-…', reasonKey: 'namespace.key' }` on a
+      step (the switch scene). The cast switcher comes up with that person marked next and your reason under them, and
+      waits; on Next the cursor picks the tile and the switch runs through the Simulator's own path. Its narration says
+      "press Next to switch". A switch step has no `spotlight` and no card. Prefer it: a viewer learns who they become,
+      and why.
+    - `['switchTo', 'person-…']` (in `advance` only) is the quick switch, for one inside an `advance` beside other work.
     - `['showEmail', { to: 'person-…', subject: '…' }]` shows an email the world sent: `to` a seed person id or an
-      address, `subject` a piece of its subject (simulated data, like typed content).
-    - `['showJob', 'kind']` shows a job of that kind, live; follow it with
-      `['expect', '[data-testid="tour-stage-job"][data-status="completed"]']` to wait for its end.
+      address, `subject` a piece of its subject (simulated data, like typed content). `show: { sent: false }` drops its
+      time and `show: { banner: false }` its "simulated email" cue. Its From line is the `mailFrom` your app passes to
+      `DemoShell` and to `SimulatorHost` (`Name <address>`); without it there is none.
+    - `['showJob', 'kind']` shows a job of that kind, live, in the viewer's tenant and, if it belongs to a team, one
+      of theirs; follow it with `['expect', '[data-testid="tour-stage-job"][data-status="completed"]']` to wait for
+      its end.
     - `['showActor', { actor: 'id', titleKey: 'namespace.key', job: 'kind' }]` shows one of the app's actors
-      (`src/app-config/actors.ts`, titled from the app catalog) with its log from the moment the card opens, and the
-      job it works.
+      (`src/app-config/actors.ts`, titled from the app catalog) at work, and the job it works. The tour holds that
+      actor from its start until the card is up, so the card sees the work begin, and no step before the card may wait
+      on that actor's work (put such a wait after the `showActor`). With `job`, the card shows the actor's
+      entries about that job (and any noted entry about no job, such as an error); without it, its work from its first entry about a job until it next finds
+      nothing to do. Follow it with `['expect', '[data-testid="tour-stage-actor"][data-done="true"]']` to wait until
+      that work is done, on either host. An actor built on `serviceTick` or `builderTick` tags its entries already;
+      your own actor's log entries can carry `job` (the job's id) and `idle: true` the same way, and one that tags
+      nothing shows its noted entries, and reports done only when its card's `job` ends.
+    - The email and actor cards show something outside the product, so they are framed as outside it: a badge, the
+      place (the email card's "Email", the actor card's title) and a line on what plays it in the demo.
+      `outside: { placeKey, playedByKey }` on the action rewords the place or the line from your catalog, and
+      `outside: false` drops the frame. To name your product in the badge, override the kit's `simulator.tourOutsideBadge`
+      in your own catalog.
 
     A show action takes only a row its step's own Next made (Back shows the same one again), so put it in the step
     right AFTER the Next that caused it; one that never arrives is a miss, and so is one the engine cannot tell apart
@@ -69,17 +92,61 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
     element the step's Next would click counts as Next, any other click asks whether to leave, Enter is Next and Esc
     offers to leave. A test of your own that clicks the app while a tour runs must leave the tour first (`tour-exit`).
 
-7. **Reload safety** (the server host only, the Simulator on `pnpm dev`): a snapshot restore, a feature-flag flip and a
-   person switch all reload the page there. The engine resumes from a
-   sessionStorage marker written at the `advance` boundary, so anything that reloads belongs in `advance`, and
-   anything in a `script` must be safe to re-run. Writing tours this way from the start costs nothing in the static
-   demo.
+    **Start a tour from your own page** (a "Take the tour" button): `startTour(id)` and `useCanStartTour(id)` from
+    `@sssb/kit/demo-static/tour/start-tour`. Show the button only while `useCanStartTour` answers true: that is only on
+    a page with a simulated host's Simulator, never in a real deployment, where `startTour` does nothing.
+
+    **Back** returns one step. It builds the tour's start world again (its `snapshot`) and replays the tour to that
+    step, every script and every `advance`, at full speed under a "Going back…" veil, so the step's targets are there
+    again whatever the steps after it did (a closed panel, a toggled row, a submission). A replay to a late step takes as
+    long as the world takes to catch up (an actor finishing its job). A tour with no `snapshot` cannot replay: its Back
+    goes back to where the step began and runs its script again, and only to a step whose Next changes nothing; across
+    any other Next it is off. Give every tour a `snapshot`. A replay re-sends what the tour's Nexts send (its mail, its
+    jobs), in the rebuilt world, as the first pass did.
+
+7. **Reload safety.** On the server host (the Simulator on `pnpm dev`) a snapshot restore, a feature-flag flip and a
+   person switch all reload the page. The engine resumes from a sessionStorage marker written at the `advance`
+   boundary, so anything that reloads belongs in `advance`. A `script` whose own navigation remounts the page carries
+   on after the actions it had run, and so does the page a script's link loads (a link the app does not take over ends
+   the script on the page it leaves, so wait there with an `expect` for what the next action needs); after any other
+   reload, or once the page has moved, the script runs from the top, so anything in a `script` must still be safe to
+   re-run. In the static demo the world lives in the page: while a tour runs the browser asks before a reload, and a
+   reload made anyway ends the tour, with a notice, rather than resuming it in a fresh world. Writing tours this way
+   from the start costs nothing in either.
 8. **The gate**: a static-demo spec that runs EVERY registered tour to its last step from `file://` and fails unless
    the end-of-run report is `data-misses="0"`. The app was generated without one, because it had no tours: with
    your first, create `tests/demo-static/tours.spec.ts` from the reference app's
    (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/tests/demo-static/tours.spec.ts`). It iterates the
    registry, so it needs no editing for later tours. Run it with `pnpm build:demo-static && pnpm e2e:demo-static`.
-9. **Watch it yourself** at presentation speed (in the static demo, Simulator → Tours → Start, Fast off) before
-   calling it done. A tour
-   that passes CI can still be unreadable; the fast run proves the selectors, your eyes prove the story. Then check
-   the demo size budget (`pnpm check:demo-size`) and finish with `pnpm verify`.
+   A viewer is shown none of a tour's misses (a target it did not find): they would only see a tour that looks broken. The
+   bar always carries `data-step-misses` (the current step's count) and the report `data-misses` (the run's), which is what
+   the gate reads, and neither names a miss on screen until you turn on the Tours tab's **Show tour problems** (kept in
+   the browser). Turn it on while you write a tour: the bar then names what the step did not find, in a strip above it,
+   and the report lists everything.
+9. **Make the bar look like the app** with the tour's theme tokens: custom properties you set in the app's own stylesheet
+   (on `:root`, say), without `!important`. A property you leave unset takes the tour's own default:
+    - the bar: `--sssb-tour-bar-bg`, `--sssb-tour-bar-fg`, `--sssb-tour-bar-muted`, `--sssb-tour-bar-border`, and
+      `--sssb-tour-bar-height` (default `76px`), the bar's whole height on every step. A longer narration scrolls inside
+      it, and what a step says besides the narration (the derail hint, a miss) sits in a strip above it. The page keeps
+      that much clear under the bar, so size it for two lines of narration and no more (on a screen narrower than 720px
+      the narration takes a row of its own above the buttons, and the bar grows to hold both);
+    - the bar's status lines: `--sssb-tour-status-warn` (the derail hint), `--sssb-tour-status-bad` (a miss) and
+      `--sssb-tour-status-ok` (a clean run), set with the bar's colours, since they are drawn on it;
+    - the page: `--sssb-tour-scrim` (the dim behind a spotlight), `--sssb-tour-halo` (the ring on the target) and
+      `--sssb-tour-cursor-ring` (the click's ring);
+    - the dialogs and cards: `--sssb-tour-dialog-bg`, `--sssb-tour-dialog-fg`, `--sssb-tour-dialog-muted`,
+      `--sssb-tour-dialog-border`, `--sssb-tour-dialog-backdrop`, `--sssb-tour-tile-bg` (the cast switcher's tiles),
+      `--sssb-tour-accent` (the current person's tile), `--sssb-tour-banner-bg` with `--sssb-tour-banner-fg` (the
+      simulated-email banner), and the outside-the-app frame's `--sssb-tour-outside-border` (the dashed border),
+      `--sssb-tour-outside-stripe` (the stripes in its margin), `--sssb-tour-outside-badge-bg` and
+      `--sssb-tour-outside-badge-fg` (the "Outside the app" badge).
+
+10. **Pace.** The viewer picks Slow, Normal or Fast on the Tours tab (and on the tour bar, on a screen wide enough).
+    A tour that should read slower or quicker than the kit's Normal sets its own, in milliseconds at Normal:
+    `pace: { clickRestMs, typeCharMs, dwellMs }` on the tour (the rest after each click, each typed character, and how
+    long a card or the switcher's result stays; 1,100, 40 and 900 by default). The viewer's speed still scales it.
+
+11. **Watch it yourself** at presentation speed (in the static demo, Simulator → Tours → Start, Speed at Normal) before
+    calling it done. A tour
+    that passes CI can still be unreadable; the fast run proves the selectors, your eyes prove the story. Then check
+    the demo size budget (`pnpm check:demo-size`) and finish with `pnpm verify`.

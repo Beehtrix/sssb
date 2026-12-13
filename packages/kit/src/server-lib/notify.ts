@@ -3,6 +3,7 @@ import { getTranslations } from 'next-intl/server'
 import { isJobNotify, type JobNotify, notifiesOn } from '../core/jobs'
 import { DEFAULT_LOCALE, type Locale } from '../core/locale'
 import {
+    appNotificationEmailHtml,
     FRAMEWORK_NOTIFICATION_NAMESPACE,
     type NotificationKind,
     type NotificationPayload,
@@ -104,19 +105,31 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<void> {
             // catalog, so the namespace comes from the copy itself (core/notifications.ts).
             const t = await getTranslations({ locale })
             const ns = copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE
+            const labels = {
+                preview: t(`${ns}.${copy.titleKey}`, copy.values),
+                heading: t(`${ns}.${copy.titleKey}`, copy.values),
+                body: t(`${ns}.${copy.bodyKey}`, copy.values),
+                footer: t(`${FRAMEWORK_NOTIFICATION_NAMESPACE}.emailFooter`),
+            }
+            const action =
+                copy.actionKey && actionUrl
+                    ? { href: actionUrl, label: t(`${ns}.${copy.actionKey}`, copy.values) }
+                    : undefined
+            // The app's template, if it registers one (`notificationEmailHtml`), makes the HTML part from escaped copy;
+            // SSSB's template still makes the plain-text part, from the same copy.
+            const html = appNotificationEmailHtml(
+                { kind: input.kind, locale, labels, ...(action && { action }) },
+                (error) =>
+                    // One line, and only the start of the template's own message: it may quote the copy it was given.
+                    console.warn(
+                        `SSSB notificationEmailHtml failed for "${input.kind}", sent SSSB's template instead: ${(error instanceof Error ? `${error.name}: ${error.message}` : String(error)).replace(/\s+/g, ' ').slice(0, 200)}`,
+                    ),
+            )
             await sendTemplate(deps.email, {
                 to,
                 subject: t(`${ns}.${copy.subjectKey}`, copy.values),
-                template: NotificationEmail({
-                    labels: {
-                        preview: t(`${ns}.${copy.titleKey}`, copy.values),
-                        heading: t(`${ns}.${copy.titleKey}`, copy.values),
-                        body: t(`${ns}.${copy.bodyKey}`, copy.values),
-                        footer: t(`${FRAMEWORK_NOTIFICATION_NAMESPACE}.emailFooter`),
-                    },
-                    ...(copy.actionKey &&
-                        actionUrl && { action: { href: actionUrl, label: t(`${ns}.${copy.actionKey}`, copy.values) } }),
-                }),
+                template: NotificationEmail({ labels, ...(action && { action }) }),
+                ...(html !== undefined && { html }),
             })
         })
     }

@@ -476,9 +476,9 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 194 subpaths your app may
+lists the 195 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 161 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 169 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -565,23 +565,52 @@ a lint fence enforces the direction. Each module there is the app-side half of o
 An app with no extra subject fields writes `export type AppSubjectFields = Record<never, never>` in `abilities.ts`, as
 `apps/starter` does: the framework's `AbilitySubject` intersects it, so it may be an interface, a type alias or a mapped type.
 `audit.ts` may also export the audit list's `auditVerbGroups` and, under a fixed org source, `auditListSubject`
-("Showing the audit trail").
+("Showing the audit trail"). `notifications.ts` may also export `notificationChannels`, the channels the app delivers
+on, and `notificationEmailHtml`, the app's own HTML for every notification email (SSSB's kinds included), which it is
+handed already translated and escaped and which serves the server and the static demo alike (the app guide, "UI").
 
 **Tours** (`tours.ts`, `/sssb:new-tour`) drive your real screens with a ghost cursor; the actions are
 `@sssb/kit/demo-static/tour/contracts`'s `TourAction`. Beyond clicks, typing and waits, a tour can put a card over the
 blurred app, its **stage**, showing what the world did: `['switchTo', personId]` (in an `advance`, a person from the
 tour's `cast`), `['showEmail', { to, subject? }]` (an email the world sent: `to` a seed person id or an address,
 `subject` a piece of the subject), `['showJob', kind]` (a job of that kind, followed live) and
-`['showActor', { actor, titleKey, job? }]` (one of your `actors.ts` actors, its log from the moment the card opens, and
-with `job` the job it works). A show action takes only a row its step's own Next made (by its place in the list, never its
+`['showActor', { actor, titleKey, job? }]` (one of your `actors.ts` actors at work: one piece of its work, held until its card is up so the card sees it
+from its start, with `job` the job it works, and `data-done="true"` on the card once that work has ended; so no step
+before an actor's card may wait on that actor's work). A tour may open on an **intro page** (`intro: { textKey }`: its title, cast, length and a
+line on how a tour works, waiting for Start), and a step may be a **switch scene** (`switchTo: { person, reasonKey }`:
+the cast switcher says who the viewer becomes and why, and the cursor picks only after Next), which `/sssb:new-tour`
+recommends over the quick `['switchTo', personId]` beside other work in an `advance`. A show action takes only a row its step's own Next made (by its place in the list, never its
 time; Back shows the same one again), so show a thing in the step right after the Next that caused it; one that never
 arrives, or that the engine cannot tell apart (a Next that reset the world), is a miss. A card stays until the step ends (in an `advance`, until that script ends), and a step with a card has no
 `spotlight`. Both of SSSB's hosts give the engine the world it reads (`useTours`' `stage`: `people`, `viewpoint`,
-`select`, `mail` and `jobs`, the Simulator's own data and paths), so there is nothing to wire. `hideSimulator: true`
+`select`, `mail` and `jobs`, the Simulator's own data and paths), so there is nothing to wire but one prop:
+`mailFrom="Your Product <support@your.domain>"` on `DemoShell` and on `SimulatorHost` gives the email card its From
+line (with none, it has none). Your own page starts a tour with `startTour(id)` and `useCanStartTour(id)` from
+`@sssb/kit/demo-static/tour/start-tour` (show its button only while `useCanStartTour(id)` is true). `hideSimulator: true`
 hides the Simulator's pill while the tour runs (the tour bar's Simulator button opens the panel). While a tour runs, a
 shield keeps the viewer's clicks and keys off the app and the panel: a click on what the step's Next would click is
 Next, any other asks whether to leave, Enter is Next and Esc offers to leave; a test of your own that clicks the app
 mid-tour must leave the tour first (`tour-exit`).
+
+The email and actor cards show something outside your product, so each is drawn in an **outside-the-app frame**: a
+dashed, striped border, an "Outside the app" badge, the place (the email's "Email", the actor's title) and a line on
+what plays it in the demo. It is on unless the action says `outside: false`; `outside: { placeKey, playedByKey }`
+rewords the place or the line from your catalog, and overriding the kit's `simulator.tourOutsideBadge` in your own
+catalog names your product in the badge. The email card also takes `show: { sent: false, banner: false }` to drop its Sent
+time and its "simulated email" banner, and prints To (and From) as `Name <address>`. The frame's colours are theme
+tokens, which you set in your own stylesheet on `:root` without `!important`: `--sssb-tour-outside-border` (the dashed
+border), `--sssb-tour-outside-stripe` (the stripes in its margin), `--sssb-tour-outside-badge-bg` and
+`--sssb-tour-outside-badge-fg`; the rest of the tour's tokens (the bar, the dim, the halo, the dialogs) are in
+`/sssb:new-tour`.
+
+A step's `spotlight` dims the page around its target through a hole in one dim layer, so the target is never restyled
+or lifted and shows whatever stacking context it sits in; the light fades between targets, and glides only between two
+close ones already in view. Before it touches or lights anything, the ghost brings it into view the least it takes: no
+scroll when it is already visible below any fixed or sticky header and above the tour bar, otherwise one move. A
+target the tour bar covers (one stuck to the foot of the viewport) is a miss, and the ghost never presses one; so is a
+spotlit target something of the app's covers. While a tour runs, the bar's height is the CSS custom property
+`--sssb-tour-clearance` on `:root` (removed when it ends), so a footer of your own that sticks to the bottom of the
+viewport can sit above the bar: `bottom: var(--sssb-tour-clearance, 0px)`.
 
 **To add a feature slice**: run `/sssb:new-slice` (and the per-capability scaffolds `/sssb:new-entity`,
 `/sssb:new-job`, `/sssb:new-actor`, `/sssb:new-notification-kind`, `/sssb:new-webhook-event`, `/sssb:new-tour`,

@@ -1,6 +1,15 @@
 'use client'
 
-import { Box, Group, SegmentedControl, Stack, Text, UnstyledButton, VisuallyHidden } from '@mantine/core'
+import {
+    Box,
+    type FloatingPosition,
+    Group,
+    SegmentedControl,
+    Stack,
+    Text,
+    UnstyledButton,
+    VisuallyHidden,
+} from '@mantine/core'
 import { useFormatter, useLocale, useTranslations } from 'next-intl'
 import type { CSSProperties, KeyboardEvent, PointerEvent, ReactNode } from 'react'
 import { useEffect, useRef, useState } from 'react'
@@ -77,6 +86,72 @@ function readStoredTab(validIds: string[]): string {
 function readCoachDismissed(): boolean {
     if (typeof window === 'undefined') return true
     return window.localStorage.getItem(COACH_KEY) === 'true'
+}
+
+/**
+ * Where the first-visit coachmark sits, as a side of the pill and an alignment along it (Mantine's floating positions:
+ * `'top'`, `'top-start'`, `'top-end'`, `'left'`, and so on). The default is `'top-end'`: above the pill, right edges
+ * level. The pill is fixed at the viewport's bottom-right corner, 76 px up from the bottom edge, so the sides with room
+ * are `top` and `left`; a placement that would put the coachmark off the screen (every `right` one, and a `bottom` one,
+ * which has less than 76 px under the pill) is moved back on, over the pill.
+ */
+export type CoachmarkPlacement = FloatingPosition
+
+/** What the coachmark does: sit at a `placement`. */
+export interface CoachmarkOptions {
+    placement: CoachmarkPlacement
+}
+
+/**
+ * An app's say over the Simulator's first-visit coachmark (safeinsights/sssb#544): `{ placement }` moves it, `false`
+ * shows none, and a function answers either for the route the viewer is on, so an app can turn it off, or move it, on
+ * the pages where it covers the app's own layout. The function is called while the panel renders, so it takes no hooks
+ * and does no work. Its `route` is the host's own form: the server host passes the page's pathname as the router holds
+ * it (`/en/dashboard`, locale prefix included, no query); the static demo passes the hash without its `#/`, query
+ * included (`dashboard`, `tickets/T-7?tab=notes`). Left out, the coachmark is where it always was. Dismissing it, or
+ * opening the panel, still ends it for good, wherever it sat.
+ */
+export type CoachmarkSetting = CoachmarkOptions | false | ((route: string) => CoachmarkOptions | false)
+
+const DEFAULT_COACHMARK_PLACEMENT: CoachmarkPlacement = 'top-end'
+/** The space between the pill and a coachmark beside it, and the least it keeps from the viewport's edge. */
+const COACHMARK_GAP = 14
+const COACHMARK_EDGE = 8
+
+/** Where a coachmark of `box`'s size goes for a placement around the pill, kept on the screen. Pure: it measures nothing. */
+function coachmarkPosition(
+    placement: CoachmarkPlacement,
+    pill: { left: number; top: number; width: number; height: number },
+    box: { width: number; height: number },
+    view: { width: number; height: number },
+): { left: number; top: number } {
+    const [side, align] = placement.split('-')
+    // Above or below the pill, aligned along its width; otherwise beside it, aligned along its height.
+    const stacked = side === 'top' || side === 'bottom'
+    const pillRight = pill.left + pill.width
+    const pillBottom = pill.top + pill.height
+    let left: number
+    let top: number
+    if (stacked) {
+        top = side === 'top' ? pill.top - COACHMARK_GAP - box.height : pillBottom + COACHMARK_GAP
+        left =
+            align === 'start'
+                ? pill.left
+                : align === 'end'
+                  ? pillRight - box.width
+                  : pill.left + (pill.width - box.width) / 2
+    } else {
+        left = side === 'left' ? pill.left - COACHMARK_GAP - box.width : pillRight + COACHMARK_GAP
+        top =
+            align === 'start'
+                ? pill.top
+                : align === 'end'
+                  ? pillBottom - box.height
+                  : pill.top + (pill.height - box.height) / 2
+    }
+    const within = (value: number, size: number, room: number) =>
+        Math.max(COACHMARK_EDGE, Math.min(value, room - size - COACHMARK_EDGE))
+    return { left: within(left, box.width, view.width), top: within(top, box.height, view.height) }
 }
 
 /**
@@ -198,6 +273,8 @@ export function SimulatorPanel({
     notices = [],
     focus,
     expandRequest,
+    coachmark,
+    route = '',
 }: {
     people: Person[]
     viewpoint: string | null
@@ -236,6 +313,11 @@ export function SimulatorPanel({
     focus?: SimulatorFocus | undefined
     /** Each change opens or closes the panel, as the pill or Hide would (the tour bar's Simulator button). */
     expandRequest?: number | undefined
+    /** Where the first-visit coachmark sits, or `false` for none, or a function of `route` answering either
+     *  (`CoachmarkSetting`). Left out: above the pill, right edges level, on every route. */
+    coachmark?: CoachmarkSetting | undefined
+    /** The route the viewer is on, for a `coachmark` function, in the host's own form (`CoachmarkSetting` says which). */
+    route?: string | undefined
 }) {
     const t = useTranslations('simulator')
     const format = useFormatter()
@@ -319,6 +401,13 @@ export function SimulatorPanel({
     const pillRef = useRef<HTMLButtonElement | null>(null)
     const collapseRef = useRef<HTMLButtonElement | null>(null)
     const focusAfterToggle = useRef(false)
+    // The coachmark: what the app's setting says for this route, and (off the default spot) where that puts it.
+    const coachSetting = typeof coachmark === 'function' ? coachmark(route) : coachmark
+    const coachPlacement = coachSetting === false ? null : (coachSetting?.placement ?? DEFAULT_COACHMARK_PLACEMENT)
+    const coachRef = useRef<HTMLElement | null>(null)
+    const [coachSpot, setCoachSpot] = useState<{ placement: CoachmarkPlacement; left: number; top: number } | null>(
+        null,
+    )
     const prevUnread = useRef(totalUnread)
 
     useEffect(() => {
@@ -360,6 +449,43 @@ export function SimulatorPanel({
         }
         prevUnread.current = totalUnread
     }, [totalUnread, collapsed])
+
+    // A coachmark off its default spot is placed by measuring the pill (its width moves with its label and badge) and
+    // itself, so it is hidden until it has a spot. The default needs none: it keeps the fixed offsets it always had.
+    const coachVisible = hydrated && !coachDismissed && collapsed && focus?.pill !== 'hidden' && coachPlacement !== null
+    useEffect(() => {
+        if (!coachVisible || coachPlacement === null || coachPlacement === DEFAULT_COACHMARK_PLACEMENT) return
+        const place = () => {
+            const pillEl = pillRef.current
+            const box = coachRef.current
+            if (!pillEl || !box) return
+            // The visible viewport: the root's client box leaves out a scrollbar, which `innerWidth` includes.
+            const root = document.documentElement
+            const spot = coachmarkPosition(
+                coachPlacement,
+                pillEl.getBoundingClientRect(),
+                box.getBoundingClientRect(),
+                { width: root.clientWidth || window.innerWidth, height: root.clientHeight || window.innerHeight },
+            )
+            setCoachSpot((prev) =>
+                prev && prev.placement === coachPlacement && prev.left === spot.left && prev.top === spot.top
+                    ? prev
+                    : { placement: coachPlacement, ...spot },
+            )
+        }
+        place()
+        window.addEventListener('resize', place)
+        // A scrollbar appearing after a client navigation moves the fixed pill without a `resize`, and a web font
+        // arriving re-wraps the bubble: watch the pill, the bubble and the page's own box.
+        const observer = typeof ResizeObserver === 'undefined' ? null : new ResizeObserver(place)
+        if (pillRef.current) observer?.observe(pillRef.current)
+        if (coachRef.current) observer?.observe(coachRef.current)
+        observer?.observe(document.documentElement)
+        return () => {
+            window.removeEventListener('resize', place)
+            observer?.disconnect()
+        }
+    }, [coachVisible, coachPlacement, totalUnread, locale])
 
     useEffect(() => {
         if (!focusAfterToggle.current) return
@@ -472,15 +598,20 @@ export function SimulatorPanel({
     const pill =
         collapsed && focus?.pill !== 'hidden' ? (
             <>
-                {hydrated && !coachDismissed ? (
+                {hydrated && !coachDismissed && coachPlacement !== null ? (
                     <Box
                         component="aside"
+                        ref={coachRef}
                         aria-label={t('pillLabel')}
                         data-testid="simulator-coachmark"
+                        data-placement={coachPlacement}
                         style={{
                             position: 'fixed',
-                            bottom: 132,
-                            right: 16,
+                            ...(coachPlacement === DEFAULT_COACHMARK_PLACEMENT
+                                ? { bottom: 132, right: 16 }
+                                : coachSpot?.placement === coachPlacement
+                                  ? { left: coachSpot.left, top: coachSpot.top, width: 'max-content' }
+                                  : { left: 0, top: 0, width: 'max-content', visibility: 'hidden' }),
                             zIndex: 1000,
                             maxWidth: 250,
                             background: '#1a1b1e',
@@ -701,13 +832,20 @@ export function SimulatorPanel({
             </Group>
             {/* The sticky aside is viewport-height, so this box really scrolls — it needs to be
                 keyboard-focusable (scrollable-region-focusable) for arrow-key scrolling. While
-                dragging the seam, pointerEvents:none lets the capture ride over the mail iframe. */}
+                dragging the seam, pointerEvents:none lets the capture ride over the mail iframe. Its foot keeps
+                clear of a running tour's bar (`--sssb-tour-clearance`, safeinsights/sssb#634), so its last row can
+                scroll above the bar rather than sit under it. */}
             <Box
-                p="sm"
                 role="region"
                 aria-label={t('panelTitle')}
                 tabIndex={0}
-                style={{ flex: 1, overflowY: 'auto', pointerEvents: dragging ? 'none' : undefined }}
+                style={{
+                    flex: 1,
+                    overflowY: 'auto',
+                    padding: 'var(--mantine-spacing-sm)',
+                    paddingBottom: 'calc(var(--mantine-spacing-sm) + var(--sssb-tour-clearance, 0px))',
+                    pointerEvents: dragging ? 'none' : undefined,
+                }}
             >
                 {showing('people') ? (
                     <>

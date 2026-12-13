@@ -5,11 +5,18 @@ import { useForm } from '@mantine/form'
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
 import { normalizeDisplayName } from '@sssb/kit/core/greeting'
+import { startTour, useCanStartTour } from '@sssb/kit/demo-static/tour/start-tour'
+
+/** The tour the welcome screen offers: the desk's whole story. */
+const WELCOME_TOUR = 'ticket-end-to-end'
 
 /** Router-agnostic screen: no Next imports, usable from app routes, Ladle, and the static demo shell. */
 export function WelcomeScreen({ dashboardHref }: { dashboardHref?: string }) {
     const t = useTranslations('welcome')
     const [greeted, setGreeted] = useState<string | null>(null)
+    // Only where a simulated host's tour engine is mounted (the static demo, the server's Simulator); never in a real
+    // deployment, where nothing could run it.
+    const canTour = useCanStartTour(WELCOME_TOUR)
     const form = useForm({
         initialValues: { name: '' },
         validate: {
@@ -26,6 +33,13 @@ export function WelcomeScreen({ dashboardHref }: { dashboardHref?: string }) {
                     <Badge variant="default">{t('badge')}</Badge>
                 </Group>
                 <Text c="gray.7">{t('subtitle')}</Text>
+                {canTour ? (
+                    <Group>
+                        <Button variant="light" data-testid="welcome-take-tour" onClick={() => startTour(WELCOME_TOUR)}>
+                            {t('takeTour')}
+                        </Button>
+                    </Group>
+                ) : null}
                 <Card withBorder padding="lg" radius="md">
                     <form onSubmit={form.onSubmit(({ name }) => setGreeted(normalizeDisplayName(name)))}>
                         <Stack>

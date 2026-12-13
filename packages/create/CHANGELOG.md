@@ -1,5 +1,20 @@
 # @sssb/create
 
+## 0.25.0
+
+### Minor Changes
+
+- Tour actor card and pace: an actor held until its card is up, one piece of work, a done signal, and Slow, Normal or Fast
+- Tours: an opening page, switch scenes, and starting a tour from the app
+
+### Patch Changes
+
+- The starter's static-demo budget is 1130000
+- Tour Back replays across a Next that changed the world, and a static demo's reload ends a tour
+- Tour fixes from a whole-branch review: takeovers, reloads, Back, the light, and keyboard and screen-reader reach
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.25.0/docs/releases/v0.25.0.md
+
 ## 0.24.0
 
 ### Patch Changes
