@@ -13898,6 +13898,16 @@ here:
   Rejected: A, a snapshot per step (every app would supply capture and restore for its rows); J1's light Back to every
   step whose Next changes nothing (it strands the showcase's own tours); making each script restore the state it needs
   (a script has no "click only if closed", so a toggle cannot be made safe to re-run).
+- **On a host whose world outlives a reload, a replay waits 1.5 s after each advance it replays, and stops dead once the
+  page starts to unload** (the review's second Fable pass). A click there can make a request whose answer reloads the
+  page (the held-jobs flag, a person's row), and only a switch and a world start hand the engine a promise that never
+  settles; at replay speed the next step would otherwise run on the document being replaced, and its marker move past a
+  step whose script never ran on the new one. The marker already points past the advance, so the new page carries on.
+  The static demo, which never reloads, waits nothing. Rejected: a host-side "a reload is coming" signal on
+  `TourStageSource` (a contract change in a file another slice owned, for the same effect); no wait (a replay through
+  the flag's step would lose the step after it). A replay also waits, at most 5 s, for a host that has just reloaded to
+  have its people before a switch, and Next does the same; Back from the first step rebuilds the start world before the
+  opening page, where the tour can.
 - **The driver's `panel` action takes a panel as open only when it is shown.** A collapsed panel keeps its element in
   the page, hidden, while a tab keeps running behind the pill (the Actors tab's frames), so the action took it for open,
   pressed a hidden tab, and never opened it. Forward play never meets it (no step opens the panel after a collapse); a

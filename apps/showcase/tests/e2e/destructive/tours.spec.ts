@@ -127,7 +127,7 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
 // back to, as the person the story had become, with nothing missed.
 for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-end')) {
     test('Back replays the tour across its reloads, and lands on the step it went back to', async ({ page }) => {
-        test.setTimeout(240_000)
+        test.setTimeout(420_000)
         await signInAs(page, 'person-staff')
         await page.goto('/en/dashboard')
         await openSimulatorPanel(page)
@@ -153,6 +153,18 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
         await page.getByTestId('tour-back').click()
         await onStep(3)
         await expect(page.getByTestId('signed-in-as')).toContainText('Dana Okoye')
+
+        // On past step 7's Next, a click that flips the held-jobs flag, whose request reloads the page. Back from step 9
+        // replays across that reload too: the replay waits out the click's reload rather than run on, and the step it
+        // lands on finds its analyze button.
+        for (const step of [3, 4, 5, 6, 7, 8]) {
+            await onStep(step)
+            await page.getByTestId('tour-next').click()
+        }
+        await onStep(9)
+        await page.getByTestId('tour-back').click()
+        await onStep(8)
+        await expect(page.locator('[data-tour="analyze-bundle"]')).toBeVisible()
 
         await page.getByTestId('tour-exit').click()
         await expect(page.getByTestId('tour-report')).toHaveAttribute('data-misses', '0')
