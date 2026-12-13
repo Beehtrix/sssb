@@ -1,7 +1,7 @@
 import { auth, db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
 import { hasStanding } from '@sssb/kit/core/roles'
-import { recordAuditEvent } from '@sssb/kit/db/audit'
+import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { deleteTicket, ticketForOrg } from '@/domain/db/tickets'
 import { applyTicketChanges, type TicketChanges } from '@/domain/ticket-changes'
 import { isTicketStatus } from '@/domain/tickets'
@@ -101,18 +101,18 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
         const ticket = await ticketForOrg(db, tenantId, orgId, id)
         if (!ticket) return Response.json({ error: 'not found' }, { status: 404 })
 
-        const removed = await deleteTicket(db, tenantId, orgId, id)
+        const removed = await deleteTicket(db, tenantId, orgId, id, (trx) =>
+            // The audit event OUTLIVES the row — which is the whole reason the audit log is its own table.
+            // Recorded in the transaction that deletes it, so the two happen together or not at all.
+            recordAuditEventIn(db, trx, {
+                orgId,
+                actorUserId: user.id,
+                action: 'ticket.deleted',
+                subjectType: 'Ticket',
+                subjectId: id,
+            }),
+        )
         if (removed === 0) return Response.json({ error: 'not found' }, { status: 404 })
-        // The audit event OUTLIVES the row — which is the whole reason the audit log is its own table.
-        // Recorded after the delete commits, so it can only ever describe something that happened.
-        await recordAuditEvent(db, {
-            tenantId,
-            orgId,
-            actorUserId: user.id,
-            action: 'ticket.deleted',
-            subjectType: 'Ticket',
-            subjectId: id,
-        })
         return Response.json({ deleted: id })
     })
 }

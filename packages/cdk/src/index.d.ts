@@ -157,6 +157,14 @@ export interface SssbAppProps {
      */
     readonly responseHeadersPolicy?: cdk.interfaces.aws_cloudfront.IResponseHeadersPolicyRef
     /**
+     * Let a machine caller send its service token as `Authorization: Bearer` through the distribution (default false).
+     * CloudFront replaces that header with its own signature on the way to the server, so such a token never arrives;
+     * with this on, the viewer-request function copies it first into `x-sssb-service-token`, the header the kit reads.
+     * For a counterparty whose system you cannot change: a new one sends `x-sssb-service-token` itself. It grants
+     * nothing, since any caller may send that header.
+     */
+    readonly serviceTokenFromBearer?: boolean
+    /**
      * Run the app's scheduled work: an EventBridge rule that POSTs the app's cron route with the webhook secret, by
      * invoking the server directly. Left out, nothing in the deployment ticks it.
      */

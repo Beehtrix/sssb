@@ -1,6 +1,6 @@
 import { auth, db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
-import { recordAuditEvent } from '@sssb/kit/db/audit'
+import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { orgIdForSlug } from '@sssb/kit/db/org-lookup'
 import { tenantIdForSlug } from '@sssb/kit/db/tenant-lookup'
 import { deleteEndpoint, endpointForOrg, setEndpointEnabled } from '@sssb/kit/db/webhooks'
@@ -41,15 +41,15 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         const { tenantId, orgId } = await activeOrg(user)
         authorize(user, orgId, 'update', { type: 'WebhookEndpoint', orgId })
         await requireEndpoint(tenantId, orgId, id)
-        await setEndpointEnabled(db, tenantId, id, enabled)
-        await recordAuditEvent(db, {
-            tenantId,
-            orgId,
-            actorUserId: user.id,
-            action: enabled ? 'webhook-endpoint.enabled' : 'webhook-endpoint.disabled',
-            subjectType: 'WebhookEndpoint',
-            subjectId: id,
-        })
+        await setEndpointEnabled(db, tenantId, id, enabled, (trx) =>
+            recordAuditEventIn(db, trx, {
+                orgId,
+                actorUserId: user.id,
+                action: enabled ? 'webhook-endpoint.enabled' : 'webhook-endpoint.disabled',
+                subjectType: 'WebhookEndpoint',
+                subjectId: id,
+            }),
+        )
         return Response.json({ id, enabled })
     })
 }
@@ -63,15 +63,15 @@ export async function DELETE(request: Request, context: { params: Promise<{ id: 
         const { tenantId, orgId } = await activeOrg(user)
         authorize(user, orgId, 'delete', { type: 'WebhookEndpoint', orgId })
         await requireEndpoint(tenantId, orgId, id)
-        await deleteEndpoint(db, tenantId, id)
-        await recordAuditEvent(db, {
-            tenantId,
-            orgId,
-            actorUserId: user.id,
-            action: 'webhook-endpoint.deleted',
-            subjectType: 'WebhookEndpoint',
-            subjectId: id,
-        })
+        await deleteEndpoint(db, tenantId, id, (trx) =>
+            recordAuditEventIn(db, trx, {
+                orgId,
+                actorUserId: user.id,
+                action: 'webhook-endpoint.deleted',
+                subjectType: 'WebhookEndpoint',
+                subjectId: id,
+            }),
+        )
         return Response.json({ id })
     })
 }

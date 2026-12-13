@@ -1,7 +1,7 @@
 import { auth, db, storage } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
 import { ATTACHMENT_MAX_BYTES, isAttachmentKind, sanitizeFilename } from '@/domain/attachments'
-import { recordAuditEvent } from '@sssb/kit/db/audit'
+import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { createAttachment, listAttachments } from '@/domain/db/attachments'
 import { resolveOrgContext } from '../org-context'
 import { readJsonObject, withPortErrors } from '../respond'
@@ -79,26 +79,29 @@ export async function POST(request: Request): Promise<Response> {
             maxBytes: ATTACHMENT_MAX_BYTES,
             sizeBytes,
         })
-        const { id } = await createAttachment(db, {
-            tenantId,
-            orgId,
-            kind,
-            filename: filename.trim(),
-            contentType: type,
-            storageKey,
-            uploadedByUserId: user.id,
-        })
-        // Audit trail: record the mint. The matching attachment.confirmed event lands when the
-        // browser finalizes the upload — a minted-but-never-confirmed row leaves only this event, which
-        // is exactly the honest record (someone started an upload that never completed).
-        await recordAuditEvent(db, {
-            tenantId,
-            orgId,
-            actorUserId: user.id,
-            action: 'attachment.minted',
-            subjectType: 'Attachment',
-            subjectId: id,
-        })
+        const { id } = await createAttachment(
+            db,
+            {
+                tenantId,
+                orgId,
+                kind,
+                filename: filename.trim(),
+                contentType: type,
+                storageKey,
+                uploadedByUserId: user.id,
+            },
+            (trx, attachment) =>
+                // Audit trail: record the mint. The matching attachment.confirmed event lands when the
+                // browser finalizes the upload — a minted-but-never-confirmed row leaves only this event, which
+                // is exactly the honest record (someone started an upload that never completed).
+                recordAuditEventIn(db, trx, {
+                    orgId,
+                    actorUserId: user.id,
+                    action: 'attachment.minted',
+                    subjectType: 'Attachment',
+                    subjectId: attachment.id,
+                }),
+        )
         return Response.json({ attachmentId: id, upload }, { status: 201 })
     })
 }

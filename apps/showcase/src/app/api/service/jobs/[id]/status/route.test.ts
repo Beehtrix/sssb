@@ -22,12 +22,14 @@ vi.mock('@sssb/kit/authz/authorize', async (importOriginal) => {
     return { ...real, authorize: h.authorize }
 })
 
+const T1 = '10000000-0000-4000-8000-000000000001'
+const O1 = '20000000-0000-4000-8000-000000000001'
 const identity: ServiceIdentity = {
     kind: 'org-service',
     keyId: 'key-frontline',
-    tenantId: 't1',
+    tenantId: T1,
     tenantSlug: 'northwind',
-    orgId: 'o1',
+    orgId: O1,
     orgSlug: 'frontline',
 }
 
@@ -79,15 +81,28 @@ describe('POST /api/service/jobs/[id]/status', () => {
     test("400 when resultKey escapes the caller's ORG namespace", async () => {
         // a planted foreign key would later be signed verbatim by GET /api/jobs — cross-tenant,
         // same-tenant-foreign-org, and off-namespace keys must all die here
-        expect((await post({ status: 'completed', resultKey: 'exports/other-tenant/o1/j.csv' })).status).toBe(400)
-        expect((await post({ status: 'completed', resultKey: 'exports/t1/other-org/j.csv' })).status).toBe(400)
-        expect((await post({ status: 'completed', resultKey: 'exports/t1/j.csv' })).status).toBe(400)
+        expect((await post({ status: 'completed', resultKey: `exports/other-tenant/${O1}/j.csv` })).status).toBe(400)
+        expect((await post({ status: 'completed', resultKey: `exports/${T1}/other-org/j.csv` })).status).toBe(400)
+        expect((await post({ status: 'completed', resultKey: `exports/${T1}/j.csv` })).status).toBe(400)
         expect((await post({ status: 'completed', resultKey: 'secrets/anything' })).status).toBe(400)
+        // An upload of another org's, one still staged, and one of another kind.
+        for (const resultKey of [
+            `machine-uploads/job-artifacts/${T1}/other-org/u/d`,
+            `machine-uploads-staged/job-artifacts/${T1}/${O1}/u`,
+            `machine-uploads/reports/${T1}/${O1}/u/d`,
+        ]) {
+            expect((await post({ status: 'completed', resultKey })).status, resultKey).toBe(400)
+        }
         expect(h.record).not.toHaveBeenCalled()
 
         h.jobForOrg.mockResolvedValue({ id: 'd0000000-0000-4000-8000-000000000001', status: 'running' })
-        const ok = await post({ status: 'completed', resultKey: 'exports/t1/o1/job-1.csv' })
+        const ok = await post({ status: 'completed', resultKey: `exports/${T1}/${O1}/job-1.csv` })
         expect(ok.status).toBe(200)
+        const uploaded = await post({
+            status: 'completed',
+            resultKey: `machine-uploads/job-artifacts/${T1}/${O1}/u/k`,
+        })
+        expect(uploaded.status).toBe(200)
     })
 
     test("404 when the job is absent or another org's", async () => {
@@ -120,10 +135,10 @@ describe('POST /api/service/jobs/[id]/status', () => {
                 kind: 'machine',
                 credential: { kind: 'service-key', id: 'key-frontline' },
                 principalId: 'service-key:frontline',
-                activeOrgId: 'o1',
+                activeOrgId: O1,
             },
             'update',
-            { type: 'Job', orgId: 'o1' },
+            { type: 'Job', orgId: O1 },
         )
     })
 
@@ -157,12 +172,12 @@ describe('POST /api/service/jobs/[id]/status', () => {
         h.jobForOrg.mockResolvedValue({ id: 'd0000000-0000-4000-8000-000000000001', status: 'running' })
         h.record.mockResolvedValue(undefined)
 
-        const response = await post({ status: 'completed', resultKey: 'exports/t1/o1/x.csv', message: 'done' })
+        const response = await post({ status: 'completed', resultKey: `exports/${T1}/${O1}/x.csv`, message: 'done' })
 
         expect(response.status).toBe(200)
         expect(await response.json()).toEqual({ ok: true })
-        expect(h.record).toHaveBeenCalledWith({}, 't1', 'd0000000-0000-4000-8000-000000000001', 'completed', {
-            resultKey: 'exports/t1/o1/x.csv',
+        expect(h.record).toHaveBeenCalledWith({}, T1, 'd0000000-0000-4000-8000-000000000001', 'completed', {
+            resultKey: `exports/${T1}/${O1}/x.csv`,
             error: undefined,
             message: 'done',
         })

@@ -1,5 +1,5 @@
 import { toIso } from '@sssb/kit/db/jobs'
-import type { DbPort } from '@sssb/kit/ports/db'
+import type { Alongside, DbPort } from '@sssb/kit/ports/db'
 
 /** An attachment as its owning team sees it in the list (a signed download URL is added by the route). */
 export interface AttachmentView {
@@ -15,7 +15,7 @@ export interface AttachmentView {
  * Mints a pending attachment row: one tenant-scoped INSERT. `storageKey` is already SERVER-BUILT by the
  * route (`attachments/<tenant>/<uuid>/<name>`); RLS pins tenant_id, so a row can never be planted into
  * another tenant. The row stays `pending` — with no `size_bytes` and out of every list — until confirm
- * proves the upload landed.
+ * proves the upload landed. `alongside` runs in the same transaction, after the write: the place for its audit row.
  */
 export async function createAttachment(
     db: DbPort,
@@ -28,9 +28,10 @@ export async function createAttachment(
         storageKey: string
         uploadedByUserId: string
     },
+    alongside?: Alongside<{ id: string }>,
 ): Promise<{ id: string }> {
-    return db.withTenant(input.tenantId, (trx) =>
-        trx
+    return db.withTenant(input.tenantId, async (trx) => {
+        const attachment = await trx
             .insertInto('attachments')
             .values({
                 tenant_id: input.tenantId,
@@ -42,8 +43,10 @@ export async function createAttachment(
                 uploaded_by_user_id: input.uploadedByUserId,
             })
             .returning('id')
-            .executeTakeFirstOrThrow(),
-    )
+            .executeTakeFirstOrThrow()
+        await alongside?.(trx, attachment)
+        return attachment
+    })
 }
 
 /**
@@ -73,7 +76,8 @@ export async function attachmentForOrg(
  * Finalizes an attachment: records the object's true `size_bytes` (read from storage by the route, never
  * client-declared) and flips `status` to `ready`, scoped to the owning org so a confirm can't touch
  * another team's row. Idempotent — re-confirming an already-ready attachment just rewrites the same
- * values. This is the ONLY UPDATE path (mint → confirm; there is no edit).
+ * values. This is the ONLY UPDATE path (mint → confirm; there is no edit). `alongside` (the confirm's audit row) runs in
+ * the same transaction, only when this call flipped the row.
  */
 export async function confirmAttachment(
     db: DbPort,
@@ -81,9 +85,10 @@ export async function confirmAttachment(
     orgId: string,
     attachmentId: string,
     sizeBytes: number,
+    alongside?: Alongside<{ id: string }>,
 ): Promise<number> {
-    const result = await db.withTenant(tenantId, (trx) =>
-        trx
+    return db.withTenant(tenantId, async (trx) => {
+        const result = await trx
             .updateTable('attachments')
             .set({ status: 'ready', size_bytes: sizeBytes })
             .where('id', '=', attachmentId)
@@ -91,11 +96,13 @@ export async function confirmAttachment(
             // pending-only: a re-confirm after ready is a no-op, so the recorded size can never be
             // silently rewritten once the attachment is live (upload targets also expire — belt+braces)
             .where('status', '=', 'pending')
-            .execute(),
-    )
-    // 1 = flipped pending->ready now; 0 = already ready (idempotent re-confirm — the caller must
-    // not record a second audit event for a write that didn't happen)
-    return Number(result[0]?.numUpdatedRows ?? 0)
+            .executeTakeFirst()
+        // 1 = flipped pending->ready now; 0 = already ready (idempotent re-confirm: no second audit event for a write
+        // that didn't happen)
+        const updated = Number(result.numUpdatedRows)
+        if (updated > 0) await alongside?.(trx, { id: attachmentId })
+        return updated
+    })
 }
 
 /**

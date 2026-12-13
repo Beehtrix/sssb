@@ -7,9 +7,29 @@ import { routing } from '@sssb/kit/i18n/routing'
 // withAuthProxy runs this inside the auth provider's middleware in real mode, which SSSB's auth adapter needs.
 const locales = createMiddleware(routing)
 
-export default withAuthProxy((request) =>
-    isApiRoute(request.nextUrl.pathname) ? NextResponse.next() : locales(request),
-)
+export default withAuthProxy((request) => {
+    const { pathname } = request.nextUrl
+    const served = legacyServicePath(pathname)
+    if (served !== null) {
+        const url = request.nextUrl.clone()
+        url.pathname = served
+        return NextResponse.rewrite(url)
+    }
+    return isApiRoute(pathname) ? NextResponse.next() : locales(request)
+})
+
+/**
+ * The address the desk's job API had before it was this app, for a machine caller whose system cannot be changed
+ * (SSSB's recipe docs/recipes/legacy-machine-api.md): `/api/v1/jobs` and what is under it is served by the `service/`
+ * route of the same shape. A rewrite rather than a route of its own: under `service/` the caller is verified by
+ * `withServiceCaller`, and the cross-site guard, which a machine's request would fail, is not asked for. Null for any
+ * other path.
+ */
+function legacyServicePath(pathname: string): string | null {
+    return pathname === '/api/v1/jobs' || pathname.startsWith('/api/v1/jobs/')
+        ? `/api/service/jobs${pathname.slice('/api/v1/jobs'.length)}`
+        : null
+}
 
 /** `/api` and what is under it; `/apiary` or `/api-docs` is a page like any other. */
 function isApiRoute(pathname: string): boolean {

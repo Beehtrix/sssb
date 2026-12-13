@@ -1,15 +1,17 @@
-import type { DbPort } from '@sssb/kit/ports/db'
+import type { Alongside, DbPort } from '@sssb/kit/ports/db'
 
 /**
  * The fixture's one product write — the tenant-scoped INSERT its inbound-email handler performs, in the
- * same shape a real app's domain module would have it: `db.withTenant()` only, never `getDb()`.
+ * same shape a real app's domain module would have it: `db.withTenant()` only, never `getDb()`. `alongside` runs in the
+ * same transaction, after the insert: the docket's audit row.
  */
 export async function insertDocket(
     db: DbPort,
     input: { tenantId: string; orgId: string; label: string; body: string; createdByUserId: string },
+    alongside?: Alongside<{ id: string }>,
 ): Promise<{ id: string }> {
-    return db.withTenant(input.tenantId, (trx) =>
-        trx
+    return db.withTenant(input.tenantId, async (trx) => {
+        const docket = await trx
             .insertInto('dockets')
             .values({
                 tenant_id: input.tenantId,
@@ -19,8 +21,10 @@ export async function insertDocket(
                 created_by_user_id: input.createdByUserId,
             })
             .returning('id')
-            .executeTakeFirstOrThrow(),
-    )
+            .executeTakeFirstOrThrow()
+        await alongside?.(trx, docket)
+        return docket
+    })
 }
 
 /**
@@ -31,15 +35,17 @@ export async function insertDocket(
 export async function flagDocket(
     db: DbPort,
     input: { tenantId: string; orgId: string; docketId: string },
+    alongside?: Alongside<{ id: string }>,
 ): Promise<boolean> {
-    const row = await db.withTenant(input.tenantId, (trx) =>
-        trx
+    return db.withTenant(input.tenantId, async (trx) => {
+        const row = await trx
             .updateTable('dockets')
             .set({ status: 'flagged' })
             .where('id', '=', input.docketId)
             .where('org_id', '=', input.orgId)
             .returning('id')
-            .executeTakeFirst(),
-    )
-    return row !== undefined
+            .executeTakeFirst()
+        if (row) await alongside?.(trx, row)
+        return row !== undefined
+    })
 }

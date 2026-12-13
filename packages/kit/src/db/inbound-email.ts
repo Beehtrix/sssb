@@ -1,4 +1,4 @@
-import type { DbPort } from '../ports/db'
+import type { Alongside, DbPort } from '../ports/db'
 
 /**
  * DB access for inbound email: the row writes intake performs (insert 'received', update the
@@ -77,20 +77,25 @@ export async function insertInboundEmail(db: DbPort, input: InsertInboundInput):
     )
 }
 
-/** Record an inbound message's final intake outcome (the granted in-place UPDATE under RLS). */
+/**
+ * Record an inbound message's final intake outcome (the granted in-place UPDATE under RLS). `alongside` runs in the same
+ * transaction, after the update: the outcome's audit row.
+ */
 export async function setInboundStatus(
     db: DbPort,
     tenantId: string,
     id: string,
     update: { status: 'handled' | 'unmatched' | 'failed'; handler: string | null; error: string | null },
+    alongside?: Alongside<{ id: string }>,
 ): Promise<void> {
-    await db.withTenant(tenantId, (trx) =>
-        trx
+    await db.withTenant(tenantId, async (trx) => {
+        await trx
             .updateTable('inbound_emails')
             .set({ status: update.status, handler: update.handler, error: update.error })
             .where('id', '=', id)
-            .execute(),
-    )
+            .execute()
+        await alongside?.(trx, { id })
+    })
 }
 
 export interface WorldInboundEmail {

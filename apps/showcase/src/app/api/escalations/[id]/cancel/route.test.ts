@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { InvalidTransitionError } from '@sssb/kit/core/state-machine'
 import type { AuthUser } from '@sssb/kit/ports/auth'
 import { POST } from './route'
+import { commits, TRX } from '../../../../../../tests/alongside'
 
 // Real authorize runs; only adapters + data modules are faked. Marisol acts in frontline (requester).
 const h = vi.hoisted(() => ({
@@ -10,13 +11,13 @@ const h = vi.hoisted(() => ({
     orgIdForSlug: vi.fn(),
     escalationForActiveOrg: vi.fn(),
     transitionEscalation: vi.fn(),
-    recordAuditEvent: vi.fn(),
+    recordAuditEventIn: vi.fn(),
     enqueueWebhookEvent: vi.fn(),
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({ auth: { requireUser: h.requireUser }, db: {} }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
 vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
-vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEvent: h.recordAuditEvent }))
+vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEventIn: h.recordAuditEventIn }))
 vi.mock('@/domain/db/escalations', () => ({
     escalationForActiveOrg: h.escalationForActiveOrg,
     transitionEscalation: h.transitionEscalation,
@@ -65,7 +66,7 @@ beforeEach(() => {
     h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
     h.orgIdForSlug.mockImplementation(async (_db: unknown, _tenantId: string, slug: string) => ORG_IDS[slug] ?? null)
     h.escalationForActiveOrg.mockResolvedValue(REQUEST)
-    h.transitionEscalation.mockResolvedValue(undefined)
+    h.transitionEscalation.mockImplementation(commits(undefined))
 })
 
 describe('POST /api/escalations/[id]/cancel', () => {
@@ -82,6 +83,15 @@ describe('POST /api/escalations/[id]/cancel', () => {
             {
                 byUserId: 'user-marisol',
             },
+            expect.any(Function),
+        )
+        expect(h.recordAuditEventIn).toHaveBeenCalledWith(
+            {},
+            TRX,
+            expect.objectContaining({
+                action: 'escalation.cancelled',
+                subjectId: 'c0000000-0000-4000-8000-000000000001',
+            }),
         )
     })
 
@@ -99,7 +109,7 @@ describe('POST /api/escalations/[id]/cancel', () => {
         expect(existing.status).toBe(404)
         expect([existing.status, await existing.json()]).toEqual([missing.status, await missing.json()])
         expect(h.transitionEscalation).not.toHaveBeenCalled()
-        expect(h.recordAuditEvent).not.toHaveBeenCalled()
+        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
     })
 
     test("404 when the active org is not a party to the escalation (or it's absent)", async () => {

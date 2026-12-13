@@ -13574,6 +13574,142 @@ three release-note corrections and the erasure-stuck alarm going quiet. Decision
   needs delivery receipts no channel gives; and a second notice on each run, which repeats an alarm the log already
   repeats.
 
+## A named service key may verify a token with no audience (2026-12-12, `feat/service-token-audience`)
+
+safeinsights/sssb#611, approved by the maintainer with the plan. An app replacing an existing one has partners whose
+systems sign service tokens as SSSB expects them but for `aud`, which they leave out, and those systems cannot be
+changed. Decisions:
+
+- **Per key, with a reason** (`service_keys.no_audience_reason`, migration 0031). The column is the switch and the
+  record: a list of the keys shows each exception, whose it is and why. Rejected: a flag on the org, which would cover
+  every key the org adds later; a boolean, which says nothing; and the issue's app-wide list of accepted audiences,
+  which widens every key to serve one caller, and none of the callers reported sends a different audience, only none.
+- **Only an absent claim.** The verifier looks for `aud` in the token itself, and one that has it, null or empty
+  included, is held to this app's audience on every key. The JWT library checks nothing about `aud` when given none to
+  expect, so dropping the option on named keys would have let in a token that names another service outright.
+- **Five minutes, not fifteen.** The token's age is all that bounds a replay by another service it was sent to. The
+  callers reported sign for one minute; five leaves room for a clock that runs slow.
+- **No request can set it, and SSSB ships no page for it.** `app_user` still holds SELECT alone on the table, proved
+  for this column too. An operator sets it as keys are registered, in SQL.
+- **The reason is readable by every tenant's transactions**, as every team's name is: the table has no row-level security,
+  since a caller is verified before its tenant is known (a review's finding). The docs tell the operator to write nothing
+  confidential. Rejected: column grants that leave it out, which would refuse an app's own `SELECT *` on the table inside
+  `withTenant`, a break for every app to hide a note; and a table of its own, a fourth exemption from row-level security.
+- **The identity says so** (`noAudience`), absent for everyone else, so a route can refuse such a caller. Rejected: a
+  required field, which breaks every app that builds an identity in a test; and asking each route to opt in, a second
+  switch to forget for a caller that may already act only as its own team.
+
+## An audit row commits with the database change it describes (2026-12-12, `feat/audit-in-transaction`)
+
+safeinsights/sssb#613. Until now `recordAuditEvent` opened a transaction of its own after the mutation's had committed,
+on purpose (the audit slice's review, above): so a rolled-back write could leave no row, and because some audited
+changes are made at the auth port, where no transaction reaches. A shared transaction gives the first as well, and the
+second holds only for provider calls. What the old form cost is a committed change with no row, whenever anything failed
+between the two. Decisions:
+
+- **Two writers, by where the change is made.** `recordAuditEventIn(db, trx, input)` writes through the caller's
+  `withTenant` transaction; `recordAuditEvent(db, input)` keeps its signature for a change a provider made. This
+  reverses the earlier choice for changes made in the database, and leaves it for the rest (the gap that remains there
+  is safeinsights/sssb#572's).
+- **No `tenantId` to pass.** The row's tenant is `family.scopedTenant()`, the expression the isolation policies compare
+  with, so it cannot disagree with the transaction, and outside one it is NULL and refused for every role, the
+  privileged one included. Rejected: comparing a passed `tenantId` with the context, a check where there need be nothing
+  to check.
+- **`db` stays a parameter**, for the simulated world's clock alone. Rejected: an optional one, which a caller forgets
+  and then dates a demo's events by the real clock; and finding the clock from `trx` through a registry, which a
+  `trx.withSchema(…)` copy would miss in silence.
+- **A row's time is `clock_timestamp()`**, not the column's default `now()`, the transaction's start, which two events
+  of one transaction would share and then list in an arbitrary order.
+- **SSSB's functions an app audits take `alongside`**, an optional last argument run in their transaction after the
+  write (`Alongside`, `@sssb/kit/ports/db`). `setEndpointEnabled` and `deleteEndpoint` run it only for a row that
+  changed, so two deletes at once record one. Rejected: an `audit` argument holding the event, which serves one use; and
+  a `trx` overload of each function, which doubles the surface.
+- **The fake database refuses a connection asked for inside a transaction** (`PGliteDialect.insideTransaction`). It has
+  one connection, so a nested `withTenant` hung for good, and `alongside` makes the mistake easy: `recordAuditEvent` in
+  place of `recordAuditEventIn`. It is checked where a connection is taken, so a `getDb()` read counts too, and only
+  until the callback settles, so work it left running is served as before. Rejected: the same refusal on the real
+  drivers, which could break a deployed app whose nested transaction works; and a timeout, which says nothing about why.
+- **A webhook delivery's status and its event commit together.** A failure to write the event leaves the delivery due
+  again, and a receiver that already got it sees it twice, under the same delivery id, which the at-least-once contract
+  already asks it to handle. It is posted at most `MAX_DELIVERY_ATTEMPTS` times even so: a claim that finds the attempts
+  spent records the death instead of posting again, which also covers a crash on the last attempt. Accepted: while an
+  app's own rule on `audit_events` refuses every `webhook.dead` row, such a delivery stays due and takes one of its
+  tenant's turns each tick, posting nothing. Rejected: keeping the event outside for the sake of that case, which leaves a delivery with
+  no record.
+- **No lint rule asks for the new form.** It would turn red an app whose code works as it always did.
+- **The changeset for the refusal is Action `required`**: an un-awaited nested call used to run and is now rejected, and
+  a test that mocks the audit module by name lacks the new export.
+
+## A service token may arrive as a Bearer token through the distribution (2026-12-12, `feat/service-token-from-bearer`)
+
+The rest of safeinsights/sssb#611, approved by the maintainer with the plan. ADR-0001's addendum of this date has the
+choice and the three ways rejected. Smaller decisions:
+
+- **A switch of `SssbApp`'s, not a parameter of the app's.** Nothing in the app reads it: the server takes the same
+  header either way.
+- **The caller's own header wins, and two `Authorization` headers copy nothing.** Either could otherwise hand the
+  server a token other than the one the caller meant.
+- **The source without the option is pinned by its hash**, so an upgrade replaces no deployment's function that did not
+  ask. The test fails when anything else in the function changes, which is then said in a changeset.
+- **`Bearer` is read in any letter case**, at the edge and in `presentedCredential`, as HTTP has it. It was read exactly
+  before, which a partner's client that writes `bearer` would have met as a 401.
+- **An old address is the app's to rewrite** (`docs/recipes/legacy-machine-api.md`), in its own proxy, with the showcase
+  as the running example. Rejected: an option of the kit's proxy wrapper that takes a map of paths, which would be three
+  lines of an app's code behind a name; and letting the authorization scan take `withServiceCaller` outside
+  `service/`, which would spare mutations there the cross-site guard by a wrapper's name alone.
+
+## A personal-data request's move commits with its event (2026-12-12, `feat/audit-personal-data`)
+
+The second half of safeinsights/sssb#613. A person's or an operator's move of a request (asked for, paused, resumed,
+cancelled; a copy asked for, and asked for again) now writes its event in the transaction that makes it. Decisions:
+
+- **Only the moves a person makes.** The run's own events (`-held`, `-erased`, `-exported`, a copy's end) stay apart,
+  after the work they mark: notices sent, files stored or deleted, an account at the provider. Their absence is what
+  tells the next run to do that work again, so writing one early would hide it. What that leaves, an approver whose
+  `-held` event was never written, is safeinsights/sssb#644.
+- **`recordMissingStart` stays**, for a request an older version opened and then failed to record, and for one the
+  replay opens. A start of this version cannot leave one: if the event is refused, nothing was opened and the retry
+  starts anew. The tests that failed the event now delete it instead, to stand for that older version.
+- **What an event reads, it reads through the same transaction** (the org of the `-requested` event, the tenant's
+  orgs). Their functions gained a form that takes `trx`. Rejected: reading the org before the move, which leaves the
+  winner-only check of a missing start outside the move it belongs to.
+
+## A machine caller's large payload goes straight to the store (2026-12-12, `feat/machine-upload`)
+
+safeinsights/sssb#612, approved by the maintainer with the plan. A request body stops at 1 MB behind `SssbApp`, and an
+app's machine callers can have more to send. Decisions:
+
+- **A helper, not only a recipe** (`@sssb/kit/server-lib/machine-upload`). The steps are few, but their order is the
+  security: the key from the verified caller, the size and type read back from the store, the copy of the version that
+  was read and no other. An app's copy of a recipe would drift from that one line at a time. The two routes stay the
+  app's, since who may call them, and what the object is then for, are its own.
+- **No row is kept between the two calls.** The upload id is random and the key is rebuilt from the caller's own tenant
+  and org, so another org's id names nothing, and an abandoned upload leaves only an object the bucket expires. Rejected:
+  a table of uploads in the kit, with its migration, its policy and its place in the personal-data inventory, to hold
+  what the key already says.
+- **Each copy gets a random key of its own, and what arrived there is checked.** An upload target outlives the confirm,
+  and a copy overwrites, so two confirms racing around a second upload could have replaced an object an app had already
+  been given (found in the plan's review). The first build keyed the copy by a digest of the checked version's etag. Both
+  code reviews broke that: on `SssbApp`'s bucket an etag is the MD5 of the bytes, and one of them ran it with a published
+  pair of files that share one. A key used for one copy only cannot be written twice, whatever the etag is. The cost is
+  that two confirms at the same instant can return two objects with the same bytes, which the unique upload id the docs
+  ask for already settles. Rejected: "only if nothing is there" on the store's copy, which S3 documents and an
+  S3-compatible store may ignore in silence.
+- **The ceiling is 1 GB at most**, though S3 copies up to 5 GB in one call: confirm copies inside a request a deployment
+  ends at 30 seconds, and a copy cut off starts over on every retry. Nobody has measured where that point is, so the
+  cutover row has an app confirm one at its own ceiling.
+- **A route may give the upload the id of its own row.** A worker could otherwise go on confirming uploads for one job,
+  each an object nothing expires (the second code review's finding in the showcase). With the job's id there is one
+  object per job, with nothing to count. Rejected: a limit counted by listing the store, which a busy team would reach
+  honestly; and expiring confirmed uploads, which deletes what an app may be keeping.
+- **Refusals are answers, not errors**, so no app's error mapping changes.
+- **`SssbApp`'s bucket expires `machine-uploads-staged/` after 2 days.** The prefix is new, so it reaches nothing an app
+  stored before. Confirmed uploads are the app's to keep or delete.
+- **Not built: a body past 1 MB whose hash the caller sends itself.** CloudFront passes a whole body on even when it
+  shows the body-hash function only the first 1 MB, so a caller that sent `x-amz-content-sha256` could reach Lambda's
+  own limit. It needs a live deployment to prove, and would lift the cap from every route. Filed as
+  safeinsights/sssb#649.
+
 ## Tour chrome: misses, tokens, a fixed bar and a steady switcher (2026-12-12, `tour/s1-chrome`)
 
 The first slice of the guided-tour polish (safeinsights/sssb#615, #617, #625, #626). Besides these four, it moves the
@@ -14159,3 +14295,23 @@ hygiene, and size. Every finding was checked against the code before anything ch
     - One test harness for the engine's suites (#657).
     - The tour's remaining accessibility and motion leftovers (#658).
     - A written rule for the showcase's demo budget (#659).
+
+## The machine-callers branch, reviewed as one before its release (2026-12-13, `docs/machine-release-review`)
+
+The whole-branch review found no blocker, no security hole and no code to change. What it corrected was words, two
+statements of this log's own among them:
+
+- **An upload's id is known before its bytes arrive, or an erasure cannot find it.** The docs had a route record the id
+  with what it made of the object, after the confirm. A confirm cut off there left a file nothing expires and nobody but
+  the caller could name. They now say to mint with a row's id, or to record the id at the mint. The showcase mints with
+  the job's id.
+- **"One object per job", above, holds apart from confirms at the same instant.** Ten at once kept ten, in the review's
+  run, and a later confirm gave another of them. Nor are the bytes always the same, as that entry has it: a caller that
+  sends the file again between two overlapping confirms leaves two that differ. Each key stays good and one delete
+  removes them all, so the code stands; the docs say to use the key the route itself recorded.
+- **The mocked-audit case moved to the entry for SSSB's writers**, which is now Action `required` too: what turns red is a
+  test that mocks the audit module by name, which has nothing to do with a nested transaction. The simulated database's
+  entry stays `required` for its own case, a nested call nobody awaits.
+- **Migration 0031's entry is `required`**, for an app that machines call: until the database is migrated the new server
+  answers each of them a 500. Rejected: a server that tolerates the missing column, which would hide a missed migration
+  and needs an error check of its own on each transport.

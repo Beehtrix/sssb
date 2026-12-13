@@ -93,7 +93,11 @@ const { publicKey: pem, privateKey } = rsaPem(2048)
 function serviceCall(path = '/api/service/jobs') {
     return new NextRequest(`https://app.example.org${path}`, {
         method: 'POST',
-        headers: { authorization: 'Bearer ak_x', 'x-clerk-auth-status': 'signed-in' },
+        headers: {
+            authorization: 'Bearer ak_x',
+            'x-sssb-service-token': 'a.b.c',
+            'x-clerk-auth-status': 'signed-in',
+        },
         body: '{}',
     })
 }
@@ -140,6 +144,8 @@ describe('withClerk', () => {
             expect(appProxy.mock.calls[0]?.[0]).toBe(request)
             const headers = forwarded(request, response)
             expect(headers.get('authorization')).toBe('Bearer ak_x')
+            // A machine caller's own header, on an old address's rewrite above all (docs/recipes/legacy-machine-api.md).
+            expect(headers.get('x-sssb-service-token')).toBe('a.b.c')
             expect(headers.get('x-clerk-auth-status')).toBe('signed-out')
         },
     )

@@ -85,7 +85,7 @@ interface AuditEventsTable {
     credential_id: string | null
     /**
      * WHY, as codes and counts; jsonb, round-trips as a parsed object; NULL = none recorded (0016). The
-     * shape `recordAuditEvent` writes after checking it (@sssb/kit/db/audit AuditDetail). A row inserted any
+     * shape the two writers write after checking it (@sssb/kit/db/audit AuditDetail). A row inserted any
      * other way was not checked, so a reader renders it as text and trusts nothing in it.
      */
     detail: AuditDetail | null
@@ -298,6 +298,8 @@ interface ServiceKeysTable {
     public_key_pem: string
     created_at: Generated<string>
     revoked_at: string | null
+    /** Why this key's tokens may carry no `aud`, and whose they are; NULL, the rule, is that they may not (0031). */
+    no_audience_reason: string | null
 }
 
 // The composed schema: framework tables + the app's registered tables (AppTables, from the seam).

@@ -9,6 +9,8 @@ export interface ActiveServiceKey {
     tenantSlug: string
     orgId: string
     orgSlug: string
+    /** An operator named this key as one whose tokens carry no audience (`no_audience_reason`, migration 0031). */
+    acceptsNoAudience: boolean
 }
 
 /**
@@ -35,6 +37,7 @@ export async function activeKeysForOrgSlug(db: DbPort, orgSlug: string): Promise
             'tenants.slug as tenant_slug',
             'service_keys.org_id as org_id',
             'organizations.slug as org_slug',
+            'service_keys.no_audience_reason as no_audience_reason',
         ])
         .where('organizations.slug', '=', orgSlug)
         .where('service_keys.revoked_at', 'is', null)
@@ -46,5 +49,7 @@ export async function activeKeysForOrgSlug(db: DbPort, orgSlug: string): Promise
         tenantSlug: r.tenant_slug,
         orgId: r.org_id,
         orgSlug: r.org_slug,
+        // A string and nothing else: a row that came back without the column would otherwise name every key.
+        acceptsNoAudience: typeof r.no_audience_reason === 'string',
     }))
 }

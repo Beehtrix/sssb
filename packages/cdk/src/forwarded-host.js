@@ -15,8 +15,17 @@
  * connection (`event.viewer.ip`), an address no viewer can have written, unlike the first `X-Forwarded-For` entry. It is
  * the header `@sssb/kit`'s `clientAddress` reads (the server is told to believe it by `SSSB_EDGE=cloudfront`,
  * ./sssb-app.js), and it never reads `X-Forwarded-For`.
+ *
+ * `serviceTokenFromBearer` (`SssbApp`'s option of that name, safeinsights/sssb#611) adds one thing, for a machine
+ * caller that can send its token only as `Authorization: Bearer`. CloudFront replaces that header with its own signature
+ * when it sends the request on, which is after this function, so here is the one place the token can still be read: it
+ * is copied into `x-sssb-service-token`, the header `@sssb/kit`'s `verifyServiceCaller` reads. A caller that sent that
+ * header keeps it, and one that sent `Authorization` twice gets no copy, since nothing says which it meant. On
+ * every path, on purpose: any caller may send that header to any path, so the copy gives nobody anything, and only the
+ * service routes read it. Without the option the source is, byte for byte, what it was before there was one.
+ * @param {{ serviceTokenFromBearer?: boolean }} [options]
  */
-export const FORWARDED_HOST_SOURCE = `function handler(event) {
+export const forwardedHostSource = ({ serviceTokenFromBearer = false } = {}) => `function handler(event) {
     var request = event.request;
     var headers = request.headers;
     delete headers['forwarded'];
@@ -32,6 +41,17 @@ export const FORWARDED_HOST_SOURCE = `function handler(event) {
     } else {
         delete headers['x-sssb-viewer-address'];
     }
-    return request;
+${serviceTokenFromBearer ? BEARER_TO_SERVICE_TOKEN : ''}    return request;
 }
 `
+
+const BEARER_TO_SERVICE_TOKEN = `    var sent = headers.authorization;
+    if (sent && !headers['x-sssb-service-token'] && !(sent.multiValue && sent.multiValue.length > 1)) {
+        if (sent.value.slice(0, 7).toLowerCase() === 'bearer ' && sent.value.length > 7) {
+            headers['x-sssb-service-token'] = { value: sent.value.slice(7) };
+        }
+    }
+`
+
+/** The function as it is deployed without any option. */
+export const FORWARDED_HOST_SOURCE = forwardedHostSource()

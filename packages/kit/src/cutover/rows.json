@@ -125,6 +125,14 @@
             "what": "Registering a real counterparty's public key (key-management UI deliberately deferred)"
         },
         {
+            "id": "service-token-from-bearer",
+            "what": "A machine caller that sends its token only as `Authorization: Bearer`, through the distribution (`SssbApp`'s `serviceTokenFromBearer`)"
+        },
+        {
+            "id": "machine-upload",
+            "what": "A machine caller's direct upload to the real store (`@sssb/kit/server-lib/machine-upload`)"
+        },
+        {
             "id": "domains-and-certs",
             "what": "DNS zones + TLS certs"
         },

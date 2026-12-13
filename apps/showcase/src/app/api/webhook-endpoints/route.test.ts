@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
 import { GET, POST } from './route'
+import { commits, TRX } from '../../../../tests/alongside'
 
 // Real authorize (pure abilities) runs — only the adapters and data modules are faked. Low-entropy
 // fixture ids/slugs (gitleaks): no hex, no UUIDs.
@@ -8,7 +9,7 @@ const h = vi.hoisted(() => ({
     requireUser: vi.fn(),
     covers: vi.fn(async () => false),
     createEndpoint: vi.fn(),
-    recordAuditEvent: vi.fn(),
+    recordAuditEventIn: vi.fn(),
     tenantIdForSlug: vi.fn(),
     orgIdForSlug: vi.fn(),
     listEndpointsForOrg: vi.fn(),
@@ -17,7 +18,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({
     auth: { requireUser: h.requireUser, secondFactorCoversPerson: h.covers },
     db: {},
 }))
-vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEvent: h.recordAuditEvent }))
+vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEventIn: h.recordAuditEventIn }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
 vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
 vi.mock('@sssb/kit/db/webhooks', () => ({
@@ -47,7 +48,7 @@ beforeEach(() => {
     h.orgIdForSlug.mockResolvedValue('org-frontline')
     h.listEndpointsForOrg.mockResolvedValue([])
     h.covers.mockResolvedValue(false)
-    h.createEndpoint.mockResolvedValue({ id: 'endpoint-new' })
+    h.createEndpoint.mockImplementation(commits({ id: 'endpoint-new' }))
 })
 
 describe('GET /api/webhook-endpoints (list)', () => {
@@ -117,6 +118,11 @@ describe('POST /api/webhook-endpoints (create): a step-up, the worked example (s
         h.requireUser.mockResolvedValue(admin())
         expect((await create()).status).toBe(201)
         expect(h.createEndpoint).toHaveBeenCalledTimes(2)
+        expect(h.recordAuditEventIn).toHaveBeenLastCalledWith(
+            {},
+            TRX,
+            expect.objectContaining({ action: 'webhook-endpoint.created', subjectId: 'endpoint-new' }),
+        )
     })
 
     test('a member who may not create one is refused as before, and asked for no second factor', async () => {

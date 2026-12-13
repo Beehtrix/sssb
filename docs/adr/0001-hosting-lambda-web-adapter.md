@@ -170,3 +170,20 @@ it routes, so a rewrite Clerk's proxy makes on every request looked external and
 (pages, locally); any other inherited value leaves the Web Adapter, which calls `127.0.0.1`, nothing to call.
 `0.0.0.0` is what Next uses when `HOSTNAME` is unset, and no wider here: on `pg` the server's security group admits
 nothing, and on `data-api` it is in no VPC. A packaged `run.sh` that sets `HOSTNAME` overrides it.
+
+## Addendum (2026-12-12): a Bearer token reaches the server by way of another header
+
+The origin access control (addendum 2026-11-19) signs every request to the Function URL, and the signature is the
+`Authorization` header, so a credential a caller sends there never arrives. SSSB's machine callers send
+`x-sssb-service-token` instead. A caller whose system cannot be changed sends `Authorization: Bearer` and nothing else
+(safeinsights/sssb#611). `SssbApp`'s `serviceTokenFromBearer` has the distribution's viewer-request function, which runs
+before CloudFront signs, copy such a token into that header. It is off by default, and a deployment without it has the
+function it had.
+
+**Rejected.** The signing behavior `no-override`, which passes the header through and then leaves the request unsigned,
+so Lambda refuses it. An API Gateway beside the distribution: a second public way in, with its own firewall, logs and
+limits, and one the server could not tell from the distribution, whose `x-forwarded-host` and `x-sssb-viewer-address` it
+believes (`SSSB_EDGE`), so a gateway's callers would write their own. And a list of the paths to copy on, which would
+protect nothing, since any caller may send the header to any path, and would add a 401 for each path written wrong.
+
+Not run against CloudFront: the cutover row `service-token-from-bearer`.

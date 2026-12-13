@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
 import { GET, POST } from './route'
+import { commits, TRX } from '../../../../tests/alongside'
 
 // Real authorize (pure abilities) runs — only the adapters and data modules are faked. Low-entropy
 // fixture ids/slugs (gitleaks): no hex, no UUIDs.
@@ -11,7 +12,7 @@ const h = vi.hoisted(() => ({
     listJobs: vi.fn(),
     getSignedDownloadUrl: vi.fn(),
     submitJob: vi.fn(),
-    recordAuditEvent: vi.fn(),
+    recordAuditEventIn: vi.fn(),
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({
     auth: { requireUser: h.requireUser },
@@ -22,7 +23,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
 vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
 vi.mock('@sssb/kit/db/jobs', () => ({ listJobs: h.listJobs, submitJob: h.submitJob }))
-vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEvent: h.recordAuditEvent }))
+vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEventIn: h.recordAuditEventIn }))
 
 function user(overrides: Partial<AuthUser> = {}): AuthUser {
     return {
@@ -45,7 +46,7 @@ beforeEach(() => {
     h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
     h.orgIdForSlug.mockResolvedValue('org-frontline')
     h.listJobs.mockResolvedValue([])
-    h.submitJob.mockResolvedValue({ id: 'job-new' })
+    h.submitJob.mockImplementation(commits({ id: 'job-new' }))
 })
 
 describe('GET /api/jobs (list)', () => {
@@ -115,6 +116,12 @@ describe('POST /api/jobs (submit)', () => {
                 payload: {},
                 requestedBy: 'user-ada',
             },
+            expect.any(Function),
+        )
+        expect(h.recordAuditEventIn).toHaveBeenCalledWith(
+            {},
+            TRX,
+            expect.objectContaining({ action: 'job.submitted', subjectId: 'job-new' }),
         )
     })
 })

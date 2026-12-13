@@ -1,6 +1,7 @@
 import type { AuthUser } from '@sssb/kit/ports/auth'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { DELETE, PATCH } from './route'
+import { commits, TRX } from '../../../../../tests/alongside'
 
 // Real authorize runs (WebhookEndpoint update/delete = canManageOrg && sameOrg); only adapters and data are faked.
 const h = vi.hoisted(() => ({
@@ -10,12 +11,12 @@ const h = vi.hoisted(() => ({
     endpointForOrg: vi.fn(),
     setEndpointEnabled: vi.fn(),
     deleteEndpoint: vi.fn(),
-    recordAuditEvent: vi.fn(),
+    recordAuditEventIn: vi.fn(),
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({ auth: { requireUser: h.requireUser }, db: {} }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
 vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
-vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEvent: h.recordAuditEvent }))
+vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEventIn: h.recordAuditEventIn }))
 vi.mock('@sssb/kit/db/webhooks', () => ({
     endpointForOrg: h.endpointForOrg,
     setEndpointEnabled: h.setEndpointEnabled,
@@ -62,14 +63,26 @@ beforeEach(() => {
     h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
     h.orgIdForSlug.mockResolvedValue('org-frontline')
     h.endpointForOrg.mockResolvedValue({ id: ID })
+    h.setEndpointEnabled.mockImplementation(commits(undefined))
+    h.deleteEndpoint.mockImplementation(commits(undefined))
 })
 
 describe('PATCH and DELETE /api/webhook-endpoints/[id]', () => {
     test('an org admin enables, disables and removes one of the active org endpoints', async () => {
         expect((await patch({ enabled: false })).status).toBe(200)
-        expect(h.setEndpointEnabled).toHaveBeenCalledWith({}, 'tenant-northwind', ID, false)
+        expect(h.setEndpointEnabled).toHaveBeenCalledWith({}, 'tenant-northwind', ID, false, expect.any(Function))
         expect((await del()).status).toBe(200)
-        expect(h.deleteEndpoint).toHaveBeenCalledWith({}, 'tenant-northwind', ID)
+        expect(h.deleteEndpoint).toHaveBeenCalledWith({}, 'tenant-northwind', ID, expect.any(Function))
+        expect(h.recordAuditEventIn).toHaveBeenCalledWith(
+            {},
+            TRX,
+            expect.objectContaining({ action: 'webhook-endpoint.disabled', subjectId: ID }),
+        )
+        expect(h.recordAuditEventIn).toHaveBeenCalledWith(
+            {},
+            TRX,
+            expect.objectContaining({ action: 'webhook-endpoint.deleted', subjectId: ID }),
+        )
     })
 
     test("an org admin gets 404 for an endpoint that is missing or another org's, and nothing is written", async () => {
@@ -102,6 +115,6 @@ describe('PATCH and DELETE /api/webhook-endpoints/[id]', () => {
         expect(h.endpointForOrg).not.toHaveBeenCalled()
         expect(h.setEndpointEnabled).not.toHaveBeenCalled()
         expect(h.deleteEndpoint).not.toHaveBeenCalled()
-        expect(h.recordAuditEvent).not.toHaveBeenCalled()
+        expect(h.recordAuditEventIn).not.toHaveBeenCalled()
     })
 })

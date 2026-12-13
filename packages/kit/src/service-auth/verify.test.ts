@@ -2,6 +2,7 @@ import { exportSPKI, generateKeyPair, SignJWT } from 'jose'
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import { fakeDb } from '../adapters/fake/db'
+import type { DbPort } from '../ports/db'
 import { AuthRequiredError } from '../ports/errors'
 import { SERVICE_JWT_AUDIENCE, verifyServiceCaller } from './verify'
 
@@ -276,5 +277,198 @@ describe('verifyServiceCaller', () => {
         await expect(
             verifyServiceCaller(fakeDb, new Request('http://localhost/x', { headers: { authorization: 'Basic zzz' } })),
         ).rejects.toBeInstanceOf(AuthRequiredError)
+    })
+})
+
+/**
+ * A key an operator named for a counterparty that sends no audience (`no_audience_reason`, safeinsights/sssb#611): its
+ * tokens may leave `aud` out and nothing else, and no other key's may.
+ */
+describe('a token with no audience', () => {
+    type Claims = Record<string, unknown>
+    interface Caller {
+        org: OrgRef
+        keyId: string
+        sign(claims?: Claims): Promise<string>
+    }
+
+    /** An org with one key of its own, named as one that may send no audience when `reason` is given. */
+    async function caller(slug: string, reason: string | null, org?: OrgRef): Promise<Caller> {
+        const kp = await genKeypair()
+        const ref = org ?? (await makeOrg(slug))
+        const row = await fakeDb
+            .getDb()
+            .insertInto('service_keys')
+            .values({
+                tenant_id: ref.tenantId,
+                org_id: ref.orgId,
+                public_key_pem: kp.publicKeyPem,
+                revoked_at: null,
+                no_audience_reason: reason,
+            })
+            .returning('id')
+            .executeTakeFirstOrThrow()
+        return {
+            org: ref,
+            keyId: row.id,
+            sign: async (claims = {}) => {
+                const now = Math.floor(Date.now() / 1000)
+                const payload: Claims = { iss: ref.orgSlug, iat: now, exp: now + 60, ...claims }
+                for (const [name, value] of Object.entries(payload)) if (value === undefined) delete payload[name]
+                return new SignJWT(payload).setProtectedHeader({ alg: 'RS256' }).sign(kp.privateKey)
+            },
+        }
+    }
+    const verify = (token: string) => verifyServiceCaller(fakeDb, req(token))
+    const now = () => Math.floor(Date.now() / 1000)
+
+    test('verifies on the key named for it, and the identity says so', async () => {
+        const legacy = await caller('svc-legacy', 'Wharf Systems, which cannot be changed')
+        expect(await verify(await legacy.sign())).toEqual({
+            kind: 'org-service',
+            keyId: legacy.keyId,
+            tenantId: legacy.org.tenantId,
+            tenantSlug: 'harbor',
+            orgId: legacy.org.orgId,
+            orgSlug: 'svc-legacy',
+            noAudience: true,
+        })
+    })
+
+    test('is refused on every other key, another key of the same org included', async () => {
+        const plain = await caller('svc-plain', null)
+        await expectReject(await plain.sign())
+        // Beside a named key: the exception is the key's, never the org's.
+        const named = await caller('svc-mixed', 'the old caller')
+        const beside = await caller('svc-mixed', null, named.org)
+        await expectReject(await beside.sign())
+        expect((await verify(await named.sign())).keyId).toBe(named.keyId)
+        expect((await verify(await beside.sign({ aud: SERVICE_JWT_AUDIENCE }))).keyId).toBe(beside.keyId)
+    })
+
+    test('a claim that is there must name this app, on the named key too, whatever it holds', async () => {
+        const legacy = await caller('svc-legacy-aud', 'the old caller')
+        for (const aud of ['another-service', null, '', [], ['another-service'], 0, false, {}]) {
+            await expectReject(await legacy.sign({ aud }))
+        }
+        for (const aud of [SERVICE_JWT_AUDIENCE, [SERVICE_JWT_AUDIENCE, 'another-service']]) {
+            const identity = await verify(await legacy.sign({ aud }))
+            expect(identity.keyId).toBe(legacy.keyId)
+            // It named this app, so it is a caller like any other.
+            expect(identity).not.toHaveProperty('noAudience')
+        }
+    })
+
+    test('may be five minutes old, where one that names this app may be fifteen', async () => {
+        const legacy = await caller('svc-legacy-age', 'the old caller')
+        const aged = (seconds: number, claims: Claims = {}) =>
+            legacy.sign({ iat: now() - seconds, exp: now() + 600, ...claims })
+        expect((await verify(await aged(4 * 60))).keyId).toBe(legacy.keyId)
+        await expectReject(await aged(6 * 60))
+        expect((await verify(await aged(14 * 60, { aud: SERVICE_JWT_AUDIENCE }))).keyId).toBe(legacy.keyId)
+        // Nor made younger by a time still to come.
+        await expectReject(await aged(-10 * 60))
+    })
+
+    test('is held to everything else alike', async () => {
+        const legacy = await caller('svc-legacy-rest', 'the old caller')
+        const other = await caller('svc-legacy-other', 'another old caller')
+        await expectReject(await legacy.sign({ exp: now() - 60 }))
+        await expectReject(await legacy.sign({ exp: undefined }))
+        await expectReject(await legacy.sign({ iat: undefined }))
+        await expectReject(await legacy.sign({ iss: undefined }))
+        // Signed with its own key, in another org's name.
+        await expectReject(await legacy.sign({ iss: other.org.orgSlug }))
+        await fakeDb
+            .getDb()
+            .updateTable('service_keys')
+            .set({ revoked_at: new Date().toISOString() })
+            .where('id', '=', legacy.keyId)
+            .execute()
+        await expectReject(await legacy.sign())
+    })
+
+    test('a clock half a minute out still passes, with an audience or without', async () => {
+        const legacy = await caller('svc-legacy-clock', 'the old caller')
+        for (const aud of [undefined, SERVICE_JWT_AUDIENCE]) {
+            // Ahead of ours, and behind it with a token that has just run out.
+            for (const claims of [
+                { iat: now() + 20, exp: now() + 80 },
+                { iat: now() - 80, exp: now() - 20 },
+            ]) {
+                expect((await verify(await legacy.sign({ ...claims, aud }))).keyId).toBe(legacy.keyId)
+            }
+        }
+    })
+
+    test('two tenants whose teams share a slug and a key: only the row that is named lets a token leave it out', async () => {
+        const kp = await genKeypair()
+        const named = await makeOrg('svc-shared')
+        const db = fakeDb.getDb()
+        const lakeside = await db
+            .selectFrom('tenants')
+            .select('id')
+            .where('slug', '=', 'lakeside')
+            .executeTakeFirstOrThrow()
+        const plain = await db
+            .insertInto('organizations')
+            .values({ tenant_id: lakeside.id, slug: 'svc-shared', name: 'svc-shared' })
+            .returning('id')
+            .executeTakeFirstOrThrow()
+        await db
+            .insertInto('service_keys')
+            .values([
+                { tenant_id: lakeside.id, org_id: plain.id, public_key_pem: kp.publicKeyPem },
+                {
+                    tenant_id: named.tenantId,
+                    org_id: named.orgId,
+                    public_key_pem: kp.publicKeyPem,
+                    no_audience_reason: 'the old caller',
+                },
+            ])
+            .execute()
+        const token = await new SignJWT({ iss: 'svc-shared', iat: now(), exp: now() + 60 })
+            .setProtectedHeader({ alg: 'RS256' })
+            .sign(kp.privateKey)
+        expect(await verify(token)).toMatchObject({ orgId: named.orgId, noAudience: true })
+    })
+
+    test('a row that came back without the column is no exception', async () => {
+        const legacy = await caller('svc-legacy-column', 'the old caller')
+        const keys = await fakeDb
+            .getDb()
+            .selectFrom('service_keys')
+            .select('public_key_pem')
+            .where('id', '=', legacy.keyId)
+            .executeTakeFirstOrThrow()
+        // A stand-in database, as a test double writes one: every row, less the column its author did not know of.
+        const query: object = new Proxy(
+            {},
+            {
+                get: (_, name) =>
+                    name === 'execute'
+                        ? async () => [
+                              {
+                                  key_id: legacy.keyId,
+                                  public_key_pem: keys.public_key_pem,
+                                  tenant_id: 't',
+                                  tenant_slug: 't',
+                                  org_id: 'o',
+                                  org_slug: legacy.org.orgSlug,
+                              },
+                          ]
+                        : () => query,
+            },
+        )
+        const standIn = { ready: async () => {}, getDb: () => query } as unknown as DbPort
+        await expect(verifyServiceCaller(standIn, req(await legacy.sign()))).rejects.toBeInstanceOf(AuthRequiredError)
+        const ordinary = await legacy.sign({ aud: SERVICE_JWT_AUDIENCE })
+        expect((await verifyServiceCaller(standIn, req(ordinary))).keyId).toBe(legacy.keyId)
+    })
+
+    test('the exception always says something: the database refuses a blank reason', async () => {
+        for (const reason of ['', '   ', '\n\t', 'x'.repeat(501)]) {
+            await expect(caller(`svc-blank-${reason.length}`, reason)).rejects.toThrow('no_audience_reason')
+        }
     })
 })

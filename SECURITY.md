@@ -74,8 +74,9 @@ the interesting reports are about that shape being wrong:
     holds a team's slug, display name, the identity provider's id for the team
     (`packages/kit/src/db/migrations/0026_org_provider_binding.ts`) and the team's display time zone
     (`packages/kit/src/db/migrations/0027_org_time_zone.ts`); and `service_keys`
-    (`packages/kit/src/db/migrations/0005_service_keys.ts`), which holds only PUBLIC key material —
-    its boundary is cryptographic, a caller proving possession of the matching private key.
+    (`packages/kit/src/db/migrations/0005_service_keys.ts`), which holds PUBLIC key material, and an
+    operator's note on a key whose tokens may carry no audience (0031) — its boundary is cryptographic, a caller
+    proving possession of the matching private key.
 
     `tenants` and `service_keys` are `SELECT`-only. `organizations` also grants `INSERT` (of a team's
     tenant, slug and name), `UPDATE` (of its name, and of its display time zone since 0027) and `DELETE`,
@@ -105,7 +106,11 @@ the interesting reports are about that shape being wrong:
 - **Authorization.** `authorize()` is the single choke point for resource-level decisions. A build-time
   scan fails any mutating API route that neither calls it nor carries a justified exemption.
 - **Service-to-service auth.** RS256 JWTs, audience-pinned, with a required `iat`/`exp` and a maximum
-  age. Key material is per-org.
+  age. Key material is per-org. One exception, off until an operator names a key for it with a reason
+  (`service_keys.no_audience_reason`, `packages/kit/src/db/migrations/0031_service_key_no_audience.ts`): that key's
+  tokens may carry no audience, for a third as long. A token that does carry one must name this app on every key.
+  A token is not single-use: whoever captures one can use it until it expires, at most 15 minutes after it was
+  issued, or 5 where it carries no audience.
 - **Webhook signatures.** Outbound deliveries are signed; inbound webhooks are verified before the
   handler runs, including freshness and single-use tokens. Note the recorded limit on the single-use
   half: the inbound replay store is an in-process map (`packages/kit/src/service-auth/mailgun.ts`), so

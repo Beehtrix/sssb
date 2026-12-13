@@ -3,7 +3,7 @@ import type { DbPort } from '../ports/db'
 import { DatabaseUnavailableError } from '../ports/errors'
 import type { JobsPort } from '../ports/jobs'
 import { backoffDelayMs } from '../core/webhook-events'
-import { recordAuditEvent } from './audit'
+import { recordAuditEventIn } from './audit'
 import {
     beforeDeadline,
     type DrainBudget,
@@ -40,7 +40,7 @@ const MAX_COALESCE = 100_000
  * Scanning under withTenant needs no privileged role in any mode, and RLS contains every read and
  * write the same way.
  *
- * IDEMPOTENCY. The spawn and the next_run_at advance commit in ONE tenant-scoped transaction that
+ * IDEMPOTENCY. The spawn, its audit event and the next_run_at advance commit in ONE tenant-scoped transaction that
  * locks the schedule row FOR UPDATE (the recordJobStatus pattern). A second tick racing the same row
  * blocks on the lock, then sees next_run_at already advanced past `now` and skips — a tick that fires
  * twice can never double-spawn. Missed slots (a late tick, or a demo clock-jump across several
@@ -53,10 +53,10 @@ const MAX_COALESCE = 100_000
  * statement, a resume that ended a transaction), which is no fault of the row and would be every other row's too: it
  * stops the drain and is thrown, so the tick answers 503 and the scheduler tries again (safeinsights/sssb#394), and
  * the schedule is not backed off for it. What any other failure leaves depends on where it happens. A failure
- * INSIDE the transaction (a malformed spec that parseScheduleSpec rejects, a failed insert) rolls it
- * back, so next_run_at never advanced; `recordSpawnFailure` then turns off a schedule whose spec does not parse and
+ * INSIDE the transaction (a malformed spec that parseScheduleSpec rejects, a failed insert, the audit event's included)
+ * rolls it back, so next_run_at never advanced; `recordSpawnFailure` then turns off a schedule whose spec does not parse and
  * backs off any other, so it is tried again later, ever less often (safeinsights/sssb#215). A failure AFTER it
- * commits (the audit insert, or jobs.start()) is NOT retried: the job row is already `queued` and the
+ * commits (jobs.start()) is NOT retried: the job row is already `queued` and the
  * schedule has already moved on to its next slot, so that period's run is not started by this code.
  * Retrying would make the spawn at-least-once for handlers written to run at most once. The job left
  * `queued` is the runner's to deal with: the in-process runner's sweep fails a job left queued too
@@ -111,7 +111,7 @@ export async function runDueSchedules(
     return { spawned, failed, ...left }
 }
 
-/** Drains one due schedule (the locked spawn+advance transaction, then audit + start). Returns the
+/** Drains one due schedule (the locked spawn+audit+advance transaction, then start). Returns the
  *  number of jobs spawned (0 when the under-lock re-check skips the row). */
 async function drainOne(
     db: DbPort,
@@ -128,19 +128,6 @@ async function drainOne(
     })
     if (!result) return 0
 
-    // Deliberately non-atomic with the spawn (the house audit pattern — its own transaction after
-    // commit): a system-initiated firing, attributed to the scheduler actor.
-    await recordAuditEvent(db, {
-        tenantId: schedule.tenant_id,
-        orgId: result.orgId,
-        actorUserId: SCHEDULER_ACTOR,
-        action: 'schedule.fired',
-        subjectType: 'JobSchedule',
-        subjectId: schedule.id,
-        // Which job kind ran and the job it spawned (safeinsights/sssb#455): the schedule row alone is no record of
-        // what a firing did, since `app_user` may change its kind or delete it (migration 0009's grant).
-        detail: { jobKind: result.kind, jobId: result.jobId },
-    })
     await jobs.start({
         id: result.jobId,
         kind: result.kind,
@@ -151,7 +138,7 @@ async function drainOne(
     return 1
 }
 
-/** The locked spawn+advance transaction; null when the under-lock re-check finds nothing to do. */
+/** The locked spawn+audit+advance transaction; null when the under-lock re-check finds nothing to do. */
 async function spawnInTransaction(
     db: DbPort,
     jobs: JobsPort,
@@ -186,6 +173,18 @@ async function spawnInTransaction(
             .insertInto('job_status_changes')
             .values({ tenant_id: schedule.tenant_id, job_id: job.id, status: 'queued', message: 'scheduled' })
             .execute()
+
+        // A system-initiated firing, attributed to the scheduler actor.
+        await recordAuditEventIn(db, trx, {
+            orgId: locked.org_id,
+            actorUserId: SCHEDULER_ACTOR,
+            action: 'schedule.fired',
+            subjectType: 'JobSchedule',
+            subjectId: schedule.id,
+            // Which job kind ran and the job it spawned (safeinsights/sssb#455): the schedule row alone is no record of
+            // what a firing did, since `app_user` may change its kind or delete it (migration 0009's grant).
+            detail: { jobKind: locked.kind, jobId: job.id },
+        })
 
         // Advance from the schedule's OWN scheduled time (anti-drift), coalescing past `now`.
         let next = computeNextRunAt(spec, new Date(locked.next_run_at))
@@ -235,14 +234,14 @@ async function recordSpawnFailure(
 ): Promise<void> {
     const message = clip(error instanceof Error ? error.message : String(error), LAST_ERROR_MAX)
     try {
-        const disabled = await db.withTenant(schedule.tenant_id, async (trx) => {
+        await db.withTenant(schedule.tenant_id, async (trx) => {
             const row = await trx
                 .selectFrom('job_schedules')
                 .select(['enabled', 'spec', 'kind', 'org_id', 'next_run_at', 'failure_count'])
                 .where('id', '=', schedule.id)
                 .$call(family.lockRow)
                 .executeTakeFirst()
-            if (!row || !row.enabled || new Date(row.next_run_at) > now) return null
+            if (!row || !row.enabled || new Date(row.next_run_at) > now) return
             const failures = row.failure_count + 1
             const unparseable = (() => {
                 try {
@@ -263,19 +262,18 @@ async function recordSpawnFailure(
                 })
                 .where('id', '=', schedule.id)
                 .execute()
-            return unparseable ? { orgId: row.org_id, kind: row.kind } : null
-        })
-        if (!disabled) return
-        await recordAuditEvent(db, {
-            tenantId: schedule.tenant_id,
-            orgId: disabled.orgId,
-            actorUserId: SCHEDULER_ACTOR,
-            action: 'schedule.disabled',
-            subjectType: 'JobSchedule',
-            subjectId: schedule.id,
-            // The reason and the job kind (safeinsights/sssb#455), never the error: it echoes the stored spec, whatever it
-            // holds, which the audit log may refuse (an address, a token). The error itself is the schedule's `last_error`.
-            detail: { reason: 'spec does not parse', jobKind: disabled.kind },
+            if (!unparseable) return
+            await recordAuditEventIn(db, trx, {
+                orgId: row.org_id,
+                actorUserId: SCHEDULER_ACTOR,
+                action: 'schedule.disabled',
+                subjectType: 'JobSchedule',
+                subjectId: schedule.id,
+                // The reason and the job kind (safeinsights/sssb#455), never the error: it echoes the stored spec,
+                // whatever it holds, which the audit log may refuse (an address, a token). The error itself is the
+                // schedule's `last_error`.
+                detail: { reason: 'spec does not parse', jobKind: row.kind },
+            })
         })
     } catch (failure) {
         console.warn(

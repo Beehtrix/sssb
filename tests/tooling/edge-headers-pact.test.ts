@@ -8,7 +8,7 @@ import {
     SSSB_EDGE_CLOUDFRONT,
     VIEWER_ADDRESS_HEADER,
 } from '@sssb/kit/adapters/edge-headers'
-import { FORWARDED_HOST_SOURCE } from '../../packages/cdk/src/forwarded-host.js'
+import { FORWARDED_HOST_SOURCE, forwardedHostSource } from '../../packages/cdk/src/forwarded-host.js'
 
 /**
  * The two halves of one promise, in two packages that may not import each other (no SSSB package depends on another):
@@ -50,6 +50,26 @@ describe("SssbApp's forwarded-host function and @sssb/kit's edge headers", () =>
         })
         expect(publicOriginFrom(ENV, request)).toBe('https://app.example.org')
         expect(clientAddressFrom(ENV, request)).toBe('198.51.100.7')
+    })
+
+    it('agree on the header a service token travels in, when the function copies it from Authorization', () => {
+        const copying = vm.runInNewContext(
+            `${forwardedHostSource({ serviceTokenFromBearer: true })}\nhandler`,
+            {},
+        ) as typeof handler
+        const { headers } = copying({
+            viewer: { ip: '198.51.100.7' },
+            request: {
+                method: 'GET',
+                uri: '/',
+                querystring: {},
+                headers: { authorization: { value: 'Bearer a.b.c' } },
+            },
+        })
+        // Read as text: the module that names it loads the app's seam, which this project has none of.
+        const source = readFileSync(path.resolve(__dirname, '../../packages/kit/src/service-auth/verify.ts'), 'utf8')
+        const name = /export const SERVICE_TOKEN_HEADER = '([^']+)'/.exec(source)?.[1]
+        expect(headers[name ?? 'no such header']).toEqual({ value: 'a.b.c' })
     })
 
     it('agree on the switch SssbApp sets on its server', () => {

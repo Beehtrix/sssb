@@ -1,5 +1,5 @@
 import { type AcceptanceView, type AgreementView, isAgreementGating, isAgreementKind } from '../core/agreements'
-import type { DbPort } from '../ports/db'
+import type { Alongside, DbPort } from '../ports/db'
 import { toIso } from './jobs'
 
 /**
@@ -119,7 +119,8 @@ export async function listUserAcceptanceRecords(
  * Record a user's acceptance of an agreement at a version (APPEND-ONLY — SELECT/INSERT grant only, no
  * update path). `agreementVersion` is the agreement's CURRENT version, read server-side by the caller;
  * the client never supplies it. `metadata` is minimal capture context (user-agent). Returns the new
- * acceptance id (for the audit subject).
+ * acceptance id (for the audit subject). `alongside` runs in the same transaction, after the insert: the place for the
+ * acceptance's audit row.
  */
 export async function recordAcceptance(
     db: DbPort,
@@ -130,9 +131,10 @@ export async function recordAcceptance(
         userId: string
         metadata: Record<string, unknown>
     },
+    alongside?: Alongside<{ id: string }>,
 ): Promise<{ id: string }> {
-    return db.withTenant(input.tenantId, (trx) =>
-        trx
+    return db.withTenant(input.tenantId, async (trx) => {
+        const acceptance = await trx
             .insertInto('agreement_acceptances')
             .values({
                 tenant_id: input.tenantId,
@@ -142,8 +144,10 @@ export async function recordAcceptance(
                 metadata: input.metadata,
             })
             .returning('id')
-            .executeTakeFirstOrThrow(),
-    )
+            .executeTakeFirstOrThrow()
+        await alongside?.(trx, acceptance)
+        return acceptance
+    })
 }
 
 /**

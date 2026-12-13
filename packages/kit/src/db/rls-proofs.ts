@@ -1,5 +1,6 @@
 import { sql, type Kysely } from 'kysely'
 import { KEYSET_MAX_LIMIT, encodeKeysetCursor } from '../core/keyset'
+import { recordAuditEventIn } from './audit'
 import { auditListProofs } from './audit-list-proofs'
 import type { DbPort } from '../ports/db'
 import { jsonb } from './jsonb'
@@ -216,18 +217,24 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     }
     expect(keyInsertRejected).toBe(true)
 
-    // ...and UPDATE fails the same way — a key row can never be rewritten by the app role
-    let keyUpdateRejected = false
-    try {
-        await appDb.transaction().execute(async (trx) => {
-            await sql`SET LOCAL ROLE app_user`.execute(trx)
-            await sql`SELECT set_config('app.current_tenant', ${alphaTenantId}, true)`.execute(trx)
-            await sql`UPDATE service_keys SET public_key_pem = 'tampered'`.execute(trx)
-        })
-    } catch (error) {
-        keyUpdateRejected = /permission denied/.test(String(error))
+    // ...and UPDATE fails the same way — a key row can never be rewritten by the app role, nor named as one whose
+    // tokens may carry no audience (0031)
+    for (const change of [
+        sql`UPDATE service_keys SET public_key_pem = 'tampered'`,
+        sql`UPDATE service_keys SET no_audience_reason = 'smuggled'`,
+    ]) {
+        let keyUpdateRejected = false
+        try {
+            await appDb.transaction().execute(async (trx) => {
+                await sql`SET LOCAL ROLE app_user`.execute(trx)
+                await sql`SELECT set_config('app.current_tenant', ${alphaTenantId}, true)`.execute(trx)
+                await change.execute(trx)
+            })
+        } catch (error) {
+            keyUpdateRejected = /permission denied/.test(String(error))
+        }
+        expect(keyUpdateRejected).toBe(true)
     }
-    expect(keyUpdateRejected).toBe(true)
 
     // ...and DELETE fails the same way — revocation is an owner-only write
     let keyDeleteRejected = false
@@ -656,6 +663,51 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
         auditDeleteRejected = /permission denied/.test(String(error))
     }
     expect(auditDeleteRejected).toBe(true)
+
+    // ---- recordAuditEventIn: the event commits with the mutation it describes, or neither does (safeinsights/sssb#613) ----
+    const together = (subjectId: string, fail: boolean) =>
+        runWithTenant(appDb, alphaTenantId, async (trx) => {
+            await trx.updateTable('organizations').set({ name: subjectId }).where('id', '=', alphaOrgId).execute()
+            await recordAuditEventIn(dbPort, trx, {
+                orgId: alphaOrgId,
+                actorUserId: 'proof-actor',
+                action: 'membership.invited',
+                subjectType: 'Membership',
+                subjectId,
+            })
+            if (fail) throw rolledBack
+        })
+    await together('audit-both', false)
+    await together('audit-neither', true).catch((error: unknown) => {
+        if (error !== rolledBack) throw error
+    })
+    const recordedTogether = await db
+        .selectFrom('audit_events')
+        .innerJoin('organizations', 'organizations.id', 'audit_events.org_id')
+        .select(['audit_events.subject_id', 'audit_events.tenant_id', 'organizations.name'])
+        .where('audit_events.subject_id', 'in', ['audit-both', 'audit-neither'])
+        .execute()
+    expect(JSON.stringify(recordedTogether)).toBe(
+        JSON.stringify([{ subject_id: 'audit-both', tenant_id: alphaTenantId, name: 'audit-both' }]),
+    )
+    // Outside withTenant there is no tenant to record it in, so no role writes it: not the one that switches, nor the
+    // privileged one, which row-level security does not stop.
+    for (const handle of [appDb, db]) {
+        let refused = 'no error'
+        try {
+            await handle.transaction().execute((trx) =>
+                recordAuditEventIn(dbPort, trx, {
+                    orgId: alphaOrgId,
+                    actorUserId: 'proof-actor',
+                    action: 'membership.invited',
+                    subjectType: 'Membership',
+                }),
+            )
+        } catch (error) {
+            refused = String(error)
+        }
+        expect(/tenant_id|row-level security/.test(refused)).toBe(true)
+    }
 
     // ---- job_schedules: tenant-only RLS, full SELECT/INSERT/UPDATE/DELETE grant ----
     //

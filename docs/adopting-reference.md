@@ -476,9 +476,9 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 194 subpaths your app may
+lists the 195 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 168 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 169 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -1029,6 +1029,91 @@ export async function POST(request: Request): Promise<Response> {
 
 SSSB issues, stores and revokes no tokens yet (safeinsights/sssb#108); when it does, its verifier plugs in here.
 
+## Machines that call your app: service keys
+
+Another system calls your app as one of your teams. It signs a short token with a private key of its own, and you
+register the public half for that team. A route for it lives under `apps/<app>/src/app/api/service/` and is wrapped in
+`withServiceCaller`, as the showcase's `apps/showcase/src/app/api/service/respond.ts` writes it, which hands the route
+the caller's team and an actor to authorize.
+
+- **The token** is a JWT signed with RS256: `iss` the team's slug, `aud` `<your app's slug>-service`, `iat` and `exp`.
+  It may be at most 15 minutes old. The caller sends it in `x-sssb-service-token`. Through your deployment's public host
+  `Authorization: Bearer` does not arrive, because CloudFront's signature replaces it; a caller that can send only that
+  needs `SssbApp`'s `serviceTokenFromBearer`.
+- **An existing caller you cannot change**, with its old address and its old header: the recipe
+  [`docs/recipes/legacy-machine-api.md`](recipes/legacy-machine-api.md).
+- **Registering a key** is a row in `service_keys`, which an operator inserts as the table's owner; SSSB ships no page
+  for it, and no request can write the table:
+
+    ```sql
+    INSERT INTO service_keys (tenant_id, org_id, public_key_pem)
+    SELECT tenant_id, id, '-----BEGIN PUBLIC KEY-----…' FROM organizations WHERE slug = 'the-team' AND tenant_id = '…';
+    ```
+
+    Set `revoked_at` to end a key. To replace one, add the second, move the caller over, then revoke the first.
+
+- **A payload over 1 MB.** The 1 MB cap on a request body ("What `SssbApp`'s distribution decides for you", below) holds
+  for a machine as for a browser. The answer is a direct upload to the store: one `service/` route mints a target, the
+  caller sends its bytes there, and a second route confirms. `@sssb/kit/server-lib/machine-upload` does both halves, and
+  the showcase's `apps/showcase/src/app/api/service/jobs/[id]/artifact/` uses them for a job's result:
+
+    ```ts
+    const RESULTS = { name: 'results', contentType: 'application/gzip', maxBytes: 50 * 1024 * 1024 }
+
+    // POST …/results, after authorize(): { sizeBytes } answers { uploadId, upload }
+    const minted = await mintMachineUpload(storage, identity, RESULTS, { sizeBytes })
+    // Record minted.uploadId in a row of yours HERE, before you answer, or mint with the id of a row you have: see below
+    // POST …/results/confirm, after authorize(): { uploadId } answers the key of an object that will not change
+    const confirmed = await confirmMachineUpload(storage, identity, RESULTS, uploadId)
+    ```
+
+    - Each answers `{ ok: true, … }`, or `{ ok: false, reason }` for your route to turn into a 400.
+    - The caller sends its bytes as `upload` says, within fifteen minutes: when `upload.method` is `PUT`, a `PUT` of the
+      raw bytes with `upload.headers`; otherwise a `multipart/form-data` POST of every one of `upload.fields`, then the
+      bytes as `file`. Which of the two is your store's setting, so a caller handles both.
+    - **Know every upload's id before its bytes arrive.** SSSB records nothing, and a confirmed object stays until you
+      delete it by that id. Where the payload belongs to a row you already have (a job's result), mint with that row's id,
+      `{ sizeBytes, uploadId: job.id }`, and confirm with it too: the caller then sends you no id, and cannot go on storing
+      objects, since what it sends once one is confirmed is not kept. The showcase's routes do this with the job's id.
+      Otherwise record `uploadId` in a row of your own when you mint, not when you confirm: a confirm whose request is cut
+      off, or whose insert fails, leaves an object that only the caller knows of.
+    - A caller may confirm again, and is given an object already confirmed. Confirms at the same instant can
+      each keep an object of their own (of other bytes, if the caller sent the file again in between), and a later one may
+      be given another of them. Every key returned stays good.
+      So record the first key your route gets, under a unique constraint on the upload's id, and use that one.
+    - Delete an upload with `deleteMachineUpload(storage, identity, RESULTS, uploadId)`, which removes every object it has:
+      when you are done with it, and in your `erase` hook if it can hold personal data. To look for one nothing in your
+      database names, list what is stored, `storage.list(machineUploadsPrefix(RESULTS, identity))`: the id is the part of
+      the key after that prefix, up to the next `/`.
+    - Confirm copies the object inside its own request, which a deployment ends at 30 seconds. Nobody has measured how
+      large a copy fits, so confirm one at your ceiling before you rely on it (cutover row `machine-upload`). The helper
+      refuses a ceiling over 1 GB.
+    - Under `pnpm dev` the target is a route of your own app, `/api/storage-upload`, which the generated app does not
+      have: copy the showcase's `apps/showcase/src/app/api/storage-upload/route.ts`, with your own ceilings in place of
+      the two it imports. The bytes then pass through your
+      proxy, where Next takes 10 MB of a body, so a larger ceiling also needs `experimental.proxyClientMaxBodySize` in
+      `next.config.ts`.
+    - An upload nobody confirmed is expired after 2 days by a rule `SssbApp` puts on its bucket. A bucket of your own
+      needs the same rule on `machine-uploads-staged/`.
+    - A caller you cannot change, and that posts more than 1 MB, cannot be served behind the distribution. An API Gateway
+      in front of your server would only raise the cap to what a Lambda takes, a few megabytes, at the cost the recipe
+      above describes.
+
+- **A caller that cannot send `aud`.** A partner's existing system may sign tokens with no audience and not be yours to
+  change. Name its key, and only that key, with the reason:
+
+    ```sql
+    UPDATE service_keys SET no_audience_reason = 'Example Partner, existing export job; they move to aud in 2028'
+    WHERE id = '…';
+    ```
+
+    Write nothing confidential in the reason: the table has no row-level security, so code running for any tenant can
+    read it. A token of that key's may then leave `aud` out, and may be at most 5 minutes old. One that names another audience is
+    still refused, and so is a token with no audience on any other key. Know what you accept: `aud` is what stops a token
+    the partner signed for another service from being used here. If the partner signs with the same key for someone else,
+    and also sends no `aud` there, that someone can call your app as this team for those 5 minutes. A route can refuse
+    such a caller with `identity.noAudience`. To end the exception, set the column back to NULL or revoke the key.
+
 ## Cutover — from hermetic to real
 
 Everything needing credentials, accounts or money is a row in your workspace's `docs/cutover-checklist.md` —
@@ -1424,10 +1509,13 @@ addendum of that date.
     - For any other region, give the stack an explicit `env`. The construct then puts that function in a us-east-1
       stack of its own, `edge-<region>-…`, carrying your stack's tags, so bootstrap us-east-1 too.
     - Deploy by naming your stack, which deploys that one first, or with `--all`.
-    - A request body is capped at 1 MB; a larger one answers 413.
+    - A request body is capped at 1 MB, whoever sends it; a larger one answers 413. A browser's file goes straight to the
+      store (`createUploadTarget`), and so does a machine's large payload ("Machines that call your app: service keys").
 - **The visitor's host and address.** CloudFront sends the server the Function URL's own `Host`. A CloudFront Function
   therefore sets `x-forwarded-host` (and `x-forwarded-port`) from the request the visitor made, and
-  `x-sssb-viewer-address` from the address CloudFront took from the connection, overwriting anything the visitor sent;
+  `x-sssb-viewer-address` from the address CloudFront took from the connection, overwriting anything the visitor sent
+  (with `serviceTokenFromBearer`, it also copies a machine caller's `Authorization: Bearer` into `x-sssb-service-token`,
+  before CloudFront's signature replaces it);
   and `SssbApp` sets `SSSB_EDGE=cloudfront` on the server, which tells SSSB to believe them. Clerk, Next's server-action
   origin check and next-intl read `x-forwarded-host`. Next's own `request.url` does not: it names the server's own
   address (`localhost` and its port). And the first `X-Forwarded-For` entry is whatever the visitor wrote there. So read
@@ -1517,7 +1605,8 @@ in them. The steps say why each is there:
     - **Seam changes**: what your app must say or satisfy to build (next section). `pnpm typecheck` and `pnpm lint`
       point at most of them, the conformance suite and `sssb doctor` at the rest.
     - **Framework migrations**: they run with your app's own migrations, in order; an entry says what to order
-      around or do before you deploy.
+      around or do before you deploy. When you deploy, run the migrator, and see it succeed, before the new server takes
+      traffic: the new code may read what a migration adds, and fails until it is there.
     - **Operator actions**: what whoever deploys does (a parameter, an environment variable, a secret, an IAM
       permission, a resource replaced), with any new cutover row for `docs/cutover-checklist.md`; `sssb doctor`
       reports a framework row the file does not mention.

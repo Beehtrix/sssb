@@ -58,6 +58,7 @@ const MIGRATIONS = [
     '0026_org_provider_binding',
     '0027_org_time_zone',
     '0028_people_directory',
+    '0031_service_key_no_audience',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */

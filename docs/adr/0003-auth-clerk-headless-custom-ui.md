@@ -313,3 +313,14 @@ the person has set up". It reads both: a covered session passes only when its pe
 removes their last factor is pending again in the same session, whatever its age says. A pending person who sets up an
 authenticator app may then pass in that same session with a code from it (`SecondFactorClient.verify()`, the step-up's
 check), rather than only by signing in again.
+
+## Addendum (2026-12-12): one named service key may send no audience
+
+"Machine callers are a sibling seam" has every service token checked against an app-owned `service_keys` row, and the
+verifier holds each to this app's audience. An app that replaces an existing one can have a counterparty whose system
+signs tokens with no `aud` and cannot be changed (safeinsights/sssb#611). An operator may now name the one key such a
+counterparty signs with (`no_audience_reason`, migration 0031), and a token of that key's with no `aud` verifies, for at
+most five minutes after it was issued. Everything else a token is held to stands, a token that does carry an audience
+must name this app on every key, and no request can set the column. What is given up is the protection against a replay
+by another service the same key signs for, for that one counterparty. The decision log's entry of this date has the
+rejected alternatives.
