@@ -1168,18 +1168,34 @@ describe('useTours, the branch review', () => {
         expect(keyed.getAttribute('accesskey')).toBe('t')
     })
 
-    it('carries on from the marker when a beforeunload is not followed by an unload', async () => {
+    it('stalls, then takes the step again with a miss on Next, when a beforeunload is not followed by an unload', async () => {
         const mounted = await mount({
             onSnapshot: () => true,
             onSend: () => window.dispatchEvent(new Event('beforeunload')),
         })
         await start(mounted, 'replay')
         await press('tour-next')
-        // No unload came (a download, say): after a moment the tour goes on to the step the marker names.
-        await until(() => step() === '2' && !driver.isDriving(), 8_000)
-        expect(step()).toBe('2')
+        await act(() => sleep(1_500))
+        // Nothing resumed by itself: the step is where it was, and Next is free again.
+        expect(step()).toBe('1')
+        expect(mounted.counts.send).toBe(1)
         expect(byTestId('tour-next')!.hasAttribute('data-loading')).toBe(false)
+        // The page stayed (a download, say): Next takes the step again, saying its advance was cut short.
+        await press('tour-next')
+        await until(() => step() === '1' && !driver.isDriving())
+        expect(missTargets().some((target) => target?.includes('cut short'))).toBe(true)
+        expect(marker()).toMatchObject({ idx: 0 })
     }, 30_000)
+
+    it("lets the tour's actors work again when Exit abandons a start still building", async () => {
+        const mounted = await mount({ onSnapshot: () => new Promise<boolean>(() => undefined) })
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('actor-hold')
+        })
+        expect(heldByTour('probe-actor')).toBe(true)
+        await press('tour-preparing-exit')
+        expect(heldByTour('probe-actor')).toBe(false)
+    })
 
     it("keeps the tour's actors held while a remounted engine waits on a start still building", async () => {
         let build: (made: boolean) => void = () => undefined

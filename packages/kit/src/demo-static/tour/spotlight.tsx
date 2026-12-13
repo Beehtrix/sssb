@@ -71,6 +71,8 @@ export const TOUR_FADE_MS = FADE_MS
 interface LightRequest {
     target: HTMLElement
     report: (why: string) => void
+    /** Asked for because the app replaced the lit node: the light moves to the new one where it stands. */
+    replaces?: boolean
 }
 
 // ONE light per page, as there is one driver (safeinsights/sssb#516): the engine holding the driver lights, and the scrim
@@ -84,8 +86,8 @@ function setRequest(next: LightRequest | null) {
 }
 
 /** Ask for `target` to be lit. Answers the request, so only its owner can put it out. */
-export function lightTarget(target: HTMLElement, report: (why: string) => void): LightRequest {
-    const mine = { target, report }
+export function lightTarget(target: HTMLElement, report: (why: string) => void, replaces = false): LightRequest {
+    const mine = { target, report, replaces }
     setRequest(mine)
     return mine
 }
@@ -142,8 +144,8 @@ export function useSpotlight({
                 return
             }
             // A replaced node takes over the light where it stands (no fade, no scroll): the new request supersedes the old.
+            mine = lightTarget(el, report, found && mine !== null)
             found = true
-            mine = lightTarget(el, report)
             setSpotlit(true)
         }, SPOTLIGHT_POLL_MS)
         return () => {
@@ -393,7 +395,7 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
             }
             // The app replaced the lit node (a keyed re-render): the hole moves to the new one where it stands, with no
             // fade and no scroll, since the viewer is already looking there.
-            if (holeTarget && !holeTarget.isConnected && opacity > 0) {
+            if (asked.replaces && holeTarget && !holeTarget.isConnected && opacity > 0) {
                 glide = null
                 holeTarget = target
                 setHalo(target)

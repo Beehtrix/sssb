@@ -79,8 +79,6 @@ import {
 const JOB_LIST_CAP = 50
 /** How many times a switch scene waits `PEOPLE_DEADLINE_MS` for a host's people before it calls its pick missing. */
 const SCENE_PEOPLE_TRIES = 6
-/** How long a page that began to unload under a script may stay before the tour takes it as staying (no unload came). */
-const UNLOAD_GRACE_MS = 2_000
 /** How often the derail guard samples the location (there is no event that covers every router). */
 const DERAIL_POLL_MS = 400
 const RESUME_KEY = 'app-simulator-tour'
@@ -601,15 +599,30 @@ function releaseAccessKey(node: Element) {
 /** What Tab may reach while a tour runs: a focusable, enabled control of the tour's own, outside anything hidden. */
 const FOCUSABLE = 'button, [href], input:not([type="hidden"]), select, textarea, [tabindex]'
 
-/** Whether Tab would stop on a control: in tab order, enabled, drawn, and one stop per radio group (its checked one). */
-function tabStop(node: HTMLElement): boolean {
-    if (node.getAttribute('tabindex') === '-1' || node.hasAttribute('disabled') || node.hidden) return false
-    if (node.closest('[aria-hidden="true"], [inert]')) return false
-    const style = getComputedStyle(node)
-    if (style.display === 'none' || style.visibility === 'hidden') return false
+/** Whether a control is drawn: neither it nor anything above it is hidden. */
+function drawn(node: HTMLElement): boolean {
+    if (typeof node.checkVisibility === 'function') return node.checkVisibility({ visibilityProperty: true })
+    for (let at: HTMLElement | null = node; at; at = at.parentElement) {
+        const style = getComputedStyle(at)
+        if (at.hidden || style.display === 'none' || style.visibility === 'hidden') return false
+    }
+    return true
+}
+
+/** Whether Tab would stop on a control, among `candidates`: in tab order, enabled, drawn, and one stop per radio group. */
+function tabStop(node: HTMLElement, candidates: readonly HTMLElement[]): boolean {
+    if (node.getAttribute('tabindex') === '-1' || node.hasAttribute('disabled')) return false
+    if (node.closest('[aria-hidden="true"], [inert]') || !drawn(node)) return false
     if (node instanceof HTMLInputElement && node.type === 'radio' && node.name) {
-        const group = [...document.querySelectorAll<HTMLInputElement>(`input[type="radio"]`)].filter(
-            (radio) => radio.name === node.name && radio.form === node.form,
+        // The group's stop is its checked radio, else its first that Tab could reach, as the browser does.
+        const group = candidates.filter(
+            (radio): radio is HTMLInputElement =>
+                radio instanceof HTMLInputElement &&
+                radio.type === 'radio' &&
+                radio.name === node.name &&
+                radio.form === node.form &&
+                !radio.hasAttribute('disabled') &&
+                drawn(radio),
         )
         const checked = group.find((radio) => radio.checked)
         return checked ? checked === node : group[0] === node
@@ -635,7 +648,8 @@ export function cycleTourFocus(backwards: boolean): boolean {
         : [...document.querySelectorAll<HTMLElement>(`[${TOUR_CONTROL_ATTR}]`)].filter(
               (control) => !control.parentElement?.closest(`[${TOUR_CONTROL_ATTR}]`),
           )
-    const reachable = scope.flatMap((root) => [...root.querySelectorAll<HTMLElement>(FOCUSABLE)]).filter(tabStop)
+    const candidates = scope.flatMap((root) => [...root.querySelectorAll<HTMLElement>(FOCUSABLE)])
+    const reachable = candidates.filter((node) => tabStop(node, candidates))
     if (reachable.length === 0) return false
     const at = active instanceof HTMLElement ? reachable.indexOf(active) : -1
     const next =
@@ -889,6 +903,8 @@ export function useTours(
     // abandoned step's spotlight on the screen they are now looking at, and a Next whose advance script was
     // running when the viewer pressed Exit cannot re-open the tour they just closed.
     const runTokenRef = useRef(0)
+    // An advance or a replay a `beforeunload` stopped on a page that then stayed (`stopForUnload`): Next carries on.
+    const stalledRef = useRef<'advance' | 'replay' | null>(null)
     // This engine's claim on the page's driver (one engine per page, safeinsights/sssb#516), taken when it mounts.
     const claimRef = useRef<ReturnType<typeof claimDriver> | null>(null)
     // What an app's `startTour` (./start-tour.ts) reaches: this engine's tours, and its start (this render's, through
@@ -1298,6 +1314,7 @@ export function useTours(
         const target = appTours.find((candidate) => candidate.id === tourId)
         const step = target?.steps[next]
         if (!target || !step) return
+        stalledRef.current = null
         // An engine another mount idled drives again only once it holds the driver, which stops that other one.
         holdDriver()
         cancelScript()
@@ -1397,6 +1414,9 @@ export function useTours(
     /** End the run: its report (unless it never began, as an Exit while its world was being built), and the marker cleared. */
     function end(stepsRun: number, withReport = true) {
         runTokenRef.current += 1
+        stalledRef.current = null
+        // The tour's actors work again: a start still building (Exit while preparing) never comes back to let them go.
+        ownedHold(settingsOwner, [])
         baselinePendingRef.current = null
         cancelScript()
         hideCursor()
@@ -1457,6 +1477,7 @@ export function useTours(
         // The latest start wins: a start, or a mount's resume, still waiting on an earlier world drives nothing more. An
         // engine another mount idled takes the driver back before it touches the world.
         const token = (runTokenRef.current += 1)
+        stalledRef.current = null
         holdDriver()
         // A tour already running (an app's `startTour` takes it over) stops here: its script, its stage, its bar and its
         // Next, so nothing of it acts on the world this start is about to build.
@@ -1504,6 +1525,20 @@ export function useTours(
 
     async function next() {
         if (advancing || !tour) return
+        const stalled = stalledRef.current
+        if (stalled) {
+            stalledRef.current = null
+            const marker = readResumeMarker()
+            if (stalled === 'replay' && marker) {
+                resumeAt(marker)
+                return
+            }
+            // The advance was cut short: the step again, as after a switch that did not happen, with the miss.
+            addMiss({ action: 'advance', target: 'cut short by a page unload that did not come' }, idx)
+            writeResumeMarker(markerFor(tour.id, idx))
+            goto(tour.id, idx)
+            return
+        }
         // The opening page's Start: the first step begins.
         if (introUp) {
             goto(tour.id, 0)
@@ -1562,8 +1597,8 @@ export function useTours(
             setSpotlight(null) // the vignette lifts before the cursor clicks through it
             // On a host that reloads on a world change, an advance whose press starts the page unloading stops there: the
             // next step would otherwise run (and miss) on the document being replaced, and the marker already names it.
-            const leaving = () => stopForUnload(true)
-            const left = () => stopForUnload(false)
+            const leaving = () => stopForUnload()
+            const left = leaving
             if (worldSurvivesReload) {
                 window.addEventListener('beforeunload', leaving)
                 window.addEventListener('pagehide', left)
@@ -1812,29 +1847,17 @@ export function useTours(
     }
 
     /**
-     * The page has begun to unload under a script (a server host's reload): stop what runs, since the marker names where
-     * the new page carries on. `beforeunload` (`armed`) may not be followed by an unload (a link answered with a
-     * download, an app's "leave this page?" answered Stay): after a moment the tour carries on from the marker, as a new
-     * page would. `pagehide` is the unload itself; if the back-forward cache keeps the page and shows it again
-     * (`pageshow`), the tour carries on then. Anything that moves the tour meanwhile (Exit, a start) wins.
+     * The page has begun to unload under an advance or a replay (a server host's reload): stop what runs, since the
+     * marker names where the new page carries on, and nothing more may act on the document being replaced. If no unload
+     * follows (a link answered with a download, an app's "leave this page?" answered Stay), the page stays with the
+     * tour STALLED: Next is free again, and pressing it, which only a page that stayed can do, carries on (`next`).
+     * Nothing resumes by itself: a reload may take any time to commit, and the old page runs until it does.
      */
-    const unloadRef = useRef<{ id: number; token: number; timer?: ReturnType<typeof setTimeout> }>({ id: 0, token: -1 })
-    function stopForUnload(armed: boolean) {
+    function stopForUnload() {
         runTokenRef.current += 1
         cancelScript()
-        const pending = unloadRef.current
-        clearTimeout(pending.timer)
-        pending.token = runTokenRef.current
-        const mine = (pending.id += 1)
-        const recover = () => {
-            if (pending.id !== mine || runTokenRef.current !== pending.token) return
-            pending.id += 1
-            const marker = readResumeMarker()
-            if (marker && appTours.some((candidate) => candidate.id === marker.tourId)) resumeAt(marker)
-            else setAdvancing(false)
-        }
-        if (armed) pending.timer = setTimeout(recover, UNLOAD_GRACE_MS)
-        window.addEventListener('pageshow', recover, { once: true })
+        stalledRef.current = replayToRef.current === null ? 'advance' : 'replay'
+        setAdvancing(false)
     }
     const stopForUnloadRef = useRef(stopForUnload)
     useEffect(() => {
@@ -2149,8 +2172,8 @@ export function useTours(
         // it would do next would land on the document being replaced, and its marker already says where to carry on (`stopForUnload`, which also
         // carries on when no unload follows).
         if (!worldSurvivesReload || replayTo === null) return
-        const leaving = () => stopForUnloadRef.current(true)
-        const left = () => stopForUnloadRef.current(false)
+        const leaving = () => stopForUnloadRef.current()
+        const left = leaving
         window.addEventListener('beforeunload', leaving)
         window.addEventListener('pagehide', left)
         return () => {
