@@ -14404,6 +14404,7 @@ script was driving, so a Back during a long `type` was never seen. The maintaine
       ends there with no report.
     - **The e2e specs assert the outcome they can predict**: the static demo's Back mid-`type` is held in Chromium, and the
       server host's Back to another document is not asked about and comes up derailed.
+
 ## Tour cards: the foot, the email frame, and a log that keeps its size (2026-12-13, `tour-fixes/s3-cards`)
 
 safeinsights/sssb#669 and #675, kept small: safeinsights/sssb#677 will make the frame the card and scroll its content
