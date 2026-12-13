@@ -75,8 +75,55 @@ const RESUME_KEY = 'app-simulator-tour'
 const FAST_KEY = 'app-simulator-tour-fast'
 /** The viewer-facing "Show tour problems" switch (#615): off unless an author turned it on. */
 const PROBLEMS_KEY = 'app-simulator-tour-problems'
+/**
+ * Replay speed (Back across an advance, safeinsights/sssb#614): every scaled wait near nothing, under the veil. The
+ * real-time waits for the world (an `expect`, a card's row, a switch) still apply, as they must.
+ */
+const REPLAY_SPEED = 0.001
+/**
+ * How long a tour's start may take to build its world before the tour gives up on it and goes on with the miss
+ * (safeinsights/sssb#580): long enough for a cold server's reset and reload, which take tens of seconds; the bar's Exit
+ * is the way out sooner.
+ */
+const START_DEADLINE_MS = 90_000
+/**
+ * This page load (safeinsights/sssb#619): the resume marker carries it, so an engine can tell a remount within the same
+ * page (which resumes) from a reload (which, on a host whose world lives in memory, must not) and so a step's progress
+ * through its script counts only on the page that made it.
+ */
+const PAGE_LOAD_ID = `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
 /** How often a job card (`showJob`, `showActor` with a job) reads its job again while it is up. */
 const JOB_CARD_POLL_MS = 500
+
+/**
+ * The frames the tours made inert, and how many mounted engines hold each (safeinsights/sssb#582): an engine that lets
+ * go of a frame another still guards leaves it inert, and a frame the app made inert itself is never the tours' to
+ * clear.
+ */
+const inertHolds = new Map<Element, number>()
+
+/** Hold a frame inert for one engine. Answers whether this engine holds it (false for a frame the app made inert). */
+function holdInert(frame: Element): boolean {
+    const held = inertHolds.get(frame)
+    if (held === undefined) {
+        if (frame.hasAttribute('inert')) return false
+        frame.setAttribute('inert', '')
+        inertHolds.set(frame, 1)
+    } else inertHolds.set(frame, held + 1)
+    return true
+}
+
+/** One engine lets go of a frame: the last to let go clears the `inert` the tours set. */
+function releaseInert(frame: Element) {
+    const held = inertHolds.get(frame)
+    if (held === undefined) return
+    if (held > 1) {
+        inertHolds.set(frame, held - 1)
+        return
+    }
+    inertHolds.delete(frame)
+    frame.removeAttribute('inert')
+}
 /** How many of an actor's entries its card keeps, as the actor's own shell does. */
 const ACTOR_CARD_ENTRIES = 50
 
@@ -111,6 +158,18 @@ interface ResumeMarker {
     baselines?: StageBaselines
     /** The tour's opening page is up (`TourDefinition.intro`): `idx` is 0, and its step has not begun. */
     intro?: boolean
+    /** The page load that wrote it (`PAGE_LOAD_ID`). */
+    pageLoad?: string
+    /** Back is replaying the tour to step `to` (safeinsights/sssb#614); `idx` is the step it replays next. */
+    replay?: { to: number }
+    /**
+     * How far the step's entry script got on the page that wrote the marker (safeinsights/sssb#567): `done` actions had
+     * run, the last leaving the page at `at`. A remount on that page, still there, carries on after them rather than
+     * running the script again (which, when the script's own navigation is what remounted it, would loop).
+     */
+    ran?: { idx: number; done: number; at: string }
+    /** Where each step began, by step index: what Back restores when it returns to a step without replaying. */
+    entries?: Record<string, string>
 }
 
 /**
@@ -154,6 +213,24 @@ function readBaselines(value: unknown): StageBaselines {
     return baselines
 }
 
+function readEntries(value: unknown): Record<string, string> {
+    const entries: Record<string, string> = {}
+    if (typeof value !== 'object' || value === null) return entries
+    for (const [step, at] of Object.entries(value)) if (/^\d+$/.test(step) && typeof at === 'string') entries[step] = at
+    return entries
+}
+
+/** A URL without its fragment: two that match differ only in their hash route, which moves without a reload. */
+function documentOf(href: string): string {
+    try {
+        const url = new URL(href)
+        url.hash = ''
+        return url.href
+    } catch {
+        return href
+    }
+}
+
 function readResumeMarker(): ResumeMarker | null {
     try {
         const raw = window.sessionStorage.getItem(RESUME_KEY)
@@ -164,15 +241,26 @@ function readResumeMarker(): ResumeMarker | null {
             misses?: unknown
             baselines?: unknown
             intro?: unknown
+            pageLoad?: unknown
+            replay?: { to?: unknown } | null
+            ran?: { idx?: unknown; done?: unknown; at?: unknown } | null
+            entries?: unknown
         }
         if (typeof parsed.tourId !== 'string' || typeof parsed.idx !== 'number') return null
         const misses = Array.isArray(parsed.misses) ? parsed.misses.filter(isMiss).map(withStep) : []
+        const { replay, ran } = parsed
         return {
             tourId: parsed.tourId,
             idx: parsed.idx,
             misses,
             baselines: readBaselines(parsed.baselines),
+            entries: readEntries(parsed.entries),
             ...(parsed.intro === true ? { intro: true } : {}),
+            ...(typeof parsed.pageLoad === 'string' ? { pageLoad: parsed.pageLoad } : {}),
+            ...(typeof replay?.to === 'number' ? { replay: { to: replay.to } } : {}),
+            ...(typeof ran?.idx === 'number' && typeof ran.done === 'number' && typeof ran.at === 'string'
+                ? { ran: { idx: ran.idx, done: ran.done, at: ran.at } }
+                : {}),
         }
     } catch {
         return null
@@ -432,9 +520,17 @@ export function useTours(
         /** The host's world, for the tour stage's cards (the cast switcher). A host without one records each stage
          *  action as a miss. */
         stage?: TourStageSource | undefined
+        /**
+         * Whether this host's world outlives a reload of the page (safeinsights/sssb#619). A server host's does (it is in
+         * the database), and a reload there, which a snapshot restore, a person switch or a flag flip makes, resumes the
+         * tour on its step. A host whose world lives in the page (the static demo) passes `false`: a reload while a tour
+         * runs is asked about first, and one made anyway ends the tour, with a notice, rather than resuming its step in a
+         * fresh world; a remount within the same page still resumes. Default `true`.
+         */
+        worldSurvivesReload?: boolean
     } = {},
 ): ToursHandle {
-    const { onSnapshot, stage: source } = options
+    const { onSnapshot, stage: source, worldSurvivesReload = true } = options
     const t = useTranslations()
     const tKit = useTranslations('simulator')
     const [activeId, setActiveId] = useState<string | null>(null)
@@ -478,6 +574,21 @@ export function useTours(
     })
     // The tour bar's Simulator button: each press asks the panel to open or close.
     const [expandRequest, setExpandRequest] = useState(0)
+    // Back is replaying the tour to this step under the veil (safeinsights/sssb#614), or null.
+    const [replayTo, setReplayTo] = useState<number | null>(null)
+    const replayToRef = useRef<number | null>(null)
+    useEffect(() => {
+        replayToRef.current = replayTo
+    }, [replayTo])
+    // Bumped to make a commit the replay can wait for (`nextCommit`).
+    const [, setCommitTick] = useState(0)
+    // A tour ended because the page reloaded on a host whose world does not outlive it (safeinsights/sssb#619).
+    const [reloadNotice, setReloadNotice] = useState(false)
+    // Where each step began (Back restores it), and how far the current step's script got (`ResumeMarker.ran`).
+    const entriesRef = useRef<Record<string, string>>({})
+    const ranRef = useRef<{ idx: number; done: number; at: string } | null>(null)
+    // Mirrors the Fast switch, so the speed a replay borrows goes back to the viewer's.
+    const fastRef = useRef(false)
 
     // Read by the scroll listener, which is registered once and must not be re-registered per step.
     // Synced in an effect rather than written during render: a ref write during render is banned
@@ -545,11 +656,60 @@ export function useTours(
         missesRef.current = marker.misses ?? []
         setMisses(missesRef.current)
         baselinesRef.current = marker.baselines ?? {}
+        entriesRef.current = marker.entries ?? {}
     }
 
-    /** The resume marker for a step of a tour: where it stands, the misses so far, and the baselines. */
+    /**
+     * The resume marker for a step of a tour: where it stands, the misses so far, the baselines, where each step began,
+     * this page load, and how far the step's script has got on it.
+     */
     function markerFor(tourId: string, stepIndex: number): ResumeMarker {
-        return { tourId, idx: stepIndex, misses: missesRef.current, baselines: baselinesRef.current }
+        const ran = ranRef.current
+        return {
+            tourId,
+            idx: stepIndex,
+            misses: missesRef.current,
+            baselines: baselinesRef.current,
+            entries: entriesRef.current,
+            pageLoad: PAGE_LOAD_ID,
+            ...(ran?.idx === stepIndex ? { ran } : {}),
+        }
+    }
+
+    /** Wait for the next commit, making one: the world a host has just changed is then the one the engine reads. */
+    async function nextCommit(): Promise<void> {
+        const committed = new Promise<void>((resolve) => commitWaitersRef.current.push(resolve))
+        setCommitTick((tick) => tick + 1)
+        await withinDeadline(committed)
+    }
+
+    /** The driver's speed back to the viewer's own, after a replay borrowed it. */
+    function restoreSpeed() {
+        setDriverSpeed(fastRef.current ? FAST_SPEED : 1)
+    }
+
+    /**
+     * Build a tour's start world through the host (`onSnapshot`), racing a deadline (safeinsights/sssb#580): the miss it
+     * left, or null. A host that could not produce it answers false; one whose request failed outright (a network error,
+     * a throw) is the same miss, never an unhandled rejection; one that never answers is a miss of its own.
+     */
+    function buildWorld(snapshot: string): Promise<TourMiss | null> {
+        const produce = onSnapshot
+        if (!produce) return Promise.resolve(null)
+        return trackStart(
+            withinDeadline(
+                Promise.resolve()
+                    .then(() => produce(snapshot))
+                    .catch(() => false as const),
+                START_DEADLINE_MS,
+            ).then((outcome) =>
+                outcome === null
+                    ? { action: 'snapshot', target: `${snapshot} (no answer)` }
+                    : outcome.value === false
+                      ? { action: 'snapshot', target: snapshot }
+                      : null,
+            ),
+        )
     }
 
     /** Read the top row of each list the stage reads, now (see StageBaseline). A read that fails or never answers is
@@ -766,6 +926,9 @@ export function useTours(
         cancelScript()
         hideCursor()
         runTokenRef.current += 1
+        setReplayTo(null)
+        restoreSpeed()
+        ranRef.current = null
         setAdvancing(false)
         setActiveId(tourId)
         setIdx(0)
@@ -781,7 +944,11 @@ export function useTours(
         settleDerail()
     }
 
-    function goto(tourId: string, next: number) {
+    /**
+     * Enter a step: its narration, its entry script, then its light. `from` resumes the script after the actions a remount
+     * on the same page found already run (`ResumeMarker.ran`).
+     */
+    function goto(tourId: string, next: number, from = 0) {
         const target = appTours.find((candidate) => candidate.id === tourId)
         const step = target?.steps[next]
         if (!target || !step) return
@@ -789,6 +956,12 @@ export function useTours(
         holdDriver()
         cancelScript()
         const token = (runTokenRef.current += 1)
+        // A replay that was under way has handed over (or was abandoned): the veil lifts and the viewer's speed is back.
+        setReplayTo(null)
+        restoreSpeed()
+        // Where the step begins (Back returns here without replaying), unless a remount carries on its script mid-way.
+        if (from === 0) entriesRef.current = { ...entriesRef.current, [String(next)]: window.location.href }
+        ranRef.current = { idx: next, done: from, at: window.location.href }
         // A Next still awaiting something when the story moved (a resume, Back to the tour) returns at its token check:
         // the new step starts with Next free.
         setAdvancing(false)
@@ -839,6 +1012,13 @@ export function useTours(
                     ? runScript(step.script, (miss) => addMiss(miss, next), {
                           phase: 'script',
                           stage: bridgeFor(target, next, 'script'),
+                          from,
+                          // How far the script has got, into the marker, so a remount it causes carries on after it.
+                          onProgress: (done) => {
+                              if (runTokenRef.current !== token) return
+                              ranRef.current = { idx: next, done, at: window.location.href }
+                              writeResumeMarker(markerFor(tourId, next))
+                          },
                       })
                     : undefined,
             )
@@ -863,13 +1043,17 @@ export function useTours(
             })
     }
 
-    function end(stepsRun: number) {
+    /** End the run: its report (unless it never began, as an Exit while its world was being built), and the marker cleared. */
+    function end(stepsRun: number, withReport = true) {
         runTokenRef.current += 1
         baselinePendingRef.current = null
         cancelScript()
         hideCursor()
         writeResumeMarker(null)
-        setReport({ steps: stepsRun, misses: missesRef.current })
+        setReplayTo(null)
+        restoreSpeed()
+        ranRef.current = null
+        setReport(withReport ? { steps: stepsRun, misses: missesRef.current } : null)
         setActiveId(null)
         setIdx(-1)
         setIntroUp(false)
@@ -885,8 +1069,22 @@ export function useTours(
     function resumeAt(marker: ResumeMarker) {
         // A marker from a tour that has since lost its opening page resumes on its first step.
         const hasIntro = appTours.some((candidate) => candidate.id === marker.tourId && candidate.intro)
-        if (marker.intro && marker.idx === 0 && hasIntro) showIntro(marker.tourId)
-        else goto(marker.tourId, marker.idx)
+        if (marker.intro && marker.idx === 0 && hasIntro) {
+            showIntro(marker.tourId)
+            return
+        }
+        // A replay a reload or a remount interrupted carries on from the step it had reached, on the world it had built.
+        if (marker.replay && marker.replay.to > marker.idx) {
+            void replay(marker.tourId, marker.replay.to, marker.idx, false)
+            return
+        }
+        // On the page whose script got this far, still where it left the page: carry on after it (#567), never run it again.
+        const ran = marker.ran
+        const from =
+            ran && marker.pageLoad === PAGE_LOAD_ID && ran.idx === marker.idx && ran.at === window.location.href
+                ? ran.done
+                : 0
+        goto(marker.tourId, marker.idx, from)
     }
 
     async function start(tourId: string) {
@@ -899,24 +1097,19 @@ export function useTours(
         missesRef.current = []
         setMisses([])
         setReport(null)
-        // A new run keeps its own baselines, the first taken when its first step begins.
+        setReloadNotice(false)
+        // A new run keeps its own baselines, the first taken when its first step begins, and its own places.
         baselinesRef.current = {}
         baselinePendingRef.current = null
+        entriesRef.current = {}
+        ranRef.current = null
         // Snapshot first: a tour begins from a world it can describe, not from wherever the last person
         // clicked. On a server host this reloads, and the resume marker takes over.
-        writeResumeMarker({ tourId, idx: 0, ...(target.intro ? { intro: true } : {}) })
+        writeResumeMarker({ ...markerFor(tourId, 0), ...(target.intro ? { intro: true } : {}) })
         if (target.snapshot && onSnapshot) {
+            // The bar says "Preparing…", with Exit (safeinsights/sssb#580), while the host builds the world.
             setStarting(true)
-            // A host that could not produce the world answers false; one whose request failed outright
-            // (a network error, a throw) is the same miss, never an unhandled rejection that leaves the
-            // resume marker pointing at a tour that never began.
-            const snapshot = target.snapshot
-            const miss = await trackStart(
-                Promise.resolve()
-                    .then(() => onSnapshot(snapshot))
-                    .catch(() => false as const)
-                    .then((produced) => (produced === false ? { action: 'snapshot', target: snapshot } : null)),
-            )
+            const miss = await buildWorld(target.snapshot)
             // Unmounted, taken over or started again while the host produced the world: this start drives nothing
             // more (an engine mounted meanwhile carries the miss and resumes the tour).
             if (runTokenRef.current !== token) return
@@ -962,10 +1155,14 @@ export function useTours(
         // step (after Back) keeps the one its first Next recorded: the advance already changed the world once, and doing
         // it again may change nothing (re-assigning a ticket to the same person sends no second email), so a fresh
         // baseline would hide the row this step really made.
+        // The steps after it lose theirs, though (safeinsights/sssb#578): a later step's window then starts after whatever
+        // this press makes, and never takes a row this step's second press made as its own.
         if (keepsBaseline(tour) && !(String(idx + 1) in baselinesRef.current)) {
             const baseline = await readStageBaseline()
             if (runTokenRef.current !== token) return
             keepBaseline(idx + 1, baseline)
+        } else if (keepsBaseline(tour)) {
+            keepBaseline(idx + 1, baselinesRef.current[String(idx + 1)] ?? {})
         }
         // Move the resume marker BEFORE the advance script runs. Every submission lives in `advance`,
         // and on a server host some of them reload the page (a feature flag, a person switch) — writing
@@ -1003,10 +1200,143 @@ export function useTours(
     }
 
     function back() {
-        if (advancing || !tour || introUp) return
-        if (idx > 0) goto(tour.id, idx - 1)
+        if (advancing || !tour || introUp || replayTo !== null) return
+        const kind = backKind(tour, idx)
         // Back from the first step returns to the opening page.
-        else if (tour.intro) showIntro(tour.id)
+        if (kind === 'intro') showIntro(tour.id)
+        else if (kind === 'light') lightBack(tour.id, idx - 1)
+        else if (kind === 'replay') void replay(tour.id, idx - 1, 0, true)
+    }
+
+    /**
+     * How Back returns from step `at` (safeinsights/sssb#614): to the opening page from the first step; `light` to a step
+     * whose Next changes nothing (no `advance`, no switch), since nothing has changed the world since it began (a script
+     * only navigates); `replay` to one whose Next did change it, by building the tour's start world again and replaying
+     * to the step. A tour with no start world to build again cannot replay: Back is off there.
+     */
+    function backKind(target: TourDefinition, at: number): 'intro' | 'light' | 'replay' | null {
+        if (at <= 0) return target.intro ? 'intro' : null
+        if (!stepAdvance(target.steps[at - 1])) return 'light'
+        return target.snapshot && onSnapshot ? 'replay' : null
+    }
+
+    /**
+     * Light Back: the step's own place again (where it began), then its script. A place in another document is a
+     * navigation, which reloads the page: the resume marker then enters the step on the other side.
+     */
+    function lightBack(tourId: string, to: number) {
+        const home = entriesRef.current[String(to)]
+        const here = window.location.href
+        if (home && home !== here) {
+            if (documentOf(home) !== documentOf(here)) {
+                ranRef.current = null
+                writeResumeMarker(markerFor(tourId, to))
+                runTokenRef.current += 1
+                cancelScript()
+                setAdvancing(true)
+                window.location.assign(home)
+                return
+            }
+            // The same document, another hash route: it moves without a reload.
+            window.location.assign(home)
+        }
+        goto(tourId, to)
+    }
+
+    /**
+     * Replay Back (safeinsights/sssb#614): build the tour's start world again, then run its steps from `from` up to (not
+     * including) `to`, each script and then each Next's advance, at replay speed with the cursor hidden, under the "Going
+     * back…" veil; then enter step `to` as usual. Each step's baseline is taken again on the way, as the first pass took
+     * it. The resume marker says how far it has got, so a reload or a remount on the way (a server host's restore or
+     * switch) carries on from there (`build` is then false: the world is built). A start that fails, or a switch that does
+     * not happen, ends the replay on that step, with its miss.
+     */
+    async function replay(tourId: string, to: number, from: number, build: boolean) {
+        const target = appTours.find((candidate) => candidate.id === tourId)
+        if (!target || !target.steps[to]) return
+        holdDriver()
+        cancelScript()
+        hideCursor()
+        const token = (runTokenRef.current += 1)
+        const alive = () => runTokenRef.current === token
+        setActiveId(tourId)
+        setIdx(to)
+        setIntroUp(false)
+        setDerailed(false)
+        setGuardPrompt(false)
+        setStarting(false)
+        clearStage()
+        setReport(null)
+        setSpotlight(null)
+        setAdvancing(true)
+        setReplayTo(to)
+        setDriverSpeed(REPLAY_SPEED)
+        ranRef.current = null
+        const replayMarker = (at: number): ResumeMarker => ({ ...markerFor(tourId, at), replay: { to } })
+        if (build) {
+            // The run's baselines and places are taken again, from the world about to be built.
+            baselinesRef.current = {}
+            baselinePendingRef.current = null
+            entriesRef.current = {}
+            writeResumeMarker(replayMarker(0))
+            if (target.snapshot && onSnapshot) {
+                const miss = await buildWorld(target.snapshot)
+                if (!alive()) return
+                if (miss) {
+                    addMiss(miss, 0)
+                    goto(tourId, 0)
+                    return
+                }
+            }
+        }
+        for (let at = from; at < to; at += 1) {
+            const step = target.steps[at]
+            if (!step) return
+            // The world a host has just rebuilt or changed is the one read: a commit first, then the step's first look.
+            await nextCommit()
+            if (!alive()) return
+            if (at === 0 && baselinesRef.current['0'] === undefined && keepsBaseline(target)) {
+                const baseline = await readStageBaseline()
+                if (!alive()) return
+                keepBaseline(0, baseline)
+            }
+            entriesRef.current = { ...entriesRef.current, [String(at)]: window.location.href }
+            writeResumeMarker(replayMarker(at))
+            await runScript(step.script, (miss) => addMiss(miss, at), {
+                phase: 'script',
+                stage: bridgeFor(target, at, 'script'),
+            })
+            if (!alive()) return
+            // What the step's script put up comes down, as its Next takes it down.
+            closeCard()
+            setCastStage(null)
+            if (keepsBaseline(target)) {
+                await nextCommit()
+                if (!alive()) return
+                const baseline = await readStageBaseline()
+                if (!alive()) return
+                keepBaseline(at + 1, baseline)
+            }
+            // As Next does: the marker moves on before the advance, which may reload the page.
+            writeResumeMarker(replayMarker(at + 1))
+            holdStepRef.current = false
+            const advance = stepAdvance(step)
+            if (advance) {
+                await runScript(advance, (miss) => addMiss(miss, at), {
+                    phase: 'advance',
+                    stage: bridgeFor(target, at, 'advance'),
+                })
+            }
+            if (!alive()) return
+            closeCard()
+            // A switch on the way did not happen: the replay stops on its step, which the viewer can Next again.
+            if (holdStepRef.current) {
+                goto(tourId, at)
+                return
+            }
+            settleDerail()
+        }
+        goto(tourId, to)
     }
 
     /**
@@ -1045,6 +1375,7 @@ export function useTours(
         // pending scripts and continuations (each checks the run token) drive nothing more.
         const claim = claimDriver(() => {
             runTokenRef.current += 1
+            setReplayTo(null)
             setActiveId(null)
             setIdx(-1)
             setIntroUp(false)
@@ -1064,11 +1395,17 @@ export function useTours(
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setShowProblems(readStoredProblems())
         setFast(storedFast)
+        fastRef.current = storedFast
         setDriverSpeed(storedFast ? FAST_SPEED : 1)
         const marker = readResumeMarker()
         const resumable = marker && appTours.some((candidate) => candidate.id === marker.tourId)
         const starting = pendingStart()
-        if (marker && resumable && starting) {
+        if (marker && resumable && !worldSurvivesReload && marker.pageLoad !== PAGE_LOAD_ID) {
+            // The page reloaded under a tour, and this host's world did not survive it (safeinsights/sssb#619): the step's
+            // targets are gone with it. The tour ends here, and the viewer is told why, rather than resumed into nothing.
+            writeResumeMarker(null)
+            setReloadNotice(true)
+        } else if (marker && resumable && starting) {
             // A start was in flight when this engine mounted: resume once its world is built, with its miss.
             const token = runTokenRef.current
             void starting.then((miss) => {
@@ -1090,6 +1427,12 @@ export function useTours(
             releaseDriver(claim)
             actorLogOffRef.current?.()
             actorLogOffRef.current = null
+            // A switch still under way is answered `cancelled` (safeinsights/sssb#582): a host whose switch never settles
+            // without unloading the page must not leave the script awaiting it for ever.
+            cancelSwitchRef.current?.()
+            cancelSwitchRef.current = null
+            // A replay this engine borrowed the speed for gives it back.
+            restoreSpeed()
         }
         // Intentionally mount-only.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -1228,13 +1571,16 @@ export function useTours(
         // Frames are out of the guard's reach: a key inside one never reaches this window, and Tab can walk into it
         // (an actor's frame has buttons that act on the world). While a tour runs every frame on the page is inert,
         // which the driver never needs (it cannot reach into a frame either); the ones this made inert are restored.
+        //
+        // Each engine holds the frames it guards, counted per frame (safeinsights/sssb#582): an engine that lets go (an
+        // idled one's late cleanup) never clears what another still guards. The driver keeps pressing the app's own
+        // controls around a frame; only the frame itself is inert.
         if (!guarding) return
-        const made = new Set<Element>()
+        const held = new Set<Element>()
         const settle = () => {
             for (const frame of document.querySelectorAll('iframe')) {
-                if (frame.hasAttribute('inert') || frame.closest(`[${TOUR_CONTROL_ATTR}]`)) continue
-                frame.setAttribute('inert', '')
-                made.add(frame)
+                if (held.has(frame) || frame.closest(`[${TOUR_CONTROL_ATTR}]`)) continue
+                if (holdInert(frame)) held.add(frame)
             }
         }
         settle()
@@ -1242,9 +1588,22 @@ export function useTours(
         observer.observe(document.body, { childList: true, subtree: true })
         return () => {
             observer.disconnect()
-            for (const frame of made) frame.removeAttribute('inert')
+            for (const frame of held) releaseInert(frame)
         }
     }, [guarding])
+
+    useEffect(() => {
+        // On a host whose world does not outlive a reload (safeinsights/sssb#619), the browser asks before a reload or a
+        // close while a tour runs. A server host reloads itself on a restore or a switch, so it never asks there.
+        if (worldSurvivesReload || !guarding) return
+        const onBeforeUnload = (event: BeforeUnloadEvent) => {
+            event.preventDefault()
+            // Older browsers ask only when a value is set.
+            event.returnValue = ''
+        }
+        window.addEventListener('beforeunload', onBeforeUnload)
+        return () => window.removeEventListener('beforeunload', onBeforeUnload)
+    }, [guarding, worldSurvivesReload])
 
     // A job card follows its job: the row it pinned when it opened, read again while the card is up, and taken down
     // once a read no longer finds it.
@@ -1290,7 +1649,9 @@ export function useTours(
 
     const onFastChange = useCallback((value: boolean) => {
         setFast(value)
-        setDriverSpeed(value ? FAST_SPEED : 1)
+        fastRef.current = value
+        // A replay keeps its own speed until it hands over; the switch then takes effect.
+        if (replayToRef.current === null) setDriverSpeed(value ? FAST_SPEED : 1)
         try {
             window.localStorage.setItem(FAST_KEY, String(value))
         } catch {
@@ -1453,9 +1814,14 @@ export function useTours(
                 derailed={derailed}
                 report={report}
                 onNext={() => void next()}
-                canBack={touring && !introUp && (idx > 0 || tour?.intro !== undefined)}
+                canBack={touring && !introUp && replayTo === null && tour !== null && backKind(tour, idx) !== null}
                 onBack={back}
                 onExit={() => end(introUp ? 0 : idx + 1)}
+                replaying={touring && replayTo !== null}
+                preparing={starting && !touring}
+                onCancelStart={() => end(0, false)}
+                reloadNotice={reloadNotice && !touring && !starting}
+                onDismissReloadNotice={() => setReloadNotice(false)}
                 onResume={resume}
                 onDismissReport={() => setReport(null)}
                 onShieldPoint={onShieldPoint}
@@ -1463,7 +1829,9 @@ export function useTours(
                 onGuardContinue={() => setGuardPrompt(false)}
                 onGuardLeave={() => {
                     setGuardPrompt(false)
-                    end(introUp ? 0 : idx + 1)
+                    // Leaving while the world is still being built is no run to report.
+                    if (touring) end(introUp ? 0 : idx + 1)
+                    else end(0, false)
                 }}
                 fast={fast}
                 onFastChange={onFastChange}

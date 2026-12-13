@@ -99,7 +99,23 @@ export interface TourOverlayProps {
     onStageEscape: () => void
     /** The bar's Simulator button, for a tour that hides the pill: opens or closes the panel. */
     onToggleSimulator?: (() => void) | undefined
+    /** Back is replaying the tour to an earlier step (safeinsights/sssb#614): the "Going back…" veil covers the page. */
+    replaying?: boolean
+    /** A start is building the tour's world, before its first step (safeinsights/sssb#580): the bar says so, with Exit. */
+    preparing?: boolean
+    /** The bar's Exit while preparing: the start is abandoned. */
+    onCancelStart?: () => void
+    /** A tour ended because the page reloaded on a host whose world does not outlive it (safeinsights/sssb#619). */
+    reloadNotice?: boolean
+    onDismissReloadNotice?: () => void
 }
+
+/**
+ * The veil a replay runs under (safeinsights/sssb#614): over the app, the shield and the stage, under the bar and the
+ * guard's prompt, so the viewer sees "Going back…" rather than the tour racing through its steps again. A tour control
+ * (`data-tour-control`), so a press on it is no stray click, and the tour's own checks never take it for a cover.
+ */
+const VEIL_Z = 1195
 
 /**
  * A show action's card, on the shield's layer like the cast switcher: the email, job or actor card, with the stage's
@@ -316,10 +332,17 @@ export function TourOverlay({
     card,
     onStageEscape,
     onToggleSimulator,
+    replaying = false,
+    preparing = false,
+    onCancelStart,
+    reloadNotice = false,
+    onDismissReloadNotice,
 }: TourOverlayProps) {
     const t = useTranslations('simulator')
     const barRef = useRef<HTMLDivElement | null>(null)
     usePublishedClearance(barRef, active)
+    const preparingBarRef = useRef<HTMLDivElement | null>(null)
+    usePublishedClearance(preparingBarRef, preparing && !active)
 
     return (
         <>
@@ -328,8 +351,9 @@ export function TourOverlay({
             {active ? <SpotlightScrim lit={spotlit} /> : null}
 
             {/* The ghost cursor. Positioned only by the driver (transform), so React never re-renders
-                on movement; the transition is what makes it glide rather than teleport. */}
-            {active ? (
+                on movement; the transition is what makes it glide rather than teleport. A replay runs without it: the
+                driver then has no cursor to move, and the veil says what is happening. */}
+            {active && !replaying ? (
                 <Box
                     id={CURSOR_ID}
                     aria-hidden
@@ -394,7 +418,41 @@ export function TourOverlay({
                 )}
             </Presence>
 
-            <Presence value={active && guardPrompt ? true : null}>
+            {active && replaying ? (
+                <Box
+                    data-testid="tour-replay-veil"
+                    role="status"
+                    {...{ [TOUR_CONTROL_ATTR]: '' }}
+                    onPointerDown={stopPress}
+                    onMouseDown={stopPress}
+                    onTouchStart={stopPress}
+                    style={{
+                        position: 'fixed',
+                        inset: 0,
+                        zIndex: VEIL_Z,
+                        display: 'flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        background: tourToken('dialog-backdrop'),
+                    }}
+                >
+                    <Text
+                        size="sm"
+                        fw={700}
+                        style={{
+                            color: tourToken('dialog-fg'),
+                            background: tourToken('dialog-bg'),
+                            border: `1px solid ${tourToken('dialog-border')}`,
+                            borderRadius: 8,
+                            padding: '10px 16px',
+                        }}
+                    >
+                        {t('tourGoingBack')}
+                    </Text>
+                </Box>
+            ) : null}
+
+            <Presence value={(active || preparing) && guardPrompt ? true : null}>
                 {() => (
                     <TourDialog
                         testId="tour-guard"
@@ -539,6 +597,61 @@ export function TourOverlay({
                                 {stepIndex >= total - 1 ? t('tourFinish') : t('tourNext')}
                             </Button>
                         </Group>
+                    </Group>
+                </Box>
+            ) : null}
+
+            {/* While a start builds the tour's world (safeinsights/sssb#580): the bar says so, and Exit abandons it. */}
+            {preparing && !active ? (
+                <Box
+                    ref={preparingBarRef}
+                    component="aside"
+                    aria-label={t('tourBarLabel')}
+                    data-testid="tour-preparing"
+                    {...{ [TOUR_CONTROL_ATTR]: '' }}
+                    onPointerDown={stopPress}
+                    onMouseDown={stopPress}
+                    onTouchStart={stopPress}
+                    style={barStyle}
+                >
+                    <Group gap="md" wrap="nowrap" align="center" style={{ height: '100%' }}>
+                        <Text size="sm" role="status" style={{ flex: 1, minWidth: 0, color: tourToken('bar-fg') }}>
+                            {t('tourPreparing')}
+                        </Text>
+                        <UnstyledButton
+                            data-testid="tour-preparing-exit"
+                            onClick={onCancelStart}
+                            style={{ fontSize: 12, color: tourToken('bar-muted'), textDecoration: 'underline' }}
+                        >
+                            {t('tourExit')}
+                        </UnstyledButton>
+                    </Group>
+                </Box>
+            ) : null}
+
+            {/* A tour the page's reload ended, on a host whose world starts again on every load (safeinsights/sssb#619). */}
+            {reloadNotice && !active && !report ? (
+                <Box
+                    role="status"
+                    data-testid="tour-reload-notice"
+                    {...{ [TOUR_CONTROL_ATTR]: '' }}
+                    onPointerDown={stopPress}
+                    onMouseDown={stopPress}
+                    onTouchStart={stopPress}
+                    style={reportStyle}
+                >
+                    <Group gap="md" wrap="nowrap" align="center">
+                        <Text size="sm" style={{ flex: 1, minWidth: 0, color: tourToken('bar-fg') }}>
+                            {t('tourReloadedNotice')}
+                        </Text>
+                        <Button
+                            size="xs"
+                            variant="default"
+                            data-testid="tour-reload-notice-dismiss"
+                            onClick={onDismissReloadNotice}
+                        >
+                            {t('tourReportDismiss')}
+                        </Button>
                     </Group>
                 </Box>
             ) : null}

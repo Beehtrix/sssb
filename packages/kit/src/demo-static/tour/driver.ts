@@ -580,9 +580,17 @@ async function runAction(ctx: ScriptContext, action: TourAction) {
 export async function runScript(
     script: readonly TourAction[] | undefined,
     onMiss: (miss: TourMiss) => void,
-    options: { phase?: ScriptPhase; stage?: StageBridge | undefined } = {},
+    options: {
+        phase?: ScriptPhase
+        stage?: StageBridge | undefined
+        /** Begin at this action, the ones before it having run already (a remount resuming a step mid-script). */
+        from?: number
+        /** Told how many actions have run, after each one finishes (the engine keeps it in its resume marker). */
+        onProgress?: ((done: number) => void) | undefined
+    } = {},
 ) {
-    if (!script || script.length === 0) {
+    const from = Math.max(0, options.from ?? 0)
+    if (!script || script.length <= from) {
         hideCursor()
         return
     }
@@ -597,13 +605,15 @@ export async function runScript(
     driving += 1
     try {
         await sleep(tourPace().runStartMs) // let the step's screen render before the cursor arrives
-        for (const action of script) {
+        for (let index = from; index < script.length; index += 1) {
+            const action = script[index] as TourAction
             if (!ctx.alive() || ctx.halted) return
             try {
                 await runAction(ctx, action)
             } catch (error) {
                 ctx.miss(action[0], `${String(action[1] ?? '')} (${error instanceof Error ? error.message : 'failed'})`)
             }
+            if (ctx.alive()) options.onProgress?.(index + 1)
         }
     } finally {
         driving -= 1
