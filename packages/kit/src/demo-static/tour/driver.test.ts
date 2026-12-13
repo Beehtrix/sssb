@@ -159,3 +159,43 @@ describe('the driver and the Simulator panel', () => {
         expect(tabClicks).toHaveBeenCalledTimes(1)
     })
 })
+
+describe('the driver and a press that loads another document', () => {
+    async function pressLink(attrs: Record<string, string>, prevent = false) {
+        setUp()
+        const link = placed(() => rectOf(300), { id: 'go', ...attrs }, 'a')
+        link.textContent = 'go'
+        link.addEventListener('click', (event) => {
+            if (prevent) event.preventDefault()
+        })
+        const after = vi.fn()
+        placed(() => rectOf(360), { id: 'after' }).addEventListener('click', after)
+        const presses: Array<[number, boolean]> = []
+        await runScript(
+            [
+                ['click', '#go'],
+                ['click', '#after'],
+            ],
+            () => undefined,
+            { onPress: (index, navigates) => presses.push([index, navigates]) },
+        )
+        return { presses, after }
+    }
+
+    it('says a link to another document leaves it, and runs nothing after it', async () => {
+        const { presses, after } = await pressLink({ href: '/elsewhere' })
+        expect(presses).toEqual([[0, true]])
+        expect(after).not.toHaveBeenCalled()
+    })
+
+    it.each([
+        ['a link the app takes over', { href: '/elsewhere' }, true],
+        ['a hash route', { href: '#/dashboard' }, false],
+        ['a link opened elsewhere', { href: '/elsewhere', target: '_blank' }, false],
+        ['a download', { href: '/file.zip', download: '' }, false],
+    ])('keeps the page for %s, and goes on', async (_what, attrs, prevent) => {
+        const { presses, after } = await pressLink(attrs, prevent)
+        expect(presses[0]).toEqual([0, false])
+        expect(after).toHaveBeenCalledTimes(1)
+    })
+})

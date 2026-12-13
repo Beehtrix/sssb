@@ -165,6 +165,35 @@ vi.mock('@sssb/app-config/tours', () => ({
             steps: [{ textKey: 'probe.one', script: [['click', '[data-testid="app-go"]']] }, { textKey: 'probe.two' }],
         },
         {
+            // A script whose first press is a link: to another document, or one the app takes over.
+            id: 'linking',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['click', '[data-testid="app-link"]'],
+                        ['click', '[data-testid="app-check"]'],
+                    ],
+                },
+            ],
+        },
+        {
+            id: 'soft-linking',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['click', '[data-testid="app-soft-link"]'],
+                        ['click', '[data-testid="app-check"]'],
+                    ],
+                },
+            ],
+        },
+        {
             // #567: the script's first press moves the route and remounts the engine before the action finishes.
             id: 'remounting',
             titleKey: 'probe.title',
@@ -222,7 +251,7 @@ const marker = () =>
     JSON.parse(window.sessionStorage.getItem('app-simulator-tour') ?? 'null') as {
         idx: number
         replay?: { to: number }
-        ran?: { idx: number; done: number; pressed?: boolean }
+        ran?: { idx: number; done: number; pressed?: boolean; navigated?: boolean }
     } | null
 
 /** Wait for the world rather than for a clock: a loaded machine runs the driver's timers late. */
@@ -233,7 +262,7 @@ async function until(done: () => boolean, ms = 12_000) {
 
 interface Mounted {
     handle: { current: ToursHandle }
-    counts: { go: number; send: number; check: number; nav: number }
+    counts: { go: number; send: number; check: number; nav: number; link: number }
     unmount: () => void
 }
 
@@ -264,14 +293,12 @@ async function mount(
         fast?: boolean
         /** The host's people arrive this long after it mounts (a server host's, with its first summary). */
         peopleAfter?: number
-        /** `app-go` is a link that loads a new document: its press begins the page's unload at once. */
-        unloadOnGo?: boolean
     } = {},
 ): Promise<Mounted> {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     if (options.fast !== false) window.localStorage.setItem('app-simulator-tour-fast', 'true')
     window.localStorage.setItem('app-simulator-tour-problems', 'true')
-    const counts = { go: 0, send: 0, check: 0, nav: 0 }
+    const counts = { go: 0, send: 0, check: 0, nav: 0, link: 0 }
     const handle = {} as { current: ToursHandle }
     const mail = options.mail ?? []
     const mountedAt = Date.now()
@@ -303,14 +330,7 @@ async function mount(
         return (
             <>
                 <div data-testid="app-around-frame">
-                    <button
-                        type="button"
-                        data-testid="app-go"
-                        onClick={() => {
-                            counts.go += 1
-                            if (options.unloadOnGo) window.dispatchEvent(new Event('beforeunload'))
-                        }}
-                    />
+                    <button type="button" data-testid="app-go" onClick={() => (counts.go += 1)} />
                     {options.frame ? (
                         <iframe
                             title="frame"
@@ -335,6 +355,20 @@ async function mount(
                         options.onCheck?.()
                     }}
                 />
+                {/* A link to another document, and one the app takes over (as a client-side router does). */}
+                <a data-testid="app-link" href="https://elsewhere.example.test/" onClick={() => (counts.link += 1)}>
+                    {messages.probe.one}
+                </a>
+                <a
+                    data-testid="app-soft-link"
+                    href="https://soft.example.test/"
+                    onClick={(event) => {
+                        event.preventDefault()
+                        counts.link += 1
+                    }}
+                >
+                    {messages.probe.two}
+                </a>
                 <button type="button" data-testid="app-hash-a" onClick={() => (window.location.hash = '#/a')} />
                 <button type="button" data-testid="app-hash-b" onClick={() => (window.location.hash = '#/b')} />
                 <button
@@ -700,7 +734,7 @@ describe('useTours, round two of the replay (safeinsights/sssb#614)', () => {
         expect(marker()).toMatchObject({ idx: 0, intro: true })
     })
 
-    it('holds a replay once the page starts to unload, and lets it go on when the page stays', async () => {
+    it('stops a replay dead once the page starts to unload, on a host that reloads', async () => {
         const mounted = await mount({ onSnapshot: () => true })
         await start(mounted, 'replay')
         await press('tour-next')
@@ -713,17 +747,11 @@ describe('useTours, round two of the replay (safeinsights/sssb#614)', () => {
         await act(async () => {
             window.dispatchEvent(new Event('beforeunload'))
         })
-        await act(() => sleep(1_000))
-        // Nothing more moved on the document being replaced, and the marker says where a new page carries on.
+        await act(() => sleep(2_500))
+        // Nothing more ran on the document being replaced; the marker says where the new page carries on.
         expect(byTestId('tour-replay-veil')).not.toBeNull()
         expect(marker()).toMatchObject({ idx: 1, replay: { to: 1 } })
         expect(mounted.counts.check).toBe(1)
-        // The page did not unload after all (a download, a 204): the replay goes on and lands.
-        await until(() => step() === '2' && byTestId('tour-replay-veil') === null && !driver.isDriving(), 15_000)
-        // And once the page has been still long enough, the marker is the landed step's, not the replay's.
-        await until(() => marker()?.replay === undefined, 5_000)
-        expect(marker()).toMatchObject({ idx: 1 })
-        expect(marker()?.replay).toBeUndefined()
     }, 30_000)
 })
 
@@ -738,7 +766,7 @@ describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () =
                 idx: 0,
                 misses: [],
                 pageLoad: 'the-page-before',
-                ran: { idx: 0, done: 1, at: 'http://elsewhere.example.test/', pressed: true, unloadedAfterPress: true },
+                ran: { idx: 0, done: 1, at: 'http://elsewhere.example.test/', pressed: true, navigated: true },
             }),
         )
         const mounted = await mount()
@@ -746,44 +774,28 @@ describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () =
         expect(mounted.counts.go).toBe(0)
     }, 30_000)
 
-    it('says so in the marker when the page begins to unload right after a press, and holds the marker there', async () => {
-        const first = await mount({ unloadOnGo: true })
+    it('records a press on a link to another document, and stops the script there', async () => {
+        const mounted = await mount()
         await act(async () => {
-            first.handle.current.tab!.onStart('progress')
+            mounted.handle.current.tab!.onStart('linking')
         })
-        await until(() => first.counts.go === 1)
-        await act(() => sleep(500))
-        // The press's own progress (its action finishing) never reaches the marker the new page reads.
-        expect(marker()?.ran).toMatchObject({ idx: 0, done: 1, pressed: true, unloadedAfterPress: true })
-        // A real unload ends the old page here; this one is unmounted instead, and the marker put back as it was left.
-        const stored = JSON.parse(window.sessionStorage.getItem('app-simulator-tour')!) as Record<string, unknown>
-        first.unmount()
-        // The new page: another page load, which carries on after the press.
-        window.sessionStorage.setItem('app-simulator-tour', JSON.stringify({ ...stored, pageLoad: 'the-page-before' }))
-        const second = await mount()
-        await until(() => second.counts.check === 1 && !driver.isDriving(), 15_000)
-        expect(second.counts.go).toBe(0)
-    }, 30_000)
+        await until(() => marker()?.ran?.navigated === true)
+        await act(() => sleep(300))
+        expect(mounted.counts.link).toBe(1)
+        // The rest of the script belongs to the page the link opens, and the record stays as the press left it.
+        expect(mounted.counts.check).toBe(0)
+        expect(marker()?.ran).toMatchObject({ idx: 0, done: 1, pressed: true, navigated: true })
+    })
 
-    it('does not blame a press the prompt was holding for a reload the viewer made', async () => {
-        const mounted = await mount({ fast: false })
+    it('goes on after a link the app takes over, which stays in the page', async () => {
+        const mounted = await mount()
         await act(async () => {
-            mounted.handle.current.tab!.onStart('progress')
+            mounted.handle.current.tab!.onStart('soft-linking')
         })
-        await until(() => mounted.counts.go === 1 && marker()?.ran?.pressed === true, 15_000)
-        // The viewer presses Esc while the press's action is still finishing, then reloads.
-        await act(async () => {
-            document.body.dispatchEvent(
-                new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }),
-            )
-        })
-        await act(() => sleep(1_200))
-        await act(async () => {
-            window.dispatchEvent(new Event('beforeunload'))
-        })
-        expect(marker()?.ran?.pressed).toBe(true)
-        expect(marker()?.ran).not.toHaveProperty('unloadedAfterPress')
-    }, 30_000)
+        await until(() => mounted.counts.check === 1 && !driver.isDriving())
+        expect(mounted.counts.link).toBe(1)
+        expect(marker()?.ran).not.toHaveProperty('navigated')
+    })
 
     it('runs the script from the top on a new page after a press that did not unload it', async () => {
         window.sessionStorage.setItem(

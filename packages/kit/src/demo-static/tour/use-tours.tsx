@@ -95,11 +95,6 @@ const START_DEADLINE_MS = 90_000
 const REPLAY_RELOAD_GRACE_MS = 1_500
 /** How long a switch waits for a host that has just reloaded to have its people. */
 const PEOPLE_DEADLINE_MS = 5_000
-/** An unload that begins within this long of a press landing (the driver not paused) is that press's doing. */
-const PRESS_UNLOAD_MS = 1_000
-/** A page still here this long after a `beforeunload` did not unload (a link answered with a download, a 204): the
- *  tour goes on. */
-const STILL_HERE_MS = 2_500
 /**
  * This page load (safeinsights/sssb#619): the resume marker carries it, so an engine can tell a remount within the same
  * page (which resumes) from a reload (which, on a host whose world lives in memory, must not) and so a step's progress
@@ -193,8 +188,8 @@ interface ScriptProgress {
     done: number
     at: string
     pressed?: boolean
-    /** The page began to unload right after this press (within `PRESS_UNLOAD_MS`, the driver not paused): the press did it. */
-    unloadedAfterPress?: boolean
+    /** The last press loaded another document (a link the app did not take over): the page that opens resumes after it. */
+    navigated?: boolean
 }
 
 /**
@@ -282,7 +277,7 @@ function readResumeMarker(): ResumeMarker | null {
                 done?: unknown
                 at?: unknown
                 pressed?: unknown
-                unloadedAfterPress?: unknown
+                navigated?: unknown
             } | null
             entries?: unknown
         }
@@ -305,7 +300,7 @@ function readResumeMarker(): ResumeMarker | null {
                           done: ran.done,
                           at: ran.at,
                           ...(ran.pressed === true ? { pressed: true } : {}),
-                          ...(ran.unloadedAfterPress === true ? { unloadedAfterPress: true } : {}),
+                          ...(ran.navigated === true ? { navigated: true } : {}),
                       },
                   }
                 : {}),
@@ -315,38 +310,7 @@ function readResumeMarker(): ResumeMarker | null {
     }
 }
 
-/**
- * Set while the page is unloading under a tour (a `beforeunload` on a host whose world outlives a reload): the marker
- * then holds what was true as the unload began, and nothing the old page does after it (a script's progress) can change
- * what the new page resumes from. Cleared if the page turns out to stay.
- */
-let markerFrozen = false
-/** The latest marker the page wrote while it was frozen: written once it turns out to stay. */
-let markerHeld: { marker: ResumeMarker | null } | null = null
-
-/** The page stays after all: the marker the tour moved on to meanwhile is written, or the unload's stamp taken off. */
-function thawMarker() {
-    if (!markerFrozen) return
-    markerFrozen = false
-    const held = markerHeld
-    markerHeld = null
-    if (held) {
-        writeResumeMarker(held.marker)
-        return
-    }
-    const current = readResumeMarker()
-    if (current?.ran?.unloadedAfterPress) {
-        const ran: ScriptProgress = { ...current.ran }
-        delete ran.unloadedAfterPress
-        writeResumeMarker({ ...current, ran })
-    }
-}
-
 function writeResumeMarker(marker: ResumeMarker | null) {
-    if (markerFrozen) {
-        markerHeld = { marker }
-        return
-    }
     try {
         if (marker) window.sessionStorage.setItem(RESUME_KEY, JSON.stringify(marker))
         else window.sessionStorage.removeItem(RESUME_KEY)
@@ -670,8 +634,6 @@ export function useTours(
     const fastRef = useRef(false)
     // Counts the viewer's Next presses: a switch scene that opens late does not open once Next has been pressed.
     const nextPressesRef = useRef(0)
-    // When a script's last press landed, while its action has not finished: an unload right after it is its doing.
-    const pressedAtRef = useRef<number | null>(null)
 
     // Read by the scroll listener, which is registered once and must not be re-registered per step.
     // Synced in an effect rather than written during render: a ref write during render is banned
@@ -777,13 +739,20 @@ export function useTours(
             writeResumeMarker(marker())
         }
         return {
-            onProgress: (done: number) => {
-                if (runTokenRef.current === token) pressedAtRef.current = null
-                keep({ idx: stepIndex, done, at: window.location.href })
-            },
-            onPress: (index: number) => {
-                if (runTokenRef.current === token) pressedAtRef.current = Date.now()
-                keep({ idx: stepIndex, done: index + 1, at: window.location.href, pressed: true })
+            onProgress: (done: number) => keep({ idx: stepIndex, done, at: window.location.href }),
+            onPress: (index: number, navigates: boolean) => {
+                keep({
+                    idx: stepIndex,
+                    done: index + 1,
+                    at: window.location.href,
+                    pressed: true,
+                    ...(navigates ? { navigated: true } : {}),
+                })
+                // The page is leaving for the document the press opened: nothing more runs here (a replay included).
+                if (navigates && runTokenRef.current === token) {
+                    runTokenRef.current += 1
+                    cancelScript()
+                }
             },
         }
     }
@@ -1197,7 +1166,7 @@ export function useTours(
         const from =
             ran &&
             ran.idx === marker.idx &&
-            (ran.unloadedAfterPress === true ||
+            (ran.navigated === true ||
                 (marker.pageLoad === PAGE_LOAD_ID && (ran.pressed === true || ran.at === window.location.href)))
                 ? ran.done
                 : 0
@@ -1783,37 +1752,22 @@ export function useTours(
     }, [guarding])
 
     useEffect(() => {
-        // The page starts to unload under a tour, on a host whose world outlives a reload (a server host): a link a script
-        // pressed loads a new document, a world change's request reloads the page. From here the marker holds what was
-        // true as it began (the old page may run on for a moment, and its script's progress must not reach the new page),
-        // and the driver holds where it is, so no step goes on on the document being replaced. An unload that begins right
-        // after a script's press is that press's doing, and the marker says so: the new page carries on after the press
-        // rather than pressing it again (#567). A page still here a moment later did not unload, and the tour goes on.
-        if (!worldSurvivesReload || !guarding) return
-        let stillHere: ReturnType<typeof setTimeout> | null = null
-        const onUnload = () => {
-            if (markerFrozen) return
-            const pressedAt = pressedAtRef.current
-            const byPress = pressedAt !== null && Date.now() - pressedAt <= PRESS_UNLOAD_MS && !isDriverPaused()
-            const marker = readResumeMarker()
-            if (byPress && marker?.ran?.pressed && marker.ran.idx === marker.idx)
-                writeResumeMarker({ ...marker, ran: { ...marker.ran, unloadedAfterPress: true } })
-            markerFrozen = true
-            setDriverPaused(true)
-            stillHere = setTimeout(() => {
-                thawMarker()
-                setDriverPaused(guardPromptRef.current)
-            }, STILL_HERE_MS)
+        // A replay on a host that reloads on a world change (a server host) stops dead once the page starts to unload: what
+        // it would do next would land on the document being replaced, and its marker already says where to carry on. (A
+        // `beforeunload` that then does not unload, a replayed link answered with a download, leaves the veil up; Exit ends
+        // the tour.)
+        if (!worldSurvivesReload || replayTo === null) return
+        const stop = () => {
+            runTokenRef.current += 1
+            cancelScript()
         }
-        window.addEventListener('beforeunload', onUnload)
-        window.addEventListener('pagehide', onUnload)
+        window.addEventListener('beforeunload', stop)
+        window.addEventListener('pagehide', stop)
         return () => {
-            window.removeEventListener('beforeunload', onUnload)
-            window.removeEventListener('pagehide', onUnload)
-            if (stillHere) clearTimeout(stillHere)
-            thawMarker()
+            window.removeEventListener('beforeunload', stop)
+            window.removeEventListener('pagehide', stop)
         }
-    }, [guarding, worldSurvivesReload])
+    }, [replayTo, worldSurvivesReload])
 
     useEffect(() => {
         // On a host whose world does not outlive a reload (safeinsights/sssb#619), the browser asks before a reload or a
