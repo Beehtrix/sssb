@@ -1395,6 +1395,8 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         await until(
             () => byTestId('tour-replay-veil') === null && step() === '2' && !driver.isDriving() && snapshots === 2,
         )
+        // A replay, as Next's: the start world again, step 1's advance replayed on it, and step 2's own never run.
+        expect(snapshots).toBe(2)
         expect(mounted.counts).toMatchObject({ send: 1, check: 0 })
         expect(byTestId('tour-derailed')).toBeNull()
     }, 30_000)

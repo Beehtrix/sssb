@@ -87,6 +87,11 @@ export interface TourOverlayProps {
     onShieldPoint: (x: number, y: number) => void
     /** The guard's prompt is up ("You're in a guided tour"): Continue closes it, Leave ends the tour. */
     guardPrompt: boolean
+    /**
+     * What raised the prompt (safeinsights/sssb#665): a stray click or Esc (the default), or the browser's own Back,
+     * Forward or address bar, whose copy names them and points to the bar's Back and Next.
+     */
+    guardReason?: 'click' | 'browser'
     onGuardContinue: () => void
     onGuardLeave: () => void
     /** The viewer's speed (Slow, Normal, Fast), here as well as on the Tours tab: the shield covers the panel while a tour
@@ -369,6 +374,7 @@ export function TourOverlay({
     shielded,
     onShieldPoint,
     guardPrompt,
+    guardReason = 'click',
     onGuardContinue,
     onGuardLeave,
     speed,
@@ -549,8 +555,13 @@ export function TourOverlay({
                             </>
                         }
                     >
-                        <Text size="sm" style={{ color: tourToken('dialog-fg') }}>
-                            {t('tourGuardBody')}
+                        <Text
+                            size="sm"
+                            data-testid="tour-guard-body"
+                            data-reason={guardReason}
+                            style={{ color: tourToken('dialog-fg') }}
+                        >
+                            {guardReason === 'browser' ? t('tourGuardBrowserBody') : t('tourGuardBody')}
                         </Text>
                     </TourDialog>
                 )}
