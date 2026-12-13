@@ -18,20 +18,25 @@ which take the same keys as props, a prop winning:
 - `classNames` and `styles`: a class and inline styles for each part: `root`, `heading`, `card`, `table`, `button`,
   and buttons by weight, `primaryButton`, `secondaryButton` and `dangerButton`. Every part carries `data-part`, and a
   button's names both (`data-part="button dangerButton"`).
-- `bare`: cards carry no border, padding or radius of the screen's setting, so your `card` class decides them.
+- `bare`: cards carry no border, padding or radius of the screen's setting, only the defaults of Mantine's Card
+  stylesheet, none of them inline, so a `card` class loaded after Mantine's styles replaces them.
 
 Each screen also takes `headingId`, the id of your own heading for the page: the screen then renders no `h1`, and the
 security screen focuses your heading where it focused its own. Each screen's props are exported as a type
 (`SecurityScreenProps`, `OrgScreenProps` and so on). `SecurityScreen` takes `continueTo`, by prop or through
 `SecurityScreenContext`: a path on this origin it offers as Continue to a signed-in person who is not pending, so a
-screen that mounts again after the second factor still offers the way on. Each screen's root now carries
-`data-part="root"`, and its cards and buttons their parts; nothing else on the page changes unless you pass a key.
+screen that mounts again after the second factor still offers the way on. `RealPendingSecurityScreen`
+(`@sssb/kit/adapters/real/pending-security-screen`) provides that context itself, without `continueTo`, so it does not
+reach a screen rendered through it. Each screen's root now carries `data-part="root"`, and its cards and buttons their
+parts. The whole-page root's vertical padding is unchanged, but it is now an inline style rather than Mantine's `py`,
+so a theme default for `Container`'s padding now reaches these six screens. Nothing else changes unless you pass a
+key.
 
 **To adopt.** Nothing, unless your frame brings its own `main` or heading. Then render
 `<ScreenLayout embedded>{children}</ScreenLayout>` in `src/components/app-frame.tsx`, around the page, and pass a
 screen `headingId="…"` where your page heads it, giving that heading `tabIndex={-1}`. To restyle, pass
-`classNames={{ card: '…', primaryButton: '…' }}` there, with `bare` when a `card` class should decide the cards'
-border, padding and radius. A security page that knows where a signed-in person was going passes `continueTo`, after
+`classNames={{ card: '…', primaryButton: '…' }}` there, with `bare` when a `card` class should set the cards' border,
+padding and radius. A security page that knows where a signed-in person was going passes `continueTo`, after
 checking it is a path on your own origin.
 
 **Now deletable.** A wrapper that strips or hides a screen's `main` or `h1`, and stylesheet rules that select SSSB's

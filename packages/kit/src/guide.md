@@ -621,8 +621,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `src/components/app-frame.tsx`: `embedded` drops the screens' landmark, width and vertical padding on both hosts,
   and keeps their `h1`. `classNames` and `styles` style each part (`ScreenPart`: `root`, `heading`, `card`, `table`,
   `button`, and buttons by weight, `primaryButton`, `secondaryButton` and `dangerButton`), which carries `data-part`
-  (a button's names both, `[data-part~="dangerButton"]`); `bare` leaves the cards' border, padding and radius to your
-  `card` class, and buttons take their look from your Mantine theme. Each screen takes the same keys as props, a prop
+  (a button's names both, `[data-part~="dangerButton"]`); `bare` drops the cards' border, padding and radius, leaving
+  only the defaults of Mantine's Card stylesheet for your `card` class to replace, and buttons take their look from
+  your Mantine theme. Each screen takes the same keys as props, a prop
   winning. Where your page heads a screen itself, pass the screen `headingId`, your heading's id, and give that heading
   `tabIndex={-1}`: the screen renders no `h1`, and the security screen moves focus to yours where it would to its own.
 - An audit row is shown through `describeAuditEvent` (`@sssb/kit/core/audit`): label each of your audit verbs in your

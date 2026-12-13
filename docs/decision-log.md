@@ -14311,17 +14311,19 @@ one new subpath, `@sssb/kit/components/screen-layout`, with a `ScreenLayout` pro
   `button`'s, then its weight's. Rejected: `data-part` naming the weight alone (a stylesheet could not select every
   button by one attribute), and a second attribute for the weight (two names for one idea).
 - **A button's weight follows how it looks today**, so restyling by weight agrees with what Mantine shows: a filled
-  button in the theme's colour is `primaryButton`; a red one, filled or outlined, is `dangerButton` (removing a member,
-  confirming a removal, erasing, cancelling a request); every other (`default`, `subtle`, `light`, a grey or plain
-  outline) is `secondaryButton`, cancels included. The pending person's "sign in again" is primary when it is filled
+  button in the theme's colour is `primaryButton`; a red one, filled or outlined, is `dangerButton` (confirming a
+  member's removal or an invitation's revocation, confirming the authenticator's removal, starting and confirming an
+  erasure, cancelling a request); every other (`default`, `subtle`, `light`) is `secondaryButton`, cancels included, and
+  so is the button that opens a member's removal, which is `default` today. The pending person's "sign in again" is primary when it is filled
   (their way on) and secondary when it is not. Rejected: a weight by action, which the plan rejected as names that
   differ on each screen.
 - **`classNames` and `styles` merge part by part; `embedded` and `bare` key by key.** A screen's `classNames.card`
   replaces `ScreenLayout`'s `classNames.card` and leaves its `primaryButton` in place. Rejected: a prop's whole
   `classNames` replacing the context's, which would make one screen's single override drop the frame's every class.
 - **`bare` is a boolean**, since only cards have a look it can take away. A bare card gets no `withBorder`, `padding` or
-  `radius`; Mantine's Card class still gives it its default padding and background through its stylesheet, never
-  inline, so an app's `card` class can change them. Rejected: `AppHeader`'s `boolean | parts[]`, whose list could only
+  `radius`; Mantine's Card stylesheet still gives it its default padding, radius and background, never inline, so an
+  app's `card` class loaded after Mantine's styles replaces them (the apps import `@mantine/core/styles.css` unlayered,
+  so the two tie on specificity). Rejected: `AppHeader`'s `boolean | parts[]`, whose list could only
   ever hold `card`.
 - **Every screen's root carries `data-part="root"`, embedded or not**, and its cards and buttons their parts, whether
   or not a key is passed. That adds attributes to every screen's markup and changes nothing else. Rejected: attributes
@@ -14332,8 +14334,11 @@ one new subpath, `@sssb/kit/components/screen-layout`, with a `ScreenLayout` pro
   `useScreenParts` for an app's own screens, a hook with no caller yet.
 - **`continueTo` yields to the screen's own pending state.** While the screen holds a pending person's `returnTo`, its
   Continue goes there; `continueTo` is for a screen that mounts after the session came to count and never held one.
-  `SecurityScreenContext` carries it too, for a host that renders the screen through a component. The host checks it
-  is a path on its own origin; the screen does not, as it does not for `returnTo`. Rejected: `continueTo` over
+  `SecurityScreenContext` carries it too, for a host that renders the screen through a component; but
+  `RealPendingSecurityScreen` provides that context itself with only `pending` and `homeHref`, so passing `continueTo`
+  there, and `headingId` and the layout keys through `RealSecurityScreen`, is the real-mode adapters' change, outside
+  this slice (the plan's server slice owns `pending-security-screen.tsx`). The host checks it is a path on its own
+  origin; the screen does not, as it does not for `returnTo`. Rejected: `continueTo` over
   `returnTo`, when both name where this person was going and the held one is this session's own.
 - **Buttons inside the security screen's steps are not parts yet.** The authenticator set-up, the identity check and
   the backup-codes panel are their own components (`authenticator-setup.tsx`, `confirm-identity-step.tsx`,

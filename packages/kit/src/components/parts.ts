@@ -11,9 +11,9 @@ import {
 
 /**
  * A part of one of SSSB's page screens that takes a class (`classNames`) and inline styles (`styles`), and carries
- * `data-part`. Buttons are named by weight, so one name means the same on every screen: `primaryButton` (the screen's
- * main action), `secondaryButton` (a quieter one, a cancel included) and `dangerButton` (one that removes, erases or
- * cancels something for good). Every button is also `button`.
+ * `data-part`. Buttons are named by weight, which follows how each looks, so one name means the same on every screen:
+ * `primaryButton` (filled in the theme's colour), `dangerButton` (red, filled or outlined) and `secondaryButton` (every
+ * other, a cancel included). Every button is also `button`.
  */
 export type ScreenPart =
     'root' | 'heading' | 'card' | 'table' | 'button' | 'primaryButton' | 'secondaryButton' | 'dangerButton'
@@ -33,8 +33,9 @@ export interface ScreenLayoutOptions {
     /** Inline styles for each part, over everything the screen sets on it. */
     styles?: Partial<Record<ScreenPart, CSSProperties | undefined>> | undefined
     /**
-     * Cards carry none of the screen's look (no border, padding or radius of its setting), so the app's `card` class
-     * decides it. Buttons keep Mantine's look, which an app restyles through its Mantine theme.
+     * Cards carry no border, padding or radius of the screen's setting. What is left is the default padding, radius and
+     * background of Mantine's Card stylesheet, none of it inline, so an app's `card` class loaded after Mantine's styles
+     * replaces it. Buttons keep Mantine's look, which an app restyles through its Mantine theme.
      */
     bare?: boolean | undefined
 }
@@ -137,7 +138,7 @@ export function useScreenParts(props: ScreenLayoutOptions): ScreenParts {
     }
 }
 
-/** What `py="xl"` gave a whole-page screen's root. */
+/** What `py="xl"` gave a whole-page screen's root (Mantine's `py` is `paddingBlock`). */
 const PAGE_PADDING: CSSProperties = { paddingBlock: 'var(--mantine-spacing-xl)' }
 
 /**
