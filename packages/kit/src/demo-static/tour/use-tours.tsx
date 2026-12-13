@@ -87,6 +87,15 @@ const REPLAY_SPEED = 0.001
  */
 const START_DEADLINE_MS = 90_000
 /**
+ * On a host whose world outlives a reload (a server host), how long a replay waits after each advance it replays before
+ * it goes on: a click there can make a request whose answer reloads the page (a feature flag, a person's row), and the
+ * replay must not run the next step on the document being replaced. If the page starts to unload meanwhile, the replay
+ * stops where it is; the resume marker already points past that advance.
+ */
+const REPLAY_RELOAD_GRACE_MS = 1_500
+/** How long a switch waits for a host that has just reloaded to have its people. */
+const PEOPLE_DEADLINE_MS = 5_000
+/**
  * This page load (safeinsights/sssb#619): the resume marker carries it, so an engine can tell a remount within the same
  * page (which resumes) from a reload (which, on a host whose world lives in memory, must not) and so a step's progress
  * through its script counts only on the page that made it.
@@ -238,6 +247,15 @@ function documentOf(href: string): string {
     } catch {
         return href
     }
+}
+
+/** A real-time wait, whatever the driver's speed. */
+const sleepReal = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** Wait until `done` answers true, looking every 60 ms, for `ms` at most (real time). */
+async function waitUntil(done: () => boolean, ms: number): Promise<void> {
+    const until = Date.now() + ms
+    while (!done() && Date.now() < until) await sleepReal(60)
 }
 
 function readResumeMarker(): ResumeMarker | null {
@@ -605,6 +623,8 @@ export function useTours(
     const ranRef = useRef<ScriptProgress | null>(null)
     // Mirrors the Fast switch, so the speed a replay borrows goes back to the viewer's.
     const fastRef = useRef(false)
+    // Counts the viewer's Next presses: a switch scene that opens late does not open once Next has been pressed.
+    const nextPressesRef = useRef(0)
 
     // Read by the scroll listener, which is registered once and must not be re-registered per step.
     // Synced in an effect rather than written during render: a ref write during render is banned
@@ -721,10 +741,7 @@ export function useTours(
      * made before then would find no one and miss.
      */
     async function peopleLoaded(): Promise<void> {
-        const loaded = async () => {
-            while (!(sourceRef.current?.people().length ?? 1)) await new Promise((resolve) => setTimeout(resolve, 60))
-        }
-        await withinDeadline(loaded())
+        await waitUntil(() => (sourceRef.current?.people().length ?? 1) > 0, PEOPLE_DEADLINE_MS)
     }
 
     /** The driver's speed back to the viewer's own, after a replay borrowed it. */
@@ -1077,8 +1094,11 @@ export function useTours(
                 } else setSpotlight(lit)
                 if (step.switchTo) {
                     // A host that has just reloaded may not have its people yet: the scene waits for them a moment.
+                    const presses = nextPressesRef.current
                     void peopleLoaded().then(() => {
-                        if (runTokenRef.current === token) openScene(target, step, next)
+                        // Not once the viewer has pressed Next: the switch is then under way, and its own stage is up.
+                        if (runTokenRef.current === token && nextPressesRef.current === presses)
+                            openScene(target, step, next)
                     })
                 }
                 // The ghost leaves focus where it typed. Take it back to the page, so a key the viewer presses next
@@ -1178,6 +1198,7 @@ export function useTours(
         const step = tour.steps[idx]
         const advance = stepAdvance(step)
         const token = runTokenRef.current
+        nextPressesRef.current += 1
         setAdvancing(true)
         // The first step's script is waiting on its baseline: let it begin, so the wait below sees it driving.
         if (baselinePendingRef.current) await baselinePendingRef.current
@@ -1218,6 +1239,11 @@ export function useTours(
         // action that caused the reload.
         writeResumeMarker(idx + 1 < tour.steps.length ? markerFor(tour.id, idx + 1) : null)
         holdStepRef.current = false
+        // A switch needs the host's people, which a host that has just reloaded may not have yet.
+        if (advance?.some((action) => action[0] === 'switchTo')) {
+            await peopleLoaded()
+            if (runTokenRef.current !== token) return
+        }
         if (advance) {
             setSpotlight(null) // the vignette lifts before the cursor clicks through it
             await runScript(advance, (miss) => addMiss(miss, idx), {
@@ -1251,7 +1277,7 @@ export function useTours(
         if (advancing || !tour || introUp || replayTo !== null) return
         const kind = backKind(tour, idx, missesRef.current)
         // Back from the first step returns to the opening page.
-        if (kind === 'intro') showIntro(tour.id)
+        if (kind === 'intro') void backToIntro(tour.id)
         else if (kind === 'light') lightBack(tour.id, idx - 1)
         else if (kind === 'replay') void replay(tour.id, idx - 1, 0, true)
     }
@@ -1269,6 +1295,40 @@ export function useTours(
         const startFailed = runMisses.some((miss) => miss.step === 0 && miss.action === 'snapshot')
         if (target.snapshot && onSnapshot && !startFailed) return 'replay'
         return stepAdvance(target.steps[at - 1]) ? null : 'light'
+    }
+
+    /**
+     * Back from the first step to the opening page: on the tour's start world, built again where the tour can replay (the
+     * first step's script may have left the page in a state its opening never had), under the veil while it builds.
+     */
+    async function backToIntro(tourId: string) {
+        const target = appTours.find((candidate) => candidate.id === tourId)
+        if (!target) return
+        if (
+            !(target.snapshot && onSnapshot) ||
+            missesRef.current.some((miss) => miss.step === 0 && miss.action === 'snapshot')
+        ) {
+            showIntro(tourId)
+            return
+        }
+        holdDriver()
+        cancelScript()
+        hideCursor()
+        const token = (runTokenRef.current += 1)
+        clearStage()
+        setSpotlight(null)
+        setAdvancing(true)
+        setReplayTo(0)
+        ranRef.current = null
+        baselinesRef.current = {}
+        baselinePendingRef.current = null
+        entriesRef.current = {}
+        // The marker says the opening page, so a host whose build reloads comes back to it.
+        writeResumeMarker({ ...markerFor(tourId, 0), intro: true })
+        const miss = await buildWorld(target.snapshot)
+        if (runTokenRef.current !== token) return
+        if (miss) addMiss(miss, 0)
+        showIntro(tourId)
     }
 
     /**
@@ -1357,7 +1417,8 @@ export function useTours(
             // The first step a resumed replay runs may carry on mid-script, after the actions it had already run (#567).
             const first = at === from ? scriptFrom : 0
             if (first === 0) entriesRef.current = { ...entriesRef.current, [String(at)]: window.location.href }
-            ranRef.current = null
+            // A step carried on mid-script keeps its progress in the marker, so a second remount does not start it over.
+            ranRef.current = first > 0 ? { idx: at, done: first, at: window.location.href } : null
             writeResumeMarker(replayMarker(at))
             await runScript(step.script, (miss) => addMiss(miss, at), {
                 phase: 'script',
@@ -1394,10 +1455,17 @@ export function useTours(
             }
             if (!alive()) return
             closeCard()
-            // A switch on the way did not happen: the replay stops on its step, which the viewer can Next again.
+            // A switch on the way did not happen: the replay stops on its step, which the viewer can Next again. Its script
+            // has run already, on this world: the step is entered after it.
             if (holdStepRef.current) {
-                goto(tourId, at)
+                goto(tourId, at, step.script?.length ?? 0)
                 return
+            }
+            // On a host that reloads on a world change, give a click's request the time to start its reload before the
+            // next step runs on a document that may be on its way out.
+            if (advance && worldSurvivesReload) {
+                await sleepReal(REPLAY_RELOAD_GRACE_MS)
+                if (!alive()) return
             }
             settleDerail()
         }
@@ -1660,6 +1728,22 @@ export function useTours(
             for (const frame of held) releaseInert(frame)
         }
     }, [guarding])
+
+    useEffect(() => {
+        // A replay on a host that reloads on a world change (a server host) stops dead once the page starts to unload: what
+        // it would do next would land on the document being replaced. The resume marker already says where to carry on.
+        if (!worldSurvivesReload || replayTo === null) return
+        const freeze = () => {
+            runTokenRef.current += 1
+            cancelScript()
+        }
+        window.addEventListener('beforeunload', freeze)
+        window.addEventListener('pagehide', freeze)
+        return () => {
+            window.removeEventListener('beforeunload', freeze)
+            window.removeEventListener('pagehide', freeze)
+        }
+    }, [replayTo, worldSurvivesReload])
 
     useEffect(() => {
         // On a host whose world does not outlive a reload (safeinsights/sssb#619), the browser asks before a reload or a
