@@ -14347,3 +14347,22 @@ path and opacity, so the next paint at the same key returned before it set `visi
   lights at a new rect and the old key never matches: the spec passed on the unfixed build. At 4000px high nothing
   scrolls, the rect is the same each time, and the spec fails on the unfixed build (seen, 2026-12-13) and passes with
   the fix. Rejected: scrolling the page back by hand before Next, which the tour's own reveal undoes.
+## The machine-callers branch, reviewed as one before its release (2026-12-13, `docs/machine-release-review`)
+
+The whole-branch review found no blocker, no security hole and no code to change. What it corrected was words, two
+statements of this log's own among them:
+
+- **An upload's id is known before its bytes arrive, or an erasure cannot find it.** The docs had a route record the id
+  with what it made of the object, after the confirm. A confirm cut off there left a file nothing expires and nobody but
+  the caller could name. They now say to mint with a row's id, or to record the id at the mint. The showcase mints with
+  the job's id.
+- **"One object per job", above, holds apart from confirms at the same instant.** Ten at once kept ten, in the review's
+  run, and a later confirm gave another of them. Nor are the bytes always the same, as that entry has it: a caller that
+  sends the file again between two overlapping confirms leaves two that differ. Each key stays good and one delete
+  removes them all, so the code stands; the docs say to use the key the route itself recorded.
+- **The mocked-audit case moved to the entry for SSSB's writers**, which is now Action `required` too: what turns red is a
+  test that mocks the audit module by name, which has nothing to do with a nested transaction. The simulated database's
+  entry stays `required` for its own case, a nested call nobody awaits.
+- **Migration 0031's entry is `required`**, for an app that machines call: until the database is migrated the new server
+  answers each of them a 500. Rejected: a server that tolerates the missing column, which would hide a missed migration
+  and needs an error check of its own on each transport.
