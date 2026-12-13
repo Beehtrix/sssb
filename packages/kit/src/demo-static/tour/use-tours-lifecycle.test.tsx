@@ -28,6 +28,18 @@ const click = (testId: string) => ['click', `[data-testid="${testId}"]`] as ['cl
 vi.mock('@sssb/app-config/tours', () => ({
     tours: [
         {
+            // The first step's Next starts the page unloading (a server host's reload); the next step's script then runs on
+            // the outgoing page and finds nothing. The third step's script finds nothing either.
+            id: 'unload-miss',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', advance: [['click', '[data-testid="app-send"]']] },
+                { textKey: 'probe.two', script: [['click', '[data-testid="app-not-there"]']] },
+                { textKey: 'probe.one', script: [['click', '[data-testid="app-not-there-either"]']] },
+            ],
+        },
+        {
             // A start world, and a later step that shows an actor at work: its actor is held from the start.
             id: 'actor-hold',
             titleKey: 'probe.title',
@@ -1091,22 +1103,18 @@ describe('useTours, an engine letting go (safeinsights/sssb#582), and frames (R6
 })
 
 describe('useTours, the branch review', () => {
-    it('stops a Next whose press starts the page unloading, on a host that reloads, rather than run the next step', async () => {
-        const mounted = await mount({
-            onSnapshot: () => true,
-            onSend: () => {
-                window.dispatchEvent(new Event('beforeunload'))
-                window.dispatchEvent(new Event('pagehide'))
-            },
-        })
-        await start(mounted, 'replay')
-        vi.mocked(driver.runScript).mockClear()
+    it("drops what misses on a page a Next's press started unloading, until the viewer presses Next again", async () => {
+        const mounted = await mount({ onSend: () => window.dispatchEvent(new Event('beforeunload')) })
+        await start(mounted, 'unload-miss')
         await press('tour-next')
-        await act(() => sleep(2_500))
-        // The advance pressed once; nothing of step 2 ran on the document being replaced, and the marker names it.
-        expect(mounted.counts.send).toBe(1)
-        expect(scriptsRun().filter((run) => run.phase === 'script')).toEqual([])
-        expect(marker()).toMatchObject({ idx: 1 })
+        // Step 2's script runs on the outgoing page, and its click finds nothing: not the tour's miss.
+        await until(() => step() === '2' && !driver.isDriving())
+        expect(stepMisses()).toBe('0')
+        expect(marker()).not.toHaveProperty('misses.0')
+        // No unload came, and the viewer pressed Next: the page is the tour's again, and step 3's miss counts.
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        expect(stepMisses()).toBe('1')
     }, 30_000)
 
     it('keeps Back off into a step that showed an actor at work, for a tour with no start world', async () => {
@@ -1167,25 +1175,6 @@ describe('useTours, the branch review', () => {
         await press('tour-exit')
         expect(keyed.getAttribute('accesskey')).toBe('t')
     })
-
-    it('stalls, then takes the step again with a miss on Next, when a beforeunload is not followed by an unload', async () => {
-        const mounted = await mount({
-            onSnapshot: () => true,
-            onSend: () => window.dispatchEvent(new Event('beforeunload')),
-        })
-        await start(mounted, 'replay')
-        await press('tour-next')
-        await act(() => sleep(1_500))
-        // Nothing resumed by itself: the step is where it was, and Next is free again.
-        expect(step()).toBe('1')
-        expect(mounted.counts.send).toBe(1)
-        expect(byTestId('tour-next')!.hasAttribute('data-loading')).toBe(false)
-        // The page stayed (a download, say): Next takes the step again, saying its advance was cut short.
-        await press('tour-next')
-        await until(() => step() === '1' && !driver.isDriving())
-        expect(missTargets().some((target) => target?.includes('cut short'))).toBe(true)
-        expect(marker()).toMatchObject({ idx: 0 })
-    }, 30_000)
 
     it("lets the tour's actors work again when Exit abandons a start still building", async () => {
         const mounted = await mount({ onSnapshot: () => new Promise<boolean>(() => undefined) })

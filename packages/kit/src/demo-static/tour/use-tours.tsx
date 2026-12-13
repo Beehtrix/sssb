@@ -601,11 +601,13 @@ const FOCUSABLE = 'button, [href], input:not([type="hidden"]), select, textarea,
 
 /** Whether a control is drawn: neither it nor anything above it is hidden. */
 function drawn(node: HTMLElement): boolean {
+    // `hidden` is checked itself: not every engine styles it `display: none` by default.
+    if (node.closest('[hidden]')) return false
     if (typeof node.checkVisibility === 'function') return node.checkVisibility({ visibilityProperty: true })
-    for (let at: HTMLElement | null = node; at; at = at.parentElement) {
-        const style = getComputedStyle(at)
-        if (at.hidden || style.display === 'none' || style.visibility === 'hidden') return false
-    }
+    // `visibility` is inherited, so the node's own says it; `display: none` anywhere above hides it.
+    if (getComputedStyle(node).visibility === 'hidden') return false
+    for (let at: HTMLElement | null = node; at; at = at.parentElement)
+        if (getComputedStyle(at).display === 'none') return false
     return true
 }
 
@@ -903,8 +905,9 @@ export function useTours(
     // abandoned step's spotlight on the screen they are now looking at, and a Next whose advance script was
     // running when the viewer pressed Exit cannot re-open the tour they just closed.
     const runTokenRef = useRef(0)
-    // An advance or a replay a `beforeunload` stopped on a page that then stayed (`stopForUnload`): Next carries on.
-    const stalledRef = useRef<'advance' | 'replay' | null>(null)
+    // A `beforeunload` came on a host that reloads on a world change, and no Next has been pressed since: the page may be
+    // on its way out, and what misses there (the next step's script on the document being replaced) is not the tour's.
+    const unloadingRef = useRef(false)
     // This engine's claim on the page's driver (one engine per page, safeinsights/sssb#516), taken when it mounts.
     const claimRef = useRef<ReturnType<typeof claimDriver> | null>(null)
     // What an app's `startTour` (./start-tour.ts) reaches: this engine's tours, and its start (this render's, through
@@ -927,6 +930,8 @@ export function useTours(
     // advance miss would otherwise vanish from the report (and from the CI gate that asserts on it).
     const missesRef = useRef<StepMiss[]>([])
     const addMiss = useCallback((miss: TourMiss, step: number) => {
+        // On a page that may be on its way out, a miss is the outgoing document's, not the tour's.
+        if (unloadingRef.current) return
         // The same target missing again on the same step (a Back, a re-run) is the one miss.
         if (
             missesRef.current.some(
@@ -1314,7 +1319,6 @@ export function useTours(
         const target = appTours.find((candidate) => candidate.id === tourId)
         const step = target?.steps[next]
         if (!target || !step) return
-        stalledRef.current = null
         // An engine another mount idled drives again only once it holds the driver, which stops that other one.
         holdDriver()
         cancelScript()
@@ -1414,7 +1418,7 @@ export function useTours(
     /** End the run: its report (unless it never began, as an Exit while its world was being built), and the marker cleared. */
     function end(stepsRun: number, withReport = true) {
         runTokenRef.current += 1
-        stalledRef.current = null
+        unloadingRef.current = false
         // The tour's actors work again: a start still building (Exit while preparing) never comes back to let them go.
         ownedHold(settingsOwner, [])
         baselinePendingRef.current = null
@@ -1477,7 +1481,7 @@ export function useTours(
         // The latest start wins: a start, or a mount's resume, still waiting on an earlier world drives nothing more. An
         // engine another mount idled takes the driver back before it touches the world.
         const token = (runTokenRef.current += 1)
-        stalledRef.current = null
+        unloadingRef.current = false
         holdDriver()
         // A tour already running (an app's `startTour` takes it over) stops here: its script, its stage, its bar and its
         // Next, so nothing of it acts on the world this start is about to build.
@@ -1525,20 +1529,8 @@ export function useTours(
 
     async function next() {
         if (advancing || !tour) return
-        const stalled = stalledRef.current
-        if (stalled) {
-            stalledRef.current = null
-            const marker = readResumeMarker()
-            if (stalled === 'replay' && marker) {
-                resumeAt(marker)
-                return
-            }
-            // The advance was cut short: the step again, as after a switch that did not happen, with the miss.
-            addMiss({ action: 'advance', target: 'cut short by a page unload that did not come' }, idx)
-            writeResumeMarker(markerFor(tour.id, idx))
-            goto(tour.id, idx)
-            return
-        }
+        // The viewer pressed Next, so the page stayed: what misses from here on is the tour's again.
+        unloadingRef.current = false
         // The opening page's Start: the first step begins.
         if (introUp) {
             goto(tour.id, 0)
@@ -1595,23 +1587,10 @@ export function useTours(
         }
         if (advance) {
             setSpotlight(null) // the vignette lifts before the cursor clicks through it
-            // On a host that reloads on a world change, an advance whose press starts the page unloading stops there: the
-            // next step would otherwise run (and miss) on the document being replaced, and the marker already names it.
-            const leaving = () => stopForUnload()
-            const left = leaving
-            if (worldSurvivesReload) {
-                window.addEventListener('beforeunload', leaving)
-                window.addEventListener('pagehide', left)
-            }
-            try {
-                await runScript(advance, (miss) => addMiss(miss, idx), {
-                    phase: 'advance',
-                    stage: bridgeFor(tour, idx, 'advance'),
-                })
-            } finally {
-                window.removeEventListener('beforeunload', leaving)
-                window.removeEventListener('pagehide', left)
-            }
+            await runScript(advance, (miss) => addMiss(miss, idx), {
+                phase: 'advance',
+                stage: bridgeFor(tour, idx, 'advance'),
+            })
         }
         // Exit (or anything else that moved the tour) while this awaited: that already settled the tour.
         if (runTokenRef.current !== token) return
@@ -1845,24 +1824,6 @@ export function useTours(
         }
         goto(tourId, to)
     }
-
-    /**
-     * The page has begun to unload under an advance or a replay (a server host's reload): stop what runs, since the
-     * marker names where the new page carries on, and nothing more may act on the document being replaced. If no unload
-     * follows (a link answered with a download, an app's "leave this page?" answered Stay), the page stays with the
-     * tour STALLED: Next is free again, and pressing it, which only a page that stayed can do, carries on (`next`).
-     * Nothing resumes by itself: a reload may take any time to commit, and the old page runs until it does.
-     */
-    function stopForUnload() {
-        runTokenRef.current += 1
-        cancelScript()
-        stalledRef.current = replayToRef.current === null ? 'advance' : 'replay'
-        setAdvancing(false)
-    }
-    const stopForUnloadRef = useRef(stopForUnload)
-    useEffect(() => {
-        stopForUnloadRef.current = stopForUnload
-    })
 
     /**
      * A viewer clicked the page while the tour runs: the click landed on the shield, never on the app. On the step's
@@ -2169,18 +2130,33 @@ export function useTours(
 
     useEffect(() => {
         // A replay on a host that reloads on a world change (a server host) stops dead once the page starts to unload: what
-        // it would do next would land on the document being replaced, and its marker already says where to carry on (`stopForUnload`, which also
-        // carries on when no unload follows).
+        // it would do next would land on the document being replaced, and its marker already says where to carry on. (A
+        // `beforeunload` that then does not unload, a replayed link answered with a download, leaves the veil up; Exit ends
+        // the tour.)
         if (!worldSurvivesReload || replayTo === null) return
-        const leaving = () => stopForUnloadRef.current()
-        const left = leaving
-        window.addEventListener('beforeunload', leaving)
-        window.addEventListener('pagehide', left)
+        const stop = () => {
+            runTokenRef.current += 1
+            cancelScript()
+        }
+        window.addEventListener('beforeunload', stop)
+        window.addEventListener('pagehide', stop)
         return () => {
-            window.removeEventListener('beforeunload', leaving)
-            window.removeEventListener('pagehide', left)
+            window.removeEventListener('beforeunload', stop)
+            window.removeEventListener('pagehide', stop)
         }
     }, [replayTo, worldSurvivesReload])
+
+    useEffect(() => {
+        // On a host that reloads on a world change, a `beforeunload` marks the page as maybe on its way out: an advance's
+        // click that reloads the page lets the engine go on to the next step on the outgoing document, whose misses are not
+        // the tour's (the new page runs the step again), so they are dropped until the viewer next presses Next.
+        if (!worldSurvivesReload || !guarding) return
+        const leaving = () => {
+            unloadingRef.current = true
+        }
+        window.addEventListener('beforeunload', leaving)
+        return () => window.removeEventListener('beforeunload', leaving)
+    }, [guarding, worldSurvivesReload])
 
     useEffect(() => {
         // On a host whose world does not outlive a reload (safeinsights/sssb#619), the browser asks before a reload or a
