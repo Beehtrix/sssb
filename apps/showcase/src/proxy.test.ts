@@ -50,6 +50,17 @@ describe('the proxy', () => {
         expect(response?.headers.get('location')).toBe('http://localhost:3100/en/apiary')
     })
 
+    it("serves a legacy machine caller's old address by the service route, its query kept", async () => {
+        const served = async (path: string) => (await run(path))?.headers.get('x-middleware-rewrite')
+        expect(await served('/api/v1/jobs')).toBe('http://localhost:3100/api/service/jobs')
+        expect(await served('/api/v1/jobs?status=queued')).toBe('http://localhost:3100/api/service/jobs?status=queued')
+        expect(await served('/api/v1/jobs/a1/status')).toBe('http://localhost:3100/api/service/jobs/a1/status')
+        // Only those: not a name that begins alike, nor anything else under /api.
+        for (const path of ['/api/v1', '/api/v1/jobsite', '/api/v1/tickets', '/api/service/jobs', '/v1/jobs']) {
+            expect(await served(path), path).toBeFalsy()
+        }
+    })
+
     it('passes an API route through untouched', async () => {
         const response = await run('/api/items')
         expect(response?.headers.get('x-middleware-next')).toBe('1')

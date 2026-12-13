@@ -13640,6 +13640,24 @@ between the two. Decisions:
 - **The changeset for the refusal is Action `required`**: an un-awaited nested call used to run and is now rejected, and
   a test that mocks the audit module by name lacks the new export.
 
+## A service token may arrive as a Bearer token through the distribution (2026-12-12, `feat/service-token-from-bearer`)
+
+The rest of safeinsights/sssb#611, approved by the maintainer with the plan. ADR-0001's addendum of this date has the
+choice and the three ways rejected. Smaller decisions:
+
+- **A switch of `SssbApp`'s, not a parameter of the app's.** Nothing in the app reads it: the server takes the same
+  header either way.
+- **The caller's own header wins, and two `Authorization` headers copy nothing.** Either could otherwise hand the
+  server a token other than the one the caller meant.
+- **The source without the option is pinned by its hash**, so an upgrade replaces no deployment's function that did not
+  ask. The test fails when anything else in the function changes, which is then said in a changeset.
+- **`Bearer` is read in any letter case**, at the edge and in `presentedCredential`, as HTTP has it. It was read exactly
+  before, which a partner's client that writes `bearer` would have met as a 401.
+- **An old address is the app's to rewrite** (`docs/recipes/legacy-machine-api.md`), in its own proxy, with the showcase
+  as the running example. Rejected: an option of the kit's proxy wrapper that takes a map of paths, which would be three
+  lines of an app's code behind a name; and letting the authorization scan take `withServiceCaller` outside
+  `service/`, which would spare mutations there the cross-site guard by a wrapper's name alone.
+
 ## A personal-data request's move commits with its event (2026-12-12, `feat/audit-personal-data`)
 
 The second half of safeinsights/sssb#613. A person's or an operator's move of a request (asked for, paused, resumed,

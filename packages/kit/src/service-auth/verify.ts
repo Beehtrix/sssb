@@ -8,7 +8,8 @@ import { presentedCredential } from './credential'
 /**
  * The header a service caller sends its token in: `x-sssb-service-token: <jwt>`. Send this one, not `Authorization`,
  * through a deployment's public host: CloudFront replaces `Authorization` with its own signature on the way to the
- * server (./credential.ts). `Authorization: Bearer <jwt>` is still accepted when this is absent.
+ * server (./credential.ts), unless the deployment copies the token first (`SssbApp`'s `serviceTokenFromBearer`, for a
+ * caller that cannot be changed). `Authorization: Bearer <jwt>` is still accepted when this is absent.
  */
 export const SERVICE_TOKEN_HEADER = 'x-sssb-service-token'
 
