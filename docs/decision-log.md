@@ -14315,3 +14315,17 @@ statements of this log's own among them:
 - **Migration 0031's entry is `required`**, for an app that machines call: until the database is migrated the new server
   answers each of them a 500. Rejected: a server that tolerates the missing column, which would hide a missed migration
   and needs an error check of its own on each transport.
+
+## Pack and consume's recipes start from the multi-app workspace's lockfile (2026-12-13, `fix/recipe-install-lockfile`)
+
+- **What happened.** v0.26.0's release commit failed `pack-and-consume`, and nothing was published until the job was run
+  again. `@clerk/nextjs@7.15.0` pins `@clerk/mosaic` to exactly 0.21.0, which was published three minutes after it. For
+  three minutes, two days later, `minimumReleaseAge` let the first in and refused the second. The job ran then.
+- **The cause was a fresh resolution, not the two days.** `registryRecipe` installed with no lockfile, unlike the two
+  workspaces, which start from the committed seed. It and `notesRecipe` now start from the lockfile the multi-app workspace
+  has just installed, and fail if they resolve a third-party version it does not hold (safeinsights/sssb#701).
+- **Rejected.** Another length for the guard, which only moves the window. Waiting for the cutoff, which keeps the fresh
+  resolution. Exempting the vendor, or leaving the guard out of the recipes, which prove that `@sssb/*` is exempt from it.
+- **What is given up.** The recipe was the one install that met each day's newest third-party versions, and so could show
+  a break in them before an adopter met it. It did so only when a pull request or a release happened to run, and stopped
+  that instead.
