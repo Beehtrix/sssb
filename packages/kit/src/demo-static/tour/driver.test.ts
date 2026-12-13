@@ -81,6 +81,24 @@ describe('the driver and the tour bar', () => {
         expect(misses).toEqual([{ action: 'expect', target: '#footer (under the tour bar)' }])
     })
 
+    it('looks again at a target the bar covers while the page is still growing, and presses it once it is clear', async () => {
+        setUp()
+        // A page whose lists are still loading: too short to scroll the target clear at first, long enough a moment later.
+        let top = viewport() - 50
+        let grown = false
+        setTimeout(() => (grown = true), 500)
+        const target = placed(() => rectOf(top), { id: 'late' })
+        target.scrollIntoView = (() => {
+            if (grown) top = 300
+        }) as typeof target.scrollIntoView
+        const clicks = vi.fn()
+        target.addEventListener('click', clicks)
+        const misses: TourMiss[] = []
+        await runScript([['click', '#late']], (miss) => misses.push(miss))
+        expect(misses).toEqual([])
+        expect(clicks).toHaveBeenCalledTimes(1)
+    })
+
     it('does not press a target the page moved under the bar after it was revealed', async () => {
         const { cursor } = setUp()
         let top = 300
