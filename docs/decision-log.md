@@ -14384,6 +14384,7 @@ clearance), 200px)` high. The 460 is the rest of a card with a job under its log
 - **A new internal module.** `follow-end.ts` is not in the `exports` map (an app has no use for it), so the count of
   internal modules in `docs/adopting-reference.md` goes from 169 to 170: the public-surface test reads that sentence and
   failed CI on it (a file this slice did not otherwise own).
+
 ## A tour's reveal reads an app's own header and footer by layer (2026-12-13, `tour-fixes/s5-reveal-insets`)
 
 safeinsights/sssb#667: the tour misjudged what was in view around an app's own pinned bars. A sticky header under a
