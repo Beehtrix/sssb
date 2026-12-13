@@ -8,12 +8,13 @@ import { driverSpeed, tourPace } from './pace'
  * whatever is pinned to the bottom edge over it (the tour bar, an app's own fixed or sticky footer above the bar, or
  * `scroll-padding-bottom` on the root, whichever is highest: `bottomInset`, safeinsights/sssb#667). A pinned box counts
  * only where it is painted over the target's own layer: a header under a full-screen layer the target sits in hides
- * nothing of it. A target already inside the band does not scroll. Otherwise there is ONE move: `scrollIntoView` with a
- * temporary `scroll-margin` that keeps it clear of both edges, `block: 'nearest'` when it fits the band and `'start'`
- * when it is taller, and then a wait for the scroll to settle (the target's rect still for two frames, or `scrollend`,
- * capped by the pace table's `scrollSettle`, real time).
+ * nothing of it. A target already inside the band does not scroll. Otherwise there is ONE move (`moveInto`), and a second
+ * only when the first brought a pinned box over the target (a form's footer that sticks once the form is in view):
+ * `scrollIntoView` with a temporary `scroll-margin` that keeps it clear of both edges, `block: 'nearest'` when it fits
+ * the band and `'start'` when it is taller, and then a wait for the scroll to settle (the target's rect still for two
+ * frames, or `scrollend`, capped by the pace table's `scrollSettle`, real time).
  *
- * A target still mostly hidden after that move is COVERED (`RevealResult.coveredBy`), which the caller records as a miss
+ * A target still mostly hidden after its moves is COVERED (`RevealResult.coveredBy`), which the caller records as a miss
  * named for what covers it (`coveredMiss`): a viewer cannot see what the tour does there (a button stuck to the bottom
  * of the viewport cannot scroll clear of the bar). Mostly: less than half of it shows in the band (half the band, for one
  * taller than it), so a list whose last rows sit under the bar in a panel that cannot scroll further is still in view. A
@@ -121,9 +122,10 @@ function lastColumn(): number {
  * contains the target, and no BAR lies between them: a fixed or sticky box less than half the viewport tall.
  * `elementsFromPoint` answers topmost first, so every hit after such a one is painted under the target's layer, and hides
  * nothing of it. A bar on the way up (a banner in the same app root as the target, a toolbar pinned inside the target's
- * layer) is painted over the layer, and the hits under it still count. A pinned box as tall as the viewport is part of
- * the layer: a modal's backdrop, a sibling of the box that holds the modal's content (which takes no pointer, so it is
- * never a hit itself). The body and the root contain everything, so they say nothing about layers.
+ * layer) is painted over the layer, and the hits under it still count. A pinned box half the viewport tall or more, on
+ * the way up to an ancestor that holds the target, is part of the layer: a modal's backdrop, a sibling of the box that
+ * holds the modal's content (which takes no pointer, so it is never a hit itself). The body and the root contain
+ * everything, so they say nothing about layers.
  */
 function inTargetsLayer(hit: Element, target: Element): boolean {
     const half = viewportHeight() / 2
@@ -173,7 +175,7 @@ function pinnedOver(target: Element, y: number, keep: (box: DOMRect, node: Eleme
 
 /**
  * How far down the top edge is covered above `target`: the deepest fixed or sticky box pinned to the top that spans the
- * target's column, painted over the target's layer (`pinnedOver`: a side panel the full height of the viewport is not a
+ * target's column, painted over the target's layer (`pinnedOver`: a side panel half the viewport tall or more is not a
  * header, a header the target sits in does not hide it, and nor does one under a full-screen layer the target is in),
  * or the root's `scroll-padding-top` when an app sets one.
  */
@@ -191,8 +193,8 @@ const FOOTER_PROBES_PX = [1, 16]
  * Where the bottom edge's cover starts above `target`, as a viewport y (safeinsights/sssb#667): the top of the tour bar
  * (the viewport's foot with none), raised to the top of the highest fixed or sticky box an app pins to the bottom over
  * the target's column, just above the bar (a footer at `--sssb-tour-clearance`, `bottom` not `auto` for a sticky one,
- * running under at least half the width that shows of the target; not one the target sits in, nor one under the target's layer, nor a side
- * panel, nor a corner widget, nor the kit's own Simulator pill or panel), and to the root's
+ * running under at least half the width that shows of the target; not one the target sits in, nor one under the
+ * target's layer, nor a side panel, nor a corner widget, nor the kit's own Simulator chrome), and to the root's
  * `scroll-padding-bottom` when an app sets one. The bar's strip is not counted here: `freeBand` adds it.
  */
 export function bottomInset(target: Element): number {

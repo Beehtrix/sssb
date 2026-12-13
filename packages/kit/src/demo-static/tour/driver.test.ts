@@ -115,7 +115,7 @@ describe('the driver and the tour bar', () => {
         } finally {
             document.elementsFromPoint = original
         }
-        // Each covered target is looked at again for a while in real time before it is a miss.
+        // Each covered target is looked at again 4 times, 400 ms apart in real time, before it is a miss.
     }, 10_000)
 
     it('looks again at a target the bar covers while the page is still growing, and presses it once it is clear', async () => {

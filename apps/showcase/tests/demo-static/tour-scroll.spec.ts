@@ -114,7 +114,8 @@ test('the actions inside one card move the page at most twice: the card, and its
  * An app's own pinned bars (safeinsights/sssb#667). A full-screen layer (`position: fixed; inset: 0`) over a sticky
  * header painted under it: the header hides nothing in the layer, so a control near the layer's top is in view, and is
  * pressed. The header here is taller than the app's own, so the Dashboard link (at the top of the app's header) lies
- * within its rows: a reveal that counted it would find the link never in view, and record a miss.
+ * within its rows: a reveal that counted it would judge controls near the layer's top never in view, and the tour would
+ * not get through these steps clean (on the engine before safeinsights/sssb#667 it stopped short of the link's step).
  */
 test('a control near the top of a full-screen layer over a sticky header is pressed: the header is under the layer', async ({
     page,
