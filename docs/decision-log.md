@@ -14347,3 +14347,47 @@ path and opacity, so the next paint at the same key returned before it set `visi
   lights at a new rect and the old key never matches: the spec passed on the unfixed build. At 4000px high nothing
   scrolls, the rect is the same each time, and the spec fails on the unfixed build (seen, 2026-12-13) and passes with
   the fix. Rejected: scrolling the page back by hand before Next, which the tour's own reveal undoes.
+
+## A running tour holds the browser's Back and Forward (2026-12-13, `tour-fixes/s7-navigation`)
+
+safeinsights/sssb#665: the browser's Back, Forward or an address edit moved the page under a running tour and left the
+bar on its step. Next then ran the step's advance on the wrong page. The derail poll settled its baseline whenever a
+script was driving, so a Back during a long `type` was never seen. The maintainer approved holding the move and asking
+(J1 of the `int-tour-fixes` plan), with "Leave the tour" completing it.
+
+- **The guard is the Navigation API's `navigate` event** (`demo-static/tour/navigation-guard.ts`). Support, read
+  2026-12-13: Chromium since 102, Safari since 26.2 (2025-12-12), Firefox since 147 (2026-01-13), so every current
+  engine; Baseline "newly available" since 2026-01-13. A browser without it gives the engine no event, and the engine
+  keeps its location poll, with the poll's old blind spot while a script drives. Rejected: guessing a traversal from
+  `popstate` or `hashchange`, which a hash-routed app's own moves fire too, so the guess would derail the tour on its
+  own clicks.
+- **Which moves are held.** A user-initiated move that is not a reload, and a traverse while nothing of the tour is
+  moving the page (no script driving, no replay), when the event is cancelable. **Narrower than the plan's "a
+  traversal" while a script drives:** a traverse the browser does not call user-initiated, made while the ghost drives,
+  passes, because an app's own "back" control that a tour presses calls `history.back()`, and holding that would
+  stop the tour on its own script. The browser's buttons, keys and address bar are user-initiated, and Playwright's
+  `page.goBack()` is held mid-`type` in Chromium (the static-demo spec records it), so the case the issue reports is
+  covered. A reload passes: the static host asks about it already, and a server host reloads itself.
+- **Leave makes the move after the tour ends**, by `navigation.traverseTo(key)` or `navigation.navigate(url)`, with the
+  guard stopped first: a traverse the tour makes itself is not user-initiated, and with no script driving the guard
+  would hold it again.
+- **A move the guard cannot hold derails at once.** The script, a Next's advance, or a replay is cancelled, the stage
+  and the light come down, and the resume marker is written for the step with its place, so a remount comes up
+  derailed too. A page restored from the back-forward cache (`pageshow` with `persisted`) counts as such a move: its
+  engine comes back as it was when the page was left.
+- **Next and "Back to the tour" recover the same way** (the plan's decided-here 5): a replay to the current step where
+  the tour can replay, otherwise the step's place and the step entered again, never its advance. **The place is where
+  the step began** (`entries`), falling back on where its script left the page: the step's script is written to start
+  there. Rejected: keeping "Back to the tour"'s old target, where the script had left the page, from which the script
+  runs again on a page it did not expect.
+- **The resume marker carries the step's place** (`place`), written once its script has finished, and only while the
+  marker still names that step (a Next pressed as the script ended has moved it on). A remount whose page is somewhere
+  else comes up derailed, its script not run there: on a server host the browser's Back loads the page before, which
+  the event cannot hold. Unless the step's last action was a press, whose own reload may land anywhere (#567's rule).
+  It applies on both hosts; on the static host a remount is within one page load and its place matches.
+- **The prompt names the browser** (`guardReason`, a new catalog key, `simulator.tourGuardBrowserBody`, in English
+  and Spanish). Its title and buttons are the click guard's own.
+- **Demo size.** The showcase's demo grew by 3,447 bytes, to 1,138,114 (budget 1,161,000); the starter's by 3,447, to
+  1,041,146 (budget 1,130,000). The showcase was already past the starter's number on the base (1,134,667), so the
+  starter's rule (room to grow to the showcase's size, rounded up) was broken before this slice; this slice owns
+  neither `apps/starter/DEMO-SIZE.md` nor its `package.json`, so it leaves the number to the branch.
