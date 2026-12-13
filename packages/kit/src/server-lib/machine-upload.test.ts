@@ -1,9 +1,11 @@
 import { afterAll, beforeAll, describe, expect, test } from 'vitest'
 import { createFakeStorage, fakeStorage, verifyUploadFields } from '../adapters/fake/storage'
-import type { StoragePort, UploadTarget } from '../ports/storage'
+import { PreconditionFailedError } from '../ports/errors'
+import type { StoragePort, UploadConstraints, UploadTarget } from '../ports/storage'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import {
     confirmMachineUpload,
+    deleteMachineUpload,
     MACHINE_UPLOAD_STAGED_PREFIX,
     machineUploadsPrefix,
     type MachineUploadSpec,
@@ -60,6 +62,19 @@ describe('mintMachineUpload', () => {
         }
     })
 
+    test('signs the size the caller gave beside the ceiling, which a PUT target holds the body to', async () => {
+        const asked: UploadConstraints[] = []
+        const recording: StoragePort = {
+            ...fakeStorage,
+            createUploadTarget: async (key, constraints) => {
+                asked.push(constraints)
+                return fakeStorage.createUploadTarget(key, constraints)
+            },
+        }
+        await mintMachineUpload(recording, owner, SPEC, { sizeBytes: 12 })
+        expect(asked).toEqual([{ contentType: TYPE, maxBytes: 1000, sizeBytes: 12 }])
+    })
+
     test('refuses a size that is none, or over the ceiling, and takes the ceiling itself', async () => {
         for (const sizeBytes of [undefined, null, '5', 1.5, -1, Number.NaN, Number.POSITIVE_INFINITY, {}]) {
             expect(await mintMachineUpload(fakeStorage, owner, SPEC, { sizeBytes })).toEqual({
@@ -78,7 +93,7 @@ describe('mintMachineUpload', () => {
         for (const name of ['', '../x', 'a/b', 'Results', 'a'.repeat(64)]) {
             await expect(mintMachineUpload(fakeStorage, owner, { ...SPEC, name }, { sizeBytes: 1 })).rejects.toThrow()
         }
-        for (const maxBytes of [0, -1, 1.5, 5 * 1024 ** 3 + 1]) {
+        for (const maxBytes of [0, -1, 1.5, 1024 ** 3 + 1]) {
             await expect(
                 mintMachineUpload(fakeStorage, owner, { ...SPEC, maxBytes }, { sizeBytes: 1 }),
             ).rejects.toThrow()
@@ -222,24 +237,110 @@ describe('confirmMachineUpload', () => {
         expect(await confirm(uploadId)).toEqual(later)
     })
 
-    test('two confirms at once of one upload give one object', async () => {
+    test('another confirm that takes the upload first, at either step, is not an error: both name an object', async () => {
+        for (const step of ['head', 'copy'] as const) {
+            const { uploadId, key: staged } = await minted()
+            await fakeStorage.put(staged, bytes('taken'), TYPE)
+            let first: Awaited<ReturnType<typeof confirm>> | undefined
+            const second = await confirm(
+                uploadId,
+                before(step, async () => {
+                    first = await confirm(uploadId)
+                }),
+            )
+            expect(second.ok, step).toBe(true)
+            expect(second, step).toEqual(first)
+        }
+        // Truly at once, each may copy before the other is done: two objects then, and both stay.
         const { uploadId, key: staged } = await minted()
-        await fakeStorage.put(staged, bytes('once'), TYPE)
-        const [a, b] = await Promise.all([confirm(uploadId), confirm(uploadId)])
-        expect(a).toEqual(b)
-        expect(a.ok).toBe(true)
-        // Taken by the other between the look for a confirmed one and the look at the staged one.
-        const taken = await minted()
-        await fakeStorage.put(taken.key, bytes('taken'), TYPE)
+        await fakeStorage.put(staged, bytes('at once'), TYPE)
+        for (const done of await Promise.all([confirm(uploadId), confirm(uploadId)])) {
+            if (!done.ok) throw new Error(done.reason)
+            expect(await read(done.key)).toBe('at once')
+        }
+    })
+
+    /** A store whose etag is one value whatever the bytes, as MD5 is for two files made to share it. */
+    const colliding = (act?: StoragePort): StoragePort => {
+        const store = act ?? fakeStorage
+        return {
+            ...store,
+            head: async (key) => {
+                const info = await store.head(key)
+                return info && { ...info, etag: '"same"' }
+            },
+            copy: (from, to) => store.copy(from, to),
+        }
+    }
+
+    test('other bytes with the same etag never replace an object a confirm returned', async () => {
+        const { uploadId, key: staged } = await minted()
+        await fakeStorage.put(staged, bytes('harmless'), TYPE)
         let first: Awaited<ReturnType<typeof confirm>> | undefined
+        // The second confirm has checked the first file. Before it copies, the first confirm returns and the caller
+        // sends the other file that shares its etag.
         const second = await confirm(
-            taken.uploadId,
-            before('head', async () => {
-                first = await confirm(taken.uploadId)
-            }),
+            uploadId,
+            colliding(
+                before('copy', async () => {
+                    first = await confirm(uploadId, colliding())
+                    await fakeStorage.put(staged, bytes('harmful!'), TYPE)
+                }),
+            ),
         )
-        expect(second.ok).toBe(true)
-        expect(second).toEqual(first)
+        if (!first?.ok || !second.ok) throw new Error('both confirm')
+        expect(await read(first.key)).toBe('harmless')
+        expect(second.key).not.toBe(first.key)
+    })
+
+    test('what is returned is what arrived: a swap the store did not refuse is checked again after the copy', async () => {
+        for (const [body, type, reason] of [
+            ['x'.repeat(5000), TYPE, 'too-large'],
+            ['checked', 'text/html', 'wrong-type'],
+        ] as const) {
+            const { uploadId, key: staged } = await minted()
+            await fakeStorage.put(staged, bytes('checked'), TYPE)
+            const done = await confirm(
+                uploadId,
+                colliding(before('copy', (key) => fakeStorage.put(key, bytes(body), type))),
+            )
+            expect(done).toEqual({ ok: false, reason })
+            expect(await fakeStorage.list(`${machineUploadsPrefix(SPEC, owner)}${uploadId}/`)).toEqual([])
+        }
+    })
+
+    test('gives up on an upload that changes every time, after a few tries', async () => {
+        const { uploadId, key: staged } = await minted()
+        await fakeStorage.put(staged, bytes('never still'), TYPE)
+        let copies = 0
+        const restless: StoragePort = {
+            ...fakeStorage,
+            copy: async () => {
+                copies += 1
+                throw new PreconditionFailedError('changed')
+            },
+        }
+        await expect(confirm(uploadId, restless)).rejects.toThrow('kept changing')
+        expect(copies).toBe(5)
+    })
+
+    test('a listed object that is gone by the time it is read does not stand', async () => {
+        const { uploadId, key: staged } = await minted()
+        await fakeStorage.put(staged, bytes('real'), TYPE)
+        const gone = `${machineUploadsPrefix(SPEC, owner)}${uploadId}/gone`
+        const done = await confirm(uploadId, { ...fakeStorage, list: async () => [gone] })
+        if (!done.ok) throw new Error(done.reason)
+        expect(await read(done.key)).toBe('real')
+    })
+
+    test('a ceiling lowered since refuses a confirmed upload over it, and deletes nothing the app may be using', async () => {
+        const { uploadId, key: staged } = await minted()
+        await fakeStorage.put(staged, bytes('within it then'), TYPE)
+        const done = await confirm(uploadId)
+        if (!done.ok) throw new Error(done.reason)
+        const lowered = await confirm(uploadId, fakeStorage, owner, { ...SPEC, maxBytes: 5 })
+        expect(lowered).toEqual({ ok: false, reason: 'too-large' })
+        expect(await read(done.key)).toBe('within it then')
     })
 
     test("a store's own failure is thrown, and what was sent is still there to confirm", async () => {
@@ -253,5 +354,34 @@ describe('confirmMachineUpload', () => {
         }
         await expect(confirm(uploadId, failing)).rejects.toThrow('503')
         expect((await confirm(uploadId)).ok).toBe(true)
+    })
+})
+
+describe('deleteMachineUpload', () => {
+    test("deletes what is staged and what is confirmed of one upload, and nothing of another's", async () => {
+        const { uploadId, key: staged } = await minted()
+        const other = await minted()
+        for (const key of [staged, other.key]) await fakeStorage.put(key, bytes('here'), TYPE)
+        const done = await confirm(uploadId)
+        const kept = await confirm(other.uploadId)
+        if (!done.ok || !kept.ok) throw new Error('both confirm')
+        await fakeStorage.put(staged, bytes('sent again'), TYPE)
+
+        for (const who of [
+            { ...owner, orgId: uuid(3) },
+            { ...owner, tenantId: uuid(4) },
+        ]) {
+            await deleteMachineUpload(fakeStorage, who, SPEC, uploadId)
+        }
+        for (const bad of ['', '../x', `${uploadId}/..`]) await deleteMachineUpload(fakeStorage, owner, SPEC, bad)
+        expect(await read(done.key)).toBe('here')
+
+        await deleteMachineUpload(fakeStorage, owner, SPEC, uploadId)
+        expect(await fakeStorage.head(done.key)).toBeNull()
+        expect(await fakeStorage.head(staged)).toBeNull()
+        expect(await confirm(uploadId)).toEqual({ ok: false, reason: 'not-uploaded' })
+        expect(await read(kept.key)).toBe('here')
+        // Again, and of nothing at all.
+        await deleteMachineUpload(fakeStorage, owner, SPEC, uploadId)
     })
 })

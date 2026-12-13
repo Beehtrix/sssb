@@ -337,8 +337,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `mintMachineUpload` and `confirmMachineUpload` (`@sssb/kit/server-lib/machine-upload`), each called by a `service/`
   route of yours after it authorizes. Pass the owner from the verified `identity`, never from the request, and keep the
   name, the content type and the ceiling constants of the route's. Use only the key confirm returns: the upload's own
-  key can still be written to. Record the upload id under a unique constraint, and delete the objects yourself, in the
-  `erase` hook too where they hold personal data.
+  key can still be written to. Record the upload id under a unique constraint, and delete each upload with
+  `deleteMachineUpload` when you are done with it, and in the `erase` hook where it holds personal data. Confirm copies
+  the object within its own request, so keep the ceiling to what the store copies well inside 30 seconds.
 - The check proves that a handler can reach `authorize(...)`, not that every path through it does, nor that it
   comes before the mutation. Call it before the mutation and before any `try` (except one whose `catch` always
   rethrows, as in the next rule), on a path every request takes: after `auth.requireUser()` and the lookups that give it the org, never

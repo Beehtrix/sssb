@@ -100,7 +100,7 @@ describe('POST /api/service/jobs/[id]/status', () => {
         expect(ok.status).toBe(200)
         const uploaded = await post({
             status: 'completed',
-            resultKey: `machine-uploads/job-artifacts/${T1}/${O1}/u/d`,
+            resultKey: `machine-uploads/job-artifacts/${T1}/${O1}/u/k`,
         })
         expect(uploaded.status).toBe(200)
     })

@@ -1042,8 +1042,17 @@ the caller's team and an actor to authorize.
       raw bytes with `upload.headers`; otherwise a `multipart/form-data` POST of every one of `upload.fields`, then the
       bytes as `file`. Which of the two is your store's setting, so a caller handles both.
     - Confirming again gives the same answer, so a caller may retry. Record `uploadId` under a unique constraint with
-      what you make of the object, so that is done once. A confirmed object stays until you delete it: list a team's under
-      `machineUploadsPrefix(RESULTS, identity)`, in your `erase` hook too if it can hold personal data.
+      what you make of the object, so that is done once.
+    - A confirmed object stays until you delete it, with `deleteMachineUpload(storage, identity, RESULTS, uploadId)`: when
+      you are done with it, and in your `erase` hook if it can hold personal data.
+    - Confirm copies the object inside its own request, which a deployment ends at 30 seconds. Nobody has measured how
+      large a copy fits, so confirm one at your ceiling before you rely on it (cutover row `machine-upload`). The helper
+      refuses a ceiling over 1 GB.
+    - Under `pnpm dev` the target is a route of your own app, `/api/storage-upload`, which the generated app does not
+      have: copy the showcase's `apps/showcase/src/app/api/storage-upload/route.ts`, with your own ceilings in place of
+      the two it imports. The bytes then pass through your
+      proxy, where Next takes 10 MB of a body, so a larger ceiling also needs `experimental.proxyClientMaxBodySize` in
+      `next.config.ts`.
     - An upload nobody confirmed is expired after 2 days by a rule `SssbApp` puts on its bucket. A bucket of your own
       needs the same rule on `machine-uploads-staged/`.
     - A caller you cannot change, and that posts more than 1 MB, cannot be served behind the distribution. An API Gateway

@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { NotFoundError, PreconditionFailedError } from '../ports/errors'
 import type { StoragePort, StoredObjectInfo, UploadTarget } from '../ports/storage'
 
@@ -17,16 +17,21 @@ import type { StoragePort, StoredObjectInfo, UploadTarget } from '../ports/stora
  *   them, and confirm reads what was stored and holds it to them again, since a store may not (`StoragePort`'s
  *   `createUploadTarget`).
  * - **Which bytes.** An upload target stays valid for fifteen minutes, after a confirm too, so it addresses a STAGED key.
- *   Confirm copies the one version it checked to a key that carries that version's digest. Other bytes get another key,
- *   so the object behind a key it returned is never replaced, however many uploads and confirms race.
+ *   Confirm copies the version it checked to a key of its own, random and used for one copy only, and checks what
+ *   arrived there. Nothing writes to that key again, so the object behind a key it returned is never replaced, however
+ *   many uploads and confirms race. (Not a key made from the version's etag: S3's is the MD5 of the bytes, and a caller
+ *   can make two files that share one.)
  *
  * Confirm answers the same for the same upload however often it is asked, so a route whose own write failed after it can
  * be called again. Record the upload's id with what you make of it, under a unique constraint, so that is done once: two
- * confirms at the same instant, with another upload between them, can each return an object of their own.
+ * confirms at the same instant can each return an object of their own.
+ *
+ * The copy is made inside the confirm's request, which a deployment cuts off at 30 seconds, so keep `maxBytes` to what
+ * the store copies well within that (the cutover row `machine-upload` has you confirm one at your ceiling).
  *
  * A staged object nobody confirmed is expired by the bucket's lifecycle rule (`SssbApp` sets it; a bucket of your own
- * needs it, on {@link MACHINE_UPLOAD_STAGED_PREFIX}). A confirmed one is the app's, to keep, count and delete: list a
- * team's under {@link machineUploadsPrefix}, as the app's `erase` hook must if they hold personal data.
+ * needs it, on {@link MACHINE_UPLOAD_STAGED_PREFIX}). A confirmed one is the app's to keep, count and delete, with
+ * {@link deleteMachineUpload}: once it is done with, and in the app's `erase` hook if it holds personal data.
  */
 
 /** Where an upload lands before it is confirmed. The bucket expires what is left here. */
@@ -41,7 +46,7 @@ export interface MachineUploadSpec {
     readonly name: string
     /** The exact content type an upload declares. */
     readonly contentType: string
-    /** The most bytes an upload may have: 5 GB at most, the largest object the store copies in one call. */
+    /** The most bytes an upload may have: 1 GB at most, since confirm copies it within one request. */
     readonly maxBytes: number
 }
 
@@ -73,7 +78,7 @@ export type ConfirmedMachineUpload =
       }
     /**
      * `not-uploaded`: nothing is there (not sent yet, expired, or no such upload of this org's). `too-large` and
-     * `wrong-type`: what was sent breaks the spec, and has been deleted.
+     * `wrong-type`: what was sent breaks the spec, and has been deleted, so the caller may send it right.
      */
     | { readonly ok: false; readonly reason: 'not-uploaded' | 'too-large' | 'wrong-type' }
 
@@ -81,14 +86,14 @@ const NAME = /^[a-z0-9][a-z0-9-]{0,62}$/
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/
 /** Printable ASCII: a control character would be ambiguous in what the store signs. */
 const CONTENT_TYPE = /^[\x20-\x7e]{1,255}$/
-const MAX_BYTES = 5 * 1024 ** 3
+const MAX_BYTES = 1024 ** 3
 
 /** The spec and the owner are the route's own, so one that is wrong is a bug, thrown before it reaches a key. */
 function folder({ name, contentType, maxBytes }: MachineUploadSpec, { tenantId, orgId }: MachineUploadOwner): string {
     if (!NAME.test(name)) throw new Error(`SSSB machine upload: \`${name}\` is not an upload name (a-z, 0-9 and "-")`)
     if (!CONTENT_TYPE.test(contentType)) throw new Error('SSSB machine upload: contentType must be a content type')
     if (!Number.isSafeInteger(maxBytes) || maxBytes < 1 || maxBytes > MAX_BYTES) {
-        throw new Error(`SSSB machine upload: maxBytes must be from 1 to ${MAX_BYTES} (5 GB)`)
+        throw new Error(`SSSB machine upload: maxBytes must be from 1 to ${MAX_BYTES} (1 GB)`)
     }
     if (!UUID.test(tenantId) || !UUID.test(orgId)) {
         throw new Error('SSSB machine upload: the owner is a tenant id and an org id, from the verified caller')
@@ -96,7 +101,7 @@ function folder({ name, contentType, maxBytes }: MachineUploadSpec, { tenantId, 
     return `${name}/${tenantId}/${orgId}/`
 }
 
-/** The prefix of an org's confirmed uploads of one kind: what may be theirs, and what to list to delete them. */
+/** The prefix of every key confirm returns for this owner and spec: what to hold a key to that a caller hands back. */
 export function machineUploadsPrefix(spec: MachineUploadSpec, owner: MachineUploadOwner): string {
     return `${CONFIRMED_PREFIX}${folder(spec, owner)}`
 }
@@ -125,13 +130,18 @@ export async function mintMachineUpload(
     return { ok: true, uploadId, target }
 }
 
+/** What is wrong with a stored object by the spec, or null. */
+function breaks({ maxBytes, contentType }: MachineUploadSpec, stored: StoredObjectInfo) {
+    if (stored.size > maxBytes) return 'too-large' as const
+    return stored.contentType === contentType ? null : ('wrong-type' as const)
+}
+
 /** How often confirm starts over when the staged object changes under it, before it gives up. */
 const ATTEMPTS = 5
 
 /**
  * Checks the upload `uploadId` names, for this owner and spec, and returns the key of an unchanging copy of it. Asked
- * again, it returns the same object. `uploadId` is the caller's: anything but an id this owner was given is
- * `not-uploaded`.
+ * again, it returns that object. `uploadId` is the caller's: anything but an id this owner was given is `not-uploaded`.
  */
 export async function confirmMachineUpload(
     storage: StoragePort,
@@ -143,18 +153,11 @@ export async function confirmMachineUpload(
     if (typeof uploadId !== 'string' || !UUID.test(uploadId)) return { ok: false, reason: 'not-uploaded' }
     const staged = `${MACHINE_UPLOAD_STAGED_PREFIX}${path}${uploadId}`
     const confirmed = `${CONFIRMED_PREFIX}${path}${uploadId}/`
-    const returned = (key: string, { size, contentType }: StoredObjectInfo): ConfirmedMachineUpload => ({
-        ok: true,
-        uploadId,
-        key,
-        size,
-        contentType,
-    })
     for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
         // Confirmed already: that object stands, whatever has been sent to the target since.
         const [already] = await storage.list(confirmed)
         const standing = already === undefined ? null : await storage.head(already)
-        if (already !== undefined && standing) return returned(already, standing)
+        if (already !== undefined && standing) return answer(already, standing)
 
         const sent = await storage.head(staged)
         if (!sent) {
@@ -162,14 +165,12 @@ export async function confirmMachineUpload(
             if (attempt === 0) continue
             return { ok: false, reason: 'not-uploaded' }
         }
-        const reason =
-            sent.size > spec.maxBytes ? 'too-large' : sent.contentType !== spec.contentType ? 'wrong-type' : null
+        const reason = breaks(spec, sent)
         if (reason) {
             await storage.delete([staged])
             return { ok: false, reason }
         }
-        // The digest of the version checked: the copy is of that version or none, and another version's is another key.
-        const key = `${confirmed}${createHash('sha256').update(sent.etag).digest('hex').slice(0, 32)}`
+        const key = `${confirmed}${randomUUID()}`
         try {
             await storage.copy(staged, key, { ifMatch: sent.etag })
         } catch (error) {
@@ -177,8 +178,39 @@ export async function confirmMachineUpload(
             if (error instanceof PreconditionFailedError || error instanceof NotFoundError) continue
             throw error
         }
+        // What arrived, not what was checked: an etag does not cover the content type, and a store may ignore the
+        // condition. One that breaks the spec goes, and what is staged now is judged afresh.
+        const kept = await storage.head(key)
+        if (!kept || breaks(spec, kept)) {
+            await storage.delete([key])
+            continue
+        }
         await storage.delete([staged])
-        return returned(key, sent)
+        return answer(key, kept)
     }
     throw new Error('SSSB machine upload: the upload kept changing while it was being confirmed')
+
+    /** The object that stands, held to the spec as it is now, and never deleted here: the app may be using it. */
+    function answer(key: string, stored: StoredObjectInfo): ConfirmedMachineUpload {
+        const reason = breaks(spec, stored)
+        if (reason) return { ok: false, reason }
+        return { ok: true, uploadId: uploadId as string, key, size: stored.size, contentType: stored.contentType }
+    }
+}
+
+/**
+ * Deletes everything stored for one upload of this owner's, staged and confirmed: when the app is done with it, and when
+ * an erasure needs it gone. Deleting one that is not there, or not theirs, does nothing. Its target may still be valid
+ * for the rest of its fifteen minutes, and what is sent there then is expired by the bucket's rule.
+ */
+export async function deleteMachineUpload(
+    storage: StoragePort,
+    owner: MachineUploadOwner,
+    spec: MachineUploadSpec,
+    uploadId: string,
+): Promise<void> {
+    const path = folder(spec, owner)
+    if (!UUID.test(uploadId)) return
+    const confirmed = await storage.list(`${CONFIRMED_PREFIX}${path}${uploadId}/`)
+    await storage.delete([`${MACHINE_UPLOAD_STAGED_PREFIX}${path}${uploadId}`, ...confirmed])
 }

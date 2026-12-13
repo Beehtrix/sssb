@@ -13687,11 +13687,17 @@ app's machine callers can have more to send. Decisions:
   and org, so another org's id names nothing, and an abandoned upload leaves only an object the bucket expires. Rejected:
   a table of uploads in the kit, with its migration, its policy and its place in the personal-data inventory, to hold
   what the key already says.
-- **The confirmed key carries a digest of the version that was checked.** An upload target outlives the confirm, and the
-  store has no "only if nothing is there" on a copy that every compatible store honours, so two confirms racing around a
-  second upload could have replaced an object an app had already been given (found in the plan's review). Now they give
-  two keys, and neither object ever changes. Rejected: adding that condition to the storage port, which S3 documents and
-  an S3-compatible store may ignore in silence.
+- **Each copy gets a random key of its own, and what arrived there is checked.** An upload target outlives the confirm,
+  and a copy overwrites, so two confirms racing around a second upload could have replaced an object an app had already
+  been given (found in the plan's review). The first build keyed the copy by a digest of the checked version's etag. Both
+  code reviews broke that: on `SssbApp`'s bucket an etag is the MD5 of the bytes, and one of them ran it with a published
+  pair of files that share one. A key used for one copy only cannot be written twice, whatever the etag is. The cost is
+  that two confirms at the same instant can return two objects with the same bytes, which the unique upload id the docs
+  ask for already settles. Rejected: "only if nothing is there" on the store's copy, which S3 documents and an
+  S3-compatible store may ignore in silence.
+- **The ceiling is 1 GB at most**, though S3 copies up to 5 GB in one call: confirm copies inside a request a deployment
+  ends at 30 seconds, and a copy cut off starts over on every retry. Nobody has measured where that point is, so the
+  cutover row has an app confirm one at its own ceiling.
 - **Refusals are answers, not errors**, so no app's error mapping changes.
 - **`SssbApp`'s bucket expires `machine-uploads-staged/` after 2 days.** The prefix is new, so it reaches nothing an app
   stored before. Confirmed uploads are the app's to keep or delete.

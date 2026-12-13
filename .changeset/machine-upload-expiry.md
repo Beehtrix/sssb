@@ -13,4 +13,6 @@ after 2 days. That prefix is where `@sssb/kit/server-lib/machine-upload` has an 
 next deploy updates the bucket in place, and nothing your app already stored is under that prefix unless you named one
 so yourself.
 
-**To adopt.** Nothing with `SssbApp`'s own bucket. If you bring your own and use machine uploads, give it the same rule.
+**To adopt.** Nothing with `SssbApp`'s own bucket, unless you added a lifecycle rule to it by hand, in the console or with
+the CLI: a deploy that changes the bucket's rules writes the whole set, so yours would go. Add it in your stack first,
+with `app.storageBucket.addLifecycleRule(…)`. If you bring your own and use machine uploads, give it the same rule.

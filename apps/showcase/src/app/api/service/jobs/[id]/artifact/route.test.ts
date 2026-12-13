@@ -3,7 +3,7 @@
 import { createHash, randomBytes } from 'node:crypto'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { createFakeStorage, fakeStorage } from '@sssb/kit/adapters/fake/storage'
-import { AuthRequiredError } from '@sssb/kit/ports/errors'
+import { AuthRequiredError, ForbiddenError } from '@sssb/kit/ports/errors'
 import type { StoragePort, UploadTarget } from '@sssb/kit/ports/storage'
 import type { ServiceIdentity } from '@sssb/kit/service-auth/verify'
 import { makeTestTmpDir } from '@sssb/tools/testing/tmp-dir'
@@ -14,7 +14,13 @@ import { POST as mintRoute } from './route'
 
 // The worker's whole path through the real handlers: mint, send to the fake store's own endpoint, confirm. Only the
 // caller's token and the job lookup are faked; the store and the abilities are the real ones.
-const h = vi.hoisted(() => ({ verify: vi.fn(), jobForOrg: vi.fn(), storage: undefined as StoragePort | undefined }))
+const h = vi.hoisted(() => ({
+    verify: vi.fn(),
+    jobForOrg: vi.fn(),
+    denied: false,
+    authorized: [] as unknown[],
+    storage: undefined as StoragePort | undefined,
+}))
 vi.mock('@sssb/kit/adapters/index', () => ({
     db: {},
     isSimulated: true,
@@ -24,6 +30,18 @@ vi.mock('@sssb/kit/adapters/index', () => ({
 }))
 vi.mock('@sssb/kit/service-auth/verify', () => ({ verifyServiceCaller: h.verify }))
 vi.mock('@sssb/kit/db/jobs', () => ({ jobForOrg: h.jobForOrg }))
+// The real authorize, watched: every case below runs the framework's machine rules, and one case denies.
+vi.mock('@sssb/kit/authz/authorize', async (importOriginal) => {
+    const real = await importOriginal<typeof import('@sssb/kit/authz/authorize')>()
+    return {
+        ...real,
+        authorize: (...args: [never, never, never]) => {
+            h.authorized.push(args.slice(1))
+            if (h.denied) throw new ForbiddenError()
+            real.authorize(...args)
+        },
+    }
+})
 
 const tmp = makeTestTmpDir('app-job-artifact-')
 beforeAll(() => {
@@ -72,6 +90,8 @@ const sha = (bytes: Uint8Array) => createHash('sha256').update(bytes).digest('he
 
 beforeEach(() => {
     h.storage = fakeStorage
+    h.denied = false
+    h.authorized = []
     h.verify.mockReset().mockResolvedValue(identity)
     h.jobForOrg.mockReset().mockResolvedValue({ id: JOB, status: 'running' })
 })
@@ -121,6 +141,24 @@ describe("a worker's result too large to post", () => {
             status: 400,
             body: { error: 'too-large' },
         })
+    })
+
+    test.each([
+        ['mint', mintRoute],
+        ['confirm', confirmRoute],
+    ])('%s authorizes the machine before it looks the job up, and refuses one that has ended', async (_, route) => {
+        h.denied = true
+        expect((await call(route, { sizeBytes: 1, uploadId: JOB })).status).toBe(403)
+        expect(h.authorized).toEqual([['update', { type: 'Job', orgId: identity.orgId }]])
+        expect(h.jobForOrg).not.toHaveBeenCalled()
+        h.denied = false
+        for (const status of ['completed', 'failed']) {
+            h.jobForOrg.mockResolvedValue({ id: JOB, status })
+            expect(await call(route, { sizeBytes: 1, uploadId: JOB })).toEqual({
+                status: 409,
+                body: { error: 'job-ended' },
+            })
+        }
     })
 
     test.each([
