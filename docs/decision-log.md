@@ -13657,6 +13657,7 @@ choice and the three ways rejected. Smaller decisions:
   as the running example. Rejected: an option of the kit's proxy wrapper that takes a map of paths, which would be three
   lines of an app's code behind a name; and letting the authorization scan take `withServiceCaller` outside
   `service/`, which would spare mutations there the cross-site guard by a wrapper's name alone.
+
 ## A personal-data request's move commits with its event (2026-12-12, `feat/audit-personal-data`)
 
 The second half of safeinsights/sssb#613. A person's or an operator's move of a request (asked for, paused, resumed,

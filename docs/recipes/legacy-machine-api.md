@@ -55,7 +55,8 @@ new SssbApp(this, 'App', { ...props, serviceTokenFromBearer: true })
 
 The distribution's viewer-request function then copies `Authorization: Bearer <token>` into `x-sssb-service-token`
 before CloudFront signs, unless the caller sent that header itself. It does so on every path, and that gives nobody
-anything: any caller may send that header to any path, and only the service routes read it.
+anything: any caller may send that header to any path, and only the service routes read it. SSSB's error reports scrub
+it, as they do `Authorization`; if you log request headers yourself, leave it out too.
 
 **Don't put an API Gateway beside the distribution for this.** It would be a second public way in, with its own
 firewall, logs and limits to keep. Your server also believes `x-forwarded-host` and `x-sssb-viewer-address` because only the distribution can

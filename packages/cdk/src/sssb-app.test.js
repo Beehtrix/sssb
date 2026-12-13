@@ -1850,7 +1850,7 @@ describe("a machine caller's Bearer token at the edge (safeinsights/sssb#611)", 
             expect(sentOn(COPIES, { authorization: { value } }), value).not.toHaveProperty([TOKEN])
         }
         expect(sentOn(COPIES, {})).not.toHaveProperty([TOKEN])
-        const twice = { value: 'Bearer b', multiValue: [{ value: 'Bearer a' }, { value: 'Bearer b' }] }
+        const twice = { value: 'Bearer a', multiValue: [{ value: 'Bearer a' }, { value: 'Bearer b' }] }
         expect(sentOn(COPIES, { authorization: twice })).not.toHaveProperty([TOKEN])
         // One value is how CloudFront may also hand over a header sent once.
         const once = { value: 'Bearer a', multiValue: [{ value: 'Bearer a' }] }
