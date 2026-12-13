@@ -208,7 +208,16 @@ describe('whose job a show action takes (safeinsights/sssb#579)', () => {
         expect(viewersJob(job('j', 'queued', 'lakeside'), viewer)).toBe(false)
         expect(viewersJob(job('j', 'queued', 'harbor', 'annex'), viewer)).toBe(false)
         // A viewer whose teams the host does not list: the tenant alone. No viewer: any.
-        const withoutTeams: Person = { ...viewer, orgs: undefined }
+        const withoutTeams: Person = {
+            key: viewer.key,
+            name: viewer.name,
+            email: viewer.email,
+            role: viewer.role,
+            tenantSlug: viewer.tenantSlug,
+            status: viewer.status,
+            hasAccount: viewer.hasAccount,
+            unreadMail: viewer.unreadMail,
+        }
         expect(viewersJob(job('j', 'queued', 'harbor', 'annex'), withoutTeams)).toBe(true)
         expect(viewersJob(job('j', 'queued', 'lakeside'), null)).toBe(true)
     })

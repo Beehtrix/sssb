@@ -29,7 +29,7 @@ async function mount(tick: () => Promise<void>, intervalMs: number) {
         root.render(
             <NextIntlClientProvider locale="en" messages={enFramework}>
                 <MantineProvider>
-                    <ActorShell actor="fixture-actor" tick={tick} startPaused={false} intervalMs={intervalMs} inline />
+                    <ActorShell actor="fixture-tug" tick={tick} startPaused={false} intervalMs={intervalMs} inline />
                 </MantineProvider>
             </NextIntlClientProvider>,
         )
@@ -44,7 +44,7 @@ const state = () => document.querySelector('[data-testid="actor-status"]')?.getA
 
 describe('ActorShell, held by a tour', () => {
     it('skips its ticks while the tour holds it, and ticks at once when it is let go', async () => {
-        setTourHold(['fixture-actor'])
+        setTourHold(['fixture-tug'])
         const tick = vi.fn(async () => undefined)
         await mount(tick, 1_000)
         // A whole interval and more: the tick was due, and the hold skipped it.
