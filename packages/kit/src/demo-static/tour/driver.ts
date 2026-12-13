@@ -30,7 +30,7 @@ import { isTourLayer, pointUnderBar, reveal } from './reveal'
  *   the Simulator panel — so a tour drives it by clicking real controls (the `panel` action), which
  *   is both better to watch and the reason SSSB needs to learn no app vocabulary.
  * - **Speed is a value, not a window global.** `setDriverSpeed` (./pace.ts, with the table of every deliberate wait)
- *   is wired to the Tours tab's Fast switch, which is also how CI runs a tour in seconds.
+ *   is wired to the viewer's Slow / Normal / Fast control, whose Fast is also how CI runs a tour in seconds.
  */
 
 /** The ghost cursor's element ids — rendered by ./tour-overlay.tsx, moved from here. */

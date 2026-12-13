@@ -74,8 +74,8 @@ export type TourAction =
     /**
      * Show a background job of this KIND as a live card: its team, its status and its timeline, followed until the card
      * comes down, or until the world no longer has it. The job is the OLDEST of the kind among the ones the step's Next
-     * started (as `showEmail` finds its email; a retry or a later run is newer), in the viewer's tenant and one of their
-     * teams;
+     * started (as `showEmail` finds its email; a retry or a later run is newer), in the viewer's tenant and, if it
+     * belongs to a team, one of the viewer's;
      * `['expect', '[data-testid="tour-stage-job"][data-status="completed"]']` then waits for it to finish.
      */
     | ['showJob', string]

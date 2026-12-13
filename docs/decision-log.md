@@ -14024,8 +14024,10 @@ Decisions made here, each with what it rejected:
   the new one holds).
 - **One piece of work, by two optional tags on `ActorLogEntry`, `job` and `idle`**, which `serviceTick` and
   `builderTick` set (a hop names the job it acted on; the tick that finds nothing says so). With `job`, the card shows the
-  actor's entries about that job; without, its work from its first entry about a job up to the next idle entry, which it
-  keeps last. Polls name no job and are left out. An actor that tags nothing shows its noted entries. Rejected:
+  actor's entries about that job, and any noted entry about no job (an error the shell logs); without, its work from its
+  first entry about a job up to the next idle entry, which it keeps last. Polls name no job and are left out. An actor
+  that tags nothing shows its noted entries, with `job` or without (before this slice its card showed every entry).
+  Rejected:
   inferring the work from the log's wording (the line is verbatim HTTP text, never translated, and an app's own actor
   words its own), and showing everything from the card's opening (the request's "one piece of work").
 - **`data-done` is computed by the card, not the engine**: its job has ended (`completed` or `failed`), or, with no job,
@@ -14045,12 +14047,14 @@ Decisions made here, each with what it rejected:
 - **Normal's slower defaults are the plan's** (click 700 before and 1,100 after, typing 40 ms a character, card and
   switcher dwell 900). A tour's own `pace: { clickRestMs, typeCharMs, dwellMs }` maps onto `clickAfterMs`, `typeCharMs`,
   and `cardDwellMs` with `castAfterMs`. A switch scene's pick skips `castBeforeMs`: the switcher has been up since its
-  step began (the plan's "a scene needs no switcher dwell"; one line in `driver.ts`, which no slice owns now). Replay
-  speed (0.001) and the walkthrough's Fast (0.02) scale the slower table to the same few milliseconds, so neither S5's
-  replay nor the CI walkthroughs slow down.
+  step began (the plan's Addendum 2: "a scene needs no switcher dwell"; two lines in `driver.ts`, the `openCast`
+  result's `staged` and the skip, a file no slice owns now). Replay speed (0.001) and the walkthrough's Fast (0.02)
+  scale the slower table to a few milliseconds (at Fast, 36 ms of rest around a click, from 24), so neither slows
+  noticeably.
 - **Where the branch's static-demo growth went** (showcase, against `origin/main` at 0.24.0, 1,084,593 bytes, to this
   slice's 1,128,606: +44,013). By slice, from the built file at each merge: S1, S2 and S7 together +8,717, S4 +7,266,
-  S3 +11,716, S8 +1,857, S5 +8,544, S6 +5,913. By module, from a recorder of each module's rendered size (the build notes'
+  S3 +11,716, S8 +1,857, S5 +8,544 (`int-tour-polish` at 164a28e6 builds to 1,122,693; S5's entry gives no size),
+  S6 +5,913. By module, from a recorder of each module's rendered size (the build notes'
   method: it ranks, it does not add up to the file), the largest growths are the engine (`use-tours.tsx`, +20.5 KB
   rendered), the light (`spotlight.tsx`, +9.9 KB, new), the overlay (`tour-overlay.tsx`, +9.0 KB), the reveal
   (`reveal.ts`, +8.6 KB, new), the stage (`tour-stage.tsx`, +3.3 KB), the Simulator panel (+3.2 KB), the actor-log bus
@@ -14074,3 +14078,8 @@ Decisions made here, each with what it rejected:
   (server host): two hops back to back. Round 2, on those fixes: Back to the opening page, and a replay's world build,
   left the first step's actors free until their card; both now hold them, as a start does. Each fix has a test that a
   mutation of it turns red.
+- **What the claims check changed.** A job card dropped every entry of an actor that tags nothing, which showed every
+  entry before this slice; it now keeps an untagged noted entry (`forJob`). The replay loop's per-step `markShown` was
+  redundant with `openCard`'s own record and is gone. Three lines whose tests passed without them each have one now: the
+  hold following each replayed step (`setReplayStep`), the opening page's hold on a host that cannot rebuild (and through
+  a rebuild), and a resumed replay's step past its `showActor`.

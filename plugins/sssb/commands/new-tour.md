@@ -62,16 +62,17 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
       address, `subject` a piece of its subject (simulated data, like typed content). `show: { sent: false }` drops its
       time and `show: { banner: false }` its "simulated email" cue. Its From line is the `mailFrom` your app passes to
       `DemoShell` and to `SimulatorHost` (`Name <address>`); without it there is none.
-    - `['showJob', 'kind']` shows a job of that kind, live, in the viewer's tenant and one of their teams; follow it
-      with `['expect', '[data-testid="tour-stage-job"][data-status="completed"]']` to wait for its end.
+    - `['showJob', 'kind']` shows a job of that kind, live, in the viewer's tenant and, if it belongs to a team, one
+      of theirs; follow it with `['expect', '[data-testid="tour-stage-job"][data-status="completed"]']` to wait for
+      its end.
     - `['showActor', { actor: 'id', titleKey: 'namespace.key', job: 'kind' }]` shows one of the app's actors
       (`src/app-config/actors.ts`, titled from the app catalog) at work, and the job it works. The tour holds that
-      actor from its start until the card is up, so the card sees the work begin. With `job`, the card shows only the
-      actor's entries about that job; without it, its work from its first entry about a job until it next finds
+      actor from its start until the card is up, so the card sees the work begin. With `job`, the card shows the actor's
+      entries about that job (and any noted entry about no job, such as an error); without it, its work from its first entry about a job until it next finds
       nothing to do. Follow it with `['expect', '[data-testid="tour-stage-actor"][data-done="true"]']` to wait until
       that work is done, on either host. An actor built on `serviceTick` or `builderTick` tags its entries already;
       your own actor's log entries can carry `job` (the job's id) and `idle: true` the same way, and one that tags
-      nothing shows its noted entries and never reports done.
+      nothing shows its noted entries, and reports done only when its card's `job` ends.
     - The email and actor cards show something outside the product, so they are framed as outside it: a badge, the
       place (the email card's "Email", the actor card's title) and a line on what plays it in the demo.
       `outside: { placeKey, playedByKey }` on the action rewords the place or the line from your catalog, and

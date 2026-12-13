@@ -1001,7 +1001,8 @@ export function useTours(
 
     /**
      * The job a step's own Next started: the OLDEST of the kind in the step's window (a retry or a later run is newer),
-     * in the viewer's tenant and one of their teams (safeinsights/sssb#579), or why the tour can never show one.
+     * in the viewer's tenant and, if it belongs to a team, one of theirs (safeinsights/sssb#579), or why the tour can never
+     * show one.
      */
     async function findJob(
         kind: string,
@@ -1701,7 +1702,7 @@ export function useTours(
         claimRef.current = claim
         // The page's latest engine is the one an app's `startTour` starts.
         const unregisterStarter = registerTourStarter(starterRef.current)
-        // Mount-only external-system reads: the persisted Fast preference, and a tour interrupted by a
+        // Mount-only external-system reads: the persisted speed, and a tour interrupted by a
         // reload (a snapshot restore, a person switch, a flag flip — all of which reload a server host).
         const storedSpeed = readStoredSpeed()
         // eslint-disable-next-line react-hooks/set-state-in-effect

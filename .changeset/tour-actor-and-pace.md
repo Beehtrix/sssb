@@ -14,14 +14,15 @@
 - An actor a tour's `showActor` names is held (its autonomous ticks wait) from the tour's start until its card is up,
   on either host, so the card sees the work from its start. `ActorShell` asks the tour before each autonomous tick, and
   shows "held" while it waits.
-- The card shows one piece of work: with `job`, only the actor's entries about that job; without, its work from its
-  first entry about a job until it next finds nothing to do. `ActorLogEntry` (and the entry `ActorLog` takes) gains two
-  optional tags, `job` (the job's id) and `idle`, which `serviceTick` and `builderTick` set. An actor whose entries
-  carry neither shows its noted entries.
+- The card shows one piece of work: with `job`, the actor's entries about that job (and any noted entry about no job,
+  such as an error); without, its work from its first entry about a job until it next finds nothing to do.
+  `ActorLogEntry` (and the entry `ActorLog` takes) gains two optional tags, `job` (the job's id) and `idle`, which
+  `serviceTick` and `builderTick` set. An actor whose entries carry neither shows its noted entries, with `job` or
+  without.
 - The card carries `data-done="true"` once its job has ended, or once a card with no job has seen the actor go idle
   after working.
-- `showJob` and `showActor`'s `job` take a job in the viewer's tenant and one of their teams, never another tenant's or
-  another team's of the same kind.
+- `showJob` and `showActor`'s `job` take a job in the viewer's tenant and, if it belongs to a team, one of theirs, never
+  another tenant's or another team's of the same kind.
 - The viewer's Fast switch is now a Slow / Normal / Fast control, on the Tours tab and on the tour bar (on a screen at
   least 480 px wide). A viewer who had Fast on still has it.
 - Normal is slower: 700 ms before a click and 1,100 after it (from 500 and 720), 40 ms a typed character (from 26),

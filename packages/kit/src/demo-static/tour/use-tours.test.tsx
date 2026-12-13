@@ -470,7 +470,7 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
     /** The app under the tour: a button that counts its clicks, and a document listener a click-outside would use. */
     async function mountGuarded(options: { reducedMotion?: boolean; tour?: string } = {}) {
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
-        // Fast, as the Tours tab's switch would leave it: the engine reads the preference when it mounts.
+        // Fast, as the Tours tab's speed control would leave it: the engine reads the preference when it mounts.
         window.localStorage.setItem('app-simulator-tour-fast', 'true')
         const original = window.matchMedia
         window.matchMedia = ((query: string) => ({

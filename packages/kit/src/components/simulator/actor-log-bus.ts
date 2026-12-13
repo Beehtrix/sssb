@@ -172,8 +172,8 @@ export function heldByTour(actor: string): boolean {
 }
 
 /**
- * Hear the tour's hold change (a shell's call). In a frame, the first watcher starts listening to the parent's hold and
- * asks it for the current one. Returns the unsubscribe.
+ * Hear the tour's hold change (a shell's call). In a frame, each watcher listens to the parent's hold and asks it for the
+ * current one. Returns the unsubscribe.
  */
 export function watchTourHold(watcher: () => void): () => void {
     holdWatchers.add(watcher)
