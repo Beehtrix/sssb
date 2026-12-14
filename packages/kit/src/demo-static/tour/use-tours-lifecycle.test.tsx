@@ -891,6 +891,60 @@ describe('useTours, round two of the replay (safeinsights/sssb#614)', () => {
     }, 30_000)
 })
 
+describe("useTours, the bar's driving signal (safeinsights/sssb#711)", () => {
+    const driving = () => byTestId('tour-bar')?.getAttribute('data-driving') ?? null
+
+    it("is on through a step's wait for its light and its script, and off once they are done", async () => {
+        const release = holdLight()
+        const mounted = await mount()
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('lit-recover')
+        })
+        await until(() => step() === '1')
+        await act(() => sleep(300))
+        // Waiting for its light: nothing moves yet, but the step's run is not over.
+        expect(mounted.counts.go).toBe(0)
+        expect(driving()).toBe('true')
+        release()
+        await until(() => mounted.counts.go === 1 && !driver.isDriving())
+        await until(() => driving() === null)
+        expect(driving()).toBeNull()
+    }, 30_000)
+
+    it("is on while Next's advance runs, and while Back replays", async () => {
+        const seen: Array<string | null> = []
+        const mounted = await mount({ onSnapshot: () => true, onSend: () => seen.push(driving()) })
+        await start(mounted, 'replay')
+        await until(() => driving() === null)
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        // The advance's press saw the bar driving.
+        expect(seen).toEqual(['true'])
+        await until(() => driving() === null)
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        await until(() => driving() === null)
+        await press('tour-back')
+        await until(() => byTestId('tour-replay-veil') !== null)
+        expect(driving()).toBe('true')
+        await until(() => byTestId('tour-replay-veil') === null && step() === '2' && !driver.isDriving())
+        await until(() => driving() === null)
+        expect(driving()).toBeNull()
+    }, 30_000)
+
+    it('is off once Exit ends a step that was still waiting for its light', async () => {
+        holdLight()
+        const mounted = await mount()
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('lit-recover')
+        })
+        await until(() => driving() === 'true')
+        await press('tour-exit')
+        expect(byTestId('tour-bar')?.getAttribute('data-driving') ?? null).toBeNull()
+        expect(mounted.counts.go).toBe(0)
+    }, 30_000)
+})
+
 describe('useTours, a replay through a link to another document (safeinsights/sssb#723)', () => {
     // As a server host leaves it after Back's build reloaded the page: the replay carries on from step 1, whose script
     // presses a link to another document.
