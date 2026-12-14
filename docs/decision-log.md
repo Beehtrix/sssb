@@ -14489,6 +14489,7 @@ page. Decided here:
   unchanged.
 - **Sizes.** Showcase's static demo 1,138,437 of 1,161,000 bytes (+874 over the base's 1,137,563), the starter's
   1,041,379 of 1,130,000 (+856 over 1,040,523). No budget raised.
+
 ## The security page is framed on the server for a person who is signed in (2026-12-13, `demo-layout/s4a-security-framed`)
 
 Slice S4a of `int-demo-layout` (safeinsights/sssb#543, the server half; the demo half is S4b's). The maintainer approved
