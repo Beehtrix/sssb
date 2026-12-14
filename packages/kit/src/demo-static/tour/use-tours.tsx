@@ -2519,26 +2519,32 @@ export function useTours(
         // driver drives, or within the late-move window after it (`justMoved`, #527, as the location poll counts one within
         // the document), is the step's own, if nothing the viewer did started it and it is neither a traverse (the
         // browser's Back or Forward, whose page comes up derailed as before) nor a reload (whose page runs the step again,
-        // as before). Its page's `pagehide`, if it comes for that move (on the same step, within `OWN_MOVE_UNLOAD_MS`, and
-        // not after the page came back from the cache), drops `place` and records the script as run through to a page it
+        // as before). Its page's `pagehide`, if it comes for that move (the next `pagehide`, on the same step, within
+        // `OWN_MOVE_UNLOAD_MS`; any later `navigate` judges again), drops `place` and records the script as run through to a page it
         // loaded, so the page that loads enters the step rather than press again. Only where the Navigation API says
         // which kind of move it is.
         const navigation = pageNavigation()
         if (!touring || !navigation) return
-        let own: { idx: number; at: number } | null = null
+        // `done`: a move started mid-script (a press that is no link: a form's submit, a handler's assign) records how far
+        // the script had got with that press, as a link's press does (#567), and the page that loads runs the rest.
+        let own: { idx: number; at: number; done?: number } | null = null
         const onNavigate = (event: NavigateEventLike) => {
-            own =
+            const driving = isDriving() && !isDriverPaused()
+            const flagged =
                 !event.userInitiated &&
                 event.navigationType !== 'traverse' &&
                 event.navigationType !== 'reload' &&
                 event.destination.sameDocument !== true &&
-                ((isDriving() && !isDriverPaused()) || justMoved())
+                (driving || justMoved())
                     ? { idx: idxRef.current, at: Date.now() }
                     : null
-        }
-        // A page back from the cache is not leaving for the move it was flagged for.
-        const onPageShow = () => {
-            own = null
+            own = flagged
+            // The press's own record lands right after the press returns, in the same task: read it after that.
+            if (flagged && driving)
+                queueMicrotask(() => {
+                    const ran = ranRef.current
+                    flagged.done = ran?.idx === flagged.idx ? ran.done : 0
+                })
         }
         const onPageHide = () => {
             const flagged = own
@@ -2551,15 +2557,13 @@ export function useTours(
             const { place, ...rest } = current
             writeResumeMarker({
                 ...rest,
-                ran: { idx: current.idx, done: step.script?.length ?? 0, at: place, navigated: true },
+                ran: { idx: current.idx, done: flagged.done ?? step.script?.length ?? 0, at: place, navigated: true },
             })
         }
         navigation.addEventListener('navigate', onNavigate)
-        window.addEventListener('pageshow', onPageShow)
         window.addEventListener('pagehide', onPageHide)
         return () => {
             navigation.removeEventListener('navigate', onNavigate)
-            window.removeEventListener('pageshow', onPageShow)
             window.removeEventListener('pagehide', onPageHide)
         }
     }, [touring])

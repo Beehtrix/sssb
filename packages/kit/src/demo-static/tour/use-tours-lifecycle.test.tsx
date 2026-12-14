@@ -268,6 +268,22 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // #714: a press that is no link starts a move to another document (a form's submit), and the script goes on.
+            id: 'submitting',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['click', '[data-testid="app-send"]'],
+                        ['click', '[data-testid="app-check"]'],
+                    ],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
             id: 'soft-linking',
             titleKey: 'probe.title',
             summaryKey: 'probe.summary',
@@ -1869,22 +1885,33 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         expect(mounted.counts.go).toBe(0)
     }, 30_000)
 
-    it("forgets the step's own move once the page comes back from the cache, so a later unload keeps the place (#714)", async () => {
+    it("judges each move again: one the viewer starts after the step's own keeps the place (#714)", async () => {
         const { leave } = installNavigation()
         const mounted = await mount()
         await start(mounted, 'light')
         await until(() => place() !== undefined)
         const settled = place()
-        // The step's own move starts, but the page does not go (or goes and comes back from the cache).
+        // The step's own move starts but does not unload (a download, a 204), and the viewer then leaves themselves.
         leave('push')
-        await act(async () => {
-            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false }))
-        })
+        leave('traverse')
         await act(async () => {
             window.dispatchEvent(new Event('pagehide'))
         })
         expect(place()).toBe(settled)
         expect(mounted.counts.go).toBe(0)
+    }, 30_000)
+
+    it('records how far the script had got when a press that is no link starts the move (#714)', async () => {
+        const { leave } = installNavigation()
+        const mounted = await mount({ onSend: () => leave('push') })
+        await start(mounted, 'submitting')
+        await until(() => mounted.counts.check === 1 && place() !== undefined)
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        // The submit was the script's first action: the page that loads runs the rest, as after a link's press.
+        expect(place()).toBeUndefined()
+        expect(marker()).toMatchObject({ idx: 0, ran: { idx: 0, done: 1, navigated: true } })
     }, 30_000)
 
     it('recovers the same way into a step with no light (control)', async () => {
