@@ -68,6 +68,19 @@ import {
  * bar, never in it), and the page keeps that much clear under it. The colours that make up its look are tokens (#625).
  */
 
+/** A miss as the engine keeps it: the step it happened on (0-based), where it knows it. */
+type ListedMiss = TourMiss & { step?: number }
+
+/**
+ * Every miss in one line each, `step 6: spotlight [data-testid="row"] (covered)` (safeinsights/sssb#767): an attribute
+ * beside the count, so a spec whose count check fails can name the step and the action without "Show tour problems",
+ * which a viewer's run leaves off. Inert: no viewer sees an attribute, and no assistive technology reads it.
+ */
+function missList(misses: readonly ListedMiss[]): string {
+    return misses
+        .map((miss) => `${miss.step === undefined ? '' : `step ${miss.step + 1}: `}${miss.action} ${miss.target}`)
+        .join('\n')
+}
 export interface TourOverlayProps {
     /** A tour is running: the bar and the cursor exist. */
     active: boolean
@@ -88,15 +101,16 @@ export interface TourOverlayProps {
     /** Whether a spotlight is asked for and its target exists (the light itself, and its motion, is ./spotlight.tsx's). */
     spotlit: boolean
     /** Targets the CURRENT step has asked for and not found. The bar always counts them (`data-step-misses`, which the
-     *  CI walkthrough reads); it names them in its strip only while `showProblems` is on. */
-    misses: TourMiss[]
+     *  CI walkthrough reads) and names them in `data-miss-list` (`missList`); it shows them in its strip only while
+     *  `showProblems` is on. */
+    misses: ListedMiss[]
     /** Name the misses to the viewer: the bar's strip, and the report's list. Off, the viewer sees none of it. */
     showProblems: boolean
     /** The viewer navigated away from the tour's storyline under their own steam. */
     derailed: boolean
     /** Set when the run ends (finished or exited) — the strip CI reads to decide whether the tour is
      *  still true. Cleared by the viewer. */
-    report: { steps: number; misses: TourMiss[] } | null
+    report: { steps: number; misses: ListedMiss[] } | null
     onNext: () => void
     /** Whether there is somewhere to go back to (an earlier step, or the tour's opening page). */
     canBack: boolean
@@ -782,6 +796,7 @@ export function TourOverlay({
                     aria-label={t('tourBarLabel')}
                     data-testid="tour-bar"
                     data-step-misses={misses.length}
+                    data-miss-list={missList(misses)}
                     data-driving={driving ? 'true' : undefined}
                     {...{ [TOUR_CONTROL_ATTR]: '' }}
                     onPointerDown={stopPress}
@@ -1018,6 +1033,7 @@ export function TourOverlay({
                     role="status"
                     data-testid="tour-report"
                     data-misses={report.misses.length}
+                    data-miss-list={missList(report.misses)}
                     {...{ [TOUR_CONTROL_ATTR]: '' }}
                     onPointerDown={stopPress}
                     onMouseDown={stopPress}

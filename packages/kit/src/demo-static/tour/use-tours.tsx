@@ -914,7 +914,7 @@ export function useTours(
     const [misses, setMisses] = useState<StepMiss[]>([])
     const [showProblems, setShowProblems] = useState(false)
     const [derailed, setDerailed] = useState(false)
-    const [report, setReport] = useState<{ steps: number; misses: TourMiss[] } | null>(null)
+    const [report, setReport] = useState<{ steps: number; misses: StepMiss[] } | null>(null)
     const [speed, setSpeed] = useState<TourSpeed>('normal')
     // The click guard's prompt (safeinsights/sssb#520): up after a stray click or Esc, until Continue or Leave.
     const [guardPrompt, setGuardPrompt] = useState(false)
