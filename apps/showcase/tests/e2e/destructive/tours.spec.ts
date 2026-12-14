@@ -45,7 +45,7 @@ function readMarker(page: Page) {
     return page.evaluate(() => window.sessionStorage.getItem('app-simulator-tour')).catch(() => null)
 }
 
-/** One line in CI's log, stamped with the time of day to the millisecond, so the lines of a run line up with each other. */
+/** One line in CI's log, stamped with the time of day to the millisecond, so a run's lines line up with each other. */
 const logTour = (line: string) => console.log(`[tour ${new Date().toISOString().slice(11, 23)}] ${line}`)
 
 /** The marker parsed, or null where there is none or it does not parse (then it is logged as stored). */
@@ -67,14 +67,15 @@ function shownMarker(raw: string | null): string {
     return JSON.stringify(parsed, (key, value: unknown) => (key === 'baselines' ? undefined : value))
 }
 
-/** A GET to the app's API that took longer than this is logged too: a replay's reads of the world wait on them. */
+/** A GET to the app's API that takes this long or longer is logged too (`tracePage`). */
 const SLOW_READ_MS = 1_000
 
 /**
- * What the page does, in CI's log, so a Back replay that stalls shows where (safeinsights/sssb#723): each document the
- * main frame loads, the page's warnings and errors, and the app's API: each request that changes the world (anything
- * but a GET: a reset, a viewpoint switch, a flag) as it starts and as it ends, with its status and how long it took, and
- * each GET that failed, answered with an error status or took longer than `SLOW_READ_MS` (the reads a replay waits on: the people, the stage's lists).
+ * What the page does, in CI's log, so a replay that stalls shows where (safeinsights/sssb#723): each document the main
+ * frame loads, the page's warnings and errors, and the app's API. Each request that changes the world (anything but a
+ * GET: a reset, a viewpoint switch, a flag) is logged as it starts and as it ends, with its status and its time. A GET
+ * is logged only when it failed, answered with an error status, or took `SLOW_READ_MS` or longer: a replay waits on the
+ * host's reads (the people in `summary`, the stage's `mail` and `jobs`), and a slow or failing one is a suspect.
  */
 function tracePage(page: Page) {
     const isApi = (url: string) => new URL(url).pathname.startsWith('/api/')
@@ -109,7 +110,7 @@ function tracePage(page: Page) {
     })
     page.on('requestfailed', (request) => {
         if (!isApi(request.url())) return
-        // A request the page left before it finished (a reload) fails here even where the server had answered it.
+        // A request the page left before it finished (a reload) can fail here even where the server had answered it.
         void request
             .response()
             .catch(() => null)
@@ -122,9 +123,9 @@ function tracePage(page: Page) {
 }
 
 /**
- * The bar is on `step`, any Back replay to it has ended, and nothing was missed.
+ * The bar is on `step`, any replay to it (Back's, or a derailed step's Next) has ended, and nothing was missed.
  *
- * A Back replay's bar shows its target step from the moment it starts, so the step alone passes mid-replay. Its end is
+ * A replay's bar shows its target step from the moment it starts, so the step alone passes mid-replay. Its end is
  * the resume marker without its `replay` (`goto` writes the target's marker without one, as it takes the veil down).
  * That is waited for, up to `TOUR_REPLAY_BUDGET`, with the marker in the log every 2 s, so a replay that does not end
  * names the step it stalls on and what it was doing there (safeinsights/sssb#723). The veil is looked for only after
