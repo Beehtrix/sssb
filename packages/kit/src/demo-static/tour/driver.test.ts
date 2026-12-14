@@ -371,6 +371,42 @@ describe('when a press lands (safeinsights/sssb#672)', () => {
         expect(late.endAt - late.pressAt).toBe(1_100)
     })
 
+    it("makes the Simulator panel's own presses follow the phase: early in a script, late in an advance", async () => {
+        for (const [phase, after] of [
+            ['script', 120],
+            ['advance', 1_080],
+        ] as const) {
+            document.body.replaceChildren()
+            vi.useFakeTimers()
+            try {
+                setUp()
+                setDriverSpeed(1)
+                const ring = placed(() => rectOf(0, 0, 0, 0), { id: CURSOR_RING_ID }, 'div')
+                let ringAt = -1
+                ring.animate = (() => {
+                    ringAt = Date.now()
+                    return { finished: Promise.resolve() }
+                }) as unknown as typeof ring.animate
+                const panel = placed(() => rectOf(100, 400, 600, 300), { 'data-testid': 'simulator-panel' }, 'div')
+                panel.style.display = 'none'
+                const tab = placed(() => rectOf(120, 30, 620, 80), { 'data-testid': 'simulator-tab-mail' })
+                panel.append(tab)
+                const pill = placed(() => rectOf(300, 40, 600, 120), { 'data-testid': 'simulator-pill' })
+                let pillAt = -1
+                pill.addEventListener('click', () => {
+                    pillAt = Date.now()
+                    panel.style.display = 'flex'
+                })
+                const done = runScript([['panel', 'mail']], () => undefined, { phase })
+                await vi.advanceTimersByTimeAsync(30_000)
+                await done
+                expect(pillAt - ringAt).toBe(after)
+            } finally {
+                vi.useRealTimers()
+            }
+        }
+    })
+
     it('still checks for the bar before an early press, and never presses under it', async () => {
         vi.useFakeTimers()
         try {

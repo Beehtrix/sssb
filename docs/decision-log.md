@@ -15161,7 +15161,7 @@ every press, and `typeAction` set one more character per event, so a Back replay
 - **The default covers every click the driver makes in a script,** the `panel` action's tab and pill presses included
   (they go through the same `clickAction`). Rejected: early only for an explicit `click`, which would leave the panel's
   presses slow in the very phase the issue is about.
-- **`select` keeps its ring wait.** It sets a value and has no press to land early; the issue is about presses.
+- **`select` keeps its ring wait, and so does the cast switcher's pick.** Neither is a press the page answers (a value set, a tile the host switches on), and the issue is about presses. A script that clicks and then selects shows an early press and a select with its ring; that is deliberate.
 - **A replay sets a typed field at once.** `typeAction` sets the whole value with `setNativeValue`, then dispatches the
   same one `input` the last character sent (the character path sends no `change`, so none is added), when the driver is
   fast-forwarding or `driverSpeed()` is under 0.01. It looks before every character, so Next pressed mid-type finishes
