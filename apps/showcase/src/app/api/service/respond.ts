@@ -2,7 +2,7 @@ import { db } from '@sssb/kit/adapters/index'
 import { abilityActorFromService } from '@sssb/kit/authz/authorize'
 import type { MachineActor } from '@sssb/kit/core/abilities'
 import { AuthRequiredError } from '@sssb/kit/ports/errors'
-import { type ServiceIdentity, verifyServiceCaller } from '@sssb/kit/service-auth/verify'
+import { type ServiceCallerOptions, type ServiceIdentity, verifyServiceCaller } from '@sssb/kit/service-auth/verify'
 import { mapPortErrors } from '../respond'
 
 /**
@@ -14,6 +14,11 @@ import { mapPortErrors } from '../respond'
  * as ctx.identity, and the machine actor built from it (SSSB's `abilityActorFromService`) as ctx.actor:
  * a mutating service handler passes that actor to `authorize(...)` like any other route, which is why
  * these routes have no exemption from the authorization scan.
+ *
+ * `options` are SSSB's, handed to `verifyServiceCaller` as they are: `allowNoAudience: true` on the one route a caller
+ * that sends no audience needs (its key named for it by an operator; every other route refuses its tokens), and
+ * `maxTokenAge` to hold this route's callers to a shorter age than SSSB's. Fixed in the route's code, never read from
+ * the request.
  *
  * These routes ship in REAL builds (unlike /api/simulator/*). Never add `export const runtime =
  * 'edge'`: verification uses node:crypto and the db adapter uses node fs/net.
@@ -28,11 +33,12 @@ export function withServiceCaller<P = Record<string, string>>(
         request: Request
         params: P
     }) => Promise<Response>,
+    options?: ServiceCallerOptions,
 ): (request: Request, context: { params: Promise<P> }) => Promise<Response> {
     return async (request, context) => {
         let identity: ServiceIdentity
         try {
-            identity = await verifyServiceCaller(db, request)
+            identity = await verifyServiceCaller(db, request, options)
         } catch (error) {
             if (error instanceof AuthRequiredError) return Response.json({ error: 'unauthorized' }, { status: 401 })
             throw error
