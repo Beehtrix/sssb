@@ -14576,8 +14576,10 @@ ships changes, so its changeset is empty. It uses what S1, S3, S4a and S4b built
     - Rejected: showing the assignee's name. A page may read the `auth` object only through six session members
       (`PAGE_MEMBERS`), and `getMember` is not one, so the name would come through a helper the scan cannot read. The page
       says "Assigned to: a team member", since the ticket page reads nothing but the ticket.
-    - Rejected: a 403 page in the demo for a person who may not read tickets. The twin has none, so it answers the
-      not-found screen, which says nothing a refusal would.
+    - Rejected: a refusal page for a person who may not read tickets (the role `none`, placed in the team without standing).
+      `authorize` throws for them, and nothing under `src/app` turns a throw into a page, so the server page checks
+      `canInActiveOrg` first and answers the same not-found as any other address, with `authorize` still the held gate, and
+      the demo's twin shows the not-found screen. A review found the first version answered them a 500.
 - **An account page that embeds the security screen (#650, #652).** `AccountPage` (`src/components/account-page.tsx`)
   brings the page's `main` and heading (`id="account-heading"`, `tabIndex={-1}`) and renders `ScreenLayout embedded`
   around what it holds. The server's security page holds `SecurityGlue` (simulated) or `RealPendingSecurityScreen`
@@ -14588,6 +14590,10 @@ ships changes, so its changeset is empty. It uses what S1, S3, S4a and S4b built
       the value). The page's test pins the literal to the constant.
     - Rejected: the frame rendering `ScreenLayout`. The showcase's frame brings no `main`, and a pending session has no
       frame, so the page that brings the `main` is what provides it.
+- **The demo's lookup is a module of its own,** `src/demo-static/ticket-lookup.ts`, so its three guards (the team, its
+  tenant and the person's read) are unit-tested: `app.tsx` is a composition root and no spec reached the last two, since
+  no seed person has no standing and org slugs are unique across the seed's tenants. Seen red: dropping the tenant clause,
+  and the read clause, each fails its test.
 - **Specs.** The demo's: `ticket-page.spec.ts` (the deep link survives a reload, a missing id, and another team's ticket
   read off its own queue, then at the same address from the first team), `account-page.spec.ts` (one `main`, one heading,
   axe, and focus back on the app's heading after a step). The server's: `ticket-page.spec.ts` (the link, the page, and
@@ -14598,5 +14604,5 @@ ships changes, so its changeset is empty. It uses what S1, S3, S4a and S4b built
 - **Files outside the plan's list.** `src/app-config/messages.ts` (the two namespaces, `ticketPage` and `account`, which the
   `i18n-partition` check requires) and the dashboard glue (it passes `hrefFor`), and the recipe's snippet now points at
   the showcase's code and is scoped to the team.
-- **The showcase's budget stays at 1161000.** It measures 1,141,670 after this slice (+3,233 over 1,138,437), 19,330 of room
+- **The showcase's budget stays at 1161000.** It measures 1,141,724 after this slice (+3,287 over 1,138,437), 19,276 of room
   (1.6%), under its 3% rule's trigger.

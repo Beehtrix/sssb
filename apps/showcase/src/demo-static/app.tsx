@@ -49,6 +49,7 @@ import { actorsHeldFlag, tabs as appSimulatorTabs } from '../app-config/simulato
 import { type EscalationStatus, escalationMachine } from '../domain/escalations'
 import { TICKET_PAGE_SIZE, nextTicketRef, type TicketStatus } from '../domain/tickets'
 import { applyDemoTicketChanges, type DemoTicket } from './ticket-changes'
+import { ticketOfTeam } from './ticket-lookup'
 
 /**
  * The static demo's COMPOSITION ROOT — the `file://` twin of the server-side glue, and the same job:
@@ -358,29 +359,6 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
             // abilityActorFromUser derives it server-side — genuine parity, no degrade.
             manageAll: orgSlug === staffOrgSlug,
         })
-    }
-
-    /**
-     * Twin of the ticket page's lookup (`src/app/[locale]/(protected)/tickets/[id]/page.tsx`): the ticket named by `id`
-     * when it is the active team's, and the person may read the team's tickets, else nothing, whichever of those fails: a
-     * missing ticket and another team's read the same, as the server's one not-found answer does. The twin has no
-     * 403 page, so a person who may not read gets the not-found screen too.
-     */
-    function ticketOfTeam(id: string, person: SeedPerson, orgSlug: string): TicketItem | null {
-        const tenantSlug = findOrg(orgSlug)?.tenantSlug
-        if (!abilityIn(person, orgSlug).can('read', { type: 'Ticket', orgId: orgSlug })) return null
-        const found = demoTickets.find((t) => t.id === id && t.orgSlug === orgSlug && t.tenantSlug === tenantSlug)
-        return found
-            ? {
-                  id: found.id,
-                  ref: found.ref,
-                  subject: found.subject,
-                  body: found.body,
-                  status: found.status,
-                  assigneeUserId: found.assigneeUserId,
-                  createdAt: found.createdAt,
-              }
-            : null
     }
 
     function renderDashboard(person: SeedPerson) {
@@ -709,7 +687,11 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
             appRoute={(route, person, { activeOrg, kit }) => {
                 const ticket = matchHashRoute('tickets/:id', route)
                 if (ticket) {
-                    const found = ticketOfTeam(ticket.params.id, person, activeOrg)
+                    const found = ticketOfTeam(demoTickets, ticket.params.id, {
+                        orgSlug: activeOrg,
+                        tenantSlug: findOrg(activeOrg)?.tenantSlug,
+                        canRead: abilityIn(person, activeOrg).can('read', { type: 'Ticket', orgId: activeOrg }),
+                    })
                     return found ? (
                         <TicketScreen ticket={found} backHref="#/dashboard" />
                     ) : (

@@ -5,8 +5,8 @@ import { expect, test, type Page } from '@playwright/test'
 /**
  * The security screen inside the app's own account page, in the static demo (safeinsights/sssb#650 and #652): `appRoute`
  * answers `security` for a signed-in person with `AccountPage` around the shell's screen (`kit.security`), so the
- * page has the app's one `main` and one heading, and the screen, embedded, brings neither. A session pending a second
- * factor still gets the shell's own bare page.
+ * page has the app's one `main` and one heading, and the screen, embedded, brings neither. (A session pending a second
+ * factor still gets the shell's own bare page, which the static second-factor specs walk.)
  */
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
 

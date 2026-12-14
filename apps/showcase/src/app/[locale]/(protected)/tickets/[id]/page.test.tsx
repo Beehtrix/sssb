@@ -1,6 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
-import { ForbiddenError } from '@sssb/kit/ports/errors'
 import { TicketScreen } from '@/components/ticket-screen'
 import TicketPage from './page'
 
@@ -114,10 +113,10 @@ describe("a ticket's own page", () => {
         expect(h.ticketForOrg).toHaveBeenCalledTimes(2)
     })
 
-    test('refuses a person who may not read the team’s tickets, whatever the id names', async () => {
+    test('answers a person who may not read the team’s tickets (the role none) not-found, whatever the id names, reading nothing', async () => {
         h.getCurrentUser.mockResolvedValue(user({ role: 'none', restricted: true }))
         for (const id of [TICKET, OTHER_TEAMS, 'nope']) {
-            await expect(render(id)).rejects.toBeInstanceOf(ForbiddenError)
+            await expect(render(id)).rejects.toThrow('NEXT_NOT_FOUND')
         }
         expect(h.ticketForOrg).not.toHaveBeenCalled()
     })
