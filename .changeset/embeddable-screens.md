@@ -37,8 +37,8 @@ screen `headingId="…"` where your page heads it, giving that heading `tabIndex
 `classNames={{ card: '…', primaryButton: '…' }}` there, with `bare` when a `card` class should set the cards' border,
 padding and radius. Parts reach the six screens' own cards and buttons only. What they hold from elsewhere is not a part yet
 (safeinsights/sssb#695): the profile's notification, agreement and personal-data sections, the team screen's webhook
-endpoints card, and the security screen's set-up, confirm-identity and backup-code steps keep Mantine's bordered cards
-and default buttons, whatever `bare` and `classNames` say. A security page that knows where a signed-in person was going passes
+endpoints card keep Mantine's bordered cards, and the security screen's set-up, confirm-identity and backup-code steps
+Mantine's default buttons, whatever `bare` and `classNames` say. A security page that knows where a signed-in person was going passes
 `continueTo`, after checking it is a path on your own origin.
 
 **Now deletable.** A wrapper that strips or hides a screen's `main` or `h1`, and stylesheet rules that select these six

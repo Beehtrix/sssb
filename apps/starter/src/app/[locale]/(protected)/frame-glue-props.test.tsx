@@ -69,10 +69,12 @@ describe('frameGlueProps', () => {
         const imported: string[] = []
         const authUses: string[] = []
         const escapes: string[] = []
-        // The scan's rule for a page that reads nothing: every name it uses is declared in the file, but these inert
-        // values; anything else (`fetch`, `process`, `global`, `Reflect`, `Object`, `require`, `module`, …) reaches a module,
-        // the network or another org's rows by some other road than an import, so none is used here. Members are named,
-        // never computed, so no key built at run time reaches past what this test reads.
+        // The scan's rule for a page that reads nothing, held tighter: every name the file uses is declared in it, but
+        // `undefined`. The scan also lets a page name inert globals (`INERT_GLOBALS` in SSSB's `authz/route-scan.ts`:
+        // `Promise`, `URL`, `JSON`, …); this file needs none, so add one here on purpose if it ever does. Anything else
+        // (`fetch`, `process`, `global`, `Reflect`, `require`, `module`, …) reaches a module, the network or another org's
+        // rows by some other road than an import. Members and keys are named, never computed, so no key built at run time
+        // reaches past what this test reads.
         const INERT = new Set(['undefined'])
         const declaredHere = (name: ts.Identifier): boolean => {
             const symbol = ts.isShorthandPropertyAssignment(name.parent)
@@ -133,7 +135,7 @@ describe('frameGlueProps', () => {
                     imported.push(`${from}: *`)
                 }
             }
-            // Other ways to reach a module or the outside, which the scan refuses on a page: none belongs here.
+            // Other ways to reach a module or the outside: none belongs here.
             if (ts.isImportEqualsDeclaration(node)) imported.push(`(import =) ${node.getText(source)}`)
             if (ts.isExportDeclaration(node) && node.moduleSpecifier)
                 imported.push(`(re-export) ${node.getText(source)}`)

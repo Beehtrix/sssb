@@ -14672,12 +14672,18 @@ change against v0.26.0: six independent reviewers, one per dimension (engine and
 authorization, accessibility, what CodeQL would raise, hygiene), given the diff and not the slices' own conclusions.
 No blocker. What held up was fixed here; the rest is below.
 
-- **The pin test that stands in for the authorization scan on `frameGlueProps` now pins names, not modules.** The scan
-  counts the helper by name and does not read it; the test recorded only module specifiers and `auth.<member>` written
-  literally, so a further import from `@sssb/kit/adapters/index` (`db`), `auth` held in a variable, destructured or
-  indexed, or another seed export all passed. It now records every name imported, each from its module, and every use
-  of `auth`, which must be a call of `listMyOrgs`. Seen red, in both apps, on each of eight such changes, and green on
-  the helper as it is. This matters most in the starter, whose `(protected)` layout named its reads itself at v0.26.0
+- **The pin test that stands in for the authorization scan on `frameGlueProps` now holds the scan's rule for names.**
+  The scan counts the helper by name and does not read it; the test recorded only module specifiers and
+  `auth.<member>` written literally, so a further import from `@sssb/kit/adapters/index` (`db`), `auth` held in a
+  variable, destructured or indexed, or another seed export all passed. It now records every name imported, each from
+  its module, every `import()` (a specifier not written out counts as a new module), `import =` and re-exports, and
+  every use of `auth`, which must be a call of `listMyOrgs`; and, as the scan does for a page, it fails on any name the
+  file does not declare (an ambient `declare` does not count) but `undefined`, on a member or key computed at run time,
+  and on `constructor` or `__proto__` however reached. Two review rounds found ways past each earlier version (a
+  template-literal `import()`, then `global`, `Reflect` and computed keys, then ambient declarations, a value in an
+  `extends` clause and a destructured `constructor`); the last version was seen red, in both apps, on each of 28 such
+  changes, and green on the helper as it is and on two harmless edits. Like the scan, it holds the file against an
+  edit that adds a read, not against code written to get past it. This matters most in the starter, whose `(protected)` layout named its reads itself at v0.26.0
   and now rests on the helper.
     - Rejected: moving the reads back into the layouts and handing the helper `orgs`. The scan would judge them again,
       but both layouts would repeat the reads, and the helper exists so the `(account)` layout cannot drift from
@@ -14687,7 +14693,10 @@ No blocker. What held up was fixed here; the rest is below.
 - **A pending person who arrives at the security page with no `returnTo` on this origin is sent to the same page with
   the dashboard as theirs** (`?returnTo=/<locale>/dashboard`), on both apps' server pages. Framing the page made it
   mount again once the session counts, and the page could only give `continueTo` from the address, so that person lost
-  the Continue link and the focus. The sign-in pages already send that address.
+  the Continue link and the focus. The sign-in pages already send that address. A `returnTo` naming the security page
+  itself (in any case, with or without a trailing slash) counts as none, so Continue never leads back to the page; and a
+  locale whose dashboard path `sameOriginPath` refuses is answered not-found, so the redirect can never loop and the
+  page never hands the screen a path the check refused (the locale layout's `hasLocale` already refuses such a locale).
     - Rejected: giving a signed-in person `continueTo` to the dashboard by default, which would offer Continue on every
       ordinary visit to the page.
 - **The server's ticket page answers a miss with the app's own not-found screen** (`tickets/[id]/not-found.tsx`), the
