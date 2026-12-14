@@ -852,8 +852,9 @@ const TILES_AS_COLUMNS = '(min-width: 600px)'
 /**
  * One person's tile, in a switch scene or on the opening page: an avatar (initials and a colour from the name, drawn
  * here: no image, no network), the name, the address where the tour asks for it, and their part. A column on a wide
- * screen, a row under 600 px. `faded` is a person a scene does not pick: their avatar fades and their words take
- * `dialog-muted`, never an opacity on the whole tile, which would take the words under contrast. `pick` is the one it
+ * screen, a row under 600 px. `faded` is a person a scene does not pick: their avatar turns grey and their words take
+ * `dialog-muted`, never an opacity, on the whole tile or the avatar, which would take the words or the initials under
+ * contrast. `pick` is the one it
  * does: a solid accent edge, of the same width as the others' edge, so nothing moves.
  */
 function PersonTile({
@@ -908,7 +909,9 @@ function PersonTile({
         </Stack>
     )
     const face = (
-        <Box data-part="avatar" style={{ opacity: faded ? 0.4 : undefined, flexShrink: 0 }}>
+        // Faded by its colour, not its opacity: the initials are text, and an opacity would take them under contrast.
+        // The name beside it says who it is, so a reader skips it.
+        <Box aria-hidden data-part="avatar" style={{ filter: faded ? 'grayscale(1)' : undefined, flexShrink: 0 }}>
             <Avatar name={name} color="initials" size={avatar} radius="xl" />
         </Box>
     )
@@ -922,12 +925,12 @@ function PersonTile({
                 display: 'flex',
                 flexDirection: columns ? 'column' : 'row',
                 alignItems: 'center',
-                gap: columns ? 6 : 12,
+                gap: columns ? 6 : 10,
                 borderWidth: 1,
                 borderStyle: 'solid',
                 borderColor: pick ? tourToken('accent') : tourToken('dialog-border'),
                 borderRadius: 12,
-                padding: columns ? '14px 10px' : '8px 12px',
+                padding: columns ? '14px 10px' : '6px 10px',
                 background: tourToken('tile-bg'),
                 textAlign: columns ? 'center' : 'left',
                 cursor: 'default',
@@ -974,7 +977,7 @@ export function TourCastStage({ tiles, target, heading, scene, onEscape }: CastS
                     {scene.reason}
                 </Text>
             ) : null}
-            <SimpleGrid cols={columns ? Math.min(Math.max(tiles.length, 1), 3) : 1} spacing="sm">
+            <SimpleGrid cols={columns ? Math.min(Math.max(tiles.length, 1), 3) : 1} spacing={columns ? 'sm' : 'xs'}>
                 {tiles.map((tile) => (
                     <PersonTile
                         key={tile.person}
@@ -983,7 +986,7 @@ export function TourCastStage({ tiles, target, heading, scene, onEscape }: CastS
                         email={tile.email}
                         role={tile.role}
                         columns={columns}
-                        avatar={columns ? 56 : 40}
+                        avatar={columns ? 56 : 36}
                         pick={tile.person === target}
                         faded={tile.person !== target}
                         current={{
@@ -1049,7 +1052,11 @@ export function TourIntroCard({
                 {text}
             </Text>
             {cast.length > 0 ? (
-                <SimpleGrid cols={columns ? Math.min(cast.length, 3) : 1} spacing="sm" data-testid="tour-intro-cast">
+                <SimpleGrid
+                    cols={columns ? Math.min(cast.length, 3) : 1}
+                    spacing={columns ? 'sm' : 'xs'}
+                    data-testid="tour-intro-cast"
+                >
                     {cast.map((member) => (
                         <PersonTile
                             key={member.person}
@@ -1058,7 +1065,7 @@ export function TourIntroCard({
                             email={member.email}
                             role={member.role}
                             columns={columns}
-                            avatar={columns ? 44 : 36}
+                            avatar={columns ? 44 : 32}
                         />
                     ))}
                 </SimpleGrid>

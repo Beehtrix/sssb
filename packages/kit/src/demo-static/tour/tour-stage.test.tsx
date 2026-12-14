@@ -240,9 +240,12 @@ describe('the switch scene and the opening page, their tiles (safeinsights/sssb#
         expect(tile('person-a').hasAttribute('data-faded')).toBe(false)
         for (const other of ['person-b', 'person-c']) {
             expect(tile(other).getAttribute('data-faded')).toBe('true')
-            // Never the whole tile's opacity, which would take its words under contrast: the avatar, and muted words.
+            // Never an opacity, on the tile or the avatar, which would take its words or initials under contrast: a grey
+            // avatar, and muted words.
             expect(tile(other).style.opacity).toBe('')
-            expect(tile(other).querySelector<HTMLElement>('[data-part="avatar"]')!.style.opacity).toBe('0.4')
+            const avatar = tile(other).querySelector<HTMLElement>('[data-part="avatar"]')!
+            expect(avatar.style.filter).toBe('grayscale(1)')
+            expect(avatar.style.opacity).toBe('')
             expect(tile(other).querySelector<HTMLElement>('[data-part="name"]')!.style.color).toContain(
                 'var(--sssb-tour-dialog-muted',
             )

@@ -305,10 +305,12 @@ const COVERED_LOOK_MS = 400
 async function revealFor(ctx: ScriptContext, action: string, selector: string, el: Element): Promise<boolean> {
     let { scrolled, coveredBy } = await reveal(el, { instant: () => fastForwarding })
     // A page still laying itself out (a server page whose lists are loading) can be too short to scroll the target clear
-    // yet: look again, a few times in real time, before calling it a miss. A target stuck under a bar stays there.
+    // yet: look again, a few times in real time, before calling it a miss. A target stuck under a bar stays there. The
+    // looks again jump: the first look's smooth scroll has had its chance, and a smooth one that cannot move its target
+    // waits for it to start before it jumps (./reveal.ts), which a target that stays covered would wait out each time.
     for (let look = 0; coveredBy && look < COVERED_LOOKS && ctx.alive(); look += 1) {
         await realSleep(COVERED_LOOK_MS)
-        const again = await reveal(el, { instant: () => fastForwarding })
+        const again = await reveal(el, { instant: () => true })
         scrolled ||= again.scrolled
         coveredBy = again.coveredBy
     }
