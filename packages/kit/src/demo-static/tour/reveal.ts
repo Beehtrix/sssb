@@ -207,7 +207,7 @@ export function bottomInset(target: Element): number {
  * The top of the highest footer an app pins over `target` just above the tour bar (as `bottomInset` finds them), or
  * Infinity when there is none. The light's hole ends where `holeFoot` says, which starts from this.
  */
-export function footerTop(target: Element): number {
+function footerTop(target: Element): number {
     const height = viewportHeight()
     const bar = barTop(false)
     const rect = target.getBoundingClientRect()
