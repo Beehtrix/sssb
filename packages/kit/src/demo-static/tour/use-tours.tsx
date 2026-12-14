@@ -905,7 +905,10 @@ export function useTours(
     // The run token of the step whose entry (its wait for a light, then its script) is under way, or null: the bar's
     // `data-driving` (safeinsights/sssb#711), with `advancing` and a replay.
     const [entering, setEntering] = useState<number | null>(null)
-    /** The entry whose press is loading another document: its unwinding leaves `entering` set, as a replay's leaves Back's. */
+    /**
+     * The entry whose press is loading another document: its unwinding leaves `entering` set until the page has had
+     * `OWN_MOVE_UNLOAD_MS` to go, so the bar is not at rest on the page that is leaving.
+     */
     const leavingRef = useRef<number | null>(null)
     const [spotlight, setSpotlight] = useState<string | null>(null)
     const [misses, setMisses] = useState<StepMiss[]>([])
