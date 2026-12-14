@@ -15688,6 +15688,19 @@ Decisions:
   would change the shape of every service route's call; a second wrapper per legacy caller, a second thing to keep
   verifying as the first does. The authorization scan's `wrapped-by` gate reads only the functions a wrapper is handed,
   so an options object is no part of the handler; a scan test and the fixture's `service/jobs` POST pin that.
+- **The scan reads only `withServiceCaller`'s first argument.** It walked every argument a wrapper is handed, so a
+  function in the new options place, which type-checks as the options once it carries an `allowNoAudience` property,
+  counted as the handler: a route whose real handler never authorizes passed (the branch's review, both reviewers).
+  Now nothing in the second argument counts, a function or a call included. Rejected: refusing a route with a function
+  there, a new failure for a shape that already cannot authorize anything.
+- **Options are read once, and only as the object's own properties.** A getter read twice could pass the check and then
+  hand the verifier `NaN` (refused, but as the caller's 401); an `allowNoAudience` inherited from a polluted
+  `Object.prototype` would open every route again.
+- **Accepted: timing tells a route that admits from one that does not, for a named key.** A key is verified only where
+  both the reason and the option hold, so a caller sending a forged token with no audience can tell, by the missing
+  signature check, those routes from the rest. Before this change the same difference told a named key from an unnamed
+  one on every route. Rejected: a dummy verification on the skipped path, a cost on every refusal for a fact the docs
+  already say (which routes a named key reaches).
 - **The showcase admits no audience-less token on any route**: none of its callers sends one. Its wrapper's test, on
   the real verifier, shows the option reaching it, and its key is registered by a helper under `apps/showcase/tests/`,
   since a route's test may not name the raw database handle.
