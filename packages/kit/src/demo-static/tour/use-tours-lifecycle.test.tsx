@@ -220,6 +220,24 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // #723: Back replays a step whose script presses a link to another document, as the ticket tour's step 4 does on
+            // a server host.
+            id: 'replay-link',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['click', '[data-testid="app-link"]'],
+                        ['click', '[data-testid="app-check"]'],
+                    ],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
             id: 'soft-linking',
             titleKey: 'probe.title',
             summaryKey: 'probe.summary',
@@ -367,6 +385,11 @@ async function mount(
         fast?: boolean
         /** The host's people arrive this long after it mounts (a server host's, with its first summary). */
         peopleAfter?: number
+        /**
+         * A press on `app-link` starts the page unloading inside the press, as a browser does for a link to another
+         * document: `beforeunload` is dispatched before the click returns.
+         */
+        linkUnloads?: boolean
     } = {},
 ): Promise<Mounted> {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -430,7 +453,14 @@ async function mount(
                     }}
                 />
                 {/* A link to another document, and one the app takes over (as a client-side router does). */}
-                <a data-testid="app-link" href="https://elsewhere.example.test/" onClick={() => (counts.link += 1)}>
+                <a
+                    data-testid="app-link"
+                    href="https://elsewhere.example.test/"
+                    onClick={() => {
+                        counts.link += 1
+                        if (options.linkUnloads) window.dispatchEvent(new Event('beforeunload'))
+                    }}
+                >
                     {messages.probe.one}
                 </a>
                 <a
@@ -828,6 +858,48 @@ describe('useTours, round two of the replay (safeinsights/sssb#614)', () => {
         expect(byTestId('tour-replay-veil')).not.toBeNull()
         expect(marker()).toMatchObject({ idx: 1, replay: { to: 1 } })
         expect(mounted.counts.check).toBe(1)
+    }, 30_000)
+})
+
+describe('useTours, a replay through a link to another document (safeinsights/sssb#723)', () => {
+    // As a server host leaves it after Back's build reloaded the page: the replay carries on from step 1, whose script
+    // presses a link to another document.
+    const resumedReplay = (ran?: object) =>
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'replay-link',
+                idx: 0,
+                misses: [],
+                baselines: {},
+                pageLoad: 'the-page-before',
+                replay: { to: 1 },
+                ...(ran ? { ran } : {}),
+            }),
+        )
+
+    it("records the link's press before the replay stops for the unload it starts", async () => {
+        resumedReplay()
+        const mounted = await mount({ linkUnloads: true })
+        await until(() => mounted.counts.link === 1)
+        await act(() => sleep(300))
+        // The new page carries on after the press only if the marker says it loaded that page; without the record, it
+        // would run the script from the top, press the link again, and so on for ever.
+        expect(marker()).toMatchObject({
+            idx: 0,
+            replay: { to: 1 },
+            ran: { idx: 0, done: 1, pressed: true, navigated: true },
+        })
+        expect(mounted.counts.check).toBe(0)
+    })
+
+    it('carries on after the press on the page the link opened, and lands on its step', async () => {
+        resumedReplay({ idx: 0, done: 1, at: 'http://elsewhere.example.test/', pressed: true, navigated: true })
+        const mounted = await mount({ linkUnloads: true })
+        await until(() => step() === '2' && marker()?.replay === undefined && !driver.isDriving(), 15_000)
+        expect(mounted.counts.link).toBe(0)
+        expect(mounted.counts.check).toBe(1)
+        expect(byTestId('tour-replay-veil')).toBeNull()
     }, 30_000)
 })
 
