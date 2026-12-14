@@ -15170,6 +15170,7 @@ every press, and `typeAction` set one more character per event, so a Back replay
       threshold in `driver.ts` between a replay's 0.001 and Fast's 0.02 states the rule where it is applied.
 - **Sizes.** The showcase's demo 1150059 (was about 1149854, +205 bytes), the starter's 970072 (was 970100). Both budgets
   stand.
+
 ## The static tour specs share their start-up, and a failed miss check names the miss (2026-12-14, `tour-changes/s1-spec-helpers`)
 
 safeinsights/sssb#716. The showcase's static-demo tour specs copied the same start (the Simulator's pill, the Tours tab, the
