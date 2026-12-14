@@ -1603,9 +1603,13 @@ export function useTours(
                 releaseAppFocus()
             })
             // The entry is over, run or abandoned; a later step's own entry is not this one's to clear.
-            .finally(() =>
-                setEntering((current) => (current === token && leavingRef.current !== token ? null : current)),
-            )
+            .finally(() => {
+                const clear = () => setEntering((current) => (current === token ? null : current))
+                // A press's document that never comes (a declined `beforeunload`, a 204, a download) leaves this one
+                // in place: it is at rest after all, once the wait for an unload has run out.
+                if (leavingRef.current === token) window.setTimeout(clear, OWN_MOVE_UNLOAD_MS)
+                else clear()
+            })
     }
 
     /** End the run: its report (unless it never began, as an Exit while its world was being built), and the marker cleared. */

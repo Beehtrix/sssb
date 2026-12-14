@@ -500,17 +500,28 @@ export function TourOverlay({
     // again when it fell to the page meanwhile (Next was busy) or is left in the prompt as it fades (inert) after a press
     // on the card took it to the page. The prompt holds its own while it is up.
     const nextRef = useRef<HTMLButtonElement | null>(null)
+    // The bar's control the viewer was on (`onFocus` on the bar), kept while the focus goes nowhere the viewer can use: a
+    // button its press disabled (Next while it advances, Back while it replays) lets go of it, and the ghost's typing takes
+    // it into the app under the shield, then drops it on the page. Given back once the tour is at rest, Back included,
+    // so a keyboard user can press Back again; Next if it is gone or still disabled.
+    const barFocusRef = useRef<HTMLElement | null>(null)
+    const barControl = () => {
+        const was = barFocusRef.current
+        const usable = was !== null && was.isConnected && !(was instanceof HTMLButtonElement && was.disabled)
+        return usable ? was : nextRef.current
+    }
     const focusedKey = useRef<string | null>(null)
     useEffect(() => {
         const cameUp = upKey !== focusedKey.current
         focusedKey.current = upKey
-        if (upKey === null || guardPrompt) return
+        // A replay's cards are not where it ends: the focus is given back once it has.
+        if (upKey === null || guardPrompt || replaying) return
         const focused = document.activeElement
         // A control of the bar the viewer is on keeps it: their Enter there must not become Next.
         if (focused && barRef.current?.contains(focused)) return
         if (!cameUp && !focusLost()) return
-        nextRef.current?.focus({ preventScroll: true })
-    }, [upKey, guardPrompt, advancing])
+        ;(focusLost() ? barControl() : nextRef.current)?.focus({ preventScroll: true })
+    }, [upKey, guardPrompt, advancing, replaying])
 
     useEffect(() => {
         // While a card is up, a focus that falls to the page (a press on a card that is no Tab stop, a field the ghost
@@ -547,16 +558,12 @@ export function TourOverlay({
         }
     }, [upKey, guardPrompt])
 
-    // The bar's control the viewer is on, kept while the focus is lost from it to nowhere: a button the press disabled
-    // (Next while it advances, Back while it replays) lets go of the focus, and the page is then all a keyboard has.
-    const barFocusRef = useRef<HTMLElement | null>(null)
+    // With no card up, the same once the tour is at rest (the step's script has let go of the focus it typed with too).
     useEffect(() => {
-        if (!active || guardPrompt || advancing || replaying) return
-        const was = barFocusRef.current
-        if (!was || !focusLost()) return
-        const usable = was.isConnected && !(was instanceof HTMLButtonElement && was.disabled)
-        ;(usable ? was : nextRef.current)?.focus({ preventScroll: true })
-    }, [active, guardPrompt, advancing, replaying, canBack, stepIndex])
+        if (!active || guardPrompt || driving || replaying) return
+        if (!barFocusRef.current || !focusLost()) return
+        barControl()?.focus({ preventScroll: true })
+    }, [active, guardPrompt, driving, replaying, canBack, stepIndex])
 
     function onBarKeyDown(event: KeyboardEvent<HTMLElement>) {
         // A held Enter's repeats press nothing: the focus stays on Next after the first press (or comes back to it), and
@@ -785,9 +792,12 @@ export function TourOverlay({
                         barFocusRef.current = event.target
                     }}
                     onBlur={(event) => {
-                        // Gone somewhere else the viewer can use: not the bar's to take back.
+                        // Gone to another of the tour's controls (a card's log, the prompt), or into the app while the
+                        // tour is off its path and the app is the viewer's: not the bar's to take back. The app under
+                        // the shield is not the viewer's, so a field the ghost types in keeps it.
                         const to = event.relatedTarget
-                        if (to instanceof Node && !barRef.current?.contains(to)) barFocusRef.current = null
+                        if (!(to instanceof Element) || barRef.current?.contains(to)) return
+                        if (derailed || to.closest(`[${TOUR_CONTROL_ATTR}]`)) barFocusRef.current = null
                     }}
                     style={oneRow ? barStyle : stackedBarStyle}
                 >

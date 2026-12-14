@@ -905,16 +905,77 @@ describe("the bar keeps a keyboard's place", () => {
         expect(document.activeElement).toBe(byTestId('tour-back'))
     })
 
-    it('leaves a focus the viewer took elsewhere alone', async () => {
-        const outside = document.createElement('button')
-        document.body.append(outside)
+    it("leaves a focus the viewer took to another of the tour's controls alone", async () => {
+        const control = document.createElement('div')
+        control.setAttribute('data-tour-control', '')
+        const inside = document.createElement('button')
+        control.append(inside)
+        document.body.append(control)
         await render(<TourOverlay {...overlayProps()} />)
         act(() => byTestId('tour-next')!.focus())
-        act(() => outside.focus())
+        act(() => inside.focus())
         letGo()
         await render(<TourOverlay {...overlayProps({ advancing: true })} />)
         await render(<TourOverlay {...overlayProps({ advancing: false, stepIndex: 1 })} />)
         expect(document.activeElement).toBe(document.body)
+    })
+
+    it('takes the focus back from a field the ghost typed in once the step is at rest', async () => {
+        const field = document.createElement('input')
+        document.body.append(field)
+        await render(<TourOverlay {...overlayProps()} />)
+        act(() => byTestId('tour-next')!.focus())
+        await render(<TourOverlay {...overlayProps({ stepIndex: 1, driving: true })} />)
+        // The ghost types in the app, then lets go of it (`releaseAppFocus`).
+        act(() => field.focus())
+        letGo()
+        expect(document.activeElement).toBe(document.body)
+        // Not while the step still drives: the ghost may take the focus again for its next field.
+        await render(<TourOverlay {...overlayProps({ stepIndex: 1, driving: true, canBack: true })} />)
+        expect(document.activeElement).toBe(document.body)
+        await render(<TourOverlay {...overlayProps({ stepIndex: 1, driving: false, canBack: true })} />)
+        expect(document.activeElement).toBe(byTestId('tour-next'))
+    })
+
+    it('gives it back to Back after a replay that ends on a step with a card', async () => {
+        const job: StageCardView = {
+            variant: 'job',
+            job: {
+                id: 'job-1',
+                kind: 'fixture-sweep',
+                status: 'running',
+                tenantSlug: 'harbor',
+                orgSlug: null,
+                createdAt: '2026-12-14T00:00:00.000Z',
+                timeline: [],
+            },
+        }
+        await render(<TourOverlay {...overlayProps({ canBack: true, stepIndex: 3 })} />)
+        act(() => byTestId('tour-back')!.focus())
+        letGo()
+        await render(
+            <TourOverlay
+                {...overlayProps({ canBack: true, stepIndex: 2, replaying: true, advancing: true, card: job })}
+            />,
+        )
+        await render(<TourOverlay {...overlayProps({ canBack: true, stepIndex: 2, card: job })} />)
+        expect(document.activeElement).toBe(byTestId('tour-back'))
+    })
+
+    it('gives it to Next when the control the viewer was on is still disabled (Back into the first step)', async () => {
+        await render(<TourOverlay {...overlayProps({ canBack: true, stepIndex: 1 })} />)
+        act(() => byTestId('tour-back')!.focus())
+        letGo()
+        await render(<TourOverlay {...overlayProps({ canBack: true, stepIndex: 1, replaying: true })} />)
+        await render(<TourOverlay {...overlayProps({ canBack: false, stepIndex: 0 })} />)
+        expect(document.activeElement).toBe(byTestId('tour-next'))
+    })
+
+    it('puts the focus on "Back to the tour" when a derail closes the prompt it was in', async () => {
+        await render(<TourOverlay {...overlayProps({ guardPrompt: true })} />)
+        act(() => byTestId('tour-guard-leave')!.focus())
+        await render(<TourOverlay {...overlayProps({ guardPrompt: false, derailed: true })} />)
+        expect(document.activeElement).toBe(byTestId('tour-resume'))
     })
 
     it("presses nothing on a held Enter's repeats on Next", async () => {
