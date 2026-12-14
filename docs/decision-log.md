@@ -15226,6 +15226,7 @@ adds word for word); `simulator.tourStageContinue` is gone.
   catalogs put back): all five tests failed (a button in the card, Next's label). Restored, they pass. Run again after
   the review rounds, against `int-tour-changes` at 329c7435's kit and showcase sources: five failed (four on a button
   in the card, one on Next's label); restored, five passed.
+
 ## The header's name goes home through a handler; the demo's security screen takes `homeHref` (2026-12-14, `tour-changes/s8-home-links`)
 
 safeinsights/sssb#738 and #737 (S8 of the `int-tour-changes` plan).
