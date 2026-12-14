@@ -456,6 +456,27 @@ describe('the one way onto npm', () => {
             // different commit, or not at all, with the check green
             for (const each of own) expect(each.if, `${name}: ${each.name ?? each.uses ?? each.run}`).toBeUndefined()
         }
+        // each downstream job is exactly these steps, in this order: one more between the checkout of the rehearsed
+        // commit and the suite (a `git checkout`, say) would run it on another commit with the guard already passed
+        const shape = (s: Step) => (s.uses ? s.uses.split('@')[0] : (s.name ?? s.run?.trim()))
+        const setup = ['pnpm/action-setup', 'actions/setup-node']
+        const take = [
+            'actions/checkout',
+            'actions/download-artifact',
+            'check out the rehearsed release commit',
+            ...setup,
+        ]
+        expect(stepsOf('release-dry-run-lint-typecheck').map(shape)).toEqual([
+            ...take,
+            'pnpm install --frozen-lockfile',
+            'pnpm exec sssb ci lint-typecheck-unit --only lint-typecheck',
+        ])
+        expect(stepsOf('release-dry-run-unit').map(shape)).toEqual([
+            ...take,
+            'pnpm install --frozen-lockfile',
+            'pnpm exec sssb ci lint-typecheck-unit --only unit --shard "$SHARD" --no-coverage',
+        ])
+        expect(stepsOf('release-dry-run-pack').map(shape)).toEqual([...take, 'rehearse pack and publish'])
         // no job or step of the four can fail and go on, or swallow a failure: the cutting job's too, whose failure
         // would otherwise leave `checks` green for `plan` and skip the rest
         for (const name of REHEARSAL) {
@@ -486,7 +507,11 @@ describe('the one way onto npm', () => {
         const shards = Number(checks.jobs['sssb']?.with?.['unit-shards'])
         const unit = jobOf('release-dry-run-unit') as RehearsalJob
         expect(unit.strategy?.['fail-fast']).toBe(false)
-        expect(unit.strategy?.matrix?.shard).toEqual(Array.from({ length: shards }, (_, i) => i + 1))
+        // the whole strategy: an `exclude` or an `include` would drop or add a shard
+        expect(unit.strategy).toEqual({
+            'fail-fast': false,
+            matrix: { shard: Array.from({ length: shards }, (_, i) => i + 1) },
+        })
         expect(unit.name).toBe(`release-dry-run-unit (\${{ matrix.shard }}/${shards})`)
         const unitRun = stepsOf('release-dry-run-unit').find((s) => s.run?.includes('sssb ci lint-typecheck-unit'))
         expect(unitRun?.env).toEqual({ SHARD: `\${{ matrix.shard }}/${shards}` })
