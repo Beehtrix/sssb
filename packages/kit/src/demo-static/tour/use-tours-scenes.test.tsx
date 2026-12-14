@@ -61,6 +61,18 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // The bar's labels (safeinsights/sssb#664): the opening page's and a step's own, and the kit's otherwise.
+            id: 'labels',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            intro: { textKey: 'probe.intro', nextKey: 'probe.begin' },
+            steps: [
+                { textKey: 'probe.one', nextKey: 'probe.send' },
+                { textKey: 'probe.two' },
+                { textKey: 'probe.one', nextKey: 'probe.done' },
+            ],
+        },
+        {
             // A switch scene, then a step about the person picked.
             id: 'scene',
             titleKey: 'probe.title',
@@ -250,6 +262,9 @@ const messages = {
         actor: 'Fixture actor',
         place: 'The fixture yard',
         played: 'A fixture plays it',
+        begin: 'Show me',
+        send: 'Send the request',
+        done: 'All done',
     },
 }
 
@@ -269,6 +284,8 @@ const byTestId = (testId: string) => document.querySelector<HTMLElement>(`[data-
 // The light is one element for the whole tour (./spotlight.tsx), hidden while nothing is lit: `data-lit` says it is.
 const lit = () => document.querySelector<HTMLElement>('[data-testid="tour-spotlight"][data-lit="true"]')
 const step = () => byTestId('tour-progress')?.getAttribute('data-step') ?? null
+/** A switch scene is up and waits for the viewer's Next. */
+const waiting = () => byTestId('tour-scene-reason')?.getAttribute('data-waiting') === 'true'
 const missTargets = () => [...document.querySelectorAll('[data-testid="tour-miss"]')].map((n) => n.textContent)
 const marker = () =>
     JSON.parse(window.sessionStorage.getItem('app-simulator-tour') ?? 'null') as Record<string, unknown>
@@ -391,17 +408,52 @@ describe('useTours, the opening page (safeinsights/sssb#620)', () => {
         expect(ranPause(1)).toHaveLength(0)
         expect(byTestId('tour-back')!.hasAttribute('disabled')).toBe(true)
         expect(marker()).toMatchObject({ tourId: 'opening', idx: 0, intro: true })
-        // The bar counts no step begun, and its Next is not "Finish".
+        // The bar counts no step begun, and its Next says Start (safeinsights/sssb#664): the card has no button of its own.
         expect(step()).toBe('0')
-        expect(byTestId('tour-next')!.textContent).toBe('Next')
+        expect(byTestId('tour-next')!.textContent).toBe('Start')
+        expect(intro.querySelector('button')).toBeNull()
 
         await act(async () => {
-            byTestId('tour-intro-start')!.click()
+            byTestId('tour-next')!.click()
         })
         await until(() => ranPause(1).length === 1)
         expect(byTestId('tour-intro')).toBeNull()
         expect(step()).toBe('1')
         expect(marker()).not.toHaveProperty('intro')
+    })
+
+    it("says what Next does on the bar: the opening page's Start, a step's own label, Finish, else Next (safeinsights/sssb#664)", async () => {
+        await mount({ tourId: 'labels' })
+        const seen: string[] = []
+        const label = () => byTestId('tour-next')!.textContent ?? ''
+        seen.push(label())
+        for (const at of ['1', '2', '3']) {
+            await act(async () => {
+                byTestId('tour-next')!.click()
+            })
+            await until(() => step() === at && !driver.isDriving())
+            seen.push(label())
+        }
+        // The last step's own label wins over Finish: the app said what its last Next does.
+        expect(seen).toEqual(['Show me', 'Send the request', 'Next', 'All done'])
+        // Every label the tour can show is in the sizer, so Next is as wide as the widest from the start.
+        const sizer = byTestId('tour-next-sizer')!.textContent ?? ''
+        for (const text of ['Show me', 'Send the request', 'Next', 'All done']) expect(sizer).toContain(text)
+    })
+
+    it('says Start on the opening page and Finish on the last step when the tour names neither', async () => {
+        await mount({ tourId: 'opening' })
+        expect(byTestId('tour-next')!.textContent).toBe('Start')
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => step() === '1' && !driver.isDriving())
+        expect(byTestId('tour-next')!.textContent).toBe('Next')
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => step() === '2' && !driver.isDriving())
+        expect(byTestId('tour-next')!.textContent).toBe('Finish')
     })
 
     it('comes back on Back from the first step, and on a remount while it is up', async () => {
@@ -428,7 +480,7 @@ describe('useTours, the opening page (safeinsights/sssb#620)', () => {
         // Written while the tour had an intro; the tour has since lost it (a deploy, a reload).
         window.sessionStorage.setItem('app-simulator-tour', JSON.stringify({ tourId: 'scene', idx: 0, intro: true }))
         await mount()
-        await until(() => byTestId('tour-scene-continue') !== null)
+        await until(() => waiting())
         expect(byTestId('tour-intro')).toBeNull()
         expect(step()).toBe('1')
     })
@@ -467,7 +519,8 @@ describe('useTours, a switch scene (safeinsights/sssb#620)', () => {
     it('shows the pick and the reason, and waits: the cursor picks the tile only after Next', async () => {
         const select = vi.fn(async () => true)
         await mount({ tourId: 'scene', stage: { select } })
-        await until(() => byTestId('tour-scene-continue') !== null)
+        await until(() => waiting())
+        expect(byTestId('tour-stage-cast')!.querySelector('button')).toBeNull()
         expect(byTestId('tour-scene-next')!.textContent).toBe('Next: Ada')
         expect(byTestId('tour-scene-reason')!.textContent).toBe('Ada runs the desk, so the story starts with Ada.')
         expect(byTestId('tour-cast-person-a')!.getAttribute('data-next')).toBe('true')
@@ -479,11 +532,11 @@ describe('useTours, a switch scene (safeinsights/sssb#620)', () => {
 
         const seen: Array<string | null> = []
         await act(async () => {
-            byTestId('tour-scene-continue')!.click()
+            byTestId('tour-next')!.click()
         })
-        // The scene stays up while the cursor picks, its reason with it, its Continue gone; the marker has moved on.
+        // The scene stays up while the cursor picks, its reason with it, no longer waiting; the marker has moved on.
         seen.push(byTestId('tour-scene-reason')?.textContent ?? null)
-        seen.push(byTestId('tour-scene-continue') === null ? 'gone' : 'still there')
+        seen.push(waiting() ? 'still waiting' : 'gone')
         expect(marker()).toMatchObject({ idx: 1 })
         await until(() => step() === '2' && byTestId('tour-stage-cast') === null)
         expect(seen).toEqual(['Ada runs the desk, so the story starts with Ada.', 'gone'])
@@ -511,12 +564,12 @@ describe('useTours, a switch scene (safeinsights/sssb#620)', () => {
         await until(() => missTargets().some((text) => text?.includes('the step is a switch')))
         expect(missTargets()).toEqual([expect.stringContaining('the step is a switch')])
         expect(byTestId('tour-stage-job-card')).toBeNull()
-        await until(() => byTestId('tour-scene-continue') !== null)
+        await until(() => waiting())
     })
 
     it('lights nothing on a switch step: a spotlight there is a miss', async () => {
         await mount({ tourId: 'scene-lit', app: <form data-testid="app-form" /> })
-        await until(() => byTestId('tour-scene-continue') !== null)
+        await until(() => waiting())
         await act(() => sleep(100))
         expect(missTargets()).toEqual([expect.stringContaining('(a switch step)')])
         expect(lit()).toBeNull()

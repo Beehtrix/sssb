@@ -1282,9 +1282,9 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
             baselines: { 1: { mail: 'm-seed' } },
         })
 
-        // The card's Continue is Next: the card is down before the advance presses the app's button.
+        // The bar's Next with a card up: the card is down before the advance presses the app's button.
         await act(async () => {
-            byTestId('tour-stage-continue')!.click()
+            byTestId('tour-next')!.click()
         })
         await until(() => step() === '3')
         expect(cardUpDuringAdvance).toEqual([false])
@@ -1741,12 +1741,31 @@ describe('cycleTourFocus', () => {
         expect(id()).toBe('next')
         document.body.insertAdjacentHTML(
             'beforeend',
-            '<div data-tour-control><div role="dialog"><button id="go">go</button></div></div>',
+            '<div data-tour-control><div role="dialog" aria-modal="true"><button id="go">go</button></div></div>',
         )
-        // With a card up, Tab from outside it goes into it; inside it, the card's own trap decides.
+        // With the prompt up (a modal dialog), Tab from outside it goes into it; inside it, its own trap decides.
         cycleTourFocus(false)
         expect(id()).toBe('go')
         expect(cycleTourFocus(false)).toBe(false)
+        document.body.replaceChildren()
+    })
+
+    it("moves Tab between a stage card's scroll region and the bar: a stage card is no modal (safeinsights/sssb#664)", () => {
+        // The card comes before the bar in the overlay, as it does on the page.
+        document.body.innerHTML = `
+            <button id="app">app</button>
+            <div data-tour-control><div role="dialog" id="card" tabindex="0"><p>text</p></div></div>
+            <aside data-tour-control><button id="back">back</button><button id="next">next</button></aside>`
+        const id = () => (document.activeElement as HTMLElement | null)?.id ?? null
+        document.getElementById('next')!.focus()
+        const seen: Array<string | null> = []
+        for (let i = 0; i < 4; i += 1) {
+            expect(cycleTourFocus(false)).toBe(true)
+            seen.push(id())
+        }
+        expect(seen).toEqual(['card', 'back', 'next', 'card'])
+        cycleTourFocus(true)
+        expect(id()).toBe('next')
         document.body.replaceChildren()
     })
 })

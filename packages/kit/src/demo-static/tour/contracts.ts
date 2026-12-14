@@ -24,7 +24,7 @@ export type TourAction =
     /** Glide the ghost cursor to an element (scrolls it into view first). */
     | ['move', string]
     /** Move, ripple, pause, then fire a REAL click — React handles it exactly like a user's. */
-    | ['click', string]
+    | ['click', string, { lands?: 'early' | 'late' }?]
     /** Move, focus, hide the cursor, and type character by character (native setter + input event, so
      *  controlled components update). */
     | ['type', string, string]
@@ -157,6 +157,8 @@ export interface TourIntro {
     /** A fully-qualified key into the APP's catalog (see TourStep.textKey): what the viewer is about to watch. `<b>` is
      *  supported, as in narration. */
     textKey: string
+    /** PLACEHOLDER (S3 writes this comment): the bar's label for Start on the opening page. */
+    nextKey?: string
 }
 
 /** One beat of the story: what the viewer reads, and what the cursor does while they read it. */
@@ -185,6 +187,8 @@ export interface TourStep {
     spotlight?: string
     /** Make this step a switch scene (`TourSwitchScene`): the viewer becomes `person` when they press Next. */
     switchTo?: TourSwitchScene
+    /** PLACEHOLDER (S3 writes this comment): the bar's label for Next on this step. */
+    nextKey?: string
 }
 
 /** One person a tour uses: the cast switcher's tile, and a row the People tab keeps while the tour runs. */
