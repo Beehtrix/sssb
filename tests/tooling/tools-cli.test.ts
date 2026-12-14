@@ -723,11 +723,18 @@ describe('sssb ci, the reusable workflow’s jobs', () => {
             scripts: Object.fromEntries(
                 Object.entries(scripts).map(([name, status]) => [
                     name,
-                    `node -e "require('fs').appendFileSync('ran', '${name}\\\\n'); process.exit(${status})"`,
+                    // Each run records its script's name and the arguments it was given, as one line.
+                    `node record.cjs ${name} ${status}`,
                 ]),
             ),
         }
         write(path.join(root, 'package.json'), JSON.stringify(manifest))
+        write(
+            path.join(root, 'record.cjs'),
+            'const [name, status, ...args] = process.argv.slice(2)\n' +
+                "require('fs').appendFileSync('ran', [name, ...args].join(' ') + '\\n')\n" +
+                'process.exit(Number(status))\n',
+        )
         return { root, ran: () => (existsSync(ran) ? readFileSync(ran, 'utf8').trim().split('\n') : []) }
     }
 
@@ -896,6 +903,162 @@ describe('sssb ci, the reusable workflow’s jobs', () => {
         expect(result.status).toBe(1)
         expect(result.stderr).toContain('usage: sssb ci synth --filter <selector>')
     })
+
+    // The checks a run made, from the lines `inProcess` prints.
+    const checksRan = (stdout: string) => [...stdout.matchAll(/^\$ \(.*\) sssb (\S+)/gm)].map((match) => match[1])
+
+    // The lint-typecheck half of a split job: no unit run, so a workspace need not define one, and every check.
+    it('`lint-typecheck-unit --only lint-typecheck` runs lint, typecheck and the checks, and no unit tests', () => {
+        const { root, ran } = scripted('ci-only-lt', { lint: 0, typecheck: 3 })
+        app(root, 'apps/alpha', { name: 'alpha' })
+        const result = sssb(root, ['ci', 'lint-typecheck-unit', '--only', 'lint-typecheck'])
+        expect(result.status).toBe(3)
+        expect(ran()).toEqual(['lint', 'typecheck'])
+        expect(checksRan(result.stdout)).toEqual(['check-fences', 'doctor', 'check-e2e'])
+    })
+
+    // The unit half: the unit run alone, its status the job's, with no lint or typecheck script needed and no check.
+    it('`lint-typecheck-unit --only unit` runs the unit tests alone, and passes their status on', () => {
+        const { root, ran } = scripted('ci-only-unit', { 'test:unit': 4, 'test:coverage': 5 })
+        app(root, 'apps/alpha', { name: 'alpha' })
+        const result = sssb(root, ['ci', 'lint-typecheck-unit', '--only', 'unit'])
+        expect(result.status).toBe(5)
+        expect(ran()).toEqual(['test:coverage'])
+        expect(checksRan(result.stdout)).toEqual([])
+    })
+
+    // An empty value is the option left out, as a workflow passes an input it left empty: the whole job.
+    it('`lint-typecheck-unit --only ""` runs the whole job', () => {
+        const { root, ran } = scripted('ci-only-empty', { lint: 0, typecheck: 0, 'test:unit': 0 })
+        app(root, 'apps/alpha', { name: 'alpha' })
+        sssb(root, ['ci', 'lint-typecheck-unit', '--only', ''])
+        expect(ran()).toEqual(['lint', 'typecheck', 'test:unit'])
+    })
+
+    // A shard of more than one adds the shard and the blob report merge-unit reads, beside the reporters a run without
+    // `--reporter` has, github-actions only on GitHub Actions; a shard of one is the whole run, with nothing added.
+    it('`--only unit --shard <i>/<n>` runs the i-th Vitest shard and writes its blob report', () => {
+        const { root, ran } = scripted('ci-shard', { 'test:unit': 0 })
+        app(root, 'apps/alpha', { name: 'alpha' })
+        expect(sssb(root, ['ci', 'lint-typecheck-unit', '--only', 'unit', '--shard', '2/3']).status).toBe(0)
+        expect(
+            sssb(root, ['ci', 'lint-typecheck-unit', '--only', 'unit', '--shard', '1/2'], { GITHUB_ACTIONS: 'true' })
+                .status,
+        ).toBe(0)
+        expect(sssb(root, ['ci', 'lint-typecheck-unit', '--only', 'unit', '--shard', '1/1']).status).toBe(0)
+        const blob = (i: number, n: number) =>
+            `--outputFile=${path.join(root, '.vitest-reports', `blob-${i}-${n}.json`)} --no-coverage.thresholds`
+        expect(ran()).toEqual([
+            `test:unit --shard=2/3 --reporter=default --reporter=blob ${blob(2, 3)}`,
+            `test:unit --shard=1/2 --reporter=default --reporter=github-actions --reporter=blob ${blob(1, 2)}`,
+            'test:unit',
+        ])
+    })
+
+    // `--no-coverage` runs the unit run where the coverage run would have run, sharded or not, and needs it to exist.
+    it('`--no-coverage` runs `test:unit` rather than `test:coverage`, and fails without it', () => {
+        const { root, ran } = scripted('ci-no-coverage', { lint: 0, typecheck: 0, 'test:unit': 0, 'test:coverage': 0 })
+        app(root, 'apps/alpha', { name: 'alpha' })
+        sssb(root, ['ci', 'lint-typecheck-unit', '--only', 'unit', '--no-coverage'])
+        sssb(root, ['ci', 'lint-typecheck-unit', '--only', 'unit', '--shard', '1/2', '--no-coverage'])
+        sssb(root, ['ci', 'lint-typecheck-unit', '--only', 'unit'])
+        expect(ran()).toEqual([
+            'test:unit',
+            `test:unit --shard=1/2 --reporter=default --reporter=blob --outputFile=${path.join(root, '.vitest-reports/blob-1-2.json')} --no-coverage.thresholds`,
+            'test:coverage',
+        ])
+
+        const only = scripted('ci-no-coverage-missing', { 'test:coverage': 0 })
+        app(only.root, 'apps/alpha', { name: 'alpha' })
+        const result = sssb(only.root, ['ci', 'lint-typecheck-unit', '--only', 'unit', '--no-coverage'])
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('has no `test:unit` script')
+        expect(only.ran()).toEqual([])
+    })
+
+    it('`--only unit --shard` clears a stale report of its own shard before it runs, and leaves the others', () => {
+        const { root } = scripted('ci-shard-stale', { 'test:unit': 0 })
+        app(root, 'apps/alpha', { name: 'alpha' })
+        write(path.join(root, '.vitest-reports/blob-1-2.json'), '{}')
+        write(path.join(root, '.vitest-reports/blob-2-2.json'), '{}')
+        sssb(root, ['ci', 'lint-typecheck-unit', '--only', 'unit', '--shard', '1/2'])
+        expect(readdirSync(path.join(root, '.vitest-reports'))).toEqual(['blob-2-2.json'])
+    })
+
+    it.each([
+        [['--shard', '1/2'], 'needs --only unit'],
+        [['--only', 'lint-typecheck', '--shard', '1/2'], 'needs --only unit'],
+        [['--only', 'tests'], '--only is lint-typecheck or unit'],
+        [['--only', 'unit', '--shard', '0/2'], 'names no shard'],
+        [['--only', 'unit', '--shard', '3/2'], 'names no shard'],
+        [['--only', 'unit', '--shard', '1/9'], 'from 1 to 8'],
+        [['--only', 'unit', '--shard', '1/0'], 'from 1 to 8'],
+        [['--only', 'unit', '--shard', '2'], 'takes <i>/<n>'],
+        [['--only', 'unit', '--shard', '1.5/2'], 'names no shard'],
+    ])('`lint-typecheck-unit %j` is refused before anything runs', (args, message) => {
+        const { root, ran } = scripted(`ci-refuse`, { lint: 0, typecheck: 0, 'test:unit': 0 })
+        app(root, 'apps/alpha', { name: 'alpha' })
+        const result = sssb(root, ['ci', 'lint-typecheck-unit', ...args])
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain(message)
+        expect(ran()).toEqual([])
+    })
+
+    // A Vitest of the workspace's own that records how it was called, for merge-unit, which runs `pnpm exec vitest`.
+    function withVitest(prefix: string, scripts: Record<string, number>) {
+        const { root } = scripted(prefix, scripts)
+        const bin = path.join(root, 'node_modules/.bin/vitest')
+        write(bin, `#!/bin/sh\necho "$@" >> "${path.join(root, 'vitest-ran')}"\n`)
+        chmodSync(bin, 0o755)
+        const called = () =>
+            existsSync(path.join(root, 'vitest-ran'))
+                ? readFileSync(path.join(root, 'vitest-ran'), 'utf8').trim().split('\n')
+                : []
+        return { root, called }
+    }
+    const reports = (root: string, ...files: string[]) => {
+        for (const file of files) write(path.join(root, '.vitest-reports', file), '{}')
+    }
+
+    it('`merge-unit` merges exactly the shards’ reports, with the coverage the coverage run collected', () => {
+        const unit = withVitest('ci-merge', { 'test:unit': 0 })
+        reports(unit.root, 'blob-1-2.json', 'blob-2-2.json')
+        expect(sssb(unit.root, ['ci', 'merge-unit', '--shards', '2']).status).toBe(0)
+        expect(unit.called()).toEqual(['--merge-reports .vitest-reports'])
+
+        const coverage = withVitest('ci-merge-coverage', { 'test:unit': 0, 'test:coverage': 0 })
+        reports(coverage.root, 'blob-1-3.json', 'blob-2-3.json', 'blob-3-3.json')
+        expect(sssb(coverage.root, ['ci', 'merge-unit', '--shards', '3']).status).toBe(0)
+        expect(coverage.called()).toEqual(['--merge-reports .vitest-reports --coverage'])
+
+        // Shards that ran without coverage carry none to merge.
+        const without = withVitest('ci-merge-no-coverage', { 'test:unit': 0, 'test:coverage': 0 })
+        reports(without.root, 'blob-1-2.json', 'blob-2-2.json')
+        expect(sssb(without.root, ['ci', 'merge-unit', '--shards', '2', '--no-coverage']).status).toBe(0)
+        expect(without.called()).toEqual(['--merge-reports .vitest-reports'])
+    })
+
+    it.each([
+        [['blob-1-2.json'], 'missing blob-2-2.json'],
+        [[], 'missing blob-1-2.json, blob-2-2.json'],
+        [['blob-1-2.json', 'blob-2-2.json', 'blob-1-3.json'], 'also holds blob-1-3.json'],
+    ])('`merge-unit --shards 2` fails, and merges nothing, when the reports are %j', (files, message) => {
+        const { root, called } = withVitest('ci-merge-missing', { 'test:unit': 0 })
+        reports(root, ...files)
+        const result = sssb(root, ['ci', 'merge-unit', '--shards', '2'])
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain(message)
+        expect(called()).toEqual([])
+    })
+
+    it.each([[[]], [['--shards', '1']], [['--shards', '9']], [['--shards', 'two']], [['--shards', '2', 'extra']]])(
+        '`merge-unit %j` is refused',
+        (args) => {
+            const { root, called } = withVitest('ci-merge-usage', { 'test:unit': 0 })
+            expect(sssb(root, ['ci', 'merge-unit', ...args]).status).toBe(1)
+            expect(called()).toEqual([])
+        },
+    )
 })
 
 describe('sssb check-tmpdir-leak', () => {
