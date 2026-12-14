@@ -44,6 +44,7 @@ type Job = {
     permissions?: Record<string, string>
     steps?: Step[]
     uses?: string
+    with?: Record<string, unknown>
 }
 type Workflow = { on: Record<string, unknown>; permissions?: unknown; jobs: Record<string, Job> }
 
@@ -316,7 +317,7 @@ describe('the one way onto npm', () => {
             writeFileSync(out, '')
             writeFileSync(summary, '')
             const result = spawnSync('bash', ['-c', step()?.run ?? 'exit 99'], {
-                env: { PATH: process.env['PATH'] ?? '', GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary, ...env },
+                env: { ...process.env, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary, ...env },
                 encoding: 'utf8',
             })
             return {
