@@ -42,11 +42,11 @@ failed tag run is re-run from the Actions tab ("Re-run failed jobs"). `publish` 
 so a re-run is left for what is not transient (safeinsights/sssb#537). CI's `release-dry-run` jobs run the same
 commands on every PR into `main` that changes more than documentation and merges cleanly with `main` (a PR into an
 integration branch releases nothing, so its run says it was not rehearsed), with nothing that can write: `release-dry-run`
-cuts the release commit and hands it on as a git bundle, and its summary says what a merge would publish. Between `push`
+cuts the release commit and hands it on as a git bundle (its summary says when there is nothing to rehearse). Between `push`
 and `pack` the same commit gets lint and typecheck (`release-dry-run-lint-typecheck`) and the unit tests in two shards
 (`release-dry-run-unit`), the commands `checks` runs, the one run of the suite at the bumped version before the tag
 exists (safeinsights/sssb#253): a test that depends on the version fails there, and on the merge to `main` it fails
-`checks`, so `plan` cuts no release. `release-dry-run-pack` packs and dry-runs the publish after them.
+`checks`, so `plan` cuts no release. `release-dry-run-pack` packs and dry-runs the publish after them, and its summary says what a merge would publish.
 
 Until P14 a release was a release candidate (`0.x.y-rc.N`): its tag ran **`candidate`** (the CI gate, then the
 `sssb-tarballs` artifact its pack-and-consume job left, checked by `release.mjs candidate`), **`attest`** (one

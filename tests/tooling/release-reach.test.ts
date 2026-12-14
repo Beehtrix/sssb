@@ -253,7 +253,7 @@ describe('the one way onto npm', () => {
     const stepsOf = (name: (typeof REHEARSAL)[number]) => (jobOf(name).steps ?? []) as Step[]
     const rehearsalScript = () => REHEARSAL.map((name) => runs(jobOf(name))).join('\n')
 
-    it("rehearses the release on every PR with release.yml's commands, holding nothing that writes", () => {
+    it("rehearses the release on every PR into main with release.yml's commands, holding nothing that writes", () => {
         const checks = read('checks.yml')
         expect(Object.keys(checks.on).sort()).toEqual(['pull_request', 'push'])
         const job = checks.jobs['release-dry-run']!
@@ -542,7 +542,7 @@ describe('the one way onto npm', () => {
             packRun?.run?.indexOf('release.mjs publishable') ?? -1,
         )
         expect(packRun?.run).toContain('SSSB_CREATE_UNPUSHED_PIN=1 pnpm pack --pack-destination')
-        // and the release workflow's own lint-typecheck-unit runs the same command
+        // and the reusable workflow's own lint-typecheck-unit runs the same command
         expect(runs(reusable.jobs['lint-typecheck-unit']!)).toMatch(/pnpm exec sssb ci lint-typecheck-unit\b/)
     })
 })

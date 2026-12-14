@@ -18,8 +18,9 @@ permissions: {}
 # A pull request that changes only documentation (`.github/scripts/docs-only.sh` says what counts) takes a fast path:
 # every job still runs and reports a conclusion, under its own name, so no required check goes missing, and the
 # expensive ones (the reusable workflow's contract, e2e, static demos and synth, through its `docs-only` input; and
-# below, knip and jscpd, the release rehearsal, both pack and consume shapes and the licence scan) run only a step
-# that says they skipped. The lint, typecheck and unit-test job (its lint and tests read the docs) and the cheap gates
+# below, knip and jscpd, the release rehearsal's first job, both pack and consume shapes and the licence scan) run only
+# a step that says they skipped. The rehearsal's other three jobs (none of them required) are skipped whole, as they are
+# whenever that first job cuts nothing. The lint, typecheck and unit-test job (its lint and tests read the docs) and the cheap gates
 # always run in full, and so does every push to main.
 
 concurrency:
@@ -145,7 +146,8 @@ jobs:
 
     # THE RELEASE, REHEARSED (ADR-0014 P14): what a merge of this commit to `main` would publish, through release.yml's
     # own commands, in checkouts of its own and with nothing that can write anywhere. Four jobs since safeinsights/sssb#720,
-    # so the rehearsal's wall time is that of the longest of them, not the sum:
+    # so the suite's three jobs run side by side, and the rehearsal's wall time is the cut, the longest of those and the
+    # pack, one after the other, not the sum of all four:
     #   `release-dry-run` (this job) plans and cuts the release: `plan`'s `release.mjs prepare` versions the pending
     #     changesets; `push`'s `verify-release`, from a copy of the checker, judges the staged release, which is then
     #     committed and tagged HERE only (the checkout keeps no credentials, so nothing can be pushed). The commit exists
@@ -169,7 +171,8 @@ jobs:
     # required check.
     release-dry-run:
         runs-on: ubuntu-latest
-        # the plan, the verification and the commit: about two minutes, with room for the install
+        # the plan, the verification and the commit: under a minute (0.5 to 0.7 on the runs of 2026-12-14), with room for an
+        # uncached install
         timeout-minutes: 20
         permissions:
             contents: read
@@ -285,8 +288,9 @@ jobs:
                   if-no-files-found: error
                   retention-days: 7
                   compression-level: 0
-                  # A re-run of this job cuts the commit again; the run's artifact is the last attempt's, which is the
-                  # one `needs.release-dry-run.outputs` names.
+                  # When this job re-runs it cuts the commit again (a new sha), and the new bundle replaces the old, so
+                  # the artifact always matches the outputs the later jobs read from it. A re-run of only the jobs after
+                  # it keeps this job's earlier outputs and the bundle that goes with them.
                   overwrite: true
 
     # THE RELEASE COMMIT'S OWN LINT AND TYPECHECK, BEFORE IT IS CUT (safeinsights/sssb#253, #720). `checks` runs again on the
