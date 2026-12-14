@@ -35,6 +35,9 @@ export const EXPECT_TIMEOUT = E2E_BUILD ? 10_000 : 15_000
  */
 export const coldRoute = (ms: number): number => (E2E_BUILD ? EXPECT_TIMEOUT : ms)
 
+/** The wait for a tour's replay veil to clear: a Back replay (resets, reloads and fixed graces) takes this long on any server. */
+export const TOUR_REPLAY_BUDGET = 60_000
+
 /** For a test that needs more than the project's budget on `next dev` only: on a production build the budget holds. */
 export function slowerOnDev(ms: number): void {
     if (!E2E_BUILD) test.setTimeout(ms)

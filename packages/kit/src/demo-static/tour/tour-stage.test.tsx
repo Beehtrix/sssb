@@ -63,4 +63,39 @@ describe('TourDialog', () => {
         await render(false)
         expect(byTestId('tour-stage-test-actions')).toBeNull()
     })
+
+    it('gives the focus back to what held it when it opened, though its own button took it at once', async () => {
+        // The viewer's place: a control of the page's, focused when the card was asked for from outside React's events.
+        const place = document.createElement('button')
+        document.body.append(place)
+        place.focus()
+        // A button that takes the focus as it mounts, before any effect runs, as the card's focus trap does in a browser.
+        const takesFocus = (node: HTMLButtonElement | null) => node?.focus()
+        const container = document.createElement('div')
+        document.body.append(container)
+        root = createRoot(container)
+        await act(async () => {
+            root!.render(
+                <MantineProvider>
+                    <TourDialog
+                        testId="tour-stage-test"
+                        heading="Heading"
+                        zIndex={STAGE_Z}
+                        onEscape={() => {}}
+                        actions={
+                            <button type="button" ref={takesFocus}>
+                                {CONTINUE}
+                            </button>
+                        }
+                    >
+                        <p>{CONTENT}</p>
+                    </TourDialog>
+                </MantineProvider>,
+            )
+        })
+        expect(byTestId('tour-stage-test')!.contains(document.activeElement)).toBe(true)
+        await act(async () => root?.unmount())
+        root = null
+        expect(document.activeElement).toBe(place)
+    })
 })

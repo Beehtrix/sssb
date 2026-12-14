@@ -6,9 +6,8 @@ import { tours } from '../../src/app-config/tours'
  * The browser's own Back mid-tour, in the `file://` demo (safeinsights/sssb#665). This demo routes by hash, so a Back is a
  * move within the document, which the tour holds: it asks, in words that name the browser's Back and Forward, and
  * "Continue the tour" keeps the page and the bar where they were, while "Leave the tour" ends the tour and then goes back.
- * Where the browser will not let the page hold a move, the tour derails at once instead, and Next brings the page and
- * the bar back to the same step. Either way, never a bar on one step over a page from another: that is what each test
- * ends on.
+ * A Back the browser will not let the page hold derails the tour at once instead; that case is the unit tests', not this
+ * spec's, which only drives the held Back.
  */
 
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
@@ -35,18 +34,12 @@ async function onStep(page: Page, step: number) {
 }
 
 /**
- * The browser's Back. A Back the tour holds never commits, so Playwright's wait for it gives up: that is expected.
- * Answers whether the tour asked (the prompt is up, naming the browser) rather than let the page move.
+ * The browser's Back. A Back the tour holds never commits, so Playwright's wait for it gives up: that is expected. The
+ * tour must have asked instead (its guard prompt is up) rather than let the page move.
  */
-async function browserBack(page: Page): Promise<boolean> {
+async function browserBack(page: Page) {
     await page.goBack({ waitUntil: 'commit', timeout: 3_000 }).catch(() => null)
-    const asked = await page
-        .getByTestId('tour-guard-body')
-        .waitFor({ timeout: 3_000 })
-        .then(() => true)
-        .catch(() => false)
-    test.info().annotations.push({ type: 'browser Back', description: asked ? 'held, and asked' : 'moved the page' })
-    return asked
+    await expect(page.getByTestId('tour-guard'), 'the tour held the Back and asked').toBeVisible({ timeout: 3_000 })
 }
 
 test("the browser's Back mid-tour is held and asked about, and Continue keeps the page and the bar on their step", async ({
@@ -60,7 +53,7 @@ test("the browser's Back mid-tour is held and asked about, and Continue keeps th
     const before = page.url()
 
     // Nothing of the tour is moving the page here, so Chromium lets it hold the move.
-    expect(await browserBack(page)).toBe(true)
+    await browserBack(page)
     await expect(page.getByTestId('tour-guard-body')).toHaveAttribute('data-reason', 'browser')
     expect(page.url()).toBe(before)
     await page.getByTestId('tour-guard-continue').click()
@@ -81,7 +74,7 @@ test("Leave the tour ends the tour, then makes the browser's Back the viewer ask
     await onStep(page, 2)
     const before = page.url()
 
-    expect(await browserBack(page)).toBe(true)
+    await browserBack(page)
     await page.getByTestId('tour-guard-leave').click()
     await expect(page.getByTestId('tour-bar')).toHaveCount(0)
     await expect(page.getByTestId('tour-report')).toBeVisible()
@@ -104,7 +97,7 @@ test("a Back during step 3's long typing ends with the page and the bar on the s
 
     // Held, though the ghost is typing (the browser calls its Back the viewer's): the ghost waits under the prompt, then
     // finishes its typing on the page it began on. A move within the page that it could not hold is the unit tests' (derailed at once).
-    expect(await browserBack(page)).toBe(true)
+    await browserBack(page)
     await page.getByTestId('tour-guard-continue').click()
     await onStep(page, 3)
     await expect.poll(() => body.inputValue(), { timeout: 120_000 }).toContain('re-loaded the roll')

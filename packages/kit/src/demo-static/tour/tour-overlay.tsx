@@ -2,7 +2,7 @@
 
 import { Box, Button, Group, Stack, Text, UnstyledButton } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { TourSpeedControl } from '../../components/simulator/tours-app'
 import type { TourMiss } from './contracts'
 import { cancellable, CURSOR_ID, CURSOR_RING_ID } from './driver'
@@ -16,6 +16,7 @@ import {
     PROMPT_Z,
     type StageCardView,
     stopPress,
+    stopPressKeepFocus,
     TOUR_CONTROL_ATTR,
     TourCastStage,
     TourDialog,
@@ -23,6 +24,7 @@ import {
     type TourIntroView,
     TourJobCard,
     TourShield,
+    usePrefersReducedMotion,
 } from './tour-stage'
 
 /**
@@ -407,6 +409,20 @@ export function TourOverlay({
 }: TourOverlayProps) {
     const t = useTranslations('simulator')
     const barRef = useRef<HTMLDivElement | null>(null)
+    const guardBodyId = useId()
+    // A derail, and a recovery, can take away the control the focus was on (the prompt a derail closes, "Back to the
+    // tour" once pressed): the focus then falls to the page. Give it the bar's way on instead, the button now there.
+    const wasDerailed = useRef(derailed)
+    useEffect(() => {
+        const before = wasDerailed.current
+        wasDerailed.current = derailed
+        if (before === derailed || !active) return
+        const focused = document.activeElement
+        if (focused !== null && focused !== document.body) return
+        barRef.current
+            ?.querySelector<HTMLElement>(`[data-testid="${derailed ? 'tour-resume' : 'tour-next'}"]`)
+            ?.focus({ preventScroll: true })
+    }, [derailed, active])
     usePublishedClearance(barRef, active)
     // Not on a phone-sized screen, where the speed control would push Next off the bar (the Tours tab keeps it, for a
     // choice made before the tour starts).
@@ -420,6 +436,7 @@ export function TourOverlay({
         if (reported && (active === null || active === document.body))
             dismissRef.current?.focus({ preventScroll: true })
     }, [reported])
+    const reducedMotion = usePrefersReducedMotion()
     const preparingBarRef = useRef<HTMLDivElement | null>(null)
     usePublishedClearance(preparingBarRef, preparing && !active)
 
@@ -443,7 +460,10 @@ export function TourOverlay({
                         zIndex: 1300,
                         opacity: 0,
                         pointerEvents: 'none',
-                        transition: 'transform .68s cubic-bezier(.3,.75,.3,1), opacity .3s',
+                        // Under reduced motion the cursor jumps to each target instead of gliding to it.
+                        transition: reducedMotion
+                            ? 'opacity .3s'
+                            : 'transform .68s cubic-bezier(.3,.75,.3,1), opacity .3s',
                         filter: 'drop-shadow(0 2px 7px rgba(16,30,42,.45))',
                     }}
                 >
@@ -498,7 +518,13 @@ export function TourOverlay({
                 {...{ [TOUR_CONTROL_ATTR]: '' }}
                 style={visuallyHidden}
             >
-                {active && replaying ? t('tourGoingBack') : preparing && !active ? t('tourPreparing') : ''}
+                {active && replaying
+                    ? t('tourGoingBack')
+                    : active && derailed
+                      ? t('tourDerailedHint')
+                      : preparing && !active
+                        ? t('tourPreparing')
+                        : ''}
             </Box>
 
             {/* The click guard (safeinsights/sssb#520): over the app and the Simulator panel, under the bar. */}
@@ -569,6 +595,7 @@ export function TourOverlay({
                     <TourDialog
                         testId="tour-guard"
                         heading={t('tourGuardTitle')}
+                        describedBy={guardBodyId}
                         zIndex={PROMPT_Z}
                         onEscape={onGuardContinue}
                         actions={
@@ -593,6 +620,7 @@ export function TourOverlay({
                         }
                     >
                         <Text
+                            id={guardBodyId}
                             size="sm"
                             data-testid="tour-guard-body"
                             data-reason={guardReason}
@@ -613,7 +641,7 @@ export function TourOverlay({
                     data-step-misses={misses.length}
                     {...{ [TOUR_CONTROL_ATTR]: '' }}
                     onPointerDown={stopPress}
-                    onMouseDown={stopPress}
+                    onMouseDown={stopPressKeepFocus}
                     onTouchStart={stopPress}
                     style={oneRow ? barStyle : stackedBarStyle}
                 >

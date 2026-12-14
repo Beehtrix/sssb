@@ -4,7 +4,7 @@ import { Box } from '@mantine/core'
 import { useEffect, useRef, useState } from 'react'
 import type { TourMiss } from './contracts'
 import { cancellable } from './driver'
-import { driverSpeed, tourPace } from './pace'
+import { driverSpeed, prefersReducedMotion, tourPace } from './pace'
 import { coveredMiss, isRevealed, isTourLayer, type RevealCover, reveal } from './reveal'
 import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
 
@@ -45,15 +45,6 @@ const GLIDE_REACH = 1 / 3
 /** The room between the target and the hole's edge, and the hole's corner radius. */
 const HOLE_PAD = 6
 const HOLE_RADIUS = 10
-
-/** Whether the viewer asked for less motion, read when it is needed. */
-function prefersReducedMotion(): boolean {
-    return (
-        typeof window !== 'undefined' &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    )
-}
 
 /**
  * A duration at the current speed, or 0 where it would not be seen: reduced motion, or under one frame (Fast). The card

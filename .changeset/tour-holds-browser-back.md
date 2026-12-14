@@ -15,5 +15,6 @@ then makes the move. Where the browser gives the page no say in a move within it
 its derail hint, and Next or "Back to the tour" brings the page back to the step (a replay, where the tour has a start
 world to build again) rather than run the step's Next on the wrong page. Where a Back loads another page (a host whose
 pages reload), the tour comes up derailed on that page rather than running the step there, and recovers the same way.
-The framework catalog has one new key, `simulator.tourGuardBrowserBody`, in English and Spanish; an app that
-overrides the framework's catalog for another language translates it there.
+A browser without the Navigation API keeps the old behaviour: the move happens, and the tour notices it and shows its
+derail hint. The framework catalog has one new key, `simulator.tourGuardBrowserBody`, in English and Spanish; an app
+that overrides `simulator.tourGuardBody` in its own catalog may want to override this one too.

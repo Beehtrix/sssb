@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TourMiss } from './contracts'
-import { CURSOR_ID, runScript } from './driver'
+import { CURSOR_ID, CURSOR_RING_ID, runScript } from './driver'
 import { setDriverSpeed } from './pace'
 
 /**
@@ -42,6 +42,41 @@ function setUp() {
 afterEach(() => {
     document.body.replaceChildren()
     setDriverSpeed(1)
+})
+
+describe('the press ring', () => {
+    /** Press a button with a ring in the page, and give back the keyframes the ring was animated with. */
+    async function pressed(reduce: boolean): Promise<Array<Record<string, unknown>>> {
+        const original = window.matchMedia
+        window.matchMedia = ((query: string) => ({
+            matches: reduce && query.includes('reduce'),
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        })) as unknown as typeof window.matchMedia
+        try {
+            setUp()
+            const ring = placed(() => rectOf(0, 0, 0, 0), { id: CURSOR_RING_ID }, 'div')
+            const animate = vi.fn(() => ({ finished: Promise.resolve() }))
+            ring.animate = animate as unknown as typeof ring.animate
+            placed(() => rectOf(300), { id: 'go' })
+            await runScript([['click', '#go']], () => undefined)
+            return (animate.mock.calls[0] as unknown as [Array<Record<string, unknown>>])[0]
+        } finally {
+            window.matchMedia = original
+        }
+    }
+
+    it('grows as it fades, unless the viewer asked for less motion', async () => {
+        const frames = await pressed(false)
+        expect(frames.some((frame) => 'transform' in frame)).toBe(true)
+    })
+
+    it('only fades, with no scale, when the viewer asked for less motion', async () => {
+        const frames = await pressed(true)
+        expect(frames.length).toBeGreaterThan(1)
+        expect(frames.some((frame) => 'transform' in frame)).toBe(false)
+    })
 })
 
 describe('the driver and the tour bar', () => {
