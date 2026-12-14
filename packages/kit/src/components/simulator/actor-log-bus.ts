@@ -11,7 +11,7 @@ import type { ActorLogEntry } from './actor-runtime'
  *   entry to its parent, addressed to its own origin. The parent hears it through the FRAME TRANSPORT
  *   (./actor-log-frames.ts), which such a host installs, and which takes only a message from a frame of its own (a
  *   window whose parent is this one), of that same origin (never an opaque `null` one), whose data has exactly the
- *   bus's shape, every field a string.
+ *   bus's shape, every field a string (an entry's `idle` a boolean).
  *
  * The bus also carries the tour's HOLD (safeinsights/sssb#624): the actors a running tour will show at work later, which
  * hold their autonomous ticks until their card is up, so the card sees the work from its start. The engine sets it
@@ -23,7 +23,8 @@ import type { ActorLogEntry } from './actor-runtime'
  * demo) never installs it, and ships none of it (safeinsights/sssb#656). The frame's half stays here because a framed
  * actor's page is the app's own, and moving it would ask each app to install it there.
  *
- * Internal: the shell publishes and the tour engine subscribes; nothing else needs it.
+ * Internal: the shell publishes, the tour engine subscribes, and the frame transport carries both across frames;
+ * nothing else needs it.
  */
 
 /** The messages' types: an entry a frame posts, the hold its parent posts, and a frame's ask for the hold. */

@@ -15070,7 +15070,7 @@ demo mounts its actors inline, never installs it, and ships none of it.
   a published one does), `onTourHoldSet` (each hold the engine sets, changed or not, as the old `postHold` ran on every
   `setTourHold`), and `tourHold()`. The message types and the validation helpers (`hasExactKeys`, `bounded`) are exported
   from the bus for the transport rather than moved to a third module, so the protocol's checks stay in one place.
-    - Rejected: each subscriber adding its own window listener, as before. One listener per install delivers each entry
+    - Rejected: each subscriber adding its own window listener, as before. One listener, while the transport is installed, delivers each entry
       once to every subscriber, which is what the old per-subscriber listeners added up to.
 - **The install runs in an effect and counts.** Installing again only counts, and the transport runs until the last
   uninstall, so React's double mount in development and a second host leave one listener. It posts the hold set so far

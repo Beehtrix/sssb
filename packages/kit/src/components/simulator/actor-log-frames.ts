@@ -18,14 +18,14 @@ import {
  * - each hold the engine sets is posted to every frame in the page, and a frame that asks for the hold is answered.
  *
  * It takes only a message from a frame this window holds directly (a window whose parent is this one), of this page's
- * own origin (never an opaque `null` one), whose data has exactly the bus's shape, every field a string and cut to its
- * bound: a frame's message is never trusted for its shape or its size.
+ * own origin (never an opaque `null` one), whose data has exactly the bus's shape, every field a string (an entry's
+ * `idle` a boolean) and each string cut to its bound: a frame's message is never trusted for its shape or its size.
  *
  * A host that mounts actors inline (every static demo) has no frames to hear, so it never installs this, and none of it
  * reaches its bundle (safeinsights/sssb#656).
  */
 
-/** The bus's entry message, or null for anything else: the exact shape, every field a string, each cut to its bound. */
+/** The bus's entry message, or null for anything else: the exact shape, each field its type, each string cut to its bound. */
 function readEntry(data: unknown): { actor: string; entry: ActorLogEntry } | null {
     if (typeof data !== 'object' || data === null || !hasExactKeys(data, ['type', 'actor', 'entry'])) return null
     const message = data as { type: unknown; actor: unknown; entry: unknown }
