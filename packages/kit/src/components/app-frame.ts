@@ -19,6 +19,12 @@ export interface AppFrameProps {
      * in a header of your own. Left out, the name is not a link.
      */
     homeHref?: string
+    /**
+     * Takes the name to home through the host's router, handed `homeHref` (see `AppHeader`'s `onHome`). The server's
+     * glue passes its router's push; `DemoShell` passes none, since the demo's address is a hash. Pass it on to
+     * `AppHeader`'s `onHome`. Meaningful only with `homeHref`.
+     */
+    onHome?: (href: string) => void
     /** The signed-in person's tenant, by name. */
     tenantName: string
     /** The app's primary nav, as each host wires it. */

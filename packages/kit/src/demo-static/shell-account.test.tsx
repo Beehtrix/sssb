@@ -314,6 +314,31 @@ describe('routes', () => {
         expect(byId('security-continue')?.getAttribute('href')).toBe('#/dashboard')
     })
 
+    it("lets a page leave out the security screen's link back to the app, or point it elsewhere (safeinsights/sssb#737)", async () => {
+        const options: { current: Parameters<DemoShellAppRouteContext['kit']['security']>[0] } = { current: {} }
+        const { byId, there, world } = await mount({
+            appRoute: (asked, _person, { kit }) =>
+                matchHashRoute('security', asked) ? (
+                    <section data-testid="app-security">{kit.security(options.current)}</section>
+                ) : null,
+        })
+        await run(() => world.current.signIn(CREW))
+        // A page that passes nothing is unchanged: the link leads to the dashboard.
+        await route('#/security')
+        expect(byId('security-home')?.getAttribute('href')).toBe('#/dashboard')
+        // `undefined`, given on purpose, is no link.
+        options.current = { embedded: true, homeHref: undefined }
+        await route('#/profile')
+        await route('#/security')
+        expect(there('app-security')).toBe(true)
+        expect(there('security-home')).toBe(false)
+        // Another address is used as given.
+        options.current = { embedded: true, homeHref: '#/elsewhere' }
+        await route('#/profile')
+        await route('#/security')
+        expect(byId('security-home')?.getAttribute('href')).toBe('#/elsewhere')
+    })
+
     it('take an address with a leading #/ and a query, and still know the security page by its path', async () => {
         const given = { security: '#/account/security?tab=factors' }
         const { world, press, there, byId } = await mount({

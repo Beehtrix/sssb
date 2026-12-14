@@ -15,16 +15,17 @@ Both of SSSB's apps are built this way:
 The signed-in frame is one component of your app, `apps/<app>/src/components/app-frame.tsx`, taking `AppFrameProps` from
 `@sssb/kit/components/app-frame`:
 
-| Part          | What it is                            |
-| ------------- | ------------------------------------- |
-| `appName`     | the product's name, from your catalog |
-| `homeHref`    | where the name leads: home (optional) |
-| `tenantName`  | the signed-in person's tenant         |
-| `nav`         | your primary nav (optional)           |
-| `bell`        | the notification bell (optional)      |
-| `orgSwitcher` | the switch between the person's teams |
-| `userMenu`    | profile, security, sign out           |
-| `children`    | the page, with any banners at its top |
+| Part          | What it is                                    |
+| ------------- | --------------------------------------------- |
+| `appName`     | the product's name, from your catalog         |
+| `homeHref`    | where the name leads: home (optional)         |
+| `onHome`      | takes the name home by your router (optional) |
+| `tenantName`  | the signed-in person's tenant                 |
+| `nav`         | your primary nav (optional)                   |
+| `bell`        | the notification bell (optional)              |
+| `orgSwitcher` | the switch between the person's teams         |
+| `userMenu`    | profile, security, sign out                   |
+| `children`    | the page, with any banners at its top         |
 
 The frame lays the parts out. It does not build them: each host builds them, and hands them over.
 
@@ -36,6 +37,12 @@ visitor starts from. A person's page is kept across the visit, so coming back to
 `DemoShell` a `homeHref` of `#/dashboard` for the same place as the server. A frame with its own header links the name
 with `homeHref` itself; one that leaves it out gets no link, and the header without `homeHref` renders as it always
 did. A logo with no text of its own needs `homeLabel` (from your catalog) on `AppHeader`, to name the link.
+
+**Home without a page load.** The kit's screens know no router, so a press of the name loads the page again unless the frame
+passes `onHome`: `AppHeader` calls it with `homeHref` on an ordinary press (the primary button, no modifier key), with the
+browser's navigation prevented, and leaves a modifier-key or middle-button press, "open in a new tab" included, to the
+browser. The server's glue passes its router's push (`(href) => router.push(href)`); the demo passes none, since its
+address is a hash.
 
 - **On the server**, the protected layout renders the frame through its client glue,
   `apps/<app>/src/app/[locale]/(protected)/frame-glue.tsx`. The glue builds the parts: the org switcher posts to your

@@ -1,6 +1,8 @@
 import { MantineProvider } from '@mantine/core'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
 import { renderToString } from 'react-dom/server'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { AppHeader, type AppHeaderProps } from './app-header'
 
 /**
@@ -185,6 +187,72 @@ describe('AppHeader', () => {
             expect(name.querySelector('a')).not.toBeNull()
             // A bare name leaves the underline to the app's own rules, which a hover or focus style needs.
             expect(name.querySelector('a')!.style.textDecoration).toBe('')
+        })
+    })
+    describe("the home link through the app's router (safeinsights/sssb#738)", () => {
+        /** Mounts the header for real, so a press runs the handler; the anchor is what a person presses. */
+        async function mount(props: Partial<AppHeaderProps>) {
+            ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+            const container = document.createElement('div')
+            document.body.append(container)
+            const root = createRoot(container)
+            await act(async () => {
+                root.render(
+                    <MantineProvider>
+                        <AppHeader appName="Product" tenantName="Tenant" controls={null} {...props} />
+                    </MantineProvider>,
+                )
+            })
+            const anchor = container.querySelector('a')!
+            const press = (init: MouseEventInit = {}) => {
+                const event = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0, ...init })
+                act(() => void anchor.dispatchEvent(event))
+                return event
+            }
+            return { anchor, press, done: () => (act(() => root.unmount()), container.remove()) }
+        }
+
+        it('hands the address to onHome on an ordinary press, with the default prevented', async () => {
+            const onHome = vi.fn()
+            const { press, done } = await mount({ homeHref: '/en/dashboard', onHome })
+            const event = press()
+            expect(onHome).toHaveBeenCalledExactlyOnceWith('/en/dashboard')
+            expect(event.defaultPrevented).toBe(true)
+            done()
+        })
+
+        it.each([
+            ['a middle click', { button: 1 }],
+            ['a secondary click', { button: 2 }],
+            ['Cmd held', { metaKey: true }],
+            ['Ctrl held', { ctrlKey: true }],
+            ['Shift held', { shiftKey: true }],
+            ['Alt held', { altKey: true }],
+        ])('leaves %s to the browser: the plain link, no handler', async (_name, init) => {
+            const onHome = vi.fn()
+            const { anchor, press, done } = await mount({ homeHref: '/en/dashboard', onHome })
+            const event = press(init)
+            expect(onHome).not.toHaveBeenCalled()
+            expect(event.defaultPrevented).toBe(false)
+            expect(anchor.getAttribute('href')).toBe('/en/dashboard')
+            done()
+        })
+
+        it('leaves a press someone else already handled alone', async () => {
+            const onHome = vi.fn()
+            const { anchor, done } = await mount({ homeHref: '/en/dashboard', onHome })
+            const event = new MouseEvent('click', { bubbles: true, cancelable: true, button: 0 })
+            event.preventDefault()
+            act(() => void anchor.dispatchEvent(event))
+            expect(onHome).not.toHaveBeenCalled()
+            done()
+        })
+
+        it('keeps the link as it is with homeHref alone, and renders no link for onHome alone', async () => {
+            const { press, done } = await mount({ homeHref: '/en/dashboard' })
+            expect(press().defaultPrevented).toBe(false)
+            done()
+            expect(render({ onHome: () => undefined }).root.querySelector('a')).toBeNull()
         })
     })
 })

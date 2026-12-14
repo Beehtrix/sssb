@@ -31,11 +31,26 @@ test("the header's product name links to the dashboard, and Tab reaches it", asy
     await page.getByTestId('person-person-owner').click()
     await page.waitForURL('**/dashboard')
     await expectTeamLink(page)
+    // The page's memory, which a page load would lose: the name goes home through the app's router (#738).
+    await page.evaluate(() => ((window as unknown as { homeKept?: boolean }).homeKept = true))
     await expectHomeLink(page, {
         href: '/en/dashboard',
         arrived: async () => {
             await page.waitForURL('**/dashboard')
+            expect(await page.evaluate(() => (window as unknown as { homeKept?: boolean }).homeKept)).toBe(true)
             await expect(page.getByTestId('signed-in-as')).toBeVisible()
         },
     })
+})
+
+test("the header's product name opens in a new tab with the modifier key, and the page stays", async ({ page }) => {
+    await page.goto('/en/signin')
+    await page.getByTestId('person-person-owner').click()
+    await page.waitForURL('**/dashboard')
+    await page.goto('/en/org')
+    const link = page.locator('[data-sssb-app-header] [data-part="appName"] a')
+    const opened = page.context().waitForEvent('page')
+    await link.click({ modifiers: ['ControlOrMeta'] })
+    await (await opened).waitForURL('**/en/dashboard')
+    await expect(page).toHaveURL(/\/en\/org$/)
 })

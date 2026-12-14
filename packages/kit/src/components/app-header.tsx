@@ -1,7 +1,7 @@
 'use client'
 
 import { Box, type MantineStyleProp, type MantineStyleProps } from '@mantine/core'
-import type { CSSProperties, ReactNode } from 'react'
+import type { CSSProperties, MouseEvent, ReactNode } from 'react'
 import { partProps } from './parts'
 
 /** A part of `AppHeader` that takes a class (`classNames`) and inline styles (`styles`), and carries `data-part`. */
@@ -32,6 +32,15 @@ export interface AppHeaderProps extends Pick<MantineStyleProps, 'bg' | 'c' | 'p'
      */
     homeHref?: string
     /**
+     * Takes the product's name to home through the host's own router, so the page is not loaded again. It is handed
+     * `homeHref` and called on an ordinary press only, a click or Enter on the link, with the browser's own
+     * navigation prevented; a press with a modifier key held or with another button (open in a new tab, a middle
+     * click) stays the browser's, as does a press something else already handled. The kit's screens know no router,
+     * so the host supplies it: `(href) => router.push(href)`. Used only with `homeHref`; left out, the link is the
+     * plain one and loads the page.
+     */
+    onHome?: (href: string) => void
+    /**
      * The link's accessible name, from the app's catalog. Needed when `appName` is a logo with no text of its own; left
      * out, the link is named by the name's own text. It has no default: one framework catalog cannot name two products.
      * Used only with `homeHref`. With a name that shows text, leave it out or start it with that text, so the link's name
@@ -53,6 +62,14 @@ export interface AppHeaderProps extends Pick<MantineStyleProps, 'bg' | 'c' | 'p'
 
 /** Lays a part out in a row; not the look, so `bare` keeps it (`styles` can still change it). */
 const ROW: CSSProperties = { display: 'flex', alignItems: 'center', flexWrap: 'wrap' }
+
+/** An ordinary press: the primary button, no modifier key, and nothing else has taken it. */
+function goHome(event: MouseEvent<HTMLAnchorElement>, href: string, onHome: (href: string) => void) {
+    if (event.defaultPrevented || event.button !== 0) return
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return
+    event.preventDefault()
+    onHome(href)
+}
 
 /**
  * Shell header for signed-in pages: app name left, notification bell + tenant switcher + user menu right.
@@ -76,6 +93,7 @@ export function AppHeader({
     bell,
     appName,
     homeHref,
+    onHome,
     homeLabel,
     className,
     style,
@@ -127,6 +145,7 @@ export function AppHeader({
                     ) : (
                         <a
                             href={homeHref}
+                            {...(onHome === undefined ? {} : { onClick: (event) => goHome(event, homeHref, onHome) })}
                             style={{ color: 'inherit', ...(looks('appName') ? { textDecoration: 'none' } : {}) }}
                             {...(homeLabel === undefined ? {} : { 'aria-label': homeLabel })}
                         >
