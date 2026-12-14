@@ -2618,7 +2618,9 @@ export function useTours(
     useEffect(() => {
         // A step's own move to another document (safeinsights/sssb#714): its script ended, and a moment later the page
         // that its press started loading arrives (a redirect after a form's submit, an app's assign after a click). The
-        // marker's `place` is where the script ended, so that page would come up derailed.
+        // marker's `place` is where the script ended, so that page would come up derailed. A move that a press in Next's
+        // `advance` starts is not covered: the marker is already the next step's, so the record never matches
+        // (safeinsights/sssb#760).
         //
         // A move counts as the step's own when the page starts it (its `navigate` event) while the driver drives, or
         // within the late-move window after (`justMoved`, #527, as the location poll counts one within the document).

@@ -102,11 +102,12 @@ export type TourAction =
  * How a card that shows something OUTSIDE the product (an email in someone's mail client, an outside system at work) is
  * framed as outside it: a badge (the kit's "Outside the app", which an app may reword by overriding that key in its own
  * catalog), the place it happens, and one line on what plays that part in the demo. The email and actor cards are framed
- * by default; `false` on the action drops the frame, and each key here replaces one default.
+ * by default; `false` on the action gives the card the tour's plain frame instead, and each key here replaces one default.
  */
 export interface TourOutside {
-    /** A fully-qualified key into the APP's catalog (see TourStep.textKey): where it happens. The email card's default
-     *  is the kit's "Email"; the actor card's is the card's own title. */
+    /** A fully-qualified key into the APP's catalog (see TourStep.textKey): where it happens, which heads the card's panel.
+     *  The email card's default is the kit's "Email"; the actor card's is the card's own title, which a `placeKey` then
+     *  replaces (the title is not shown). */
     placeKey?: string
     /** A fully-qualified key into the APP's catalog: what plays it in the demo. Default: the kit's generic line. */
     playedByKey?: string
@@ -131,7 +132,8 @@ export interface TourEmailMatch {
 export interface TourActorCard {
     /** The actor's id in the app's actor registry (`@sssb/app-config/actors`). */
     actor: string
-    /** A fully-qualified key into the APP's catalog (see TourStep.textKey): the card's title. */
+    /** A fully-qualified key into the APP's catalog (see TourStep.textKey): the card's title, which heads its panel unless
+     *  `outside` has a `placeKey`, whose place heads it instead. */
     titleKey: string
     /** A job kind: the card also shows the job of the kind the step's Next started, found as `showJob` finds it, live. */
     job?: string

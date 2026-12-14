@@ -583,7 +583,7 @@ handed already translated and escaped and which serves the server and the static
 
 **Tours** (`tours.ts`, `/sssb:new-tour`) drive your real screens with a ghost cursor; the actions are
 `@sssb/kit/demo-static/tour/contracts`'s `TourAction`. A `click` in a step's `script` lands early, a beat after its
-ring starts (`pressEarlyMs`, 120 ms at Normal), with the ring playing on over the result; one in an `advance` lands late,
+ring starts (`pressEarlyMs` in the kit's pace table, 120 ms at Normal, not one of `pace`'s overrides), with the ring playing on over the result; one in an `advance` lands late,
 after the ring and a pause (about 1.1 s), so the viewer registers it before the page changes; `['click', selector, {
 lands: 'early' | 'late' }]` overrides the phase for that click, and the rest after it (`clickRestMs`) counts from the
 press either way. While a tour replays for Back, or Next is pressed mid-type, a `type` action sets the whole value at
@@ -609,11 +609,13 @@ line (with none, it has none). Your own page starts a tour with `startTour(id)` 
 hides the Simulator's pill while the tour runs (the tour bar's Simulator button opens the panel). While a tour runs, a
 shield keeps the viewer's clicks and keys off the app and the panel: a click on what the step's Next would click is
 Next, any other (on a card or its backdrop too) asks whether to leave, Enter is Next and Esc offers to leave; a test of
-your own that clicks the app mid-tour must leave the tour first (`tour-exit`). No card has a button: the tour bar's Next
+your own that clicks the app mid-tour must leave the tour first (`tour-exit`). No stage card has a button (the guard's prompt keeps its two): the tour bar's Next
 (`tour-next`) alone moves a tour, holds the focus while a card is up, and says what comes next: Start on the intro page
 (or the intro's `nextKey`), a step's own `nextKey`, Finish on the last step, else Next (and Next while the tour is off
 its path, where it brings the story back). While the tour moves the page, the bar carries `data-driving="true"`: through
-a step's wait for its light, its script, Next's advance and a Back replay, and it is gone once the tour is at rest. A
+a step's wait for its light, its script, Next's advance, a Back replay and a press that loads another document, and it
+is gone once the step's script is done, though a light judged after the script may still be scrolling into view and
+fading in. A
 spec of yours that clicks the page, or reads `data-step-misses` for a step's own script, waits for it to clear first
 (`await expect(page.getByTestId('tour-bar')).not.toHaveAttribute('data-driving', /.*/)`); a step whose light is judged
 after its script can still record a miss a moment later, so wait for `tour-spotlight` (or the miss) before reading the
@@ -636,7 +638,8 @@ email and actor cards show something outside your product, so each wears the str
 its label is the "Outside the app" badge, and its panel is headed by the place (the email's "Email", the actor's
 title) with a line on what plays it in the demo; an actor card's job sits under it in a second, plain frame. The outside
 frame is on unless the action says `outside: false`, which gives the card the plain frame; `outside: { placeKey,
-playedByKey }` rewords the place or the line from your catalog, and overriding the kit's `simulator.tourOutsideBadge`
+playedByKey }` rewords the place or the line from your catalog (an actor card's place is its heading, so with a `placeKey` its
+`titleKey` is not shown), and overriding the kit's `simulator.tourOutsideBadge`
 in your own catalog names your product in the badge. The frame never scrolls: where the screen leaves too little room,
 the panel scrolls inside it. The email card also takes `show: { sent: false, banner: false }` to drop its Sent time and
 its "simulated email" banner, and prints To (and From) as `Name <address>`; its body fills its panel. The frames are

@@ -1,5 +1,6 @@
 ---
 '@sssb/kit': minor
+'@sssb/create': minor
 ---
 
 ### The header's name can go home through the app's router, and a demo page can leave out the security screen's link

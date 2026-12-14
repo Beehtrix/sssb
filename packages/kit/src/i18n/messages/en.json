@@ -410,7 +410,7 @@
         "tourCastCurrent": "Now",
         "tourIntroStart": "Start",
         "tourIntroLength": "{count, plural, one {# step} other {# steps}}",
-        "tourIntroHow": "The button at the end of the bar moves the tour on and says what it does; Back goes back, and Esc leaves the tour. Nothing changes in the app until you press it.",
+        "tourIntroHow": "The button at the end of the bar moves the tour on and says what it does; Back goes back, and Esc offers to leave the tour. Nothing changes in the app until you press it.",
         "tourEmailBanner": "Simulated email · demo only",
         "tourEmailTo": "To",
         "tourEmailFrom": "From",
