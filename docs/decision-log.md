@@ -15150,7 +15150,7 @@ with a miss on a slow machine: `reveal.ts`'s `settle()` treated a smooth scroll 
 or not, so two still frames before a late start answered "rested", `moveInto` skipped its jump, and the target was judged
 below the fold (`(under the tour bar)`). Reproduced on the showcase's light-first step under a CDP CPU throttle: the
 light's smooth scroll showed its first movement after about 25 ms unthrottled, 50 ms at 6x, 100 ms at 10x, 260 ms at 20x
-and 410 ms at 30x (always the second or third frame). The step missed the card in every run at 20x (5 of 5) and at 30x
+and 410 ms at 30x (always the second or third frame). The step missed the card in every run at 20x (6 of 6) and at 30x
 (1 of 1), and in 12 of 20 runs at 10x.
 
 - **The settle rule, not a longer bound.** A smooth scroll counts as started only once the target has moved; before
