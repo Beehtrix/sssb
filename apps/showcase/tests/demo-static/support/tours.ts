@@ -42,10 +42,10 @@ export async function startTour(page: Page, { id, speed = 'fast', problems = fal
 }
 
 /** The Simulator's panel open on its Tours tab. */
-async function openToursTab(page: Page) {
+async function openToursTab(page: Page, timeout?: number) {
     const tab = page.getByTestId('simulator-tab-tours')
-    if (!(await tab.isVisible())) await page.getByTestId('simulator-pill').click()
-    await tab.click()
+    if (!(await tab.isVisible())) await page.getByTestId('simulator-pill').click({ timeout })
+    await tab.click({ timeout })
 }
 
 export interface OnStepOptions {
@@ -87,7 +87,9 @@ async function readMisses(locator: Locator): Promise<string> {
     const found = await locator
         .evaluate(
             (element) => {
-                const count = Number(element.getAttribute('data-misses') ?? element.getAttribute('data-step-misses'))
+                const attribute = element.getAttribute('data-misses') ?? element.getAttribute('data-step-misses')
+                if (attribute === null) return null
+                const count = Number(attribute)
                 const texts = [
                     ...element.querySelectorAll('[data-testid="tour-miss"], [data-testid="tour-report-miss"]'),
                 ]
@@ -97,7 +99,7 @@ async function readMisses(locator: Locator): Promise<string> {
             { timeout: 1_000 },
         )
         .catch(() => null)
-    if (!found) return 'the element is not there'
+    if (!found) return 'the element is not there, or carries no misses count'
     if (found.count === 0) return 'no misses'
     return `${found.count} miss(es): ${found.texts.length > 0 ? found.texts.join(' | ') : '(not named: "Show tour problems" is off)'}`
 }
@@ -111,17 +113,20 @@ async function readMisses(locator: Locator): Promise<string> {
 export async function expectNoMisses(locator: Locator, message?: string) {
     try {
         await expect.poll(() => readMisses(locator), { message, timeout: 10_000 }).toBe('no misses')
-    } catch {
-        // The first look failed, so the run is failing: now it is worth turning the problems on and looking again.
+    } catch (error) {
+        // The first look failed, so the run is failing: turn the problems on and read what they say, once. The failure
+        // is the first one's; this look only adds the texts (it never lets the check pass after its time ran out).
         await showProblems(locator.page())
-        await expect.poll(() => readMisses(locator), { message, timeout: 2_000 }).toBe('no misses')
+        const now = await readMisses(locator)
+        if (now === 'no misses') throw error
+        await expect(now, message).toBe('no misses')
     }
 }
 
 /** "Show tour problems" on, from the Simulator's panel. The texts are held in the run's state, so the switch names them live. */
 async function showProblems(page: Page) {
     try {
-        await openToursTab(page)
+        await openToursTab(page, 3_000)
         await page.getByTestId('tour-problems').setChecked(true, { timeout: 3_000 })
     } catch {
         // The panel is not reachable (a spec that took it away): the failure then names the count alone.
