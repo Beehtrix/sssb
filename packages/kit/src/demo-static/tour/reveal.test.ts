@@ -787,10 +787,14 @@ describe("an app's fixed and sticky bars", () => {
         withBar(76)
         document.elementsFromPoint = rows()
         const target = placed(() => rectOf(viewport() - 40, 40))
-        const scroll = vi.fn()
-        target.scrollIntoView = scroll
+        const behaviors: Array<ScrollBehavior | undefined> = []
+        target.scrollIntoView = ((options: ScrollIntoViewOptions) => {
+            behaviors.push(options.behavior)
+        }) as typeof target.scrollIntoView
         expect((await reveal(target)).coveredBy).toBe('bar')
-        expect(scroll).toHaveBeenCalledTimes(1)
+        // One move: its smooth scroll never moved the target, so it ended in a jump (safeinsights/sssb#734), and no
+        // second move followed.
+        expect(behaviors).toEqual(['smooth', 'auto'])
     })
 
     it('counts a footer over a target with no width (an anchor), and still a header under a backdrop that is not its layer', () => {

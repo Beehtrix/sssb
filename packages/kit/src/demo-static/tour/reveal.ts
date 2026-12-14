@@ -11,8 +11,9 @@ import { driverSpeed, prefersReducedMotion, tourPace } from './pace'
  * nothing of it. A target already inside the band does not scroll. Otherwise there is ONE move (`moveInto`), and a second
  * only when the first brought a pinned box over the target (a form's footer that sticks once the form is in view):
  * `scrollIntoView` with a temporary `scroll-margin` that keeps it clear of both edges, `block: 'nearest'` when it fits
- * the band and `'start'` when it is taller, and then a wait for the scroll to settle (the target's rect still for two
- * frames, or `scrollend`, capped by the pace table's `scrollSettle`, real time).
+ * the band and `'start'` when it is taller, and then a wait for the scroll to settle (once the target's rect has moved,
+ * still for two frames, or `scrollend`, capped by the pace table's `scrollSettle`, real time). A smooth scroll that has
+ * not moved the target within a start bound, or is still under way at the cap, ends in a jump to where it was going.
  *
  * A target still mostly hidden after its moves is COVERED (`RevealResult.coveredBy`), which the caller records as a miss
  * named for what covers it (`coveredMiss`): a viewer cannot see what the tour does there (a button stuck to the bottom
@@ -383,28 +384,46 @@ const nextFrame = () =>
         else setTimeout(resolve, 16)
     })
 
-/** How long a smooth scroll may take to show its first movement before a still rect counts as rest. */
-const SMOOTH_START_MS = 150
+/**
+ * How long, in real time, a smooth scroll may take to show its first movement (safeinsights/sssb#734). Chromium's shows
+ * it on the second or third frame after the call: measured 2026-12-14 on the showcase's light-first step, about 25 ms
+ * unthrottled, 50 ms at a 6x CPU throttle, 100 ms at 10x, 260 ms at 20x and 410 ms at 30x. A scroll that has not moved
+ * by then is not waited for: the reveal jumps instead (`moveInto`).
+ */
+const SMOOTH_START_MS = 500
+
+/** Where an element is, both ways: a reveal may move it only sideways. */
+interface Spot {
+    top: number
+    left: number
+}
+
+function spotOf(target: Element): Spot {
+    const rect = target.getBoundingClientRect()
+    return { top: rect.top, left: rect.left }
+}
+
+const differs = (a: Spot, b: Spot) => Math.abs(a.top - b.top) >= 0.5 || Math.abs(a.left - b.left) >= 0.5
 
 /**
  * Wait for a scroll to come to rest: the target's rect still for two frames, or `scrollend`, or the real-time cap. A
- * smooth scroll may not move the page for its first frames, so until the rect has moved (or `SMOOTH_START_MS` has gone
- * by) neither stillness nor a `scrollend` (which may be another scroll's) counts. Answers false when the cap ended the
- * wait with the scroll still under way (a long smooth scroll on a slow machine), true otherwise.
+ * smooth scroll may not move the page for its first frames, so it counts as started only once the rect has moved: before
+ * that, neither stillness nor a `scrollend` (which may be another scroll's) is rest. Answers false when the wait ended
+ * with the scroll not at rest: it showed no movement within `SMOOTH_START_MS` (a smooth scroll that starts late on a
+ * loaded machine, or one that cannot move the target), or the cap ran out with it still under way (a long smooth scroll
+ * on a slow machine). True otherwise. `first` is where the target was before the scroll was asked for.
  */
-async function settle(target: Element, smooth: boolean, hurry: () => boolean): Promise<boolean> {
+async function settle(
+    target: Element,
+    smooth: boolean,
+    hurry: () => boolean,
+    first: Spot = spotOf(target),
+): Promise<boolean> {
     const from = Date.now()
     const cap = from + tourPace().scrollSettle
-    // Where it is, both ways: a reveal may move it only sideways.
-    const at = () => {
-        const rect = target.getBoundingClientRect()
-        return { top: rect.top, left: rect.left }
-    }
-    const differs = (a: { top: number; left: number }, b: { top: number; left: number }) =>
-        Math.abs(a.top - b.top) >= 0.5 || Math.abs(a.left - b.left) >= 0.5
-    const first = at()
+    const at = () => spotOf(target)
     let moved = false
-    const started = () => moved || !smooth || Date.now() - from >= SMOOTH_START_MS
+    const started = () => moved || !smooth
     let ended = false
     const onEnd = () => {
         if (started()) ended = true
@@ -422,6 +441,8 @@ async function settle(target: Element, smooth: boolean, hurry: () => boolean): P
             still = differs(now, last) ? 0 : still + 1
             last = now
             if (still >= 2 && started()) return true
+            // No movement yet, this late: not at rest, so the caller jumps and judges where the move ends.
+            if (!started() && Date.now() - from >= SMOOTH_START_MS) return false
         }
         return ended
     } finally {
@@ -483,10 +504,13 @@ async function moveInto(
                 inline: 'nearest',
                 behavior,
             })
+        // Where it was before the move: a scroll that has already moved it by the first frame has started.
+        const before = spotOf(el)
         move(instant ? 'auto' : 'smooth')
-        const rested = await settle(el, !instant, hurry)
-        // Hurried mid-scroll, or still under way when the wait's cap ran out (a long smooth scroll on a slow machine):
-        // jump to where the scroll was going, and settle that, so what is judged is where the move ends, not a frame of it.
+        const rested = await settle(el, !instant, hurry, before)
+        // Hurried mid-scroll, not yet moving by the start bound (a smooth scroll that starts late on a loaded machine), or
+        // still under way when the wait's cap ran out (a long smooth scroll on a slow machine): jump to where the scroll
+        // was going, and settle that, so what is judged is where the move ends, not a frame of it or of the page before it.
         if (!instant && (hurry() || !rested)) {
             move('auto')
             await settle(el, false, () => false)
