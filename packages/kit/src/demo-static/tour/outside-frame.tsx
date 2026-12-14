@@ -37,6 +37,12 @@ export function OutsideBadge({ outside, id }: { outside: OutsideView; id: string
                 borderRadius: 999,
                 padding: '2px 10px',
                 letterSpacing: 0.5,
+                // One line in the frame's 40 px edge, however long an app's own wording is: it never spills into the panel.
+                display: 'inline-block',
+                maxWidth: '100%',
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
             }}
         >
             {outside.badge}

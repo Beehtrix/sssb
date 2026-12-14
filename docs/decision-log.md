@@ -15336,7 +15336,12 @@ open questions: the actor's job goes in a second plain frame, `dialog-*` style t
     - Rejected: a grey frame near `dialog-border`, which is what an app's own dialog edge looks like: the reproduction in
       #677 would still not tell them apart.
 - **The actor's job frame is labelled as the job** (`simulator.tourActorJob`, "The job it is working"), not "Guided tour".
-  The label says what the frame holds, and the job is the app's own work, not the tour speaking.
+  The label says what the frame holds, and the job is the app's own work, not the tour speaking. On a short screen both
+  frames shrink and each panel scrolls; the job's panel is a Tab stop while it does, as the main one is.
+    - Rejected: holding the job's frame at its full size, which on a short screen (844 by 390) leaves the log's frame
+      almost no room.
+- **The 10 px between the actor's two frames is part of the card**: a press there asks after the card's delay, as a
+  press on a frame's edge does, not at once as a press on the backdrop does. It lies inside the dialog's box.
 - **The email under `outside: false`** wears the plain frame, headed by the kit's `simulator.tourOutsidePlaceEmail`
   ("Email"), the same word the outside frame's place uses by default. `simulator.tourEmailTitle` is removed, as the plan
   says. `TourActorCard.titleKey` stays required this release (the plan's decision): it heads the plain frame, and is the

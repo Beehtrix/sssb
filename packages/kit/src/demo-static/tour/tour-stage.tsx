@@ -334,7 +334,7 @@ function selectsIn(card: HTMLElement | null): boolean {
 export const DOUBLE_PRESS_MS = 300
 
 /** Whether a box's content is taller than the box, followed as either changes size. */
-function useScrolls(ref: RefObject<HTMLElement | null>, watch: boolean): boolean {
+export function useScrolls(ref: RefObject<HTMLElement | null>, watch: boolean): boolean {
     const [scrolls, setScrolls] = useState(false)
     useLayoutEffect(() => {
         const node = ref.current
@@ -702,7 +702,6 @@ export function TourDialog({
                         flexDirection: 'column',
                         gap: FRAME_EDGE,
                         color: tourToken('dialog-fg'),
-                        outline: 'none',
                     }}
                 >
                     <TourFrame

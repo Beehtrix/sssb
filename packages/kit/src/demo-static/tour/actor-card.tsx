@@ -7,7 +7,7 @@ import type { ActorLogEntry } from '../../components/simulator/actor-runtime'
 import type { WorldJobLike } from '../../components/simulator/jobs-app'
 import { useFollowEnd } from './follow-end'
 import { colorAlpha, tourToken } from './tokens'
-import { framePanelStyle, type OutsideView, STAGE_Z, StageJob, TourDialog, TourFrame } from './tour-stage'
+import { framePanelStyle, type OutsideView, STAGE_Z, StageJob, TourDialog, TourFrame, useScrolls } from './tour-stage'
 
 /**
  * The log's height, from the card's first moment: the card does not grow as lines arrive (safeinsights/sssb#675). About
@@ -81,6 +81,10 @@ export function TourActorCard({
     const logLabelId = useId()
     const jobLabelId = useId()
     const logRef = useRef<HTMLDivElement | null>(null)
+    // The job's panel scrolls on a short screen, as the main one does: a Tab stop while it does, so a keyboard reaches its
+    // first lines too.
+    const jobPanelRef = useRef<HTMLDivElement | null>(null)
+    const jobScrolls = useScrolls(jobPanelRef, job !== null)
     const last = entries.at(-1)
     // The newest line, not the number of them: a long log drops its oldest line as each new one comes.
     useFollowEnd(logRef, last ? `${entries.length}|${last.at}|${last.note ?? last.line}` : '')
@@ -102,7 +106,12 @@ export function TourActorCard({
             below={
                 job ? (
                     <TourFrame label={t('tourActorJob')} labelId={jobLabelId} testId="tour-stage-actor-job-frame">
-                        <Box style={framePanelStyle(false)}>
+                        <Box
+                            ref={jobPanelRef}
+                            data-testid="tour-stage-actor-job-panel"
+                            tabIndex={jobScrolls ? 0 : undefined}
+                            style={framePanelStyle(false)}
+                        >
                             <StageJob job={job} labelledBy={jobLabelId} />
                         </Box>
                     </TourFrame>

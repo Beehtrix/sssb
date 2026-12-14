@@ -44,6 +44,10 @@ describe('the outside frame', () => {
         expect(badge.textContent).toBe('Outside the app')
         expect(badge.style.background).toContain('var(--sssb-tour-outside-badge-bg, #7048e8)')
         expect(badge.style.color).toBe('var(--sssb-tour-outside-badge-fg, #ffffff)')
+        // One line in the frame's edge, cut with an ellipsis, however long an app's own wording is.
+        expect(badge.style.whiteSpace).toBe('nowrap')
+        expect(badge.style.textOverflow).toBe('ellipsis')
+        expect(badge.style.maxWidth).toBe('100%')
     })
 
     it('heads the panel with the place, which names the dialog, and what plays it under it', async () => {

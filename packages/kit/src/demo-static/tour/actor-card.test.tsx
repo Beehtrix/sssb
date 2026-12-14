@@ -81,6 +81,26 @@ describe('TourActorCard', () => {
         expect(byTestId('tour-stage-actor-job-frame-label')?.textContent).toBe(enFramework.simulator.tourActorJob)
     })
 
+    it("makes the job's panel a Tab stop only while it scrolls, as a short screen makes it", async () => {
+        await render()
+        expect(byTestId('tour-stage-actor-job-panel')!.getAttribute('tabindex')).toBeNull()
+        await act(async () => root?.unmount())
+        root = null
+        document.body.replaceChildren()
+        const scrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight')
+        const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight')
+        // happy-dom has no layout: a panel taller than its box, as a browser would measure it.
+        Object.defineProperty(Element.prototype, 'scrollHeight', { configurable: true, get: () => 400 })
+        Object.defineProperty(Element.prototype, 'clientHeight', { configurable: true, get: () => 150 })
+        try {
+            await render()
+            expect(byTestId('tour-stage-actor-job-panel')!.getAttribute('tabindex')).toBe('0')
+        } finally {
+            if (scrollHeight) Object.defineProperty(Element.prototype, 'scrollHeight', scrollHeight)
+            if (clientHeight) Object.defineProperty(Element.prototype, 'clientHeight', clientHeight)
+        }
+    })
+
     it('has no second frame when it shows no job', async () => {
         await render({ job: null })
         expect(byTestId('tour-stage-actor-job-frame')).toBeNull()

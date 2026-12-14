@@ -92,6 +92,11 @@ describe('TourDialog as a frame (safeinsights/sssb#677)', () => {
         expect(byTestId('tour-stage-test-panel')!.style.overflowY).toBe('auto')
     })
 
+    it('leaves a modal its focus ring: the dialog is where the focus rests when its control goes', async () => {
+        await render()
+        expect(byTestId('tour-stage-test')!.style.outline).toBe('')
+    })
+
     it('is named by its label and its heading together', async () => {
         await render()
         const card = byTestId('tour-stage-test')!
