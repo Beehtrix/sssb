@@ -2450,10 +2450,16 @@ export function useTours(
         // it would do next would land on the document being replaced, and its marker already says where to carry on. (A
         // `beforeunload` that then does not unload, a replayed link answered with a download, leaves the veil up; Exit ends
         // the tour.)
+        // The stop waits for a microtask (safeinsights/sssb#723): a press on a link to another document starts the unload
+        // inside the press, before the press returns, and the driver records the press (the marker's `ran`, `navigated`)
+        // right after it, in the same task. Stopped at once, the replay lost that record, and every page the link loaded
+        // pressed it again. A microtask still runs before anything the replay awaits.
         if (!worldSurvivesReload || replayTo === null) return
         const stop = () => {
-            runTokenRef.current += 1
-            cancelScript()
+            queueMicrotask(() => {
+                runTokenRef.current += 1
+                cancelScript()
+            })
         }
         window.addEventListener('beforeunload', stop)
         window.addEventListener('pagehide', stop)
