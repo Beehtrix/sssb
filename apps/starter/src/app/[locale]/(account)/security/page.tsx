@@ -1,6 +1,6 @@
 import type { Route } from 'next'
 import { setRequestLocale } from 'next-intl/server'
-import { redirect } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { auth, isSimulated } from '@sssb/kit/adapters/index'
 import { sameOriginPath } from '@sssb/kit/core/same-origin-path'
 import { SecurityGlue } from './security-glue'
@@ -29,16 +29,19 @@ export default async function SecurityPage({
     const person = user ?? pending
     if (!person) redirect(`/${locale}${auth.signInPath()}` as Route)
     const { returnTo } = await searchParams
-    // Where `returnTo` says the person is going: a path on this origin, but not this page, whose Continue would stay here.
-    const named = sameOriginPath(returnTo)
-    const wayOn = named === null || named.split(/[?#]/, 1)[0] === `/${locale}/security` ? undefined : named
-    // Only a pending person is on the way somewhere: a path on this origin, else the dashboard. The address carries it,
-    // so that once their session counts the page, framed and mounted again, still offers the way on (`continueTo`). The
-    // dashboard's path is checked as `returnTo` is, so an address it would not pass never sends the page to itself.
+    // The way home, checked as `returnTo` is: a locale it does not pass is no page of this app's (the locale layout
+    // answers the same), so the page never offers, or redirects to, an address the check would refuse.
     const home = `/${locale}/dashboard`
-    if (pending && wayOn === undefined && sameOriginPath(home) !== null) {
-        redirect(`/${locale}/security?returnTo=${encodeURIComponent(home)}` as Route)
-    }
+    if (sameOriginPath(home) === null) notFound()
+    // Where `returnTo` says the person is going: a path on this origin, but not this page (in any case, with or without a
+    // trailing slash), whose Continue would stay here.
+    const named = sameOriginPath(returnTo)
+    const namedPath = named?.split(/[?#]/, 1)[0]?.toLowerCase()
+    const thisPage = `/${locale}/security`.toLowerCase()
+    const wayOn = named === null || namedPath === thisPage || namedPath === `${thisPage}/` ? undefined : named
+    // Only a pending person is on the way somewhere: a path on this origin, else the dashboard. The address carries it,
+    // so that once their session counts the page, framed and mounted again, still offers the way on (`continueTo`).
+    if (pending && wayOn === undefined) redirect(`/${locale}/security?returnTo=${encodeURIComponent(home)}` as Route)
     const target = pending ? (wayOn ?? home) : undefined
     // A signed-in person may be on the way back from here: the same path check, and no default, since nothing says so.
     const continueTo = user ? wayOn : undefined

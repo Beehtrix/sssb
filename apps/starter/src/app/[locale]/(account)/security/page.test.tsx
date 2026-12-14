@@ -28,6 +28,9 @@ vi.mock('next/navigation', () => ({
         h.redirect(to)
         throw new Error('NEXT_REDIRECT')
     },
+    notFound: () => {
+        throw new Error('NEXT_NOT_FOUND')
+    },
 }))
 vi.mock('next-intl/server', () => ({ setRequestLocale: () => {} }))
 
@@ -69,6 +72,8 @@ describe('the security page', () => {
             // This page itself: its Continue would stay here.
             '/en/security',
             '/en/security?returnTo=%2Fen%2Fprofile',
+            '/en/security/',
+            '/EN/Security',
         ]) {
             const shown = await page(returnTo)
             expect(shown.props.continueTo, String(returnTo)).toBeUndefined()
@@ -94,12 +99,11 @@ describe('the security page', () => {
         }
     })
 
-    test('never sends a pending person to an address it would send on again, whatever the locale holds', async () => {
+    test('answers not-found for a locale whose way home no path check passes, and offers or redirects to nothing', async () => {
         h.pendingSecondFactor.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
-        // A locale whose dashboard path is not one `sameOriginPath` passes: no redirect, and the dashboard as the way on.
-        const shown = await page(undefined, 'a b')
+        await expect(page(undefined, 'a b')).rejects.toThrow('NEXT_NOT_FOUND')
+        await expect(page(undefined, '\\evil.example')).rejects.toThrow('NEXT_NOT_FOUND')
         expect(h.redirect).not.toHaveBeenCalled()
-        expect(shown.props.returnTo).toBe('/a b/dashboard')
     })
 
     test('in real mode hands the real screen the same: continueTo for a signed-in person, returnTo for a pending one', async () => {

@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import ts from 'typescript'
 import { describe, expect, test, vi } from 'vitest'
@@ -60,21 +59,39 @@ describe('frameGlueProps', () => {
      */
     test("reads nothing but the caller's own teams and the seed's tenants, which the authorization scan cannot see", () => {
         const file = path.join(__dirname, 'frame-glue-props.tsx')
-        const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+        // A program of this one file, with no lib and nothing resolved: a name declared in the file (an import's binding
+        // included) resolves to its declaration here, and a global resolves to nothing.
+        const program = ts.createProgram([file], { noLib: true, noResolve: true, jsx: ts.JsxEmit.Preserve, types: [] })
+        const checker = program.getTypeChecker()
+        const source = program.getSourceFile(file)
+        if (source === undefined) throw new Error(`cannot read ${file}`)
         const imported: string[] = []
         const authUses: string[] = []
         const escapes: string[] = []
-        // Globals and members that reach a module, the network or code by another road than an import.
-        const ESCAPES = new Set([
-            'require',
-            'fetch',
-            'process',
-            'globalThis',
-            'eval',
-            'Function',
-            'constructor',
-            '__proto__',
-        ])
+        // The scan's rule for a page that reads nothing: every name it uses is declared in the file, but these inert
+        // values; anything else (`fetch`, `process`, `global`, `Reflect`, `Object`, `require`, `module`, …) reaches a module,
+        // the network or another org's rows by some other road than an import, so none is used here. Members are named,
+        // never computed, so no key built at run time reaches past what this test reads.
+        const INERT = new Set(['undefined'])
+        const declaredHere = (name: ts.Identifier): boolean => {
+            const symbol = ts.isShorthandPropertyAssignment(name.parent)
+                ? checker.getShorthandAssignmentValueSymbol(name.parent)
+                : checker.getSymbolAtLocation(name)
+            return symbol?.declarations?.some((declaration) => declaration.getSourceFile() === source) === true
+        }
+        /** A name that refers to a value: not a member's or a key's name, not a type, not an intrinsic JSX tag. */
+        const isReference = (name: ts.Identifier): boolean => {
+            const parent = name.parent
+            if (ts.isPropertyAccessExpression(parent) && parent.name === name) return false
+            if ((ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent)) && parent.name === name)
+                return false
+            if (ts.isJsxAttribute(parent) || (ts.isBindingElement(parent) && parent.propertyName === name)) return false
+            if (ts.isJsxOpeningLikeElement(parent) || ts.isJsxClosingElement(parent)) {
+                if (parent.tagName === name && /^[a-z]/.test(name.text)) return false
+            }
+            for (let at: ts.Node = name; at !== source; at = at.parent) if (ts.isTypeNode(at)) return false
+            return true
+        }
         const visit = (node: ts.Node): void => {
             if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
                 const from = node.moduleSpecifier.text
@@ -111,9 +128,18 @@ describe('frameGlueProps', () => {
             if (ts.isExportDeclaration(node) && node.moduleSpecifier)
                 imported.push(`(re-export) ${node.getText(source)}`)
             if (ts.isMetaProperty(node)) escapes.push(node.getText(source))
-            if (ts.isIdentifier(node) && ESCAPES.has(node.text)) escapes.push(node.text)
+            if (ts.isIdentifier(node) && isReference(node) && !declaredHere(node) && !INERT.has(node.text)) {
+                escapes.push(node.text)
+            }
+            if (ts.isElementAccessExpression(node) && !ts.isLiteralExpression(node.argumentExpression)) {
+                escapes.push(`[${node.argumentExpression.getText(source)}]`)
+            }
+            if (ts.isPropertyAccessExpression(node) && ['constructor', '__proto__'].includes(node.name.text)) {
+                escapes.push(node.name.text)
+            }
             if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
-                if (ESCAPES.has(node.argumentExpression.text)) escapes.push(node.argumentExpression.text)
+                if (['constructor', '__proto__'].includes(node.argumentExpression.text))
+                    escapes.push(node.argumentExpression.text)
             }
             if (ts.isIdentifier(node) && node.text === 'auth') {
                 const access = node.parent
