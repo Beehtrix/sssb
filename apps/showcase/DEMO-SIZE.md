@@ -31,6 +31,14 @@ stops turns it red.
 
 ## Changes
 
+- **2026-12-14, 1161000 → 1194000**, for the guided tour's changes (`int-tour-changes`, raised in its last slice,
+  `tour-changes/s7-backdrop-scene`): this branch's one raise. The demo measured about 1149854 at v0.27.0 (fd40226d), where
+  the branch was cut, and 1159529 at the end: 1154249 after the bar alone moving a tour (#664) and the press timing
+  (#672, #670), the largest part; 1155048 after the light's settle (#734); 1156002 after the cards as frames (#677);
+  1157264 after the replay fixes and the home link; and 1159529 after the one held backdrop and the switch scene (#674,
+  #678, #679), +2265 of it. Tried first: nothing new is imported (the tiles' rows use the overlay's own media hook rather
+  than `@mantine/hooks`), and the backdrop is a component of the stage, not a module. 1194000 is 2.97% over 1159529
+  (34471 bytes of room), and below the unpruned demo, 1298638.
 - **2026-12-12, 1126000 → 1161000**, for the tour's actor card and pace (`tour/s6-actor-pace`, on
   `int-tour-polish`): that branch's second raise, which is what this file's one-raise rule answers.
 - **2026-12-12, 1092000 → 1126000**, for the tour's chrome (`tour/s1-chrome`, on `int-tour-polish`).
