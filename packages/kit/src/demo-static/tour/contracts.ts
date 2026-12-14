@@ -23,7 +23,12 @@
 export type TourAction =
     /** Glide the ghost cursor to an element (scrolls it into view first). */
     | ['move', string]
-    /** Move, ripple, pause, then fire a REAL click — React handles it exactly like a user's. */
+    /**
+     * Move, ripple, then fire a REAL click — React handles it exactly like a user's. A click in a step's `script` lands
+     * early, a beat after the ring starts, so the ring plays on over what the press did; a click in its `advance` lands
+     * late, after the ring and a pause, so the viewer registers it before the page changes. The optional third item
+     * (`{ lands: 'early' | 'late' }`) overrides that for this click.
+     */
     | ['click', string, { lands?: 'early' | 'late' }?]
     /** Move, focus, hide the cursor, and type character by character (native setter + input event, so
      *  controlled components update). */
@@ -157,7 +162,10 @@ export interface TourIntro {
     /** A fully-qualified key into the APP's catalog (see TourStep.textKey): what the viewer is about to watch. `<b>` is
      *  supported, as in narration. */
     textKey: string
-    /** PLACEHOLDER (S3 writes this comment): the bar's label for Start on the opening page. */
+    /**
+     * A fully-qualified key into the APP's catalog (see TourStep.textKey): the label of the tour bar's Next while the
+     * opening page is up. Omit it and the kit's own wording (`simulator.tourIntroStart`) is used.
+     */
     nextKey?: string
 }
 
@@ -187,7 +195,11 @@ export interface TourStep {
     spotlight?: string
     /** Make this step a switch scene (`TourSwitchScene`): the viewer becomes `person` when they press Next. */
     switchTo?: TourSwitchScene
-    /** PLACEHOLDER (S3 writes this comment): the bar's label for Next on this step. */
+    /**
+     * A fully-qualified key into the APP's catalog (see `textKey`): the label of the tour bar's Next on this step, for a
+     * step whose Next does more than move on ("Send the invite", "Become the reviewer"). Omit it and the bar says Next,
+     * or Finish on the last step.
+     */
     nextKey?: string
 }
 
