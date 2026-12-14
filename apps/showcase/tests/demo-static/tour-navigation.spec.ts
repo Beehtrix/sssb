@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
+import { onStep, startTour } from './support/tours'
 
 /**
  * The browser's own Back mid-tour, in the `file://` demo (safeinsights/sssb#665). This demo routes by hash, so a Back is a
@@ -12,26 +13,6 @@ import { tours } from '../../src/app-config/tours'
 
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
 const tour = tours.find((candidate) => candidate.id === 'ticket-end-to-end')!
-
-async function startTicketTour(page: Page, speed: 'fast' | 'normal') {
-    await page.goto(indexUrl)
-    await page.getByTestId('simulator-pill').click()
-    await page.getByTestId('simulator-tab-tours').click()
-    if (speed === 'fast') await page.getByTestId('tour-fast').click()
-    await page.getByTestId(`tour-start-${tour.id}`).click()
-    if (tour.intro) {
-        await expect(page.getByTestId('tour-intro')).toBeVisible()
-        await page.getByTestId('tour-next').click()
-    }
-}
-
-/** The bar is on `step`, with nothing missed there, no replay's veil and no derail hint. */
-async function onStep(page: Page, step: number) {
-    await expect(page.getByTestId('tour-replay-veil')).toHaveCount(0, { timeout: 60_000 })
-    await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step), { timeout: 60_000 })
-    await expect(page.getByTestId('tour-bar'), `step ${step}: nothing missed`).toHaveAttribute('data-step-misses', '0')
-    await expect(page.getByTestId('tour-derailed'), `step ${step}: not derailed`).toHaveCount(0)
-}
 
 /**
  * The browser's Back. A Back the tour holds never commits, so Playwright's wait for it gives up: that is expected. The
@@ -46,10 +27,11 @@ test("the browser's Back mid-tour is held and asked about, and Continue keeps th
     page,
 }) => {
     test.setTimeout(120_000)
-    await startTicketTour(page, 'fast')
-    await onStep(page, 1)
+    await page.goto(indexUrl)
+    await startTour(page, { id: tour.id })
+    await onStep(page, 1, { notDerailed: true })
     await page.getByTestId('tour-next').click()
-    await onStep(page, 2)
+    await onStep(page, 2, { notDerailed: true })
     const before = page.url()
 
     // Nothing of the tour is moving the page here, so Chromium lets it hold the move.
@@ -58,20 +40,21 @@ test("the browser's Back mid-tour is held and asked about, and Continue keeps th
     expect(page.url()).toBe(before)
     await page.getByTestId('tour-guard-continue').click()
     await expect(page.getByTestId('tour-guard')).toHaveCount(0)
-    await onStep(page, 2)
+    await onStep(page, 2, { notDerailed: true })
     expect(page.url()).toBe(before)
 
     // And the story goes on as it would have.
     await page.getByTestId('tour-next').click()
-    await onStep(page, 3)
+    await onStep(page, 3, { notDerailed: true })
 })
 
 test("Leave the tour ends the tour, then makes the browser's Back the viewer asked for", async ({ page }) => {
     test.setTimeout(120_000)
-    await startTicketTour(page, 'fast')
-    await onStep(page, 1)
+    await page.goto(indexUrl)
+    await startTour(page, { id: tour.id })
+    await onStep(page, 1, { notDerailed: true })
     await page.getByTestId('tour-next').click()
-    await onStep(page, 2)
+    await onStep(page, 2, { notDerailed: true })
     const before = page.url()
 
     await browserBack(page)
@@ -84,10 +67,11 @@ test("Leave the tour ends the tour, then makes the browser's Back the viewer ask
 test("a Back during step 3's long typing ends with the page and the bar on the same step", async ({ page }) => {
     test.setTimeout(240_000)
     // At Normal, so the typing is still under way when the Back comes.
-    await startTicketTour(page, 'normal')
-    await onStep(page, 1)
+    await page.goto(indexUrl)
+    await startTour(page, { id: tour.id, speed: 'normal' })
+    await onStep(page, 1, { notDerailed: true })
     await page.getByTestId('tour-next').click()
-    await onStep(page, 2)
+    await onStep(page, 2, { notDerailed: true })
     await page.getByTestId('tour-next').click()
     await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '3')
     const body = page.getByTestId('inbound-compose-body')
@@ -99,11 +83,11 @@ test("a Back during step 3's long typing ends with the page and the bar on the s
     // finishes its typing on the page it began on. A move within the page that it could not hold is the unit tests' (derailed at once).
     await browserBack(page)
     await page.getByTestId('tour-guard-continue').click()
-    await onStep(page, 3)
+    await onStep(page, 3, { notDerailed: true })
     await expect.poll(() => body.inputValue(), { timeout: 120_000 }).toContain('re-loaded the roll')
 
     // Step 3's Next files the email, once, and step 4 finds it.
     await page.getByTestId('tour-bar-fast').click()
     await page.getByTestId('tour-next').click()
-    await onStep(page, 4)
+    await onStep(page, 4, { notDerailed: true })
 })
