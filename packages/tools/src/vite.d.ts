@@ -9,6 +9,11 @@ export interface StaticDemoOptions {
     plugins?: PluginOption[]
     /** Vite's `css` options (an app with its own PostCSS pipeline points `css.postcss` at its directory). */
     css?: CSSOptions
+    /**
+     * `false` leaves the tour engine out of the demo, for an app whose `tours` seam registers none: tens of kilobytes
+     * of the file. A tour registered with it set fails the demo when it renders, naming this option. Default `true`.
+     */
+    tours?: boolean
 }
 
 /** The static demo's whole Vite config: single-file, file://-safe, pruned, with the app's seam passed explicitly. */
