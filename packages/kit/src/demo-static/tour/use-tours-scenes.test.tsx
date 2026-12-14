@@ -1028,19 +1028,34 @@ describe('useTours, the words and the backdrop of a switch scene (safeinsights/s
 
     it('holds one backdrop from the opening page into the first scene: the page is never bright between them', async () => {
         await mount({ tourId: 'scene-words' })
-        expect(byTestId('tour-stage-backdrop')).not.toBeNull()
+        expect(byTestId('tour-stage-backdrop')!.getAttribute('data-kind')).toBe('scene')
+        // Every change the page goes through between Start and the scene, read as it happens: is the dim there?
         const seen: Array<string | null> = []
-        await act(async () => {
-            byTestId('tour-next')!.click()
-        })
-        const deadline = Date.now() + 8_000
-        while (!waiting() && Date.now() < deadline) {
+        const observer = new MutationObserver(() => {
             seen.push(byTestId('tour-stage-backdrop')?.getAttribute('data-kind') ?? null)
-            await act(() => sleep(5))
+        })
+        observer.observe(document.body, { childList: true, subtree: true, attributes: true })
+        try {
+            await act(async () => {
+                byTestId('tour-next')!.click()
+            })
+            await until(() => waiting())
+        } finally {
+            observer.disconnect()
         }
         expect(waiting()).toBe(true)
         expect(seen.length).toBeGreaterThan(0)
         expect(seen.filter((kind) => kind !== 'scene')).toEqual([])
+    })
+
+    it('lets the backdrop go when the next step shows no card first', async () => {
+        await mount({ tourId: 'opening' })
+        expect(byTestId('tour-stage-backdrop')).not.toBeNull()
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => step() === '1' && byTestId('tour-stage-backdrop') === null)
+        expect(byTestId('tour-stage-backdrop')).toBeNull()
     })
 })
 

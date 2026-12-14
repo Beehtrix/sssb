@@ -520,6 +520,7 @@ describe('the cursor and a card that is leaving (safeinsights/sssb#674)', () => 
     })
 
     it('waits no longer than its cap, whatever a hold asks', async () => {
-        expect(await pressedAfterHold(60_000)).toBe(CARD_EXIT_CAP_MS + 650 + 120)
+        // The script's first pause, then the move's wait, capped, then the rest and the press.
+        expect(await pressedAfterHold(60_000)).toBe(350 + CARD_EXIT_CAP_MS + 650 + 120)
     })
 })

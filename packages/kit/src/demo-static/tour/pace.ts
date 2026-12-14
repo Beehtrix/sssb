@@ -55,6 +55,13 @@ export interface TourPace {
     /** After a stage card arrives, before the script goes on. */
     cardDwellMs: number
     /**
+     * A stage card's fade in, and the one backdrop's when it comes up (safeinsights/sssb#674). Scaled by the speed, and none
+     * at Fast or under reduced motion (`motionMs`). The light keeps its own, shorter fade (./spotlight.tsx).
+     */
+    cardFadeInMs: number
+    /** A stage card's fade out, and the backdrop's when no card follows; the cursor waits for it before it sets off. */
+    cardFadeOutMs: number
+    /**
      * The longest, in REAL milliseconds (never scaled), a reveal waits for its scroll to settle before it goes on
      * (./reveal.ts).
      */
@@ -84,6 +91,8 @@ export const DEFAULT_PACE: Readonly<TourPace> = {
     castPickRestMs: 500,
     castAfterMs: 900,
     cardDwellMs: 900,
+    cardFadeInMs: 320,
+    cardFadeOutMs: 240,
     scrollSettle: 1_200,
 }
 
@@ -137,6 +146,16 @@ export function setDriverSpeed(scale: number) {
 /** The current speed scale: the tour stage scales its own transitions by it, so Fast is fast everywhere. */
 export function driverSpeed(): number {
     return speedScale
+}
+
+/**
+ * A motion's length as the viewer sees it: `base` scaled by the speed, and none where it would not be seen, under reduced
+ * motion or under a frame long (Fast).
+ */
+export function motionMs(base: number): number {
+    if (prefersReducedMotion()) return 0
+    const ms = base * driverSpeed()
+    return ms < 17 ? 0 : ms
 }
 
 /** The media query for a viewer who asked the system for less motion. */

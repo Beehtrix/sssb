@@ -141,6 +141,25 @@ export function setDriverPaused(value: boolean) {
     paused = value
 }
 
+/**
+ * A card leaving the stage: the cursor does not set off until it has gone (safeinsights/sssb#674), so it never glides out
+ * from under a card still fading. The engine says how long, as it takes a card down (`holdCursorFor`, its fade at the
+ * viewer's speed); a move waits that out, `CARD_EXIT_CAP_MS` in real time at most, whatever it was told.
+ */
+let cursorHeldUntil = 0
+export const CARD_EXIT_CAP_MS = 1_000
+
+/** Hold the cursor for `ms` of real time from now (a card's fade out): its next move waits until then. */
+export function holdCursorFor(ms: number) {
+    if (ms > 0) cursorHeldUntil = Math.max(cursorHeldUntil, Date.now() + ms)
+}
+
+/** Wait out a card's exit before the cursor moves, capped. */
+async function untilCardGone() {
+    const wait = Math.min(cursorHeldUntil - Date.now(), CARD_EXIT_CAP_MS)
+    if (wait > 0) await realSleep(wait)
+}
+
 /** Whether the prompt holds the scripts: a held script still counts as driving, but moves nothing. */
 export function isDriverPaused(): boolean {
     return paused
@@ -305,6 +324,8 @@ async function revealFor(ctx: ScriptContext, action: string, selector: string, e
 
 /** Glide to an element: reveal it, then move the cursor onto it. Null when it is missing or covered. */
 async function moveTo(ctx: ScriptContext, action: string, selector: string): Promise<HTMLElement | null> {
+    // A card on its way out goes first: the page under it moves, and the cursor sets off, once it has gone.
+    await untilCardGone()
     const el = await resolve(ctx, action, selector)
     if (!el || !ctx.alive()) return null
     if (!(await revealFor(ctx, action, selector, el))) return null

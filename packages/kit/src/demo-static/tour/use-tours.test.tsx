@@ -98,7 +98,7 @@ vi.mock('@sssb/app-config/tours', () => ({
             titleKey: 'probe.title',
             summaryKey: 'probe.summary',
             cast: [
-                { person: 'person-a', roleKey: 'probe.role' },
+                { person: 'person-a', roleKey: 'probe.role', showEmail: true },
                 { person: 'person-b', roleKey: 'probe.role' },
             ],
             tabs: ['people'],
@@ -875,7 +875,9 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
     it('drops the blur under reduced motion and keeps the dim', async () => {
         await mountGuarded({ reducedMotion: true })
         await viewerClick()
-        const backdrop = byTestId('tour-guard-backdrop')!
+        // The one stage backdrop dims behind the prompt (safeinsights/sssb#674): the prompt's own layer paints nothing.
+        const backdrop = byTestId('tour-stage-backdrop')!
+        expect(backdrop.getAttribute('data-kind')).toBe('dialog')
         expect(backdrop.getAttribute('data-reduced-motion')).toBe('true')
         expect(backdrop.style.backdropFilter).toBe('')
         expect(backdrop.style.background).not.toBe('')
@@ -884,7 +886,7 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
     it('blurs the page behind the prompt otherwise', async () => {
         await mountGuarded()
         await viewerClick()
-        expect(byTestId('tour-guard-backdrop')!.style.backdropFilter).toContain('blur')
+        expect(byTestId('tour-stage-backdrop')!.style.backdropFilter).toContain('blur')
     })
 
     it('shows no shield and no prompt once the tour has ended', async () => {
@@ -1703,7 +1705,9 @@ describe('useTours, the cast switcher keeps its tiles the same (safeinsights/sss
         // Every tile is set to its row's height, whoever is current (the e2e spec measures it).
         for (const person of ['person-a', 'person-b'])
             expect(byTestId(`tour-cast-${person}`)!.style.height).toBe('100%')
-        // The address reads as itself, with a place to break before the @ and each dot, and never one mid-word.
+        // An address shows only where the tour asks for it (safeinsights/sssb#679), and reads as itself there, with a place
+        // to break before the @ and each dot, and never one mid-word.
+        expect(byTestId('tour-cast-person-b')!.textContent).not.toContain('@')
         const email = [...byTestId('tour-cast-person-a')!.querySelectorAll('p')].find((node) =>
             node.textContent?.includes('@'),
         )!

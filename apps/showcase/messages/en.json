@@ -135,6 +135,7 @@
         "ticketIntro": "You are about to watch a whole product run from one file, with a simulated world around it. The dark panel on the right is the <b>Simulator</b>: the control room for that world, not part of the product. A ghost cursor drives the real screens, and you set the pace.",
         "ticketStep1": "The story starts on the support desk, so first you become <b>Dana Okoye</b>, who runs it. Becoming someone changes the world, so the bar says so: press Become Dana to switch.",
         "ticketStep1Next": "Become Dana",
+        "ticketSceneFirst": "You start as {name}, at the head of the desk",
         "ticketSwitchAdmin": "Dana Okoye runs the frontline support desk and hands out its work: the queue this story follows is the one Dana sees.",
         "ticketStep2": "Dana's desk does not open empty. Five tickets, two of them unclaimed, and <b>NW-1028</b> has been waiting four days. A demo should start inside a situation rather than build one from nothing.",
         "ticketStep3": "A support desk is really a mailbox that becomes work, and the Simulator can post mail <b>into</b> the app. This one comes from Dana's own address on purpose: a stranger's mail is filed and ignored, because writing in by email grants exactly what the screen grants. Read it, then press Next to send it.",

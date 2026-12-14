@@ -25,7 +25,7 @@ import type { WorldJobLike } from '../../components/simulator/jobs-app'
 import type { MailItem } from '../../components/simulator/mail-app'
 import { useFollowEnd } from './follow-end'
 import { OUTSIDE_FRAME_BG, OutsideBadge, OutsideHeading } from './outside-frame'
-import { prefersReducedMotion, REDUCED_MOTION_QUERY } from './pace'
+import { motionMs, prefersReducedMotion, REDUCED_MOTION_QUERY, tourPace } from './pace'
 import { tourToken } from './tokens'
 
 /**
@@ -489,8 +489,58 @@ export function framePanelStyle(grow: boolean | undefined): CSSProperties {
 }
 
 /**
- * A card over a dimmed, blurred page, drawn as a frame round one panel (`TourFrame`, safeinsights/sssb#677), with
- * anything `below` it in frames of its own. Reduced motion keeps the dim and drops the blur. Outside a stage (the guard's
+/** The kinds of card the stage backdrop is coloured by (safeinsights/sssb#678): its token is `<kind>-backdrop`. */
+export type StageKind = 'scene' | 'card' | 'dialog'
+
+/**
+ * The ONE backdrop of the stage (safeinsights/sssb#674, #678): the dim and the blur behind every card, held between two
+ * cards in a row so the page never comes back up between them, and coloured by the kind of card on top: `scene` for the
+ * opening page and a switch scene, `card` for the email, job and actor cards, `dialog` for the guard's prompt. A change
+ * of kind is a transition of its colour over the card's fade (none at Fast or under reduced motion, `motionMs`), and one
+ * blur serves all three, dropped under reduced motion. It takes no press: a press around a card lands on that card's own
+ * layer (`TourDialog`), and one while no card is up on the shield under it. The overlay mounts and fades it
+ * (./tour-overlay.tsx).
+ */
+export function StageBackdrop({ kind, zIndex }: { kind: StageKind; zIndex: number }) {
+    const reduced = usePrefersReducedMotion()
+    const tween = motionMs(tourPace().cardFadeInMs)
+    return (
+        <Box
+            aria-hidden
+            data-testid="tour-stage-backdrop"
+            data-kind={kind}
+            data-reduced-motion={reduced ? 'true' : undefined}
+            style={{
+                position: 'fixed',
+                inset: 0,
+                zIndex,
+                pointerEvents: 'none',
+                background: tourToken(`${kind}-backdrop`),
+                transition: tween > 0 ? `background-color ${tween}ms ease` : undefined,
+                backdropFilter: reduced ? undefined : 'blur(6px)',
+                WebkitBackdropFilter: reduced ? undefined : 'blur(6px)',
+            }}
+        />
+    )
+}
+
+/** Whether a media query matches, followed as the screen changes (true before the first read, as on a wide screen). */
+export function useMediaMatch(media: string): boolean {
+    const [matches, setMatches] = useState(true)
+    useEffect(() => {
+        if (typeof window.matchMedia !== 'function') return
+        const query = window.matchMedia(media)
+        const follow = () => setMatches(query.matches)
+        follow()
+        query.addEventListener('change', follow)
+        return () => query.removeEventListener('change', follow)
+    }, [media])
+    return matches
+}
+
+/**
+ * A card over the stage's dimmed, blurred page (`StageBackdrop`), drawn as a frame round one panel (`TourFrame`,
+ * safeinsights/sssb#677), with anything `below` it in frames of its own. Outside a stage (the guard's
  * prompt) it is a modal: focus moves into the card when it opens and goes back where it was when it closes. Inside one
  * (`StageCardContext`) it is a stage card, as that says, and its panel is the scroll region Tab reaches.
  */
@@ -513,7 +563,6 @@ export function TourDialog({
     const ownHeadingId = useId()
     const headingId = stage?.headingId ?? ownHeadingId
     const labelId = useId()
-    const reduced = usePrefersReducedMotion()
     const cardRef = useRef<HTMLDivElement | null>(null)
     const panelRef = useRef<HTMLDivElement | null>(null)
     const pressRef = useRef<PressStart | null>(null)
@@ -636,7 +685,6 @@ export function TourDialog({
     return (
         <Box
             data-testid={`${testId}-backdrop`}
-            data-reduced-motion={reduced ? 'true' : undefined}
             {...{ [TOUR_CONTROL_ATTR]: '' }}
             onPointerDown={(event) => {
                 swallow(event)
@@ -658,9 +706,8 @@ export function TourDialog({
                 padding: 16,
                 // The tour bar sits above the stage: the card is laid out in the room above it, in view with the bar.
                 paddingBottom: `calc(16px + var(${CLEARANCE}, 0px))`,
-                background: tourToken('dialog-backdrop'),
-                backdropFilter: reduced ? undefined : 'blur(6px)',
-                WebkitBackdropFilter: reduced ? undefined : 'blur(6px)',
+                // It paints nothing: the one stage backdrop (`StageBackdrop`, under it) dims the page, held between cards
+                // (safeinsights/sssb#674). This layer is where a press around the card lands.
             }}
         >
             {trapIfModal(
@@ -776,45 +823,147 @@ function withBreakOpportunities(text: string): ReactNode[] {
 export interface CastTile {
     person: string
     name: string
-    email: string
+    /** Their address, only where the tour asks for it (`TourCastMember.showEmail`). */
+    email?: string | undefined
     role: ReactNode
     /** The person whose world the app shows now (the Simulator's viewpoint). */
     current: boolean
 }
 
 /**
- * The cast switcher as the engine puts it on stage: the tiles, the pick, and, for a switch scene
- * (`TourStep.switchTo`), the tour's reason. `waiting` is a scene before the viewer's Next on the bar (its reason carries
- * `data-waiting`), and no cursor has moved yet. Once Next is pressed the scene stays up, its reason with it, while the
- * cursor picks the tile.
+ * The cast switcher as the engine puts it on stage: the tiles, the pick, its heading (every string resolved: a scene's
+ * own words or the kit's, which name the pick, or "Switching to …"), and, for a switch scene (`TourStep.switchTo`), the
+ * tour's reason. `waiting` is a scene before the viewer's Next on the bar (its reason carries `data-waiting`), and no
+ * cursor has moved yet. Once Next is pressed the scene stays up, its reason with it, while the cursor picks the tile.
  */
 export interface CastStageView {
     tiles: CastTile[]
     target: string
+    heading: ReactNode
     scene?: { reason: ReactNode; waiting: boolean } | undefined
 }
 
 /**
- * The cast switcher (`switchTo`): one big tile per cast member over the blurred app. The cursor picks the tile, and
- * the engine then makes the host's own switch, so the app's state matches what the viewer watched. The tiles are
- * presentational, never focusable or clickable: the tour drives them, and the guard's prompt is the viewer's way out
- * (Esc). A switch scene adds the tour's reason and marks the pick "Next"; the bar's Next makes it (safeinsights/sssb#664).
+ * The width from which a cast's tiles are columns; under it they are rows, the avatar beside the name and the part
+ * (safeinsights/sssb#679). Read by `useMediaMatch`, so the tour still ships no global CSS.
  */
-export function TourCastStage({ tiles, target, scene, onEscape }: CastStageView & { onEscape: () => void }) {
-    const t = useTranslations('simulator')
-    const next = tiles.find((tile) => tile.person === target)
-    return (
-        <TourDialog testId="tour-stage-cast" heading={t('tourCastTitle')} zIndex={STAGE_Z} onEscape={onEscape}>
-            {next ? (
-                <Text
-                    size="sm"
-                    aria-live="polite"
-                    data-testid={scene ? 'tour-scene-next' : 'tour-cast-switching'}
-                    style={{ color: tourToken('dialog-muted') }}
-                >
-                    {scene ? t('tourCastNext', { name: next.name }) : t('tourCastSwitching', { name: next.name })}
+const TILES_AS_COLUMNS = '(min-width: 600px)'
+
+/**
+ * One person's tile, in a switch scene or on the opening page: an avatar (initials and a colour from the name, drawn
+ * here: no image, no network), the name, the address where the tour asks for it, and their part. A column on a wide
+ * screen, a row under 600 px. `faded` is a person a scene does not pick: their avatar fades and their words take
+ * `dialog-muted`, never an opacity on the whole tile, which would take the words under contrast. `pick` is the one it
+ * does: a solid accent edge, of the same width as the others' edge, so nothing moves.
+ */
+function PersonTile({
+    testId,
+    name,
+    email,
+    role,
+    columns,
+    avatar,
+    pick = false,
+    faded = false,
+    current,
+    extra,
+}: {
+    testId: string
+    name: string
+    email?: string | undefined
+    role: ReactNode
+    columns: boolean
+    avatar: number
+    pick?: boolean
+    faded?: boolean
+    /** The "Now" line, on a scene's tiles: shown on the person whose world the app shows now, kept as room elsewhere. */
+    current?: { shown: boolean; testId: string; label: ReactNode } | undefined
+    extra?: Record<string, string | undefined>
+}) {
+    const words = faded ? tourToken('dialog-muted') : tourToken('dialog-fg')
+    const text = (
+        <Stack gap={2} align={columns ? 'center' : 'flex-start'} style={{ minWidth: 0 }}>
+            <Text fw={700} size="sm" data-part="name" style={{ color: words }}>
+                {name}
+            </Text>
+            {email ? (
+                // Breaks fall at the @ and the dots, a character at a time only when nothing else fits.
+                <Text size="xs" style={{ color: tourToken('dialog-muted'), overflowWrap: 'anywhere' }}>
+                    {withBreakOpportunities(email)}
                 </Text>
             ) : null}
+            <Text size="xs" data-part="role" style={{ color: words }}>
+                {role}
+            </Text>
+            {current ? (
+                <Text
+                    size="xs"
+                    fw={700}
+                    data-testid={current.testId}
+                    style={{ color: tourToken('accent'), visibility: current.shown ? 'visible' : 'hidden' }}
+                >
+                    {current.label}
+                </Text>
+            ) : null}
+        </Stack>
+    )
+    const face = (
+        <Box data-part="avatar" style={{ opacity: faded ? 0.4 : undefined, flexShrink: 0 }}>
+            <Avatar name={name} color="initials" size={avatar} radius="xl" />
+        </Box>
+    )
+    return (
+        <Box
+            data-testid={testId}
+            data-layout={columns ? 'column' : 'row'}
+            data-faded={faded ? 'true' : undefined}
+            {...extra}
+            style={{
+                display: 'flex',
+                flexDirection: columns ? 'column' : 'row',
+                alignItems: 'center',
+                gap: columns ? 6 : 12,
+                borderWidth: 1,
+                borderStyle: 'solid',
+                borderColor: pick ? tourToken('accent') : tourToken('dialog-border'),
+                borderRadius: 12,
+                padding: columns ? '14px 10px' : '8px 12px',
+                background: tourToken('tile-bg'),
+                textAlign: columns ? 'center' : 'left',
+                cursor: 'default',
+                // Every tile is as tall as the tallest, so a pick (which moves "Now" from one to another) moves nothing.
+                height: '100%',
+            }}
+        >
+            {face}
+            {text}
+        </Box>
+    )
+}
+
+/**
+ * The cast switcher (`switchTo`): one tile per cast member over the blurred app. The cursor picks the tile, and the
+ * engine then makes the host's own switch, so the app's state matches what the viewer watched. The tiles are
+ * presentational, never focusable or clickable: the tour drives them, and the guard's prompt is the viewer's way out
+ * (Esc). The heading names the pick once (safeinsights/sssb#679): a scene's own words, or the kit's ("You start as
+ * {name}" on the tour's first step, "Next, you are {name}" after), or "Switching to {name}" for a quick switch. The pick
+ * is in full strength with a solid accent edge, the others faded, and "Now" stays on the person being left. A switch
+ * scene adds the tour's reason; the bar's Next makes the pick (safeinsights/sssb#664).
+ */
+export function TourCastStage({ tiles, target, heading, scene, onEscape }: CastStageView & { onEscape: () => void }) {
+    const t = useTranslations('simulator')
+    const columns = useMediaMatch(TILES_AS_COLUMNS)
+    return (
+        <TourDialog
+            testId="tour-stage-cast"
+            heading={
+                <span aria-live="polite" data-testid={scene ? 'tour-scene-next' : 'tour-cast-switching'}>
+                    {heading}
+                </span>
+            }
+            zIndex={STAGE_Z}
+            onEscape={onEscape}
+        >
             {scene ? (
                 <Text
                     size="sm"
@@ -825,53 +974,28 @@ export function TourCastStage({ tiles, target, scene, onEscape }: CastStageView 
                     {scene.reason}
                 </Text>
             ) : null}
-            <SimpleGrid cols={Math.min(Math.max(tiles.length, 1), 3)} spacing="sm">
+            <SimpleGrid cols={columns ? Math.min(Math.max(tiles.length, 1), 3) : 1} spacing="sm">
                 {tiles.map((tile) => (
-                    <Stack
+                    <PersonTile
                         key={tile.person}
-                        align="center"
-                        gap={6}
-                        data-testid={`tour-cast-${tile.person}`}
-                        data-current={tile.current ? 'true' : undefined}
-                        // A scene marks the pick before the cursor reaches it: a dashed accent edge, the same width.
-                        data-next={scene && tile.person === target ? 'true' : undefined}
-                        style={{
-                            border: `1px ${scene && tile.person === target && !tile.current ? 'dashed' : 'solid'} ${
-                                tile.current || (scene && tile.person === target)
-                                    ? tourToken('accent')
-                                    : tourToken('dialog-border')
-                            }`,
-                            borderRadius: 12,
-                            padding: '18px 12px',
-                            background: tourToken('tile-bg'),
-                            textAlign: 'center',
-                            cursor: 'default',
-                            // Every tile is as tall as the tallest, so a pick (which moves "Now" from one to another) moves nothing.
-                            height: '100%',
+                        testId={`tour-cast-${tile.person}`}
+                        name={tile.name}
+                        email={tile.email}
+                        role={tile.role}
+                        columns={columns}
+                        avatar={columns ? 56 : 40}
+                        pick={tile.person === target}
+                        faded={tile.person !== target}
+                        current={{
+                            shown: tile.current,
+                            testId: `tour-cast-now-${tile.person}`,
+                            label: t('tourCastCurrent'),
                         }}
-                    >
-                        {/* Initials and a colour from the name, drawn here: no image, no network. */}
-                        <Avatar name={tile.name} color="initials" size={64} radius="xl" />
-                        <Text fw={700} style={{ color: tourToken('dialog-fg') }}>
-                            {tile.name}
-                        </Text>
-                        {/* Breaks fall at the @ and the dots, a character at a time only when nothing else fits. */}
-                        <Text size="xs" style={{ color: tourToken('dialog-muted'), overflowWrap: 'anywhere' }}>
-                            {withBreakOpportunities(tile.email)}
-                        </Text>
-                        <Text size="sm" style={{ color: tourToken('dialog-fg') }}>
-                            {tile.role}
-                        </Text>
-                        {/* On every tile, hidden where it does not apply: the line is room a tile always keeps. */}
-                        <Text
-                            size="xs"
-                            fw={700}
-                            data-testid={`tour-cast-now-${tile.person}`}
-                            style={{ color: tourToken('accent'), visibility: tile.current ? 'visible' : 'hidden' }}
-                        >
-                            {t('tourCastCurrent')}
-                        </Text>
-                    </Stack>
+                        extra={{
+                            'data-current': tile.current ? 'true' : undefined,
+                            'data-next': scene && tile.person === target ? 'true' : undefined,
+                        }}
+                    />
                 ))}
             </SimpleGrid>
         </TourDialog>
@@ -882,7 +1006,8 @@ export function TourCastStage({ tiles, target, scene, onEscape }: CastStageView 
 export interface IntroCastMember {
     person: string
     name: string
-    email: string
+    /** Their address, only where the tour asks for it (`TourCastMember.showEmail`). */
+    email?: string | undefined
     role: ReactNode
 }
 
@@ -898,9 +1023,9 @@ export interface TourIntroView {
 }
 
 /**
- * The opening page: the tour's title (the card's heading), its summary, its length, its cast, the app's text, and the
- * kit's line on how a tour works. The bar's Next starts the tour, labelled Start (safeinsights/sssb#664); Esc is the
- * guard's prompt, as on every stage card.
+ * The opening page: the tour's title (the card's heading), its summary, its length, its cast (as a switch scene draws
+ * it, with nobody picked), the app's text, and the kit's line on how a tour works. The bar's Next starts the tour,
+ * labelled Start (safeinsights/sssb#664); Esc is the guard's prompt, as on every stage card.
  */
 export function TourIntroCard({
     title,
@@ -911,6 +1036,7 @@ export function TourIntroCard({
     onEscape,
 }: TourIntroView & { onEscape: () => void }) {
     const t = useTranslations('simulator')
+    const columns = useMediaMatch(TILES_AS_COLUMNS)
     return (
         <TourDialog testId="tour-intro" heading={title} zIndex={STAGE_Z} onEscape={onEscape}>
             <Text size="sm" style={{ color: tourToken('dialog-muted') }}>
@@ -923,33 +1049,17 @@ export function TourIntroCard({
                 {text}
             </Text>
             {cast.length > 0 ? (
-                <SimpleGrid cols={Math.min(cast.length, 3)} spacing="sm" data-testid="tour-intro-cast">
+                <SimpleGrid cols={columns ? Math.min(cast.length, 3) : 1} spacing="sm" data-testid="tour-intro-cast">
                     {cast.map((member) => (
-                        <Stack
+                        <PersonTile
                             key={member.person}
-                            align="center"
-                            gap={4}
-                            data-testid={`tour-intro-cast-${member.person}`}
-                            style={{
-                                border: `1px solid ${tourToken('dialog-border')}`,
-                                borderRadius: 12,
-                                padding: '12px 10px',
-                                background: tourToken('tile-bg'),
-                                textAlign: 'center',
-                                height: '100%',
-                            }}
-                        >
-                            <Avatar name={member.name} color="initials" size={44} radius="xl" />
-                            <Text fw={700} size="sm" style={{ color: tourToken('dialog-fg') }}>
-                                {member.name}
-                            </Text>
-                            <Text size="xs" style={{ color: tourToken('dialog-muted'), overflowWrap: 'anywhere' }}>
-                                {withBreakOpportunities(member.email)}
-                            </Text>
-                            <Text size="xs" style={{ color: tourToken('dialog-fg') }}>
-                                {member.role}
-                            </Text>
-                        </Stack>
+                            testId={`tour-intro-cast-${member.person}`}
+                            name={member.name}
+                            email={member.email}
+                            role={member.role}
+                            columns={columns}
+                            avatar={columns ? 44 : 36}
+                        />
                     ))}
                 </SimpleGrid>
             ) : null}
