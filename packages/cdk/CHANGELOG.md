@@ -1,5 +1,11 @@
 # @sssb/cdk
 
+## 0.27.0
+
+No changes in this release.
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.27.0/docs/releases/v0.27.0.md
+
 ## 0.26.2
 
 No changes in this release.

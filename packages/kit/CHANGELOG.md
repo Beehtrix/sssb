@@ -1,5 +1,21 @@
 # @sssb/kit
 
+## 0.27.0
+
+### Minor Changes
+
+- The static demo's account pages sit in your layout, and its links follow your routes
+- SSSB's page screens sit inside your own page, and take your classes by part
+- The header's name can link home, and the static demo takes the app's own signed-out screen
+- The real-mode security page takes `continueTo`, `headingId` and the layout keys
+
+### Patch Changes
+
+- A static demo no longer carries the actor-log bus's frame transport
+- The static demo's own security address keeps its way on, and the no-tours swap writes a portable id
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.27.0/docs/releases/v0.27.0.md
+
 ## 0.26.2
 
 ### Patch Changes

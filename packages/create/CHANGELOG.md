@@ -1,5 +1,18 @@
 # @sssb/create
 
+## 0.27.0
+
+### Minor Changes
+
+- The starter frames the security page for a person who is signed in
+
+### Patch Changes
+
+- The starter's static demo leaves the tour engine out, and its budget is 1070000
+- The starter's header name links home
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.27.0/docs/releases/v0.27.0.md
+
 ## 0.26.2
 
 ### Patch Changes
