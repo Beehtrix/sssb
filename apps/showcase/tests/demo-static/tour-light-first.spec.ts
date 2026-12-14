@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
+import { expectNoMisses, onStep, runTo, startTour } from './support/tours'
 
 /**
  * A step that lights before its script (safeinsights/sssb#668). The ticket tour's second step lights the tickets card and
@@ -20,18 +21,6 @@ const TOUR = tours.find((tour) => tour.id === 'ticket-end-to-end')!
 const CARD = '[data-testid="tickets-card"]'
 const STEP = TOUR.steps.findIndex((step) => step.spotlight === CARD) + 1
 
-async function startAt(page: Page, speed: 'slow' | 'normal') {
-    await page.getByTestId('simulator-pill').click()
-    await page.getByTestId('simulator-tab-tours').click()
-    await page.getByTestId(`tour-speed-${speed}`).click()
-    await page.getByTestId('tour-problems').click()
-    await page.getByTestId(`tour-start-${TOUR.id}`).click()
-    if (TOUR.intro) {
-        await expect(page.getByTestId('tour-intro')).toBeVisible()
-        await page.getByTestId('tour-next').click()
-    }
-}
-
 /** The CPU throttle every case runs under, when one is asked for; else only the throttled case's. */
 const THROTTLE = Number(process.env.TOUR_CPU_THROTTLE) || undefined
 
@@ -40,13 +29,6 @@ const THROTTLE = Number(process.env.TOUR_CPU_THROTTLE) || undefined
 async function throttle(page: Page, rate: number) {
     const cdp = await page.context().newCDPSession(page)
     await cdp.send('Emulation.setCPUThrottlingRate', { rate })
-}
-
-/** The bar's count of what the step missed, and what it says each was (shown with "Show tour problems" on). */
-async function misses(page: Page): Promise<string> {
-    const count = await page.getByTestId('tour-bar').getAttribute('data-step-misses')
-    const named = await page.getByTestId('tour-miss').allTextContents()
-    return `${count}${named.length > 0 ? `: ${named.join('; ')}` : ''}`
 }
 
 /** Both paces, then Normal under a 20x throttle; or both paces under the throttle `TOUR_CPU_THROTTLE` asks for. */
@@ -67,18 +49,17 @@ for (const { speed, rate } of CASES) {
         // the light's scroll is still under way when the script's first action reveals the list (after the driver's
         // `runStartMs`). Without the wait, Chromium ends with the card under the bar at both paces.
         await page.addStyleTag({ content: `${CARD} { margin-top: 16000px !important; }` })
-        await startAt(page, speed)
-        for (let step = 1; step < STEP; step += 1) {
-            await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step))
-            // The step before the light, under the throttle: the light's reveal starts on a loaded machine.
-            if (rate && step === STEP - 1) await throttle(page, rate)
-            await page.getByTestId('tour-next').click()
-        }
+        await startTour(page, { id: TOUR.id, speed, problems: true })
+        await runTo(page, STEP - 1)
+        await onStep(page, STEP - 1)
+        // The step before the light, under the throttle: the light's reveal starts on a loaded machine.
+        if (rate) await throttle(page, rate)
+        await page.getByTestId('tour-next').click()
         await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(STEP), { timeout: 60_000 })
         await expect(page.getByTestId('tickets-list')).toContainText('NW-1028', { timeout: 60_000 })
         // The light, its fade and the script's expect, at the slower paces: then look. A throttled page needs longer.
         await page.waitForTimeout(rate ? 12_000 : 4_000)
-        expect(await misses(page), 'the step missed nothing').toBe('0')
+        await expectNoMisses(page.getByTestId('tour-bar'), 'the step missed nothing')
         const card = (await page.locator(CARD).boundingBox())!
         const bar = (await page.getByTestId('tour-bar').boundingBox())!
         expect(card.y, 'the card starts in the viewport').toBeGreaterThanOrEqual(0)
