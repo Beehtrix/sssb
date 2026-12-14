@@ -15400,7 +15400,8 @@ open questions: the actor's job goes in a second plain frame, `dialog-*` style t
 - **Tests.** `tour-cards.spec.ts` is rewritten to #677's done-when at 1440x900, 1280x640 and 390x844 in both languages.
   The job card has no tour in the showcase, so its frame is the unit tests' alone. Two assertions in S2's
   `tour-overlay.test.tsx` move from the card to its panel's test id, with the manager's agreement.
-- **Sizes.** The showcase's demo 1155010 (1154249 after S2: +761 bytes), the starter's 970286. Both budgets stand.
+- **Sizes.** Measured on `int-tour-changes` at b7f5ac75 (S4 merged) and on this branch merged with it: the showcase's
+  demo 1155048 before and 1156002 after (+954 bytes), the starter's 970290 before and 970286 after. Both budgets stand.
 
 ## The light's hole ends at an app's pinned footer (2026-12-14, `tour-changes/s4-light-settle`)
 
