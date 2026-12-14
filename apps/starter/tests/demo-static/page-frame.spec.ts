@@ -31,3 +31,18 @@ test("the header's product name links to the welcome route, and Tab reaches it",
         },
     })
 })
+
+test('the security page is inside the page frame once signed in', async ({ page }) => {
+    await page.goto(indexUrl)
+    await page.getByTestId('dashboard-link').click()
+    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId('user-menu').click()
+    await page.getByTestId('menu-security').click()
+    await expect(page.getByTestId('security-screen')).toBeVisible()
+    // The frame's own parts (`expectPageFrame` also reads the dashboard's greeting, which this page does not show).
+    const header = page.locator('[data-sssb-app-header]')
+    await expect(header.getByTestId('active-tenant')).toBeVisible()
+    await expect(header.getByTestId('user-menu')).toBeVisible()
+    await expect(page.getByRole('navigation').getByTestId('nav-org')).toBeVisible()
+    await expect(page.getByRole('main')).toHaveCount(1)
+})

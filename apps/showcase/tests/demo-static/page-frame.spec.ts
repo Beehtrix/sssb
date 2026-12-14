@@ -98,3 +98,17 @@ test("the header's product name links to the welcome route, and Tab reaches it",
         },
     })
 })
+
+test('the security page is inside the sidebar frame once signed in, with one landmark of each kind', async ({
+    page,
+}) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await signIn(page, 'person-admin')
+    await page.getByTestId('user-menu').click()
+    await page.getByTestId('menu-security').click()
+    await expect(page.getByTestId('security-screen')).toBeVisible()
+    await expect(page.getByTestId('app-sidebar')).toBeVisible()
+    await expect(page.getByTestId('user-menu')).toBeVisible()
+    await expect(page.getByRole('main')).toHaveCount(1)
+    await expectFrameAccessible(page)
+})
