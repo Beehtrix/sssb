@@ -51,15 +51,21 @@ Declare the frame at module level. `DemoShell` renders it as a component, and a 
 page.
 
 **Which pages are framed.** The frame wraps every page of a signed-in person, SSSB's own screens included (team,
-profile, personal data). It leaves out what the server serves outside its protected layout:
+profile, personal data, security). It leaves out what the server serves outside its protected layout:
 
 - the welcome screen: the welcome route, sign-in, and a route that is no page, as the server's not-found page is;
 - accepting an invitation;
-- the security page.
+- the security page of a session pending a second factor.
 
-The security page stays bare for a reason. A session pending a second factor reaches it, and a frame that appeared
-around it once that session passed its factor would remount the screen and drop its link back to where the person was
-going (safeinsights/sssb#543).
+The security page is framed once the session counts, on both hosts (safeinsights/sssb#543). A session pending a second
+factor is kept on it, and gets it bare. On the server, the `(account)` layout renders your frame glue only when
+`auth.getCurrentUser()` answers a person, returns the page bare otherwise, and never redirects; the frame's parts come
+from your `frameGlueProps(user, locale)`, in `apps/<app>/src/app/[locale]/(protected)/frame-glue-props.tsx`, which the
+protected layout uses too. In the demo, `DemoShell` frames it only for a session that is not pending. When that session
+passes its factor on the page, the frame appears around it, which mounts the security screen again. The screen's
+`continueTo` keeps its link to where the person was going across that. `DemoShell` passes it while the person is still
+on the page. The server's security page passes the same-origin `returnTo` it arrives with to a signed-in person, so a
+reload offers the link too; a signed-in person who arrives without one gets the screen's own link back to the app.
 
 ## 2. A sidebar
 
@@ -84,7 +90,8 @@ are, and the page-frame specs find the nav's links wherever the frame puts them,
   the frame forgets it was open, so narrowing the window again leaves it closed.
 
 Keep one landmark of each kind. `AppHeader` renders a `header`, and every screen of SSSB's and of the starter renders a
-`main`. So the frame adds the `nav`, and the nav's own component brings no landmark: it is its links alone, and the
+`main`, unless SSSB's is embedded (section 4, "Embedding SSSB's screens"). So the frame adds the `nav`, and the nav's
+own component brings no landmark: it is its links alone, and the
 frame wraps them in its `nav` element and lays them out. That rules out Mantine's `AppShell` here: its sections render `header`, `nav`
 and `main` elements of their own, which nest with those, and an accessibility check fails a page with two mains. Its
 default `fixed` mode also pins the header and sidebar to the viewport, over the Simulator panel that both hosts put
@@ -143,13 +150,70 @@ are in `packages/kit/src/demo-static/shell-frame.test.tsx`.
 
 `DemoShell` calls `appRoute` in two places:
 
-- while it renders, for a signed-in person no gate holds, after SSSB's own routes (an app route cannot shadow
-  `profile`);
+- while it renders, for a signed-in person no gate holds, after SSSB's own routes, so an app route cannot shadow them,
+  but for `profile` and `security`, which it is asked first (below);
 - at sign-in, from an event handler, to learn whether the person can land on the route they signed in at. The world has
   not signed them in yet at that point.
 
-So use no hooks in it, and decide from the `route` and the `person` it is given. For a record that is missing, answer a
-not-found screen, not `null`. A `null` shows the welcome screen, which is for a route that is no page at all.
+So use no hooks in it, and decide from what it is given. For a record that is missing, answer a not-found screen, not
+`null`. A `null` shows the welcome screen, which is for a route that is no page at all.
+
+Its third argument, `{ activeOrg, kit }`, is the rest of what it is given:
+
+- `activeOrg` is the team the person acts in: the active team while the shell renders, and at sign-in the team they will
+  land in, their first, as the demo's sign-in sets it. Scope a page to it as your server's page scopes to the active
+  org, so that another team's record answers not-found in the demo too:
+
+    ```tsx
+    appRoute={(route, person, { activeOrg }) => {
+        const match = matchHashRoute('tickets/:id', route)
+        if (!match) return null
+        const ticket = tickets.find((t) => t.id === match.params.id && t.orgSlug === activeOrg)
+        return ticket ? <TicketScreen ticket={ticket} /> : <NotFoundScreen />
+    }}
+    ```
+
+- `kit` holds the shell's own account screens, bound to the demo's world: `kit.security(options?)` and
+  `kit.profile(options?)`, each a new element. `options` are the layout keys below and `headingId`.
+
+**The account pages.** For a signed-in person whose session counts, `appRoute` is asked first for `profile` and
+`security`. Answer your own page holding the shell's screen, or `null` for the shell's own:
+
+```tsx
+appRoute={(route, person, { kit }) => {
+    if (matchHashRoute('security', route)) {
+        return (
+            <AccountPage headingId="account-heading">
+                {kit.security({ embedded: true, headingId: 'account-heading' })}
+            </AccountPage>
+        )
+    }
+    return null
+}}
+```
+
+`AccountPage` stands for your own page, with its heading (`id="account-heading"`, `tabIndex={-1}`). A session pending a
+second factor always gets the shell's bare security page, whatever `appRoute` answers. The other routes of SSSB's are
+not asked.
+
+Your page may live at an address of its own instead. `routes={{ profile: 'account/me', security: 'account/security' }}`
+points the shell's own links there, as hash routes (a leading `#/` is optional): the user menu's profile and security, the
+step-up's link to set a factor up, the profile's link to security, and the bell's link to a copy that is ready. Answer
+those routes in `appRoute` with `kit`'s screens. A session pending a second factor is still sent to `security`, the
+shell's bare page.
+
+**Embedding SSSB's screens.** SSSB's page screens are whole pages by default, each with its own `main` and `h1`. A
+frame that brings its own `main` renders `ScreenLayout` (`@sssb/kit/components/screen-layout`) once, around the page,
+and the screens inside drop their landmark, width and vertical padding on both hosts, the shell's own pages too:
+
+```tsx
+<ScreenLayout embedded>{children}</ScreenLayout>
+```
+
+A screen keeps its `h1` when embedded. Where your page heads it, pass the screen `headingId`, your heading's id: it
+then renders no `h1`, and the security screen moves focus to your heading where it would to its own, so give the
+heading `tabIndex={-1}`. `classNames`, `styles` and `bare` style the screens' parts, by `ScreenLayout` or by a screen's
+own props; the app guide's UI section lists them.
 
 **Deep links and reloads.** The demo's world lives in memory, so a reload starts signed out. Signing in at a page's
 address lands on that page, as the server's `signin?returnTo=` does, when the page is SSSB's or one your `appRoute`
@@ -223,8 +287,11 @@ A change to what the frame shows changes that one list, and a host whose frame s
 The header's link has its own check, `expectHomeLink`, in the same file: the name is a link, Tab reaches it, and it goes
 to the host's home.
 
-The security page is outside the frame in both hosts. So a spec that signs out from it goes back to the app first,
-through its `security-home` link, and opens the user menu there.
+The security page is inside the frame in both hosts for a signed-in person, so each host's page-frame spec opens it
+from the user menu and finds the frame there: `apps/starter/tests/demo-static/page-frame.spec.ts` in the static demo,
+and the server's spec of the same name. A session pending a second factor gets it bare in both. The static
+second-factor spec (`apps/starter/tests/demo-static/second-factor-required.spec.ts`) gives the code on the security
+page itself and finds the frame around it with Continue still leading where the person was going.
 
 ## What stays per host
 

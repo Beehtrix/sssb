@@ -201,6 +201,18 @@ export function SecurityScreen({
                 : root.current?.querySelector<HTMLElement>('[data-view-heading]')
         heading?.focus()
     }, [view.name, headingId])
+    // A screen that mounts with the way on and no pending state replaces the one the person was using: the page was
+    // framed, or reloaded, once their session came to count. Its heading takes the focus the old screen held, once.
+    const arrivedWithWayOn = useRef(continueTo !== undefined && pending === undefined)
+    useEffect(() => {
+        if (!arrivedWithWayOn.current) return
+        arrivedWithWayOn.current = false
+        const heading =
+            headingId !== undefined
+                ? document.getElementById(headingId)
+                : root.current?.querySelector<HTMLElement>('[data-view-heading]')
+        heading?.focus()
+    }, [headingId])
 
     /** Reads can overlap (a change, then Try again): only the newest one's answer is shown. */
     const reads = useRef(0)

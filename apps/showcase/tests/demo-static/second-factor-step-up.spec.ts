@@ -52,3 +52,34 @@ test('a webhook endpoint asks for a second factor again once the one passed is o
     await expect(page.getByTestId('webhook-new-secret-value')).toBeVisible()
     await expect(page.getByTestId('confirm-identity')).toBeHidden()
 })
+
+test('a pending person who gives a code on the security screen keeps Continue as the frame appears', async ({
+    page,
+}) => {
+    await page.goto(indexUrl)
+    await page.getByTestId('dashboard-link').click()
+    await page.getByTestId('person-person-admin').click()
+    await expect(page.getByTestId('security-pending-lead')).toBeVisible()
+    // Where they are going: the team page, which sends them back here while the session is pending.
+    await page.goto(`${indexUrl}#/org`)
+    await expect(page).toHaveURL(/#\/security$/)
+
+    await page.getByTestId('security-set-up').click()
+    const secret = (await page.getByTestId('security-secret').textContent())!.trim()
+    await page.getByTestId('security-code').fill(totpCode(secret, Date.now()))
+    await page.getByTestId('security-code').press('Enter')
+    await page.getByTestId('security-backup-saved').check()
+    await page.getByTestId('security-done').click()
+    await expect(page.getByTestId('user-menu')).toHaveCount(0)
+
+    // A code now, on the screen itself: the session counts, the frame appears around the page, and the way on stays.
+    await page.getByTestId('security-verify').click()
+    // The next step's code: the set-up's was taken.
+    await page.getByTestId('confirm-identity-code').fill(totpCode(secret, Date.now() + TOTP_PERIOD_SECONDS * 1000))
+    await page.getByTestId('confirm-identity-code').press('Enter')
+    await expect(page.getByTestId('user-menu')).toBeVisible()
+    const onward = page.getByTestId('security-continue')
+    await expect(onward).toHaveAttribute('href', '#/org')
+    await onward.click()
+    await expect(page.getByTestId('member-table')).toBeVisible()
+})

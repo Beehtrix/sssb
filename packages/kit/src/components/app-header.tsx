@@ -2,6 +2,7 @@
 
 import { Box, type MantineStyleProp, type MantineStyleProps } from '@mantine/core'
 import type { CSSProperties, ReactNode } from 'react'
+import { partProps } from './parts'
 
 /** A part of `AppHeader` that takes a class (`classNames`) and inline styles (`styles`), and carries `data-part`. */
 export type AppHeaderPart = 'root' | 'brand' | 'appName' | 'tenant' | 'actions'
@@ -94,11 +95,8 @@ export function AppHeader({
     const set = (...names: Array<'bg' | 'c' | 'p' | 'px' | 'py'>) => names.some((name) => name in rootStyleProps)
     const looks = (name: AppHeaderPart) => (bare === true ? false : bare === false ? true : !bare.includes(name))
     // A part's attributes: the look unless it is bare, then its own `styles`, its class, and `data-part`.
-    const part = (name: AppHeaderPart, structure: CSSProperties, look: CSSProperties) => ({
-        'data-part': name,
-        style: { ...structure, ...(looks(name) ? look : {}), ...styles?.[name] },
-        ...(classNames?.[name] ? { className: classNames[name] } : {}),
-    })
+    const part = (name: AppHeaderPart, structure: CSSProperties, look: CSSProperties) =>
+        partProps(name, { classNames, styles }, { structure, look, bare })
     // The root's look sits under the app's `styles.root` and `style`, and leaves out what the app's own style props set,
     // so those win too, a responsive value (a generated class, which an inline default would beat) included.
     const root = part(

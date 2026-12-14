@@ -61,9 +61,9 @@ export interface PartProps {
 /**
  * A part's attributes: its structure, its look unless it is bare, then its own `styles` (in the order of `names`), its
  * classes, and `data-part` naming every one of `names`, space-separated, so a stylesheet selects any of them with
- * `[data-part~="…"]`. `AppHeader` moves onto it in a later change, which exports it then.
+ * `[data-part~="…"]`. `AppHeader` builds its parts with it too.
  */
-function partProps<P extends string>(
+export function partProps<P extends string>(
     names: P | readonly P[],
     layout: {
         classNames?: Partial<Record<P, string | undefined>> | undefined

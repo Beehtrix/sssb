@@ -182,7 +182,7 @@ describe("DemoShell's app frame", () => {
     it('leaves out what the server serves outside its protected layout', async () => {
         const { world, there } = await mount()
         await run(() => world.current.signIn(CREW))
-        for (const outside of ['#/', '#/signin', '#/security', '#/accept-invite/none', '#/no-such-page']) {
+        for (const outside of ['#/', '#/signin', '#/accept-invite/none', '#/no-such-page']) {
             await route(outside)
             expect(there('frame'), outside).toBe(false)
         }
@@ -190,6 +190,20 @@ describe("DemoShell's app frame", () => {
         await run(() => world.current.signOut())
         await route('#/dashboard')
         expect(there('frame')).toBe(false)
+    })
+
+    it('frames the security page once the session counts, and leaves it bare while it is pending', async () => {
+        const counted = await mount()
+        await run(() => counted.world.current.signIn(CREW))
+        await route('#/security')
+        expect(counted.framed('security-screen')).toBe(true)
+        for (const unmount of unmounts.splice(0)) act(unmount)
+
+        const pending = await mount({ options: { secondFactor: 'all' } })
+        await run(() => pending.world.current.signIn(CREW))
+        expect(window.location.hash).toBe('#/security')
+        expect(pending.there('security-pending-lead')).toBe(true)
+        expect(pending.there('frame')).toBe(false)
     })
 
     it('gives a signed-in person a way back from the security page, as the server does', async () => {
@@ -271,14 +285,17 @@ describe("DemoShell's app routes", () => {
         expect(there('welcome')).toBe(true)
     })
 
-    it("asks SSSB's routes first, query or not", async () => {
+    it("asks SSSB's routes first, query or not, but for the account pages", async () => {
         const { world, there } = await mount({ frame: false, appRoute: () => <p data-testid="catch-all" /> })
         await run(() => world.current.signIn(CREW))
-        for (const hash of ['#/profile', '#/profile?from=menu']) {
+        for (const hash of ['#/org', '#/org?from=menu']) {
             await route(hash)
-            expect(there('your-data'), hash).toBe(true)
+            expect(there('member-table'), hash).toBe(true)
             expect(there('catch-all'), hash).toBe(false)
         }
+        // `profile` and `security` are the app's to answer first (shell-account.test.tsx).
+        await route('#/profile')
+        expect(there('catch-all')).toBe(true)
     })
 
     it('lands a person who signs in at a page on that page, and anywhere else on the dashboard', async () => {
