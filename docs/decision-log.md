@@ -15143,6 +15143,30 @@ demo mounts its actors inline, never installs it, and ships none of it.
 - **S2a's notes, rechecked on the merged base:** `use-tours.tsx` is still the engine's one entry from outside `tour/`
   (`shell.tsx`, `simulator-host.tsx`), and `ToursHandle` keeps its four fields.
 
+## The header's name goes home through a handler; the demo's security screen takes `homeHref` (2026-12-14, `tour-changes/s8-home-links`)
+
+safeinsights/sssb#738 and #737 (S8 of the `int-tour-changes` plan).
+
+- **`onHome` is a handler handed the address, `(href: string) => void`, on `AppHeader` and `AppFrameProps`.** It is called
+  on an ordinary press only: the primary button, none of Cmd, Ctrl, Shift or Alt, and a click nothing else had already
+  handled (`defaultPrevented`), with the browser's navigation prevented. Anything else keeps the plain anchor, so "open in
+  a new tab" and a middle click work as they do. Enter on the focused link is a click with the primary button, so the
+  keyboard needs nothing of its own. With no `homeHref` there is no link and `onHome` is unused.
+    - Rejected: a link component the host supplies (the issue's open question). It would also give the host's
+      prefetching, but the kit's screens would then take a component type with the host's props, which differs per
+      router, and a frame that wants prefetching can still render its own header. A handler is the smaller seam.
+    - Rejected: `onHome: () => void`, with the glue closing over its own path. Handing the address back means the glue
+      cannot disagree with the link's `href` about where home is, and a frame that passes both writes the address once.
+- **The glue casts to `Route`.** Typed routes (both apps set `typedRoutes`) do not take a `string`; the kit hands back
+  the address it was given, so `router.push(href as Route)`, as the apps' other glue casts a computed path.
+- **The demo's frame gets no `onHome`.** Its home address is a hash, which the browser follows without loading a page.
+- **`DemoShellKit.security` takes `DemoShellSecurityOptions`** (the screen options and `homeHref?: string | undefined`),
+  not a `homeHref` on `DemoShellScreenOptions`, which `profile` shares and has no use for. The shell already spread the
+  options over its own `homeHref="#/dashboard"`, so an explicit `undefined` already took the link off: the change is the
+  type, which refused it, and the test that holds the three cases.
+    - Rejected: leaving the link out whenever `embedded` is set (the issue's own non-proposal): a page may be embedded in
+      a frame that has no way home.
+
 ## A tour's press lands early in a script; a replay types at once (2026-12-14, `tour-changes/s3-press-type`)
 
 safeinsights/sssb#672 and #670. The driver's `pressAt` waited for the ring and a pause (380 + 700 ms at Normal) before

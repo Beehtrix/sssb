@@ -1,6 +1,7 @@
 'use client'
 
-import { usePathname } from 'next/navigation'
+import type { Route } from 'next'
+import { usePathname, useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { AppFrame } from '@/components/app-frame'
@@ -57,6 +58,7 @@ export function FrameGlue({
     const [items, setItems] = useState<NotificationItem[]>([])
     const [unread, setUnread] = useState(0)
     const pathname = usePathname()
+    const router = useRouter()
 
     const refresh = useCallback(async () => {
         const response = await fetch('/api/notifications')
@@ -93,6 +95,8 @@ export function FrameGlue({
         <AppFrame
             appName={t('appName')}
             homeHref={`/${locale}/dashboard`}
+            // The kit hands back the address it was given; typed routes cannot know it is one of the app's.
+            onHome={(href) => router.push(href as Route)}
             tenantName={tenantName}
             nav={nav}
             bell={
