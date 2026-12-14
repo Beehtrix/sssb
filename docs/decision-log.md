@@ -14613,6 +14613,7 @@ in from it.
 - **What is given up.** The recipes were the installs that resolved everything afresh, and so could show a break in a new
   third-party version before an adopter met it. They did so only when a pull request or a release happened to run, and
   stopped that instead.
+
 ## The tour fixes, reviewed as one branch (2026-12-13, `tour-fixes/branch-review-fixes`)
 
 The whole-branch review of `int-tour-fixes` (#665-#669, #671, #673, #675) against main, before its release. Independent
