@@ -1,4 +1,13 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs'
+import {
+    existsSync,
+    mkdirSync,
+    readdirSync,
+    readFileSync,
+    realpathSync,
+    rmSync,
+    symlinkSync,
+    writeFileSync,
+} from 'node:fs'
 import path from 'node:path'
 import type { Plugin, PluginOption } from 'vite'
 import { describe, expect, it } from 'vitest'
@@ -84,8 +93,21 @@ describe('leaveOutTours', () => {
         expect(await resolveId(p, one.engine, '@sssb/kit/demo-static/tour/use-tours', one.shell)).toBe(
             realpathSync(one.standIn),
         )
+        // A query is kept: what it asks of the module is asked of the stand-in.
         expect(await resolveId(p, `${one.engine}?v=1`, './tour/use-tours.tsx', one.shell)).toBe(
+            `${realpathSync(one.standIn)}?v=1`,
+        )
+    })
+
+    it('matches the engine reached through a symlink, as a workspace link or preserveSymlinks gives it', async () => {
+        const linked = path.join(WS, 'linked-tour')
+        symlinkSync(path.dirname(one.engine), linked)
+        const p = plugin(one.app)
+        expect(await resolveId(p, path.join(linked, 'use-tours.tsx'), './tour/use-tours', one.shell)).toBe(
             realpathSync(one.standIn),
+        )
+        expect(() => (p.load as unknown as Hook).call(context(null), path.join(linked, 'use-tours.tsx'))).toThrow(
+            'tours: false',
         )
     })
 

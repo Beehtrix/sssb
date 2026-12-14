@@ -58,9 +58,11 @@ export function leaveOutTours(appDir) {
             if (!source.includes('use-tours')) return null
             const resolved = await this.resolve(source, importer, { ...options, skipSelf: true })
             if (resolved === null || resolved.external) return resolved
-            if (realOf(fileOf(resolved.id)) !== engine) return resolved
+            const file = fileOf(resolved.id)
+            if (realOf(file) !== engine) return resolved
             swapped = true
-            return standInReal
+            // A query (`?raw`, say) asks for something of the module, and it is asked of the stand-in in its place.
+            return standInReal + resolved.id.slice(file.length)
         },
         load(id) {
             if (realOf(fileOf(id)) === engine) {
