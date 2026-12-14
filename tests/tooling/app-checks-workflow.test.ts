@@ -437,6 +437,8 @@ describe('the docs-only fast path', () => {
     // checks.yml's own jobs decide with the script themselves, straight after their checkout, and never wait on
     // `changes`: a job that needs a failed job is skipped, and a skipped job reports as a passing check.
     const OWN_FAST = ['adoption-probe', 'licence-scan', 'pack-and-consume', 'release-dry-run', 'repo-checks']
+    // The rest of the release rehearsal (tests/tooling/release-reach.test.ts): jobs that wait for `release-dry-run`.
+    const REHEARSAL_JOBS = ['release-dry-run-lint-typecheck', 'release-dry-run-unit', 'release-dry-run-pack']
     const ALWAYS_RUN_STEPS = ['bash .github/scripts/check-bidi.sh']
 
     it("sends the reusable workflow the answer, true only when `changes` said exactly 'true'", () => {
@@ -486,6 +488,15 @@ describe('the docs-only fast path', () => {
     it('leaves every other job of checks.yml without a fast path', () => {
         for (const [id, job] of Object.entries(checks.jobs)) {
             if (OWN_FAST.includes(id) || id === 'sssb' || id === 'changes') continue
+            // The rehearsal's other jobs run on the answer its first job gave (`needs`), which already holds the fast path's.
+            if (REHEARSAL_JOBS.includes(id)) {
+                expect(JSON.stringify(job), id).not.toContain('docs-only')
+                expect(
+                    [job.needs].flat().every((need) => need === 'release-dry-run' || REHEARSAL_JOBS.includes(need!)),
+                    id,
+                ).toBe(true)
+                continue
+            }
             expect(JSON.stringify(job), id).not.toContain('docs-only')
             expect(job.needs, id).toBeUndefined()
         }
@@ -580,7 +591,22 @@ describe('the check names the rulesets require', () => {
     // publishing nothing (ADR-0014 P14). Adding a name to the rulesets moves it into FIXED.
     // `changes`: whether a pull request changes only documentation, for the reusable workflow's input; nothing is
     // judged by it, and a `changes` that fails leaves every job its full run.
-    const ADVISORY = ['changes', 'licence-scan', 'release-dry-run']
+    // `release-dry-run` is four jobs since safeinsights/sssb#720 (`checks.yml`): it cuts the release commit, its lint and
+    // typecheck and two unit shards run on it, and packing and the publish dry run come last. None is required, so
+    // `release-dry-run` alone no longer holds the suite's verdict.
+    const rehearsalShards = Number(checks.jobs['sssb']!.with?.['unit-shards'] ?? 1)
+    const REHEARSAL_UNIT = Array.from(
+        { length: rehearsalShards },
+        (_, i) => `release-dry-run-unit (${i + 1}/${rehearsalShards})`,
+    )
+    const ADVISORY = [
+        'changes',
+        'licence-scan',
+        'release-dry-run',
+        'release-dry-run-lint-typecheck',
+        'release-dry-run-pack',
+        ...REHEARSAL_UNIT,
+    ]
     // One per e2e shard and one per static demo, named from the tree's own apps, so this holds whichever apps the tree
     // holds. In SSSB's own tree they are
     // `sssb / e2e (showcase)`, `sssb / e2e (showcase-destructive)`, `sssb / e2e (starter)`,
@@ -611,6 +637,7 @@ describe('the check names the rulesets require', () => {
         const names: string[] = []
         const generic: string[] = []
         for (const [id, job] of Object.entries(checks.jobs)) {
+            if (id === 'release-dry-run-unit') continue // one check per shard, named in ADVISORY
             if (id !== 'sssb') {
                 names.push(job.name ?? id)
                 continue
@@ -628,6 +655,7 @@ describe('the check names the rulesets require', () => {
             }
         }
         expect(generic.sort()).toEqual([...PER_APP].sort())
+        names.push(...REHEARSAL_UNIT)
         const expected = [
             ...FIXED,
             ...ADVISORY,
