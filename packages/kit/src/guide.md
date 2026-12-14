@@ -558,7 +558,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - What such a session still reaches: sign-in, accept-invite, sign-out, the security page, the identity provider's own
   browser API and, in simulated mode, the Simulator's enrolment routes. The security page stays out of `(protected)`, reads `auth.pendingSecondFactor()` (which
   answers who the person is and what they have set up, nothing to authorize with), and sits under no layout that
-  redirects: the conformance suite's `second-factor-page` check holds it there. The sign-in page sends a person whose
+  redirects: the conformance suite's `second-factor-page` check holds it there. Its `(account)` layout may frame it for
+  a person who is signed in (`auth.getCurrentUser()` answers one) and leaves it bare for a pending session; once that
+  session counts, the frame appears around a page that mounts again, so the page passes a signed-in person's
+  same-origin `returnTo` to the screen as `continueTo`, which offers it as Continue. The sign-in page sends a person whose
   `auth.refusal()` says `second-factor-required` to it, with `returnTo`. Once they have an authenticator app there, a
   code from it (the step-up's check, `SecondFactorClient.verify()`) lets them continue in the same session where the
   identity provider then counts it (Clerk does, with no new sign-in: cutover row `auth-second-factor`), with signing in

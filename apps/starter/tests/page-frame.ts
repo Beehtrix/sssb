@@ -7,6 +7,12 @@ import { welcome } from './catalog'
  * that each host hands it the same parts.
  */
 export async function expectPageFrame(page: Page) {
+    await expectFrameParts(page)
+    await expect(page.getByTestId('signed-in-as')).toBeVisible()
+}
+
+/** The frame's own parts, which every framed page shows, the dashboard's greeting aside. */
+export async function expectFrameParts(page: Page) {
     const appName = welcome('en')['appName']
     expect(appName).toBeTruthy()
     const header = page.locator('[data-sssb-app-header]')
@@ -21,7 +27,6 @@ export async function expectPageFrame(page: Page) {
     await expect(nav.getByTestId('nav-org')).toBeVisible()
     // No bell: this app's server shows no notifications yet.
     await expect(page.getByTestId('notification-bell')).toHaveCount(0)
-    await expect(page.getByTestId('signed-in-as')).toBeVisible()
 }
 
 /** The nav's Team link leads to the team page, in whichever host the page is. */

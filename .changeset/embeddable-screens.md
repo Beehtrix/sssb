@@ -26,9 +26,8 @@ security screen focuses your heading where it focused its own. Each screen's pro
 (`SecurityScreenProps`, `OrgScreenProps` and so on). `SecurityScreen` takes `continueTo`, by prop or through
 `SecurityScreenContext`: a path on this origin it offers as Continue to a signed-in person who is not pending, so a
 screen that mounts again after the second factor still offers the way on. `RealPendingSecurityScreen`
-(`@sssb/kit/adapters/real/pending-security-screen`) provides that context itself, without `continueTo`, so it does not
-reach a screen rendered through it. Each screen's root now carries `data-part="root"`, and its cards and buttons their
-parts. The whole-page root's vertical padding is unchanged, but it is now an inline style rather than Mantine's `py`,
+(`@sssb/kit/adapters/real/pending-security-screen`) takes `continueTo` too, and provides it through that context. Each
+screen's root now carries `data-part="root"`, and its cards and buttons their parts. The whole-page root's vertical padding is unchanged, but it is now an inline style rather than Mantine's `py`,
 so a theme default for `Container`'s padding now reaches these six screens. Nothing else changes unless you pass a
 key.
 
