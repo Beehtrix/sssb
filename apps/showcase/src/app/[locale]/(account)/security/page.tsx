@@ -36,8 +36,12 @@ export default async function SecurityPage({
     const person = user ?? pending
     if (!person) redirect(`/${locale}${auth.signInPath()}` as Route)
     const { returnTo } = await searchParams
-    // Only a pending person is on the way somewhere: a path on this origin, else the dashboard.
-    const target = pending ? (sameOriginPath(returnTo) ?? `/${locale}/dashboard`) : undefined
+    // Only a pending person is on the way somewhere: a path on this origin, else the dashboard. The address carries it,
+    // so that once their session counts the page, framed and mounted again, still offers the way on (`continueTo`).
+    const target = pending ? (sameOriginPath(returnTo) ?? undefined) : undefined
+    if (pending && target === undefined) {
+        redirect(`/${locale}/security?returnTo=${encodeURIComponent(`/${locale}/dashboard`)}` as Route)
+    }
     // A signed-in person may be on the way back from here: the same path check, and no default, since nothing says so.
     const continueTo = user ? (sameOriginPath(returnTo) ?? undefined) : undefined
     // Their own state, passed through as the adapter gives it: the screen reads an absent one as no factor.

@@ -93,11 +93,19 @@ describe('the security page', () => {
     test('serves a person whose session lacks a required second factor, and takes them on to returnTo', async () => {
         h.pendingSecondFactor.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
         expect((await page('/en/profile')).props).toMatchObject({ initial: FACTOR, returnTo: '/en/profile' })
-        expect((await page()).props.returnTo).toBe('/en/dashboard')
-        expect((await page('//evil.example')).props.returnTo).toBe('/en/dashboard')
         // A pending person's way on is `returnTo`, not `continueTo`, which is for a person who is signed in.
         expect((await page('/en/profile')).props.continueTo).toBeUndefined()
         expect(h.redirect).not.toHaveBeenCalled()
+    })
+
+    test('sends a pending person who names no way on, or one off this origin, to the same page with the dashboard as theirs', async () => {
+        h.pendingSecondFactor.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
+        // The address carries the way on, so the page framed and mounted again once the session counts still offers it.
+        for (const returnTo of [undefined, '//evil.example', 'https://evil.example/', 'dashboard']) {
+            h.redirect.mockClear()
+            await expect(page(returnTo), String(returnTo)).rejects.toThrow('NEXT_REDIRECT')
+            expect(h.redirect, String(returnTo)).toHaveBeenCalledWith('/en/security?returnTo=%2Fen%2Fdashboard')
+        }
     })
 
     test('in real mode hands the real screen the same: continueTo for a signed-in person, returnTo for a pending one', async () => {
