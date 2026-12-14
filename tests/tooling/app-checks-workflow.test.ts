@@ -351,8 +351,11 @@ describe("checks.yml's call to it", () => {
     it('covers every app, and synthesizes every app’s infra', () => {
         expect(Object.keys(sssb.with ?? {}).sort()).toEqual(['coverage', 'docs-only', 'synth', 'unit-shards'])
         expect(sssb.with!['unit-shards']).toBe(2)
-        // Coverage on a push to `main` only: a pull request's unit run goes without.
+        // Coverage on a push to `main` only: a pull request's unit run goes without. That holds only while nothing gates
+        // on coverage: with thresholds in the root config, a pull request would merge green and the push to `main`
+        // that runs them would fail, holding the release. Thresholds and this setting change together.
         expect(sssb.with!['coverage']).toBe("${{ github.event_name == 'push' }}")
+        expect(readFileSync(path.join(ROOT, 'vitest.config.ts'), 'utf8')).not.toMatch(/\bthresholds\s*:/)
         const infra = readdirSync(path.join(ROOT, 'apps'))
             .filter((app) => existsSync(path.join(ROOT, 'apps', app, 'infra', 'package.json')))
             .map((app) => `apps/${app}/infra`)

@@ -323,7 +323,9 @@ function parseShard(value) {
  * `merge-unit` merges, beside the reporters a run without `--reporter` would have (Vitest's default, with
  * `github-actions` on GitHub Actions). A reporter on the command line replaces the config's `reporters`, keeping the
  * options the config gives a reporter of the same name, so a config's choice of other reporters does not reach a
- * shard. The blob report's path is given, since a config's own `outputFile` or `root` would otherwise move it. And a
+ * shard. The blob report's path is given, as `--outputFile` (of the reporters here only blob writes a file), since a
+ * config's own `outputFile`, string or object, or its `root` would otherwise move it; options a config gives a `blob`
+ * reporter of its own still would, and the shard's upload then fails for want of the file. And a
  * shard checks no coverage thresholds: its coverage is of its own files, every other included file counting as
  * uncovered, so a threshold the whole run meets would fail every shard; `merge-unit` checks them on the merged
  * coverage. One shard of one is the whole run, and adds nothing.
@@ -338,7 +340,7 @@ export function shardArgs(shard, root, env = process.env) {
         '--reporter=default',
         ...(env['GITHUB_ACTIONS'] === 'true' ? ['--reporter=github-actions'] : []),
         '--reporter=blob',
-        `--outputFile.blob=${path.join(root, BLOB_DIR, `blob-${shard.index}-${shard.count}.json`)}`,
+        `--outputFile=${path.join(root, BLOB_DIR, `blob-${shard.index}-${shard.count}.json`)}`,
         '--no-coverage.thresholds',
     ]
 }
