@@ -1,5 +1,13 @@
-import { expect, test } from '@playwright/test'
+import { expect, test, type Page } from '@playwright/test'
 import { expectHomeLink } from '../page-frame'
+
+/** Waits until React has attached its handlers: the user menu opens only then, and a press earlier is the plain link's. */
+async function hydrated(page: Page) {
+    await page.getByTestId('user-menu').click()
+    await expect(page.getByTestId('menu-security')).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(page.getByTestId('menu-security')).toBeHidden()
+}
 
 /**
  * The page frame (`src/components/app-frame.tsx`) around a signed-in page, as the server renders it. The static demo's
@@ -28,11 +36,28 @@ test("the header's product name links to the dashboard, and Tab reaches it", asy
     await page.waitForURL('**/dashboard')
     await page.goto('/en/org')
     await expect(page.getByTestId('active-tenant')).toBeVisible()
+    await hydrated(page)
+    // The page's memory, which a page load would lose: the name goes home through the app's router (#738).
+    await page.evaluate(() => ((window as unknown as { homeKept?: boolean }).homeKept = true))
     await expectHomeLink(page, {
         href: '/en/dashboard',
         arrived: async () => {
             await page.waitForURL('**/dashboard')
+            expect(await page.evaluate(() => (window as unknown as { homeKept?: boolean }).homeKept)).toBe(true)
             await expect(page.getByTestId('tickets-card')).toBeVisible()
         },
     })
+})
+
+test("the header's product name opens in a new tab with the modifier key, and the page stays", async ({ page }) => {
+    await page.goto('/en/signin')
+    await page.getByTestId('person-person-admin').click()
+    await page.waitForURL('**/dashboard')
+    await page.goto('/en/org')
+    await hydrated(page)
+    const link = page.locator('[data-sssb-app-header] [data-part="appName"] a')
+    const opened = page.context().waitForEvent('page')
+    await link.click({ modifiers: ['ControlOrMeta'] })
+    await (await opened).waitForURL('**/en/dashboard')
+    await expect(page).toHaveURL(/\/en\/org$/)
 })

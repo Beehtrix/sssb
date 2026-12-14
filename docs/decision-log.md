@@ -15143,6 +15143,390 @@ demo mounts its actors inline, never installs it, and ships none of it.
 - **S2a's notes, rechecked on the merged base:** `use-tours.tsx` is still the engine's one entry from outside `tour/`
   (`shell.tsx`, `simulator-host.tsx`), and `ToursHandle` keeps its four fields.
 
+## A smooth scroll counts as started only once it moves (2026-12-14, `tour-changes/s4-light-settle`)
+
+safeinsights/sssb#734 (S4 of the `int-tour-changes` plan). A light-first step whose target is below the fold could end
+with a miss on a slow machine: `reveal.ts`'s `settle()` treated a smooth scroll as started once 150 ms had passed, moved
+or not, so two still frames before a late start answered "rested", `moveInto` skipped its jump, and the target was judged
+below the fold (`(under the tour bar)`). Reproduced on the showcase's light-first step under a CDP CPU throttle: the
+light's smooth scroll showed its first movement after about 25 ms unthrottled, 50 ms at 6x, 100 ms at 10x, 260 ms at 20x
+and 410 ms at 30x (always the second or third frame). The step missed the card in every run at 20x (6 of 6) and at 30x
+(1 of 1), and in 12 of 20 runs at 10x.
+
+- **The settle rule, not a longer bound.** A smooth scroll counts as started only once the target has moved; before
+  that, neither still frames nor a `scrollend` is rest. One that has not moved within `SMOOTH_START_MS` answers "not at
+  rest", and `moveInto` jumps to where it was going and judges the target there, as it already did when the cap ran out
+  mid-scroll (#722). Exceeding the bound costs a jump, never a miss.
+    - Rejected: a longer `SMOOTH_START_MS` with the old meaning, which only moves the machine speed at which it fails.
+- **The bound is 500 ms of real time**, above the 410 ms measured at 30x, so a scroll that starts on any machine this
+  side of that is waited for and glides; later than that, it jumps.
+    - Rejected: a bound in frames. A machine whose frames stall would make it unbounded in time, and a smooth reveal that
+      can never move its target (one stuck under the bar) would hold the step for as long.
+    - The cost: such a reveal now waits 500 ms before its jump and its miss, where it waited 150 ms and two frames.
+- **Movement is measured from where the target was before the scroll was asked for**, not from the first read inside
+  `settle()`, so a scroll that has already moved it by then counts as started instead of jumping.
+- **No second look in the light.** `spotlight.tsx`'s `check()` still looks once: the reveal now answers where the move
+  ends, and a light that looked again by itself would hide a misjudged move rather than fix it.
+- **The spec.** `tour-light-first.spec.ts` gains a case at Normal under a 20x throttle, from the step before the light
+  (red on the old rule, 3 of 3; the throttle is set through a CDP session, which only Chromium has, the one project the
+  static-demo config runs), and its failure message names each miss from the bar's strip until the spec moves onto
+  #716's helper. `TOUR_CPU_THROTTLE=<rate>` runs both paces under another throttle, for repeats.
+    - Rejected: committing 6x and 10x cases. 6x passed on the old rule, so it guards nothing, and 20x reproduces on
+      every run.
+- **Sizes**, measured at fd40226d plus this change: the showcase's demo 1149854 before and 1149909 after (+55 bytes), the
+  starter's 970072 both times. With #745 and the review fixes (next entry), at 4d07cb4f: the showcase's 1154249 before
+  and 1155048 after (+799 bytes, 5952 left under 1161000), the starter's 970290 both times. Both budgets stay.
+
+## The tour bar alone moves a tour (2026-12-14, `tour-changes/s2-bar-alone`)
+
+safeinsights/sssb#664, S2 of the `int-tour-changes` plan. The opening page, the switch scene and the stage cards lost
+their buttons (`tour-intro-start`, `tour-scene-continue`, `tour-stage-continue`); the guard's prompt keeps its two. The
+bar's Next says what comes next, takes the focus when a card comes up, and is described by the card's heading and text.
+A press on a card or its backdrop raises the prompt. `TourStep.nextKey` and `TourIntro.nextKey` are new (the block S3
+adds word for word); `simulator.tourStageContinue` is gone.
+
+- **A stage card is told so by a React context, not a prop.** The overlay wraps the opening page, the cast switcher
+  and a show action's card in `StageCardContext` (./tour-stage.tsx), and `TourDialog` reads it: with it the card is no
+  modal (no trap, no `aria-modal`, no focus handed back), a stray press asks, Enter is Next, and its heading and text
+  carry the ids Next is described by. Without it (the guard's prompt) it is the modal it was.
+    - Rejected: a `modal` prop and the handlers passed down by each card. The email and actor cards would have had to
+      forward them, and those files are S6's in this wave; the context leaves them untouched (the overlay passes them
+      `actions={null}`).
+    - A stage card is not wrapped in Mantine's `FocusTrap` at all (the trap takes its child's ref: below).
+- **A step's own label wins over Finish.** The order is the plan's: the opening page's (`intro.nextKey`, else the kit's
+  Start), a step's `nextKey`, Finish on the last step, else Next. An app that names its last Next has said what it does.
+    - Rejected: Finish on the last step whatever the step says.
+- **Next holds its width with a sizer**: the label and every label the tour can say, as hidden `span` buttons in the
+  same grid cell, `aria-hidden` and `inert`. Next's own text stays its label, so a spec's `toHaveText` reads one word.
+- **What counts as a stray press.** A click on the card or its backdrop asks, except a press that went down on the card
+  and travelled more than 6 px (a drag: a selection, a touch scroll), one that ends a text selection in the card (a
+  shift-press, or the second press of a double, `detail > 1`), and one on a scrollbar of the box it landed on. A wheel
+  scroll is no press at all.
+    - A press on the card waits `DOUBLE_PRESS_MS` (300) before it asks, and a second press in that time cancels it:
+      otherwise the first press of a double-click would raise the prompt before the word was selected. A press on the
+      backdrop, which holds nothing to select, asks at once. (Review round 2; the first draft let the first press ask.)
+- **Focus.** A stage card that scrolls is a Tab stop (`tabindex="0"`, measured with a `ResizeObserver`); one that does
+  not has no `tabindex`, so a press on it leaves the focus on the bar. `cycleTourFocus` keeps Tab inside a dialog only
+  when it is a modal, so with a card up Tab goes round the card's scroll region and the bar. Esc on the bar asks while a
+  card is up; with none up the bar's Esc does what it did (nothing).
+    - Rejected: Esc on the bar asking at all times. That changes the bar outside this issue.
+    - Next keeps `loading` while an advance runs, which Mantine draws as `disabled`, so the focus cannot rest on it
+      then; the overlay gives it back to Next when the advance ends if it fell to the page. Enter on a card does
+      nothing while an advance runs, as Next does not. Rejected: an `aria-disabled` Next, which Mantine's `loading`
+      does not offer.
+    - `Presence`'s focus return now looks for a modal only (`[aria-modal="true"]`): a stage card returning before it
+      went leaves the focus to the overlay, which gives it to Next.
+- **A spec reads a waiting scene** from `data-waiting="true"` on `tour-scene-reason`, in place of its old button.
+- **The showcase's proof** is the ticket tour's switch scene: `nextKey: 'tours.ticketStep1Next'`, "Become Dana" and
+  "Convertirte en Dana" (19 letters, near the 20 that share a phone's bar with Exit and Back). Step 1's narration names
+  it in both languages.
+- **`tour-cards.spec.ts`.** Its "Continue is in view" test now holds the email card above the bar with no button and
+  the focus on Next, at the same six sizes. Its foot test lost the actions row. Without that row the email card fits at
+  1024 by 600, so the scrolling-card test runs at 390 by 844 and 360 by 640, and now holds that the card is a Tab stop
+  the keyboard scrolls.
+- **Sizes.** Measured on this branch over fd40226d: the showcase's demo 1149854 before and 1152412 after (2558 more,
+  under the 1161000 budget); the starter's 970072 before and 970009 after (63 less: only the catalog key reaches it).
+  After the review rounds, over `int-tour-changes` at 329c7435 (S1 and S3 merged): the showcase's 1150268 before and
+  1154040 after (3772 more, above the plan's 2.5 KB estimate: the focus and press handling the rounds added; 6960 left
+  under the budget, which S7 raises); the starter's 970244 before and 970081 after.
+- **Review round 1 (Opus) fixes.** While a card is up, a focus that falls to the page (a press on a card that is no Tab
+  stop, a field the ghost typed in and let go) goes back to Next once the pointer is up, from a `focusout` and
+  `pointerup` listener the overlay holds; a press still down is left alone, so a selection the viewer drags is theirs. A
+  card that comes up leaves the focus where it is if it is on a control of the bar (Enter on Exit must not become Next).
+  The prompt's focus hand-back skips a focus put somewhere since, a stage card, and what the shield hides.
+    - Rejected: refocusing Next on `focusout` at once, which would pull the focus during a drag-selection.
+- **Review round 2 (Opus) fixes.** While the prompt is up, neither the bar's Next nor Enter on a card moves the tour
+  (the keyboard could still reach Next behind the prompt). A prompt raised again while it fades takes the focus back
+  from wherever it is outside it, not only from the page. A held Esc's repeats neither close the prompt nor raise it
+  again. A press with no release the page hears (a context menu, a drag out, the window left) no longer stops the
+  focus coming back to Next.
+- **Review round 3 (Opus) fixes**, all three low: a card press's late ask is dropped once the story has moved on (a
+  Next, a step, another card) or is busy (an advance, a prompt raised another way, such as the browser's Back, whose
+  reason it would otherwise overwrite), which the overlay passes in the context as `story` and `busy`; a backdrop press
+  cancels a card press still waiting, so one press sequence asks once; and while the tour is derailed Next says Next,
+  since it brings the story back rather than doing the step's own action. Round 3 found nothing at medium or above,
+  so the code rounds end there.
+- **The card's ref was always empty under the trap.** Mantine's `FocusTrap` clones its child with its own ref, so on
+  fd40226d the card's entrance and the prompt's keep-focus effect never ran. The ref now goes to the trap as `innerRef`.
+  The entrance is removed rather than switched on, so this slice adds no motion: switched on, it shows the actor card
+  at 0.98 scale for two frames at Fast, which `tour-actor.spec.ts`'s #675 check catches. Whether a card should have
+  one is safeinsights/sssb#749, with the card fades of #674.
+- **On S1's spec helpers** (`support/tours.ts`). `tour-start.spec.ts` and `tour-cards.spec.ts` use them;
+  `tour-bar-alone.spec.ts` uses `onStep` and `expectNoMisses` but keeps its own start, because `startTour` presses
+  through the opening page that spec checks, and it turns "Show tour problems" on as it starts (the shield keeps the
+  panel out of `expectNoMisses`' reach later). `tour-cards.spec.ts` checks misses only at 720 px and wider: at 390 and
+  360 the ticket tour's step 2 light misses as covered, on fd40226d's engine too (safeinsights/sssb#747).
+- **Gate probe.** The new `tour-bar-alone.spec.ts` was run against the engine of fd40226d (its three files and the
+  catalogs put back): all five tests failed (a button in the card, Next's label). Restored, they pass. Run again after
+  the review rounds, against `int-tour-changes` at 329c7435's kit and showcase sources: five failed (four on a button
+  in the card, one on Next's label); restored, five passed.
+
+## The header's name goes home through a handler; the demo's security screen takes `homeHref` (2026-12-14, `tour-changes/s8-home-links`)
+
+safeinsights/sssb#738 and #737 (S8 of the `int-tour-changes` plan).
+
+- **`onHome` is a handler handed the address, `(href: string) => void`, on `AppHeader` and `AppFrameProps`.** It is called
+  on an ordinary press only: the primary button, none of Cmd, Ctrl, Shift or Alt, and a click nothing else had already
+  handled (`defaultPrevented`), with the browser's navigation prevented. Anything else keeps the plain anchor, so "open in
+  a new tab" and a middle click work as they do. Enter on the focused link is a click with the primary button, so the
+  keyboard needs nothing of its own. With no `homeHref` there is no link and `onHome` is unused.
+    - Rejected: a link component the host supplies (the issue's open question). It would also give the host's
+      prefetching, but the kit's screens would then take a component type with the host's props, which differs per
+      router, and a frame that wants prefetching can still render its own header. A handler is the smaller seam.
+    - Rejected: `onHome: () => void`, with the glue closing over its own path. Handing the address back means the glue
+      cannot disagree with the link's `href` about where home is, and a frame that passes both writes the address once.
+- **The glue casts to `Route`.** Typed routes (both apps set `typedRoutes`) do not take a `string`; the kit hands back
+  the address it was given, so `router.push(href as Route)`, as the apps' other glue casts a computed path.
+- **The demo's frame gets no `onHome`.** Its home address is a hash, which the browser follows without loading a page.
+- **`DemoShellKit.security` takes `DemoShellSecurityOptions`** (the screen options and `homeHref?: string | undefined`),
+  not a `homeHref` on `DemoShellScreenOptions`, which `profile` shares and has no use for. The shell already spread the
+  options over its own `homeHref="#/dashboard"`, so an explicit `undefined` already took the link off: the change is the
+  type, which refused it, and the test that holds the three cases.
+    - Rejected: leaving the link out whenever `embedded` is set (the issue's own non-proposal): a page may be embedded in
+      a frame that has no way home.
+
+## A tour's press lands early in a script; a replay types at once (2026-12-14, `tour-changes/s3-press-type`)
+
+safeinsights/sssb#672 and #670. The driver's `pressAt` waited for the ring and a pause (380 + 700 ms at Normal) before
+every press, and `typeAction` set one more character per event, so a Back replay (speed 0.001) still dispatched one
+`input` per character.
+
+- **A press lands early in a script and late in an advance.** `pressAt` reads `ctx.phase` (`'script'` or `'advance'`, set
+  by `runScript`). Early starts the ring, waits `pressEarlyMs` (a new pace field, 120, scaled by the speed like every
+  other) and presses, with the ring playing on over the result. Late is today's timing. A third item on `click`,
+  `{ lands: 'early' | 'late' }`, overrides either phase. `clickAfterMs` was already counted from the press and stays.
+  The check for a target under the bar still runs just before the press, whichever way it lands.
+    - Rejected: shortening `clickBeforeMs` for scripts. The ring would still be waited out, and the advance's pause is
+      the viewer's registration of the press they asked for.
+    - Rejected: a pace override for `pressEarlyMs` in `TourPaceOverrides`. Nothing asked for it, and `lands` is the
+      per-click knob.
+- **The default covers every click the driver makes in a script,** the `panel` action's tab and pill presses included
+  (they go through the same `clickAction`). Rejected: early only for an explicit `click`, which would leave the panel's
+  presses slow in the very phase the issue is about.
+- **`select` keeps its ring wait, and so does the cast switcher's pick.** Neither is a press the page answers (a value set, a tile the host switches on), and the issue is about presses. A script that clicks and then selects shows an early press and a select with its ring; that is deliberate.
+- **A replay sets a typed field at once.** `typeAction` sets the whole value with `setNativeValue`, then dispatches the
+  same one `input` the last character sent (the character path sends no `change`, so none is added), when the driver is
+  fast-forwarding or `driverSpeed()` is under 0.01. It looks before every character, so Next pressed mid-type finishes
+  the field in one step. Fast (0.02), Normal and Slow type visibly.
+    - Rejected: importing `REPLAY_SPEED` from `use-tours.tsx` to compare against. That file is another slice's, and a
+      threshold in `driver.ts` between a replay's 0.001 and Fast's 0.02 states the rule where it is applied.
+- **Sizes.** The showcase's demo 1150059 (was about 1149854, +205 bytes), the starter's 970072 (was 970100). Both budgets
+  stand.
+
+## The static tour specs share their start-up, and a failed miss check names the miss (2026-12-14, `tour-changes/s1-spec-helpers`)
+
+safeinsights/sssb#716. The showcase's static-demo tour specs copied the same start (the Simulator's pill, the Tours tab, the
+speed, Start, the opening page) and the same step wait, and a failed `data-misses` check printed a count and nothing
+else: the texts are on screen only while "Show tour problems" is on. They now share `apps/showcase/tests/demo-static/support/tours.ts`:
+`startTour(page, { id, speed, problems })`, `onStep(page, step, { notDerailed })`, `runTo(page, last)` and
+`expectNoMisses(locator, message)`. The specs `tours`, `tour-back`, `tour-navigation`, `tour-scroll`, `tour-foot`, `tour-ring`,
+`tour-spotlight` and `tour-actor` use it. `tour-start`, `tour-cards` and `tour-light-first` keep their own start-up
+until the slices that own them move them onto it. Specs only: nothing ships, no changeset.
+
+- **`expectNoMisses` turns the problems on only when it has a miss to name.** A check that passes reads the bar's
+  `data-step-misses` or the report's `data-misses` as before, with "Show tour problems" off as a viewer has it. A check
+  that fails turns the switch on from the Simulator's panel, reads the `tour-miss` and `tour-report-miss` lines, and
+  fails with them in the assertion's received value (`1 miss(es): click [...] (under the tour bar)`).
+    - Rejected: turning the problems on in every `startTour`. The gate would then run in a configuration no viewer has,
+      and the bar's strip and the report's wording would differ from what one sees. `startTour({ problems: true })` is
+      there for the specs that already turned it on themselves.
+- **The check polls, as `toHaveAttribute` did.** It is an `expect.poll` on one line of text, so a count that settles at 0
+  within the timeout still passes, and the failure shows the texts.
+    - Rejected: a `toHaveAttribute` in a `try` that reads the texts afterwards. Its message is fixed before the texts
+      are known.
+- **A failing check reads the texts once and keeps its own failure.** After the first poll times out, the helper turns the
+  switch on (its panel clicks bounded at 3 s, so a hidden pill cannot turn a miss into a click timeout), reads the line
+  once and fails with it; if the count has cleared by then, it rethrows the first failure instead of passing. An element
+  with no misses attribute is reported as such, never as 0.
+    - Rejected: a second poll after the switch is on, which let a count that cleared 10 to 15 s in pass.
+- **The opening page check moves into `startTour`.** It asserts the page names the tour's length, which `tours.spec.ts`
+  did for every tour. Every spec now starts from a page that did.
+- **One wait for a step: a minute for the veil and for the bar's step.** `tour-back` waited 30 s for the step and
+  `tour-navigation` 60 s; the longer one holds. Only a failing run waits longer.
+- **`runTo` also checks each step before the last for misses.** The two copies differed (`tour-scroll`'s checked, `tour-foot`'s
+  did not). The step it stops on is left unchecked, because `tour-foot` expects a miss there.
+- **Sizes.** Specs ship nowhere: the showcase's demo is 1149854 of 1161000 before and after, and the starter's is unchanged.
+- **Gate probe.** With a bogus selector in the ticket tour's Dashboard click (a scratch commit, reverted by the next one),
+  `tours.spec.ts` fails with `1 miss(es): Not found (click): [data-testid="nav-dashboard-bogus"]` in its message, with the
+  problems off at the start; reverted, it passes. Both commits are in the PR.
+
+## A Back replay through a link ends, and the tour bar says while it drives (2026-12-14, `tour-changes/s5-replay-fix`)
+
+safeinsights/sssb#723, #711, #714, #731. Phase 2 of slice S5. Phase 1 (#739) made the server spec name where the replay
+stalled.
+
+- **#723's cause.** The Back replay from step 9 looped for ever on the ticket tour's step 4. Step 4's script presses
+  `nav-dashboard`, which on the server host is a plain link that loads a new document. The chain:
+    - Chromium runs `beforeunload` inside the press (`el.click()`), before the press returns.
+    - While a replay runs, `use-tours.tsx` listens on `beforeunload` with a stop that bumps the run token and cancels the
+      script.
+    - So the driver's press record (`ctx.pressed`, then the marker's `ran.pressed`, `navigated`) found a stale token and
+      was dropped.
+    - Each page the link loaded then resumed the replay at step 4 with no record, ran the script from the top, and pressed
+      the link again, about every 340 ms.
+
+    Phase 1's three CI runs (run 49318253989, nine tries) showed exactly that. The marker sat at `idx: 3`, with no `ran`
+    or `ran.done: 1`, and never `navigated`; `/en/dashboard` loaded about 330 times a minute; no request failed at the
+    server. Of the plan's suspects, the second (the replay's `beforeunload` stop) is the one, in this form. The switch's
+    `untilReload`, the flag POST and the fixed waits played no part.
+
+- **The fix: the stop waits for a microtask.** The press record runs in the same task, right after `el.click()`
+  returns, so it lands first. The microtask is queued inside the press, so it runs before anything the press's return
+  queues, and nothing more of the replay runs on the outgoing document. A lifecycle test fails first: during a replay, a link press that dispatches
+  `beforeunload` synchronously must leave `ran: {pressed, navigated}` in the marker.
+    - Rejected: recording the press before `el.click()` for a link that seems to leave the document. That has to guess
+      before the app has had the chance to take the click over (`defaultPrevented`), and then correct the guess.
+    - Rejected: having the stop record the in-flight press itself. That needs the driver to expose a press in progress,
+      for the same result.
+- **This amends 2026-12-13's "log rather than fail"** ("The tour fixes, reviewed as one branch"). The server spec's
+  `onStep` fails again when a replay has not ended within `TOUR_REPLAY_BUDGET`. Phase 1's log-only switch
+  (`REPLAY_MUST_END`) is removed rather than set to `true`: a constant `true` would guard nothing.
+- **#711: the derail poll counts a move during a step's wait for its light as the tour's own**, as it does while the
+  driver drives. This amends the same 2026-12-13 entry, which kept that wait out so that the poll and the navigation
+  guard would agree on traverses. They still agree: the navigation guard holds a traverse during the wait and asks, as
+  before.
+    - The poll absorbs such moves only where the Navigation API is there (`pageNavigation()`). Without it, the poll is
+      the only guard and cannot tell the app's late move from the viewer's Back, so a move during the wait still
+      derails. A test pins each case. Every current engine has the API.
+- **#711: `data-driving` on the bar.**
+    - It is `"true"` while the tour moves the page: a step's wait for its light and its script, Next's advance, or a
+      replay. It is absent otherwise.
+    - A step's entry is held as its run token (`entering`). The token clears when the entry's chain settles, and on Exit
+      or a derail, so a run abandoned mid-wait never leaves the bar saying it drives.
+    - The showcase's click-guard test now waits for the attribute to clear, scrolls up and clicks once. That one click
+      must raise the guard. Rejected: keeping the retry, which would also pass if the shield swallowed a first click
+      without asking.
+    - It is documented for an app's specs in the changeset; the docs page takes it with S7.
+- **#731.** `tour-start.spec.ts` now waits for step 2's `data-driving` to clear, then asserts no misses, with the miss
+  texts on failure. Before, it read the count before step 2's script had run. Under load (`--workers=6`) it passed
+  240 of 240 (40, then 200), past the issue's 200.
+- **#714, a page the cache brings back from before the tour began.** An effect that runs while no tour runs listens for
+  `pageshow`. When it is `persisted` and there is a marker, it takes the tour up as a running tour's page does
+  (`restoreFromCache`).
+- **#714, a step's own move to another document.**
+    - The move is judged when it starts (its `navigate` event), not at `pagehide`, which a slow answer can delay. It
+      counts as the step's own when it starts while the driver drives, or within the late-move window after (#527's
+      `justMoved`). It must not be user-initiated, a traverse, a reload or within the document.
+    - The next `pagehide`, on the same step and within 15 s (`OWN_MOVE_UNLOAD_MS`), drops `place` so the new page does
+      not come up derailed. It also records the script as run through to a page it loaded (`ran.navigated`). The
+      record's `done` is the whole script for a move after the script ended. For a move a press started mid-script (a
+      form's submit, a handler's assign, which the driver does not see as a link), it is how far the script had got
+      with that press, as a link's press records, so the new page runs the rest.
+    - Rejected: only dropping `place`, as the plan first had it. A press whose page loads late carries no `navigated`,
+      so the new page load would run the script from the top and press again: the loop #567 fixed.
+    - The browser's Back or Forward to another document keeps `place`, and its page comes up derailed as before. So do
+      a reload and any move long after the script. Without the Navigation API nothing changes.
+    - Left for #757: a flagged move that never unloads (a 204, a download), followed within 15 s by the viewer leaving
+      through the address bar, which fires no `navigate`.
+- **#714, the idle page's `pageshow` listener runs only on a host whose world outlives a reload.** On a static host, the
+  marker is another page load's, and taking it up would end that tour with the reload notice.
+- **Review.** Two Opus rounds.
+    - Round 1 found a MEDIUM in the original work: the late-move flag could go stale and later drop a good `place`.
+      It is now per step, time-bounded and not user-initiated.
+    - Round 1's LOWs, all taken: reloads excluded, the idle listener limited to server hosts, `entering` cleared when a
+      resume comes up derailed, and `tour-start` waiting for step 2's light before its misses.
+    - Round 2 found no MEDIUM or above. Two of its LOWs, in round 1's fixes, were taken:
+        - a `pageshow` clear could forget a real move on a page still loading, so it is dropped (`pagehide` consumes
+          the flag);
+        - the mid-script `done` (above).
+
+        The third is #757.
+- **Sizes.** On S2's merge, the showcase's demo went from about 1154249 to 1155243 bytes (this slice: +994). With
+  S4 merged in, it is 1156310 of 1161000. The starter's is 970290 of 1070000. Both budgets stand.
+
+## Every tour card is a frame with a label in its top edge; the actor log's rows keep their keys (2026-12-14, `tour-changes/s6-card-frames`)
+
+safeinsights/sssb#677 and #715, built on the approved `int-tour-changes` plan. A card was a rounded box like an app's own
+dialog, and the outside frame (safeinsights/sssb#633) was a second box inside it. An app's answers on #677 settled its
+open questions: the actor's job goes in a second plain frame, `dialog-*` style the panel and `frame-bg` the frame,
+`outside-border` and `outside-stripe` go, one catalog key for the label, and the test ids stay.
+
+- **The dialog holds its frames; a frame holds one panel.** `TourDialog`'s `role="dialog"` element (its test id, the
+  focus trap's `innerRef`, the press handling) is a column of frames: its main `TourFrame` and anything `below` it (the
+  actor's job). A frame is 40 px at the top, where its label sits, and 10 px elsewhere; it never scrolls. The panel inside
+  is what scrolls, and, on a stage card, the Tab stop while it does (`<card test id>-panel`). The dialog is named by the
+  label and the heading together (`aria-labelledby` naming both).
+    - Rejected: `role="dialog"` on the panel. The actor's job frame would then lie outside the dialog, and the label
+      outside what a reader is told is the card.
+- **Default colours.** `frame-bg` `#1864ab` with `frame-label-fg` white, a frame an app's own dialog is unlikely to wear;
+  `outside-frame-bg` stripes of `#9775fa` and `#b197fc`, with the badge's own solid `#7048e8` (unchanged) standing out on
+  them. Both backgrounds are one CSS `background` value, so an app sets stripes or an image in one token.
+    - Rejected: a grey frame near `dialog-border`, which is what an app's own dialog edge looks like: the reproduction in
+      #677 would still not tell them apart.
+- **The actor's job frame is labelled as the job** (`simulator.tourActorJob`, "The job it is working"), not "Guided tour".
+  The label says what the frame holds, and the job is the app's own work, not the tour speaking. On a short screen both
+  frames shrink and each panel scrolls; the job's panel is a Tab stop while it does, as the main one is.
+    - Rejected: holding the job's frame at its full size, which on a short screen (844 by 390) leaves the log's frame
+      almost no room.
+- **The 10 px between the actor's two frames is part of the card**: a press there asks after the card's delay, as a
+  press on a frame's edge does, not at once as a press on the backdrop does. It lies inside the dialog's box.
+- **The email under `outside: false`** wears the plain frame, headed by the kit's `simulator.tourOutsidePlaceEmail`
+  ("Email"), the same word the outside frame's place uses by default. `simulator.tourEmailTitle` is removed, as the plan
+  says. `TourActorCard.titleKey` stays required this release (the plan's decision): it heads the plain frame, and is the
+  place's default.
+- **The email's body fills the panel.** The email card asks for the room above the bar (`fill`: the card's height is
+  `min(100%, 760px)`), and its body is a flex item from a floor of 160 px; past that the panel scrolls. This replaces the
+  body's `clamp(...)`. The sticky foot of safeinsights/sssb#669 now sits at the foot of the panel, and only the guard's
+  prompt has buttons to keep there. In English, at 390 by 844 the email now fits without scrolling (the old spec's
+  scrolling-card test failed there, and now runs at 360 by 640 alone, where the panel scrolls).
+- **`outside-frame.tsx` stays, as the home of the outside frame's parts** (its badge, its heading, its background), which
+  `TourDialog` puts in the card. The kit's internal module count stays 174.
+    - Rejected: folding them into `tour-stage.tsx` and deleting the module, which changes the count that
+      `public-surface.test.ts` pins and that sibling slices also touch.
+- **The email and actor cards keep an `actions?: null` prop.** The overlay (S5's file this wave) still passes
+  `actions={null}` after safeinsights/sssb#664; the type now says a card takes no button. Whoever next owns
+  `tour-overlay.tsx` may drop both.
+- **The actor card's row keys (#715)** come from a module-level `WeakMap` from each entry object to a count, given the
+  first time a card sees the entry. The engine keeps a card's entries by slicing and filtering the same objects
+  (`heardNext`, `actorWork`), and the bus hands every subscriber the same object, so the identity holds and the fallback
+  (an `id` on `ActorLogEntry`, written in `actor-shell.tsx`) is not needed.
+    - Rejected: a map held in the card's state, which the React compiler's lint refuses to see mutated during render.
+- **Tests.** `tour-cards.spec.ts` is rewritten to #677's done-when at 1440x900, 1280x640 and 390x844 in both languages.
+  The job card has no tour in the showcase, so its frame is the unit tests' alone. Two assertions in S2's
+  `tour-overlay.test.tsx` move from the card to its panel's test id, with the manager's agreement.
+- **Sizes.** Measured on `int-tour-changes` at b7f5ac75 (S4 merged) and on this branch merged with it: the showcase's
+  demo 1155048 before and 1156002 after (+954 bytes), the starter's 970290 before and 970286 after. Both budgets stand.
+
+## The light's hole ends at an app's pinned footer (2026-12-14, `tour-changes/s4-light-settle`)
+
+safeinsights/sssb#745, added to S4 by the manager. A lit target taller than the room above an app's sticky footer took
+the footer into the spotlight's hole: the hole was the target's rect, padded, whatever lay over it.
+
+- **The hole's foot is the top of the footer `reveal.ts` already finds** (`footerTop`, split out of `bottomInset`, which
+  now takes the lowest of it, the bar and the root's scroll padding). Only a painted footer clips the hole: not the bar,
+  which is painted over the dim anyway, nor `scroll-padding-bottom`, which hides nothing, so a target under the bar
+  keeps the hole it had.
+    - Rejected: clipping at `bottomInset` as the issue proposed. That would also cut the hole at the bar's top, moving
+      the halo's foot from under the bar to its edge, and at a scroll padding, dimming a part of the target in view.
+- **The issue's premise was half right.** It says the hole's top is already clipped to `topInset`; it is not. A sticky
+  header over a tall lit target is lit the same way. Left as safeinsights/sssb#751, so this change stays the footer.
+- **The halo rounds the clipped foot**, as it rounds every corner of the hole (the issue's open question). Running it flat
+  to say the target goes on would need a second shape for the ring.
+- **The lookup is cached per target.** `holeFoot` hit-tests the page (two rows of three points, and one point where a footer
+  meets the target) and walks styles, and the
+  hole's frame loop runs every frame. The light looks again only when the target's rect changes, or every 250 ms while
+  it stays put (a footer that appears while nothing moves).
+- **A target in the tour's own layers** (a card's content) keeps its full hole: those layers are painted over every
+  app's footer.
+- **The spec** (`tour-footer-hole.spec.ts`, 390 by 844) checks the hole's geometry, not misses. At that width the
+  Simulator's panel (360 by 844) stays over the page while a tour runs, so the light finds the lit card's middle covered:
+  filed as safeinsights/sssb#750.
+- **From the second review round:** a target painted over the footer where they meet (a menu portaled above it, ending
+  in the footer's band, short of the rows the footer is probed on) is not clipped, and nor is one wholly under the footer,
+  whose hole cut to nothing would leave the halo as a glowing line across it. The painted-over check is the light's alone
+  (`holeFoot`): put first in `footerTop`, which `bottomInset` shares, it stopped the reveal from moving a dropdown's
+  option clear of a footer at the clearance, and `tour-scroll.spec.ts` caught the press under the footer on CI. A press
+  stays held to the footer's top whatever is painted over it; only the light's dim follows the paint order.
+    - Left: a footer is counted when it runs under at least half of what shows of the target (`bottomInset`'s rule), and
+      the hole is cut across the target's whole width. A footer under only the main column of a target that also spans a
+      side panel dims the side panel's foot too. Rejected: a stricter width rule for the hole alone, which would make
+      the light and the reveal disagree about the same footer.
+- **From the review of #734:** a `scrollend` now counts once the target has moved by then, though no frame saw it move (a
+  short scroll between two slow frames), and a jump settles from where it lands, so it rests a frame sooner. Left: a
+  smooth reveal that cannot move its target now waits 500 ms before its jump, and the driver's `revealFor` makes up to
+  five such reveals before it records the miss, about 1.75 s more on a path that ends in a miss anyway. Passing
+  `instant` for its retries would bring the old timing back, but `driver.ts` is S3's.
+
 ## The release rehearsal is four jobs, and only for pull requests into main (2026-12-14, `ci/release-rehearsal`)
 
 safeinsights/sssb#720: after the unit tests were sharded, `release-dry-run` was the longest job of a pull request that
@@ -15189,3 +15573,84 @@ Decisions made here (JP approved the plan on 2026-12-14, K1):
   `release-dry-run-unit (2/2)` (run 49321400420), with `sssb / unit` green and the pack job skipped (`release-dry-run-lint-typecheck` was red in that run too, from two type errors in the
   new tests that the next commit fixed); a pull request into
   `int-tour-changes` ran `release-dry-run` for 8 seconds, every step after `is the base main?` skipped (run 49321420108).
+
+## One backdrop held between tour cards and coloured by kind; a switch scene that says who is next (2026-12-14, `tour-changes/s7-backdrop-scene`)
+
+safeinsights/sssb#674, #678 and #679, with #749 settled and #659 written down, built on the approved `int-tour-changes`
+plan. An app's answers on #678 and #679 settled their open questions: the kit's defaults are open (that app sets all three
+tokens), the prompt over a card adds no dim of its own, the veil takes `dialog-backdrop`, one blur; `{name}` is the name
+on the tile, a kit default for the first scene is welcome, the address may be per person, and faded tiles fade the
+avatar and tone the words rather than take an opacity.
+
+- **One backdrop, painted once.** `StageBackdrop` (`tour-stage.tsx`) is mounted by the overlay, in a `Presence` of its
+  own, over the shield and under the cards: no new module. It takes no press. Each `TourDialog` keeps its full-screen
+  `<card>-backdrop` layer, which still takes the presses around the card (a press there asks at once), but paints
+  nothing.
+    - Rejected: moving the presses to the one backdrop. A held backdrop with no card up must let a press reach the
+      shield, and every spec and test that presses a card's backdrop would change for nothing.
+- **The engine says when to hold it.** `upcomingStage(step, from)` names the card a step opens with when nothing runs
+  before it: a show action as the next action, or, once the script has run, its switch scene. The engine sets it as
+  `stageHold` when it enters a step, and on Next when the step's advance moves nothing on the page (none, or only the
+  scene's own pick), and clears it when a card comes up, when the step's first action has run, and when its script ends.
+  A hold keeps a backdrop that is up; it never brings one up by itself.
+    - Rejected: a fixed linger after every card. It would dim the page over the cursor's first action whenever no card
+      followed.
+    - An advance that opens with a switch holds for the switcher, a card of its own, and then for what the next step
+      opens with (`holdOnNext`); the prompt's backdrop is never one a hold takes over.
+    - Kept: a show action whose row never arrives keeps the held backdrop up, with no card on it, until its miss
+      (`EXPECT_TIMEOUT_MS`, 8 s). It is what holding costs while a slow host fetches the card; the page came back up in
+      that wait before.
+- **The prompt over a card adds no second dim.** The one backdrop rises to just under the prompt (over the card and the
+  bar, as the prompt's own backdrop did) and takes `dialog-backdrop`; when the prompt goes, it drops back.
+    - Rejected: leaving the backdrop under the card and the bar undimmed under the prompt. The prompt is the one modal,
+      and everything behind it is out of reach.
+- **Defaults.** `scene-backdrop` reads `var(--sssb-tour-scene-backdrop, var(--sssb-tour-dialog-backdrop,
+rgba(16,30,42,0.62)))`, and `card-backdrop` the same chain with today's 0.45. The scene is darker: the person changes,
+  not only the page.
+- **The cursor waits for a card to go.** The engine holds the cursor for the card's fade out each time it takes down a
+  card that was up (`holdCursorFor`), and every move waits that out first, `CARD_EXIT_CAP_MS` (1 s, real time) at most;
+  never while the script is fast-forwarded or replayed, where nothing fades. On Next the
+  advance's own first pause already outlasts the fade; the wait matters after the switcher's pick, where the script went
+  straight on.
+    - Rejected: a handshake with the overlay's `Presence`. React commits the fade after the driver may already have
+      moved, and the fade's length is known to both.
+- **#749: no card entrance.** A card fades in and out (`cardFadeInMs` 320, `cardFadeOutMs` 240), with the held backdrop
+  under it as the motion between cards. A rise as well would move the card's box while it lands (#675's same-box check),
+  over a backdrop that no longer moves.
+- **The scene's words.** The heading is the scene's `titleKey` given `{name}`, else the kit's "You start as {name}" on
+  the tour's first step (`tourSceneFirst`), else "Next, you are {name}" (`tourSceneNext`); a quick switch keeps
+  "Switching to {name}". The Spanish "A continuación, eres {name}" avoids "Ahora", which is the tile's "Now".
+- **Faded tiles turn grey.** The others' avatars take `grayscale(1)` and their words `dialog-muted`.
+    - Rejected: the avatar at 0.4 opacity. Axe failed the initials on contrast (they are text), at both sizes.
+- **Rows under 600 px** through the overlay's own `useMediaMatch`, moved to `tour-stage.tsx`.
+    - Rejected: Mantine's `useMediaQuery`, which is in `@mantine/hooks`, not a dependency of the kit.
+- **Three people at 390 by 844.** The showcase's story has two. `tour-scene.spec.ts` checks that the room the panel
+  leaves above the bar holds one more row, on the opening page and the scene, in both languages; to make it hold in
+  Spanish, a row tile lost 2 px of padding each side, its avatar 4 px, and the grid 2 px between rows.
+    - Rejected: adding a third cast member to the showcase's story, who would have no part in it.
+- **The driver's looks again at a covered target jump** (S4's note): the first look is as the speed has it, the four
+  after it instant: in `driver-reveal.test.ts`, at Normal, a covered target's miss took 4.46 s before and 2.46 s after.
+- **S6's `actions={null}`** is gone from the overlay, and the `actions` prop from the email and actor cards.
+- **#659.** `apps/showcase/DEMO-SIZE.md` writes the showcase's rule down (about 3% over what it measures, below the
+  unpruned demo, one raise per branch, an entry in a commit of its own with the number) and its history from git. The
+  showcase had none because, under the old fork model, a file added under `apps/showcase/` came back into an adopter's
+  tree on the next merge; ADR-0014's generated workspaces carry no showcase.
+
+## The whole-branch review of `int-tour-changes` (2026-12-14, `tour-changes/branch-review-fixes`)
+
+The branch's slices (S1 to S8) were reviewed as one change against `main`. Four independent reviewers on Fable each took one dimension: the engine and how the slices meet, seams and what ships, accessibility, and CodeQL with hygiene. A fifth agent ran the static tour specs repeatedly. No reviewer found a HIGH. All 137 runs of the flake check passed, 6x CPU throttle included. The MEDIUM and LOW findings that held up when checked against the code were fixed here, or filed.
+
+- **Focus that a disabled bar button lets go of goes back to it.** Mantine disables Next while it advances and Back while it replays, and the browser then moves the focus to the page. A step's script also takes the focus into the app to type, then drops it on the page. The bar keeps the control the focus was lost from, and gives the focus back to it once the tour is at rest (no `data-driving`), or to Next if that control is gone or still disabled. When a card is up, the card's effect does the same.
+    - It acts only when the focus is lost (on `body`, or inside something inert).
+    - It lets go of the control when the viewer moves to another of the tour's controls, or into the app while the tour is off its path. A field the ghost types in under the shield does not count: the first version cleared the ref there, which the re-review found.
+    - Rejected: always focusing Next. A keyboard user going back several steps would lose Back after each press.
+- **A held Enter's repeats on the bar are dropped there.** The key guard lets keys aimed at the tour's own controls through, and the focus now stays on Next. Each repeat would otherwise click it again.
+    - Rejected: checking `repeat` in Next's `onClick`, which a click event does not carry.
+- **Esc on the bar asks whether or not a card is up**, as Esc on the page and on a card do. The opening page's line now says that Esc offers to leave, which is what it does.
+- **`data-driving` holds while a script's press loads another document.** The entry that the press cancelled clears `entering` only after `OWN_MOVE_UNLOAD_MS`, the wait the own-move record already gives a page to go. The next document sets it again as it resumes, and the opening page clears it.
+    - Rejected: never clearing it. A link whose document never comes (a 204, a download, a declined `beforeunload`) would leave the bar driving until the next step. A replay in that case still sticks under its veil; that predates the branch and is added to safeinsights/sssb#763.
+- **An actor card's `placeKey` hides its title.** That is the frame design (the place heads the panel), so the docs and the changeset now say so, rather than the card showing both.
+    - Rejected: showing the title too. It would bring back the heading that the frames slice chose to replace, and cost bytes.
+- **`/sssb:new-tour`'s gate step names the spec's helper** (`support/tours.ts`), which the spec now imports.
+- **Changesets whose change reached the plugin or the starter also name `@sssb/create`**, as `.changeset/README.md` asks. The fixed group makes the version the same either way.
+- **Filed:** safeinsights/sssb#760 (a move started by Next's `advance` to another document is not recorded as the step's own), #761 (an email body clipped by its frame), #762 (smaller accessibility follow-ups), #763 (a prompt drops the backdrop hold; reveal jumps).

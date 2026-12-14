@@ -19,11 +19,15 @@ describe('the tour pace', () => {
     it('is the kit’s slower Normal until a tour says otherwise (safeinsights/sssb#621)', () => {
         expect(tourPace()).toBe(DEFAULT_PACE)
         expect(DEFAULT_PACE).toMatchObject({
+            pressEarlyMs: 120,
             clickBeforeMs: 700,
             clickAfterMs: 1_100,
             typeCharMs: 40,
             cardDwellMs: 900,
             castAfterMs: 900,
+            // A card and the one backdrop fade in and out over these (safeinsights/sssb#674); the light keeps its own 180.
+            cardFadeInMs: 320,
+            cardFadeOutMs: 240,
         })
     })
 

@@ -10,8 +10,9 @@ import { coveredMiss, isTourLayer, pointUnderBar, reveal } from './reveal'
  * Ported from the tourable-prototype template's `src/tour/driver.js`. What the port keeps, because it
  * is what makes a walkthrough watchable rather than a screen recording:
  *
- * - Clicks pause between the click animation and the actual click (./pace.ts `clickBeforeMs`, 700 ms at
- *   Normal). There is no page-load delay to pace the viewer, so the driver supplies one.
+ * - A click the viewer's Next runs (an `advance`) pauses between the click animation and the actual click (./pace.ts
+ *   `clickBeforeMs`, 700 ms at Normal). There is no page-load delay to pace the viewer, so the driver supplies one. A
+ *   click in a step's `script` lands a beat after the ring starts instead (`pressEarlyMs`), and `lands` overrides either.
  * - The cursor hides while typing (it would cover the text) and reappears on its next move.
  * - Cancellation is checked INSIDE actions, before every real click and every typed character, so
  *   Back or Exit mid-script can never let a stale click land on the next step's screen.
@@ -138,6 +139,26 @@ let paused = false
 /** Hold every running script at its next wait (true), or let it go on (false). The engine pauses for its prompt. */
 export function setDriverPaused(value: boolean) {
     paused = value
+}
+
+/**
+ * A card leaving the stage: the cursor does not set off until it has gone (safeinsights/sssb#674), so it never glides out
+ * from under a card still fading. The engine says how long, as it takes a card down (`holdCursorFor`, its fade at the
+ * viewer's speed); a move waits that out, `CARD_EXIT_CAP_MS` in real time at most, whatever it was told.
+ */
+let cursorHeldUntil = 0
+export const CARD_EXIT_CAP_MS = 1_000
+
+/** Hold the cursor for `ms` of real time from now (a card's fade out): its next move waits until then. */
+export function holdCursorFor(ms: number) {
+    if (ms > 0) cursorHeldUntil = Math.max(cursorHeldUntil, Date.now() + ms)
+}
+
+/** Wait out a card's exit before the cursor moves, capped; not while fast-forwarding or replaying, where nothing fades. */
+async function untilCardGone() {
+    if (typesAtOnce()) return
+    const wait = Math.min(cursorHeldUntil - Date.now(), CARD_EXIT_CAP_MS)
+    if (wait > 0) await realSleep(wait)
 }
 
 /** Whether the prompt holds the scripts: a held script still counts as driving, but moves nothing. */
@@ -285,10 +306,12 @@ const COVERED_LOOK_MS = 400
 async function revealFor(ctx: ScriptContext, action: string, selector: string, el: Element): Promise<boolean> {
     let { scrolled, coveredBy } = await reveal(el, { instant: () => fastForwarding })
     // A page still laying itself out (a server page whose lists are loading) can be too short to scroll the target clear
-    // yet: look again, a few times in real time, before calling it a miss. A target stuck under a bar stays there.
+    // yet: look again, a few times in real time, before calling it a miss. A target stuck under a bar stays there. The
+    // looks again jump: the first look's smooth scroll has had its chance, and a smooth one that cannot move its target
+    // waits for it to start before it jumps (./reveal.ts), which a target that stays covered would wait out each time.
     for (let look = 0; coveredBy && look < COVERED_LOOKS && ctx.alive(); look += 1) {
         await realSleep(COVERED_LOOK_MS)
-        const again = await reveal(el, { instant: () => fastForwarding })
+        const again = await reveal(el, { instant: () => true })
         scrolled ||= again.scrolled
         coveredBy = again.coveredBy
     }
@@ -304,6 +327,8 @@ async function revealFor(ctx: ScriptContext, action: string, selector: string, e
 
 /** Glide to an element: reveal it, then move the cursor onto it. Null when it is missing or covered. */
 async function moveTo(ctx: ScriptContext, action: string, selector: string): Promise<HTMLElement | null> {
+    // A card on its way out goes first: the page under it moves, and the cursor sets off, once it has gone.
+    await untilCardGone()
     const el = await resolve(ctx, action, selector)
     if (!el || !ctx.alive()) return null
     if (!(await revealFor(ctx, action, selector, el))) return null
@@ -323,8 +348,8 @@ export function cancellable(animation: Animation | undefined): Animation | undef
     return animation
 }
 
-/** The click halo. Web Animations API rather than a stylesheet: SSSB components ship no global CSS. */
-async function ripple() {
+/** The click halo, started and not waited for. Web Animations API rather than a stylesheet: SSSB components ship no global CSS. */
+function startRipple() {
     const ring = document.getElementById(CURSOR_RING_ID)
     // Under reduced motion the ring is a flash that fades, not a halo that grows.
     const frames: Keyframe[] = prefersReducedMotion()
@@ -335,6 +360,11 @@ async function ripple() {
               { opacity: 0, transform: 'scale(1.95)' },
           ]
     cancellable(ring?.animate(frames, { duration: 700, easing: 'cubic-bezier(.15,.6,.25,1)' }))
+}
+
+/** The click halo, and the pace's `rippleMs` after it starts. */
+async function ripple() {
+    startRipple()
     await sleep(tourPace().rippleMs)
 }
 
@@ -394,12 +424,26 @@ function leavesDocument(el: HTMLElement, clicked: Event | null): boolean {
     }
 }
 
-/** Glide to a target, ripple, and press it. Answers whether the press landed. */
-async function pressAt(ctx: ScriptContext, action: string, selector: string): Promise<boolean> {
+/** Where in the ring's play a click's press lands: `early` a beat after the ring starts, `late` after the ring and a pause. */
+type PressLands = 'early' | 'late'
+
+/**
+ * Glide to a target, ripple, and press it. Answers whether the press landed. A press lands `late` (the ring, then a pause,
+ * so the viewer registers the click before the page changes) or `early` (a beat after the ring starts, and the ring plays
+ * on over the result). Unless the click says, the phase decides: a step's `script` runs while the viewer reads, and the
+ * page mostly stays put, so it lands early; an `advance` is the Next the viewer pressed, so it lands late
+ * (safeinsights/sssb#672).
+ */
+async function pressAt(ctx: ScriptContext, action: string, selector: string, lands?: PressLands): Promise<boolean> {
     const el = await moveTo(ctx, action, selector)
     if (!el) return false
-    await ripple()
-    await sleep(tourPace().clickBeforeMs) // let the viewer register the click before anything on screen changes
+    if ((lands ?? (ctx.phase === 'script' ? 'early' : 'late')) === 'early') {
+        startRipple()
+        await sleep(tourPace().pressEarlyMs)
+    } else {
+        await ripple()
+        await sleep(tourPace().clickBeforeMs) // let the viewer register the click before anything on screen changes
+    }
     if (!ctx.alive()) return false // Back/Exit was pressed: this click must not land
     // The page may have moved since the reveal: a press where the bar now is would be one the viewer cannot see, so it
     // is a miss and is never made. The tour's own controls (the bar's Simulator button) are the bar.
@@ -415,8 +459,8 @@ async function pressAt(ctx: ScriptContext, action: string, selector: string): Pr
     return true
 }
 
-async function clickAction(ctx: ScriptContext, selector: string) {
-    if (await pressAt(ctx, 'click', selector)) await sleep(tourPace().clickAfterMs) // breathing room after the change
+async function clickAction(ctx: ScriptContext, selector: string, lands?: PressLands) {
+    if (await pressAt(ctx, 'click', selector, lands)) await sleep(tourPace().clickAfterMs) // breathing room after the change
 }
 
 /**
@@ -501,6 +545,14 @@ async function showCardAction(ctx: ScriptContext, action: string, target: string
     await sleep(tourPace().cardDwellMs) // the viewer sees the card arrive before the script goes on
 }
 
+/**
+ * Whether typing sets a field's whole value at once (and whether the cursor skips the wait for a leaving card): the driver is fast-forwarding (Next pressed mid-type), or the speed
+ * is a replay's (Back runs a step again at a thousandth of its pace, safeinsights/sssb#670). Fast, Normal and Slow type
+ * a character at a time, so a viewer sees a field that loads as you type at work.
+ */
+const REPLAY_BELOW = 0.01
+const typesAtOnce = () => fastForwarding || driverSpeed() < REPLAY_BELOW
+
 async function typeAction(ctx: ScriptContext, selector: string, text: string) {
     const el = await moveTo(ctx, 'type', selector)
     if (!el) return
@@ -509,8 +561,11 @@ async function typeAction(ctx: ScriptContext, selector: string, text: string) {
     if (c) c.style.opacity = '0' // the cursor would cover the text being typed
     for (let i = 1; i <= text.length; i += 1) {
         if (!ctx.alive()) return
-        setNativeValue(el, text.slice(0, i))
+        // Looked at before every character, so Next pressed mid-type finishes the field in one step.
+        const atOnce = typesAtOnce()
+        setNativeValue(el, text.slice(0, atOnce ? text.length : i))
         el.dispatchEvent(new Event('input', { bubbles: true }))
+        if (atOnce) break
         await sleep(tourPace().typeCharMs)
     }
     await sleep(tourPace().typeEndMs)
@@ -592,7 +647,7 @@ async function runAction(ctx: ScriptContext, action: TourAction) {
             return
         }
         case 'click':
-            return clickAction(ctx, action[1])
+            return clickAction(ctx, action[1], action[2]?.lands)
         case 'type':
             return typeAction(ctx, action[1], action[2])
         case 'select':

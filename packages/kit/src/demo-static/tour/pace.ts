@@ -19,11 +19,22 @@ export interface TourPace {
     moveSettleMs: number
     /** After the cursor lands on a target: the viewer sees where it is. */
     moveRestMs: number
-    /** After the click's ripple starts. */
+    /**
+     * After the click's ring starts, before the pause (`clickBeforeMs`) of a LATE press: the viewer sees the ring begin
+     * before anything changes. An early press (`pressEarlyMs`) does not wait for it.
+     */
     rippleMs: number
-    /** Between the click animation and the click: the viewer registers it before anything changes. */
+    /**
+     * After the ripple, before a LATE press: the viewer registers the click before anything on screen changes. A press
+     * lands late in a step's `advance`, and where a click says `lands: 'late'`.
+     */
     clickBeforeMs: number
-    /** After a click: breathing room for the change it made. */
+    /**
+     * From the ripple's start to an EARLY press, and the ring plays on over the result. A press lands early in a step's
+     * `script`, where the page usually stays put, and where a click says `lands: 'early'` (safeinsights/sssb#672).
+     */
+    pressEarlyMs: number
+    /** After a click, counted from the press: breathing room for the change it made. */
     clickAfterMs: number
     /** Each typed character. */
     typeCharMs: number
@@ -44,6 +55,13 @@ export interface TourPace {
     /** After a stage card arrives, before the script goes on. */
     cardDwellMs: number
     /**
+     * A stage card's fade in, and the one backdrop's when it comes up (safeinsights/sssb#674). Scaled by the speed, and none
+     * at Fast or under reduced motion (`motionMs`). The light keeps its own, shorter fade (./spotlight.tsx).
+     */
+    cardFadeInMs: number
+    /** A stage card's fade out, and the backdrop's when no card follows; the cursor waits for it before it sets off. */
+    cardFadeOutMs: number
+    /**
      * The longest, in REAL milliseconds (never scaled), a reveal waits for its scroll to settle before it goes on
      * (./reveal.ts).
      */
@@ -61,6 +79,7 @@ export const DEFAULT_PACE: Readonly<TourPace> = {
     moveRestMs: 650,
     rippleMs: 380,
     clickBeforeMs: 700,
+    pressEarlyMs: 120,
     clickAfterMs: 1_100,
     typeCharMs: 40,
     typeEndMs: 240,
@@ -72,6 +91,8 @@ export const DEFAULT_PACE: Readonly<TourPace> = {
     castPickRestMs: 500,
     castAfterMs: 900,
     cardDwellMs: 900,
+    cardFadeInMs: 320,
+    cardFadeOutMs: 240,
     scrollSettle: 1_200,
 }
 
@@ -125,6 +146,16 @@ export function setDriverSpeed(scale: number) {
 /** The current speed scale: the tour stage scales its own transitions by it, so Fast is fast everywhere. */
 export function driverSpeed(): number {
     return speedScale
+}
+
+/**
+ * A motion's length as the viewer sees it: `base` scaled by the speed, and none where it would not be seen, under reduced
+ * motion or under a frame long (Fast).
+ */
+export function motionMs(base: number): number {
+    if (prefersReducedMotion()) return 0
+    const ms = base * driverSpeed()
+    return ms < 17 ? 0 : ms
 }
 
 /** The media query for a viewer who asked the system for less motion. */

@@ -45,8 +45,12 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
       touches is inside it (a form the script fills), it lights first instead, so the viewer watches the typing in the
       light; that is automatic.
     - **Open with an opening page** for a tour a newcomer starts cold: `intro: { textKey }` on the tour shows its title,
-      summary, cast, length and your text, with a line on how a tour works, and waits for Start. Back from step 1
-      returns to it.
+      summary, cast, length and your text, with a line on how a tour works, and waits for the bar's Next, which says
+      Start (`intro: { textKey, nextKey }` gives it your own word). Back from step 1 returns to it.
+    - **The bar alone moves a tour**: no stage card has a button (the guard's prompt keeps its two). `nextKey: 'namespace.key'` on a step makes the bar's Next say
+      what it does there ("Send the request"); without it Next says Next, and Finish on the last step. Keep a label
+      under 20 letters, in every language: at 390 px Exit, Back and Next share one row, and Next is as wide as the
+      tour's longest label on every step. A spec moves the tour with `tour-next`.
     - End with "everything you just watched is yours to click now".
 4. **Drive targets**: reuse the `data-testid` already on the element; those are role-named and stable. Add
    `data-tour="…"` ONLY where nothing stable exists, naming the ROLE, not the styling (a testid that carries a row
@@ -54,16 +58,26 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
    `['panel', tab]`, which expands the panel if collapsed and is idempotent. A Mantine combobox keeps its closed
    dropdowns mounted (hidden), so scope an option to the open one:
    `'[data-combobox-option][value="x"]:not([style*="display: none"] *)'`.
+    - **When a click lands.** A `click` in a step's `script` lands early, a beat after its ring starts (120 ms at
+      Normal), and the ring plays on over the result; a `click` in an `advance` lands late, after the ring and a pause
+      (about 1.1 s at Normal), so the viewer registers it before the page changes. `lands: 'early'` or `'late'` as a
+      click's third element (`['click', selector, { lands: 'early' }]`) overrides that for one click. The rest after a click (`pace.clickRestMs`) counts from the press either
+      way. While a tour replays for Back, or the viewer presses Next mid-type, a `type` action sets the whole value at
+      once.
 5. **Assert as you go**: `['expect', sel]` and `['expectText', sel, text]` turn the tour into a test. Put one after
    every beat that produced something.
 6. **Show what the world did, over the app**, rather than sending the viewer into the Simulator panel. A tour may
    declare a `cast` (seed person ids, each with a `roleKey`), the `tabs` it uses and the job kinds it is about
    (`focus: { jobs }`); then:
     - **Becoming someone is a step of its own**: `switchTo: { person: 'person-…', reasonKey: 'namespace.key' }` on a
-      step (the switch scene). The cast switcher comes up with that person marked next and your reason under them, and
-      waits; on Next the cursor picks the tile and the switch runs through the Simulator's own path. Its narration says
-      "press Next to switch". A switch step has no `spotlight` and no card. Prefer it: a viewer learns who they become,
-      and why.
+      step (the switch scene). The cast switcher comes up with that person picked, its heading naming them, and your
+      reason under it, and waits; on Next the cursor picks the tile and the switch runs through the Simulator's own path.
+      The heading is the kit's "You start as {name}" on the tour's first step and "Next, you are {name}" on a later one;
+      `titleKey: 'namespace.key'` gives it your own words, with `{name}` the name on the tile. Give the step a `nextKey`
+      ("Become Dana") and have its narration name it. A switch step has no `spotlight` and no card. Prefer it: a viewer
+      learns who they become, and why.
+    - A cast member's tile shows their name, their part (`roleKey`) and, only where you set `showEmail: true` on them,
+      their address; on a screen under 600px the tiles are rows. The opening page lists the cast the same way.
     - `['switchTo', 'person-…']` (in `advance` only) is the quick switch, for one inside an `advance` beside other work.
     - `['showEmail', { to: 'person-…', subject: '…' }]` shows an email the world sent: `to` a seed person id or an
       address, `subject` a piece of its subject (simulated data, like typed content). `show: { sent: false }` drops its
@@ -81,11 +95,16 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
       that work is done, on either host. An actor built on `serviceTick` or `builderTick` tags its entries already;
       your own actor's log entries can carry `job` (the job's id) and `idle: true` the same way, and one that tags
       nothing shows its noted entries, and reports done only when its card's `job` ends.
-    - The email and actor cards show something outside the product, so they are framed as outside it: a badge, the
-      place (the email card's "Email", the actor card's title) and a line on what plays it in the demo.
-      `outside: { placeKey, playedByKey }` on the action rewords the place or the line from your catalog, and
-      `outside: false` drops the frame. To name your product in the badge, override the kit's `simulator.tourOutsideBadge`
-      in your own catalog.
+    - Every card is a frame round one panel, with a label in its top edge, so a viewer never takes it for your app's own
+      dialog: the opening page, the switch scene, the job card and the guard's prompt wear the tour's plain frame,
+      labelled "Guided tour" (override the kit's `simulator.tourFrameLabel` to reword it). The email and actor cards show
+      something outside the product, so they wear the striped outside frame instead: its label is the "Outside the app"
+      badge, and the panel is headed by the place (the email card's "Email", the actor card's title) with a line on what
+      plays it in the demo. An actor card's job sits under it in a second, plain frame. `outside: { placeKey, playedByKey }`
+      on the action rewords the place or the line from your catalog (an actor card's place IS its heading: with a
+      `placeKey`, its `titleKey` is not shown, so give the place the words you want there), and `outside: false` gives the card
+      the plain frame. To name your product in the badge, override the kit's `simulator.tourOutsideBadge` in your own
+      catalog. The frame never scrolls: on a small screen the panel scrolls inside it.
 
     A show action takes only a row its step's own Next made (Back shows the same one again), so put it in the step
     right AFTER the Next that caused it; one that never arrives is a miss, and so is one the engine cannot tell apart
@@ -96,8 +115,8 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
     bar's Simulator button opens the panel, and a `panel` action still works through it.
 
     While a tour runs, a shield keeps the viewer's clicks and keys off the app and the Simulator panel: a click on the
-    element the step's Next would click counts as Next, any other click asks whether to leave, Enter is Next and Esc
-    offers to leave. A test of your own that clicks the app while a tour runs must leave the tour first (`tour-exit`).
+    element the step's Next would click counts as Next, any other click (on a card or its backdrop too) asks whether to
+    leave, Enter is Next and Esc offers to leave. While a card is up the focus is on the bar's Next. A test of your own that clicks the app while a tour runs must leave the tour first (`tour-exit`).
 
     **Start a tour from your own page** (a "Take the tour" button): `startTour(id)` and `useCanStartTour(id)` from
     `@sssb/kit/demo-static/tour/start-tour`. Show the button only while `useCanStartTour` answers true: that is only on
@@ -124,8 +143,11 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
    the end-of-run report is `data-misses="0"`. The app was generated without one, because it had no tours: with
    your first, create `tests/demo-static/tours.spec.ts` (in place of `tests/demo-static/no-tours.spec.ts`) from the
    reference app's
-   (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/tests/demo-static/tours.spec.ts`). It iterates the
-   registry, so it needs no editing for later tours. Run it with `pnpm build:demo-static && pnpm e2e:demo-static`.
+   (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/tests/demo-static/tours.spec.ts`), and create
+   `tests/demo-static/support/tours.ts`, the helper it imports, from the reference app's too
+   (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/tests/demo-static/support/tours.ts`): it starts a tour
+   from the Tours tab and puts the misses' texts in a failure. Both read your registry, so they need no
+   editing for later tours. Run it with `pnpm build:demo-static && pnpm e2e:demo-static`.
    A viewer is shown none of a tour's misses (a target it did not find): they would only see a tour that looks broken. The
    bar always carries `data-step-misses` (the current step's count) and the report `data-misses` (the run's), which is what
    the gate reads, and neither names a miss on screen until you turn on the Tours tab's **Show tour problems** (kept in
@@ -133,7 +155,13 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
    and the report lists everything. A target the step did find but could not bring into view says what covered it:
    "(under the tour bar)", "(under a fixed header)" or "(under a fixed footer)", the app's own bars counted. While a
    tour runs, the browser's Back and Forward ask the viewer first, so a spec that presses them sees the guard prompt
-   (`tour-guard`) rather than another page.
+   (`tour-guard`) rather than another page. While the tour moves the page, the tour bar (`data-testid="tour-bar"`)
+   carries `data-driving="true"`: through a step's wait for its light, its script, Next's advance, a Back replay and a
+   press that loads another document; it is gone once the step's script is done, though a light judged after the script
+   may still be scrolling into view and fading in. A spec that clicks the page, or reads `data-step-misses` for a step's own script,
+   waits for it to clear first: `await expect(page.getByTestId('tour-bar')).not.toHaveAttribute('data-driving', /.*/)`.
+   A step whose light is judged after its script can still record a miss a moment later, so wait for `tour-spotlight`
+   (or for the miss) before reading the count.
 9. **Make the bar look like the app** with the tour's theme tokens: custom properties you set in the app's own stylesheet
    (on `:root`, say), without `!important`. A property you leave unset takes the tour's own default:
     - the bar: `--sssb-tour-bar-bg`, `--sssb-tour-bar-fg`, `--sssb-tour-bar-muted`, `--sssb-tour-bar-border`, and
@@ -145,12 +173,19 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
       `--sssb-tour-status-ok` (a clean run), set with the bar's colours, since they are drawn on it;
     - the page: `--sssb-tour-scrim` (the dim behind a spotlight), `--sssb-tour-halo` (the ring on the target) and
       `--sssb-tour-cursor-ring` (the click's ring);
-    - the dialogs and cards: `--sssb-tour-dialog-bg`, `--sssb-tour-dialog-fg`, `--sssb-tour-dialog-muted`,
-      `--sssb-tour-dialog-border`, `--sssb-tour-dialog-backdrop`, `--sssb-tour-tile-bg` (the cast switcher's tiles),
-      `--sssb-tour-accent` (the current person's tile), `--sssb-tour-banner-bg` with `--sssb-tour-banner-fg` (the
-      simulated-email banner), and the outside-the-app frame's `--sssb-tour-outside-border` (the dashed border),
-      `--sssb-tour-outside-stripe` (the stripes in its margin), `--sssb-tour-outside-badge-bg` and
-      `--sssb-tour-outside-badge-fg` (the "Outside the app" badge).
+    - the dialogs and cards: `--sssb-tour-dialog-bg`, `--sssb-tour-dialog-fg`, `--sssb-tour-dialog-muted` and
+      `--sssb-tour-dialog-border` (the panel inside each card's frame), `--sssb-tour-tile-bg` (the cast switcher's tiles),
+      `--sssb-tour-accent` (the pick's edge and the "Now" on the current person's tile), `--sssb-tour-banner-bg` with
+      `--sssb-tour-banner-fg` (the simulated-email banner);
+    - the dim behind the cards: one backdrop, held from one card to the next and coloured by the kind on top:
+      `--sssb-tour-scene-backdrop` (the opening page and a switch scene), `--sssb-tour-card-backdrop` (the email, job
+      and actor cards) and `--sssb-tour-dialog-backdrop` (the guard's prompt, and the "Going back…" veil). A scene's or a
+      card's left unset takes `--sssb-tour-dialog-backdrop` if you set that, else the kit's own (the scene darker);
+    - the frames round the cards: `--sssb-tour-frame-bg` (the tour's plain frame) with `--sssb-tour-frame-label-fg`
+      (its label), and `--sssb-tour-outside-frame-bg` (the outside-the-app frame, stripes by default) with
+      `--sssb-tour-outside-badge-bg` and `--sssb-tour-outside-badge-fg` (its "Outside the app" badge). The two frame
+      backgrounds are CSS `background` values, so a gradient or an image is one value. Pick a frame that your own dialogs
+      never wear, so a viewer can tell the tour's card from your app asking something of them.
 
 10. **Pace.** The viewer picks Slow, Normal or Fast on the Tours tab (and on the tour bar, on a screen wide enough).
     A tour that should read slower or quicker than the kit's Normal sets its own, in milliseconds at Normal:

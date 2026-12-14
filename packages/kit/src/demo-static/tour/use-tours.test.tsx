@@ -98,7 +98,7 @@ vi.mock('@sssb/app-config/tours', () => ({
             titleKey: 'probe.title',
             summaryKey: 'probe.summary',
             cast: [
-                { person: 'person-a', roleKey: 'probe.role' },
+                { person: 'person-a', roleKey: 'probe.role', showEmail: true },
                 { person: 'person-b', roleKey: 'probe.role' },
             ],
             tabs: ['people'],
@@ -875,7 +875,9 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
     it('drops the blur under reduced motion and keeps the dim', async () => {
         await mountGuarded({ reducedMotion: true })
         await viewerClick()
-        const backdrop = byTestId('tour-guard-backdrop')!
+        // The one stage backdrop dims behind the prompt (safeinsights/sssb#674): the prompt's own layer paints nothing.
+        const backdrop = byTestId('tour-stage-backdrop')!
+        expect(backdrop.getAttribute('data-kind')).toBe('dialog')
         expect(backdrop.getAttribute('data-reduced-motion')).toBe('true')
         expect(backdrop.style.backdropFilter).toBe('')
         expect(backdrop.style.background).not.toBe('')
@@ -884,7 +886,7 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
     it('blurs the page behind the prompt otherwise', async () => {
         await mountGuarded()
         await viewerClick()
-        expect(byTestId('tour-guard-backdrop')!.style.backdropFilter).toContain('blur')
+        expect(byTestId('tour-stage-backdrop')!.style.backdropFilter).toContain('blur')
     })
 
     it('shows no shield and no prompt once the tour has ended', async () => {
@@ -1061,14 +1063,15 @@ describe('useTours, the cast switcher (safeinsights/sssb#522) and the focus (#52
         await until(() => byTestId('tour-stage-cast') !== null)
         seen.push(byTestId('tour-cast-person-a')?.textContent ?? null)
         seen.push(byTestId('tour-cast-person-b')?.getAttribute('data-current') ?? null)
-        // A dialog with nothing to press still holds the focus: it rests on the dialog itself.
-        await until(() => document.activeElement?.getAttribute('data-testid') === 'tour-stage-cast', 1_000)
-        seen.push(document.activeElement?.getAttribute('data-testid') ?? null)
+        // A stage card holds no focus (safeinsights/sssb#664): the bar's Next takes it, once the advance that put the
+        // switcher up lets it, never the card.
+        await act(() => sleep(200))
+        seen.push(byTestId('tour-stage-cast')?.contains(document.activeElement) ? 'in the card' : 'not in the card')
         await until(() => step() === '2' && byTestId('tour-stage-cast') === null)
         expect(seen[0]).toContain('Ada')
         expect(seen[0]).toContain('Has a part')
         expect(seen[1]).toBe('true')
-        expect(seen[2]).toBe('tour-stage-cast')
+        expect(seen[2]).toBe('not in the card')
         expect(select).toHaveBeenCalledExactlyOnceWith('person:person-a')
         expect(step()).toBe('2')
         expect(byTestId('tour-stage-cast')).toBeNull()
@@ -1282,9 +1285,9 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
             baselines: { 1: { mail: 'm-seed' } },
         })
 
-        // The card's Continue is Next: the card is down before the advance presses the app's button.
+        // The bar's Next with a card up: the card is down before the advance presses the app's button.
         await act(async () => {
-            byTestId('tour-stage-continue')!.click()
+            byTestId('tour-next')!.click()
         })
         await until(() => step() === '3')
         expect(cardUpDuringAdvance).toEqual([false])
@@ -1702,7 +1705,9 @@ describe('useTours, the cast switcher keeps its tiles the same (safeinsights/sss
         // Every tile is set to its row's height, whoever is current (the e2e spec measures it).
         for (const person of ['person-a', 'person-b'])
             expect(byTestId(`tour-cast-${person}`)!.style.height).toBe('100%')
-        // The address reads as itself, with a place to break before the @ and each dot, and never one mid-word.
+        // An address shows only where the tour asks for it (safeinsights/sssb#679), and reads as itself there, with a place
+        // to break before the @ and each dot, and never one mid-word.
+        expect(byTestId('tour-cast-person-b')!.textContent).not.toContain('@')
         const email = [...byTestId('tour-cast-person-a')!.querySelectorAll('p')].find((node) =>
             node.textContent?.includes('@'),
         )!
@@ -1741,12 +1746,31 @@ describe('cycleTourFocus', () => {
         expect(id()).toBe('next')
         document.body.insertAdjacentHTML(
             'beforeend',
-            '<div data-tour-control><div role="dialog"><button id="go">go</button></div></div>',
+            '<div data-tour-control><div role="dialog" aria-modal="true"><button id="go">go</button></div></div>',
         )
-        // With a card up, Tab from outside it goes into it; inside it, the card's own trap decides.
+        // With the prompt up (a modal dialog), Tab from outside it goes into it; inside it, its own trap decides.
         cycleTourFocus(false)
         expect(id()).toBe('go')
         expect(cycleTourFocus(false)).toBe(false)
+        document.body.replaceChildren()
+    })
+
+    it("moves Tab between a stage card's scroll region and the bar: a stage card is no modal (safeinsights/sssb#664)", () => {
+        // The card comes before the bar in the overlay, as it does on the page.
+        document.body.innerHTML = `
+            <button id="app">app</button>
+            <div data-tour-control><div role="dialog" id="card" tabindex="0"><p>text</p></div></div>
+            <aside data-tour-control><button id="back">back</button><button id="next">next</button></aside>`
+        const id = () => (document.activeElement as HTMLElement | null)?.id ?? null
+        document.getElementById('next')!.focus()
+        const seen: Array<string | null> = []
+        for (let i = 0; i < 4; i += 1) {
+            expect(cycleTourFocus(false)).toBe(true)
+            seen.push(id())
+        }
+        expect(seen).toEqual(['card', 'back', 'next', 'card'])
+        cycleTourFocus(true)
+        expect(id()).toBe('next')
         document.body.replaceChildren()
     })
 })

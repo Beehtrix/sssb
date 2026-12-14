@@ -17,7 +17,17 @@ import { AppHeader } from '@sssb/kit/components/app-header'
  * hidden links in the tab order. There is one landmark of each kind: `AppHeader` is the header, the column (or the
  * drawer) is the nav, and the page's screen is the main.
  */
-export function AppFrame({ appName, homeHref, tenantName, nav, bell, orgSwitcher, userMenu, children }: AppFrameProps) {
+export function AppFrame({
+    appName,
+    homeHref,
+    onHome,
+    tenantName,
+    nav,
+    bell,
+    orgSwitcher,
+    userMenu,
+    children,
+}: AppFrameProps) {
     const t = useTranslations('nav')
     const [opened, setOpened] = useState(false)
     // The drawer is the narrow layout's nav: from `md` up the sidebar is, so an open drawer closes there, and stays
@@ -30,6 +40,7 @@ export function AppFrame({ appName, homeHref, tenantName, nav, bell, orgSwitcher
             <AppHeader
                 appName={appName}
                 {...(homeHref === undefined ? {} : { homeHref })}
+                {...(onHome === undefined ? {} : { onHome })}
                 tenantName={tenantName}
                 nav={
                     <Burger

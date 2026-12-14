@@ -23,10 +23,16 @@
 export type TourAction =
     /** Glide the ghost cursor to an element (scrolls it into view first). */
     | ['move', string]
-    /** Move, ripple, pause, then fire a REAL click — React handles it exactly like a user's. */
-    | ['click', string]
+    /**
+     * Move, ripple, then fire a REAL click — React handles it exactly like a user's. A click in a step's `script` lands
+     * early, a beat after the ring starts, so the ring plays on over what the press did; a click in its `advance` lands
+     * late, after the ring and a pause, so the viewer registers it before the page changes. The optional third item
+     * (`{ lands: 'early' | 'late' }`) overrides that for this click.
+     */
+    | ['click', string, { lands?: 'early' | 'late' }?]
     /** Move, focus, hide the cursor, and type character by character (native setter + input event, so
-     *  controlled components update). */
+     *  controlled components update). While a tour replays for Back, or the viewer presses Next mid-type, the whole value
+     *  is set at once, with the one `input` event the last character would have sent. */
     | ['type', string, string]
     /** Set a NATIVE `<select>` and fire `change`. Mantine's combobox is not a native select — open and
      *  pick it with two `click`s instead, which is also the better thing to watch. */
@@ -96,11 +102,12 @@ export type TourAction =
  * How a card that shows something OUTSIDE the product (an email in someone's mail client, an outside system at work) is
  * framed as outside it: a badge (the kit's "Outside the app", which an app may reword by overriding that key in its own
  * catalog), the place it happens, and one line on what plays that part in the demo. The email and actor cards are framed
- * by default; `false` on the action drops the frame, and each key here replaces one default.
+ * by default; `false` on the action gives the card the tour's plain frame instead, and each key here replaces one default.
  */
 export interface TourOutside {
-    /** A fully-qualified key into the APP's catalog (see TourStep.textKey): where it happens. The email card's default
-     *  is the kit's "Email"; the actor card's is the card's own title. */
+    /** A fully-qualified key into the APP's catalog (see TourStep.textKey): where it happens, which heads the card's panel.
+     *  The email card's default is the kit's "Email"; the actor card's is the card's own title, which a `placeKey` then
+     *  replaces (the title is not shown). */
     placeKey?: string
     /** A fully-qualified key into the APP's catalog: what plays it in the demo. Default: the kit's generic line. */
     playedByKey?: string
@@ -125,7 +132,8 @@ export interface TourEmailMatch {
 export interface TourActorCard {
     /** The actor's id in the app's actor registry (`@sssb/app-config/actors`). */
     actor: string
-    /** A fully-qualified key into the APP's catalog (see TourStep.textKey): the card's title. */
+    /** A fully-qualified key into the APP's catalog (see TourStep.textKey): the card's title, which heads its panel unless
+     *  `outside` has a `placeKey`, whose place heads it instead. */
     titleKey: string
     /** A job kind: the card also shows the job of the kind the step's Next started, found as `showJob` finds it, live. */
     job?: string
@@ -135,9 +143,9 @@ export interface TourActorCard {
 
 /**
  * A step that is a SWITCH SCENE: becoming someone, told as a beat of its own. On entry the cast switcher comes up with
- * `person` marked as next and the tour's reason under it, and waits; nothing moves until the viewer presses Next (the
- * switcher's Continue, or the bar's). Then the cursor picks the tile and the switch runs, exactly as the
- * `['switchTo', person]` action does, as the step's first `advance` action; the step's own `advance`, if it has one,
+ * `person` marked as next and the tour's reason under it, and waits; nothing moves until the viewer presses the bar's
+ * Next (labelled by the step's `nextKey`, if it has one). Then the cursor picks the tile and the switch runs, exactly as
+ * the `['switchTo', person]` action does, as the step's first `advance` action; the step's own `advance`, if it has one,
  * follows. The person must be in the tour's `cast`. A switch step has no `spotlight`, and its `script` shows no card: either is a miss.
  */
 export interface TourSwitchScene {
@@ -145,6 +153,12 @@ export interface TourSwitchScene {
     person: string
     /** A fully-qualified key into the APP's catalog (see TourStep.textKey): why the story becomes them now. */
     reasonKey: string
+    /**
+     * A fully-qualified key into the APP's catalog (see TourStep.textKey): the scene's heading, given `{name}`, the name on
+     * the person's tile ("{name} opens the desk"). Omit it and the kit's words name them: "You start as {name}" on the
+     * tour's first step, "Next, you are {name}" on any other (safeinsights/sssb#679).
+     */
+    titleKey?: string
 }
 
 /**
@@ -157,6 +171,11 @@ export interface TourIntro {
     /** A fully-qualified key into the APP's catalog (see TourStep.textKey): what the viewer is about to watch. `<b>` is
      *  supported, as in narration. */
     textKey: string
+    /**
+     * A fully-qualified key into the APP's catalog (see TourStep.textKey): the label of the tour bar's Next while the
+     * opening page is up. Omit it and the kit's own wording (`simulator.tourIntroStart`) is used.
+     */
+    nextKey?: string
 }
 
 /** One beat of the story: what the viewer reads, and what the cursor does while they read it. */
@@ -185,6 +204,12 @@ export interface TourStep {
     spotlight?: string
     /** Make this step a switch scene (`TourSwitchScene`): the viewer becomes `person` when they press Next. */
     switchTo?: TourSwitchScene
+    /**
+     * A fully-qualified key into the APP's catalog (see `textKey`): the label of the tour bar's Next on this step, for a
+     * step whose Next does more than move on ("Send the invite", "Become the reviewer"). Omit it and the bar says Next,
+     * or Finish on the last step.
+     */
+    nextKey?: string
 }
 
 /** One person a tour uses: the cast switcher's tile, and a row the People tab keeps while the tour runs. */
@@ -193,6 +218,11 @@ export interface TourCastMember {
     person: string
     /** A fully-qualified key into the APP's catalog (see TourStep.textKey): one line on their part in this tour. */
     roleKey: string
+    /**
+     * Show their email address on their tile, on the opening page and in a switch scene. Off unless set: on a phone an
+     * address takes several lines of a tile, and a tour rarely needs it (safeinsights/sssb#679).
+     */
+    showEmail?: boolean
 }
 
 /** A registered tour — what the Simulator Tours tab lists, and what Start runs. */
@@ -236,7 +266,7 @@ export interface TourDefinition {
 
 /**
  * A tour's own pace, in milliseconds at Normal speed, for a tour that should read slower or quicker than the kit's
- * defaults (700 ms before a click is the same for every tour). Each one left out keeps the default.
+ * defaults (the 700 ms pause before a late click is the same for every tour). Each one left out keeps the default.
  */
 export interface TourPaceOverrides {
     /** The rest after each click, before the next action (default 1,100). */

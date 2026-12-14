@@ -1,0 +1,56 @@
+# Demo size budget (the showcase)
+
+The showcase's static demo (`pnpm build:demo-static`) is one HTML file, and `pnpm check:demo-size` fails if it grows
+past a byte budget: the argument of `check:demo-size` in this app's `package.json`. The command, `sssb check-demo-size`
+(from `@sssb/tools`), holds no number and says what to look at first when the gate goes red; this file is the number's
+rule and its history (safeinsights/sssb#659). The starter keeps its own, with a different rule
+(`apps/starter/DEMO-SIZE.md`).
+
+## What this number is for
+
+The showcase's budget is SSSB's pace-setter: every framework screen and twin is in this demo, so a framework change
+that costs bytes costs them here first. It is about **3% over what the demo measures**, deliberately thin, so that
+growth is a decision someone makes on purpose, not a drift. It also sits below the demo built with the Mantine pruning
+taken out (`pruneMantineCss()`, in `@sssb/tools`' Vite preset, which `vite.demo.config.ts` uses), so a pruning that
+stops turns it red.
+
+## How to change it
+
+- **First look at what grew.** Under 2% of headroom the command warns, and that is the time to look: an incidental
+  cause (a module the demo does not need, a whole library pulled in for one function, a base64 asset, a catalog
+  namespace) is fixed, not paid for. Raise the number only for a feature.
+- **Raise it to about 3% over what the demo measures** at the end of the work, in **a commit of its own**: that commit
+  changes the number in `package.json` and adds an entry under "Changes" below, and nothing else.
+- **The entry says:** the date and the branch; the number before and after; what the demo measured before the work and
+  after it; the largest contributors to the growth; what was tried first; and that the new number still sits below
+  the unpruned demo (its size).
+- **One raise per branch.** A branch that finds it needs a second one stops and asks the maintainer: two raises in one
+  branch (`int-tour-polish`, 2026-12-12, below) are the 3% applied twice, which paces nothing.
+- **Newest first.** The decision log (`docs/decision-log.md`) keeps the longer reasoning of each raise; this file keeps
+  the numbers.
+
+## Changes
+
+- **2026-12-14, 1161000 → 1194000**, for the guided tour's changes (`int-tour-changes`, raised in its last slice,
+  `tour-changes/s7-backdrop-scene`): this branch's one raise. The demo measured about 1149854 at v0.27.0 (fd40226d), where
+  the branch was cut, and 1159529 at the end: 1154249 after the bar alone moving a tour (#664) and the press timing
+  (#672, #670), the largest part; 1155048 after the light's settle (#734); 1156002 after the cards as frames (#677);
+  1157264 after the replay fixes and the home link; and 1159529 after the one held backdrop and the switch scene (#674,
+  #678, #679), +2265 of it. Tried first: nothing new is imported (the tiles' rows use the overlay's own media hook rather
+  than `@mantine/hooks`), and the backdrop is a component of the stage, not a module. 1194000 is 2.97% over 1159529
+  (34471 bytes of room), and below the unpruned demo, 1298638.
+- **2026-12-12, 1126000 → 1161000**, for the tour's actor card and pace (`tour/s6-actor-pace`, on
+  `int-tour-polish`): that branch's second raise, which is what this file's one-raise rule answers.
+- **2026-12-12, 1092000 → 1126000**, for the tour's chrome (`tour/s1-chrome`, on `int-tour-polish`).
+- **2026-12-11, 1065000 → 1092000**, after release 0.22.0 met the tour stage.
+- **2026-12-10, 1035000 → 1065000**, for the audit list.
+- **2026-12-04, 1002000 → 1035000**, for the second factor's step-up dialog.
+- **2026-12-02, 942000 → 1002000**, merging v0.15.0 into the second-factor work.
+- **2026-12-02, 890000 → 942000**, for the security page.
+- **2026-12-02, 860000 → 890000**, for the people picker's second step (the second factor).
+- **2026-11-17, 840000 → 874000 → 860000**: raised for React 19.3, then re-set the same day after Panda 2 shrank the
+  demo.
+- **2026-11-16, 950000 → 840000**, re-based when the Mantine pruning took about 129 KB of unused stylesheet out.
+
+Before 2026-11-16 the history was the header of a script that is gone; the decision log's entry "The showcase's demo
+size budget history, moved out of `scripts/check-demo-size.mjs`" keeps it.

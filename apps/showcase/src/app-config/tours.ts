@@ -78,7 +78,15 @@ export const tours: TourDefinition[] = [
                 // A switch scene: the cast switcher comes up with Dana marked next and the reason, and waits. Becoming
                 // someone is a world change, so it happens on Next like every other one — and on the server host it is
                 // also a reload (the viewpoint POST redirects), which the scene's Next is the boundary for.
-                switchTo: { person: 'person-admin', reasonKey: 'tours.ticketSwitchAdmin' },
+                // Its heading is the showcase's own words (`titleKey`, given the name on the tile): the tour's first scene
+                // would otherwise read the kit's "You start as {name}" (safeinsights/sssb#679).
+                switchTo: {
+                    person: 'person-admin',
+                    reasonKey: 'tours.ticketSwitchAdmin',
+                    titleKey: 'tours.ticketSceneFirst',
+                },
+                // The bar's Next says what it does here (safeinsights/sssb#664): it makes the switch.
+                nextKey: 'tours.ticketStep1Next',
             },
             {
                 textKey: 'tours.ticketStep2',

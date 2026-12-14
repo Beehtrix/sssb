@@ -1,6 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { setDriverSpeed } from './pace'
-import { bottomInset, coveredMiss, freeBand, inBand, isRevealed, pointUnderBar, reveal, topInset } from './reveal'
+import { setDriverSpeed, tourPace } from './pace'
+import {
+    bottomInset,
+    coveredMiss,
+    freeBand,
+    holeFoot,
+    inBand,
+    isRevealed,
+    pointUnderBar,
+    reveal,
+    topInset,
+} from './reveal'
 
 /**
  * The free band and the one move (safeinsights/sssb#618, #634), against stubbed rects: happy-dom has no layout, so each
@@ -380,6 +390,104 @@ describe('reveal', () => {
         expect(await reveal(target)).toEqual({ scrolled: true, coveredBy: null })
     })
 
+    /**
+     * A smooth scroll on a loaded machine (safeinsights/sssb#734): nothing moves for `startMs` after the call, then it
+     * glides from below the fold to its end over 400 ms. Answers the target and the behaviours asked for.
+     */
+    function lateSmoothScroll(startMs: number) {
+        withBar(76)
+        const from = 1200
+        const to = 400
+        let calledAt = 0
+        let jumped = false
+        const target = placed(() => {
+            if (jumped) return rectOf(to, 40)
+            const since = calledAt ? Date.now() - calledAt - startMs : -1
+            return rectOf(since < 0 ? from : Math.max(to, from - ((from - to) * since) / 400), 40)
+        })
+        const behaviors: Array<ScrollBehavior | undefined> = []
+        target.scrollIntoView = ((options: ScrollIntoViewOptions) => {
+            behaviors.push(options.behavior)
+            if (options.behavior === 'auto') jumped = true
+            else calledAt = Date.now()
+        }) as typeof target.scrollIntoView
+        return { target, behaviors }
+    }
+
+    /** Frames at a screen's pace: happy-dom runs them back to back, where a moving target looks still between two. */
+    async function atScreenPace<T>(run: () => Promise<T>): Promise<T> {
+        const raf = window.requestAnimationFrame
+        window.requestAnimationFrame = ((callback: FrameRequestCallback) =>
+            setTimeout(() => callback(performance.now()), 16)) as unknown as typeof window.requestAnimationFrame
+        try {
+            return await run()
+        } finally {
+            window.requestAnimationFrame = raf
+        }
+    }
+
+    it('waits for a smooth scroll that starts 300 ms late, and judges it where it ends', async () => {
+        setDriverSpeed(1)
+        const { target, behaviors } = lateSmoothScroll(300)
+        expect(await atScreenPace(() => reveal(target))).toEqual({ scrolled: true, coveredBy: null })
+        // It moved by itself: no jump was needed.
+        expect(behaviors).toEqual(['smooth'])
+        expect(target.getBoundingClientRect().top).toBe(400)
+    })
+
+    it('judges a smooth scroll that starts 600 ms late where it ends, whether it waited or jumped', async () => {
+        setDriverSpeed(1)
+        const { target } = lateSmoothScroll(600)
+        expect(await atScreenPace(() => reveal(target))).toEqual({ scrolled: true, coveredBy: null })
+        expect(target.getBoundingClientRect().top).toBe(400)
+    })
+
+    it('jumps when a smooth scroll shows no movement by its start bound, and judges it where the jump lands', async () => {
+        setDriverSpeed(1)
+        // Later than the bound: the reveal does not wait for it, and does not take the still frames before it for rest.
+        const { target, behaviors } = lateSmoothScroll(5_000)
+        const started = Date.now()
+        expect(await atScreenPace(() => reveal(target))).toEqual({ scrolled: true, coveredBy: null })
+        expect(behaviors).toEqual(['smooth', 'auto'])
+        expect(target.getBoundingClientRect().top).toBe(400)
+        // At the start bound, not at the settle's cap.
+        expect(Date.now() - started).toBeLessThan(tourPace().scrollSettle)
+    })
+
+    it('does not count a scrollend that comes before the scroll has moved', async () => {
+        setDriverSpeed(1)
+        const { target, behaviors } = lateSmoothScroll(300)
+        // Another scroll's end, while this one has not begun.
+        setTimeout(() => window.dispatchEvent(new Event('scrollend')), 200)
+        expect(await atScreenPace(() => reveal(target))).toEqual({ scrolled: true, coveredBy: null })
+        expect(behaviors).toEqual(['smooth'])
+    })
+
+    it('counts the scrollend of a scroll that ran to its end between two slow frames', async () => {
+        setDriverSpeed(1)
+        withBar(76)
+        let top = 1200
+        const target = placed(() => rectOf(top, 40))
+        target.scrollIntoView = (() => {
+            // A short scroll on a loaded machine: it lands, and says so, before the next frame comes.
+            setTimeout(() => {
+                top = 400
+                window.dispatchEvent(new Event('scrollend'))
+            }, 20)
+        }) as typeof target.scrollIntoView
+        // Frames 100 ms apart: two still ones after the move would take until 300 ms.
+        const raf = window.requestAnimationFrame
+        window.requestAnimationFrame = ((callback: FrameRequestCallback) =>
+            setTimeout(() => callback(performance.now()), 100)) as unknown as typeof window.requestAnimationFrame
+        const started = Date.now()
+        try {
+            expect(await reveal(target)).toEqual({ scrolled: true, coveredBy: null })
+        } finally {
+            window.requestAnimationFrame = raf
+        }
+        expect(Date.now() - started).toBeLessThan(250)
+    })
+
     it("puts the app's own scroll-margin back when two reveals of one target overlap", async () => {
         setDriverSpeed(1)
         withBar(76)
@@ -576,6 +684,20 @@ describe("an app's fixed and sticky bars", () => {
         expect(bottomInset(target)).toBe(barTop - 66)
     })
 
+    it('keeps a target clear of a footer it is painted over, though the hole does not end there (safeinsights/sssb#745)', () => {
+        withBar(76)
+        const barTop = viewport() - 76
+        const footer = placed(() => rectOf(barTop - 120, 120, 0, window.innerWidth))
+        footer.style.position = 'fixed'
+        // A menu portaled above the footer, ending in its band short of the rows the footer is probed on.
+        const menu = placed(() => rectOf(barTop - 300, 230))
+        document.elementsFromPoint = rows([menu, barTop - 300, barTop - 70], [footer, barTop - 120, barTop])
+        // The reveal still moves the option clear of the footer: a press is never made where the footer lies.
+        expect(bottomInset(menu)).toBe(barTop - 120)
+        // The light does not dim the part of the menu painted over the footer.
+        expect(holeFoot(menu)).toBe(Infinity)
+    })
+
     it('does not count a sticky box that sticks to the top, as it passes the probe rows', () => {
         withBar(76)
         const barTop = viewport() - 76
@@ -714,10 +836,14 @@ describe("an app's fixed and sticky bars", () => {
         withBar(76)
         document.elementsFromPoint = rows()
         const target = placed(() => rectOf(viewport() - 40, 40))
-        const scroll = vi.fn()
-        target.scrollIntoView = scroll
+        const behaviors: Array<ScrollBehavior | undefined> = []
+        target.scrollIntoView = ((options: ScrollIntoViewOptions) => {
+            behaviors.push(options.behavior)
+        }) as typeof target.scrollIntoView
         expect((await reveal(target)).coveredBy).toBe('bar')
-        expect(scroll).toHaveBeenCalledTimes(1)
+        // One move: its smooth scroll never moved the target, so it ended in a jump (safeinsights/sssb#734), and no
+        // second move followed.
+        expect(behaviors).toEqual(['smooth', 'auto'])
     })
 
     it('counts a footer over a target with no width (an anchor), and still a header under a backdrop that is not its layer', () => {

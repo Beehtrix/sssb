@@ -23,6 +23,36 @@ vi.mock('./driver', async (importOriginal) => {
     return { ...actual, runScript: vi.fn(actual.runScript) }
 })
 
+/**
+ * A light that never settles while the test holds it (#711): a step that lights first stays in its wait for the light
+ * until `release` is called. Hoisted: the spotlight mock uses it.
+ */
+const lightGate = vi.hoisted(() => ({ held: null as Promise<void> | null, release: () => undefined as void }))
+
+vi.mock('./spotlight', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('./spotlight')>()
+    return {
+        ...actual,
+        lightSettled: vi.fn(
+            (selector: string, capMs: number) => lightGate.held ?? actual.lightSettled(selector, capMs),
+        ),
+    }
+})
+
+/** Hold every light-first step in its wait for the light, until the returned release. */
+function holdLight(): () => void {
+    let release: () => void = () => undefined
+    lightGate.held = new Promise<void>((resolve) => {
+        release = resolve
+    })
+    lightGate.release = () => {
+        lightGate.held = null
+        release()
+    }
+    cleanups.push(() => lightGate.release())
+    return () => lightGate.release()
+}
+
 /** What the `long-type` tour types: long enough that a Back lands while it is still typing. Hoisted: the tours mock uses it. */
 const { LONG_TEXT } = vi.hoisted(() => ({
     LONG_TEXT: 'The label printer feeds a blank label for every order, on both machines, since this morning.',
@@ -220,6 +250,40 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // #723: Back replays a step whose script presses a link to another document, as the ticket tour's step 4 does on
+            // a server host.
+            id: 'replay-link',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            snapshot: 'reset',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['click', '[data-testid="app-link"]'],
+                        ['click', '[data-testid="app-check"]'],
+                    ],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
+            // #714: a press that is no link starts a move to another document (a form's submit), and the script goes on.
+            id: 'submitting',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [
+                        ['click', '[data-testid="app-send"]'],
+                        ['click', '[data-testid="app-check"]'],
+                    ],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
             id: 'soft-linking',
             titleKey: 'probe.title',
             summaryKey: 'probe.summary',
@@ -367,6 +431,11 @@ async function mount(
         fast?: boolean
         /** The host's people arrive this long after it mounts (a server host's, with its first summary). */
         peopleAfter?: number
+        /**
+         * A press on `app-link` starts the page unloading inside the press, as a browser does for a link to another
+         * document: `beforeunload` is dispatched before the click returns.
+         */
+        linkUnloads?: boolean
     } = {},
 ): Promise<Mounted> {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -430,7 +499,14 @@ async function mount(
                     }}
                 />
                 {/* A link to another document, and one the app takes over (as a client-side router does). */}
-                <a data-testid="app-link" href="https://elsewhere.example.test/" onClick={() => (counts.link += 1)}>
+                <a
+                    data-testid="app-link"
+                    href="https://elsewhere.example.test/"
+                    onClick={() => {
+                        counts.link += 1
+                        if (options.linkUnloads) window.dispatchEvent(new Event('beforeunload'))
+                    }}
+                >
                     {messages.probe.one}
                 </a>
                 <a
@@ -582,7 +658,7 @@ describe('useTours, Back (safeinsights/sssb#614)', () => {
         await start(mounted, 'replay-card')
         await press('tour-next')
         await until(() => byTestId('tour-stage-email') !== null)
-        await press('tour-stage-continue')
+        await press('tour-next')
         await until(() => step() === '3' && !driver.isDriving())
 
         await press('tour-back')
@@ -831,6 +907,109 @@ describe('useTours, round two of the replay (safeinsights/sssb#614)', () => {
     }, 30_000)
 })
 
+describe("useTours, the bar's driving signal (safeinsights/sssb#711)", () => {
+    const driving = () => byTestId('tour-bar')?.getAttribute('data-driving') ?? null
+
+    it("is on through a step's wait for its light and its script, and off once they are done", async () => {
+        const release = holdLight()
+        const mounted = await mount()
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('lit-recover')
+        })
+        await until(() => step() === '1')
+        await act(() => sleep(300))
+        // Waiting for its light: nothing moves yet, but the step's run is not over.
+        expect(mounted.counts.go).toBe(0)
+        expect(driving()).toBe('true')
+        release()
+        await until(() => mounted.counts.go === 1 && !driver.isDriving())
+        await until(() => driving() === null)
+        expect(driving()).toBeNull()
+    }, 30_000)
+
+    it("is on while Next's advance runs, and while Back replays", async () => {
+        const seen: Array<string | null> = []
+        const mounted = await mount({ onSnapshot: () => true, onSend: () => seen.push(driving()) })
+        await start(mounted, 'replay')
+        await until(() => driving() === null)
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        // The advance's press saw the bar driving.
+        expect(seen).toEqual(['true'])
+        await until(() => driving() === null)
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+        await until(() => driving() === null)
+        await press('tour-back')
+        await until(() => byTestId('tour-replay-veil') !== null)
+        expect(driving()).toBe('true')
+        await until(() => byTestId('tour-replay-veil') === null && step() === '2' && !driver.isDriving())
+        await until(() => driving() === null)
+        expect(driving()).toBeNull()
+    }, 30_000)
+
+    it('is off once Exit ends a step that was still waiting for its light, for the next tour too', async () => {
+        const release = holdLight()
+        const mounted = await mount()
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('lit-recover')
+        })
+        await until(() => driving() === 'true')
+        await press('tour-exit')
+        expect(mounted.counts.go).toBe(0)
+        // The bar is gone with the tour, so the next tour's bar is what shows it: an opening page drives nothing, while
+        // the step Exit left is still waiting for its light, its entry not yet unwound.
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('intro-replay')
+        })
+        await until(() => byTestId('tour-intro') !== null)
+        expect(driving()).toBeNull()
+        release()
+    }, 30_000)
+})
+
+describe('useTours, a replay through a link to another document (safeinsights/sssb#723)', () => {
+    // As a server host leaves it after Back's build reloaded the page: the replay carries on from step 1, whose script
+    // presses a link to another document.
+    const resumedReplay = (ran?: object) =>
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'replay-link',
+                idx: 0,
+                misses: [],
+                baselines: {},
+                pageLoad: 'the-page-before',
+                replay: { to: 1 },
+                ...(ran ? { ran } : {}),
+            }),
+        )
+
+    it("records the link's press before the replay stops for the unload it starts", async () => {
+        resumedReplay()
+        const mounted = await mount({ linkUnloads: true })
+        await until(() => mounted.counts.link === 1)
+        await act(() => sleep(300))
+        // The new page carries on after the press only if the marker says it loaded that page; without the record, it
+        // would run the script from the top, press the link again, and so on for ever.
+        expect(marker()).toMatchObject({
+            idx: 0,
+            replay: { to: 1 },
+            ran: { idx: 0, done: 1, pressed: true, navigated: true },
+        })
+        expect(mounted.counts.check).toBe(0)
+    })
+
+    it('carries on after the press on the page the link opened, and lands on its step', async () => {
+        resumedReplay({ idx: 0, done: 1, at: 'http://elsewhere.example.test/', pressed: true, navigated: true })
+        const mounted = await mount({ linkUnloads: true })
+        await until(() => step() === '2' && marker()?.replay === undefined && !driver.isDriving(), 15_000)
+        expect(mounted.counts.link).toBe(0)
+        expect(mounted.counts.check).toBe(1)
+        expect(byTestId('tour-replay-veil')).toBeNull()
+    }, 30_000)
+})
+
 describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () => {
     it('carries on after it on the new page, rather than pressing it again and reloading again', async () => {
         // As a server host leaves it when a script's link loads a new document: the press had landed, its action had not
@@ -861,6 +1040,8 @@ describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () =
         // The rest of the script belongs to the page the link opens, and the record stays as the press left it.
         expect(mounted.counts.check).toBe(0)
         expect(marker()?.ran).toMatchObject({ idx: 0, done: 1, pressed: true, navigated: true })
+        // The document is leaving: the bar still says the tour is driving, so nothing reads this page as at rest.
+        expect(byTestId('tour-bar')?.getAttribute('data-driving')).toBe('true')
     })
 
     it('goes on after a link the app takes over, which stays in the page', async () => {
@@ -1285,7 +1466,19 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
             })
             return prevented
         }
-        return { navigation, back }
+        /** A move to another document the browser starts (a link, an assign, a form, a redirect), or its Back to one. */
+        const leave = (navigationType: 'push' | 'traverse' | 'reload') =>
+            act(() => {
+                for (const listener of listeners)
+                    listener({
+                        navigationType,
+                        userInitiated: navigationType === 'traverse',
+                        cancelable: false,
+                        destination: { url: 'https://elsewhere.example.test/next', key: null },
+                        preventDefault: () => undefined,
+                    })
+            })
+        return { navigation, back, leave }
     }
 
     it("holds the browser's Back mid-tour and asks, in words that name it, and Continue stays on the step", async () => {
@@ -1514,6 +1707,50 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         expect(byTestId('tour-report')).toBeNull()
     })
 
+    it('takes the tour up on a page the cache brings back from before the tour started (#714)', async () => {
+        await mount()
+        expect(byTestId('tour-bar')).toBeNull()
+        // The tour started on a later page and got to step 2 there, whose script left it at #/b; the browser's Back
+        // brings back this page, left idle before the tour began.
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'light',
+                idx: 1,
+                misses: [],
+                pageLoad: 'a-later-load',
+                place: `${window.location.origin}${window.location.pathname}#/b`,
+            }),
+        )
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        await until(() => step() === '2' && byTestId('tour-derailed') !== null)
+        expect(step()).toBe('2')
+    })
+
+    it("leaves another page load's tour alone on a static host's idle page back from the cache (#714)", async () => {
+        await mount({ worldSurvivesReload: false })
+        const stored = JSON.stringify({ tourId: 'light', idx: 1, misses: [], pageLoad: 'a-later-load' })
+        window.sessionStorage.setItem('app-simulator-tour', stored)
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        await act(() => sleep(200))
+        expect(byTestId('tour-bar')).toBeNull()
+        expect(window.sessionStorage.getItem('app-simulator-tour')).toBe(stored)
+    })
+
+    it('stays idle on a page the cache brings back when no tour is under way (#714)', async () => {
+        await mount()
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        await act(() => sleep(200))
+        expect(byTestId('tour-bar')).toBeNull()
+        expect(byTestId('tour-report')).toBeNull()
+    })
+
     it("ends the tour with the reload notice when a static host's page comes back from the cache under another load's marker", async () => {
         const mounted = await mount({ worldSurvivesReload: false })
         await start(mounted, 'light')
@@ -1579,6 +1816,112 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         await until(() => step() === '2', 15_000)
         expect(mounted.counts.go).toBe(2)
     }, 40_000)
+
+    it("absorbs the app's late move during a step's wait for its light, and the script runs there (#711)", async () => {
+        installNavigation()
+        window.location.hash = '#/start'
+        const release = holdLight()
+        const mounted = await mount()
+        await start(mounted, 'lit-recover')
+        // The step has entered and waits for its light; its script has not started. Past the window after the step's entry
+        // in which any move counts as the tour's own (#527), so only the wait itself can make this one the tour's.
+        await act(() => sleep(1_000))
+        expect(mounted.counts.go).toBe(0)
+        // A route change the app makes late (an advance's own move landing after the driver stopped).
+        window.location.hash = '#/late'
+        await act(() => sleep(1_000))
+        expect(byTestId('tour-derailed')).toBeNull()
+        release()
+        await until(() => mounted.counts.go === 1 && !driver.isDriving())
+        expect(byTestId('tour-derailed')).toBeNull()
+        expect(window.location.hash).toBe('#/late')
+    }, 30_000)
+
+    it('still derails on a move during the wait for the light in a browser with no navigation guard (#711)', async () => {
+        // No Navigation API: the location poll is the only guard, so it cannot tell the app's move from the viewer's Back.
+        window.location.hash = '#/start'
+        holdLight()
+        const mounted = await mount()
+        await start(mounted, 'lit-recover')
+        await act(() => sleep(1_000))
+        window.location.hash = '#/elsewhere'
+        await until(() => byTestId('tour-derailed') !== null)
+        expect(mounted.counts.go).toBe(0)
+    }, 30_000)
+
+    const place = () => (marker() as { place?: string } | null)?.place
+
+    it("lets the page a step's own late move loads carry on, rather than come up derailed (#714)", async () => {
+        const { leave } = installNavigation()
+        const mounted = await mount()
+        await start(mounted, 'light')
+        await until(() => place() !== undefined)
+        // The script's last press loads another document a moment after the script ended (a redirect, a late assign).
+        leave('push')
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        // The page that loads finds no place to be derailed from, and the step's script already run through to it.
+        expect(place()).toBeUndefined()
+        expect(marker()).toMatchObject({ idx: 0, ran: { idx: 0, done: 1, navigated: true } })
+        expect(mounted.counts.go).toBe(0)
+    }, 30_000)
+
+    it("keeps the step's place for the browser's Back to another document, and for a move long after the script (#714)", async () => {
+        const { leave } = installNavigation()
+        const mounted = await mount()
+        await start(mounted, 'light')
+        await until(() => place() !== undefined)
+        const settled = place()
+        // A reload is not the step's own move: its page runs the step again, as before.
+        leave('reload')
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        expect(place()).toBe(settled)
+        leave('traverse')
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        expect(place()).toBe(settled)
+        // A move the viewer makes later (an address typed, a bookmark) is not the step's own.
+        await act(() => sleep(1_000))
+        leave('push')
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        expect(place()).toBe(settled)
+        expect(mounted.counts.go).toBe(0)
+    }, 30_000)
+
+    it("judges each move again: one the viewer starts after the step's own keeps the place (#714)", async () => {
+        const { leave } = installNavigation()
+        const mounted = await mount()
+        await start(mounted, 'light')
+        await until(() => place() !== undefined)
+        const settled = place()
+        // The step's own move starts but does not unload (a download, a 204), and the viewer then leaves themselves.
+        leave('push')
+        leave('traverse')
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        expect(place()).toBe(settled)
+        expect(mounted.counts.go).toBe(0)
+    }, 30_000)
+
+    it('records how far the script had got when a press that is no link starts the move (#714)', async () => {
+        const { leave } = installNavigation()
+        const mounted = await mount({ onSend: () => leave('push') })
+        await start(mounted, 'submitting')
+        await until(() => mounted.counts.check === 1 && place() !== undefined)
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        // The submit was the script's first action: the page that loads runs the rest, as after a link's press.
+        expect(place()).toBeUndefined()
+        expect(marker()).toMatchObject({ idx: 0, ran: { idx: 0, done: 1, navigated: true } })
+    }, 30_000)
 
     it('recovers the same way into a step with no light (control)', async () => {
         const { back } = installNavigation()

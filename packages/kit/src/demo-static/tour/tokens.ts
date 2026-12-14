@@ -1,11 +1,13 @@
 /**
- * The tour's THEME TOKENS: the colours and the one size an app may restyle the tour chrome with (safeinsights/sssb#625).
+ * The tour's THEME TOKENS: the colours, the frames' backgrounds and the one size an app may restyle the tour chrome with
+ * (safeinsights/sssb#625).
  *
  * Each is a CSS custom property, `--sssb-tour-<name>`, read as `var(--sssb-tour-<name>, <default>)`, so SSSB still ships
  * no global CSS: an app sets the properties it wants in its own stylesheet, on `:root` (the page's bottom padding reads
  * `bar-height` on `body`, and the halo reads its colour from the spotlit element, so a property set below those does not
  * reach them), without `!important`, and a property it leaves unset takes its default below. The colours of the bar, the
- * report, the scrim, the halo, the cursor's ring, the dialogs and the stage's cards come through here. What stays
+ * report, the scrim, the halo, the cursor's ring, the dialogs and the stage's cards, and the frames the cards wear, come
+ * through here. What stays
  * literal: the shadows, the cursor arrow's own fill and stroke, the ring's two edges (a white outer edge and, inside it,
  * the arrow's dark: one of them has at least 4 to 1 against any ground, which the one `cursor-ring` colour cannot promise
  * on a button of its own colour), and the white page an email's body is drawn on.
@@ -16,14 +18,22 @@
  * see ./tour-overlay.tsx) and, until the bar's measured height is published, the room the page keeps clear under it. The page group: `scrim` (the dim over the app
  * behind a spotlight), `halo` (the ring on the spotlit target) and `cursor-ring` (the click's ring). The dialog group,
  * for the guard's prompt and every stage card: `dialog-bg`, `dialog-fg`, `dialog-muted`, `dialog-border`,
- * `dialog-backdrop` (the dim and blur behind a card), `tile-bg` (the cast switcher's tiles), `accent` (the current
- * person's tile, and its "Now") and `banner-bg` with `banner-fg` (the simulated-email banner). The outside group, for the
- * frame a card that shows something outside the product wears (./outside-frame.tsx, safeinsights/sssb#633):
- * `outside-border` (its dashed border), `outside-stripe` (the stripes in its margin) and `outside-badge-bg` with
- * `outside-badge-fg` (the "Outside the app" badge).
+ * `dialog-backdrop` (the dim and blur behind the guard's prompt, and what the next two fall back to), `scene-backdrop`
+ * (behind the opening page and a switch scene) and `card-backdrop` (behind the email, job and actor cards): one
+ * backdrop is held between cards and takes the kind of the one on top (safeinsights/sssb#674, #678), `tile-bg` (the cast switcher's tiles), `accent` (the pick's edge in a
+ * switch scene, and the "Now" on the current person's tile) and `banner-bg` with `banner-fg` (the simulated-email banner). Every card is a frame round
+ * one panel (safeinsights/sssb#677): `dialog-bg`, `dialog-fg` and `dialog-border` are the PANEL's, and the frame group is
+ * the frame's: `frame-bg` (the tour's own plain frame, a CSS `background`, so an image or a gradient is one value) and
+ * `frame-label-fg` (the label in its top edge, "Guided tour"). The outside group, for the frame a card that shows
+ * something outside the product wears instead (./outside-frame.tsx, safeinsights/sssb#633): `outside-frame-bg` (that
+ * frame's `background`, stripes by default) and `outside-badge-bg` with `outside-badge-fg` (the "Outside the app" badge,
+ * its label, on a solid ground so the stripes never run behind its words).
  */
 
-/** What each token is when the app sets none. A colour is any CSS colour; `bar-height` is a length. */
+/**
+ * What each token is when the app sets none. A colour is any CSS colour; `bar-height` is a length; `frame-bg` and
+ * `outside-frame-bg` are CSS backgrounds (a colour, a gradient or an image).
+ */
 export const TOUR_TOKEN_DEFAULTS = {
     'bar-bg': '#1a1b1e',
     'bar-fg': '#f8f9fa',
@@ -38,6 +48,9 @@ export const TOUR_TOKEN_DEFAULTS = {
     'dialog-muted': '#adb5bd',
     'dialog-border': '#373a40',
     'dialog-backdrop': 'rgba(16,30,42,0.45)',
+    // The opening page and a switch scene are the bigger beat (the person changes, not only the page): darker.
+    'scene-backdrop': 'rgba(16,30,42,0.62)',
+    'card-backdrop': 'rgba(16,30,42,0.45)',
     'tile-bg': 'rgba(255,255,255,0.04)',
     accent: '#4dabf7',
     'status-warn': '#ffd43b',
@@ -45,8 +58,9 @@ export const TOUR_TOKEN_DEFAULTS = {
     'status-ok': '#38d9a9',
     'banner-bg': 'rgba(252,196,25,0.12)',
     'banner-fg': '#ffe066',
-    'outside-border': '#9775fa',
-    'outside-stripe': 'rgba(151,117,250,0.14)',
+    'frame-bg': '#1864ab',
+    'frame-label-fg': '#ffffff',
+    'outside-frame-bg': 'repeating-linear-gradient(135deg, #9775fa 0 10px, #b197fc 10px 20px)',
     'outside-badge-bg': '#7048e8',
     'outside-badge-fg': '#ffffff',
 } as const
@@ -60,6 +74,10 @@ export function tourTokenProperty(name: TourToken): string {
 
 /** A token as a CSS value: its property, then its default. */
 export function tourToken(name: TourToken): string {
+    // A scene's and a card's backdrop fall back to `dialog-backdrop` before the kit's own: an app that set only that one
+    // sees it behind every card, as it did before they had their own (safeinsights/sssb#678).
+    if (name === 'scene-backdrop' || name === 'card-backdrop')
+        return `var(${tourTokenProperty(name)}, var(${tourTokenProperty('dialog-backdrop')}, ${TOUR_TOKEN_DEFAULTS[name]}))`
     return `var(${tourTokenProperty(name)}, ${TOUR_TOKEN_DEFAULTS[name]})`
 }
 

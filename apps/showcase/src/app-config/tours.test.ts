@@ -46,6 +46,9 @@ describe('registered tours', () => {
                 ...(tour.cast ?? []).map((member) => member.roleKey),
                 ...(tour.intro ? [tour.intro.textKey] : []),
                 ...tour.steps.flatMap((step) => (step.switchTo ? [step.switchTo.reasonKey] : [])),
+                // The bar's own words for a Next (safeinsights/sssb#664).
+                ...(tour.intro?.nextKey ? [tour.intro.nextKey] : []),
+                ...tour.steps.flatMap((step) => (step.nextKey ? [step.nextKey] : [])),
             ]
             for (const key of keys) {
                 expect(resolve(en as Catalog, key), `en is missing ${key}`).toBeTruthy()
@@ -58,11 +61,13 @@ describe('registered tours', () => {
         // The pacing contract, checked in both directions. An `advance` script runs when the viewer
         // presses Next and is where every submission lives, so a step that has one must SAY so ("press
         // Next to send it") — a world that changes without warning is the thing that makes a
-        // walkthrough feel like a video. And narration that promises an action must have one behind it.
+        // walkthrough feel like a video. And narration that promises an action must have one behind it. A step that
+        // gives its Next a label of its own (`nextKey`, safeinsights/sssb#664) names that label: "press Become Dana to".
         for (const tour of tours) {
             for (const [index, step] of tour.steps.entries()) {
                 const narration = resolve(en as Catalog, step.textKey) ?? ''
-                const promises = /press Next to/i.test(narration)
+                const label = step.nextKey ? (resolve(en as Catalog, step.nextKey) ?? 'Next') : 'Next'
+                const promises = narration.toLowerCase().includes(`press ${label.toLowerCase()} to`)
                 const where = `${tour.id} step ${index + 1}`
                 // A switch scene's Next makes the switch: it changes the world as an advance does.
                 const changes = step.advance !== undefined || step.switchTo !== undefined

@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
-import type { TourDefinition } from '@sssb/kit/demo-static/tour/contracts'
 import { tours } from '../../src/app-config/tours'
+import { expectNoMisses, startTour } from './support/tours'
 
 /**
  * THE GATE for tours: every registered tour must run to its last step from `file://`, finding every
@@ -33,23 +33,6 @@ const stageCards: Record<string, string> = {
     showActor: 'tour-stage-actor',
 }
 
-/**
- * Start a tour from the Simulator's Tours tab at Fast speed. A tour with an opening page (`intro`) shows it first, and
- * its Start (the bar's Next) begins step 1: this presses it, so every test starts on step 1.
- */
-async function startFromTab(page: Page, tour: TourDefinition) {
-    await page.getByTestId('simulator-pill').click()
-    await page.getByTestId('simulator-tab-tours').click()
-    await page.getByTestId('tour-fast').click()
-    await page.getByTestId(`tour-start-${tour.id}`).click()
-    if (tour.intro) {
-        await expect(page.getByTestId('tour-intro')).toBeVisible()
-        await expect(page.getByTestId('tour-intro-length')).toHaveText(new RegExp(`\\b${tour.steps.length}\\b`))
-        await page.getByTestId('tour-next').click()
-        await expect(page.getByTestId('tour-intro')).toHaveCount(0)
-    }
-}
-
 /** The bar's height, and where its Next button sits (its right edge, top and height), to the pixel. */
 async function barChrome(page: Page) {
     const bar = await page.getByTestId('tour-bar').boundingBox()
@@ -73,7 +56,7 @@ for (const tour of tours) {
         test.setTimeout(180_000)
 
         await page.goto(indexUrl)
-        await startFromTab(page, tour)
+        await startTour(page, { id: tour.id })
 
         await expect(page.getByTestId('tour-bar')).toBeVisible()
         let reference: Awaited<ReturnType<typeof barChrome>> | undefined
@@ -89,7 +72,7 @@ for (const tour of tours) {
                 await expect(page.getByTestId('tour-scene-reason'), `step ${step}: the switch scene`).toBeVisible()
             }
             // Fail on the step that broke rather than only in the summary, so the failure names it.
-            await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
+            await expectNoMisses(page.getByTestId('tour-bar'), `step ${step}: nothing missed`)
             // The tour's own navigation (a person switch, a submission) never reads as the viewer wandering off
             // (safeinsights/sssb#527).
             await expect(page.getByTestId('tour-derailed'), `step ${step}: not derailed`).toHaveCount(0)
@@ -103,7 +86,7 @@ for (const tour of tours) {
 
         const report = page.getByTestId('tour-report')
         await expect(report).toBeVisible()
-        await expect(report).toHaveAttribute('data-misses', '0')
+        await expectNoMisses(report, 'the run report')
     })
 }
 
@@ -112,25 +95,22 @@ for (const tour of tours) {
 for (const tour of tours.slice(0, 1)) {
     test(`a viewer's click mid-tour is held and asks to continue or leave ("${tour.id}")`, async ({ page }) => {
         await page.goto(indexUrl)
-        await startFromTab(page, tour)
+        await startTour(page, { id: tour.id })
         await page.getByTestId('tour-next').click()
         await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '2')
 
-        // The Team link would navigate; under the shield it must not. Step 2's spotlight scrolls its card to the middle
-        // of the screen, so wait for it to light, then scroll back up to the header (the wheel and scrolling still work).
-        // The step lights first, and its script runs once the light has settled (safeinsights/sssb#668): it reveals the
-        // list it reads, which can scroll the page back down between a scroll up and the click. A click that then lands
-        // off the page does nothing, so scroll up and click again until the guard asks.
+        // The Team link would navigate; under the shield it must not. Step 2 lights first, and its script runs once the
+        // light has settled (safeinsights/sssb#668) and reveals the list it reads, which scrolls the page. So wait for the
+        // tour to come to rest (the bar's `data-driving` clears, safeinsights/sssb#711), then scroll back up to the header
+        // (the wheel and scrolling still work) and click once: that one click must raise the guard.
         await expect(page.getByTestId('tour-spotlight')).toBeVisible()
+        await expect(page.getByTestId('tour-bar')).not.toHaveAttribute('data-driving', /.*/, { timeout: 20_000 })
         const before = page.url()
-        await expect(async () => {
-            await page.evaluate(() => window.scrollTo(0, 0))
-            await expect(page.getByTestId('nav-org')).toBeInViewport({ timeout: 500 })
-            const teamLink = await page.getByTestId('nav-org').boundingBox()
-            expect(teamLink).not.toBeNull()
-            await page.mouse.click(teamLink!.x + teamLink!.width / 2, teamLink!.y + teamLink!.height / 2)
-            await expect(page.getByTestId('tour-guard')).toBeVisible({ timeout: 1_000 })
-        }).toPass({ timeout: 20_000 })
+        await page.evaluate(() => window.scrollTo(0, 0))
+        await expect(page.getByTestId('nav-org')).toBeInViewport()
+        const teamLink = await page.getByTestId('nav-org').boundingBox()
+        expect(teamLink).not.toBeNull()
+        await page.mouse.click(teamLink!.x + teamLink!.width / 2, teamLink!.y + teamLink!.height / 2)
 
         await expect(page.getByTestId('tour-guard')).toBeVisible()
         expect(page.url()).toBe(before)
@@ -151,7 +131,7 @@ for (const tour of tours.slice(0, 1)) {
 test('an app restyles the bar with the --sssb-tour-* tokens', async ({ page }) => {
     await page.goto(indexUrl)
     await page.addStyleTag({ content: ':root { --sssb-tour-bar-bg: rgb(10, 20, 30); --sssb-tour-bar-height: 90px; }' })
-    await startFromTab(page, tours[0]!)
+    await startTour(page, { id: tours[0]!.id })
 
     const bar = page.getByTestId('tour-bar')
     await expect(bar).toBeVisible()
@@ -173,7 +153,7 @@ for (const tour of tours) {
     test(`the cast tiles keep their size across the pick ("${tour.id}", step ${index + 1})`, async ({ page }) => {
         test.setTimeout(120_000)
         await page.goto(indexUrl)
-        await startFromTab(page, tour)
+        await startTour(page, { id: tour.id })
         for (let step = 1; step <= index; step += 1) {
             await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step))
             await page.getByTestId('tour-next').click()

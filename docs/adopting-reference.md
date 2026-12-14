@@ -198,6 +198,14 @@ The framework's catalog holds no product name: `AppHeader` and `DemoShell` take 
 app passes its own from its `welcome.appName` key, the one the generator writes. A default would resolve, and look
 right, while showing another product's name.
 
+`AppHeader` also takes `homeHref`, which makes the product's name a link home, and `onHome` (optional,
+`(href: string) => void`), which takes that link through your router instead of a page load. Your page frame gets both
+in its parts (`AppFrameProps`, `@sssb/kit/components/app-frame`) to pass on: the server's glue fills both, and
+`DemoShell` fills `homeHref` alone. `AppHeader` calls `onHome` with `homeHref` on an ordinary press (the primary button,
+no modifier key, not already handled), with the browser's own navigation prevented; a press with a modifier key, or with
+the middle button, keeps the plain link. The server's glue passes its router's push (`(href) => router.push(href as
+Route)` under typed routes); `DemoShell` passes none. Without `homeHref`, `onHome` does nothing.
+
 ### Port slots
 
 **Your app's port slot is its own.** The keys in `@sssb/tools/ports` name a dev-server SLOT (a port in a main
@@ -574,16 +582,23 @@ on, and `notificationEmailHtml`, the app's own HTML for every notification email
 handed already translated and escaped and which serves the server and the static demo alike (the app guide, "UI").
 
 **Tours** (`tours.ts`, `/sssb:new-tour`) drive your real screens with a ghost cursor; the actions are
-`@sssb/kit/demo-static/tour/contracts`'s `TourAction`. Beyond clicks, typing and waits, a tour can put a card over the
+`@sssb/kit/demo-static/tour/contracts`'s `TourAction`. A `click` in a step's `script` lands early, a beat after its
+ring starts (`pressEarlyMs` in the kit's pace table, 120 ms at Normal, not one of `pace`'s overrides), with the ring playing on over the result; one in an `advance` lands late,
+after the ring and a pause (about 1.1 s), so the viewer registers it before the page changes; `['click', selector, {
+lands: 'early' | 'late' }]` overrides the phase for that click, and the rest after it (`clickRestMs`) counts from the
+press either way. While a tour replays for Back, or Next is pressed mid-type, a `type` action sets the whole value at
+once. Beyond clicks, typing and waits, a tour can put a card over the
 blurred app, its **stage**, showing what the world did: `['switchTo', personId]` (in an `advance`, a person from the
 tour's `cast`), `['showEmail', { to, subject? }]` (an email the world sent: `to` a seed person id or an address,
 `subject` a piece of the subject), `['showJob', kind]` (a job of that kind, followed live) and
 `['showActor', { actor, titleKey, job? }]` (one of your `actors.ts` actors at work: one piece of its work, held until its card is up so the card sees it
 from its start, with `job` the job it works, and `data-done="true"` on the card once that work has ended; so no step
 before an actor's card may wait on that actor's work). A tour may open on an **intro page** (`intro: { textKey }`: its title, cast, length and a
-line on how a tour works, waiting for Start), and a step may be a **switch scene** (`switchTo: { person, reasonKey }`:
-the cast switcher says who the viewer becomes and why, and the cursor picks only after Next), which `/sssb:new-tour`
-recommends over the quick `['switchTo', personId]` beside other work in an `advance`. A show action takes only a row its step's own Next made (by its place in the list, never its
+line on how a tour works, waiting for the bar's Next), and a step may be a **switch scene** (`switchTo: { person, reasonKey }`:
+the cast switcher names who the viewer becomes in its heading, "You start as {name}" on the first step and "Next, you
+are {name}" after, or your own `titleKey` given `{name}`, says why, and the cursor picks only after Next), which
+`/sssb:new-tour` recommends over the quick `['switchTo', personId]` beside other work in an `advance`. A cast member's
+tile shows their address only where the tour sets `showEmail: true` on them, and the tiles are rows under 600px. A show action takes only a row its step's own Next made (by its place in the list, never its
 time; Back shows the same one again), so show a thing in the step right after the Next that caused it; one that never
 arrives, or that the engine cannot tell apart (a Next that reset the world), is a miss. A card stays until the step ends (in an `advance`, until that script ends), and a step with a card has no
 `spotlight`. Both of SSSB's hosts give the engine the world it reads (`useTours`' `stage`: `people`, `viewpoint`,
@@ -593,19 +608,46 @@ line (with none, it has none). Your own page starts a tour with `startTour(id)` 
 `@sssb/kit/demo-static/tour/start-tour` (show its button only while `useCanStartTour(id)` is true). `hideSimulator: true`
 hides the Simulator's pill while the tour runs (the tour bar's Simulator button opens the panel). While a tour runs, a
 shield keeps the viewer's clicks and keys off the app and the panel: a click on what the step's Next would click is
-Next, any other asks whether to leave, Enter is Next and Esc offers to leave; a test of your own that clicks the app
-mid-tour must leave the tour first (`tour-exit`).
+Next, any other (on a card or its backdrop too) asks whether to leave, Enter is Next and Esc offers to leave; a test of
+your own that clicks the app mid-tour must leave the tour first (`tour-exit`). No stage card has a button (the guard's prompt keeps its two): the tour bar's Next
+(`tour-next`) alone moves a tour, holds the focus while a card is up, and says what comes next: Start on the intro page
+(or the intro's `nextKey`), a step's own `nextKey`, Finish on the last step, else Next (and Next while the tour is off
+its path, where it brings the story back). While the tour moves the page, the bar carries `data-driving="true"`: through
+a step's wait for its light, its script, Next's advance, a Back replay and a press that loads another document, and it
+is gone once the step's script is done, though a light judged after the script may still be scrolling into view and
+fading in. A
+spec of yours that clicks the page, or reads `data-step-misses` for a step's own script, waits for it to clear first
+(`await expect(page.getByTestId('tour-bar')).not.toHaveAttribute('data-driving', /.*/)`); a step whose light is judged
+after its script can still record a miss a moment later, so wait for `tour-spotlight` (or the miss) before reading the
+count.
 
-The email and actor cards show something outside your product, so each is drawn in an **outside-the-app frame**: a
-dashed, striped border, an "Outside the app" badge, the place (the email's "Email", the actor's title) and a line on
-what plays it in the demo. It is on unless the action says `outside: false`; `outside: { placeKey, playedByKey }`
-rewords the place or the line from your catalog, and overriding the kit's `simulator.tourOutsideBadge` in your own
-catalog names your product in the badge. The email card also takes `show: { sent: false, banner: false }` to drop its Sent
-time and its "simulated email" banner, and prints To (and From) as `Name <address>`. The frame's colours are theme
-tokens, which you set in your own stylesheet on `:root` without `!important`: `--sssb-tour-outside-border` (the dashed
-border), `--sssb-tour-outside-stripe` (the stripes in its margin), `--sssb-tour-outside-badge-bg` and
-`--sssb-tour-outside-badge-fg`; the rest of the tour's tokens (the bar, the dim, the halo, the dialogs) are in
-`/sssb:new-tour`.
+One **backdrop** dims and blurs the page behind every card, held from one card to the next while the next thing on stage
+is a card too, so the page never comes back up between them, and coloured by the kind of card on top:
+`--sssb-tour-scene-backdrop` behind the opening page and a switch scene, `--sssb-tour-card-backdrop` behind the email,
+job and actor cards, `--sssb-tour-dialog-backdrop` behind the guard's prompt (raised over a card, it takes that colour
+rather than adding a second dim) and the "Going back…" veil. A scene's or a card's left unset takes
+`--sssb-tour-dialog-backdrop` where you set it, so an app that set only that one sees it behind every card; with none
+set, the kit's own defaults dim a scene more than a card. A change of kind is a fade of the colour, and a card fades in
+and out over its backdrop (none at Fast or under reduced motion); the ghost cursor waits for a card to go before it
+moves.
+
+Every card is a **frame** round one panel, with a label in its top edge, so a viewer can tell the tour's card from your
+app's own dialog however you colour the panel. The opening page, the switch scene, the job card and the guard's prompt
+wear the tour's plain frame, labelled "Guided tour" (`simulator.tourFrameLabel`, which your catalog may override). The
+email and actor cards show something outside your product, so each wears the striped **outside-the-app frame** instead:
+its label is the "Outside the app" badge, and its panel is headed by the place (the email's "Email", the actor's
+title) with a line on what plays it in the demo; an actor card's job sits under it in a second, plain frame. The outside
+frame is on unless the action says `outside: false`, which gives the card the plain frame; `outside: { placeKey,
+playedByKey }` rewords the place or the line from your catalog (an actor card's place is its heading, so with a `placeKey` its
+`titleKey` is not shown), and overriding the kit's `simulator.tourOutsideBadge`
+in your own catalog names your product in the badge. The frame never scrolls: where the screen leaves too little room,
+the panel scrolls inside it. The email card also takes `show: { sent: false, banner: false }` to drop its Sent time and
+its "simulated email" banner, and prints To (and From) as `Name <address>`; its body fills its panel. The frames are
+theme tokens, which you set in your own stylesheet on `:root` without `!important`: `--sssb-tour-frame-bg` (the plain
+frame) with `--sssb-tour-frame-label-fg` (its label), and `--sssb-tour-outside-frame-bg` (the outside frame, stripes by
+default) with `--sssb-tour-outside-badge-bg` and `--sssb-tour-outside-badge-fg` (its badge); the two frame backgrounds
+are CSS `background` values. `--sssb-tour-dialog-bg`, `-fg` and `-border` colour the panel inside. The rest of the
+tour's tokens (the bar, the dim, the halo) are in `/sssb:new-tour`.
 
 A step's `spotlight` dims the page around its target through a hole in one dim layer, so the target is never restyled
 or lifted and shows whatever stacking context it sits in; the light fades between targets, and glides only between two
@@ -661,7 +703,11 @@ match (`packages/tools/src/prune-mantine-css.js`, inside the `@sssb/tools/vite` 
 the ONLY door for your shell, too: the `nav`, `welcome` and `dashboard` it passes `DemoShell`, and its optional `frame`
 (the page frame your server's protected layout renders, `@sssb/kit/components/app-frame`) and `appRoute` (your own
 pages, by hash route, read with `matchHashRoute` from `@sssb/kit/demo-static/hash-route`), are what the demo shows, so a
-navigation or a page you build for the real app is absent from the twin until you pass it there. Mount `DemoShell` once, and never key it (or a provider above it) by the signed-in person: switching person
+navigation or a page you build for the real app is absent from the twin until you pass it there. `appRoute`'s third
+argument hands your page the shell's own account screens, bound to the simulated world: `kit.security(options)` and
+`kit.profile(options)`, each taking the layout keys. `kit.security` also takes `homeHref`, where its link back to the
+app leads: left out, `#/dashboard`; another address is used as given; `undefined` on purpose leaves the link out (as
+the server's page does where your own header is above it). Mount `DemoShell` once, and never key it (or a provider above it) by the signed-in person: switching person
 would remount it, and with it every screen's state and the Simulator's tour engine. A tour running through such a
 remount resumes its step on the new mount, as after a reload, since only one engine drives the cursor on a page
 (safeinsights/sssb#516); the state the step's script had built on screen is gone.
