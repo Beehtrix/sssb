@@ -14548,8 +14548,8 @@ in from it.
   the test holds is 3 (WCAG 1.4.11's for a control's edge). An app that set `cursor-ring` sees two thin edges around its
   colour, and cannot restyle them.
 - **The starter's demo budget, 1130000 to 1150000.** By its rule (`apps/starter/DEMO-SIZE.md`: room to grow to the
-  showcase's size, rounded up to the next 10000): the showcase's demo is 1142012 at this branch's head (1128795 when the
-  number was last set) and the starter's 1045044. 1150000 leaves 104956 bytes (9.1%), and sits below the starter built
+  showcase's size, rounded up to the next 10000): the showcase's demo is 1142021 at this branch's head (1128795 when the
+  number was last set) and the starter's 1045053. 1150000 leaves 104947 bytes (9.1%), and sits below the starter built
   with the Mantine pruning taken out (1186625). The showcase's own budget (1161000) has 18988 bytes (1.6%) left: not
   changed here.
 - **Left as drawn, from the review.** The edges are inside the ring, so they scale with the ripple (about 0.5 px at its
