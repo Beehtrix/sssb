@@ -1730,4 +1730,18 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         expect(scriptsRun()).toEqual([])
         expect(byTestId('tour-derailed')).not.toBeNull()
     }, 30_000)
+
+    it("resumes as before when the cache brings back the very page the step's script began on", async () => {
+        const mounted = await mount({ worldSurvivesReload: true })
+        await start(mounted, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        // Step 2 began here, on #/a, and its script had not ended: back on that page, it runs from the top here.
+        midScriptMarker()
+        vi.mocked(driver.runScript).mockClear()
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        await until(() => step() === '2' && scriptsRun().length > 0)
+        expect(byTestId('tour-derailed')).toBeNull()
+    }, 30_000)
 })
