@@ -1744,4 +1744,25 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         await until(() => step() === '2' && scriptsRun().length > 0)
         expect(byTestId('tour-derailed')).toBeNull()
     }, 30_000)
+
+    it("finishes a replay whose build reloaded onto the first step's page, rather than derail it", async () => {
+        const at = (hash: string) => `${window.location.origin}${window.location.pathname}${hash}`
+        // A replay to step 2 that has got there, its last page load on the page where step 1 began (a start world's page).
+        window.location.hash = '#/home'
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'light',
+                idx: 1,
+                misses: [],
+                pageLoad: 'a-later-load',
+                entries: { '0': at('#/home'), '1': at('#/a') },
+                replay: { to: 1 },
+            }),
+        )
+        vi.mocked(driver.runScript).mockClear()
+        await mount({ worldSurvivesReload: true })
+        await until(() => step() === '2' && scriptsRun().length > 0)
+        expect(byTestId('tour-derailed')).toBeNull()
+    }, 30_000)
 })

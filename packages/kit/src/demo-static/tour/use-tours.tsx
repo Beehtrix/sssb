@@ -1568,7 +1568,15 @@ export function useTours(
             traversed ||
             (marker.pageLoad !== PAGE_LOAD_ID && loadedByTraverse()) ||
             Object.entries(marker.entries ?? {}).some(([step, at]) => Number(step) < marker.idx && at === here)
-        if (marker.place === undefined && from === 0 && began !== undefined && began !== here && browserMoved) {
+        // Never a replay's own marker: its build reloads the page wherever its start world puts it (the first step's page).
+        if (
+            !marker.replay &&
+            marker.place === undefined &&
+            from === 0 &&
+            began !== undefined &&
+            began !== here &&
+            browserMoved
+        ) {
             resumeDerailed(marker, began)
             return
         }
