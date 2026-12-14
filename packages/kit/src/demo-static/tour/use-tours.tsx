@@ -41,7 +41,7 @@ import {
 import { completeMove, type HeldMove, pageNavigation, watchNavigation } from './navigation-guard'
 import { paceOverrides, readSpeed, setDriverSpeed, setTourPace, TOUR_SPEEDS, type TourSpeed } from './pace'
 import { registerTourStarter, type TourStarter } from './start-registry'
-import { useSpotlight } from './spotlight'
+import { lightSettleCapMs, lightSettled, useSpotlight } from './spotlight'
 import { barClearance } from './tokens'
 import { TourOverlay } from './tour-overlay'
 import {
@@ -1407,6 +1407,15 @@ export function useTours(
                 })
             baselinePendingRef.current = pending
             ready = pending
+        }
+        // A step that lights first: its script waits for the light to SETTLE (safeinsights/sssb#668). The light's reveal
+        // scrolls smoothly at Slow and Normal, and the script's first action reveals a control inside the target: started
+        // together, the later smooth scroll cancels the earlier one, and the light's target can end under the bar. Once
+        // the light has settled, the control inside it is in view, so one reveal serves both. Capped, so a light that never
+        // shows (no scrim) holds the script up only a while.
+        if (litFirst) {
+            const light = withinDeadline(lightSettled(litFirst), lightSettleCapMs())
+            ready = Promise.all([ready, light]).then(() => undefined)
         }
         void ready
             .then(() =>
