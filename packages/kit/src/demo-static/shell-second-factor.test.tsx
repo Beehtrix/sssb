@@ -247,4 +247,23 @@ describe('the static demo with a required second factor', () => {
         expect(there('security-continue')).toBe(false)
         expect(there('security-home')).toBe(true)
     })
+
+    it("never hands one person's way on to another who is shown the security page next", async () => {
+        const other = people[1]!.id
+        const { world, there } = await mount({ secondFactor: { some: { people: (p) => p.userId === PERSON } } }, Frame)
+        // The other person was last on the security page, so the Simulator returns them there.
+        await run(() => world.current.selectPerson(`person:${other}`))
+        await run(() => void (window.location.hash = '#/security'))
+        await run(() => world.current.selectPerson(`person:${PERSON}`))
+        expect(world.current.pendingSecondFactor).toBe(true)
+        await enrol(world)
+        await run(() => world.current.selectPerson(`person:${PERSON}`))
+        expect(world.current.pendingSecondFactor).toBe(false)
+        expect(there('security-continue')).toBe(true)
+        await run(() => world.current.selectPerson(`person:${other}`))
+        expect(world.current.person?.id).toBe(other)
+        expect(window.location.hash).toBe('#/security')
+        expect(there('security-screen')).toBe(true)
+        expect(there('security-continue')).toBe(false)
+    })
 })

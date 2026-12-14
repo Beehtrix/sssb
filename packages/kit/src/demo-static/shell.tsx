@@ -196,6 +196,15 @@ const KIT_ROUTES = ['dashboard', 'profile', 'security', 'org', 'personal-data', 
 /** A route as `routes` gives it, without a leading `#/` or `/` (anchored, so it removes one prefix at most). */
 const routeOf = (given: string | undefined, fallback: string) => given?.replace(/^#?\/?/, '') || fallback
 
+/** Whether `route` is the page at `address`: its path, and each query value the address names (an account tab, say). */
+function isPage(address: string, route: string): boolean {
+    const queryAt = address.indexOf('?')
+    const match = matchHashRoute(queryAt === -1 ? address : address.slice(0, queryAt), route)
+    if (match === null) return false
+    const named = new URLSearchParams(queryAt === -1 ? '' : address.slice(queryAt + 1))
+    return [...named].every(([key, value]) => match.search.get(key) === value)
+}
+
 /** The twin of the age the showcase's endpoint and invitation routes ask for. */
 const GRANT_STEP_UP_MINUTES = 10
 
@@ -288,8 +297,7 @@ export function DemoShell({
     }, [pending, personId])
     // Where a person this session saw pending was going, kept for the security page they pass their factor on. A frame
     // appears around that page once the session counts, which mounts the screen again; this keeps its way on.
-    const onSecurityPage =
-        path === 'security' || matchHashRoute(securityRoute.split('?')[0] ?? securityRoute, route) !== null
+    const onSecurityPage = path === 'security' || isPage(securityRoute, route)
     const [passed, setPassed] = useState<{ personId: string; route: string } | null>(null)
     if (pending && (passed?.personId !== personId || passed.route !== destination)) {
         setPassed({ personId, route: destination })

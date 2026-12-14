@@ -321,4 +321,37 @@ describe('routes', () => {
         expect(byId('app-security')?.querySelector('[data-testid="security-continue"]')).not.toBeNull()
         expect(there('app-security')).toBe(true)
     })
+
+    it('tell account tabs apart by the query the address names', async () => {
+        const tabs = { profile: 'account?tab=profile', security: 'account?tab=security' }
+        const { world, there, press } = await mount({
+            appRoute: (asked, _person, { kit }) => {
+                const match = matchHashRoute('account', asked)
+                if (!match) return null
+                return match.search.get('tab') === 'security' ? (
+                    <section data-testid="app-security">{kit.security()}</section>
+                ) : (
+                    <section data-testid="app-profile">{kit.profile()}</section>
+                )
+            },
+            routes: tabs,
+            options: { secondFactor: 'all' },
+        })
+        await run(() => world.current.signIn(CREW))
+        await run(async () => {
+            const started = await world.current.secondFactorClient.startAuthenticator()
+            if (started.status !== 'done') throw new Error('could not start')
+            await world.current.secondFactorClient.confirmAuthenticator(totpCode(started.value.secret, Date.now()))
+        })
+        await run(() => world.current.selectPerson(`person:${CREW}`))
+        expect(there('security-continue')).toBe(true)
+        // The profile tab is another page: the way on is forgotten, and the security tab no longer offers it.
+        await press('user-menu')
+        await press('menu-profile')
+        expect(there('app-profile')).toBe(true)
+        await press('user-menu')
+        await press('menu-security')
+        expect(there('app-security')).toBe(true)
+        expect(there('security-continue')).toBe(false)
+    })
 })

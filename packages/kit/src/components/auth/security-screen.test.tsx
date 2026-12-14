@@ -1156,6 +1156,20 @@ describe('continueTo', () => {
         expect(document.activeElement).toBe(document.getElementById('app-heading'))
     })
 
+    it('takes the focus once, and leaves it where the person puts it after', async () => {
+        const screen = await render(APP, {
+            appPage: true,
+            extras: { continueTo: '/en/tickets', headingId: 'app-heading' },
+        })
+        expect(document.activeElement).toBe(document.getElementById('app-heading'))
+        const onward = id(screen.container, 'security-continue')!
+        onward.focus()
+        await screen.rerender({ continueTo: '/en/tickets', headingId: 'app-heading', homeHref: '/en/dashboard' })
+        // Its heading changes too (the app no longer heads it): still no second pull.
+        await screen.rerender({ continueTo: '/en/elsewhere' })
+        expect(document.activeElement).toBe(onward)
+    })
+
     it('takes no focus on mount without the way on, or while the person is pending', async () => {
         ;(document.activeElement as HTMLElement | null)?.blur()
         const plain = await render(APP, { extras: { homeHref: '/en/dashboard' } })

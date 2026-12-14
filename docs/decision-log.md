@@ -14481,7 +14481,10 @@ page. Decided here:
   the screen at one place across the frame's arrival and departure, which would need the frame to wrap the pending page
   as well, against the server's `(account)` layout.
 - **`routes` values are taken with or without a leading `#/` or `/`, and the security page is known by the route's
-  path**, so an address with a query still keeps the way on. Found by the review.
+  path and the query values its address names**: an address with a query still keeps the way on, and account tabs told
+  apart by a query (`account?tab=security`, `account?tab=profile`) are different pages, so the profile tab forgets it.
+  Extra query values on the route do not matter. Found by the review's two rounds. Rejected: comparing the whole route,
+  which a query of the app's own would break.
 - **`partProps` is exported now that `AppHeader` uses it**, with no change to what the header renders: its tests pass
   unchanged.
 - **Sizes.** Showcase's static demo 1,138,014 of 1,161,000 bytes (+451 over the base's 1,137,563), the starter's
