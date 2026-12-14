@@ -6,7 +6,13 @@
 //   sssb ci lint-typecheck-unit [--apps <dirs>]  the workspace's lint, typecheck and unit tests, then
 //                                                `sssb check-fences` in each app, `sssb doctor` once and
 //                                                `sssb check-e2e` in each app
-//   sssb ci contract                             the workspace's real-Postgres contract tests
+//       [--only lint-typecheck | --only unit]    all of that but the unit tests, or the unit tests alone: one job's
+//                                                half each, when the two run side by side
+//       [--shard <i>/<n>]                        with `--only unit`: the i-th of n Vitest shards, which also writes
+//                                                Vitest's blob report (.vitest-reports/blob-<i>-<n>.json)
+//   sssb ci merge-unit --shards <n>              merge the n shards' blob reports into one report (and one coverage
+//                                                report, with the coverage run), failing when any shard's is missing
+//   sssb ci contract                            the workspace's real-Postgres contract tests
 //   sssb ci matrix [--apps <dirs>]               print the e2e shards and the static-demo apps (and write both to
 //                                                $GITHUB_OUTPUT as `e2e=` and `demo-static=`)
 //   sssb ci e2e-shards [--apps <dirs>]           print the e2e shard matrix alone (and write `matrix=`)
@@ -268,6 +274,62 @@ function rootScript(root, job, names) {
     return found
 }
 
+/** Where Vitest's blob reporter writes a shard's report, and `vitest --merge-reports` reads them, by default. */
+const BLOB_DIR = '.vitest-reports'
+
+/**
+ * The most Vitest shards a unit run splits into, as app-checks.yml's `unit-shards` input allows.
+ */
+export const MAX_UNIT_SHARDS = 8
+
+/**
+ * A shard count: a whole number from 1 to MAX_UNIT_SHARDS.
+ * @param {string} value
+ * @param {string} what for the error
+ */
+function shardCount(value, what) {
+    const count = /^[1-9][0-9]*$/.test(value) ? Number(value) : NaN
+    if (!(count >= 1 && count <= MAX_UNIT_SHARDS)) {
+        throw new UsageError(`sssb ci: ${what} must be a whole number from 1 to ${MAX_UNIT_SHARDS}, not ${value}`)
+    }
+    return count
+}
+
+/**
+ * `--shard <i>/<n>`: the i-th of n shards, 1 <= i <= n <= MAX_UNIT_SHARDS.
+ * @param {string} value
+ * @returns {{ index: number, count: number }}
+ */
+function parseShard(value) {
+    const match = /^([^/]+)\/([^/]+)$/.exec(value)
+    if (!match) throw new UsageError(`sssb ci: --shard takes <i>/<n>, not ${value}`)
+    const count = shardCount(match[2] ?? '', 'the shard count')
+    const index = /^[1-9][0-9]*$/.test(match[1] ?? '') ? Number(match[1]) : NaN
+    if (!(index >= 1 && index <= count)) {
+        throw new UsageError(`sssb ci: --shard ${value} names no shard: <i> must be a whole number from 1 to ${count}`)
+    }
+    return { index, count }
+}
+
+/**
+ * What a shard of a split unit run adds to the unit script's Vitest command: the shard, and the blob report
+ * `merge-unit` merges, beside the reporters a run without `--reporter` would have (Vitest's default, with
+ * `github-actions` on GitHub Actions). A reporter on the command line replaces the config's `reporters`, keeping the
+ * options the config gives a reporter of the same name, so a config's choice of other reporters does not reach a
+ * shard. One shard of one is the whole run, and adds nothing.
+ * @param {{ index: number, count: number }} shard
+ * @param {NodeJS.ProcessEnv} env
+ */
+export function shardArgs(shard, env = process.env) {
+    if (shard.count === 1) return []
+    return [
+        `--shard=${shard.index}/${shard.count}`,
+        '--reporter=default',
+        ...(env['GITHUB_ACTIONS'] === 'true' ? ['--reporter=github-actions'] : []),
+        '--reporter=blob',
+    ]
+}
+
 /**
  * Runs one of this package's commands in this process, as `sssb <command> <args>` would. A usage error (an app the
  * command cannot check) is printed and counts as a failure, so the steps after it still run.
@@ -328,24 +390,48 @@ export async function run(args) {
         return 0
     }
     if (job === 'lint-typecheck-unit') {
+        const usage =
+            'usage: sssb ci lint-typecheck-unit [--apps <dirs>] [--only lint-typecheck | --only unit [--shard <i>/<n>]]'
         const listed = takeOption(rest, '--apps')
-        if (rest.length > 0) throw new UsageError('usage: sssb ci lint-typecheck-unit [--apps <dirs>]')
+        // An empty `--only` or `--shard` is the option left out, as a workflow passes an input it left empty.
+        const only = takeOption(rest, '--only') || undefined
+        const shardValue = takeOption(rest, '--shard') || undefined
+        if (rest.length > 0) throw new UsageError(usage)
+        if (only !== undefined && only !== 'lint-typecheck' && only !== 'unit') {
+            throw new UsageError(`sssb ci lint-typecheck-unit: --only is lint-typecheck or unit, not ${only}\n${usage}`)
+        }
+        const shard = shardValue === undefined ? undefined : parseShard(shardValue)
+        if (shard !== undefined && only !== 'unit') {
+            throw new UsageError(`sssb ci lint-typecheck-unit: --shard splits the unit tests, so it needs --only unit`)
+        }
         const root = workspaceRootOf(process.cwd())
         // `discover` (`sssb ci matrix`) warns about apps left out, for the same list; one warning a run is enough.
         const apps = appsOf(root, listed, { warn: false })
         if (apps.length === 0) throw new UsageError('sssb ci lint-typecheck-unit: the workspace has no apps')
-        const steps = [
-            rootScript(root, job, ['lint']),
-            rootScript(root, job, ['typecheck']),
+        // Every script this run needs is found before any runs: a job does not pass by finding nothing to run.
+        /** @type {string[][]} */
+        const steps = []
+        if (only !== 'unit') {
+            steps.push(['pnpm', 'run', rootScript(root, job, ['lint'])])
+            steps.push(['pnpm', 'run', rootScript(root, job, ['typecheck'])])
+        }
+        if (only !== 'lint-typecheck') {
             // The coverage run is the unit run with coverage on; a workspace that defines it runs that one instead.
-            rootScript(root, job, ['test:coverage', 'test:unit']),
-        ]
+            const unit = rootScript(root, job, ['test:coverage', 'test:unit'])
+            if (shard !== undefined && shard.count > 1) {
+                // A stale report from an earlier run here would be merged as this shard's.
+                rmSync(path.join(root, BLOB_DIR, `blob-${shard.index}-${shard.count}.json`), { force: true })
+            }
+            steps.push(['pnpm', 'run', unit, ...(shard === undefined ? [] : shardArgs(shard))])
+        }
         // Every step runs, so one red step does not hide the others; the job fails if any did.
         let status = 0
-        for (const script of steps) {
-            const result = sh(root, ['pnpm', 'run', script])
+        for (const command of steps) {
+            const result = sh(root, command)
             status ||= result
         }
+        // The checks are the lint-typecheck half's: the unit half ends with its tests.
+        if (only === 'unit') return status
         // Each check runs even when one before it fails or cannot run: a usage error (an app that does not resolve the
         // plugin, say) fails that check and the job, and the next check still runs.
         /** @type {[string, (args: string[]) => Promise<number>, string[]][]} */
@@ -370,6 +456,32 @@ export async function run(args) {
             status ||= result
         }
         return status
+    }
+    if (job === 'merge-unit') {
+        const shardsValue = takeOption(rest, '--shards')
+        if (shardsValue === undefined || rest.length > 0) throw new UsageError('usage: sssb ci merge-unit --shards <n>')
+        const count = shardCount(shardsValue, '--shards')
+        if (count < 2) throw new UsageError('sssb ci merge-unit: one shard is the whole run, with nothing to merge')
+        const root = workspaceRootOf(process.cwd())
+        // The shards ran the coverage run when the workspace defines one, as `lint-typecheck-unit` chooses above.
+        const coverage = typeof readJson(path.join(root, 'package.json')).scripts?.['test:coverage'] === 'string'
+        // Exactly the n shards' reports: one missing is a shard that reported nothing, and one more is a report this
+        // run did not write, either of which would make the merged report a different run's.
+        const expected = Array.from({ length: count }, (_, i) => `blob-${i + 1}-${count}.json`)
+        const dir = path.join(root, BLOB_DIR)
+        const found = existsSync(dir) ? readdirSync(dir).sort() : []
+        const missing = expected.filter((file) => !found.includes(file))
+        const unexpected = found.filter((file) => !expected.includes(file))
+        if (missing.length > 0 || unexpected.length > 0) {
+            throw new UsageError(
+                `sssb ci merge-unit: ${BLOB_DIR} should hold exactly ${expected.join(', ')}` +
+                    (missing.length > 0 ? `; missing ${missing.join(', ')}` : '') +
+                    (unexpected.length > 0 ? `; also holds ${unexpected.join(', ')}` : ''),
+            )
+        }
+        // The workspace's own Vitest and config, so the merged run reports through the config's reporters and, with
+        // the coverage run, writes the coverage report the config asks for.
+        return sh(root, ['pnpm', 'exec', 'vitest', '--merge-reports', BLOB_DIR, ...(coverage ? ['--coverage'] : [])])
     }
     if (job === 'contract') {
         if (rest.length > 0) throw new UsageError('usage: sssb ci contract')
@@ -467,6 +579,6 @@ export async function run(args) {
         return 0
     }
     throw new UsageError(
-        'usage: sssb ci <lint-typecheck-unit | contract | matrix | e2e-shards | e2e | demo-static | synth>',
+        'usage: sssb ci <lint-typecheck-unit | merge-unit | contract | matrix | e2e-shards | e2e | demo-static | synth>',
     )
 }

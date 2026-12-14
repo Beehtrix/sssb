@@ -146,7 +146,10 @@ ends as the signal asked.
   flag stays on `next dev`). Its `docs-only` input (false unless you set it) is a fast path for a change
   you have judged can affect none of the contract tests, e2e, static demos and synth: those jobs then report success
   without running their work, so compute it from what your own pull request changed, as SSSB's own `checks.yml` does
-  (`.github/scripts/docs-only.sh` in SSSB's repository). `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
+  (`.github/scripts/docs-only.sh` in SSSB's repository). Its `unit-shards` input (1 unless you set it, up to 8) splits
+  the unit tests into that many Vitest shards on runners of their own, merged by a `unit-merge` job, and moves lint,
+  typecheck and the checks into a `lint-typecheck` job beside them (`split-lint-typecheck: true` makes that move
+  alone): worth it once the unit tests are your pull requests' longest job. `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
   `secret-scan` runs gitleaks with your `.gitleaks.toml` over a pull request's own commits, and over a push to `main`'s whole
   history, never every branch (`.github/scripts/secret-scan-range.sh` picks the range).
 - **The owner files**, from `--repo` and `--owner`: `CODEOWNERS`, `SECURITY.md` (your own short policy, which

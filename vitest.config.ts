@@ -45,6 +45,12 @@ const at = (relative: string) => fileURLToPath(new URL(relative, import.meta.url
 // CI retry). 20s gives generous headroom without masking a genuinely hung test.
 const TEST_TIMEOUT_MS = 20_000
 
+// On CI, a passing test's console output is left out, and only a test over 5 s is listed under its file: in December
+// 2026 a CI log held about 1,300 lines of the first, benign stack traces among them that read like failures, and 600 of
+// the second, so a failure had to be found in 3,000 lines. A failing test still prints its console output and everything else.
+// Locally neither changes (`--silent=false` brings the output back on CI).
+const ON_CI = Boolean(process.env['CI']) && process.env['CI'] !== 'false'
+
 const appOptions = (appDir: string) => ({
     alias: { '@sssb/kit': at('./packages/kit/src') },
     // The fake LLM adapter resolves fixtures from the working directory, which for `next dev` is the app, but
@@ -92,6 +98,8 @@ const kitProject = {
 
 export default defineConfig(async (): Promise<ViteUserConfig> => ({
     test: {
+        silent: ON_CI ? 'passed-only' : false,
+        slowTestThreshold: ON_CI ? 5_000 : 300,
         projects: [
             ...(await workspaceAppProjects({ root: at('.'), options: appOptions })),
             kitProject,

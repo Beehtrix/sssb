@@ -21,6 +21,12 @@
 # and the scripts `build:demo-static`, `check:demo-size` and `e2e:demo-static`. A job
 # that finds nothing to run fails, never passes empty, and so does one that would leave an app out.
 #
+# `unit-shards: <n>` (2 to 8) splits the unit tests into n Vitest shards on runners of their own, merged by `unit-merge`
+# (one report, and one coverage report from the coverage run), and moves lint, typecheck and the checks into
+# `lint-typecheck`, a job beside them; `split-lint-typecheck: true` makes that move alone. Either way `all-checks` judges
+# the jobs the inputs ask for, and expects the others skipped. Left out, the run is one `lint-typecheck-unit` job, as it
+# always was. Sharding assumes the unit script runs Vitest.
+#
 # `docs-only: true` is a fast path a caller opts into for a change it has judged can affect none of the expensive jobs
 # (SSSB's checks.yml passes it for a pull request that changes only documentation, `.github/scripts/docs-only.sh`).
 # `contract`, `e2e`, `demo-static` and `synth` then still run, each reporting under its own name, and each runs only a
@@ -57,6 +63,21 @@ on:
                     run, and nothing else in this workflow changes either way.
                 type: boolean
                 default: false
+            split-lint-typecheck:
+                description: >-
+                    True to run lint, typecheck, `sssb check-fences`, `sssb doctor` and `sssb check-e2e` in a job of
+                    their own, `lint-typecheck`, beside the unit tests, which then run alone in `lint-typecheck-unit`
+                    (named `unit`). A `unit-shards` over 1 does this too. False, the default, runs all of it in one job.
+                type: boolean
+                default: false
+            unit-shards:
+                description: >-
+                    The number of Vitest shards to split the unit tests into, 1 to 8. Over 1, each shard runs on a
+                    runner of its own (`unit (<i>/<n>)`), `unit-merge` merges their reports (and, with the coverage run,
+                    their coverage), and lint, typecheck and the checks run in `lint-typecheck`, as
+                    `split-lint-typecheck` asks. 1, the default, runs them unsharded. Assumes the unit script runs Vitest.
+                type: number
+                default: 1
 
 # The ceiling for every job: none needs more than a read of the repository.
 permissions:
@@ -66,8 +87,12 @@ jobs:
     # The workspace's lint, typecheck and unit tests (each app's conformance suite runs among them), then
     # `sssb check-fences` in each app (the fences as the app's own config composes them), one `sssb doctor` run (every
     # app's installed SSSB, its seam, and the conformance checks its main Vitest run would list) and `sssb check-e2e`
-    # in each app (no e2e spec reaching the kit other than through @sssb/kit/testing/e2e).
+    # in each app (no e2e spec reaching the kit other than through @sssb/kit/testing/e2e). Unsharded only: with
+    # `unit-shards` over 1, `unit-shard` runs the tests and this job is skipped. Under `split-lint-typecheck` it runs
+    # the unit tests alone, named `unit`, and `lint-typecheck` the rest.
     lint-typecheck-unit:
+        name: ${{ inputs.split-lint-typecheck && 'unit' || 'lint-typecheck-unit' }}
+        if: inputs.unit-shards == 1
         runs-on: ubuntu-latest
         timeout-minutes: 45
         permissions:
@@ -82,10 +107,105 @@ jobs:
                   node-version-file: ${{ inputs.node-version-file }}
                   cache: pnpm
             - run: pnpm install --frozen-lockfile
-            - run: pnpm exec sssb ci lint-typecheck-unit --apps "$APPS"
+            - run: pnpm exec sssb ci lint-typecheck-unit --apps "$APPS" ${ONLY:+--only "$ONLY"}
               env:
                   APPS: ${{ inputs.apps }}
+                  ONLY: ${{ inputs.split-lint-typecheck && 'unit' || '' }}
             # A workspace whose unit run writes Vitest's json-summary coverage report gets its totals on the run's page.
+            - name: coverage summary
+              if: always() && hashFiles('coverage/coverage-summary.json') != ''
+              run: node -e "const s=require('./coverage/coverage-summary.json').total; console.log('| metric | % |\n|---|---|', ...Object.entries(s).map(([k,v])=>'\n| '+k+' | '+v.pct+' |'))" >> "$GITHUB_STEP_SUMMARY"
+
+    # Lint, typecheck and the checks, beside the unit tests rather than before and after them, when the caller splits
+    # them (`split-lint-typecheck`, or `unit-shards` over 1): the same commands `lint-typecheck-unit` runs, less the
+    # tests. Off the unit tests' runner, they no longer add to its time.
+    lint-typecheck:
+        if: inputs.split-lint-typecheck || inputs.unit-shards > 1
+        runs-on: ubuntu-latest
+        timeout-minutes: 30
+        permissions:
+            contents: read
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: ${{ inputs.node-version-file }}
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - run: pnpm exec sssb ci lint-typecheck-unit --apps "$APPS" --only lint-typecheck
+              env:
+                  APPS: ${{ inputs.apps }}
+
+    # The unit tests in `unit-shards` Vitest shards, one runner each, when the caller asks for more than one. Vitest
+    # assigns test files to shards by a hash of their paths. Each shard writes its blob report, kept as an artifact for
+    # `unit-merge`; the coverage report a shard writes covers only its own files, so the coverage summary is the merged
+    # run's. The matrix lists the shards for each count the input allows: a count outside 1 to 8 finds none, and fails.
+    unit-shard:
+        name: unit (${{ matrix.shard }}/${{ inputs.unit-shards }})
+        if: inputs.unit-shards > 1
+        runs-on: ubuntu-latest
+        timeout-minutes: 45
+        permissions:
+            contents: read
+        strategy:
+            # One red shard should not hide the others.
+            fail-fast: false
+            matrix:
+                shard: ${{ fromJson('[[],[1],[1,2],[1,2,3],[1,2,3,4],[1,2,3,4,5],[1,2,3,4,5,6],[1,2,3,4,5,6,7],[1,2,3,4,5,6,7,8]]')[inputs.unit-shards] }}
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: ${{ inputs.node-version-file }}
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - run: pnpm exec sssb ci lint-typecheck-unit --apps "$APPS" --only unit --shard "$SHARD"
+              env:
+                  APPS: ${{ inputs.apps }}
+                  SHARD: ${{ matrix.shard }}/${{ inputs.unit-shards }}
+            - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+              with:
+                  # Per shard, or every shard races for one artifact name and only one survives.
+                  name: unit-blob-${{ matrix.shard }}-of-${{ inputs.unit-shards }}
+                  path: .vitest-reports/blob-${{ matrix.shard }}-${{ inputs.unit-shards }}.json
+                  include-hidden-files: true
+                  if-no-files-found: error
+                  retention-days: 1
+
+    # The shards' reports merged into one, by the workspace's own Vitest and config (`sssb ci merge-unit`), which fails
+    # unless every shard's report is there, and nothing else: the whole run's results, and with the coverage run its
+    # coverage, whose totals go on the run's page.
+    unit-merge:
+        needs: unit-shard
+        if: inputs.unit-shards > 1
+        runs-on: ubuntu-latest
+        timeout-minutes: 15
+        permissions:
+            contents: read
+        steps:
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+            - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: ${{ inputs.node-version-file }}
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+              with:
+                  pattern: unit-blob-*-of-${{ inputs.unit-shards }}
+                  path: .vitest-reports
+                  merge-multiple: true
+            - run: pnpm exec sssb ci merge-unit --shards "$SHARDS"
+              env:
+                  SHARDS: ${{ inputs.unit-shards }}
             - name: coverage summary
               if: always() && hashFiles('coverage/coverage-summary.json') != ''
               run: node -e "const s=require('./coverage/coverage-summary.json').total; console.log('| metric | % |\n|---|---|', ...Object.entries(s).map(([k,v])=>'\n| '+k+' | '+v.pct+' |'))" >> "$GITHUB_STEP_SUMMARY"
@@ -313,11 +433,15 @@ jobs:
 
     # THE ONE CHECK TO REQUIRE. A skipped job reports as a passing check, and a job that never started reports nothing,
     # so requiring the jobs above one by one lets a check go missing, or pass without running, with every required
-    # check still green. This job runs whatever happened above and fails unless each of them succeeded; synth may be
-    # skipped only when the caller asked for no synth.
+    # check still green. This job runs whatever happened above and fails unless each of them succeeded, but for the jobs
+    # the inputs leave out, which must be skipped: synth when the caller asked for no synth, the unsharded unit job when
+    # it asked for shards, the shards and their merge when it did not, and `lint-typecheck` when nothing split it off.
+    # Which jobs those are is worked out here from the inputs themselves, never from what ran, so a job skipped by
+    # mistake is a failure. A matrix job's result is a failure when any of its jobs failed.
     all-checks:
         if: always()
-        needs: [lint-typecheck-unit, contract, discover, e2e, demo-static, synth]
+        needs:
+            [lint-typecheck-unit, lint-typecheck, unit-shard, unit-merge, contract, discover, e2e, demo-static, synth]
         runs-on: ubuntu-latest
         timeout-minutes: 5
         permissions: {}
@@ -326,12 +450,24 @@ jobs:
               env:
                   NEEDS: ${{ toJson(needs) }}
                   SYNTH: ${{ inputs.synth }}
+                  SPLIT: ${{ inputs.split-lint-typecheck }}
+                  SHARDS: ${{ inputs.unit-shards }}
               run: |
                   node -e '
                   const needs = JSON.parse(process.env.NEEDS)
-                  const expected = (job) => (job === "synth" && process.env.SYNTH === "" ? "skipped" : "success")
-                  let failed = false
-                  for (const job of ["lint-typecheck-unit", "contract", "discover", "e2e", "demo-static", "synth"]) {
+                  const shards = /^[1-8]$/.test(process.env.SHARDS ?? "") ? Number(process.env.SHARDS) : NaN
+                  let failed = !(shards >= 1)
+                  if (failed) console.log(`BAD unit-shards: ${process.env.SHARDS} (expected a whole number from 1 to 8)`)
+                  const asked = {
+                      synth: process.env.SYNTH !== "",
+                      "lint-typecheck-unit": shards === 1,
+                      "lint-typecheck": process.env.SPLIT === "true" || shards > 1,
+                      "unit-shard": shards > 1,
+                      "unit-merge": shards > 1,
+                  }
+                  const expected = (job) => (asked[job] ?? true ? "success" : "skipped")
+                  const jobs = ["lint-typecheck-unit", "lint-typecheck", "unit-shard", "unit-merge", "contract", "discover", "e2e", "demo-static", "synth"]
+                  for (const job of jobs) {
                       const result = needs[job]?.result ?? "missing"
                       const ok = result === expected(job)
                       if (!ok) failed = true
