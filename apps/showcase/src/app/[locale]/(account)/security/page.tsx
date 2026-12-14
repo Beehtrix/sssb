@@ -3,6 +3,7 @@ import { setRequestLocale } from 'next-intl/server'
 import { redirect } from 'next/navigation'
 import { auth, isSimulated } from '@sssb/kit/adapters/index'
 import { sameOriginPath } from '@sssb/kit/core/same-origin-path'
+import { AccountPage } from '@/components/account-page'
 import { SecurityGlue } from './security-glue'
 
 /**
@@ -14,6 +15,12 @@ import { SecurityGlue } from './security-glue'
  * (the pending person's page was refreshed), so the screen, which mounts again inside the frame, is given it as
  * `continueTo`.
  * Real mode mounts the framework's screen over the identity provider's client; simulated mode over the Simulator's.
+ *
+ * The screen sits inside the app's own account page (`AccountPage`): its `main` and its heading are the page's, and the
+ * screen is embedded, under the heading's id (`headingId`: a literal here, since a server page gets no string from a client
+ * module's export, and `ACCOUNT_HEADING_ID` in the glue, with this page's test pinning the two together). The
+ * same page holds it bare for a session pending a second factor and inside the frame for a person who is signed in
+ * (safeinsights/sssb#650, #652).
  */
 export default async function SecurityPage({
     params,
@@ -37,14 +44,21 @@ export default async function SecurityPage({
     if (!isSimulated) {
         const { RealPendingSecurityScreen } = await import('@sssb/kit/adapters/real/pending-security-screen')
         return (
-            <RealPendingSecurityScreen
-                initial={person.secondFactor}
-                returnTo={target}
-                signInHref={`/${locale}/signin`}
-                homeHref={`/${locale}/dashboard`}
-                continueTo={continueTo}
-            />
+            <AccountPage>
+                <RealPendingSecurityScreen
+                    initial={person.secondFactor}
+                    returnTo={target}
+                    signInHref={`/${locale}/signin`}
+                    homeHref={`/${locale}/dashboard`}
+                    continueTo={continueTo}
+                    headingId="account-heading"
+                />
+            </AccountPage>
         )
     }
-    return <SecurityGlue initial={person.secondFactor} returnTo={target} continueTo={continueTo} locale={locale} />
+    return (
+        <AccountPage>
+            <SecurityGlue initial={person.secondFactor} returnTo={target} continueTo={continueTo} locale={locale} />
+        </AccountPage>
+    )
 }

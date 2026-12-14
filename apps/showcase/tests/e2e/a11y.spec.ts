@@ -36,7 +36,7 @@ for (const route of actorRoutes) {
     })
 }
 
-const adminRoutes = ['/en/dashboard', '/en/org', '/en/org/activity', '/en/profile', '/es/dashboard']
+const adminRoutes = ['/en/dashboard', '/en/org', '/en/org/activity', '/en/profile', '/en/security', '/es/dashboard']
 
 for (const route of adminRoutes) {
     test(`axe: ${route} (admin)`, async ({ page }) => {

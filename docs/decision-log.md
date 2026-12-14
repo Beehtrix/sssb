@@ -14560,3 +14560,49 @@ gate).
   of what `continueTo` fixes. UX only.
 - **Left: the shared URL key admits the helper in the root locale layout too.** It is the framework's design for an
   exemption, and the helper reads only the caller's own things.
+
+## The showcase proves the layout work: a ticket's page and an embedded account page (2026-12-14, `demo-layout/s5-showcase-proofs`)
+
+Slice S5 of `int-demo-layout` (safeinsights/sssb#603, and the proofs of #650 and #652). The showcase only: nothing it
+ships changes, so its changeset is empty. It uses what S1, S3, S4a and S4b built, on both hosts.
+
+- **A ticket's page (#603).** `TicketScreen` and `TicketNotFoundScreen` (`src/components/ticket-screen.tsx`) are
+  router-agnostic. The server page `(protected)/tickets/[id]/page.tsx` resolves the person's tenant and team, authorizes
+  `read` of `Ticket` on that org as `GET /api/tickets` does, rejects an id that is no uuid, reads `ticketForOrg` in
+  `withTenant` scoped to the org, and answers `notFound()` for a ticket that is missing and for one that is another team's.
+  The demo's `appRoute` finds the ticket scoped to `activeOrg` and its tenant, and answers `TicketNotFoundScreen` for the
+  same two cases. `TicketsCard` takes `hrefFor`, which each host gives (a server path from the dashboard glue, a hash route
+  from the demo).
+    - Rejected: showing the assignee's name. A page may read the `auth` object only through six session members
+      (`PAGE_MEMBERS`), and `getMember` is not one, so the name would come through a helper the scan cannot read. The page
+      says "Assigned to: a team member", since the ticket page reads nothing but the ticket.
+    - Rejected: a refusal page for a person who may not read tickets (the role `none`, placed in the team without standing).
+      `authorize` throws for them, and nothing under `src/app` turns a throw into a page, so the server page checks
+      `canInActiveOrg` first and answers the same not-found as any other address, with `authorize` still the held gate, and
+      the demo's twin shows the not-found screen. A review found the first version answered them a 500.
+- **An account page that embeds the security screen (#650, #652).** `AccountPage` (`src/components/account-page.tsx`)
+  brings the page's `main` and heading (`id="account-heading"`, `tabIndex={-1}`) and renders `ScreenLayout embedded`
+  around what it holds. The server's security page holds `SecurityGlue` (simulated) or `RealPendingSecurityScreen`
+  (real) in it, for a signed-in person inside the frame and for a pending session bare. The demo's `appRoute` holds
+  `kit.security({ headingId })` in it. A session pending a second factor in the demo still gets the shell's own bare page.
+    - The heading id is `ACCOUNT_HEADING_ID` in the client glue and the demo, and the literal `account-heading` in the
+      server page, which cannot get a string from a client module's export (it would be a reference to the module, not
+      the value). The page's test pins the literal to the constant.
+    - Rejected: the frame rendering `ScreenLayout`. The showcase's frame brings no `main`, and a pending session has no
+      frame, so the page that brings the `main` is what provides it.
+- **The demo's lookup is a module of its own,** `src/demo-static/ticket-lookup.ts`, so its three guards (the team, its
+  tenant and the person's read) are unit-tested: `app.tsx` is a composition root and no spec reached the last two, since
+  no seed person has no standing and org slugs are unique across the seed's tenants. Seen red: dropping the tenant clause,
+  and the read clause, each fails its test.
+- **Specs.** The demo's: `ticket-page.spec.ts` (the deep link survives a reload, a missing id, and another team's ticket
+  read off its own queue, then at the same address from the first team), `account-page.spec.ts` (one `main`, one heading,
+  axe, and focus back on the app's heading after a step). The server's: `ticket-page.spec.ts` (the link, the page, and
+  404 for another team's ticket, a missing one and an id that is no id), `security.spec.ts` (one `main`, one heading, the
+  screen inside), and `/en/security` joins the axe sweep. The server specs were not run here.
+    - Seen red: the demo without `headingId` fails both account specs, and the demo's ticket lookup without the team
+      scope fails the other-team spec.
+- **Files outside the plan's list.** `src/app-config/messages.ts` (the two namespaces, `ticketPage` and `account`, which the
+  `i18n-partition` check requires) and the dashboard glue (it passes `hrefFor`), and the recipe's snippet now points at
+  the showcase's code and is scoped to the team.
+- **The showcase's budget stays at 1161000.** It measures 1,141,724 after this slice (+3,287 over 1,138,437), 19,276 of room
+  (1.6%), under its 3% rule's trigger.

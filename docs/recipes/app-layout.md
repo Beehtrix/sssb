@@ -137,16 +137,23 @@ returns the screen for a route, or `null` for one that is not yours. Read the ro
 `@sssb/kit/demo-static/hash-route`:
 
 ```tsx
-appRoute={(route) => {
+appRoute={(route, person, { activeOrg }) => {
     const match = matchHashRoute('tickets/:id', route)
     if (!match) return null
-    const ticket = tickets.find((t) => t.id === match.params.id)
-    return ticket ? <TicketScreen ticket={ticket} /> : <NotFoundScreen />
+    const ticket = tickets.find((t) => t.id === match.params.id && t.orgSlug === activeOrg)
+    return ticket ? <TicketScreen ticket={ticket} backHref="#/dashboard" /> : <TicketNotFoundScreen backHref="#/dashboard" />
 }}
 ```
 
-Here `tickets`, `TicketScreen` and `NotFoundScreen` stand for your own rows and screens. SSSB's tests of the contract
-are in `packages/kit/src/demo-static/shell-frame.test.tsx`.
+Here `tickets` stands for your own rows, and `TicketScreen` and `TicketNotFoundScreen` for your own screens. This is the
+showcase's code, nearly as it stands: `apps/showcase/src/demo-static/app.tsx` has the route (it also checks the person
+may read the team's tickets, as the server's page does), `apps/showcase/src/components/ticket-screen.tsx` the screens,
+and `apps/showcase/src/app/[locale]/(protected)/tickets/[id]/page.tsx` the page it is the twin of. That page authorizes
+the read against the active org, reads the ticket scoped to it, and answers Next's not-found for a ticket that is
+missing and for one that is another team's, so the route scopes to `activeOrg` and answers its not-found screen for
+both. A ticket of another team found by its id is the leak that scoping closes (safeinsights/sssb#603). SSSB's tests of
+the contract are in `packages/kit/src/demo-static/shell-frame.test.tsx`, and the showcase's own in
+`apps/showcase/tests/demo-static/ticket-page.spec.ts` and `apps/showcase/tests/e2e/ticket-page.spec.ts`.
 
 `DemoShell` calls `appRoute` in two places:
 
@@ -162,16 +169,7 @@ Its third argument, `{ activeOrg, kit }`, is the rest of what it is given:
 
 - `activeOrg` is the team the person acts in: the active team while the shell renders, and at sign-in the team they will
   land in, their first, as the demo's sign-in sets it. Scope a page to it as your server's page scopes to the active
-  org, so that another team's record answers not-found in the demo too:
-
-    ```tsx
-    appRoute={(route, person, { activeOrg }) => {
-        const match = matchHashRoute('tickets/:id', route)
-        if (!match) return null
-        const ticket = tickets.find((t) => t.id === match.params.id && t.orgSlug === activeOrg)
-        return ticket ? <TicketScreen ticket={ticket} /> : <NotFoundScreen />
-    }}
-    ```
+  org, as the ticket page above does, so that another team's record answers not-found in the demo too.
 
 - `kit` holds the shell's own account screens, bound to the demo's world: `kit.security(options?)` and
   `kit.profile(options?)`, each a new element. `options` are the layout keys below and `headingId`.
@@ -182,19 +180,21 @@ Its third argument, `{ activeOrg, kit }`, is the rest of what it is given:
 ```tsx
 appRoute={(route, person, { kit }) => {
     if (matchHashRoute('security', route)) {
-        return (
-            <AccountPage headingId="account-heading">
-                {kit.security({ embedded: true, headingId: 'account-heading' })}
-            </AccountPage>
-        )
+        return <AccountPage>{kit.security({ headingId: ACCOUNT_HEADING_ID })}</AccountPage>
     }
     return null
 }}
 ```
 
-`AccountPage` stands for your own page, with its heading (`id="account-heading"`, `tabIndex={-1}`). A session pending a
-second factor always gets the shell's bare security page, whatever `appRoute` answers. The other routes of SSSB's are
-not asked.
+`AccountPage` stands for your own page: it brings the page's `main` and its heading (`id={ACCOUNT_HEADING_ID}`,
+`tabIndex={-1}`), and renders `ScreenLayout embedded` around the screen, so the screen drops its own `main` and, given
+the heading's id, its `h1`. This is the showcase's: `apps/showcase/src/components/account-page.tsx` is the page, the demo's
+route is in `apps/showcase/src/demo-static/app.tsx`, and the server's security page,
+`apps/showcase/src/app/[locale]/(account)/security/page.tsx`, holds `SecurityGlue` (simulated) or
+`RealPendingSecurityScreen` (real) in the same page, so a pending session gets it bare and a signed-in person inside the
+frame. Its specs check one `main`, one heading, and that focus returns to the heading after a step
+(`apps/showcase/tests/demo-static/account-page.spec.ts`). A session pending a second factor always gets the shell's bare
+security page, whatever `appRoute` answers. The other routes of SSSB's are not asked.
 
 Your page may live at an address of its own instead. `routes={{ profile: 'account/me', security: 'account/security' }}`
 points the shell's own links there, as hash routes (a leading `#/` is optional): the user menu's profile and security, the

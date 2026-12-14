@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { ACCOUNT_HEADING_ID, AccountPage } from '@/components/account-page'
 import SecurityPage from './page'
 import { SecurityGlue } from './security-glue'
 
@@ -40,11 +41,19 @@ beforeEach(() => {
     h.pendingSecondFactor.mockResolvedValue(null)
 })
 
-async function page(returnTo?: string) {
+type Shown = { type: unknown; props: { initial?: unknown; returnTo?: string; continueTo?: string; headingId?: string } }
+
+/** The page's element: the app's account page, around the screen. */
+async function wrapped(returnTo?: string) {
     return (await SecurityPage({
         params: Promise.resolve({ locale: 'en' }),
         searchParams: Promise.resolve(returnTo === undefined ? {} : { returnTo }),
-    })) as { type: unknown; props: { initial?: unknown; returnTo?: string; continueTo?: string } }
+    })) as { type: unknown; props: { children: Shown } }
+}
+
+/** The screen the account page holds. */
+async function page(returnTo?: string): Promise<Shown> {
+    return (await wrapped(returnTo)).props.children
 }
 
 describe('the security page', () => {
@@ -56,6 +65,20 @@ describe('the security page', () => {
         // Not pending: nothing says they are on the way anywhere, so no `returnTo`, which is a pending person's.
         expect(shown.props.returnTo).toBeUndefined()
         expect(h.pendingSecondFactor).not.toHaveBeenCalled()
+    })
+
+    test('holds the screen inside the app’s account page, under its heading, for both kinds of person', async () => {
+        h.getCurrentUser.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
+        expect((await wrapped()).type).toBe(AccountPage)
+        h.getCurrentUser.mockResolvedValue(null)
+        h.pendingSecondFactor.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
+        expect((await wrapped('/en/profile')).type).toBe(AccountPage)
+    })
+
+    test('names the account page’s heading to the real screen, which a server page cannot import as a value', async () => {
+        h.simulated = false
+        h.getCurrentUser.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
+        expect((await page()).props.headingId).toBe(ACCOUNT_HEADING_ID)
     })
 
     test('offers a signed-in person no Continue without a returnTo, or with one that leaves this origin', async () => {

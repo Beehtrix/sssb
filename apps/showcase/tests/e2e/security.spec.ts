@@ -128,6 +128,11 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     // The page is framed for a person who is signed in: the app's header, and its user menu, are there.
     await expect(page.getByTestId('user-menu')).toBeVisible()
     await expect(page.locator('[data-sssb-app-header]')).toBeVisible()
+    // It is the app's own account page: one main and one heading, the app's, with the screen embedded inside.
+    await expect(page.getByRole('main')).toHaveCount(1)
+    await expect(page.getByRole('heading', { level: 1 })).toHaveCount(1)
+    await expect(page.getByTestId('account-heading')).toHaveText('Your account')
+    await expect(page.getByTestId('account-page').getByTestId('security-screen')).toBeVisible()
 
     // Setting up shows the secret; its code, from the app, turns it on. The Set up button can be pressed before the page
     // is interactive and then does nothing, so it is pressed again until the secret is there.
