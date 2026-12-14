@@ -78,7 +78,7 @@ export function stopPress(event: SyntheticEvent) {
 
 /**
  * `stopPress`, and a pointer press on one of the bar's BUTTONS takes no focus: the click still fires, and the keyboard
- * still reaches and presses every button. Pressed while a script has the app's menu open (a combobox it is about to
+ * still reaches and presses every button (Tab then goes on from wherever the focus was, not from the button pressed). Pressed while a script has the app's menu open (a combobox it is about to
  * pick from), a focus move to Next would close that menu under the script, and the pick would miss. A field of the
  * bar's own (its speed) still takes focus on a press.
  */

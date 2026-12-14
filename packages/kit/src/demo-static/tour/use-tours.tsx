@@ -1408,7 +1408,7 @@ export function useTours(
         writeResumeMarker(markerFor(tourId, next))
         stepLocationRef.current = window.location.href
         // The tour has just put the page here (an advance, a recovery's return, a resume): the derail guard measures from
-        // here, so the step's own late route change and the wait for its light below are not taken for the viewer's.
+        // here, so the step's own route change landing within one poll is not taken for the viewer's.
         settleDerail()
         // The first step of a tour that keeps a baseline takes it now, and its script waits for it. It waits a commit first
         // (this goto's own state updates make one): a host that has just rebuilt its world, as the static host's reset

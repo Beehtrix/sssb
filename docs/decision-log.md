@@ -14628,7 +14628,7 @@ what was decided:
 - **A press on the bar's buttons takes no focus.** This was the flake in `tour-back.spec.ts`'s ticket walk, and a viewer
   can hit it too. Next pressed while step 11's script had the app's multi-select open moved the focus to the bar, which
   closed the menu, and the pick missed. The review reproduced it 4 times in 12 under load, and 16 times in 17 with the
-  press in the 190-210 ms window after the step showed. With the fix the walk passed 12 of 12 under the same load. The
+  press landing 187-212 ms after the step showed. With the fix the walk passed 12 of 12 under the same load. The
   mousedown on a bar button is cancelled, so the click still fires and the keyboard is unchanged. A field of the bar's
   (its speed) still takes focus. Rejected: only making the spec wait for each script to end, which hides the viewer's
   bug; the spec keeps pressing Next mid-script, which is what it tests.
@@ -14656,15 +14656,15 @@ what was decided:
     - The focus ring clears the text in the log and timeline boxes.
     - Not changed: the guard's copy names Back and Forward but not the address bar it also holds. Accepted: the address
       bar is the rarer case, and the prompt's Continue and Leave read true for it.
-- **Size.** The showcase's demo is 1143459 bytes of 1161000 (17541 left, 1.5%). Its budget is not raised. Its rule is
+- **Size.** The showcase's demo is 1143621 bytes of 1161000 (17379 left, 1.5%). Its budget is not raised. Its rule is
   about 3% over what it measures, raised only when a feature crosses it (#659 asks for the rule to be written down),
   and nothing crossed it. With `int-demo-layout`'s growth, about 4.3 KB, the two branches together measure about
-  1147800, still under. The starter's is 1046491 of 1150000.
+  1147900, still under. The starter's is 1046653 of 1150000.
 - **Corrections to this branch's records above.**
     - The starter-budget entry's figures were measured before the light-first slice merged: at that head the showcase
       was 1142722, not 1142021; the starter 1045754, not 1045053; and the showcase had 18278 bytes left, not 18988.
-      `apps/starter/DEMO-SIZE.md` and its changeset now carry this head's figures: 1143459 and 1046491, 103509 left,
-      unpruned starter 1188072.
+      `apps/starter/DEMO-SIZE.md` and its changeset now carry this head's figures: 1143621 and 1046653, 103347 left,
+      unpruned starter 1188234.
     - `RevealResult.underBar`, which the reveal entry kept for callers that ask only about the bar, is gone: nothing
       read it.
 - **Filed, not fixed here:**
@@ -14672,3 +14672,5 @@ what was decided:
     - #714, resuming after a back-forward-cache return to an idle page, and a cross-document move after a script.
     - #715, the actor log's row keys.
     - #716, shared helpers for the static tour specs, and miss texts in their failure messages.
+    - #721, a page move only the location poll sees during Next's waits still running the step's advance (older than
+      this branch), and the two light-wait paths no unit test can yet reach.
