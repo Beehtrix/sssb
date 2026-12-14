@@ -5,9 +5,10 @@ import { Kysely, sql } from 'kysely'
  *
  * A service token must name this app in `aud`, which is what stops a token minted for another service that trusts the
  * same key from being replayed here. Some counterparties cannot be changed and send none. `no_audience_reason`, set on
- * the one key such a counterparty signs with, accepts a token of that key's with no `aud` at all; its text says who
- * and why, so the exceptions can be read back with their reasons. NULL, which every key has until an operator
- * says otherwise, is no exception (../../service-auth/verify.ts holds both to it).
+ * the one key such a counterparty signs with, accepts a token of that key's with no `aud` at all, on a route that admits
+ * one (`allowNoAudience`, safeinsights/sssb#735); its text says who and why, so the exceptions can be read back with
+ * their reasons. NULL, which every key has until an operator says otherwise, is no exception
+ * (../../service-auth/verify.ts holds both to it).
  *
  * - CHECK: at least one character that is not white space, and at most 500, so an exception always says something.
  * - `app_user` still has SELECT alone on the table (0005), so no tenant transaction sets it: an operator does, as the
