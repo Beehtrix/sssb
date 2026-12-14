@@ -14529,3 +14529,33 @@ statements of this log's own among them:
   derails at once" holds for a move within the document only (round 2: one to another document passes), and "unless the
   step's last action was a press" went in round 1. The demo sizes, measured again on the head merged with v0.26.0: the
   showcase's 1,138,525 bytes (+3,858 on its base, 1,134,667), the starter's 1,041,557 (+3,858 on 1,037,699).
+
+## A light-first step's script waits for the light to settle (2026-12-13, `tour-fixes/s6-light-first`)
+
+safeinsights/sssb#668: a step that lights before its script (`lightsFirst`) could end with its target under the tour
+bar at Slow and Normal. The light's reveal and the script's first action both scrolled smoothly. The light's started
+first (at its first poll, about 60 ms in), and the script's started after the driver's `runStartMs` (350 ms at Normal,
+560 ms at Slow). A smooth scroll still under way was cancelled by the second one, which brought only the control inside
+the target into view. The issue had not been reproduced when the plan was written. This branch reproduces it twice:
+
+- in a unit model (`use-tours-scenes.test.tsx`), where a smooth `scrollIntoView` glides and a second one cancels the
+  first where it stands, at Slow and Normal and not at Fast;
+- in Chromium (`tour-light-first.spec.ts`), with the ticket tour's tickets card pushed 16000 px below the fold. The
+  engine before this change recorded `[data-testid="tickets-card"] (under the tour bar)` at both paces. At 1600 px it did
+  not, since a short smooth scroll ends before the script starts.
+
+Decisions:
+
+- **The script waits for the light to settle, rather than the engine revealing the target first** (the plan's decision
+  4). `spotlight.tsx` exposes `lightSettled(target)`. It resolves once the light's reveal has come to rest, it has faded
+  in and its check has run, or it found the target hidden. It also resolves at once when the light has already settled
+  on that element, and as soon as the light goes out or moves to another element before it settles. `goto` chains it
+  into the step's `ready` when the step lights first. One reveal then serves both: the control inside the target is in
+  view. Rejected: the engine revealing the target before the light and the script, which would be a third reveal of the
+  same element and would still race the light's own.
+- **The wait is capped** by `lightSettleCapMs()`: the light's own wait for its target, its fade out and in, and two
+  scroll settles (a reveal may make a second move). A light that never shows, with no scrim mounted, then holds the
+  script up only that long. The light is keyed by element, so a target the app replaced between `goto` and the light's
+  first poll also falls back to the cap. Rejected: keying the wait by selector, which `LightRequest` does not carry.
+- **What changes for a viewer**: on a light-first step the script now starts after the light is up, never during its
+  fade or scroll. At Fast both are near-instant, so nothing visible changes there.
