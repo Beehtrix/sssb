@@ -12,9 +12,10 @@ import { framePanelStyle, type OutsideView, STAGE_Z, StageJob, TourDialog, TourF
 /**
  * The log's height, from the card's first moment: the card does not grow as lines arrive (safeinsights/sssb#675). About
  * 200 px, and less on a short screen, where the tour bar's room and the rest of the card come off the screen's height
- * (the rest is about 420 px with a job under the log, plus the card's 32 px of room and 2 of border, 454 in all: measured
- * at 1280 by 720 and 1440 by 900). The 460 is deliberate: 6 px of slack, so a font that renders a little taller does not
- * push the card off a short screen.
+ * (the rest is 418 px with a job under the log: the log's frame and its panel's heading and label, and the job's own
+ * frame; plus the backdrop's 32 px of room, 450 in all: measured at 1280 by 640, 1280 by 720 and 1440 by 900, after
+ * safeinsights/sssb#677 drew the card as frames). The 460 is deliberate: 10 px of slack, so a font that renders a little
+ * taller does not push the card off a short screen. Past that, the panel scrolls inside its frame.
  */
 const LOG_HEIGHT = 'clamp(96px, calc(100vh - 460px - var(--sssb-tour-clearance, 0px)), 200px)'
 
