@@ -39,8 +39,8 @@ did. A logo with no text of its own needs `homeLabel` (from your catalog) on `Ap
 
 - **On the server**, the protected layout renders the frame through its client glue,
   `apps/<app>/src/app/[locale]/(protected)/frame-glue.tsx`. The glue builds the parts: the org switcher posts to your
-  route, the menu loads pages or, in real mode, signs out through the provider's client (`RealUserMenu`, which the
-  layout builds), and, where the app has one, the bell polls its notifications route
+  route, the menu loads pages or, in real mode, signs out through the provider's client (`RealUserMenu`, which
+  `frameGlueProps` builds), and, where the app has one, the bell polls its notifications route
   (`apps/showcase/src/app/[locale]/(protected)/frame-glue.tsx`; the starter's glue has no bell). It passes the page as
   `children`. The layout already
   hands JSX to a `'use client'` glue, so the authorization scan's page rules see nothing new.
@@ -145,7 +145,9 @@ appRoute={(route, person, { activeOrg }) => {
 }}
 ```
 
-Here `tickets` stands for your own rows, and `TicketScreen` and `TicketNotFoundScreen` for your own screens. This is the
+Here `tickets` stands for your own rows, and `TicketScreen` and `TicketNotFoundScreen` for your own screens. To type an
+`appRoute` of your own, `@sssb/kit/demo-static/shell` exports its third argument, `DemoShellAppRouteContext`, with
+`DemoShellKit` and `DemoShellScreenOptions` for `kit`'s screens. This is the
 showcase's code, nearly as it stands: `apps/showcase/src/demo-static/app.tsx` has the route (it also checks the person
 may read the team's tickets, as the server's page does), `apps/showcase/src/components/ticket-screen.tsx` the screens,
 and `apps/showcase/src/app/[locale]/(protected)/tickets/[id]/page.tsx` the page it is the twin of. That page authorizes

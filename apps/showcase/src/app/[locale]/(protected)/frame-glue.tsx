@@ -27,8 +27,8 @@ function notificationHref(item: NotificationItem, locale: string): string | null
 
 /**
  * The page frame (`src/components/app-frame.tsx`), wired to this app's server: the bell polls the notifications route,
- * the nav and the menus load pages, and the org switcher posts to the app's route. `userMenu` is the layout's real-mode
- * menu, which signs out through the auth provider's client; without one, the menu here signs out through the app's
+ * the nav and the menus load pages, and the org switcher posts to the app's route. `userMenu` is the real-mode
+ * menu `frameGlueProps` builds, which signs out through the auth provider's client; without one, the menu here signs out through the app's
  * sign-out route. The static demo wires the same parts to its simulated world and renders the same frame.
  */
 export function FrameGlue({

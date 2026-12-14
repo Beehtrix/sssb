@@ -37,6 +37,12 @@ test('the queue links to a ticket’s page, which shows it, and another team’s
     const noId = await page.goto('/en/tickets/seed-ticket-0')
     expect(noId?.status()).toBe(404)
     await expect(page.getByTestId('ticket-page')).toHaveCount(0)
+    // The answer is the app's own, translated screen, inside its frame, with the way back to the queue.
+    await expect(page.getByTestId('ticket-not-found')).toBeVisible()
+    await expect(page.locator('[data-sssb-app-header]')).toBeVisible()
+    await expect(page.getByRole('main')).toHaveCount(1)
+    await page.getByTestId('ticket-back').click()
+    await page.waitForURL('**/en/dashboard')
 })
 
 test('a signed-out visitor is sent to sign in, whatever the address names', async ({ page }) => {

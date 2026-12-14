@@ -87,7 +87,7 @@ export interface SecurityPending {
 /** What a page around the screen may add to it. */
 export interface SecurityScreenExtras {
     pending?: SecurityPending | undefined
-    /** Where a person who is signed in goes back to the app, since the page may stand outside its header. */
+    /** Where a person who is signed in goes back to the app: a link of the screen's own, framed or not. */
     homeHref?: string | undefined
     /**
      * Where a person who is signed in and no longer pending was going, a path on this origin: the screen offers
@@ -110,6 +110,15 @@ export interface SecurityScreenProps extends SecurityScreenExtras, ScreenLayoutP
  * through (`@sssb/kit/adapters/real/pending-security-screen`). A prop wins over the context.
  */
 export const SecurityScreenContext = createContext<SecurityScreenExtras>({})
+
+/** A view's heading takes focus: the app's own where it heads the page (`headingId`), else the view's own in `root`. */
+function focusHeading(root: HTMLElement | null, headingId: string | undefined) {
+    const heading =
+        headingId !== undefined
+            ? document.getElementById(headingId)
+            : root?.querySelector<HTMLElement>('[data-view-heading]')
+    heading?.focus()
+}
 
 /**
  * The person's own second factor: whether an authenticator app and backup codes are set up, and the ways to change
@@ -195,11 +204,7 @@ export function SecurityScreen({
         if (shown.current === view.name) return
         shown.current = view.name
         if (view.name === 'setup' || view.name === 'confirm') return
-        const heading =
-            view.name === 'overview' && headingId !== undefined
-                ? document.getElementById(headingId)
-                : root.current?.querySelector<HTMLElement>('[data-view-heading]')
-        heading?.focus()
+        focusHeading(root.current, view.name === 'overview' ? headingId : undefined)
     }, [view.name, headingId])
     // A screen that mounts with the way on and no pending state replaces the one the person was using: the page was
     // framed, or reloaded, once their session came to count. Its heading takes the focus the old screen held, once.
@@ -207,11 +212,7 @@ export function SecurityScreen({
     useEffect(() => {
         if (!arrivedWithWayOn.current) return
         arrivedWithWayOn.current = false
-        const heading =
-            headingId !== undefined
-                ? document.getElementById(headingId)
-                : root.current?.querySelector<HTMLElement>('[data-view-heading]')
-        heading?.focus()
+        focusHeading(root.current, headingId)
     }, [headingId])
 
     /** Reads can overlap (a change, then Try again): only the newest one's answer is shown. */

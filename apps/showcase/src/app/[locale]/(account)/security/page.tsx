@@ -1,6 +1,6 @@
 import type { Route } from 'next'
 import { setRequestLocale } from 'next-intl/server'
-import { redirect } from 'next/navigation'
+import { notFound, redirect } from 'next/navigation'
 import { auth, isSimulated } from '@sssb/kit/adapters/index'
 import { sameOriginPath } from '@sssb/kit/core/same-origin-path'
 import { AccountPage } from '@/components/account-page'
@@ -36,10 +36,22 @@ export default async function SecurityPage({
     const person = user ?? pending
     if (!person) redirect(`/${locale}${auth.signInPath()}` as Route)
     const { returnTo } = await searchParams
-    // Only a pending person is on the way somewhere: a path on this origin, else the dashboard.
-    const target = pending ? (sameOriginPath(returnTo) ?? `/${locale}/dashboard`) : undefined
+    // The way home, checked as `returnTo` is: a locale it does not pass is no page of this app's (the locale layout
+    // answers the same), so the page never offers, or redirects to, an address the check would refuse.
+    const home = `/${locale}/dashboard`
+    if (sameOriginPath(home) === null) notFound()
+    // Where `returnTo` says the person is going: a path on this origin, but not this page (in any case, with or without a
+    // trailing slash), whose Continue would stay here.
+    const named = sameOriginPath(returnTo)
+    const namedPath = named?.split(/[?#]/, 1)[0]?.toLowerCase()
+    const thisPage = `/${locale}/security`.toLowerCase()
+    const wayOn = named === null || namedPath === thisPage || namedPath === `${thisPage}/` ? undefined : named
+    // Only a pending person is on the way somewhere: a path on this origin, else the dashboard. The address carries it,
+    // so that once their session counts the page, framed and mounted again, still offers the way on (`continueTo`).
+    if (pending && wayOn === undefined) redirect(`/${locale}/security?returnTo=${encodeURIComponent(home)}` as Route)
+    const target = pending ? (wayOn ?? home) : undefined
     // A signed-in person may be on the way back from here: the same path check, and no default, since nothing says so.
-    const continueTo = user ? (sameOriginPath(returnTo) ?? undefined) : undefined
+    const continueTo = user ? wayOn : undefined
     // Their own state, passed through as the adapter gives it: the screen reads an absent one as no factor.
     if (!isSimulated) {
         const { RealPendingSecurityScreen } = await import('@sssb/kit/adapters/real/pending-security-screen')

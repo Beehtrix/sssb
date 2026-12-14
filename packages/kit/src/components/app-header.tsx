@@ -34,7 +34,8 @@ export interface AppHeaderProps extends Pick<MantineStyleProps, 'bg' | 'c' | 'p'
     /**
      * The link's accessible name, from the app's catalog. Needed when `appName` is a logo with no text of its own; left
      * out, the link is named by the name's own text. It has no default: one framework catalog cannot name two products.
-     * Used only with `homeHref`.
+     * Used only with `homeHref`. With a name that shows text, leave it out or start it with that text, so the link's name
+     * holds what a person sees (WCAG 2.5.3); and with `homeHref` set, `appName` holds no link or button of its own.
      */
     homeLabel?: string
     className?: string

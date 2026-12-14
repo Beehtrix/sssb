@@ -292,6 +292,28 @@ describe('routes', () => {
         expect(there('app-security')).toBe(false)
     })
 
+    it("do not count the app's security page as where a pending person was going", async () => {
+        const { world, there, byId } = await mount({
+            appRoute: atOwnAddresses,
+            routes,
+            options: { secondFactor: 'all' },
+        })
+        await run(() => world.current.signIn(CREW))
+        // Asked for the app's own security page while pending: sent to the bare one, which is the same page.
+        await route(`#/${routes.security}`)
+        expect(window.location.hash).toBe('#/security')
+        await run(async () => {
+            const started = await world.current.secondFactorClient.startAuthenticator()
+            if (started.status !== 'done') throw new Error('could not start')
+            await world.current.secondFactorClient.confirmAuthenticator(totpCode(started.value.secret, Date.now()))
+        })
+        await run(() => world.current.selectPerson(`person:${CREW}`))
+        expect(world.current.pendingSecondFactor).toBe(false)
+        // The way on leads to the dashboard, never back to the security page the person is on.
+        expect(there('security-continue')).toBe(true)
+        expect(byId('security-continue')?.getAttribute('href')).toBe('#/dashboard')
+    })
+
     it('take an address with a leading #/ and a query, and still know the security page by its path', async () => {
         const given = { security: '#/account/security?tab=factors' }
         const { world, press, there, byId } = await mount({

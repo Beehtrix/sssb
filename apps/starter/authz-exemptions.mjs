@@ -10,14 +10,15 @@ export default {
     outsideApi: {
         files: {
             // The locale layout, the (protected) group's layout and the (account) group's layout share this URL, so this
-            // one entry is the gate for all three. Only the (account) layout leans on it for a name it counts.
+            // one entry is the gate for all three. The (protected) and (account) layouts lean on it, for frameGlueProps;
+            // the locale layout names nothing the scan counts.
             '[locale]/layout.tsx': {
                 reason:
                     "The page frame's parts for the caller (frameGlueProps): the caller's own teams, which the session " +
                     "gives (listMyOrgs), and the seed's tenants, the instance's own list, not an org's data, since the " +
                     "signed-in header names the caller's tenant (findTenant), and, in real mode, the provider's own user " +
                     "menu, built from the caller's name and email. The scan counts the helper by " +
-                    'name and does not read it: `frame-glue-props.test.tsx` pins what it imports. The (account) layout ' +
+                    'name and does not read it: `frame-glue-props.test.tsx` pins every name it imports and its one use of `auth`. The (account) layout ' +
                     'hands them to a person who is signed in only.',
                 mustMatch: {
                     kind: 'reads-only',

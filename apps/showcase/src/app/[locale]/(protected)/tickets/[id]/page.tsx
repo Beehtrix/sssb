@@ -13,8 +13,8 @@ import { ticketForOrg } from '@/domain/db/tickets'
  *
  * Authorized as the queue's route is: the read is authorized against the active org first, so a person who may not read
  * the team's tickets gets the same answer, not-found, whatever the address names. Then the ticket is read in `withTenant`, scoped to
- * that org (`ticketForOrg`), and one answer, Next's not-found page, covers every address that is not a ticket of this
- * team: one that is no id, one that names no ticket, and one that names another team's. Which of them it is cannot be
+ * that org (`ticketForOrg`), and one answer, the ticket's not-found page (`not-found.tsx`, the screen the static demo
+ * shows), covers every address that is not a ticket of this team: one that is no id, one that names no ticket, and one that names another team's. Which of them it is cannot be
  * told from the page (the jobForOrg doctrine; the static demo's `appRoute` answers the same for the same reasons).
  */
 export default async function TicketPage({ params }: { params: Promise<{ locale: string; id: string }> }) {

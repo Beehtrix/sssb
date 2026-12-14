@@ -29,6 +29,9 @@ vi.mock('next/navigation', () => ({
         h.redirect(to)
         throw new Error('NEXT_REDIRECT')
     },
+    notFound: () => {
+        throw new Error('NEXT_NOT_FOUND')
+    },
 }))
 vi.mock('next-intl/server', () => ({ setRequestLocale: () => {} }))
 
@@ -44,16 +47,16 @@ beforeEach(() => {
 type Shown = { type: unknown; props: { initial?: unknown; returnTo?: string; continueTo?: string; headingId?: string } }
 
 /** The page's element: the app's account page, around the screen. */
-async function wrapped(returnTo?: string) {
+async function wrapped(returnTo?: string, locale = 'en') {
     return (await SecurityPage({
-        params: Promise.resolve({ locale: 'en' }),
+        params: Promise.resolve({ locale }),
         searchParams: Promise.resolve(returnTo === undefined ? {} : { returnTo }),
     })) as { type: unknown; props: { children: Shown } }
 }
 
 /** The screen the account page holds. */
-async function page(returnTo?: string): Promise<Shown> {
-    return (await wrapped(returnTo)).props.children
+async function page(returnTo?: string, locale = 'en'): Promise<Shown> {
+    return (await wrapped(returnTo, locale)).props.children
 }
 
 describe('the security page', () => {
@@ -83,7 +86,18 @@ describe('the security page', () => {
 
     test('offers a signed-in person no Continue without a returnTo, or with one that leaves this origin', async () => {
         h.getCurrentUser.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
-        for (const returnTo of [undefined, '//evil.example', 'https://evil.example/', '/\\evil.example', 'dashboard']) {
+        for (const returnTo of [
+            undefined,
+            '//evil.example',
+            'https://evil.example/',
+            '/\\evil.example',
+            'dashboard',
+            // This page itself: its Continue would stay here.
+            '/en/security',
+            '/en/security?returnTo=%2Fen%2Fprofile',
+            '/en/security/',
+            '/EN/Security',
+        ]) {
             const shown = await page(returnTo)
             expect(shown.props.continueTo, String(returnTo)).toBeUndefined()
             expect(shown.props.returnTo, String(returnTo)).toBeUndefined()
@@ -93,10 +107,25 @@ describe('the security page', () => {
     test('serves a person whose session lacks a required second factor, and takes them on to returnTo', async () => {
         h.pendingSecondFactor.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
         expect((await page('/en/profile')).props).toMatchObject({ initial: FACTOR, returnTo: '/en/profile' })
-        expect((await page()).props.returnTo).toBe('/en/dashboard')
-        expect((await page('//evil.example')).props.returnTo).toBe('/en/dashboard')
         // A pending person's way on is `returnTo`, not `continueTo`, which is for a person who is signed in.
         expect((await page('/en/profile')).props.continueTo).toBeUndefined()
+        expect(h.redirect).not.toHaveBeenCalled()
+    })
+
+    test('sends a pending person who names no way on, or one off this origin, to the same page with the dashboard as theirs', async () => {
+        h.pendingSecondFactor.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
+        // The address carries the way on, so the page framed and mounted again once the session counts still offers it.
+        for (const returnTo of [undefined, '//evil.example', 'https://evil.example/', 'dashboard', '/en/security']) {
+            h.redirect.mockClear()
+            await expect(page(returnTo), String(returnTo)).rejects.toThrow('NEXT_REDIRECT')
+            expect(h.redirect, String(returnTo)).toHaveBeenCalledWith('/en/security?returnTo=%2Fen%2Fdashboard')
+        }
+    })
+
+    test('answers not-found for a locale whose way home no path check passes, and offers or redirects to nothing', async () => {
+        h.pendingSecondFactor.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
+        await expect(page(undefined, 'a b')).rejects.toThrow('NEXT_NOT_FOUND')
+        await expect(page(undefined, '\\evil.example')).rejects.toThrow('NEXT_NOT_FOUND')
         expect(h.redirect).not.toHaveBeenCalled()
     })
 
