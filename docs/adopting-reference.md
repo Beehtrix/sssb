@@ -648,7 +648,8 @@ simulates (people, mail, jobs, schedules, webhooks, notifications, agreements, a
 table that is under a hundred lines; the showcase's, with three entities plus actors and the assistant, is over six
 hundred.
 Budget-gated per app (`pnpm check:demo-size`, each app passing its own byte budget). The starter's is
-the number you inherit, sized for YOUR growth (room to grow to the showcase's size), and it is yours to
+the number you inherit, sized for YOUR growth (about 100 KB of room for your own screens over what the starter's demo
+measures, and below what it measures with the Mantine pruning taken out, so the gate fails if the pruning stops), and it is yours to
 re-set in `apps/<app>/package.json`, with the reason recorded in `apps/<app>/DEMO-SIZE.md` beside it; the
 source of `sssb check-demo-size` (`packages/tools/src/commands/check-demo-size.js`, SSSB's, never yours to edit) says what it guards and what to do when
 it goes red. The demo's build also drops every Mantine style rule no shipped component can
@@ -1445,17 +1446,20 @@ The generated app carries a security page, `apps/<app>/src/app/[locale]/(account
 `apps/starter/src/app/[locale]/(account)/security/page.tsx`, with a client glue beside it): a person sets up an
 authenticator app (a QR code, its secret as text, a code that proves the app has it), is shown ten backup codes once,
 and can replace the codes or remove the app, proving it is them again first. The header's user menu links to it
-(`onSecurity` in `frame-glue.tsx`, and `securityHref` on `RealUserMenu` in the protected layout). The page reads only
-the session: everything it changes is the signed-in person's own, and its client names no account. It lives in the
-`(account)` group, outside `(protected)`, whose minimal layout turns nobody away, so it carries no header and links back
-to the app itself (`homeHref`).
+(`onSecurity` in `frame-glue.tsx`, and `securityHref` on `RealUserMenu`, which `(protected)/frame-glue-props.tsx`
+builds). The page reads only the session: everything it changes is the signed-in person's own, and its client names no
+account. It lives in the `(account)` group, outside `(protected)`, whose layout turns nobody away: it frames the page
+for a person who is signed in, with the frame `frameGlueProps` builds for `(protected)` too, and leaves it bare, with
+its own link back to the app (`homeHref`), for a session pending a second factor.
 
 - **Simulated mode** needs nothing: the page runs the screen (`@sssb/kit/components/auth/security-screen`) over the Simulator's routes under `pnpm dev`. The static demo does not use the page or the routes: its shell renders the same screen over the world's in-memory client (`DemoShell`'s `security` route). A person who sets one up is then asked for a code when
   they sign in through the picker, and the Simulator's People tab shows the code their app would give.
 - **Real mode** loads `RealPendingSecurityScreen` (`@sssb/kit/adapters/real/pending-security-screen`, which wraps
   `RealSecurityScreen`) with `import()`, under `RealAuthProviders`, and needs the Clerk instance's authenticator-app and backup-code multi-factor strategies turned
   on. It has run only with Clerk faked; cutover row `auth-dev` lists the live walk and what to note.
-- **To adopt it in an app generated before it existed**, copy the starter's `(account)/` directory and the two link lines described above. In simulated mode, apply the release's dev sign-in route and picker-glue change first (its release notes, "Scaffold changes to apply by hand"): without it, a person who sets up an app on the page is sent on still signed out at every later sign-in.
+- **To adopt it in an app generated before it existed**, copy the starter's `(account)/` directory, its
+  `(protected)/frame-glue-props.tsx` with its test (the `(account)` layout imports it, and the `(protected)` layout uses
+  it too), the `[locale]/layout.tsx` entry of its `authz-exemptions.mjs`, and the two link lines described above. In simulated mode, apply the release's dev sign-in route and picker-glue change first (its release notes, "Scaffold changes to apply by hand"): without it, a person who sets up an app on the page is sent on still signed out at every later sign-in.
   An app with a profile page passes `onSecurity` and the person's `secondFactor` to `ProfileScreen`.
 - **Requiring one** is the deployment's choice, `params.auth.secondFactor` (below), enforced in the auth port from the
   session itself; `hasSecondFactor(user)` (`@sssb/kit/core/second-factor`) says only that a person has one set up, never

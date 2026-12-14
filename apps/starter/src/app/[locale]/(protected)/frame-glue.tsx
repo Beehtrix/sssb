@@ -9,7 +9,7 @@ import { AppNav } from '@/components/app-nav'
 
 /**
  * The page frame, wired to this app's server: the nav links to server paths, the org switcher posts to the app's route,
- * and the user menu signs out through it, or, in real mode, through the layout's `RealUserMenu`, which signs out through
+ * and the user menu signs out through it, or, in real mode, through the `RealUserMenu` `frameGlueProps` builds, which signs out through
  * the auth provider's client. The static demo wires the same parts to its simulated world and renders the same
  * `AppFrame`. No bell (nothing here produces notifications yet). `appName` comes from this app's catalog: one shared
  * framework catalog cannot name two products, so SSSB's carries no product name and every app supplies its own.

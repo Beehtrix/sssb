@@ -18,6 +18,10 @@ export type { ScreenLayoutOptions, ScreenPart } from './parts'
  * - `bare`: cards carry no border, padding or radius of the screen's setting, only the defaults of Mantine's Card
  *   stylesheet, which a `card` class loaded after Mantine's styles replaces (none of it is inline).
  *
+ * Parts are the six screens' own cards and buttons: the sections they hold from elsewhere (the profile's notification,
+ * agreement and personal-data sections, the team screen's webhook endpoints card, the security screen's set-up,
+ * confirm-identity and backup-code steps) are not parts yet, and keep Mantine's look (safeinsights/sssb#695).
+ *
  * A screen's own props win, key by key; for `classNames` and `styles`, part by part. A `ScreenLayout` inside another
  * wins over it the same way, so a page can add to its frame's. Every value is plain data, so a server component's frame
  * can pass them.

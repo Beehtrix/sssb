@@ -6,7 +6,7 @@
 
 **Kind.** seam
 
-**Action.** optional
+**Action.** required
 
 **What changed.** In the static demo (`@sssb/kit/demo-static/shell`):
 
@@ -26,11 +26,13 @@
   focused field went with it.
 - `AppHeader` builds its parts with the same helper as SSSB's page screens; it renders exactly as before.
 
-**To adopt.** Nothing, unless you want your own account pages in the demo. Then answer `profile` or `security` in
-`appRoute` with your page holding `kit.profile()` or `kit.security()` (with `embedded` and `headingId` where your page
-brings its own `main` and heading), or put them at addresses of your own and pass `routes`. Scope an app page to
-`activeOrg`, as your server's page scopes to the active team. Check one thing: an `appRoute` that answers every route,
-instead of `null` for those that are not yours, now takes over `profile` and `security` too; return `null` for them.
+**To adopt.** Check one thing: an `appRoute` that answers every route, instead of `null` for those that are not yours
+(a catch-all not-found, say), now takes over `profile` and `security` too, so return `null` for them. Nothing else is
+needed unless you want your own account pages in the demo. Then answer `profile` or `security` in `appRoute` with your
+page holding `kit.profile()` or `kit.security()` (with `embedded` and `headingId` where your page brings its own `main`
+and heading), or put them at addresses of your own and pass `routes`. Scope an app page to `activeOrg`, as your
+server's page scopes to the active team. Type your `appRoute` with `DemoShellAppRouteContext`, `DemoShellKit` and
+`DemoShellScreenOptions`, which `@sssb/kit/demo-static/shell` exports.
 SSSB's `docs/recipes/app-layout.md`, "Your pages in the demo", has the shapes.
 
 **Now deletable.** A page of your own in the demo that copies the shell's profile or security screen to put it in your

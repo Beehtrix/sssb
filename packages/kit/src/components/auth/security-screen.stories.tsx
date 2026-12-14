@@ -154,7 +154,7 @@ export const ContinueAfterTheFrameAppears = () => {
     return <SecurityScreen client={client} initial={APP} continueTo="#" homeHref="#" />
 }
 
-/** A signed-in person on a page outside the app's header: the way back to the app. */
+/** A signed-in person, with the way back to the app (`homeHref`): the page may stand inside the app's frame or outside it. */
 export const BackToTheApp = () => {
     const [client] = useState(() => memoryClient(APP))
     return <SecurityScreen client={client} initial={APP} homeHref="#" />
