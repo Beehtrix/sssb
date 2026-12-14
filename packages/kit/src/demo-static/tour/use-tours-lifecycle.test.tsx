@@ -1268,14 +1268,14 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         cleanups.push(() => {
             delete (window as { navigation?: unknown }).navigation
         })
-        /** The browser's Back to the entry before: answers whether the page cancelled it. */
-        const back = (cancelable = true) => {
+        /** The browser's Back to the entry before (or the app's own `history.back()`): answers whether the page cancelled it. */
+        const back = (cancelable = true, userInitiated = true) => {
             let prevented = false
             act(() => {
                 for (const listener of listeners)
                     listener({
                         navigationType: 'traverse',
-                        userInitiated: true,
+                        userInitiated,
                         cancelable,
                         destination: { url: `${window.location.origin}/#/before`, key: 'entry-before' },
                         preventDefault: () => {
@@ -1461,9 +1461,17 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
 
     it("writes no place into a replay's marker, so the reload of its build does not come up derailed", async () => {
         let builds = 0
+        // The replay's build does not finish while the test reads the marker, as the host would be reloading. It is
+        // settled when the test ends: the driver keeps a start in flight across mounts, and the next test's start waits on it.
+        let finish: (built: boolean) => void = () => undefined
+        cleanups.push(() => finish(false))
         const mounted = await mount({
-            // The replay's build never finishes: the marker is read while the host would be reloading.
-            onSnapshot: () => ((builds += 1) === 1 ? true : new Promise<boolean>(() => {})),
+            onSnapshot: () =>
+                (builds += 1) === 1
+                    ? true
+                    : new Promise<boolean>((resolve) => {
+                          finish = resolve
+                      }),
         })
         await start(mounted, 'replay')
         expect(marker()).toMatchObject({ idx: 0, place: expect.any(String) })
@@ -1629,5 +1637,18 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         await act(() => sleep(600))
         expect(scriptsRun()).toEqual([])
         expect(byTestId('tour-derailed')).not.toBeNull()
+    }, 30_000)
+
+    it("lets the app's own traverse pass when it lands a moment after the tour moved the page", async () => {
+        const { back } = installNavigation()
+        const mounted = await mount()
+        await start(mounted, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        // The app's "back" control, which the step's last click pressed, lands a render after the script ended.
+        expect(back(true, false)).toBe(false)
+        expect(byTestId('tour-guard')).toBeNull()
+        // Long after, nothing of the tour moving the page: the same traverse is held as the viewer's.
+        await act(() => sleep(900))
+        expect(back(true, false)).toBe(true)
     }, 30_000)
 })

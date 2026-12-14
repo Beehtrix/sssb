@@ -923,6 +923,10 @@ export function useTours(
     const quietSinceRef = useRef(0)
     /** The tour itself has just put the page where it is: that is where the derail guard measures from. */
     const settleDerail = () => settleDerailGuard(derailBaseRef, quietSinceRef)
+    /** This step's entry script is still waiting for its light (`goto`): the tour has the page, as when it drives. */
+    const awaitingLight = () => entryWaitRef.current !== null && entryWaitRef.current.token === runTokenRef.current
+    /** The tour moved the page itself within the last poll: a move that lands now is its own, late (#527). */
+    const justMoved = () => Date.now() - quietSinceRef.current <= DERAIL_POLL_MS
     // Bumped on every goto and end, so a script that finishes AFTER the viewer pressed Back cannot light that
     // abandoned step's spotlight on the screen they are now looking at, and a Next whose advance script was
     // running when the viewer pressed Exit cannot re-open the tour they just closed.
@@ -1395,6 +1399,9 @@ export function useTours(
         setSpotlight(litFirst ? lit : null)
         writeResumeMarker(markerFor(tourId, next))
         stepLocationRef.current = window.location.href
+        // The tour has just put the page here (an advance, a recovery's return, a resume): the derail guard measures from
+        // here, so the step's own late route change and the wait for its light below are not taken for the viewer's.
+        settleDerail()
         // The first step of a tour that keeps a baseline takes it now, and its script waits for it. It waits a commit first
         // (this goto's own state updates make one): a host that has just rebuilt its world, as the static host's reset
         // does, has only set its state, and the engine reads the world that render hands it.
@@ -1432,16 +1439,17 @@ export function useTours(
             entryWaitRef.current = { token, hurry, ready }
         }
         void ready
-            .then(() =>
-                runTokenRef.current === token
-                    ? runScript(step.script, (miss) => addMiss(miss, next), {
-                          phase: 'script',
-                          stage: bridgeFor(target, next, 'script'),
-                          from,
-                          ...progressInto(token, next, () => markerFor(tourId, next)),
-                      })
-                    : undefined,
-            )
+            .then(() => {
+                if (runTokenRef.current !== token) return undefined
+                // The wait is over and the script drives from here (`runScript` counts it as driving at once).
+                if (entryWaitRef.current?.token === token) entryWaitRef.current = null
+                return runScript(step.script, (miss) => addMiss(miss, next), {
+                    phase: 'script',
+                    stage: bridgeFor(target, next, 'script'),
+                    from,
+                    ...progressInto(token, next, () => markerFor(tourId, next)),
+                })
+            })
             .then(() => {
                 if (runTokenRef.current !== token) return
                 // The baseline for the derail guard is where the STEP left the viewer, not where it
@@ -1539,6 +1547,18 @@ export function useTours(
         // Back loaded another page on a host that reloads. Running the step here would run it on the wrong page.
         if (marker.place !== undefined && !marker.replay && marker.place !== window.location.href) {
             resumeDerailed(marker, marker.place)
+            return
+        }
+        // The step's script had not finished (no place yet), and the page is where an EARLIER step stood: the browser's Back
+        // brought it there on a host that reloads. Running the step's script from the top here would run it on the wrong
+        // page. (A page that has moved anywhere else is #567's case: the script runs from the top again, as it always has.)
+        const here = window.location.href
+        const began = marker.entries?.[String(marker.idx)]
+        const backToEarlier = Object.entries(marker.entries ?? {}).some(
+            ([step, at]) => Number(step) < marker.idx && at === here,
+        )
+        if (marker.place === undefined && from === 0 && began !== undefined && began !== here && backToEarlier) {
+            resumeDerailed(marker, began)
             return
         }
         goto(marker.tourId, marker.idx, from)
@@ -1713,6 +1733,9 @@ export function useTours(
         // The step's switch did not happen: the next step's story is about someone the viewer has not become, so stay
         // here (the miss says why) and put the resume marker back, so Next tries again.
         if (holdStepRef.current) {
+            // The advance may have moved the page before its switch failed: the step stands here now.
+            stepLocationRef.current = window.location.href
+            if (settledRef.current?.idx === idx) settledRef.current = { idx, at: window.location.href }
             writeResumeMarker(markerFor(tour.id, idx))
             setAdvancing(false)
             hideCursor()
@@ -2054,6 +2077,9 @@ export function useTours(
         clearStage()
         setSpotlight(null)
         setDerailed(true)
+        // The move that lands now is the viewer's, however soon after the tour last moved the page: the poll must not take it
+        // for the tour's own late move, and write it into the step's place.
+        quietSinceRef.current = 0
         if (introUp) return
         const place = stepLocationRef.current
         settledRef.current = place ? { idx, at: place } : null
@@ -2199,6 +2225,8 @@ export function useTours(
                 }
                 return
             }
+            // A script still waiting for its light would start on the page the viewer moved to: it does not start.
+            if (awaitingLight()) runTokenRef.current += 1
             setDerailed(true)
         }, DERAIL_POLL_MS)
         return () => clearInterval(id)
@@ -2243,7 +2271,8 @@ export function useTours(
         // stops the tour where it is; one to another document passes, and the page that loads takes the tour up.
         if (!touring) return
         const stop = watchNavigation(pageNavigation(), {
-            ownMoves: () => isDriving() || replayToRef.current !== null,
+            // The app's own traverse may land while a script waits for its light, or a render after a script or a goto.
+            ownMoves: () => isDriving() || replayToRef.current !== null || awaitingLight() || justMoved(),
             onHold: (move) => navigationRef.current.hold(move),
             onMoved: () => navigationRef.current.moved(),
         })
