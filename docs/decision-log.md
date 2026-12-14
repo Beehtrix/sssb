@@ -15417,6 +15417,7 @@ stalled.
       any move long after the script. Without the Navigation API nothing changes.
 - **Sizes.** The showcase's demo is 1155243 of 1161000 (S2's merge measured about 1154249, so +994 bytes). The
   starter's is 970290 of 1070000. Both budgets stand.
+
 ## The light's hole ends at an app's pinned footer (2026-12-14, `tour-changes/s4-light-settle`)
 
 safeinsights/sssb#745, added to S4 by the manager. A lit target taller than the room above an app's sticky footer took
