@@ -205,8 +205,7 @@ export function bottomInset(target: Element): number {
 
 /**
  * The top of the highest footer an app pins over `target` just above the tour bar (as `bottomInset` finds them), or
- * Infinity when there is none, or when the target is painted over it where they meet (`paintedOverAt`). The light ends its hole there (safeinsights/sssb#745), so a tall target's hole does not
- * take the footer in.
+ * Infinity when there is none. The light's hole ends where `holeFoot` says, which starts from this.
  */
 export function footerTop(target: Element): number {
     const height = viewportHeight()
@@ -228,7 +227,17 @@ export function footerTop(target: Element): number {
                 (getComputedStyle(node).position === 'fixed' || pinnedToBottom(node)),
         ).map((box) => box.top)
     })
-    const top = Math.min(Infinity, ...tops)
+    return Math.min(Infinity, ...tops)
+}
+
+/**
+ * Where the light's hole ends at the foot (safeinsights/sssb#745), so a tall target's hole does not take an app's footer
+ * in: the top of the footer `footerTop` finds, or Infinity when there is none, or when the target is painted over it
+ * where they meet (`paintedOverAt`). The reveal does not ask this: it keeps even such a target clear of the footer.
+ */
+export function holeFoot(target: Element): number {
+    const rect = target.getBoundingClientRect()
+    const top = footerTop(target)
     return top < rect.bottom && paintedOverAt(target, rect, Math.max(top, rect.top)) ? Infinity : top
 }
 

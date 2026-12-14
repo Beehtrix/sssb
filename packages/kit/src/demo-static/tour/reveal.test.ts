@@ -1,6 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { setDriverSpeed, tourPace } from './pace'
-import { bottomInset, coveredMiss, freeBand, inBand, isRevealed, pointUnderBar, reveal, topInset } from './reveal'
+import {
+    bottomInset,
+    coveredMiss,
+    freeBand,
+    holeFoot,
+    inBand,
+    isRevealed,
+    pointUnderBar,
+    reveal,
+    topInset,
+} from './reveal'
 
 /**
  * The free band and the one move (safeinsights/sssb#618, #634), against stubbed rects: happy-dom has no layout, so each
@@ -672,6 +682,20 @@ describe("an app's fixed and sticky bars", () => {
         const target = placed(() => rectOf(300, 30))
         document.elementsFromPoint = rows([footer, barTop - 66, barTop - 10])
         expect(bottomInset(target)).toBe(barTop - 66)
+    })
+
+    it('keeps a target clear of a footer it is painted over, though the hole does not end there (safeinsights/sssb#745)', () => {
+        withBar(76)
+        const barTop = viewport() - 76
+        const footer = placed(() => rectOf(barTop - 120, 120, 0, window.innerWidth))
+        footer.style.position = 'fixed'
+        // A menu portaled above the footer, ending in its band short of the rows the footer is probed on.
+        const menu = placed(() => rectOf(barTop - 300, 230))
+        document.elementsFromPoint = rows([menu, barTop - 300, barTop - 70], [footer, barTop - 120, barTop])
+        // The reveal still moves the option clear of the footer: a press is never made where the footer lies.
+        expect(bottomInset(menu)).toBe(barTop - 120)
+        // The light does not dim the part of the menu painted over the footer.
+        expect(holeFoot(menu)).toBe(Infinity)
     })
 
     it('does not count a sticky box that sticks to the top, as it passes the probe rows', () => {

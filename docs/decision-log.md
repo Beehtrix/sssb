@@ -15292,7 +15292,10 @@ the footer into the spotlight's hole: the hole was the target's rect, padded, wh
   filed as safeinsights/sssb#750.
 - **From the second review round:** a target painted over the footer where they meet (a menu portaled above it, ending
   in the footer's band, short of the rows the footer is probed on) is not clipped, and nor is one wholly under the footer,
-  whose hole cut to nothing would leave the halo as a glowing line across it.
+  whose hole cut to nothing would leave the halo as a glowing line across it. The painted-over check is the light's alone
+  (`holeFoot`): put first in `footerTop`, which `bottomInset` shares, it stopped the reveal from moving a dropdown's
+  option clear of a footer at the clearance, and `tour-scroll.spec.ts` caught the press under the footer on CI. A press
+  stays held to the footer's top whatever is painted over it; only the light's dim follows the paint order.
     - Left: a footer is counted when it runs under at least half of what shows of the target (`bottomInset`'s rule), and
       the hole is cut across the target's whole width. A footer under only the main column of a target that also spans a
       side panel dims the side panel's foot too. Rejected: a stricter width rule for the hole alone, which would make

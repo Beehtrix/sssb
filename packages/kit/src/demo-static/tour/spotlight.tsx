@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { TourMiss } from './contracts'
 import { cancellable } from './driver'
 import { driverSpeed, prefersReducedMotion, tourPace } from './pace'
-import { coveredMiss, footerTop, isRevealed, isTourLayer, type RevealCover, reveal } from './reveal'
+import { coveredMiss, holeFoot, isRevealed, isTourLayer, type RevealCover, reveal } from './reveal'
 import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
 
 /**
@@ -218,11 +218,11 @@ interface Rect {
 /** How long a target that stays put keeps the footer found over it before the light looks again. */
 const FOOTER_RECHECK_MS = 250
 
-/** The footer last found over each target (`footerTop`), with the rect it was found for and when. */
+/** The footer last found over each target (`holeFoot`), with the rect it was found for and when. */
 const footers = new WeakMap<Element, { key: string; at: number; top: number }>()
 
 /**
- * The top of the footer an app pins over `el` (`footerTop`; Infinity with none, and for the tour's own layers): looked
+ * The top of the footer an app pins over `el` (`holeFoot`; Infinity with none, and for the tour's own layers): looked
  * up again when the target moves or resizes, and every `FOOTER_RECHECK_MS` while it stays put. The lookup hit-tests the
  * page, so the hole's frame loop runs it only on those frames, not on every one.
  */
@@ -233,7 +233,7 @@ function footerOver(el: Element, r: DOMRect): number {
     const now = performance.now()
     const held = footers.get(el)
     if (held && held.key === key && now - held.at < FOOTER_RECHECK_MS) return held.top
-    const top = footerTop(el)
+    const top = holeFoot(el)
     footers.set(el, { key, at: now, top })
     return top
 }
