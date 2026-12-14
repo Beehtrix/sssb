@@ -159,7 +159,7 @@ const job = (id: string, status: string, tenantSlug = 'harbor', orgSlug: string 
 
 const unmounts: Array<() => void> = []
 afterEach(() => {
-    for (const unmount of unmounts.splice(0)) unmount()
+    for (const unmount of unmounts.splice(0)) act(unmount)
     window.sessionStorage.clear()
     window.localStorage.clear()
     setDriverSpeed(1)

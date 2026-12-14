@@ -32,7 +32,7 @@ jobs:
     # SSSB's checks for both apps, through the REUSABLE WORKFLOW an adopter's own CI calls (app-checks.yml, ADR-0014
     # P10), so every app-side job is proved here before an adopter runs it: lint, typecheck and unit tests with
     # `sssb check-fences` and `sssb check-e2e` in each app and one `sssb doctor` run, the contract tests on real Postgres, the e2e shards, each app's static demo, each
-    # app's CDK synth, and `all-checks`, which fails unless every one of them ran and passed. Called by its local path,
+    # app's CDK synth, and `all-checks`, which fails unless every one the inputs below ask for ran and passed. Called by its local path,
     # so it runs at the commit under test; an adopter pins it by commit SHA. No `apps` input: the workspace's apps are
     # discovered (every apps/<name>), so adding, renaming or removing an app needs no edit here. Its checks are named
     # `sssb / <job>`: GitHub prefixes a called workflow's jobs with the caller's job name.
@@ -51,6 +51,14 @@ jobs:
             synth: ./apps/*/infra
             # Only the literal `true` is the fast path: an empty output (a `changes` that failed) is false.
             docs-only: ${{ needs.changes.outputs.docs-only == 'true' }}
+            # The unit tests are the longest job by far (Vitest was 8 to 13 of its 11 to 17 minutes, December 2026), so
+            # they run in two shards, and lint, typecheck and the checks in a job beside them. Two is enough while a pull
+            # request still waits on adoption-probe (8 to 12 minutes).
+            unit-shards: 2
+            # Coverage only on a push to `main`, where its totals land on the run's page: nothing gates on it (no
+            # thresholds, which tests/tooling/app-checks-workflow.test.ts holds to this), and a pull request's unit run
+            # is faster without it.
+            coverage: ${{ github.event_name == 'push' }}
 
     # Whether this run is a pull request that changes only documentation (.github/scripts/docs-only.sh says what that
     # is), for the reusable workflow's `docs-only` input above, which has to be known when the call starts. The jobs
