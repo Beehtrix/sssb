@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TourMiss } from './contracts'
-import { CURSOR_ID, CURSOR_RING_ID, runScript } from './driver'
+import { CURSOR_ID, CURSOR_RING_ID, requestFastForward, runScript } from './driver'
 import { setDriverSpeed } from './pace'
 
 /**
@@ -287,5 +287,191 @@ describe('the driver and a press that loads another document', () => {
         const { presses, after } = await pressLink(attrs, prevent)
         expect(presses[0]).toEqual([0, false])
         expect(after).toHaveBeenCalledTimes(1)
+    })
+})
+
+describe('when a press lands (safeinsights/sssb#672)', () => {
+    /**
+     * Run one click under fake timers, with a ring in the page. Answers when the ring started, when the press landed
+     * (both on the fake clock), and when the script ended.
+     */
+    async function clicked(
+        phase: 'script' | 'advance',
+        options?: { lands?: 'early' | 'late' },
+        speed = 1,
+    ): Promise<{ ringAt: number; pressAt: number; endAt: number; ringDuration: number }> {
+        vi.useFakeTimers()
+        try {
+            setUp()
+            setDriverSpeed(speed)
+            const ring = placed(() => rectOf(0, 0, 0, 0), { id: CURSOR_RING_ID }, 'div')
+            let ringAt = -1
+            let ringDuration = 0
+            ring.animate = ((_frames: Keyframe[], timing: KeyframeAnimationOptions) => {
+                ringAt = Date.now()
+                ringDuration = Number(timing.duration)
+                return { finished: Promise.resolve() }
+            }) as unknown as typeof ring.animate
+            const target = placed(() => rectOf(300), { id: 'go' })
+            let pressAt = -1
+            target.addEventListener('click', () => (pressAt = Date.now()))
+            const action = options ? (['click', '#go', options] as const) : (['click', '#go'] as const)
+            let endAt = -1
+            const done = runScript([action], () => undefined, { phase }).then(() => (endAt = Date.now()))
+            await vi.advanceTimersByTimeAsync(20_000)
+            await done
+            return { ringAt, pressAt, endAt, ringDuration }
+        } finally {
+            vi.useRealTimers()
+        }
+    }
+
+    it('lands a script click a beat after the ring starts, while the ring still plays', async () => {
+        const { ringAt, pressAt, ringDuration } = await clicked('script')
+        expect(pressAt - ringAt).toBe(120)
+        expect(pressAt - ringAt).toBeLessThan(ringDuration)
+    })
+
+    it("keeps an advance click's pause: it lands after the ring and the pause before the click", async () => {
+        const { ringAt, pressAt } = await clicked('advance')
+        expect(pressAt - ringAt).toBe(380 + 700)
+    })
+
+    it.each([
+        ['script', 'late', 1_080],
+        ['advance', 'early', 120],
+    ] as const)('lets `lands` override the %s phase: %s lands %i ms after the ring', async (phase, lands, after) => {
+        const { ringAt, pressAt } = await clicked(phase, { lands })
+        expect(pressAt - ringAt).toBe(after)
+    })
+
+    it('leaves each phase to its own default when `lands` names nothing', async () => {
+        const script = await clicked('script', {})
+        const advance = await clicked('advance', {})
+        expect(script.pressAt - script.ringAt).toBe(120)
+        expect(advance.pressAt - advance.ringAt).toBe(1_080)
+    })
+
+    it('scales both with the speed: Slow and Fast', async () => {
+        const slowEarly = await clicked('script', undefined, 1.6)
+        expect(slowEarly.pressAt - slowEarly.ringAt).toBeCloseTo(120 * 1.6, 0)
+        const slowLate = await clicked('advance', undefined, 1.6)
+        expect(slowLate.pressAt - slowLate.ringAt).toBeCloseTo(1_080 * 1.6, 0)
+        const fastEarly = await clicked('script', undefined, 0.02)
+        expect(fastEarly.pressAt - fastEarly.ringAt).toBeLessThan(5)
+        const fastLate = await clicked('advance', undefined, 0.02)
+        expect(fastLate.pressAt - fastLate.ringAt).toBeLessThan(40)
+    })
+
+    it('counts the rest after a click from the press, whichever way it landed', async () => {
+        const early = await clicked('script')
+        expect(early.endAt - early.pressAt).toBe(1_100)
+        const late = await clicked('advance')
+        expect(late.endAt - late.pressAt).toBe(1_100)
+    })
+
+    it('still checks for the bar before an early press, and never presses under it', async () => {
+        vi.useFakeTimers()
+        try {
+            setUp()
+            setDriverSpeed(1)
+            placed(() => rectOf(0, 0, 0, 0), { id: CURSOR_RING_ID }, 'div').animate = (() => ({
+                finished: Promise.resolve(),
+            })) as never
+            const target = placed(() => rectOf(viewport() - 50), { id: 'foot' })
+            target.scrollIntoView = vi.fn()
+            const clicks = vi.fn()
+            target.addEventListener('click', clicks)
+            const misses: TourMiss[] = []
+            const done = runScript([['click', '#foot']], (miss) => misses.push(miss))
+            await vi.advanceTimersByTimeAsync(30_000)
+            await done
+            expect(misses).toEqual([{ action: 'click', target: '#foot (under the tour bar)' }])
+            expect(clicks).not.toHaveBeenCalled()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+})
+
+describe('typing (safeinsights/sssb#670)', () => {
+    function field(): { input: HTMLInputElement; events: string[] } {
+        const input = placed(() => rectOf(300), { id: 'name' }, 'input') as HTMLInputElement
+        const events: string[] = []
+        input.addEventListener('input', () => events.push(input.value))
+        input.addEventListener('change', () => events.push(`change:${input.value}`))
+        return { input, events }
+    }
+
+    it('sets the whole value at once, with one input event, when the tour replays for Back', async () => {
+        setUp()
+        setDriverSpeed(0.001)
+        const { input, events } = field()
+        await runScript([['type', '#name', 'Ada Lovelace']], () => undefined)
+        expect(events).toEqual(['Ada Lovelace'])
+        expect(input.value).toBe('Ada Lovelace')
+    })
+
+    it('types a character at a time, one input event each, at Fast, Normal and Slow', async () => {
+        for (const speed of [0.02, 1, 1.6]) {
+            vi.useFakeTimers()
+            try {
+                setUp()
+                setDriverSpeed(speed)
+                const { input, events } = field()
+                const done = runScript([['type', '#name', 'Ada']], () => undefined)
+                await vi.advanceTimersByTimeAsync(30_000)
+                await done
+                expect(events).toEqual(['A', 'Ad', 'Ada'])
+                expect(input.value).toBe('Ada')
+            } finally {
+                vi.useRealTimers()
+                document.body.replaceChildren()
+            }
+        }
+    })
+
+    it('ends on the same value and the same last event either way', async () => {
+        setUp()
+        setDriverSpeed(0.001)
+        const replay = field()
+        await runScript([['type', '#name', 'Ada']], () => undefined)
+        document.body.replaceChildren()
+        vi.useFakeTimers()
+        try {
+            setUp()
+            setDriverSpeed(1)
+            const normal = field()
+            const done = runScript([['type', '#name', 'Ada']], () => undefined)
+            await vi.advanceTimersByTimeAsync(30_000)
+            await done
+            expect(replay.events.at(-1)).toBe(normal.events.at(-1))
+            expect(replay.input.value).toBe(normal.input.value)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('finishes the rest of a field at once when Next is pressed mid-type', async () => {
+        vi.useFakeTimers()
+        try {
+            setUp()
+            setDriverSpeed(1)
+            const { input, events } = field()
+            const done = runScript([['type', '#name', 'Ada Lovelace']], () => undefined)
+            // The script reaches the field, and types a few characters.
+            await vi.advanceTimersByTimeAsync(350 + 650 + 40 * 3)
+            expect(events.length).toBeGreaterThan(0)
+            expect(events.length).toBeLessThan('Ada Lovelace'.length)
+            const typed = events.length
+            requestFastForward()
+            await vi.advanceTimersByTimeAsync(30_000)
+            await done
+            expect(events.length).toBe(typed + 1)
+            expect(input.value).toBe('Ada Lovelace')
+            expect(events.at(-1)).toBe('Ada Lovelace')
+        } finally {
+            vi.useRealTimers()
+        }
     })
 })

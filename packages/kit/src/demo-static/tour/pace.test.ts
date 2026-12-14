@@ -19,6 +19,7 @@ describe('the tour pace', () => {
     it('is the kit’s slower Normal until a tour says otherwise (safeinsights/sssb#621)', () => {
         expect(tourPace()).toBe(DEFAULT_PACE)
         expect(DEFAULT_PACE).toMatchObject({
+            pressEarlyMs: 120,
             clickBeforeMs: 700,
             clickAfterMs: 1_100,
             typeCharMs: 40,
