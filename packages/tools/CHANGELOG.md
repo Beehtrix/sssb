@@ -1,5 +1,11 @@
 # @sssb/tools
 
+## 0.26.2
+
+No changes in this release.
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.26.2/docs/releases/v0.26.2.md
+
 ## 0.26.1
 
 ### Patch Changes

@@ -1,5 +1,20 @@
 # @sssb/kit
 
+## 0.26.2
+
+### Patch Changes
+
+- The static demo's notification email can carry its kind's one link
+- A tour's Next keeps an open menu open, and a derail is said, focused and recovered from cleanly
+- A tour card's foot no longer covers its content, and an actor's log keeps its size
+- A running tour holds the browser's Back and Forward, and asks
+- A tour step that lights before its script no longer ends with its target cut off
+- The tour's light comes back on after it went out at the same place
+- The tour's press ring shows on a button of its own colour, and sits on the point pressed
+- A tour judges what is in view around an app's own fixed or sticky bars
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.26.2/docs/releases/v0.26.2.md
+
 ## 0.26.1
 
 No changes in this release.

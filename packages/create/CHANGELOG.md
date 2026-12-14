@@ -1,5 +1,14 @@
 # @sssb/create
 
+## 0.26.2
+
+### Patch Changes
+
+- The starter's static-demo budget is 1150000
+- A tour's Next keeps an open menu open, and a derail is said, focused and recovered from cleanly
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.26.2/docs/releases/v0.26.2.md
+
 ## 0.26.1
 
 ### Patch Changes
