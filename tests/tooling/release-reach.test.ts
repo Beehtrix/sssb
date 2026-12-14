@@ -1,9 +1,11 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { readdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
 import { parse } from 'yaml'
 import { NPM_PUBLISH, NPM_PUBLISH_FLAGS } from '../../scripts/release.mjs'
+import { makeTestTmpDir } from '../support/tmp-dir'
 
 /**
  * WHAT CAN REACH NPM (ADR-0014 P14). From P14 the fixed group is public, so a plain `vX.Y.Z` tag publishes it. This
@@ -24,8 +26,18 @@ const WORKFLOWS = fileURLToPath(new URL('../../.github/workflows/', import.meta.
 // space or a `;`): it is `:` not followed by what would make it part of a longer word.
 const SWALLOWED_FAILURE = /\|\|\s*(?:(?:true|exit\s+0|echo)\b|:(?![\w-]))|\bset\s+\+e\b/
 
-type Step = { name?: string; run?: string; uses?: string; with?: Record<string, unknown> }
+type Step = {
+    id?: string
+    name?: string
+    if?: string
+    run?: string
+    uses?: string
+    env?: Record<string, string>
+    with?: Record<string, unknown>
+    'continue-on-error'?: unknown
+}
 type Job = {
+    name?: string
     if?: string
     needs?: string | string[]
     environment?: string | { name: string }
@@ -226,13 +238,34 @@ describe('the one way onto npm', () => {
         expect(elsewhere).toEqual([])
     })
 
+    // THE REHEARSAL IS FOUR JOBS (safeinsights/sssb#720). `release-dry-run` plans, verifies and cuts the release commit
+    // and hands it on as a git bundle; `release-dry-run-lint-typecheck` and two shards of `release-dry-run-unit` run on
+    // that commit what `checks` runs on the real one; `release-dry-run-pack` packs it and dry-runs the publish, after
+    // them. None of them is a required check (app-checks-workflow.test.ts).
+    const REHEARSAL = [
+        'release-dry-run',
+        'release-dry-run-lint-typecheck',
+        'release-dry-run-unit',
+        'release-dry-run-pack',
+    ] as const
+    const jobOf = (name: (typeof REHEARSAL)[number]) => read('checks.yml').jobs[name]!
+    const stepsOf = (name: (typeof REHEARSAL)[number]) => (jobOf(name).steps ?? []) as Step[]
+    const rehearsalScript = () => REHEARSAL.map((name) => runs(jobOf(name))).join('\n')
+
     it("rehearses the release on every PR with release.yml's commands, holding nothing that writes", () => {
         const checks = read('checks.yml')
         expect(Object.keys(checks.on).sort()).toEqual(['pull_request', 'push'])
-        const job = checks.jobs['release-dry-run']
-        expect(job.permissions).toEqual({ contents: 'read' })
-        expect(job.steps?.[0].with?.['persist-credentials']).toBe(false)
-        const script = runs(job)
+        const job = checks.jobs['release-dry-run']!
+        for (const name of REHEARSAL) {
+            expect(jobOf(name).permissions, name).toEqual({ contents: 'read' })
+            for (const step of stepsOf(name)) {
+                if (step.uses?.startsWith('actions/checkout@')) {
+                    expect(step.with?.['persist-credentials'], name).toBe(false)
+                }
+            }
+        }
+        expect(job.steps?.[0]?.with?.['persist-credentials']).toBe(false)
+        const script = rehearsalScript()
         for (const command of [
             /node scripts\/release\.mjs prepare/,
             /node "\$RUNNER_TEMP\/release\.mjs" verify-release "\$version"/,
@@ -246,12 +279,13 @@ describe('the one way onto npm', () => {
         ])
         // the checker is copied before `prepare` runs anything that could rewrite it, as `push` copies it from a fresh
         // checkout; and what is rehearsed is this commit with `main` in it, as a merge would release it
-        expect(script.indexOf('cp scripts/release.mjs "$RUNNER_TEMP/release.mjs"')).toBeGreaterThanOrEqual(0)
-        expect(script.indexOf('cp scripts/release.mjs')).toBeLessThan(script.indexOf('release.mjs prepare'))
+        const first = runs(job)
+        expect(first.indexOf('cp scripts/release.mjs "$RUNNER_TEMP/release.mjs"')).toBeGreaterThanOrEqual(0)
+        expect(first.indexOf('cp scripts/release.mjs')).toBeLessThan(first.indexOf('release.mjs prepare'))
         // and so is the notes module it regenerates the notes and changelogs with (safeinsights/sssb#337)
         const copyNotes = 'cp scripts/release-notes.mjs "$RUNNER_TEMP/release-notes.mjs"'
-        expect(script.indexOf(copyNotes)).toBeGreaterThanOrEqual(0)
-        expect(script.indexOf(copyNotes)).toBeLessThan(script.indexOf('release.mjs prepare'))
+        expect(first.indexOf(copyNotes)).toBeGreaterThanOrEqual(0)
+        expect(first.indexOf(copyNotes)).toBeLessThan(first.indexOf('release.mjs prepare'))
         // as `push` copies both out of the commit before it applies the patch
         const push = runs(release.jobs.push)
         for (const copy of ['cp scripts/release.mjs "$RUNNER_TEMP/release.mjs"', copyNotes]) {
@@ -270,72 +304,212 @@ describe('the one way onto npm', () => {
         expect(script).not.toMatch(/git push|gh release|gh api/)
     })
 
+    // safeinsights/sssb#720: only a merge to `main` releases anything, so a pull request into another branch (an
+    // integration branch) is not rehearsed; the pull request from that branch into `main` is, with every changeset of
+    // the branch in it. The step's script is run here as the runner runs it.
+    describe('the rehearsal on a pull request whose base is not main', () => {
+        const step = () => stepsOf('release-dry-run').find((s) => s.id === 'base')
+        const run = (env: Record<string, string>) => {
+            const dir = makeTestTmpDir('rehearsal-base-')
+            const out = path.join(dir, 'output')
+            const summary = path.join(dir, 'summary')
+            writeFileSync(out, '')
+            writeFileSync(summary, '')
+            const result = spawnSync('bash', ['-c', step()?.run ?? 'exit 99'], {
+                env: { PATH: process.env['PATH'] ?? '', GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary, ...env },
+                encoding: 'utf8',
+            })
+            return {
+                status: result.status,
+                stderr: result.stderr,
+                output: readFileSync(out, 'utf8'),
+                summary: readFileSync(summary, 'utf8'),
+            }
+        }
+
+        it('is decided by a step after the docs-only one, from the event and the base branch alone', () => {
+            const steps = stepsOf('release-dry-run')
+            const at = (id: string) => steps.findIndex((s) => s.id === id)
+            expect(at('base')).toBeGreaterThan(at('docs'))
+            expect(at('base')).toBeLessThan(at('main'))
+            expect(step()?.if).toBe("steps.docs.outputs.docs-only != 'true'")
+            expect(step()?.env).toEqual({
+                EVENT_NAME: '${{ github.event_name }}',
+                BASE_REF: '${{ github.base_ref }}',
+            })
+            // everything that rehearses runs behind the step that takes in `main`, so the answer reaches all of it
+            expect(steps[at('main')]?.if).toBe(
+                "${{ steps.docs.outputs.docs-only != 'true' && steps.base.outputs.rehearse == 'true' }}",
+            )
+            for (const later of steps.slice(at('main') + 1, at('release') + 1)) {
+                expect(later.if, later.name ?? later.run).toContain('steps.main.outputs.rehearse')
+            }
+        })
+
+        it.each([
+            ['a pull request into main', { EVENT_NAME: 'pull_request', BASE_REF: 'main' }],
+            ['a push to main', { EVENT_NAME: 'push', BASE_REF: '' }],
+        ])('rehearses %s', (_, env) => {
+            const result = run(env)
+            expect(result.status).toBe(0)
+            expect(result.output).toBe('rehearse=true\n')
+            expect(result.summary).toBe('')
+        })
+
+        it.each(['int-tour-changes', 'integration', 'feature/main', 'main-2'])(
+            'skips a pull request into %s, and says so in the step summary',
+            (base) => {
+                const result = run({ EVENT_NAME: 'pull_request', BASE_REF: base })
+                expect(result.status).toBe(0)
+                expect(result.output).toBe('rehearse=false\n')
+                expect(result.summary).toContain(`Not rehearsed: this pull request's base is ${base}, not main`)
+            },
+        )
+    })
+
     // safeinsights/sssb#253: v0.9.0's release commit failed `lint-typecheck-unit` after its tag was pushed, because no
-    // run before it had the packages at the bumped version. The rehearsal runs that job's command on its release
+    // run before it had the packages at the bumped version. The rehearsal runs that job's commands on its release
     // commit: after the commit (so at the bumped version), before packing, whenever a release was rehearsed.
-    it("runs the release commit's lint, typecheck and unit job on the rehearsed release commit, before packing", () => {
+    // safeinsights/sssb#720: in jobs beside each other, as `checks` runs them, on a commit handed on as a git bundle.
+    it("runs the release commit's lint, typecheck and unit shards on the rehearsed release commit, before packing", () => {
         const checks = read('checks.yml')
-        const steps = (checks.jobs['release-dry-run']?.steps ?? []) as (Step & {
-            id?: string
-            if?: string
-            env?: Record<string, string>
+        type RehearsalJob = Job & {
             'continue-on-error'?: unknown
-        })[]
+            outputs?: Record<string, string>
+            strategy?: { 'fail-fast'?: boolean; matrix?: { shard?: number[] } }
+        }
+        const steps = stepsOf('release-dry-run')
         const index = (pattern: RegExp) => steps.findIndex((s) => pattern.test(s.run ?? ''))
         const commit = index(/commit -q --no-verify -m "chore: release v\$version"/)
-        const suite = index(/^\s*pnpm exec sssb ci lint-typecheck-unit\s*$/m)
-        const pack = index(/release\.mjs publishable/)
+        const bundle = index(/git bundle create/)
+        const upload = steps.findIndex((s) => s.uses?.startsWith('actions/upload-artifact@'))
         expect(commit).toBeGreaterThanOrEqual(0)
-        expect(suite).toBeGreaterThan(commit)
-        expect(pack).toBeGreaterThan(suite)
-        const plan = steps[commit]!
         // the commit step hands on the version only once the release commit exists
+        const plan = steps[commit]!
         expect(plan.id).toBe('release')
         const run = plan.run ?? ''
         expect(run.indexOf('echo "version=$version" >> "$GITHUB_OUTPUT"')).toBeGreaterThan(run.indexOf('git tag'))
-        // the suite runs exactly when a release commit was made, a candidate's included, and is skipped otherwise
-        expect(steps[suite]?.if).toBe(
-            "${{ steps.docs.outputs.docs-only != 'true' && steps.release.outputs.version != '' }}",
+        expect(run.indexOf('echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"')).toBeGreaterThan(
+            run.indexOf('git tag'),
         )
-        // a fresh install with scripts first, as the suite's own job has (the job's first install skips them, as `plan`'s
-        // does, and `pnpm rebuild` over it breaks esbuild's bin)
-        const suiteRun = steps[suite]?.run ?? ''
-        const at = (text: string) => suiteRun.indexOf(text)
-        expect(suiteRun).not.toMatch(/pnpm rebuild/)
-        expect(at('git clean -ffdXq')).toBeGreaterThanOrEqual(0)
-        expect(suiteRun).toMatch(/^\s*pnpm install --frozen-lockfile\s*$/m)
-        expect(at('git clean -ffdXq')).toBeLessThan(at('pnpm install --frozen-lockfile'))
-        expect(at('pnpm install --frozen-lockfile')).toBeLessThan(at('sssb ci lint-typecheck-unit'))
-        // then the tree goes back to the release commit, ignored files included, before packing installs as `pack` does
-        expect(at('git reset -q --hard HEAD')).toBeGreaterThan(at('sssb ci lint-typecheck-unit'))
-        expect(at('git clean -ffdxq')).toBeGreaterThan(at('git reset -q --hard HEAD'))
-        expect(steps[suite]).toMatchObject({ env: { SHA: '${{ steps.release.outputs.sha }}' } })
-        // the suite is not swallowed by the usual patterns: errors stay on, and neither the step nor the job continues on
-        // error, which would leave `checks` green for `plan` with the suite red
-        expect(suiteRun.trimStart().startsWith('set -euo pipefail')).toBe(true)
-        expect(suiteRun).not.toMatch(SWALLOWED_FAILURE)
-        expect(
-            (checks.jobs['release-dry-run'] as { 'continue-on-error'?: unknown })['continue-on-error'],
-        ).toBeUndefined()
-        // HEAD must still be the release commit before it is restored, or packing would pack another
-        const guard = '[ "$(git rev-parse HEAD)" = "$SHA" ]'
-        expect(at(guard)).toBeGreaterThan(at('sssb ci lint-typecheck-unit'))
-        expect(at(guard)).toBeLessThan(at('git reset -q --hard HEAD'))
-        // packing installs for itself, as `pack` does on the tag, and packs the unpushed rehearsed commit
-        const packRun = steps[pack]?.run ?? ''
-        expect(packRun).toMatch(/^\s*pnpm install --frozen-lockfile --ignore-scripts\s*$/m)
-        expect(packRun.indexOf('pnpm install --frozen-lockfile --ignore-scripts')).toBeLessThan(
-            packRun.indexOf('release.mjs publishable'),
+        // the rehearsing job does not run the suite or pack: it cuts the commit, and bundles the tag it made
+        expect(runs(jobOf('release-dry-run'))).not.toMatch(
+            /sssb ci lint-typecheck-unit|release\.mjs publishable|pnpm pack/,
         )
-        expect(packRun).toContain('SSSB_CREATE_UNPUSHED_PIN=1 pnpm pack --pack-destination')
-        // packing runs on the same condition, with the version and commit the release step made
-        expect(steps[pack]?.if).toBe(steps[suite]?.if)
-        expect(steps[pack]).toMatchObject({
-            env: { VERSION: '${{ steps.release.outputs.version }}', SHA: '${{ steps.release.outputs.sha }}' },
+        const gate = "${{ steps.docs.outputs.docs-only != 'true' && steps.release.outputs.version != '' }}"
+        expect(bundle).toBeGreaterThan(commit)
+        expect(steps[bundle]?.if).toBe(gate)
+        expect(steps[bundle]?.env).toEqual({ VERSION: '${{ steps.release.outputs.version }}' })
+        // the whole history, so the commit stands alone wherever it is fetched; the tag is the ref it carries
+        expect(steps[bundle]?.run).toContain(
+            'git bundle create "$RUNNER_TEMP/rehearsed/release.bundle" "refs/tags/v$VERSION"',
+        )
+        expect(upload).toBeGreaterThan(bundle)
+        expect(steps[upload]?.if).toBe(gate)
+        expect(steps[upload]?.with).toMatchObject({
+            name: 'rehearsed-release',
+            path: '${{ runner.temp }}/rehearsed/release.bundle',
+            'if-no-files-found': 'error',
+            overwrite: true,
         })
-        expect(steps[suite]?.['continue-on-error']).toBeUndefined()
-        // and the release workflow's own lint-typecheck-unit runs the same command
+        expect((jobOf('release-dry-run') as RehearsalJob).outputs).toEqual({
+            version: '${{ steps.release.outputs.version }}',
+            sha: '${{ steps.release.outputs.sha }}',
+        })
+
+        // the other three wait on it, and run when it cut a release commit (never on a pull request that has nothing to
+        // rehearse, the docs-only fast path, or a base that is not main)
+        const checkout = [
+            "needs.release-dry-run.outputs.version != ''",
+            "${{ needs.release-dry-run.outputs.version != '' }}",
+        ]
+        for (const name of REHEARSAL.slice(1)) {
+            const job = jobOf(name) as RehearsalJob
+            expect(checkout, name).toContain(job.if)
+            const needs = [job.needs].flat().sort()
+            expect(needs, name).toEqual(
+                name === 'release-dry-run-pack'
+                    ? ['release-dry-run', 'release-dry-run-lint-typecheck', 'release-dry-run-unit']
+                    : ['release-dry-run'],
+            )
+            expect((job as { 'continue-on-error'?: unknown })['continue-on-error'], name).toBeUndefined()
+            // the commit is the one the rehearsal made, taken from the bundle before anything is installed
+            const own = stepsOf(name)
+            const take = own.findIndex((s) => s.name === 'check out the rehearsed release commit')
+            expect(take, name).toBeGreaterThan(0)
+            expect(own[take - 1]?.uses, name).toMatch(/^actions\/download-artifact@/)
+            expect(own[take - 1]?.with, name).toMatchObject({ name: 'rehearsed-release' })
+            expect(own[0]?.uses, name).toMatch(/^actions\/checkout@/)
+            expect(own[take]?.env, name).toEqual({
+                VERSION: '${{ needs.release-dry-run.outputs.version }}',
+                SHA: '${{ needs.release-dry-run.outputs.sha }}',
+            })
+            const taken = own[take]?.run ?? ''
+            expect(taken, name).toMatch(/^set -euo pipefail$/m)
+            expect(taken, name).toContain('git fetch --no-tags "$RUNNER_TEMP/rehearsed/release.bundle"')
+            expect(taken, name).toContain('git checkout --detach "$SHA"')
+            expect(taken, name).toContain('[ "$(git rev-parse HEAD)" = "$SHA" ]')
+            expect(taken.indexOf('git checkout --detach'), name).toBeLessThan(taken.indexOf('git rev-parse HEAD'))
+            const setup = own.findIndex((s) => s.uses?.startsWith('pnpm/action-setup@'))
+            expect(setup, name).toBeGreaterThan(take)
+            for (const each of own) {
+                expect(each['continue-on-error'], `${name}: ${each.name ?? each.run}`).toBeUndefined()
+                expect(each.run ?? '', `${name}: ${each.name}`).not.toMatch(SWALLOWED_FAILURE)
+            }
+        }
+
+        // the suite's commands are `checks`' own, the reusable workflow's, less what the caller varies: the apps are
+        // discovered, and the shards run without coverage, as a pull request's do. A drift in either shows here.
         const reusable = read('app-checks.yml')
+        const commandOf = (job: Job, command: RegExp) =>
+            runs(job)
+                .split('\n')
+                .find((line) => command.test(line))
+                ?.trim()
+        const asRehearsed = (line: string | undefined) =>
+            line?.replace(' --apps "$APPS"', '').replace('${NO_COVERAGE:+--no-coverage}', '--no-coverage')
+        const lintStep = commandOf(jobOf('release-dry-run-lint-typecheck'), /sssb ci lint-typecheck-unit/)
+        expect(lintStep).toBe('pnpm exec sssb ci lint-typecheck-unit --only lint-typecheck')
+        expect(lintStep).toBe(asRehearsed(commandOf(reusable.jobs['lint-typecheck']!, /sssb ci lint-typecheck-unit/)))
+        const unitStep = commandOf(jobOf('release-dry-run-unit'), /sssb ci lint-typecheck-unit/)
+        expect(unitStep).toBe('pnpm exec sssb ci lint-typecheck-unit --only unit --shard "$SHARD" --no-coverage')
+        expect(unitStep).toBe(asRehearsed(commandOf(reusable.jobs['unit-shard']!, /sssb ci lint-typecheck-unit/)))
+        // the same number of shards as `checks`' own, each named `<i>/<n>`
+        const shards = Number(checks.jobs['sssb']?.with?.['unit-shards'])
+        const unit = jobOf('release-dry-run-unit') as RehearsalJob
+        expect(unit.strategy?.['fail-fast']).toBe(false)
+        expect(unit.strategy?.matrix?.shard).toEqual(Array.from({ length: shards }, (_, i) => i + 1))
+        expect(unit.name).toBe(`release-dry-run-unit (\${{ matrix.shard }}/${shards})`)
+        const unitRun = stepsOf('release-dry-run-unit').find((s) => s.run?.includes('sssb ci lint-typecheck-unit'))
+        expect(unitRun?.env).toEqual({ SHARD: `\${{ matrix.shard }}/${shards}` })
+
+        // a fresh install with scripts first, as the suite's own jobs have (the rehearsing job's install skips them, as
+        // `plan`'s does, and `pnpm rebuild` over it breaks esbuild's bin)
+        for (const name of ['release-dry-run-lint-typecheck', 'release-dry-run-unit'] as const) {
+            const suite = stepsOf(name).map((s) => s.run ?? '')
+            const install = suite.findIndex((r) => /^pnpm install --frozen-lockfile$/.test(r.trim()))
+            expect(install, name).toBeGreaterThanOrEqual(0)
+            expect(
+                suite.findIndex((r) => r.includes('sssb ci lint-typecheck-unit')),
+                name,
+            ).toBeGreaterThan(install)
+            expect(suite.join('\n'), name).not.toMatch(/pnpm rebuild/)
+        }
+
+        // packing waits for the suite, and installs for itself as `pack` does on the tag, then packs the unpushed
+        // rehearsed commit
+        const packSteps = stepsOf('release-dry-run-pack')
+        const packRun = packSteps.find((s) => s.name === 'rehearse pack and publish')
+        expect(packRun?.env).toEqual({
+            VERSION: '${{ needs.release-dry-run.outputs.version }}',
+            SHA: '${{ needs.release-dry-run.outputs.sha }}',
+        })
+        expect(packRun?.run).toMatch(/^\s*pnpm install --frozen-lockfile --ignore-scripts\s*$/m)
+        expect(packRun?.run?.indexOf('pnpm install --frozen-lockfile --ignore-scripts')).toBeLessThan(
+            packRun?.run?.indexOf('release.mjs publishable') ?? -1,
+        )
+        expect(packRun?.run).toContain('SSSB_CREATE_UNPUSHED_PIN=1 pnpm pack --pack-destination')
+        // and the release workflow's own lint-typecheck-unit runs the same command
         expect(runs(reusable.jobs['lint-typecheck-unit']!)).toMatch(/pnpm exec sssb ci lint-typecheck-unit\b/)
     })
 })
