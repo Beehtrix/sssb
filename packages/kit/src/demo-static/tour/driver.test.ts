@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import type { TourMiss } from './contracts'
+import type { TourAction, TourMiss } from './contracts'
 import { CURSOR_ID, CURSOR_RING_ID, requestFastForward, runScript } from './driver'
 import { setDriverSpeed } from './pace'
 
@@ -300,6 +300,7 @@ describe('when a press lands (safeinsights/sssb#672)', () => {
         options?: { lands?: 'early' | 'late' },
         speed = 1,
     ): Promise<{ ringAt: number; pressAt: number; endAt: number; ringDuration: number }> {
+        document.body.replaceChildren() // one ring, one target: a test may press more than once
         vi.useFakeTimers()
         try {
             setUp()
@@ -315,7 +316,7 @@ describe('when a press lands (safeinsights/sssb#672)', () => {
             const target = placed(() => rectOf(300), { id: 'go' })
             let pressAt = -1
             target.addEventListener('click', () => (pressAt = Date.now()))
-            const action = options ? (['click', '#go', options] as const) : (['click', '#go'] as const)
+            const action: TourAction = options ? ['click', '#go', options] : ['click', '#go']
             let endAt = -1
             const done = runScript([action], () => undefined, { phase }).then(() => (endAt = Date.now()))
             await vi.advanceTimersByTimeAsync(20_000)

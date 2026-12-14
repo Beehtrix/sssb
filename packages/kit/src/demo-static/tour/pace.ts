@@ -19,11 +19,22 @@ export interface TourPace {
     moveSettleMs: number
     /** After the cursor lands on a target: the viewer sees where it is. */
     moveRestMs: number
-    /** After the click's ripple starts. */
+    /**
+     * How long the click's ripple plays before a LATE press: the viewer sees the ring before anything changes. An early
+     * press (`pressEarlyMs`) does not wait for it.
+     */
     rippleMs: number
-    /** Between the click animation and the click: the viewer registers it before anything changes. */
+    /**
+     * After the ripple, before a LATE press: the viewer registers the click before anything on screen changes. A press
+     * lands late in a step's `advance`, and where a click says `lands: 'late'`.
+     */
     clickBeforeMs: number
-    /** After a click: breathing room for the change it made. */
+    /**
+     * From the ripple's start to an EARLY press, and the ring plays on over the result. A press lands early in a step's
+     * `script`, where the page usually stays put, and where a click says `lands: 'early'` (safeinsights/sssb#672).
+     */
+    pressEarlyMs: number
+    /** After a click, counted from the press: breathing room for the change it made. */
     clickAfterMs: number
     /** Each typed character. */
     typeCharMs: number
@@ -61,6 +72,7 @@ export const DEFAULT_PACE: Readonly<TourPace> = {
     moveRestMs: 650,
     rippleMs: 380,
     clickBeforeMs: 700,
+    pressEarlyMs: 120,
     clickAfterMs: 1_100,
     typeCharMs: 40,
     typeEndMs: 240,
