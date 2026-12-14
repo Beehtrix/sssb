@@ -256,7 +256,7 @@ export function TourShield({ onPoint }: { onPoint: (x: number, y: number) => voi
  * switcher and a show action's card, and never around the guard's prompt. A `TourDialog` inside it is no modal:
  * - it holds no focus (no trap, no `aria-modal`): the overlay puts the focus on the bar's Next when the card comes up
  *   (unless it is on another of the bar's controls), and Tab moves between the bar and the card's scroll regions: the
- *   card itself, a stop only while it scrolls, and a log or a timeline in it;
+ *   card's panel (`<test id>-panel`, inside its frame), a stop only while it scrolls, and a log or a timeline in it;
  * - a press on the backdrop raises the guard's prompt (`onAsk`) at once, and a press on the card after
  *   `DOUBLE_PRESS_MS`, but for a drag (a selection, a touch scroll), a press that ends a text selection (a second press
  *   in that time among them), and a press on a scrollbar;

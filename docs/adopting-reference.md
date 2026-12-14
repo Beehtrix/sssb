@@ -199,8 +199,9 @@ app passes its own from its `welcome.appName` key, the one the generator writes.
 right, while showing another product's name.
 
 `AppHeader` also takes `homeHref`, which makes the product's name a link home, and `onHome` (optional,
-`(href: string) => void`), which takes that link through your router instead of a page load; both hosts hand your page
-frame both, in its parts (`AppFrameProps`, `@sssb/kit/components/app-frame`), for it to pass on. `AppHeader` calls `onHome` with `homeHref` on an ordinary press (the primary button,
+`(href: string) => void`), which takes that link through your router instead of a page load. Your page frame gets both
+in its parts (`AppFrameProps`, `@sssb/kit/components/app-frame`) to pass on: the server's glue fills both, and
+`DemoShell` fills `homeHref` alone. `AppHeader` calls `onHome` with `homeHref` on an ordinary press (the primary button,
 no modifier key, not already handled), with the browser's own navigation prevented; a press with a modifier key, or with
 the middle button, keeps the plain link. The server's glue passes its router's push (`(href) => router.push(href as
 Route)` under typed routes); `DemoShell` passes none. Without `homeHref`, `onHome` does nothing.

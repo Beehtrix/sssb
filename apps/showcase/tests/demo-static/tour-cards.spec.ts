@@ -312,7 +312,7 @@ test("the plain frame is told from a dialog in the app's own surface colours", a
 })
 
 // A small phone, where the email's panel is taller than the room above the bar even with the body at its 160 px floor
-// (at 390 by 844 the body shrinks to fit, and the panel holds it).
+// (at 390 by 844, in English, the body shrinks to fit, and the panel holds it).
 for (const [width, height] of [[360, 640]] as const) {
     test(`a panel that scrolls (${width} by ${height}) is a Tab stop, and the keyboard scrolls it`, async ({
         page,

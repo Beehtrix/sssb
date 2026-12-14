@@ -15382,8 +15382,9 @@ open questions: the actor's job goes in a second plain frame, `dialog-*` style t
   place's default.
 - **The email's body fills the panel.** The email card asks for the room above the bar (`fill`: the card's height is
   `min(100%, 760px)`), and its body is a flex item from a floor of 160 px; past that the panel scrolls. This replaces the
-  body's `clamp(...)` and the card's sticky foot (safeinsights/sssb#669). At 390 by 844 the email now fits without
-  scrolling; at 360 by 640 its panel scrolls.
+  body's `clamp(...)`. The sticky foot of safeinsights/sssb#669 now sits at the foot of the panel, and only the guard's
+  prompt has buttons to keep there. In English, at 390 by 844 the email now fits without scrolling (the old spec's
+  scrolling-card test failed there, and now runs at 360 by 640 alone, where the panel scrolls).
 - **`outside-frame.tsx` stays, as the home of the outside frame's parts** (its badge, its heading, its background), which
   `TourDialog` puts in the card. The kit's internal module count stays 174.
     - Rejected: folding them into `tour-stage.tsx` and deleting the module, which changes the count that
@@ -15400,6 +15401,7 @@ open questions: the actor's job goes in a second plain frame, `dialog-*` style t
   The job card has no tour in the showcase, so its frame is the unit tests' alone. Two assertions in S2's
   `tour-overlay.test.tsx` move from the card to its panel's test id, with the manager's agreement.
 - **Sizes.** The showcase's demo 1155010 (1154249 after S2: +761 bytes), the starter's 970286. Both budgets stand.
+
 ## The light's hole ends at an app's pinned footer (2026-12-14, `tour-changes/s4-light-settle`)
 
 safeinsights/sssb#745, added to S4 by the manager. A lit target taller than the room above an app's sticky footer took
