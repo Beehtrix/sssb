@@ -1848,13 +1848,13 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         await start(mounted, 'light')
         await until(() => place() !== undefined)
         const settled = place()
-        leave('traverse')
+        // A reload is not the step's own move: its page runs the step again, as before.
+        leave('reload')
         await act(async () => {
             window.dispatchEvent(new Event('pagehide'))
         })
         expect(place()).toBe(settled)
-        // Nor a reload, whose page runs the step again as before.
-        leave('reload')
+        leave('traverse')
         await act(async () => {
             window.dispatchEvent(new Event('pagehide'))
         })
