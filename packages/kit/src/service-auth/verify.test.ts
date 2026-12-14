@@ -514,6 +514,35 @@ describe('a token with no audience', () => {
  * A route's own age limit (`maxTokenAge`, safeinsights/sssb#736): it can lower SSSB's, never raise it, and a value that
  * cannot be a limit is the route's mistake, thrown at the call.
  */
+test("an option inherited from a polluted Object.prototype is not the route's", async () => {
+    const kp = await genKeypair()
+    const org = await makeOrg('svc-polluted')
+    await fakeDb
+        .getDb()
+        .insertInto('service_keys')
+        .values({
+            tenant_id: org.tenantId,
+            org_id: org.orgId,
+            public_key_pem: kp.publicKeyPem,
+            no_audience_reason: 'the old caller',
+        })
+        .execute()
+    const now = Math.floor(Date.now() / 1000)
+    const token = await new SignJWT({ iss: org.orgSlug, iat: now, exp: now + 60 })
+        .setProtectedHeader({ alg: 'RS256' })
+        .sign(kp.privateKey)
+    const prototype = Object.prototype as Record<string, unknown>
+    prototype['allowNoAudience'] = true
+    try {
+        for (const options of [undefined, {}]) {
+            await expect(verifyServiceCaller(fakeDb, req(token), options)).rejects.toBeInstanceOf(AuthRequiredError)
+        }
+    } finally {
+        delete prototype['allowNoAudience']
+    }
+    expect((await verifyServiceCaller(fakeDb, req(token), { allowNoAudience: true })).orgId).toBe(org.orgId)
+})
+
 describe("a route's maxTokenAge", () => {
     const now = () => Math.floor(Date.now() / 1000)
     let sign: (seconds: number, aud?: string) => Promise<string>
@@ -587,6 +616,14 @@ describe("a route's maxTokenAge", () => {
         for (const maxTokenAge of ['120', null, {}]) {
             await expect(verify(fresh, { maxTokenAge } as unknown as ServiceCallerOptions)).rejects.toThrow(TypeError)
         }
+        // Read once: a getter that answers a bad value and then nothing is still refused.
+        let reads = 0
+        const shifty = {
+            get maxTokenAge() {
+                return reads++ === 0 ? Number.NaN : undefined
+            },
+        }
+        await expect(verify(fresh, shifty)).rejects.toThrow(TypeError)
         for (const allowNoAudience of ['true', 1, null]) {
             await expect(verify(fresh, { allowNoAudience } as unknown as ServiceCallerOptions)).rejects.toThrow(
                 TypeError,

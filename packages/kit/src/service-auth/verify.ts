@@ -42,28 +42,32 @@ export interface ServiceCallerOptions {
      * it such a token is refused here like any other failure, so it takes both the operator's reason on the key and
      * the route's word: a named key reaches only the routes that pass this. A token that has an audience is unaffected.
      */
-    allowNoAudience?: boolean
+    allowNoAudience?: boolean | undefined
     /**
      * How old, in seconds, a token may be on this route, by its `iat`, with the same half-minute allowance for a clock
      * out of step as SSSB's own limit. It can only lower SSSB's limit (15 minutes, or 5 for a token with no audience):
      * the smaller applies, so a larger value changes nothing. A value that is not a finite number above zero throws.
      */
-    maxTokenAge?: number
+    maxTokenAge?: number | undefined
 }
 
 /**
  * The options checked before anything else: a mistake in them is the route's, and throws (a 500), never a 401 that
- * reads as the caller's. `Math.min` with `NaN` is `NaN`, so an unchecked one would not lower the limit.
+ * reads as the caller's. `Math.min` with `NaN` is `NaN`, so an unchecked one would not lower the limit. Each is read
+ * once, and only as the object's own property: one inherited from a polluted `Object.prototype` is not the route's.
  */
 function checkOptions(options: ServiceCallerOptions): { allowNoAudience: boolean; maxTokenAge: number } {
-    const { allowNoAudience = false, maxTokenAge = Number.POSITIVE_INFINITY } = options
-    if (typeof allowNoAudience !== 'boolean') {
+    const allowNoAudience: unknown = Object.hasOwn(options, 'allowNoAudience') ? options.allowNoAudience : undefined
+    const maxTokenAge: unknown = Object.hasOwn(options, 'maxTokenAge') ? options.maxTokenAge : undefined
+    if (allowNoAudience !== undefined && typeof allowNoAudience !== 'boolean') {
         throw new TypeError('verifyServiceCaller: allowNoAudience must be true or false')
     }
-    if (options.maxTokenAge !== undefined && !(Number.isFinite(maxTokenAge) && maxTokenAge > 0)) {
+    const admits = allowNoAudience === true
+    if (maxTokenAge === undefined) return { allowNoAudience: admits, maxTokenAge: Number.POSITIVE_INFINITY }
+    if (typeof maxTokenAge !== 'number' || !Number.isFinite(maxTokenAge) || maxTokenAge <= 0) {
         throw new TypeError('verifyServiceCaller: maxTokenAge must be a finite number of seconds above zero')
     }
-    return { allowNoAudience, maxTokenAge }
+    return { allowNoAudience: admits, maxTokenAge }
 }
 
 /** The verified caller behind an M2M request: which org (hence tenant) the signed token proves. */
