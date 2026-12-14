@@ -15174,8 +15174,8 @@ and 410 ms at 30x (always the second or third frame). The step missed the card i
     - Rejected: committing 6x and 10x cases. 6x passed on the old rule, so it guards nothing, and 20x reproduces on
       every run.
 - **Sizes**, measured at fd40226d plus this change: the showcase's demo 1149854 before and 1149909 after (+55 bytes), the
-  starter's 970072 both times. With #745 (next entry), at 329c7435: the showcase's 1150059 before and 1150482 after
-  (+423 bytes), the starter's 970072 both times. Both budgets stay.
+  starter's 970072 both times. With #745 and the review fixes (next entry), at 4d07cb4f: the showcase's 1154249 before
+  and 1155048 after (+799 bytes, 5952 left under 1161000), the starter's 970290 both times. Both budgets stay.
 
 ## The tour bar alone moves a tour (2026-12-14, `tour-changes/s2-bar-alone`)
 
