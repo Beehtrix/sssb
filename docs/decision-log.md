@@ -15629,7 +15629,7 @@ rgba(16,30,42,0.62)))`, and `card-backdrop` the same chain with today's 0.45. Th
   Spanish, a row tile lost 2 px of padding each side, its avatar 4 px, and the grid 2 px between rows.
     - Rejected: adding a third cast member to the showcase's story, who would have no part in it.
 - **The driver's looks again at a covered target jump** (S4's note): the first look is as the speed has it, the four
-  after it instant, which takes a miss's cost from about 4.5 s to about 2 s at Normal.
+  after it instant: in `driver-reveal.test.ts`, at Normal, a covered target's miss took 4.46 s before and 2.46 s after.
 - **S6's `actions={null}`** is gone from the overlay, and the `actions` prop from the email and actor cards.
 - **#659.** `apps/showcase/DEMO-SIZE.md` writes the showcase's rule down (about 3% over what it measures, below the
   unpruned demo, one raise per branch, an entry in a commit of its own with the number) and its history from git. The

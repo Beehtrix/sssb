@@ -11,7 +11,8 @@ rule and its history (safeinsights/sssb#659). The starter keeps its own, with a 
 The showcase's budget is SSSB's pace-setter: every framework screen and twin is in this demo, so a framework change
 that costs bytes costs them here first. It is about **3% over what the demo measures**, deliberately thin, so that
 growth is a decision someone makes on purpose, not a drift. It also sits below the demo built with the Mantine pruning
-taken out (`pruneMantineCss()` in `vite.demo.config.ts`), so a pruning that stops turns it red.
+taken out (`pruneMantineCss()`, in `@sssb/tools`' Vite preset, which `vite.demo.config.ts` uses), so a pruning that
+stops turns it red.
 
 ## How to change it
 
@@ -38,7 +39,7 @@ taken out (`pruneMantineCss()` in `vite.demo.config.ts`), so a pruning that stop
 - **2026-12-04, 1002000 → 1035000**, for the second factor's step-up dialog.
 - **2026-12-02, 942000 → 1002000**, merging v0.15.0 into the second-factor work.
 - **2026-12-02, 890000 → 942000**, for the security page.
-- **2026-12-02, 860000 → 890000**, for the team picker's second step.
+- **2026-12-02, 860000 → 890000**, for the people picker's second step (the second factor).
 - **2026-11-17, 840000 → 874000 → 860000**: raised for React 19.3, then re-set the same day after Panda 2 shrank the
   demo.
 - **2026-11-16, 950000 → 840000**, re-based when the Mantine pruning took about 129 KB of unused stylesheet out.

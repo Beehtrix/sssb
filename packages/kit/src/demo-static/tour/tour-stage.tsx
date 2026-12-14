@@ -854,8 +854,8 @@ const TILES_AS_COLUMNS = '(min-width: 600px)'
  * here: no image, no network), the name, the address where the tour asks for it, and their part. A column on a wide
  * screen, a row under 600 px. `faded` is a person a scene does not pick: their avatar turns grey and their words take
  * `dialog-muted`, never an opacity, on the whole tile or the avatar, which would take the words or the initials under
- * contrast. `pick` is the one it
- * does: a solid accent edge, of the same width as the others' edge, so nothing moves.
+ * contrast. `pick` is the one it does pick: a solid accent edge, of the same width as the others' edge, so nothing
+ * moves.
  */
 function PersonTile({
     testId,
