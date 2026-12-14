@@ -15433,6 +15433,7 @@ stalled.
         The third is #757.
 - **Sizes.** On S2's merge, the showcase's demo went from about 1154249 to 1155243 bytes (this slice: +994). With
   S4 merged in, it is 1156310 of 1161000. The starter's is 970290 of 1070000. Both budgets stand.
+
 ## Every tour card is a frame with a label in its top edge; the actor log's rows keep their keys (2026-12-14, `tour-changes/s6-card-frames`)
 
 safeinsights/sssb#677 and #715, built on the approved `int-tour-changes` plan. A card was a rounded box like an app's own
