@@ -1,5 +1,14 @@
 # @sssb/kit
 
+## 0.29.0
+
+### Minor Changes
+
+- A token with no audience reaches only the service routes that admit it
+- A service route can hold its callers' tokens to a shorter age
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.29.0/docs/releases/v0.29.0.md
+
 ## 0.28.0
 
 ### Minor Changes
