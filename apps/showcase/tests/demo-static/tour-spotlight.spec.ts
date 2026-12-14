@@ -100,6 +100,31 @@ test('a target inside its own stacking context shows through the hole, unlifted'
     expect(Math.abs(Number(hole![2]) - (box.y - 6))).toBeLessThan(1.5)
 })
 
+test('the light shows again when Back and then Next lights the same step at Fast (safeinsights/sssb#666)', async ({
+    page,
+}) => {
+    // A page tall enough to need no scroll: the step's target is then where it was each time, so the light has no new
+    // rect to repaint at and has to come back on the key it went out on.
+    await page.setViewportSize({ width: 1280, height: 4000 })
+    await page.goto(indexUrl)
+    await toLitStep(page)
+    await expect(page.getByTestId('tour-spotlight')).toHaveCSS('visibility', 'visible')
+    const clip = await page.getByTestId('tour-spotlight').evaluate((el) => (el as HTMLElement).style.clipPath)
+
+    // Back leaves the lit step: the light goes out. Fast has no fade, so Next lights the same node at the same rect.
+    await page.getByTestId('tour-back').click()
+    await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '1')
+    await expect(page.getByTestId('tour-spotlight')).toHaveCSS('visibility', 'hidden')
+    await page.getByTestId('tour-next').click()
+    await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '2')
+
+    await expect(page.getByTestId('tour-spotlight')).toHaveAttribute('data-shown', 'true')
+    await expect(page.getByTestId('tour-spotlight')).toHaveCSS('visibility', 'visible')
+    await expect(page.getByTestId('tour-spotlight-halo')).toHaveCSS('visibility', 'visible')
+    // The same place, so the case the test is for: nothing but the visibility could have told the light to come back.
+    expect(await page.getByTestId('tour-spotlight').evaluate((el) => (el as HTMLElement).style.clipPath)).toBe(clip)
+})
+
 test('a target the app covers is a miss', async ({ page }) => {
     await page.goto(indexUrl)
     // An overlay of the app's own over the card (its parent's ::after), wherever the card ends up on screen.

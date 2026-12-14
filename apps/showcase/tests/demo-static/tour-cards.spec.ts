@@ -52,6 +52,7 @@ test('the email card says who it is from and to, with a taller body in a wider c
     page,
 }) => {
     test.setTimeout(180_000)
+    await page.setViewportSize({ width: 1440, height: 900 })
     await walkTo(page, stepShowing('showEmail'))
 
     const card = page.getByTestId('tour-stage-email')
@@ -64,8 +65,8 @@ test('the email card says who it is from and to, with a taller body in a wider c
     await expect(to).toHaveText(/^[^<]*\S[^<]*<[^>@\s]+@[^>\s]+>$/)
     await expect(page.getByTestId('tour-stage-email-banner')).toBeVisible()
 
-    // The frame is taller than the 280 px it was and no taller than 520; the card is wider than the 560 px of the other
-    // cards.
+    // The frame is taller than the 280 px it was and no taller than 520 (at 1440 by 900; a shorter screen leaves it less,
+    // the bar's room taken off); the card is wider than the 560 px of the other cards.
     const body = await page.getByTestId('tour-stage-email-body').boundingBox()
     expect(body?.height ?? 0).toBeGreaterThan(280)
     expect(body?.height ?? 0).toBeLessThanOrEqual(520)
@@ -124,7 +125,7 @@ test("the actor's card wears the outside frame around its log, and the app's own
 })
 
 // Continue is in view at every screen size, above the tour bar: the stage keeps the bar's height clear, the body is as
-// tall as a desktop screen leaves room for (`clamp(160px, calc(100vh - 390px), 520px)`), and where the card is still
+// tall as a desktop screen leaves room for (`clamp(160px, calc(100vh - 390px - var(--sssb-tour-clearance, 0px)), 520px)`), and where the card is still
 // taller than the room above the bar (a phone's narrow card has more rows to wrap; a laptop's bar takes its own height)
 // its actions row is stuck to the foot of the card's scroll.
 for (const [width, height] of [
@@ -146,5 +147,65 @@ for (const [width, height] of [
         // Above the tour bar, which sits over the stage: a button under it is on the page and still cannot be seen.
         const bar = await page.getByTestId('tour-bar').boundingBox()
         expect(button!.y + button!.height).toBeLessThanOrEqual(bar ? bar.y : height)
+    })
+}
+
+// The card's foot and the email frame at 1440 by 900 (safeinsights/sssb#669).
+test('at 1440 by 900 the email card holds its message without scrolling, and its foot covers none of it', async ({
+    page,
+}) => {
+    test.setTimeout(180_000)
+    await page.setViewportSize({ width: 1440, height: 900 })
+    await walkTo(page, stepShowing('showEmail'))
+    const card = page.getByTestId('tour-stage-email')
+    await expect(card).toBeVisible()
+    const fits = await card.evaluate((element) => ({ scroll: element.scrollHeight, client: element.clientHeight }))
+    expect(
+        fits.scroll,
+        `the card's content (${fits.scroll}) is no taller than the card (${fits.client})`,
+    ).toBeLessThanOrEqual(fits.client)
+    // The buttons are below the last of the content, not over it.
+    const [frame, actions] = await Promise.all([
+        page.getByTestId('tour-stage-email-body').boundingBox(),
+        page.getByTestId('tour-stage-email-actions').boundingBox(),
+    ])
+    expect(actions!.y).toBeGreaterThanOrEqual(frame!.y + frame!.height)
+})
+
+for (const [width, height] of [
+    [390, 844],
+    [1024, 600],
+] as const) {
+    test(`on a card that scrolls (${width} by ${height}) no content shows below the foot`, async ({ page }) => {
+        test.setTimeout(180_000)
+        await page.setViewportSize({ width, height })
+        await walkTo(page, stepShowing('showEmail'))
+        const card = page.getByTestId('tour-stage-email')
+        await expect(card).toBeVisible()
+        const scrolls = await card.evaluate((element) => element.scrollHeight > element.clientHeight)
+        expect(scrolls, 'the card is taller than the screen leaves room for').toBe(true)
+        // The strip between the buttons' group and the card's lower edge, at the top of the scroll (the group is stuck
+        // to the foot of the card) and at its foot (the group is where the content ends): nothing of the card's content
+        // may show in it, only the card's own padding.
+        for (const where of ['top', 'bottom']) {
+            await card.evaluate((element, at) => {
+                element.scrollTop = at === 'top' ? 0 : element.scrollHeight
+            }, where)
+            const strip = await page.evaluate(() => {
+                const card = document.querySelector('[data-testid="tour-stage-email"]') as HTMLElement
+                const actions = document.querySelector('[data-testid="tour-stage-email-actions"]') as HTMLElement
+                const box = card.getBoundingClientRect()
+                const edge = box.top + card.clientTop + card.clientHeight
+                const below = actions.getBoundingClientRect().bottom
+                // The first thing painted just under the buttons' group, in the middle of the strip.
+                const hit = document.elementFromPoint(box.left + box.width / 2, (below + edge) / 2)
+                return { height: edge - below, hit: hit === card ? 'the card' : (hit?.tagName ?? 'nothing') }
+            })
+            expect(strip.height, `scrolled to the ${where}: the group ends within the card`).toBeGreaterThanOrEqual(-1)
+            if (strip.height > 1)
+                expect(strip.hit, `scrolled to the ${where}: only the card's padding is under the buttons`).toBe(
+                    'the card',
+                )
+        }
     })
 }

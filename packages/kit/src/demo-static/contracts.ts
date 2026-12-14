@@ -220,6 +220,20 @@ export interface DemoPersonalData {
 // ── What the composition root gets back ───────────────────────────────────────────────────────────
 
 /**
+ * What a world's notification twins (`DemoWorld.notifyAdminsOf`, `notifyMemberOf`) take beside the kind and its payload
+ * (safeinsights/sssb#671), as the server's `notifyMember` takes `actionUrl`.
+ */
+export interface NotifyOptions {
+    /**
+     * The absolute `http:` or `https:` URL the email's one link goes to, for a kind whose copy has an `actionKey`: the
+     * caller passes it, as the server's caller does, because the demo has no public origin of its own to build one from.
+     * Absent, or for a kind without an `actionKey`, or not an absolute http(s) URL: the email has no link. The demo's
+     * Mail tab shows the link but cannot follow it, as the demo has no page at that address: it says so when pressed.
+     */
+    actionUrl?: string | undefined
+}
+
+/**
  * Everything ./shell.tsx renders and every operation an app's composition root can drive. Written out
  * rather than inferred from the hook: this IS the framework's public seam for a second app's static
  * demo, so it is worth reading as a list of what the simulated world can do.
@@ -288,6 +302,7 @@ export interface DemoWorld {
         kind: NotificationKind,
         payload: NotificationPayload,
         excludePersonId?: string,
+        options?: NotifyOptions,
     ) => void
     /** The single-recipient twin: a kind addressed to a person, not to a team's managers. */
     notifyMemberOf: (
@@ -296,6 +311,7 @@ export interface DemoWorld {
         kind: NotificationKind,
         payload: NotificationPayload,
         excludePersonId?: string,
+        options?: NotifyOptions,
     ) => void
 
     // Jobs.

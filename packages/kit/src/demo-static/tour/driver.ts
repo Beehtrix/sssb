@@ -1,6 +1,6 @@
 import type { TourAction, TourActorCard, TourEmailMatch, TourMiss } from './contracts'
-import { driverSpeed, tourPace } from './pace'
-import { isTourLayer, pointUnderBar, reveal } from './reveal'
+import { driverSpeed, prefersReducedMotion, tourPace } from './pace'
+import { coveredMiss, isTourLayer, pointUnderBar, reveal } from './reveal'
 
 /**
  * The tour DRIVER: a ghost cursor that works on any screen. Scripts (./contracts.ts) are declarative;
@@ -273,30 +273,28 @@ function place(el: Element) {
     c.style.transform = `translate(${x}px, ${y}px)`
 }
 
-/** How many more times, and how far apart in real time, a reveal looks again at a target the bar still covers. */
-const UNDER_BAR_LOOKS = 4
-const UNDER_BAR_LOOK_MS = 400
-
-/** The miss for a target the tour bar covers (safeinsights/sssb#634): the viewer cannot see what the tour does there. */
-const UNDER_BAR = 'under the tour bar'
+/** How many more times, and how far apart in real time, a reveal looks again at a target still covered. */
+const COVERED_LOOKS = 4
+const COVERED_LOOK_MS = 400
 
 /**
  * Bring a target into view (./reveal.ts: no scroll when it already is, one move otherwise, settled). Answers false, with
- * the miss recorded, when the bar still covers it.
+ * the miss recorded, when something still covers it: the tour bar (safeinsights/sssb#634), or an app's own fixed header
+ * or footer (safeinsights/sssb#667), named in the miss (`coveredMiss`). The viewer cannot see what the tour does there.
  */
 async function revealFor(ctx: ScriptContext, action: string, selector: string, el: Element): Promise<boolean> {
-    let { scrolled, underBar } = await reveal(el, { instant: () => fastForwarding })
+    let { scrolled, coveredBy } = await reveal(el, { instant: () => fastForwarding })
     // A page still laying itself out (a server page whose lists are loading) can be too short to scroll the target clear
-    // yet: look again, a few times in real time, before calling it a miss. A target stuck under the bar stays there.
-    for (let look = 0; underBar && look < UNDER_BAR_LOOKS && ctx.alive(); look += 1) {
-        await realSleep(UNDER_BAR_LOOK_MS)
+    // yet: look again, a few times in real time, before calling it a miss. A target stuck under a bar stays there.
+    for (let look = 0; coveredBy && look < COVERED_LOOKS && ctx.alive(); look += 1) {
+        await realSleep(COVERED_LOOK_MS)
         const again = await reveal(el, { instant: () => fastForwarding })
         scrolled ||= again.scrolled
-        underBar = again.underBar
+        coveredBy = again.coveredBy
     }
     if (!ctx.alive()) return false
-    if (underBar) {
-        ctx.miss(action, `${selector} (${UNDER_BAR})`)
+    if (coveredBy) {
+        ctx.miss(action, `${selector} (${coveredMiss(coveredBy)})`)
         return false
     }
     // A scroll that moved the page: a beat for the eye to follow it before the cursor goes.
@@ -304,7 +302,7 @@ async function revealFor(ctx: ScriptContext, action: string, selector: string, e
     return true
 }
 
-/** Glide to an element: reveal it, then move the cursor onto it. Null when it is missing or under the bar. */
+/** Glide to an element: reveal it, then move the cursor onto it. Null when it is missing or covered. */
 async function moveTo(ctx: ScriptContext, action: string, selector: string): Promise<HTMLElement | null> {
     const el = await resolve(ctx, action, selector)
     if (!el || !ctx.alive()) return null
@@ -328,16 +326,15 @@ export function cancellable(animation: Animation | undefined): Animation | undef
 /** The click halo. Web Animations API rather than a stylesheet: SSSB components ship no global CSS. */
 async function ripple() {
     const ring = document.getElementById(CURSOR_RING_ID)
-    cancellable(
-        ring?.animate(
-            [
-                { opacity: 1, transform: 'scale(0.35)' },
-                { opacity: 0.8, transform: 'scale(1.45)', offset: 0.55 },
-                { opacity: 0, transform: 'scale(1.95)' },
-            ],
-            { duration: 700, easing: 'cubic-bezier(.15,.6,.25,1)' },
-        ),
-    )
+    // Under reduced motion the ring is a flash that fades, not a halo that grows.
+    const frames: Keyframe[] = prefersReducedMotion()
+        ? [{ opacity: 1 }, { opacity: 0 }]
+        : [
+              { opacity: 1, transform: 'scale(0.35)' },
+              { opacity: 0.8, transform: 'scale(1.45)', offset: 0.55 },
+              { opacity: 0, transform: 'scale(1.95)' },
+          ]
+    cancellable(ring?.animate(frames, { duration: 700, easing: 'cubic-bezier(.15,.6,.25,1)' }))
     await sleep(tourPace().rippleMs)
 }
 
@@ -408,7 +405,7 @@ async function pressAt(ctx: ScriptContext, action: string, selector: string): Pr
     // is a miss and is never made. The tour's own controls (the bar's Simulator button) are the bar.
     const { x, y } = aimAt(el)
     if (!isTourLayer(el) && pointUnderBar(x, y)) {
-        ctx.miss(action, `${selector} (${UNDER_BAR})`)
+        ctx.miss(action, `${selector} (${coveredMiss('bar')})`)
         return false
     }
     const navigates = press(el)

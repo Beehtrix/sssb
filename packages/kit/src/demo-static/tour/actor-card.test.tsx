@@ -82,3 +82,49 @@ describe('TourActorCard', () => {
         expect(byTestId('tour-stage-actor-entry')).not.toBeNull()
     })
 })
+
+describe("the actor's log box (safeinsights/sssb#675)", () => {
+    const log = () => byTestId('tour-stage-actor-log')!
+    const entry = (n: number) => ({ at: `2026-12-12T10:00:0${n}.000Z`, line: `Line ${n}`, note: `Line ${n}` })
+
+    it('is there from the start, with the waiting line inside it', async () => {
+        await render({ entries: [], job: null })
+        expect(log()).not.toBeNull()
+        expect(log().contains(byTestId('tour-stage-actor-waiting'))).toBe(true)
+    })
+
+    it('holds its entries, and is the same box with none or with several', async () => {
+        await render({ entries: [], job: null })
+        const empty = log().getAttribute('style')
+        await act(async () => root?.unmount())
+        root = null
+        document.body.replaceChildren()
+        await render({ entries: [entry(1), entry(2), entry(3)], job: null })
+        expect(log().getAttribute('style')).toBe(empty)
+        expect(log().querySelectorAll('[data-testid="tour-stage-actor-entry"]')).toHaveLength(3)
+    })
+
+    it('scrolls on its own, and its focus ring stands clear of the text', async () => {
+        await render({ entries: [entry(1)], job: null })
+        // Its height is a `clamp` of the screen's, which happy-dom's style object drops: the height is
+        // `tests/demo-static/tour-actor.spec.ts`'s. Here, that it scrolls.
+        const style = log().getAttribute('style') ?? ''
+        expect(style).toContain('overflow-y: auto')
+        expect(style).toContain('outline-offset: 2px')
+    })
+
+    it('can be reached by keyboard, and is named by the visible "Log" label', async () => {
+        await render()
+        expect(log().getAttribute('tabindex')).toBe('0')
+        const name = document.getElementById(log().getAttribute('aria-labelledby')!)
+        expect(name?.textContent).toBe(enFramework.simulator.tourActorLog)
+    })
+
+    it('puts the job\'s timeline in a box of its own that is named by the visible "Job" label', async () => {
+        await render()
+        const timeline = byTestId('tour-stage-job-timeline')!
+        expect(timeline.getAttribute('tabindex')).toBe('0')
+        const name = document.getElementById(timeline.getAttribute('aria-labelledby')!)
+        expect(name?.textContent).toBe(enFramework.simulator.tourActorJob)
+    })
+})

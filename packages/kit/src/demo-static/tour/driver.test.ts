@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TourMiss } from './contracts'
-import { CURSOR_ID, runScript } from './driver'
+import { CURSOR_ID, CURSOR_RING_ID, runScript } from './driver'
 import { setDriverSpeed } from './pace'
 
 /**
@@ -44,6 +44,41 @@ afterEach(() => {
     setDriverSpeed(1)
 })
 
+describe('the press ring', () => {
+    /** Press a button with a ring in the page, and give back the keyframes the ring was animated with. */
+    async function pressed(reduce: boolean): Promise<Array<Record<string, unknown>>> {
+        const original = window.matchMedia
+        window.matchMedia = ((query: string) => ({
+            matches: reduce && query.includes('reduce'),
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        })) as unknown as typeof window.matchMedia
+        try {
+            setUp()
+            const ring = placed(() => rectOf(0, 0, 0, 0), { id: CURSOR_RING_ID }, 'div')
+            const animate = vi.fn(() => ({ finished: Promise.resolve() }))
+            ring.animate = animate as unknown as typeof ring.animate
+            placed(() => rectOf(300), { id: 'go' })
+            await runScript([['click', '#go']], () => undefined)
+            return (animate.mock.calls[0] as unknown as [Array<Record<string, unknown>>])[0]
+        } finally {
+            window.matchMedia = original
+        }
+    }
+
+    it('grows as it fades, unless the viewer asked for less motion', async () => {
+        const frames = await pressed(false)
+        expect(frames.some((frame) => 'transform' in frame)).toBe(true)
+    })
+
+    it('only fades, with no scale, when the viewer asked for less motion', async () => {
+        const frames = await pressed(true)
+        expect(frames.length).toBeGreaterThan(1)
+        expect(frames.some((frame) => 'transform' in frame)).toBe(false)
+    })
+})
+
 describe('the driver and the tour bar', () => {
     it('presses a target in view without scrolling it', async () => {
         setUp()
@@ -80,6 +115,43 @@ describe('the driver and the tour bar', () => {
         await runScript([['expect', '#footer']], (miss) => misses.push(miss))
         expect(misses).toEqual([{ action: 'expect', target: '#footer (under the tour bar)' }])
     })
+
+    it("records a target an app's fixed header or footer covers as that, not as the bar (safeinsights/sssb#667)", async () => {
+        setUp()
+        const barTop = viewport() - 76
+        const header = placed(() => rectOf(0, 64, 0, window.innerWidth), {}, 'header')
+        header.style.position = 'fixed'
+        const footer = placed(() => rectOf(barTop - 56, 56, 0, window.innerWidth), {}, 'footer')
+        footer.style.position = 'fixed'
+        const original = document.elementsFromPoint
+        document.elementsFromPoint = (_x: number, y: number) =>
+            y < 64
+                ? [header, document.body]
+                : y >= barTop - 56 && y < barTop
+                  ? [footer, document.body]
+                  : [document.body]
+        try {
+            const top = placed(() => rectOf(10, 30), { id: 'top' })
+            top.scrollIntoView = vi.fn()
+            const foot = placed(() => rectOf(barTop - 40, 30), { id: 'foot' })
+            foot.scrollIntoView = vi.fn()
+            const misses: TourMiss[] = []
+            await runScript(
+                [
+                    ['click', '#top'],
+                    ['click', '#foot'],
+                ],
+                (miss) => misses.push(miss),
+            )
+            expect(misses).toEqual([
+                { action: 'click', target: '#top (under a fixed header)' },
+                { action: 'click', target: '#foot (under a fixed footer)' },
+            ])
+        } finally {
+            document.elementsFromPoint = original
+        }
+        // Each covered target is looked at again 4 times, 400 ms apart in real time, before it is a miss.
+    }, 10_000)
 
     it('looks again at a target the bar covers while the page is still growing, and presses it once it is clear', async () => {
         setUp()
