@@ -72,7 +72,10 @@ async function runServerErrorScenario(): Promise<ScrubResult> {
 
 /** What an app may ask of the shell's own account screens: the layout keys (`ScreenLayout`) and `headingId`. */
 export interface DemoShellScreenOptions extends ScreenLayoutOptions {
-    /** The id of the app's own heading for the page: the screen then renders no `h1`, and focuses that heading. */
+    /**
+     * The id of the app's own heading for the page: the screen then renders no `h1`, and the security screen focuses
+     * that heading where it would focus its own.
+     */
     headingId?: string | undefined
 }
 
@@ -91,7 +94,7 @@ export interface DemoShellKit {
 export interface DemoShellAppRouteContext {
     /**
      * The team the person acts in: the active team while the shell renders; at sign-in, the team they will land in,
-     * their first, as the server's sign-in picks it. Scope what the page shows to it.
+     * their first, as the demo's sign-in sets it. Scope what the page shows to it.
      */
     activeOrg: string
     /** The shell's own account screens, for a page of the app's that holds one. */
@@ -160,10 +163,12 @@ export interface DemoShellProps {
      */
     appRoute?: (route: string, person: SeedPerson, at: DemoShellAppRouteContext) => ReactElement | null
     /**
-     * Where the shell's own links to the account pages lead, as hash routes without their `#/`: the user menu's
+     * Where the shell's own links to the account pages lead, as hash routes (a leading `#/` is optional): the user menu's
      * profile and security, the step-up's "set one up" link, the profile's link to security and the bell's link to a
      * copy that is ready. Left out, they lead to SSSB's `profile` and `security`. Point one at a page of your own that
-     * `appRoute` answers. A session pending a second factor is still sent to `security`, the shell's bare page.
+     * `appRoute` answers. The security page is known by its route's path and the query values it names, so account tabs
+     * told apart by a query are different pages. A session pending a second factor is still sent to `security`, the
+     * shell's bare page.
      */
     routes?: { profile?: string | undefined; security?: string | undefined }
     /**

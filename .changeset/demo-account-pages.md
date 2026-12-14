@@ -21,6 +21,9 @@
   security page.
 - `routes={{ profile, security }}` points the shell's links at your own pages: the user menu, the step-up's link to set
   a factor up, the profile's link to security and the bell's link to a copy that is ready.
+- `SecurityScreen` (`@sssb/kit/components/auth/security-screen`), mounted with `continueTo` and no `pending`, takes the
+  focus to its heading once, or to the element `headingId` names: it replaces a screen the person was using, whose
+  focused field went with it.
 - `AppHeader` builds its parts with the same helper as SSSB's page screens; it renders exactly as before.
 
 **To adopt.** Nothing, unless you want your own account pages in the demo. Then answer `profile` or `security` in

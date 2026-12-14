@@ -161,7 +161,7 @@ So use no hooks in it, and decide from what it is given. For a record that is mi
 Its third argument, `{ activeOrg, kit }`, is the rest of what it is given:
 
 - `activeOrg` is the team the person acts in: the active team while the shell renders, and at sign-in the team they will
-  land in, their first, as the server's sign-in picks it. Scope a page to it as your server's page scopes to the active
+  land in, their first, as the demo's sign-in sets it. Scope a page to it as your server's page scopes to the active
   org, so that another team's record answers not-found in the demo too:
 
     ```tsx
@@ -197,7 +197,7 @@ second factor always gets the shell's bare security page, whatever `appRoute` an
 not asked.
 
 Your page may live at an address of its own instead. `routes={{ profile: 'account/me', security: 'account/security' }}`
-points the shell's own links there, as hash routes without their `#/`: the user menu's profile and security, the
+points the shell's own links there, as hash routes (a leading `#/` is optional): the user menu's profile and security, the
 step-up's link to set a factor up, the profile's link to security, and the bell's link to a copy that is ready. Answer
 those routes in `appRoute` with `kit`'s screens. A session pending a second factor is still sent to `security`, the
 shell's bare page.
