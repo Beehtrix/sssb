@@ -6,9 +6,8 @@ import { type ReactNode, useEffect, useId, useRef } from 'react'
 import type { ActorLogEntry } from '../../components/simulator/actor-runtime'
 import type { WorldJobLike } from '../../components/simulator/jobs-app'
 import { useFollowEnd } from './follow-end'
-import { OutsideFrame } from './outside-frame'
 import { colorAlpha, tourToken } from './tokens'
-import { type OutsideView, STAGE_Z, StageJob, TourDialog } from './tour-stage'
+import { framePanelStyle, type OutsideView, STAGE_Z, StageJob, TourDialog, TourFrame } from './tour-stage'
 
 /**
  * The log's height, from the card's first moment: the card does not grow as lines arrive (safeinsights/sssb#675). About
@@ -31,27 +30,49 @@ function actorDone(entries: readonly ActorLogEntry[], job: WorldJobLike | null):
     return entries.at(-1)?.idle === true
 }
 
+/** Each log entry's key, given the first time a card sees the entry object (`entryKey`). */
+const entryKeys = new WeakMap<ActorLogEntry, number>()
+let nextEntryKey = 0
+
+/**
+ * A key for a log entry that stays with it (safeinsights/sssb#715): a count, given the first time a card sees the entry
+ * object, and the same for that object ever after. The engine keeps an actor card's last entries by slicing and filtering
+ * the same objects (./use-tours.tsx `heardNext`, `actorWork`), so a row keeps its key, and its node, when the log drops
+ * its oldest entry for a new one. Keyed by position instead, every row would remount, and the log's live region might
+ * read it all again. A WeakMap, so an entry no card keeps is let go.
+ */
+function entryKey(entry: ActorLogEntry): number {
+    let key = entryKeys.get(entry)
+    if (key === undefined) {
+        key = nextEntryKey
+        nextEntryKey += 1
+        entryKeys.set(entry, key)
+    }
+    return key
+}
+
 /**
  * The actor card (`showActor`): one of the app's Simulator actors at work, one piece of its work as its log tells it
  * (the engine picks the entries) and, with a job, the job it works. It carries `data-done="true"` once that work is done
- * (`actorDone`), which a script waits on with an `expect`. `actions` is the stage's Continue button, which the overlay
- * builds for every card. The log is something outside the product (an external system at work), so it wears the
- * outside frame (./outside-frame.tsx; `outside` null drops it); the job under it is the app's own background work, so it
- * stays outside the frame.
+ * (`actorDone`), which a script waits on with an `expect`. It has no button (safeinsights/sssb#664): the tour bar's Next
+ * moves on from it. The log is something outside the product (an external system at work), so the card wears the
+ * outside frame round it (./outside-frame.tsx, safeinsights/sssb#677), headed by the place, the actor's title unless the
+ * action names another; `outside` null gives it the tour's plain frame, headed by its title. The job under the log is the
+ * app's own background work, so it sits in a second, plain frame of its own, labelled as the job.
  */
 export function TourActorCard({
     title,
     entries,
     job,
     outside,
-    actions,
     onEscape,
 }: {
     title: ReactNode
     entries: ActorLogEntry[]
     job: WorldJobLike | null
     outside: OutsideView | null
-    actions: ReactNode
+    /** None: a stage card has no button (safeinsights/sssb#664). The overlay still says so with a `null`. */
+    actions?: null
     onEscape: () => void
 }) {
     const t = useTranslations('simulator')
@@ -71,73 +92,67 @@ export function TourActorCard({
         else dialog.removeAttribute('data-done')
     }, [done])
     return (
-        <TourDialog testId="tour-stage-actor" heading={title} zIndex={STAGE_Z} onEscape={onEscape} actions={actions}>
+        <TourDialog
+            testId="tour-stage-actor"
+            heading={outside ? outside.place : title}
+            outside={outside}
+            zIndex={STAGE_Z}
+            onEscape={onEscape}
+            below={
+                job ? (
+                    <TourFrame label={t('tourActorJob')} labelId={jobLabelId} testId="tour-stage-actor-job-frame">
+                        <Box style={framePanelStyle(false)}>
+                            <StageJob job={job} labelledBy={jobLabelId} />
+                        </Box>
+                    </TourFrame>
+                ) : null
+            }
+        >
             <Box ref={anchorRef} hidden />
-            <OutsideFrame outside={outside}>
-                <Text
-                    id={logLabelId}
-                    size="xs"
-                    fw={700}
-                    tt="uppercase"
-                    style={{ color: tourToken('dialog-muted'), letterSpacing: 0.4 }}
-                >
-                    {t('tourActorLog')}
-                </Text>
-                {/* One live region from the start, so the first entry is announced as it arrives. It is a box of its own
-                    height whatever it holds, which the viewer can focus and scroll, and which follows its newest line. */}
-                <Box
-                    ref={logRef}
-                    role="log"
-                    aria-live="polite"
-                    aria-labelledby={logLabelId}
-                    tabIndex={0}
-                    data-testid="tour-stage-actor-log"
-                    // The focus ring sits clear of the text, which has no padding of its own to keep it off the edge.
-                    style={{ height: LOG_HEIGHT, overflowY: 'auto', outlineOffset: 2 }}
-                >
-                    {entries.length === 0 ? (
-                        <Text
-                            size="sm"
-                            data-testid="tour-stage-actor-waiting"
-                            style={{ color: tourToken('dialog-muted') }}
-                        >
-                            {t('tourActorWaiting')}
-                        </Text>
-                    ) : (
-                        <Stack gap={2}>
-                            {entries.map((entry, index) => (
-                                <Text
-                                    // Entries append, and a long log drops its oldest as one comes: the time and the index make the key.
-                                    key={`${entry.at}-${index}`}
-                                    size="xs"
-                                    data-testid="tour-stage-actor-entry"
-                                    style={{
-                                        color: tourToken('dialog-fg'),
-                                        borderBottom: `1px solid ${colorAlpha(tourToken('dialog-fg'), 8)}`,
-                                        padding: '4px 0',
-                                    }}
-                                >
-                                    {entry.note ?? entry.line}
-                                </Text>
-                            ))}
-                        </Stack>
-                    )}
-                </Box>
-            </OutsideFrame>
-            {job ? (
-                <Stack gap={6}>
-                    <Text
-                        id={jobLabelId}
-                        size="xs"
-                        fw={700}
-                        tt="uppercase"
-                        style={{ color: tourToken('dialog-muted'), letterSpacing: 0.4 }}
-                    >
-                        {t('tourActorJob')}
+            <Text
+                id={logLabelId}
+                size="xs"
+                fw={700}
+                tt="uppercase"
+                style={{ color: tourToken('dialog-muted'), letterSpacing: 0.4 }}
+            >
+                {t('tourActorLog')}
+            </Text>
+            {/* One live region from the start, so the first entry is announced as it arrives. It is a box of its own
+                height whatever it holds, which the viewer can focus and scroll, and which follows its newest line. */}
+            <Box
+                ref={logRef}
+                role="log"
+                aria-live="polite"
+                aria-labelledby={logLabelId}
+                tabIndex={0}
+                data-testid="tour-stage-actor-log"
+                // The focus ring sits clear of the text, which has no padding of its own to keep it off the edge.
+                style={{ height: LOG_HEIGHT, overflowY: 'auto', outlineOffset: 2 }}
+            >
+                {entries.length === 0 ? (
+                    <Text size="sm" data-testid="tour-stage-actor-waiting" style={{ color: tourToken('dialog-muted') }}>
+                        {t('tourActorWaiting')}
                     </Text>
-                    <StageJob job={job} labelledBy={jobLabelId} />
-                </Stack>
-            ) : null}
+                ) : (
+                    <Stack gap={2}>
+                        {entries.map((entry) => (
+                            <Text
+                                key={entryKey(entry)}
+                                size="xs"
+                                data-testid="tour-stage-actor-entry"
+                                style={{
+                                    color: tourToken('dialog-fg'),
+                                    borderBottom: `1px solid ${colorAlpha(tourToken('dialog-fg'), 8)}`,
+                                    padding: '4px 0',
+                                }}
+                            >
+                                {entry.note ?? entry.line}
+                            </Text>
+                        ))}
+                    </Stack>
+                )}
+            </Box>
         </TourDialog>
     )
 }

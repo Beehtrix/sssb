@@ -66,7 +66,7 @@ describe('TourDialog as a frame (safeinsights/sssb#677)', () => {
         expect(card.contains(frame)).toBe(true)
         expect(frame.contains(panel)).toBe(true)
         expect(panel.contains(byTestId('content'))).toBe(true)
-        const label = byTestId('tour-stage-test-label')!
+        const label = byTestId('tour-stage-test-frame-label')!
         expect(label.textContent).toBe(enFramework.simulator.tourFrameLabel)
         expect(frame.contains(label)).toBe(true)
         expect(panel.contains(label)).toBe(false)
@@ -76,11 +76,11 @@ describe('TourDialog as a frame (safeinsights/sssb#677)', () => {
         await render()
         const frame = byTestId('tour-stage-test-frame')!
         expect(frame.style.background).toContain('var(--sssb-tour-frame-bg')
-        expect(byTestId('tour-stage-test-label')!.style.color).toContain('var(--sssb-tour-frame-label-fg')
+        expect(byTestId('tour-stage-test-frame-label')!.style.color).toContain('var(--sssb-tour-frame-label-fg')
         const panel = byTestId('tour-stage-test-panel')!
         expect(panel.style.background).toContain('var(--sssb-tour-dialog-bg')
         expect(panel.style.color).toContain('var(--sssb-tour-dialog-fg')
-        expect(panel.style.border).toContain('var(--sssb-tour-dialog-border')
+        expect(panel.style.borderColor).toContain('var(--sssb-tour-dialog-border')
     })
 
     it('never scrolls the frame: the panel scrolls inside it', async () => {
@@ -124,7 +124,7 @@ describe('TourDialog as a frame (safeinsights/sssb#677)', () => {
         expect(byTestId('tour-outside-played-by')!.textContent).toBe("Played by the demo's Simulator")
         // Nothing of the card lies outside the frame.
         expect(frame.contains(byTestId('content'))).toBe(true)
-        expect(byTestId('tour-stage-test-label')).toBeNull()
+        expect(byTestId('tour-stage-test-frame-label')).toBeNull()
         const names = (card.getAttribute('aria-labelledby') ?? '').split(' ')
         expect(names.map((id) => document.getElementById(id)?.textContent)).toEqual(['Outside the app', 'Email'])
     })

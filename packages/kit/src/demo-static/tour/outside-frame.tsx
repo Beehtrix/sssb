@@ -1,92 +1,59 @@
 'use client'
 
-import { Box, Group, Stack, Text } from '@mantine/core'
+import { Stack, Text } from '@mantine/core'
 import type { ReactNode } from 'react'
-import { useId } from 'react'
-import { colorAlpha, tourToken } from './tokens'
+import { tourToken } from './tokens'
 import type { OutsideView } from './tour-stage'
 
-/** How wide a stripe and its gap are, in the frame's margin. */
-const STRIPE_PX = 10
-
 /**
- * The frame a stage card wears when it shows something OUTSIDE the product (safeinsights/sssb#633): an email arriving in
- * someone's mail client, or an external system at work. Those look like the product's own screens, so a viewer cannot
- * tell what the product does from what the world around it does and the demo only simulates. The frame says so: a dashed,
- * striped border, an "outside the app" badge, the place (what the card shows, "Email" or an actor's title) and one line
- * on what plays it in the demo. Its colours are the `outside-*` theme tokens (./tokens.ts), so it takes the app's theme.
+ * The parts of the OUTSIDE frame (safeinsights/sssb#633, #677): the frame a stage card wears when it shows something
+ * outside the product, an email arriving in someone's mail client or an external system at work. Those look like the
+ * product's own screens, so a viewer cannot tell what the product does from what the world around it does and the demo
+ * only simulates. The card says so by its frame: striped (`outside-frame-bg`), with the "Outside the app" badge as its
+ * label, and the place (what the card shows, "Email" or an actor's title) as the heading of its panel, with one line
+ * under it on what plays it in the demo.
  *
- * `outside` is the card view's, every string already resolved by the engine (`OutsideView`): this component translates
- * nothing. Null means no frame (an action's `outside: false`): the children show as they would without it. The content
- * sits on a solid panel inside the frame, so what the card shows stays as readable as it is without the stripes.
+ * `TourDialog` (./tour-stage.tsx) draws the frame itself and puts these in it, so nothing of the card lies outside the
+ * frame. `outside` is the card view's, every string already resolved by the engine (`OutsideView`): nothing here
+ * translates. The test ids (`tour-outside-frame` on the frame, and the three below) are the ones an app's specs read.
  */
-export function OutsideFrame({ outside, children }: { outside: OutsideView | null; children: ReactNode }) {
-    const headingId = useId()
-    if (outside === null) return <>{children}</>
+
+/** The frame's background when it shows something outside the product: stripes, as one CSS `background`. */
+export const OUTSIDE_FRAME_BG = tourToken('outside-frame-bg')
+
+/** The badge, as the outside frame's label: on a solid ground, so the stripes never run behind its words. */
+export function OutsideBadge({ outside, id }: { outside: OutsideView; id: string }) {
     return (
-        <Box
-            role="group"
-            aria-labelledby={headingId}
-            data-testid="tour-outside-frame"
+        <Text
+            id={id}
+            component="span"
+            size="xs"
+            fw={800}
+            tt="uppercase"
+            data-testid="tour-outside-badge"
             style={{
-                borderWidth: 2,
-                borderStyle: 'dashed',
-                borderColor: tourToken('outside-border'),
-                borderRadius: 12,
-                padding: 8,
-                background: `repeating-linear-gradient(135deg, ${tourToken('outside-stripe')} 0 ${STRIPE_PX}px, transparent ${STRIPE_PX}px ${STRIPE_PX * 2}px)`,
+                background: tourToken('outside-badge-bg'),
+                color: tourToken('outside-badge-fg'),
+                borderRadius: 999,
+                padding: '2px 10px',
+                letterSpacing: 0.5,
             }}
         >
-            <Stack gap={8}>
-                <Group id={headingId} gap={8} wrap="wrap" align="center" style={{ padding: '2px 4px 0' }}>
-                    <Text
-                        component="span"
-                        size="xs"
-                        fw={800}
-                        tt="uppercase"
-                        data-testid="tour-outside-badge"
-                        style={{
-                            background: tourToken('outside-badge-bg'),
-                            color: tourToken('outside-badge-fg'),
-                            borderRadius: 999,
-                            padding: '2px 10px',
-                            letterSpacing: 0.5,
-                        }}
-                    >
-                        {outside.badge}
-                    </Text>
-                    <Text
-                        component="span"
-                        size="sm"
-                        fw={700}
-                        data-testid="tour-outside-place"
-                        style={{ color: tourToken('dialog-fg') }}
-                    >
-                        {outside.place}
-                    </Text>
-                    <Text
-                        component="span"
-                        size="xs"
-                        data-testid="tour-outside-played-by"
-                        style={{ color: tourToken('dialog-muted') }}
-                    >
-                        {outside.playedBy}
-                    </Text>
-                </Group>
-                <Stack
-                    gap="sm"
-                    style={{
-                        background: tourToken('dialog-bg'),
-                        borderWidth: 1,
-                        borderStyle: 'solid',
-                        borderColor: colorAlpha(tourToken('outside-border'), 40),
-                        borderRadius: 8,
-                        padding: 12,
-                    }}
-                >
-                    {children}
-                </Stack>
-            </Stack>
-        </Box>
+            {outside.badge}
+        </Text>
+    )
+}
+
+/** The panel's heading on an outside card: the place, which names the dialog, and what plays it, under it. */
+export function OutsideHeading({ outside, id, place }: { outside: OutsideView; id: string; place: ReactNode }) {
+    return (
+        <Stack gap={2}>
+            <Text id={id} fw={700} size="lg" data-testid="tour-outside-place" style={{ color: tourToken('dialog-fg') }}>
+                {place}
+            </Text>
+            <Text size="xs" data-testid="tour-outside-played-by" style={{ color: tourToken('dialog-muted') }}>
+                {outside.playedBy}
+            </Text>
+        </Stack>
     )
 }
