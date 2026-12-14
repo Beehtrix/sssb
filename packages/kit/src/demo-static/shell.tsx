@@ -25,7 +25,7 @@ import { NotificationPrefsSection } from '../components/notifications/notificati
 import { OrgScreen, type OrgMember } from '../components/org-screen'
 import { YourDataSection } from '../components/personal-data/your-data-section'
 import { ProfileScreen } from '../components/profile-screen'
-import type { ScreenLayoutOptions } from '../components/screen-layout'
+import type { ScreenLayoutProps } from '../components/parts'
 import { WebhookEndpointsCard } from '../components/webhook-endpoints-card'
 import { type Locale, LOCALES } from '../core/locale'
 import { NOTIFICATION_CHANNELS_IN_USE, unreadCount } from '../core/notifications'
@@ -70,14 +70,12 @@ async function runServerErrorScenario(): Promise<ScrubResult> {
     return { raw: structuredClone(base), scrubbed: scrubEvent(structuredClone(base)) }
 }
 
-/** What an app may ask of the shell's own account screens: the layout keys (`ScreenLayout`) and `headingId`. */
-export interface DemoShellScreenOptions extends ScreenLayoutOptions {
-    /**
-     * The id of the app's own heading for the page: the screen then renders no `h1`, and the security screen focuses
-     * that heading where it would focus its own.
-     */
-    headingId?: string | undefined
-}
+/**
+ * What an app may ask of the shell's own account screens: what every page screen takes, the layout keys (`ScreenLayout`)
+ * and `headingId`, the id of the app's own heading for the page (the screen then renders no `h1`, and the security
+ * screen focuses that heading where it would focus its own).
+ */
+export type DemoShellScreenOptions = ScreenLayoutProps
 
 /**
  * The shell's own account screens, bound to the simulated world, for an app's page to hold (`appRoute`'s third
@@ -128,7 +126,7 @@ export interface DemoShellProps {
     legal?: ReactNode
     /**
      * The app's whole signed-out screen (safeinsights/sssb#125), for a visitor who is not signed in, on any route but
-     * three, which keep what they show without it: the welcome route (`welcome`), `signin` (the shell's picker, with
+     * three, which keep what they show without it: the welcome route (`''`, `#/`), `signin` (the shell's picker, with
      * every seeded person: the second-factor code step is seen and tested there), and `accept-invite/…`. Left out,
      * those visitors see the picker, as they always did. `route` is the hash without its `#/`, query included, as
      * `appRoute` reads it. `signIn(personId)` signs that person in through the shell's own path: they land on `route`
@@ -284,22 +282,24 @@ export function DemoShell({
         const requested = () => window.location.hash.replace(/^#\/?/, '')
         const elsewhere = (wanted: string) =>
             matchHashRoute('security', wanted) === null && matchHashRoute('accept-invite/:id', wanted) === null
+        // The app's own security page (`routes.security`) is sent to the bare one too, but is not where they were going:
+        // the way on from the security page would lead back to it.
+        const onTheWay = (wanted: string) => wanted !== '' && !isPage(securityRoute, wanted)
         const keep = () => {
             const wanted = requested()
             if (leaving.current || !elsewhere(wanted)) return
-            if (wanted !== '') setAsked({ personId, route: wanted })
+            if (onTheWay(wanted)) setAsked({ personId, route: wanted })
             go('security')
         }
         const first = requested()
         if (elsewhere(first)) {
             // Where they were going when the session turned out to be pending (a route they signed in at, say).
-            // eslint-disable-next-line react-hooks/set-state-in-effect -- read from the hash, which React does not hold
-            if (first !== '' && first !== 'dashboard') setAsked({ personId, route: first })
+            if (first !== 'dashboard' && onTheWay(first)) setAsked({ personId, route: first })
             go('security')
         }
         window.addEventListener('hashchange', keep)
         return () => window.removeEventListener('hashchange', keep)
-    }, [pending, personId])
+    }, [pending, personId, securityRoute])
     // Where a person this session saw pending was going, kept for the security page they pass their factor on. A frame
     // appears around that page once the session counts, which mounts the screen again; this keeps its way on.
     const onSecurityPage = path === 'security' || isPage(securityRoute, route)

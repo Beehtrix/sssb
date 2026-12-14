@@ -96,7 +96,7 @@ export interface OrgScreenProps extends ScreenLayoutProps {
     onInvite: (invite: { email: string; role: string }) => Promise<void>
     /** Already-localized failure message from the caller (e.g. duplicate invite) — see org-glue. */
     error?: string | null
-    /** Admin-only extra cards rendered inside the same main landmark (e.g. webhook endpoints). */
+    /** Admin-only extra cards rendered after the screen's own, inside its root (e.g. webhook endpoints). */
     children?: ReactNode
     /** Who is looking: their user id and role in this team. Row controls need it. */
     viewer?: { id: string; role: string }

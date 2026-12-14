@@ -23,10 +23,10 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
    `pnpm dev`; the static demo's Snapshots tab saves none, and such a tour fails the `file://` walkthrough gate. Then its
    steps. An app with no tours renders no Tours tab at all, so an empty `tours` is a real off-switch.
 
-    **With the first tour, build the engine into the static demo.** A generated app's `vite.demo.config.ts` calls
-    `staticDemoConfig({ appDir: __dirname, tours: false })`, which leaves the engine out of the single-file demo while
-    `tours` is empty. Remove `tours: false` in the same change, and delete `tests/demo-static/no-tours.spec.ts`, which
-    holds the engine out. A tour registered while the option is set fails the static demo as it renders, with an error
+    **With the first tour, build the engine into the static demo.** If your `vite.demo.config.ts` calls
+    `staticDemoConfig({ appDir: __dirname, tours: false })` (an app generated with it does), the engine is left out of
+    the single-file demo while `tours` is empty. Remove `tours: false` in the same change, and delete
+    `tests/demo-static/no-tours.spec.ts` if you have it, which holds the engine out. A tour registered while the option is set fails the static demo as it renders, with an error
     naming the option.
 
 2. **Narration** goes in the APP catalog (`messages/en.json` and `messages/es.json`, a `tours` namespace listed in

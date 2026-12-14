@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { expectHomeLink, expectPageFrame, expectTeamLink } from '../page-frame'
+import { expectFrameParts, expectHomeLink, expectPageFrame, expectTeamLink } from '../page-frame'
 
 /**
  * The page frame (`src/components/app-frame.tsx`) around a signed-in page, as the static demo renders it through
@@ -39,10 +39,7 @@ test('the security page is inside the page frame once signed in', async ({ page 
     await page.getByTestId('user-menu').click()
     await page.getByTestId('menu-security').click()
     await expect(page.getByTestId('security-screen')).toBeVisible()
-    // The frame's own parts (`expectPageFrame` also reads the dashboard's greeting, which this page does not show).
-    const header = page.locator('[data-sssb-app-header]')
-    await expect(header.getByTestId('active-tenant')).toBeVisible()
-    await expect(header.getByTestId('user-menu')).toBeVisible()
-    await expect(page.getByRole('navigation').getByTestId('nav-org')).toBeVisible()
+    // The frame's own parts, as on every framed page (`expectPageFrame` also reads the dashboard's greeting).
+    await expectFrameParts(page)
     await expect(page.getByRole('main')).toHaveCount(1)
 })

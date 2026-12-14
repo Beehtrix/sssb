@@ -28,7 +28,7 @@ the demo's header and the last item below.
   returns to the dashboard.
 
 **To adopt.** Nothing is required. To link the header's name home, pass `homeHref` to your `AppHeader` from the
-frame's props, and have your server's frame glue pass your dashboard's path as the frame's `homeHref`. To show your own
+frame's props (`{...(homeHref === undefined ? {} : { homeHref })}` where `exactOptionalPropertyTypes` is on), and have your server's frame glue pass your dashboard's path as the frame's `homeHref`. To show your own
 screen to a signed-out visitor in the demo, pass `signedOut` to `DemoShell`, and call its `signIn` from your own
 sign-in control.
 

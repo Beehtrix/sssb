@@ -44,8 +44,8 @@ export function TicketScreen({ ticket, backHref }: { ticket: TicketItem; backHre
 
 /**
  * The one answer for a ticket this team does not have: a ticket that is missing and another team's read the same, so no
- * address can be used to find out which. The server's page answers Next's not-found for both, and the static demo shows
- * this screen.
+ * address can be used to find out which. The server's page shows it as its not-found page, and the static demo's
+ * `appRoute` as its answer.
  */
 export function TicketNotFoundScreen({ backHref }: { backHref: string }) {
     const t = useTranslations('ticketPage')

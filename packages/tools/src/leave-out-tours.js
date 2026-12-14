@@ -61,8 +61,9 @@ export function leaveOutTours(appDir) {
             const file = fileOf(resolved.id)
             if (realOf(file) !== engine) return resolved
             swapped = true
-            // A query (`?raw`, say) asks for something of the module, and it is asked of the stand-in in its place.
-            return standInReal + resolved.id.slice(file.length)
+            // A query (`?raw`, say) asks for something of the module, and it is asked of the stand-in in its place. The id
+            // is written with forward slashes, as Vite writes its own on every platform.
+            return standInReal.split(path.sep).join('/') + resolved.id.slice(file.length)
         },
         load(id) {
             if (realOf(fileOf(id)) === engine) {
