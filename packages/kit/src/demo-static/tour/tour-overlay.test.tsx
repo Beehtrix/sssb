@@ -14,7 +14,7 @@ import {
     type TourOverlayProps,
 } from './tour-overlay'
 import { TOUR_TOKEN_DEFAULTS } from './tokens'
-import type { CastStageView, StageCardView, TourIntroView } from './tour-stage'
+import { type CastStageView, DOUBLE_PRESS_MS, type StageCardView, type TourIntroView } from './tour-stage'
 
 /**
  * What the overlay adds around the cards and the bar (safeinsights/sssb#632, #634): a card fades out kept on screen and
@@ -385,16 +385,19 @@ describe('the bar alone moves a tour (safeinsights/sssb#664)', () => {
     ]
 
     /** A pointer press as a viewer makes it: down at one point, up (the click) at another. */
-    function press(node: Element, from = { x: 10, y: 10 }, to = from) {
+    function press(node: Element, from = { x: 10, y: 10 }, to = from, detail = 1) {
         act(() => {
             node.dispatchEvent(
                 new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: from.x, clientY: from.y }),
             )
             node.dispatchEvent(
-                new MouseEvent('click', { bubbles: true, cancelable: true, clientX: to.x, clientY: to.y }),
+                new MouseEvent('click', { bubbles: true, cancelable: true, clientX: to.x, clientY: to.y, detail }),
             )
         })
     }
+
+    /** Past the wait a press on a card makes before it asks, for a second press of a double. */
+    const pastDoublePress = () => act(() => sleep(DOUBLE_PRESS_MS + 50))
 
     function key(node: Element, name: string) {
         act(() => {
@@ -420,7 +423,9 @@ describe('the bar alone moves a tour (safeinsights/sssb#664)', () => {
         const onStageEscape = vi.fn()
         await render(<TourOverlay {...overlayProps({ ...props, onStageEscape })} />)
         press(byTestId(testId)!)
+        await pastDoublePress()
         expect(onStageEscape).toHaveBeenCalledTimes(1)
+        // The backdrop holds no text to select: it asks at once.
         press(byTestId(`${testId}-backdrop`)!)
         expect(onStageEscape).toHaveBeenCalledTimes(2)
     })
@@ -431,17 +436,75 @@ describe('the bar alone moves a tour (safeinsights/sssb#664)', () => {
         const text = byTestId('tour-intro-text')!
         // A drag: the press went down at one place and came up at another (a selection, a touch scroll).
         press(text, { x: 10, y: 10 }, { x: 80, y: 12 })
+        await pastDoublePress()
         expect(onStageEscape).not.toHaveBeenCalled()
-        // A double press that selects a word: the pointer stayed put, and the selection is the press's.
+        // A double press that selects a word: its first press waits, and the second cancels the ask.
+        press(text)
+        press(text, undefined, undefined, 2)
         const range = document.createRange()
         range.selectNodeContents(text)
         window.getSelection()!.removeAllRanges()
         window.getSelection()!.addRange(range)
+        await pastDoublePress()
+        expect(onStageEscape).not.toHaveBeenCalled()
+        // A shift-press that ends a selection: the pointer stayed put, and the selection is the press's.
         press(text)
+        await pastDoublePress()
         expect(onStageEscape).not.toHaveBeenCalled()
         window.getSelection()!.removeAllRanges()
         press(text)
+        await pastDoublePress()
         expect(onStageEscape).toHaveBeenCalledTimes(1)
+    })
+
+    it('moves nothing while the prompt is up: neither Next nor Enter on the card', async () => {
+        const onNext = vi.fn()
+        await render(<TourOverlay {...overlayProps({ card: actor, guardPrompt: true, onNext })} />)
+        act(() => byTestId('tour-next')!.click())
+        key(byTestId('tour-stage-actor')!, 'Enter')
+        expect(onNext).not.toHaveBeenCalled()
+    })
+
+    it('puts the focus in a prompt raised again while it fades, not on Next behind it', async () => {
+        await render(<TourOverlay {...overlayProps({ card: actor, guardPrompt: true })} />)
+        act(() => byTestId('tour-guard-continue')!.focus())
+        // Continue: the prompt fades, inert, and the overlay gives Next the focus.
+        await render(<TourOverlay {...overlayProps({ card: actor, guardPrompt: false })} />)
+        expect(document.activeElement).toBe(byTestId('tour-next'))
+        // A second Esc on the bar before the fade is over raises it again: the same dialog, back.
+        await render(<TourOverlay {...overlayProps({ card: actor, guardPrompt: true })} />)
+        await act(() => sleep(20))
+        expect(byTestId('tour-guard')!.contains(document.activeElement)).toBe(true)
+    })
+
+    it('ignores a held Esc on the bar: one press, one prompt', async () => {
+        const onStageEscape = vi.fn()
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1, onStageEscape })} />)
+        act(() => {
+            byTestId('tour-next')!.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Escape', repeat: true, bubbles: true, cancelable: true }),
+            )
+        })
+        expect(onStageEscape).not.toHaveBeenCalled()
+    })
+
+    it('reclaims the focus after a press that never got its release (a context menu, the window left)', async () => {
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1 })} />)
+        const next = byTestId('tour-next')!
+        act(() => {
+            byTestId('tour-intro-text')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+            next.blur()
+            byTestId('tour-intro-text')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+        })
+        await act(() => sleep(20))
+        expect(document.activeElement).toBe(next)
+        act(() => {
+            byTestId('tour-intro-text')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+            next.blur()
+            window.dispatchEvent(new Event('blur'))
+        })
+        await act(() => sleep(20))
+        expect(document.activeElement).toBe(next)
     })
 
     it('keeps the guard prompt a modal over a card, and gives the focus back to Next when it closes', async () => {

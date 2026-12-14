@@ -271,12 +271,14 @@ export function Presence<T>({ value, children }: { value: T | null; children: (v
         const was = wasLeavingRef.current
         wasLeavingRef.current = leaving
         if (!was || leaving || !present) return
-        const focused = document.activeElement
-        if (focused && focused !== document.body) return
-        // The dialog's own first choice (its `data-autofocus` button), else the dialog itself. Only a modal's: a stage card
-        // leaves the focus to the bar (safeinsights/sssb#664), whose Next the overlay gives it.
+        // Only a modal's: a stage card leaves the focus to the bar (safeinsights/sssb#664), whose Next the overlay gives
+        // it. A modal takes it from wherever it is outside (the overlay gave it to Next as the modal faded), or the
+        // viewer's keys would act behind it.
         const wrap = wrapRef.current
         const modal = '[role="dialog"][aria-modal="true"]'
+        const focused = document.activeElement
+        if (!wrap?.querySelector(modal) || (focused && wrap.contains(focused))) return
+        // The dialog's own first choice (its `data-autofocus` button), else the dialog itself.
         const target =
             wrap?.querySelector<HTMLElement>(`${modal} [data-autofocus]`) ?? wrap?.querySelector<HTMLElement>(modal)
         target?.focus({ preventScroll: true })
@@ -456,7 +458,7 @@ export function TourOverlay({
         onAsk: onStageEscape,
         // Enter on a card is Next, and moves nothing while an advance runs, as Next itself does not.
         onNext: () => {
-            if (!advancing) onNext()
+            if (!advancing && !guardPrompt) onNext()
         },
     })
     const upKey = active ? stageKey(intro, cast, card) : null
@@ -498,26 +500,28 @@ export function TourOverlay({
             pressing = false
             reclaim()
         }
-        // Capture on the document: the shield and the cards stop a press before it bubbles that far.
+        // Capture on the document: the shield and the cards stop a press before it bubbles that far. A press can end
+        // with no release the page hears (a context menu took it, a drag left, the window lost the focus).
+        const ends = ['pointerup', 'pointercancel', 'contextmenu', 'dragend'] as const
         document.addEventListener('focusout', reclaim, true)
         document.addEventListener('pointerdown', down, true)
-        document.addEventListener('pointerup', up, true)
-        document.addEventListener('pointercancel', up, true)
+        for (const kind of ends) document.addEventListener(kind, up, true)
+        window.addEventListener('blur', up)
         return () => {
             clearTimeout(timer)
             document.removeEventListener('focusout', reclaim, true)
             document.removeEventListener('pointerdown', down, true)
-            document.removeEventListener('pointerup', up, true)
-            document.removeEventListener('pointercancel', up, true)
+            for (const kind of ends) document.removeEventListener(kind, up, true)
+            window.removeEventListener('blur', up)
         }
     }, [upKey, guardPrompt])
 
     function onBarKeyDown(event: KeyboardEvent<HTMLElement>) {
-        // Esc on the bar asks while a card is up, as it does on the card.
+        // Esc on the bar asks while a card is up, as it does on the card; a held Esc's repeats do not ask again.
         if (event.key !== 'Escape' || upKey === null || guardPrompt) return
         event.preventDefault()
         event.stopPropagation()
-        onStageEscape()
+        if (!event.repeat) onStageEscape()
     }
 
     const shownLabel = nextLabel ?? (stepIndex >= total - 1 ? t('tourFinish') : t('tourNext'))
@@ -864,7 +868,10 @@ export function TourOverlay({
                                     size="xs"
                                     data-testid="tour-next"
                                     loading={advancing}
-                                    onClick={onNext}
+                                    // Behind the prompt it moves nothing: the keyboard can still reach it there.
+                                    onClick={() => {
+                                        if (!guardPrompt) onNext()
+                                    }}
                                     aria-describedby={upRole ? `${upRole.headingId} ${upRole.bodyId}` : undefined}
                                     style={{ gridArea: '1 / 1' }}
                                 >

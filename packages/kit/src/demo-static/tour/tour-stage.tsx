@@ -301,16 +301,26 @@ function strayPress(event: MouseEvent, start: PressStart | null, card: HTMLEleme
     if (event.detail > 1) return false
     if (!start?.onCard) return true
     if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > DRAG_PX) return false
-    const selection = typeof window.getSelection === 'function' ? window.getSelection() : null
-    if (
-        selection &&
-        !selection.isCollapsed &&
-        selection.toString().trim() !== '' &&
-        card?.contains(selection.anchorNode ?? null)
-    )
-        return false
+    if (selectsIn(card)) return false
     return !onScrollbar(event.target, event.clientX, event.clientY)
 }
+
+/** Whether the page's text selection is in `card`, and selects something. */
+function selectsIn(card: HTMLElement | null): boolean {
+    const selection = typeof window.getSelection === 'function' ? window.getSelection() : null
+    return (
+        selection !== null &&
+        !selection.isCollapsed &&
+        selection.toString().trim() !== '' &&
+        card?.contains(selection.anchorNode ?? null) === true
+    )
+}
+
+/**
+ * How long a stray press on a stage card waits before it asks, in ms: a second press in that time (a double press that
+ * selects a word) is a selection, not a stray press. A press on the backdrop asks at once.
+ */
+export const DOUBLE_PRESS_MS = 300
 
 /** Whether a box's content is taller than the box, followed as either changes size. */
 function useScrolls(ref: RefObject<HTMLElement | null>, watch: boolean): boolean {
@@ -373,6 +383,8 @@ export function TourDialog({
     const reduced = usePrefersReducedMotion()
     const cardRef = useRef<HTMLDivElement | null>(null)
     const pressRef = useRef<PressStart | null>(null)
+    const askTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+    useEffect(() => () => clearTimeout(askTimerRef.current), [])
     // A stage card is a stop for Tab only while it scrolls: a keyboard then reaches what is below the fold.
     const scrolls = useScrolls(cardRef, !modal)
     // Whatever held the focus when the card was asked for, read as it first renders: a card opened from outside React's
@@ -427,7 +439,8 @@ export function TourDialog({
         if (event.key === 'Escape') {
             event.preventDefault()
             event.stopPropagation()
-            onEscape()
+            // A held Esc's repeats would close the prompt and raise it again, over and over.
+            if (!event.repeat) onEscape()
             return
         }
         // Enter on a stage card is the bar's Next; a held Enter's repeats are not, as on the page (./use-tours.tsx).
@@ -441,12 +454,25 @@ export function TourDialog({
 
     function pressDown(event: PointerEvent, onCard: boolean) {
         pressRef.current = { x: event.clientX, y: event.clientY, onCard }
+        // A second press on the card: the first was half of a double, which selects; it does not ask.
+        if (onCard) clearTimeout(askTimerRef.current)
     }
 
     function pressUp(event: MouseEvent) {
         const start = pressRef.current
         pressRef.current = null
-        if (stage && strayPress(event, start, cardRef.current)) stage.onAsk()
+        if (!stage || !strayPress(event, start, cardRef.current)) return
+        if (!start?.onCard) {
+            stage.onAsk()
+            return
+        }
+        clearTimeout(askTimerRef.current)
+        askTimerRef.current = setTimeout(() => {
+            const card = cardRef.current
+            // Not from a card on its way out (Next was pressed meanwhile), nor over a selection the press made.
+            if (!card?.isConnected || card.closest('[inert]') || selectsIn(card)) return
+            stage.onAsk()
+        }, DOUBLE_PRESS_MS)
     }
 
     // A modal holds the focus in a trap; a stage card has none. The trap clones the card with a ref of its own, so the

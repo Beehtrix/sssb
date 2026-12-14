@@ -15168,8 +15168,9 @@ adds word for word); `simulator.tourStageContinue` is gone.
   and travelled more than 6 px (a drag: a selection, a touch scroll), one that ends a text selection in the card (a
   shift-press, or the second press of a double, `detail > 1`), and one on a scrollbar of the box it landed on. A wheel
   scroll is no press at all.
-    - The first press of a double-click still asks; the prompt then covers the card. Rejected: holding every ask for the
-      double-click interval, which would make every stray press feel late.
+    - A press on the card waits `DOUBLE_PRESS_MS` (300) before it asks, and a second press in that time cancels it:
+      otherwise the first press of a double-click would raise the prompt before the word was selected. A press on the
+      backdrop, which holds nothing to select, asks at once. (Review round 2; the first draft let the first press ask.)
 - **Focus.** A stage card that scrolls is a Tab stop (`tabindex="0"`, measured with a `ResizeObserver`); one that does
   not has no `tabindex`, so a press on it leaves the focus on the bar. `cycleTourFocus` keeps Tab inside a dialog only
   when it is a modal, so with a card up Tab goes round the card's scroll region and the bar. Esc on the bar asks while a
@@ -15197,6 +15198,11 @@ adds word for word); `simulator.tourStageContinue` is gone.
   card that comes up leaves the focus where it is if it is on a control of the bar (Enter on Exit must not become Next).
   The prompt's focus hand-back skips a focus put somewhere since, a stage card, and what the shield hides.
     - Rejected: refocusing Next on `focusout` at once, which would pull the focus during a drag-selection.
+- **Review round 2 (Opus) fixes.** While the prompt is up, neither the bar's Next nor Enter on a card moves the tour
+  (the keyboard could still reach Next behind the prompt). A prompt raised again while it fades takes the focus back
+  from wherever it is outside it, not only from the page. A held Esc's repeats neither close the prompt nor raise it
+  again. A press with no release the page hears (a context menu, a drag out, the window left) no longer stops the
+  focus coming back to Next.
 - **The card's ref was always empty under the trap.** Mantine's `FocusTrap` clones its child with its own ref, so on
   fd40226d the card's entrance and the prompt's keep-focus effect never ran. The ref now goes to the trap as `innerRef`.
   The entrance is removed rather than switched on, so this slice adds no motion: switched on, it shows the actor card
