@@ -58,6 +58,12 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
    `['panel', tab]`, which expands the panel if collapsed and is idempotent. A Mantine combobox keeps its closed
    dropdowns mounted (hidden), so scope an option to the open one:
    `'[data-combobox-option][value="x"]:not([style*="display: none"] *)'`.
+    - **When a click lands.** A `click` in a step's `script` lands early, a beat after its ring starts (120 ms at
+      Normal), and the ring plays on over the result; a `click` in an `advance` lands late, after the ring and a pause
+      (about 1.1 s at Normal), so the viewer registers it before the page changes. `['click', selector, { lands: 'early'
+| 'late' }]` overrides that for one click. The rest after a click (`pace.clickRestMs`) counts from the press either
+      way. While a tour replays for Back, or the viewer presses Next mid-type, a `type` action sets the whole value at
+      once.
 5. **Assert as you go**: `['expect', sel]` and `['expectText', sel, text]` turn the tour into a test. Put one after
    every beat that produced something.
 6. **Show what the world did, over the app**, rather than sending the viewer into the Simulator panel. A tour may
@@ -85,11 +91,15 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
       that work is done, on either host. An actor built on `serviceTick` or `builderTick` tags its entries already;
       your own actor's log entries can carry `job` (the job's id) and `idle: true` the same way, and one that tags
       nothing shows its noted entries, and reports done only when its card's `job` ends.
-    - The email and actor cards show something outside the product, so they are framed as outside it: a badge, the
-      place (the email card's "Email", the actor card's title) and a line on what plays it in the demo.
-      `outside: { placeKey, playedByKey }` on the action rewords the place or the line from your catalog, and
-      `outside: false` drops the frame. To name your product in the badge, override the kit's `simulator.tourOutsideBadge`
-      in your own catalog.
+    - Every card is a frame round one panel, with a label in its top edge, so a viewer never takes it for your app's own
+      dialog: the opening page, the switch scene, the job card and the guard's prompt wear the tour's plain frame,
+      labelled "Guided tour" (override the kit's `simulator.tourFrameLabel` to reword it). The email and actor cards show
+      something outside the product, so they wear the striped outside frame instead: its label is the "Outside the app"
+      badge, and the panel is headed by the place (the email card's "Email", the actor card's title) with a line on what
+      plays it in the demo. An actor card's job sits under it in a second, plain frame. `outside: { placeKey,
+playedByKey }` on the action rewords the place or the line from your catalog, and `outside: false` gives the card
+      the plain frame. To name your product in the badge, override the kit's `simulator.tourOutsideBadge` in your own
+      catalog. The frame never scrolls: on a small screen the panel scrolls inside it.
 
     A show action takes only a row its step's own Next made (Back shows the same one again), so put it in the step
     right AFTER the Next that caused it; one that never arrives is a miss, and so is one the engine cannot tell apart
@@ -149,12 +159,15 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
       `--sssb-tour-status-ok` (a clean run), set with the bar's colours, since they are drawn on it;
     - the page: `--sssb-tour-scrim` (the dim behind a spotlight), `--sssb-tour-halo` (the ring on the target) and
       `--sssb-tour-cursor-ring` (the click's ring);
-    - the dialogs and cards: `--sssb-tour-dialog-bg`, `--sssb-tour-dialog-fg`, `--sssb-tour-dialog-muted`,
-      `--sssb-tour-dialog-border`, `--sssb-tour-dialog-backdrop`, `--sssb-tour-tile-bg` (the cast switcher's tiles),
-      `--sssb-tour-accent` (the current person's tile), `--sssb-tour-banner-bg` with `--sssb-tour-banner-fg` (the
-      simulated-email banner), and the outside-the-app frame's `--sssb-tour-outside-border` (the dashed border),
-      `--sssb-tour-outside-stripe` (the stripes in its margin), `--sssb-tour-outside-badge-bg` and
-      `--sssb-tour-outside-badge-fg` (the "Outside the app" badge).
+    - the dialogs and cards: `--sssb-tour-dialog-bg`, `--sssb-tour-dialog-fg`, `--sssb-tour-dialog-muted` and
+      `--sssb-tour-dialog-border` (the panel inside each card's frame), `--sssb-tour-dialog-backdrop`,
+      `--sssb-tour-tile-bg` (the cast switcher's tiles), `--sssb-tour-accent` (the current person's tile),
+      `--sssb-tour-banner-bg` with `--sssb-tour-banner-fg` (the simulated-email banner);
+    - the frames round the cards: `--sssb-tour-frame-bg` (the tour's plain frame) with `--sssb-tour-frame-label-fg`
+      (its label), and `--sssb-tour-outside-frame-bg` (the outside-the-app frame, stripes by default) with
+      `--sssb-tour-outside-badge-bg` and `--sssb-tour-outside-badge-fg` (its "Outside the app" badge). The two frame
+      backgrounds are CSS `background` values, so a gradient or an image is one value. Pick a frame that your own dialogs
+      never wear, so a viewer can tell the tour's card from your app asking something of them.
 
 10. **Pace.** The viewer picks Slow, Normal or Fast on the Tours tab (and on the tour bar, on a screen wide enough).
     A tour that should read slower or quicker than the kit's Normal sets its own, in milliseconds at Normal:
