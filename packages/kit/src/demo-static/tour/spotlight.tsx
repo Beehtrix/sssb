@@ -5,7 +5,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { TourMiss } from './contracts'
 import { cancellable } from './driver'
 import { driverSpeed, prefersReducedMotion, tourPace } from './pace'
-import { coveredMiss, isRevealed, isTourLayer, type RevealCover, reveal } from './reveal'
+import { coveredMiss, footerTop, isRevealed, isTourLayer, type RevealCover, reveal } from './reveal'
 import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
 
 /**
@@ -14,7 +14,8 @@ import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
  * `useSpotlight` is the engine's effect: it finds the target and asks for it to be lit. `SpotlightScrim` is the light
  * itself, ONE element the overlay keeps mounted while a tour runs: a dim over the whole page with a hole cut where the
  * target is (`clip-path`), and a halo, the hole's own ring, around it. The hole follows the target's live rect every
- * frame. Nothing about the app is restyled and nothing is lifted, so a target inside a stacking context of its own (a
+ * frame, and ends at the top of a footer the app pins over it (safeinsights/sssb#745): a target taller than the room above
+ * the footer is lit only where it shows, and the footer stays dimmed. Nothing about the app is restyled and nothing is lifted, so a target inside a stacking context of its own (a
  * modal, a sticky header, a transformed card) is never under the dim: the dim simply is not there.
  *
  * MOTION. Moving the light from one target to the next FADES: the hole fades out, the new target is revealed (./reveal.ts:
@@ -213,14 +214,34 @@ interface Rect {
     height: number
 }
 
+/** How long a target that stays put keeps the footer found over it before the light looks again. */
+const FOOTER_RECHECK_MS = 250
+
+/** The footer last found over each target (`footerTop`), with the rect it was found for and when. */
+const footers = new WeakMap<Element, { key: string; at: number; top: number }>()
+
+/**
+ * The top of the footer an app pins over `el` (Infinity with none, and for the tour's own layers): looked up again when the target moves or resizes, and
+ * every `FOOTER_RECHECK_MS` while it stays put. The lookup hit-tests the page, so the hole's frame loop does not run it
+ * every frame.
+ */
+function footerOver(el: Element, r: DOMRect): number {
+    // The tour's own controls (a card's content, the bar) are painted over every app's footer.
+    if (isTourLayer(el)) return Infinity
+    const key = `${r.top}|${r.left}|${r.width}|${r.height}`
+    const now = performance.now()
+    const held = footers.get(el)
+    if (held && held.key === key && now - held.at < FOOTER_RECHECK_MS) return held.top
+    const top = footerTop(el)
+    footers.set(el, { key, at: now, top })
+    return top
+}
+
 const holeOf = (el: Element): Rect => {
     const r = el.getBoundingClientRect()
-    return {
-        left: r.left - HOLE_PAD,
-        top: r.top - HOLE_PAD,
-        width: r.width + HOLE_PAD * 2,
-        height: r.height + HOLE_PAD * 2,
-    }
+    const top = r.top - HOLE_PAD
+    const bottom = Math.min(r.bottom + HOLE_PAD, footerOver(el, r))
+    return { left: r.left - HOLE_PAD, top, width: r.width + HOLE_PAD * 2, height: Math.max(0, bottom - top) }
 }
 
 const n = (value: number) => Math.round(value * 10) / 10

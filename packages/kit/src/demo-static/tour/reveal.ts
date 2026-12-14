@@ -199,6 +199,18 @@ const FOOTER_PROBES_PX = [1, 16]
 export function bottomInset(target: Element): number {
     const height = viewportHeight()
     const bar = barTop(false)
+    const padding = rootScrollPadding('bottom')
+    return Math.min(bar, padding > 0 ? height - padding : bar, footerTop(target))
+}
+
+/**
+ * The top of the highest footer an app pins over `target` just above the tour bar (as `bottomInset` finds them), or
+ * Infinity when there is none. The light ends its hole there (safeinsights/sssb#745), so a tall target's hole does not
+ * take the footer in.
+ */
+export function footerTop(target: Element): number {
+    const height = viewportHeight()
+    const bar = barTop(false)
     const rect = target.getBoundingClientRect()
     const tops = FOOTER_PROBES_PX.flatMap((above) => {
         const y = Math.max(0, bar - above)
@@ -216,8 +228,7 @@ export function bottomInset(target: Element): number {
                 (getComputedStyle(node).position === 'fixed' || pinnedToBottom(node)),
         ).map((box) => box.top)
     })
-    const padding = rootScrollPadding('bottom')
-    return Math.min(bar, padding > 0 ? height - padding : bar, ...tops)
+    return Math.min(Infinity, ...tops)
 }
 
 /** Whether `box` runs under at least half of the width that shows of `rect` (clipped to the viewport). */

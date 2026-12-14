@@ -146,6 +146,21 @@ describe('the hole', () => {
         expect(halo().style.height).toBe('212px')
     })
 
+    it("keeps its padded foot for a target in the tour's own layers, which are painted over an app's footer", async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        const foot = window.innerHeight - 60
+        const footer = placed(() => rectOf(foot, 0, 60, window.innerWidth))
+        footer.style.position = 'fixed'
+        const card = placed(() => rectOf(0, 0, window.innerHeight, window.innerWidth), { 'data-tour-control': '' })
+        const target = placed(() => rectOf(10, 60, 900), {}, card)
+        target.scrollIntoView = vi.fn()
+        document.elementsFromPoint = (_x: number, y: number) => (y >= foot ? [target, footer] : [target])
+        lightTarget(target, () => undefined)
+        await until(() => scrim().getAttribute('data-shown') === 'true')
+        expect(halo().style.height).toBe('912px')
+    })
+
     it('cancels the halo when the light moves on', async () => {
         setDriverSpeed(0.02)
         await mountScrim()
