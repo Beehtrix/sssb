@@ -15166,6 +15166,7 @@ safeinsights/sssb#738 and #737 (S8 of the `int-tour-changes` plan).
   type, which refused it, and the test that holds the three cases.
     - Rejected: leaving the link out whenever `embedded` is set (the issue's own non-proposal): a page may be embedded in
       a frame that has no way home.
+
 ## A tour's press lands early in a script; a replay types at once (2026-12-14, `tour-changes/s3-press-type`)
 
 safeinsights/sssb#672 and #670. The driver's `pressAt` waited for the ring and a pause (380 + 700 ms at Normal) before
