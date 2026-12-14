@@ -101,7 +101,7 @@ export const tours: TourDefinition[] = [
                 textKey: 'tours.ticketStep4',
                 script: [
                     ['expectText', '[data-testid="inbound-list"]', 'handled'],
-                    ['click', '[data-testid="nav-dashboard"]'],
+                    ['click', '[data-testid="nav-dashboard-bogus"]'],
                     ['expectText', '[data-testid="tickets-list"]', INBOUND_SUBJECT],
                 ],
             },
