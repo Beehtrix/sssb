@@ -15315,3 +15315,71 @@ until the slices that own them move them onto it. Specs only: nothing ships, no 
 - **Gate probe.** With a bogus selector in the ticket tour's Dashboard click (a scratch commit, reverted by the next one),
   `tours.spec.ts` fails with `1 miss(es): Not found (click): [data-testid="nav-dashboard-bogus"]` in its message, with the
   problems off at the start; reverted, it passes. Both commits are in the PR.
+
+## A Back replay through a link ends, and the tour bar says while it drives (2026-12-14, `tour-changes/s5-replay-fix`)
+
+safeinsights/sssb#723, #711, #714, #731. Phase 2 of slice S5. Phase 1 (#739) made the server spec name where the replay
+stalled.
+
+- **#723's cause.** The Back replay from step 9 looped for ever on the ticket tour's step 4. Step 4's script presses
+  `nav-dashboard`, which on the server host is a plain link that loads a new document. The chain:
+    - Chromium runs `beforeunload` inside the press (`el.click()`), before the press returns.
+    - While a replay runs, `use-tours.tsx` listens on `beforeunload` with a stop that bumps the run token and cancels the
+      script.
+    - So the driver's press record (`ctx.pressed`, then the marker's `ran.pressed`, `navigated`) found a stale token and
+      was dropped.
+    - Each page the link loaded then resumed the replay at step 4 with no record, ran the script from the top, and pressed
+      the link again, about every 340 ms.
+
+    Phase 1's three CI runs (run 49318253989, nine tries) showed exactly that. The marker sat at `idx: 3`, with no `ran`
+    or `ran.done: 1`, and never `navigated`; `/en/dashboard` loaded about 330 times a minute; no request failed at the
+    server. Of the plan's suspects, the second (the replay's `beforeunload` stop) is the one, in this form. The switch's
+    `untilReload`, the flag POST and the fixed waits played no part.
+
+- **The fix: the stop waits for a microtask.** The press record runs in the same task, right after `el.click()`
+  returns, so it lands first. The microtask still runs before anything the replay awaits, so nothing more of the replay
+  runs on the outgoing document. A lifecycle test fails first: during a replay, a link press that dispatches
+  `beforeunload` synchronously must leave `ran: {pressed, navigated}` in the marker.
+    - Rejected: recording the press before `el.click()` for a link that seems to leave the document. That has to guess
+      before the app has had the chance to take the click over (`defaultPrevented`), and then correct the guess.
+    - Rejected: having the stop record the in-flight press itself. That needs the driver to expose a press in progress,
+      for the same result.
+- **This amends 2026-12-13's "log rather than fail"** ("The tour fixes, reviewed as one branch"). The server spec's
+  `onStep` fails again when a replay has not ended within `TOUR_REPLAY_BUDGET`. Phase 1's log-only switch
+  (`REPLAY_MUST_END`) is removed rather than set to `true`: a constant `true` would guard nothing.
+- **#711: the derail poll counts a move during a step's wait for its light as the tour's own**, as it does while the
+  driver drives. This amends the same 2026-12-13 entry, which kept that wait out so that the poll and the navigation
+  guard would agree on traverses. They still agree: the navigation guard holds a traverse during the wait and asks, as
+  before.
+    - The poll absorbs such moves only where the Navigation API is there (`pageNavigation()`). Without it, the poll is
+      the only guard and cannot tell the app's late move from the viewer's Back, so a move during the wait still
+      derails. A test pins each case. Every current engine has the API.
+- **#711: `data-driving` on the bar.**
+    - It is `"true"` while the tour moves the page: a step's wait for its light and its script, Next's advance, or a
+      replay. It is absent otherwise.
+    - A step's entry is held as its run token (`entering`). The token clears when the entry's chain settles, and on Exit
+      or a derail, so a run abandoned mid-wait never leaves the bar saying it drives.
+    - The showcase's click-guard test now waits for the attribute to clear, scrolls up and clicks once. That one click
+      must raise the guard. Rejected: keeping the retry, which would also pass if the shield swallowed a first click
+      without asking.
+    - It is documented for an app's specs in the changeset; the docs page takes it with S7.
+- **#731.** `tour-start.spec.ts` now waits for step 2's `data-driving` to clear, then asserts no misses, with the miss
+  texts on failure. Before, it read the count before step 2's script had run. Under load (`--workers=6`) it passed
+  240 of 240 (40, then 200), past the issue's 200.
+- **#714, a page the cache brings back from before the tour began.** An effect that runs while no tour runs listens for
+  `pageshow`. When it is `persisted` and there is a marker, it takes the tour up as a running tour's page does
+  (`restoreFromCache`).
+- **#714, a step's own late move to another document.**
+    - The window is judged when the move starts (its `navigate` event), not at `pagehide`. A move that starts within
+      the late-move window after the script ended (#527's `justMoved`) counts as the step's own, provided it is not a
+      traverse and not within the document.
+    - On the `pagehide` that follows, the marker drops `place`, so the new page does not come up derailed. It also
+      records the step's script as run through to a page it loaded (`ran.navigated`, `done` = the script's length), so
+      the new page enters the step and does not press again.
+    - Rejected: only dropping `place`, as the plan first had it. A press whose page loads late (a click, then a
+      redirect) carries no `navigated`, so the new page load would run the script from the top and press again: the
+      loop #567 fixed.
+    - The browser's Back or Forward to another document keeps `place`, and its page comes up derailed as before. So does
+      any move long after the script. Without the Navigation API nothing changes.
+- **Sizes.** The showcase's demo is 1155243 of 1161000 (S2's merge measured about 1154249, so +994 bytes). The
+  starter's is 970290 of 1070000. Both budgets stand.
