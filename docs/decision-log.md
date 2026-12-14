@@ -15281,7 +15281,7 @@ the footer into the spotlight's hole: the hole was the target's rect, padded, wh
   header over a tall lit target is lit the same way. Left as safeinsights/sssb#751, so this change stays the footer.
 - **The halo rounds the clipped foot**, as it rounds every corner of the hole (the issue's open question). Running it flat
   to say the target goes on would need a second shape for the ring.
-- **The lookup is cached per target.** `footerTop` hit-tests the page (two rows of three points, and one point where a footer
+- **The lookup is cached per target.** `holeFoot` hit-tests the page (two rows of three points, and one point where a footer
   meets the target) and walks styles, and the
   hole's frame loop runs every frame. The light looks again only when the target's rect changes, or every 250 ms while
   it stays put (a footer that appears while nothing moves).
