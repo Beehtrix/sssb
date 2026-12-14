@@ -5,7 +5,15 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import enFramework from '../../i18n/messages/en.json'
 import { setDriverSpeed } from './pace'
-import { CLEARANCE_PROPERTY, Presence, TourOverlay, type TourOverlayProps } from './tour-overlay'
+import {
+    CLEARANCE_PROPERTY,
+    Presence,
+    RING_EDGE_INNER,
+    RING_EDGE_OUTER,
+    TourOverlay,
+    type TourOverlayProps,
+} from './tour-overlay'
+import { TOUR_TOKEN_DEFAULTS } from './tokens'
 
 /**
  * What the overlay adds around the cards and the bar (safeinsights/sssb#632, #634): a card fades out kept on screen and
@@ -261,5 +269,85 @@ describe('the overlay', () => {
         // The copy points to the bar's own Back and Next, by the words the bar shows.
         expect(simulator['tourGuardBrowserBody']).toContain(simulator['tourBack'])
         expect(simulator['tourGuardBrowserBody']).toContain(simulator['tourNext'])
+    })
+})
+
+/** WCAG 2.x relative luminance of an sRGB colour given as `[r, g, b]`, 0 to 255. */
+function luminance([r, g, b]: readonly [number, number, number]): number {
+    const channel = (value: number) => {
+        const c = value / 255
+        return c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4
+    }
+    return 0.2126 * channel(r) + 0.7152 * channel(g) + 0.0722 * channel(b)
+}
+
+function contrast(a: readonly [number, number, number], b: readonly [number, number, number]): number {
+    const [hi, lo] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number]
+    return (hi + 0.05) / (lo + 0.05)
+}
+
+function rgb(hex: string): [number, number, number] {
+    const full = hex.length === 4 ? `#${[...hex.slice(1)].map((c) => c + c).join('')}` : hex
+    return [1, 3, 5].map((at) => Number.parseInt(full.slice(at, at + 2), 16)) as [number, number, number]
+}
+
+describe('the press ring (safeinsights/sssb#673)', () => {
+    const ring = () => document.getElementById('sssb-tour-cursor-ring')!
+    const arrow = () => document.querySelector<SVGSVGElement>('#sssb-tour-cursor svg')!
+
+    it('is centred on the point the cursor aims at, which is the origin of the cursor box', async () => {
+        await render(<TourOverlay {...overlayProps()} />)
+        const style = ring().style
+        const size = Number.parseFloat(style.width)
+        expect(size).toBeGreaterThan(0)
+        expect(Number.parseFloat(style.top)).toBe(-size / 2)
+        expect(Number.parseFloat(style.left)).toBe(-size / 2)
+    })
+
+    it("puts the arrow's tip on that point, not a few pixels off it", async () => {
+        await render(<TourOverlay {...overlayProps()} />)
+        const svg = arrow()
+        const path = svg.querySelector('path')!.getAttribute('d')!
+        // The tip is the path's first point, in the viewBox's units, drawn at the svg's size.
+        const [tipX, tipY] = /^M\s*([\d.]+)[\s,]+([\d.]+)/.exec(path)!.slice(1).map(Number) as [number, number]
+        const [, , boxW] = svg.getAttribute('viewBox')!.split(' ').map(Number) as [number, number, number]
+        const scale = Number(svg.getAttribute('width')) / boxW
+        expect(Number.parseFloat(svg.style.left)).toBeCloseTo(-tipX * scale, 1)
+        expect(Number.parseFloat(svg.style.top)).toBeCloseTo(-tipY * scale, 1)
+    })
+
+    it('has a white outer edge and a dark inner edge around the colour the app set', async () => {
+        await render(<TourOverlay {...overlayProps()} />)
+        expect(RING_EDGE_OUTER).toBe('#fff')
+        // The arrow's own dark.
+        expect(RING_EDGE_INNER).toBe('#14232f')
+        const arrowFill = arrow().querySelector('path')!.getAttribute('fill')
+        expect(arrowFill).toBe(RING_EDGE_INNER)
+        expect(arrow().querySelector('path')!.getAttribute('stroke')).toBe(RING_EDGE_OUTER)
+    })
+
+    it('shows against any background: one of its two edges has 3 to 1 against it', () => {
+        // Over every colour on a 5-step grid of sRGB (and the three the ring most often sits on), white or the dark has
+        // at least 3:1 against it (1.4.11's floor for a control's edge), so one edge is always there to be seen.
+        const white = rgb(RING_EDGE_OUTER)
+        const dark = rgb(RING_EDGE_INNER)
+        const levels = [0, 51, 102, 153, 204, 255]
+        const grounds: Array<[number, number, number]> = [
+            rgb('#ffffff'),
+            rgb(TOUR_TOKEN_DEFAULTS.accent),
+            rgb('#1a1b1e'),
+        ]
+        for (const r of levels) for (const g of levels) for (const b of levels) grounds.push([r, g, b])
+        for (const ground of grounds) {
+            const best = Math.max(contrast(white, ground), contrast(dark, ground))
+            expect(best, `behind ${ground.join(',')}`).toBeGreaterThanOrEqual(3)
+        }
+        // And the plan's three, with the ring's own colour in the running: white page, default accent, dark page.
+        const token = rgb(TOUR_TOKEN_DEFAULTS['cursor-ring'])
+        for (const ground of [rgb('#ffffff'), rgb(TOUR_TOKEN_DEFAULTS.accent), rgb('#1a1b1e')]) {
+            expect(
+                Math.max(contrast(token, ground), contrast(white, ground), contrast(dark, ground)),
+            ).toBeGreaterThanOrEqual(3)
+        }
     })
 })
