@@ -2,7 +2,7 @@
 
 import { Box, Button, Group, Stack, Text, UnstyledButton } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { TourSpeedControl } from '../../components/simulator/tours-app'
 import type { TourMiss } from './contracts'
 import { cancellable, CURSOR_ID, CURSOR_RING_ID } from './driver'
@@ -16,6 +16,7 @@ import {
     PROMPT_Z,
     type StageCardView,
     stopPress,
+    stopPressKeepFocus,
     TOUR_CONTROL_ATTR,
     TourCastStage,
     TourDialog,
@@ -23,6 +24,7 @@ import {
     type TourIntroView,
     TourJobCard,
     TourShield,
+    usePrefersReducedMotion,
 } from './tour-stage'
 
 /**
@@ -87,6 +89,11 @@ export interface TourOverlayProps {
     onShieldPoint: (x: number, y: number) => void
     /** The guard's prompt is up ("You're in a guided tour"): Continue closes it, Leave ends the tour. */
     guardPrompt: boolean
+    /**
+     * What raised the prompt (safeinsights/sssb#665): a stray click or Esc (the default), or the browser's own Back,
+     * Forward or address bar, whose copy names them and points to the bar's Back and Next.
+     */
+    guardReason?: 'click' | 'browser'
     onGuardContinue: () => void
     onGuardLeave: () => void
     /** The viewer's speed (Slow, Normal, Fast), here as well as on the Tours tab: the shield covers the panel while a tour
@@ -193,6 +200,21 @@ const visuallyHidden = {
     whiteSpace: 'nowrap',
     border: 0,
 } as const
+
+/**
+ * The ghost cursor's drawing. The driver puts the cursor box's origin on the point it presses; the arrow's tip (the first
+ * point of its path, in a 24-unit box) and the ring's middle are on that origin. The ring's two edges are literals, like
+ * the arrow's own fill and stroke, and not a token: one edge colour fails on a button of its own colour, and two always
+ * leave one with at least 4 to 1 against any ground (the worst case, a mid-tone of relative luminance 0.21, is 4.0; the test
+ * holds the 3 to 1 that WCAG 1.4.11 asks of a control's edge).
+ */
+const CURSOR_SIZE = 33
+const CURSOR_TIP = { x: 5, y: 3 } as const
+const RING_SIZE = 50
+/** The ring's outer edge, and the arrow's outline. */
+export const RING_EDGE_OUTER = '#fff'
+/** The ring's inner edge, and the arrow's fill. */
+export const RING_EDGE_INNER = '#14232f'
 
 /** The custom property the bar's height is published as while a tour runs. */
 export const CLEARANCE_PROPERTY = '--sssb-tour-clearance'
@@ -369,6 +391,7 @@ export function TourOverlay({
     shielded,
     onShieldPoint,
     guardPrompt,
+    guardReason = 'click',
     onGuardContinue,
     onGuardLeave,
     speed,
@@ -386,6 +409,20 @@ export function TourOverlay({
 }: TourOverlayProps) {
     const t = useTranslations('simulator')
     const barRef = useRef<HTMLDivElement | null>(null)
+    const guardBodyId = useId()
+    // A derail, and a recovery, can take away the control the focus was on (the prompt a derail closes, "Back to the
+    // tour" once pressed): the focus then falls to the page. Give it the bar's way on instead, the button now there.
+    const wasDerailed = useRef(derailed)
+    useEffect(() => {
+        const before = wasDerailed.current
+        wasDerailed.current = derailed
+        if (before === derailed || !active) return
+        const focused = document.activeElement
+        if (focused !== null && focused !== document.body) return
+        barRef.current
+            ?.querySelector<HTMLElement>(`[data-testid="${derailed ? 'tour-resume' : 'tour-next'}"]`)
+            ?.focus({ preventScroll: true })
+    }, [derailed, active])
     usePublishedClearance(barRef, active)
     // Not on a phone-sized screen, where the speed control would push Next off the bar (the Tours tab keeps it, for a
     // choice made before the tour starts).
@@ -399,6 +436,7 @@ export function TourOverlay({
         if (reported && (active === null || active === document.body))
             dismissRef.current?.focus({ preventScroll: true })
     }, [reported])
+    const reducedMotion = usePrefersReducedMotion()
     const preparingBarRef = useRef<HTMLDivElement | null>(null)
     usePublishedClearance(preparingBarRef, preparing && !active)
 
@@ -422,23 +460,48 @@ export function TourOverlay({
                         zIndex: 1300,
                         opacity: 0,
                         pointerEvents: 'none',
-                        transition: 'transform .68s cubic-bezier(.3,.75,.3,1), opacity .3s',
+                        // Under reduced motion the cursor jumps to each target instead of gliding to it.
+                        transition: reducedMotion
+                            ? 'opacity .3s'
+                            : 'transform .68s cubic-bezier(.3,.75,.3,1), opacity .3s',
                         filter: 'drop-shadow(0 2px 7px rgba(16,30,42,.45))',
                     }}
                 >
-                    <svg width="33" height="33" viewBox="0 0 24 24">
-                        <path d="M5 3l14 8-6.5 1.5L9 19z" fill="#14232f" stroke="#fff" strokeWidth="1.6" />
+                    {/* The arrow's tip is drawn at (5, 3) of its 24-unit box, so the svg is shifted that far up and left:
+                        the tip, and the ring's middle, are the cursor box's origin, which the driver puts on the point it
+                        presses (./driver.ts, `place`). */}
+                    <svg
+                        width={CURSOR_SIZE}
+                        height={CURSOR_SIZE}
+                        viewBox="0 0 24 24"
+                        style={{
+                            position: 'absolute',
+                            // Above the ring, which is centred on the tip: the tip stays in view as the ring opens.
+                            zIndex: 1,
+                            left: (-CURSOR_TIP.x * CURSOR_SIZE) / 24,
+                            top: (-CURSOR_TIP.y * CURSOR_SIZE) / 24,
+                        }}
+                    >
+                        <path
+                            d={`M${CURSOR_TIP.x} ${CURSOR_TIP.y}l14 8-6.5 1.5L9 19z`}
+                            fill={RING_EDGE_INNER}
+                            stroke={RING_EDGE_OUTER}
+                            strokeWidth="1.6"
+                        />
                     </svg>
                     <Box
                         id={CURSOR_RING_ID}
                         style={{
                             position: 'absolute',
-                            top: -9,
-                            left: -9,
-                            width: 50,
-                            height: 50,
+                            top: -RING_SIZE / 2,
+                            left: -RING_SIZE / 2,
+                            width: RING_SIZE,
+                            height: RING_SIZE,
                             borderRadius: '50%',
                             border: `3.5px solid ${tourToken('cursor-ring')}`,
+                            // The app's colour has an edge on each side, one light and one dark, so the ring shows on a
+                            // button of its own colour (one edge always has the contrast the colour lacks).
+                            boxShadow: `0 0 0 1.5px ${RING_EDGE_OUTER}, inset 0 0 0 1.5px ${RING_EDGE_INNER}`,
                             background: colorAlpha(tourToken('cursor-ring'), 18),
                             opacity: 0,
                         }}
@@ -455,7 +518,13 @@ export function TourOverlay({
                 {...{ [TOUR_CONTROL_ATTR]: '' }}
                 style={visuallyHidden}
             >
-                {active && replaying ? t('tourGoingBack') : preparing && !active ? t('tourPreparing') : ''}
+                {active && replaying
+                    ? t('tourGoingBack')
+                    : active && derailed
+                      ? t('tourDerailedHint')
+                      : preparing && !active
+                        ? t('tourPreparing')
+                        : ''}
             </Box>
 
             {/* The click guard (safeinsights/sssb#520): over the app and the Simulator panel, under the bar. */}
@@ -526,6 +595,7 @@ export function TourOverlay({
                     <TourDialog
                         testId="tour-guard"
                         heading={t('tourGuardTitle')}
+                        describedBy={guardBodyId}
                         zIndex={PROMPT_Z}
                         onEscape={onGuardContinue}
                         actions={
@@ -549,8 +619,14 @@ export function TourOverlay({
                             </>
                         }
                     >
-                        <Text size="sm" style={{ color: tourToken('dialog-fg') }}>
-                            {t('tourGuardBody')}
+                        <Text
+                            id={guardBodyId}
+                            size="sm"
+                            data-testid="tour-guard-body"
+                            data-reason={guardReason}
+                            style={{ color: tourToken('dialog-fg') }}
+                        >
+                            {guardReason === 'browser' ? t('tourGuardBrowserBody') : t('tourGuardBody')}
                         </Text>
                     </TourDialog>
                 )}
@@ -565,7 +641,7 @@ export function TourOverlay({
                     data-step-misses={misses.length}
                     {...{ [TOUR_CONTROL_ATTR]: '' }}
                     onPointerDown={stopPress}
-                    onMouseDown={stopPress}
+                    onMouseDown={stopPressKeepFocus}
                     onTouchStart={stopPress}
                     style={oneRow ? barStyle : stackedBarStyle}
                 >

@@ -149,7 +149,7 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
 - `pnpm verify` does NOT run `test:contract`, jscpd, coverage, gitleaks, the licence scan or pack and consume — CI runs those
   (`.github/workflows/checks.yml`). **CI's app checks are the reusable workflow an adopter calls**
   (`.github/workflows/app-checks.yml`, ADR-0014 P10): `checks.yml`'s `sssb` job calls it (by its local path), so
-  its checks are named `sssb / <job>` (`sssb / all-checks` fails unless every one ran and passed), and each job's
+  its checks are named `sssb / <job>` (`sssb / all-checks` fails unless every one its inputs ask for ran and passed; SSSB's asks for two unit shards, `sssb / unit (1/2)` and `(2/2)`, beside `sssb / lint-typecheck`), and each job's
   work is one `pnpm exec sssb ci <job>`. A job renamed or added there changes a required check's name: the rulesets
   on `main` and `integration` require them by name, and `tests/tooling/app-checks-workflow.test.ts` pins the names. **Pack and consume** (`pnpm pack-and-consume [--shape multi-app|generated]`, ADR-0014 P2 and
   P12) packs every `@sssb` package flat into one directory, generates workspaces outside this repo with the PACKED

@@ -98,7 +98,7 @@ describe('TourEmailCard', () => {
         expect(frame.getAttribute('sandbox')).toBe('')
         expect(frame.hasAttribute('inert')).toBe(true)
         expect(frame.style.pointerEvents).toBe('none')
-        // Its height (`clamp(160px, calc(100vh - 390px), 520px)`) and the card's width (`min(720px, 100%)`) are lengths this DOM cannot parse: the
+        // Its height (a `clamp` of the screen's height less the tour bar's room) and the card's width (`min(720px, 100%)`) are lengths this DOM cannot parse: the
         // static walkthrough (tour-cards.spec.ts) measures them in a browser.
     })
 
@@ -106,7 +106,7 @@ describe('TourEmailCard', () => {
         await render()
         const actions = byTestId('tour-stage-email-actions')!
         expect(actions.style.position).toBe('sticky')
-        expect(actions.style.bottom).toBe('0px')
+        expect(actions.style.bottom).toBe('-20px')
         expect(actions.textContent).toBe(CONTINUE)
     })
 

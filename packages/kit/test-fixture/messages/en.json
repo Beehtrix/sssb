@@ -1,5 +1,6 @@
 {
     "appNotifications": {
+        "kindDocketFlagged": "Docket flagged",
         "titleDocketFlagged": "Docket flagged",
         "bodyDocketFlagged": "{org} flagged the docket “{label}”.",
         "smsDocketFlagged": "{org} flagged “{label}”.",

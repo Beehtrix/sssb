@@ -400,6 +400,7 @@
         "tourReportDismiss": "Dismiss",
         "tourGuardTitle": "You're in a guided tour",
         "tourGuardBody": "The tour is driving the app for you, so clicks on the page are paused. Press Next in the bar to move on, or leave the tour to explore on your own.",
+        "tourGuardBrowserBody": "The tour is driving the app for you, so the browser's Back and Forward are paused. Use Back and Next in the bar to move through the tour, or leave the tour to go where you were heading.",
         "tourGuardContinue": "Continue the tour",
         "tourGuardLeave": "Leave the tour",
         "tourBarSimulator": "Simulator",
