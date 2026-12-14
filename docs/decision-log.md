@@ -15431,8 +15431,8 @@ stalled.
         - the mid-script `done` (above).
 
         The third is #757.
-- **Sizes.** The showcase's demo is 1155243 of 1161000 (S2's merge measured about 1154249, so +994 bytes). The
-  starter's is 970290 of 1070000. Both budgets stand.
+- **Sizes.** On S2's merge, the showcase's demo went from about 1154249 to 1155243 bytes (this slice: +994). With
+  S4 merged in, it is 1156310 of 1161000. The starter's is 970290 of 1070000. Both budgets stand.
 
 ## The light's hole ends at an app's pinned footer (2026-12-14, `tour-changes/s4-light-settle`)
 
