@@ -45,8 +45,12 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
       touches is inside it (a form the script fills), it lights first instead, so the viewer watches the typing in the
       light; that is automatic.
     - **Open with an opening page** for a tour a newcomer starts cold: `intro: { textKey }` on the tour shows its title,
-      summary, cast, length and your text, with a line on how a tour works, and waits for Start. Back from step 1
-      returns to it.
+      summary, cast, length and your text, with a line on how a tour works, and waits for the bar's Next, which says
+      Start (`intro: { textKey, nextKey }` gives it your own word). Back from step 1 returns to it.
+    - **The bar alone moves a tour**: no card has a button. `nextKey: 'namespace.key'` on a step makes the bar's Next say
+      what it does there ("Send the request"); without it Next says Next, and Finish on the last step. Keep a label
+      under 20 letters, in every language: at 390 px Exit, Back and Next share one row, and Next is as wide as the
+      tour's longest label on every step. A spec moves the tour with `tour-next`.
     - End with "everything you just watched is yours to click now".
 4. **Drive targets**: reuse the `data-testid` already on the element; those are role-named and stable. Add
    `data-tour="…"` ONLY where nothing stable exists, naming the ROLE, not the styling (a testid that carries a row
@@ -61,8 +65,8 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
    (`focus: { jobs }`); then:
     - **Becoming someone is a step of its own**: `switchTo: { person: 'person-…', reasonKey: 'namespace.key' }` on a
       step (the switch scene). The cast switcher comes up with that person marked next and your reason under them, and
-      waits; on Next the cursor picks the tile and the switch runs through the Simulator's own path. Its narration says
-      "press Next to switch". A switch step has no `spotlight` and no card. Prefer it: a viewer learns who they become,
+      waits; on Next the cursor picks the tile and the switch runs through the Simulator's own path. Give the step a
+      `nextKey` ("Become Dana") and have its narration name it. A switch step has no `spotlight` and no card. Prefer it: a viewer learns who they become,
       and why.
     - `['switchTo', 'person-…']` (in `advance` only) is the quick switch, for one inside an `advance` beside other work.
     - `['showEmail', { to: 'person-…', subject: '…' }]` shows an email the world sent: `to` a seed person id or an
@@ -96,8 +100,8 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
     bar's Simulator button opens the panel, and a `panel` action still works through it.
 
     While a tour runs, a shield keeps the viewer's clicks and keys off the app and the Simulator panel: a click on the
-    element the step's Next would click counts as Next, any other click asks whether to leave, Enter is Next and Esc
-    offers to leave. A test of your own that clicks the app while a tour runs must leave the tour first (`tour-exit`).
+    element the step's Next would click counts as Next, any other click (on a card or its backdrop too) asks whether to
+    leave, Enter is Next and Esc offers to leave. While a card is up the focus is on the bar's Next. A test of your own that clicks the app while a tour runs must leave the tour first (`tour-exit`).
 
     **Start a tour from your own page** (a "Take the tour" button): `startTour(id)` and `useCanStartTour(id)` from
     `@sssb/kit/demo-static/tour/start-tour`. Show the button only while `useCanStartTour` answers true: that is only on

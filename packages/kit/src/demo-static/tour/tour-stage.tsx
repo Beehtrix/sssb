@@ -1,15 +1,29 @@
 'use client'
 
-import { Avatar, Box, Button, FocusTrap, Group, SimpleGrid, Stack, Text } from '@mantine/core'
+import { Avatar, Box, FocusTrap, Group, SimpleGrid, Stack, Text } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import { type KeyboardEvent, type ReactNode, type SyntheticEvent, useEffect, useId, useRef, useState } from 'react'
+import {
+    createContext,
+    type KeyboardEvent,
+    type MouseEvent,
+    type PointerEvent,
+    type ReactElement,
+    type ReactNode,
+    type RefObject,
+    type SyntheticEvent,
+    useContext,
+    useEffect,
+    useId,
+    useLayoutEffect,
+    useRef,
+    useState,
+} from 'react'
 import { JobTimeline } from '../../components/job-timeline'
 import type { ActorLogEntry } from '../../components/simulator/actor-runtime'
 import type { WorldJobLike } from '../../components/simulator/jobs-app'
 import type { MailItem } from '../../components/simulator/mail-app'
-import { cancellable } from './driver'
 import { useFollowEnd } from './follow-end'
-import { driverSpeed, prefersReducedMotion, REDUCED_MOTION_QUERY } from './pace'
+import { prefersReducedMotion, REDUCED_MOTION_QUERY } from './pace'
 import { tourToken } from './tokens'
 
 /**
@@ -20,8 +34,10 @@ import { tourToken } from './tokens'
  *   world under the story. The driver's clicks pass untouched, because `HTMLElement.click()` dispatches straight to
  *   its element with no hit-testing; the shield only ever sees a real pointer.
  * - The **dialog** (`TourDialog`) is the card the tour shows over it: the guard's "you're in a guided tour" prompt, and
- *   the stage's cards (safeinsights/sssb#522; the cast switcher, `TourCastStage`), so every card has the same
- *   semantics: a labelled `role="dialog"`, focus held inside it, and Esc as the caller says.
+ *   the stage's cards (safeinsights/sssb#522; the cast switcher, `TourCastStage`). Every card is a labelled
+ *   `role="dialog"`, with Esc as the caller says. The prompt is a modal: it holds the focus, and its two buttons are
+ *   the viewer's choice. A stage card is not (safeinsights/sssb#664): it has no button, the tour bar alone moves the
+ *   tour, and the focus stays on the bar (`StageCardContext`).
  *
  * Nothing here renders outside a tour: the Simulator's own feedback stays inside its panel, as it always has.
  *
@@ -233,11 +249,113 @@ export function TourShield({ onPoint }: { onPoint: (x: number, y: number) => voi
     )
 }
 
+/**
+ * A STAGE card's part in the tour (safeinsights/sssb#664), which the overlay provides around the opening page, the cast
+ * switcher and a show action's card, and never around the guard's prompt. A `TourDialog` inside it is no modal:
+ * - it holds no focus (no trap, no `aria-modal`): the overlay puts the focus on the bar's Next when the card comes up
+ *   (unless it is on another of the bar's controls), and Tab moves between the bar and the card's scroll regions: the
+ *   card itself, a stop only while it scrolls, and a log or a timeline in it;
+ * - a press on the backdrop raises the guard's prompt (`onAsk`) at once, and a press on the card after
+ *   `DOUBLE_PRESS_MS`, but for a drag (a selection, a touch scroll), a press that ends a text selection (a second press
+ *   in that time among them), and a press on a scrollbar;
+ * - Enter on the card is the bar's Next (`onNext`), and Esc is the prompt (the card's `onEscape`);
+ * - its heading and its text carry `headingId` and `bodyId`, which the bar's Next is described by.
+ */
+export interface StageCardRole {
+    headingId: string
+    bodyId: string
+    onAsk: () => void
+    onNext: () => void
+    /**
+     * Where the story is: it changes with every Next, step and card. A press on the card asks only after
+     * `DOUBLE_PRESS_MS`, and not if the story has moved on since the press went down, or is `busy`.
+     */
+    story: string
+    /** An advance is running, or the prompt is up: a late ask would land on either. */
+    busy: boolean
+}
+
+export const StageCardContext = createContext<StageCardRole | null>(null)
+
+/** How far a press may travel between down and up and still be a press, not a drag, in px. */
+const DRAG_PX = 6
+
+/** Where a stage card's press went down, and whether on the card itself (not on its backdrop). */
+interface PressStart {
+    x: number
+    y: number
+    onCard: boolean
+}
+
+/** Whether a press at a point lies on a scrollbar of the box it landed on (the scrollbar is part of its target). */
+function onScrollbar(target: EventTarget | null, x: number, y: number): boolean {
+    if (!(target instanceof Element)) return false
+    const style = getComputedStyle(target)
+    const scrolling = (overflow: string) => overflow === 'auto' || overflow === 'scroll'
+    const box = target.getBoundingClientRect()
+    const left = x - box.left - target.clientLeft
+    const top = y - box.top - target.clientTop
+    return (
+        (scrolling(style.overflowY) && target.scrollHeight > target.clientHeight && left >= target.clientWidth) ||
+        (scrolling(style.overflowX) && target.scrollWidth > target.clientWidth && top >= target.clientHeight)
+    )
+}
+
+/**
+ * Whether a stage card's press is a stray one, which asks. Not when it went down on the card and then travelled (a drag:
+ * a selection, a touch scroll), ended a text selection in the card (a shift-press, or the second press of a double),
+ * or landed on a scrollbar.
+ */
+function strayPress(event: MouseEvent, start: PressStart | null, card: HTMLElement | null): boolean {
+    if (event.detail > 1) return false
+    if (!start?.onCard) return true
+    if (Math.hypot(event.clientX - start.x, event.clientY - start.y) > DRAG_PX) return false
+    if (selectsIn(card)) return false
+    return !onScrollbar(event.target, event.clientX, event.clientY)
+}
+
+/** Whether the page's text selection is in `card`, and selects something. */
+function selectsIn(card: HTMLElement | null): boolean {
+    const selection = typeof window.getSelection === 'function' ? window.getSelection() : null
+    return (
+        selection !== null &&
+        !selection.isCollapsed &&
+        selection.toString().trim() !== '' &&
+        card?.contains(selection.anchorNode ?? null) === true
+    )
+}
+
+/**
+ * How long a stray press on a stage card waits before it asks, in ms: a second press in that time (a double press that
+ * selects a word) is a selection, not a stray press. A press on the backdrop asks at once.
+ */
+export const DOUBLE_PRESS_MS = 300
+
+/** Whether a box's content is taller than the box, followed as either changes size. */
+function useScrolls(ref: RefObject<HTMLElement | null>, watch: boolean): boolean {
+    const [scrolls, setScrolls] = useState(false)
+    useLayoutEffect(() => {
+        const node = ref.current
+        if (!watch || !node) return
+        const measure = () => setScrolls(node.scrollHeight > node.clientHeight)
+        measure()
+        if (typeof ResizeObserver !== 'function') return
+        const observer = new ResizeObserver(measure)
+        observer.observe(node)
+        for (const child of node.children) observer.observe(child)
+        return () => observer.disconnect()
+    }, [ref, watch])
+    return scrolls
+}
+
 export interface TourDialogProps {
     /** The card's heading; it also names the dialog. */
     heading: ReactNode
     children?: ReactNode
-    /** The card's buttons, rendered right-aligned under the content. A card the tour drives may have none. */
+    /**
+     * The card's buttons, rendered right-aligned under the content: the guard's prompt's two. A stage card has none
+     * (safeinsights/sssb#664).
+     */
     actions?: ReactNode
     /** What Esc does inside the card. */
     onEscape: () => void
@@ -252,12 +370,10 @@ export interface TourDialogProps {
 /** The card's padding, in px: the sticky actions take it back (`bottom`), so it is named once. */
 const CARD_PADDING = 20
 
-/** The base duration of the card's entrance, scaled by the driver's speed (Fast is fast here too). */
-const ENTER_MS = 220
-
 /**
- * A card over a dimmed, blurred page. Reduced motion keeps the dim and drops the blur and the entrance. Focus moves
- * into the card when it opens and goes back where it was when it closes.
+ * A card over a dimmed, blurred page. Reduced motion keeps the dim and drops the blur. Outside a stage
+ * (the guard's prompt) it is a modal: focus moves into the card when it opens and goes back where it was when it
+ * closes. Inside one (`StageCardContext`) it is a stage card, as that says.
  */
 export function TourDialog({
     heading,
@@ -269,31 +385,57 @@ export function TourDialog({
     width,
     describedBy,
 }: TourDialogProps) {
-    const headingId = useId()
+    const stage = useContext(StageCardContext)
+    const modal = stage === null
+    const ownHeadingId = useId()
+    const headingId = stage?.headingId ?? ownHeadingId
     const reduced = usePrefersReducedMotion()
     const cardRef = useRef<HTMLDivElement | null>(null)
+    const pressRef = useRef<PressStart | null>(null)
+    const askTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+    const pressStoryRef = useRef<string | undefined>(undefined)
+    // The stage's part as it is now, for an ask that comes after the press.
+    const liveStageRef = useRef(stage)
+    useEffect(() => {
+        liveStageRef.current = stage
+    })
+    useEffect(() => () => clearTimeout(askTimerRef.current), [])
+    // A stage card is a stop for Tab only while it scrolls: a keyboard then reaches what is below the fold.
+    const scrolls = useScrolls(cardRef, !modal)
     // Whatever held the focus when the card was asked for, read as it first renders: a card opened from outside React's
     // own events (the browser's Back, a script) has its focus trap focus its button before an effect could read it.
     const [previous] = useState(() =>
-        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        // The page itself is nowhere to hand it back to (the overlay gives it to the bar's Next while a card is up).
+        typeof document !== 'undefined' &&
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement !== document.body
             ? document.activeElement
             : null,
     )
 
     useEffect(() => {
         // Hand focus back to whatever held it once the card closes: the viewer's place, not the top of the page. Not to a
-        // control that has gone, nor to one of the card's own.
+        // control that has gone, nor to one of the card's own. A stage card never took it.
+        if (!modal) return
         const card = cardRef.current
         return () => {
-            if (previous?.isConnected && !card?.contains(previous)) previous.focus({ preventScroll: true })
+            if (!previous?.isConnected || card?.contains(previous)) return
+            // Not over a focus the viewer or the overlay has put somewhere since (the overlay gives a stage card's Next
+            // the focus as the prompt fades).
+            const focused = document.activeElement
+            if (focused && focused !== document.body && !card?.contains(focused) && !focused.closest('[inert]')) return
+            // Not into a stage card (a press on its scroll region focused it, then asked: the bar's Next has the focus
+            // while a card is up), nor into what the shield hides from assistive technology.
+            if (previous.closest('[role="dialog"]:not([aria-modal="true"]), [aria-hidden="true"]')) return
+            previous.focus({ preventScroll: true })
         }
-    }, [previous])
+    }, [previous, modal])
 
     useEffect(() => {
-        // The control that held the focus can go while the card stays (a scene's Continue once its Next is pressed): the
-        // focus then falls to the page, under a modal. Take it back to the card itself, which its heading names.
+        // The control that held the focus can go while the card stays: the focus then falls to the page, under a modal.
+        // Take it back to the card itself, which its heading names. A stage card leaves the focus to the bar.
         const card = cardRef.current
-        if (!card) return
+        if (!card || !modal) return
         const keep = () => {
             const active = document.activeElement
             if (card.isConnected && (active === null || active === document.body)) card.focus({ preventScroll: true })
@@ -306,37 +448,81 @@ export function TourDialog({
             card.removeEventListener('focusout', onFocusOut)
             observer.disconnect()
         }
-    }, [])
-
-    useEffect(() => {
-        if (reduced) return
-        cancellable(
-            cardRef.current?.animate?.(
-                [
-                    { opacity: 0, transform: 'translateY(8px) scale(0.98)' },
-                    { opacity: 1, transform: 'none' },
-                ],
-                { duration: Math.max(1, ENTER_MS * Math.min(1, driverSpeed())), easing: 'cubic-bezier(.2,.7,.3,1)' },
-            ),
-        )
-    }, [reduced])
+    }, [modal])
 
     function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
-        if (event.key !== 'Escape') return
-        event.preventDefault()
-        event.stopPropagation()
-        onEscape()
+        if (event.key === 'Escape') {
+            event.preventDefault()
+            event.stopPropagation()
+            // A held Esc's repeats would close the prompt and raise it again, over and over.
+            if (!event.repeat) onEscape()
+            return
+        }
+        // Enter on a stage card is the bar's Next; a held Enter's repeats are not, as on the page (./use-tours.tsx).
+        const plain = !event.ctrlKey && !event.metaKey && !event.altKey && !event.shiftKey
+        if (stage && event.key === 'Enter' && plain && !event.repeat && !event.nativeEvent.isComposing) {
+            event.preventDefault()
+            event.stopPropagation()
+            stage.onNext()
+        }
     }
 
+    function pressDown(event: PointerEvent, onCard: boolean) {
+        pressRef.current = { x: event.clientX, y: event.clientY, onCard }
+        // A second press on the card: the first was half of a double, which selects; it does not ask.
+        if (onCard) clearTimeout(askTimerRef.current)
+        if (onCard) pressStoryRef.current = stage?.story
+    }
+
+    function pressUp(event: MouseEvent) {
+        const start = pressRef.current
+        pressRef.current = null
+        if (!stage || !strayPress(event, start, cardRef.current)) return
+        // One ask for one press sequence: a card press still waiting gives way to this one.
+        clearTimeout(askTimerRef.current)
+        if (!start?.onCard) {
+            stage.onAsk()
+            return
+        }
+        const story = pressStoryRef.current
+        askTimerRef.current = setTimeout(() => {
+            const card = cardRef.current
+            // Not from a card on its way out, nor over a selection the press made, nor once the story has moved on or
+            // is busy (an advance, a prompt raised another way).
+            if (!card?.isConnected || card.closest('[inert]') || selectsIn(card)) return
+            const live = liveStageRef.current
+            if (!live || live.busy || live.story !== story) return
+            live.onAsk()
+        }, DOUBLE_PRESS_MS)
+    }
+
+    // A modal holds the focus in a trap; a stage card has none. The trap clones the card with a ref of its own, so the
+    // card's is handed to it (`innerRef`), or the card's ref would stay empty.
+    const trapIfModal = (node: ReactElement) =>
+        modal ? (
+            <FocusTrap active innerRef={cardRef}>
+                {node}
+            </FocusTrap>
+        ) : (
+            node
+        )
+
+    // The card's own pointer handlers stop the press there, so the backdrop's see only a press on the backdrop itself.
     return (
         <Box
             data-testid={`${testId}-backdrop`}
             data-reduced-motion={reduced ? 'true' : undefined}
             {...{ [TOUR_CONTROL_ATTR]: '' }}
-            onPointerDown={swallow}
+            onPointerDown={(event) => {
+                swallow(event)
+                pressDown(event, false)
+            }}
             onMouseDown={swallow}
             onTouchStart={stopPress}
-            onClick={swallow}
+            onClick={(event) => {
+                swallow(event)
+                pressUp(event)
+            }}
             style={{
                 position: 'fixed',
                 inset: 0,
@@ -345,30 +531,37 @@ export function TourDialog({
                 alignItems: 'center',
                 justifyContent: 'center',
                 padding: 16,
-                // The tour bar sits above the stage: the card is laid out in the room above it, so its Continue is seen.
+                // The tour bar sits above the stage: the card is laid out in the room above it, in view with the bar.
                 paddingBottom: `calc(16px + var(${CLEARANCE}, 0px))`,
                 background: tourToken('dialog-backdrop'),
                 backdropFilter: reduced ? undefined : 'blur(6px)',
                 WebkitBackdropFilter: reduced ? undefined : 'blur(6px)',
             }}
         >
-            <FocusTrap active>
+            {trapIfModal(
                 <Box
                     ref={cardRef}
                     role="dialog"
-                    aria-modal="true"
+                    aria-modal={modal ? 'true' : undefined}
                     aria-labelledby={headingId}
                     aria-describedby={describedBy}
                     data-testid={testId}
-                    // Focusable itself, so a card with nothing to press (the cast switcher) still takes the focus the
-                    // trap holds: it then rests on the dialog, which its heading names.
-                    tabIndex={-1}
-                    data-autofocus={actions ? undefined : true}
+                    // A modal is focusable itself, so one with nothing to press still takes the focus the trap holds: it
+                    // then rests on the dialog, which its heading names. A stage card is a Tab stop only while it scrolls,
+                    // and otherwise takes no focus, not even from a press.
+                    tabIndex={modal ? -1 : scrolls ? 0 : undefined}
+                    data-autofocus={modal && !actions ? true : undefined}
                     onKeyDown={onKeyDown}
                     // The backdrop swallows clicks; the card's own buttons must still get theirs, and no press reaches
                     // the document.
-                    onClick={(event) => event.stopPropagation()}
-                    onPointerDown={stopPress}
+                    onClick={(event) => {
+                        event.stopPropagation()
+                        pressUp(event)
+                    }}
+                    onPointerDown={(event) => {
+                        stopPress(event)
+                        pressDown(event, true)
+                    }}
                     onMouseDown={stopPress}
                     onTouchStart={stopPress}
                     style={{
@@ -388,11 +581,15 @@ export function TourDialog({
                         <Text id={headingId} fw={700} size="lg" style={{ color: tourToken('dialog-fg') }}>
                             {heading}
                         </Text>
-                        {children}
+                        {children === undefined || children === null ? null : (
+                            <Stack gap="md" id={stage?.bodyId}>
+                                {children}
+                            </Stack>
+                        )}
                         {actions ? (
                             // Stuck to the foot of the card's scroll, so a card taller than the screen leaves its buttons in
-                            // view (the focus the dialog gives its Continue is then seen). It sticks at the card's edge, not at
-                            // the edge of its content, so `bottom` is the card's padding taken back (a card whose actions
+                            // view (the focus the dialog gives its first choice is then seen). It sticks at the card's edge, not
+                            // at the edge of its content, so `bottom` is the card's padding taken back (a card whose actions
                             // stuck at 0 would show its last 20 px of content below them). The padding and the negative
                             // margin cancel, so a card that fits is laid out as it always was.
                             <Group
@@ -411,8 +608,8 @@ export function TourDialog({
                             </Group>
                         ) : null}
                     </Stack>
-                </Box>
-            </FocusTrap>
+                </Box>,
+            )}
         </Box>
     )
 }
@@ -437,9 +634,9 @@ export interface CastTile {
 
 /**
  * The cast switcher as the engine puts it on stage: the tiles, the pick, and, for a switch scene
- * (`TourStep.switchTo`), the tour's reason. `waiting` is a scene before the viewer's Next: the switcher shows its
- * Continue, and no cursor has moved yet. Once Next is pressed the scene stays up, its reason with it, while the cursor
- * picks the tile.
+ * (`TourStep.switchTo`), the tour's reason. `waiting` is a scene before the viewer's Next on the bar (its reason carries
+ * `data-waiting`), and no cursor has moved yet. Once Next is pressed the scene stays up, its reason with it, while the
+ * cursor picks the tile.
  */
 export interface CastStageView {
     tiles: CastTile[]
@@ -451,46 +648,13 @@ export interface CastStageView {
  * The cast switcher (`switchTo`): one big tile per cast member over the blurred app. The cursor picks the tile, and
  * the engine then makes the host's own switch, so the app's state matches what the viewer watched. The tiles are
  * presentational, never focusable or clickable: the tour drives them, and the guard's prompt is the viewer's way out
- * (Esc). A switch scene adds the tour's reason, marks the pick "Next", and, until the viewer's Next, a Continue button
- * that is the bar's Next.
+ * (Esc). A switch scene adds the tour's reason and marks the pick "Next"; the bar's Next makes it (safeinsights/sssb#664).
  */
-export function TourCastStage({
-    tiles,
-    target,
-    scene,
-    onContinue,
-    continueDisabled,
-    onEscape,
-}: CastStageView & {
-    onContinue: () => void
-    continueDisabled: boolean
-    onEscape: () => void
-}) {
+export function TourCastStage({ tiles, target, scene, onEscape }: CastStageView & { onEscape: () => void }) {
     const t = useTranslations('simulator')
     const next = tiles.find((tile) => tile.person === target)
     return (
-        <TourDialog
-            testId="tour-stage-cast"
-            heading={t('tourCastTitle')}
-            zIndex={STAGE_Z}
-            onEscape={onEscape}
-            actions={
-                scene?.waiting ? (
-                    <Button
-                        size="xs"
-                        data-testid="tour-scene-continue"
-                        data-autofocus
-                        data-disabled={continueDisabled}
-                        aria-disabled={continueDisabled}
-                        onClick={() => {
-                            if (!continueDisabled) onContinue()
-                        }}
-                    >
-                        {t('tourStageContinue')}
-                    </Button>
-                ) : undefined
-            }
-        >
+        <TourDialog testId="tour-stage-cast" heading={t('tourCastTitle')} zIndex={STAGE_Z} onEscape={onEscape}>
             {next ? (
                 <Text
                     size="sm"
@@ -502,7 +666,12 @@ export function TourCastStage({
                 </Text>
             ) : null}
             {scene ? (
-                <Text size="sm" data-testid="tour-scene-reason" style={{ color: tourToken('dialog-fg') }}>
+                <Text
+                    size="sm"
+                    data-testid="tour-scene-reason"
+                    data-waiting={scene.waiting ? 'true' : undefined}
+                    style={{ color: tourToken('dialog-fg') }}
+                >
                     {scene.reason}
                 </Text>
             ) : null}
@@ -580,7 +749,8 @@ export interface TourIntroView {
 
 /**
  * The opening page: the tour's title (the card's heading), its summary, its length, its cast, the app's text, and the
- * kit's line on how a tour works. Its Start is the bar's Next; Esc is the guard's prompt, as on every stage card.
+ * kit's line on how a tour works. The bar's Next starts the tour, labelled Start (safeinsights/sssb#664); Esc is the
+ * guard's prompt, as on every stage card.
  */
 export function TourIntroCard({
     title,
@@ -588,32 +758,11 @@ export function TourIntroCard({
     text,
     steps,
     cast,
-    onStart,
-    startDisabled,
     onEscape,
-}: TourIntroView & { onStart: () => void; startDisabled: boolean; onEscape: () => void }) {
+}: TourIntroView & { onEscape: () => void }) {
     const t = useTranslations('simulator')
     return (
-        <TourDialog
-            testId="tour-intro"
-            heading={title}
-            zIndex={STAGE_Z}
-            onEscape={onEscape}
-            actions={
-                <Button
-                    size="xs"
-                    data-testid="tour-intro-start"
-                    data-autofocus
-                    data-disabled={startDisabled}
-                    aria-disabled={startDisabled}
-                    onClick={() => {
-                        if (!startDisabled) onStart()
-                    }}
-                >
-                    {t('tourIntroStart')}
-                </Button>
-            }
-        >
+        <TourDialog testId="tour-intro" heading={title} zIndex={STAGE_Z} onEscape={onEscape}>
             <Text size="sm" style={{ color: tourToken('dialog-muted') }}>
                 {summary}
             </Text>
@@ -771,28 +920,11 @@ export function StageJob({ job, labelledBy }: { job: WorldJobLike; labelledBy?: 
     )
 }
 
-/**
- * The job card (`showJob`), on the shield's layer like the cast switcher. `actions` is the stage's Continue button
- * (the overlay builds it for every card: ./tour-overlay.tsx).
- */
-export function TourJobCard({
-    job,
-    actions,
-    onEscape,
-}: {
-    job: WorldJobLike
-    actions: ReactNode
-    onEscape: () => void
-}) {
+/** The job card (`showJob`), on the shield's layer like the cast switcher. The bar's Next moves on from it. */
+export function TourJobCard({ job, onEscape }: { job: WorldJobLike; onEscape: () => void }) {
     const t = useTranslations('simulator')
     return (
-        <TourDialog
-            testId="tour-stage-job-card"
-            heading={t('tourJobTitle')}
-            zIndex={STAGE_Z}
-            onEscape={onEscape}
-            actions={actions}
-        >
+        <TourDialog testId="tour-stage-job-card" heading={t('tourJobTitle')} zIndex={STAGE_Z} onEscape={onEscape}>
             <StageJob job={job} />
         </TourDialog>
     )

@@ -15143,6 +15143,90 @@ demo mounts its actors inline, never installs it, and ships none of it.
 - **S2a's notes, rechecked on the merged base:** `use-tours.tsx` is still the engine's one entry from outside `tour/`
   (`shell.tsx`, `simulator-host.tsx`), and `ToursHandle` keeps its four fields.
 
+## The tour bar alone moves a tour (2026-12-14, `tour-changes/s2-bar-alone`)
+
+safeinsights/sssb#664, S2 of the `int-tour-changes` plan. The opening page, the switch scene and the stage cards lost
+their buttons (`tour-intro-start`, `tour-scene-continue`, `tour-stage-continue`); the guard's prompt keeps its two. The
+bar's Next says what comes next, takes the focus when a card comes up, and is described by the card's heading and text.
+A press on a card or its backdrop raises the prompt. `TourStep.nextKey` and `TourIntro.nextKey` are new (the block S3
+adds word for word); `simulator.tourStageContinue` is gone.
+
+- **A stage card is told so by a React context, not a prop.** The overlay wraps the opening page, the cast switcher
+  and a show action's card in `StageCardContext` (./tour-stage.tsx), and `TourDialog` reads it: with it the card is no
+  modal (no trap, no `aria-modal`, no focus handed back), a stray press asks, Enter is Next, and its heading and text
+  carry the ids Next is described by. Without it (the guard's prompt) it is the modal it was.
+    - Rejected: a `modal` prop and the handlers passed down by each card. The email and actor cards would have had to
+      forward them, and those files are S6's in this wave; the context leaves them untouched (the overlay passes them
+      `actions={null}`).
+    - A stage card is not wrapped in Mantine's `FocusTrap` at all (the trap takes its child's ref: below).
+- **A step's own label wins over Finish.** The order is the plan's: the opening page's (`intro.nextKey`, else the kit's
+  Start), a step's `nextKey`, Finish on the last step, else Next. An app that names its last Next has said what it does.
+    - Rejected: Finish on the last step whatever the step says.
+- **Next holds its width with a sizer**: the label and every label the tour can say, as hidden `span` buttons in the
+  same grid cell, `aria-hidden` and `inert`. Next's own text stays its label, so a spec's `toHaveText` reads one word.
+- **What counts as a stray press.** A click on the card or its backdrop asks, except a press that went down on the card
+  and travelled more than 6 px (a drag: a selection, a touch scroll), one that ends a text selection in the card (a
+  shift-press, or the second press of a double, `detail > 1`), and one on a scrollbar of the box it landed on. A wheel
+  scroll is no press at all.
+    - A press on the card waits `DOUBLE_PRESS_MS` (300) before it asks, and a second press in that time cancels it:
+      otherwise the first press of a double-click would raise the prompt before the word was selected. A press on the
+      backdrop, which holds nothing to select, asks at once. (Review round 2; the first draft let the first press ask.)
+- **Focus.** A stage card that scrolls is a Tab stop (`tabindex="0"`, measured with a `ResizeObserver`); one that does
+  not has no `tabindex`, so a press on it leaves the focus on the bar. `cycleTourFocus` keeps Tab inside a dialog only
+  when it is a modal, so with a card up Tab goes round the card's scroll region and the bar. Esc on the bar asks while a
+  card is up; with none up the bar's Esc does what it did (nothing).
+    - Rejected: Esc on the bar asking at all times. That changes the bar outside this issue.
+    - Next keeps `loading` while an advance runs, which Mantine draws as `disabled`, so the focus cannot rest on it
+      then; the overlay gives it back to Next when the advance ends if it fell to the page. Enter on a card does
+      nothing while an advance runs, as Next does not. Rejected: an `aria-disabled` Next, which Mantine's `loading`
+      does not offer.
+    - `Presence`'s focus return now looks for a modal only (`[aria-modal="true"]`): a stage card returning before it
+      went leaves the focus to the overlay, which gives it to Next.
+- **A spec reads a waiting scene** from `data-waiting="true"` on `tour-scene-reason`, in place of its old button.
+- **The showcase's proof** is the ticket tour's switch scene: `nextKey: 'tours.ticketStep1Next'`, "Become Dana" and
+  "Convertirte en Dana" (19 letters, near the 20 that share a phone's bar with Exit and Back). Step 1's narration names
+  it in both languages.
+- **`tour-cards.spec.ts`.** Its "Continue is in view" test now holds the email card above the bar with no button and
+  the focus on Next, at the same six sizes. Its foot test lost the actions row. Without that row the email card fits at
+  1024 by 600, so the scrolling-card test runs at 390 by 844 and 360 by 640, and now holds that the card is a Tab stop
+  the keyboard scrolls.
+- **Sizes.** Measured on this branch over fd40226d: the showcase's demo 1149854 before and 1152412 after (2558 more,
+  under the 1161000 budget); the starter's 970072 before and 970009 after (63 less: only the catalog key reaches it).
+  After the review rounds, over `int-tour-changes` at 329c7435 (S1 and S3 merged): the showcase's 1150268 before and
+  1154040 after (3772 more, above the plan's 2.5 KB estimate: the focus and press handling the rounds added; 6960 left
+  under the budget, which S7 raises); the starter's 970244 before and 970081 after.
+- **Review round 1 (Opus) fixes.** While a card is up, a focus that falls to the page (a press on a card that is no Tab
+  stop, a field the ghost typed in and let go) goes back to Next once the pointer is up, from a `focusout` and
+  `pointerup` listener the overlay holds; a press still down is left alone, so a selection the viewer drags is theirs. A
+  card that comes up leaves the focus where it is if it is on a control of the bar (Enter on Exit must not become Next).
+  The prompt's focus hand-back skips a focus put somewhere since, a stage card, and what the shield hides.
+    - Rejected: refocusing Next on `focusout` at once, which would pull the focus during a drag-selection.
+- **Review round 2 (Opus) fixes.** While the prompt is up, neither the bar's Next nor Enter on a card moves the tour
+  (the keyboard could still reach Next behind the prompt). A prompt raised again while it fades takes the focus back
+  from wherever it is outside it, not only from the page. A held Esc's repeats neither close the prompt nor raise it
+  again. A press with no release the page hears (a context menu, a drag out, the window left) no longer stops the
+  focus coming back to Next.
+- **Review round 3 (Opus) fixes**, all three low: a card press's late ask is dropped once the story has moved on (a
+  Next, a step, another card) or is busy (an advance, a prompt raised another way, such as the browser's Back, whose
+  reason it would otherwise overwrite), which the overlay passes in the context as `story` and `busy`; a backdrop press
+  cancels a card press still waiting, so one press sequence asks once; and while the tour is derailed Next says Next,
+  since it brings the story back rather than doing the step's own action. Round 3 found nothing at medium or above,
+  so the code rounds end there.
+- **The card's ref was always empty under the trap.** Mantine's `FocusTrap` clones its child with its own ref, so on
+  fd40226d the card's entrance and the prompt's keep-focus effect never ran. The ref now goes to the trap as `innerRef`.
+  The entrance is removed rather than switched on, so this slice adds no motion: switched on, it shows the actor card
+  at 0.98 scale for two frames at Fast, which `tour-actor.spec.ts`'s #675 check catches. Whether a card should have
+  one is safeinsights/sssb#749, with the card fades of #674.
+- **On S1's spec helpers** (`support/tours.ts`). `tour-start.spec.ts` and `tour-cards.spec.ts` use them;
+  `tour-bar-alone.spec.ts` uses `onStep` and `expectNoMisses` but keeps its own start, because `startTour` presses
+  through the opening page that spec checks, and it turns "Show tour problems" on as it starts (the shield keeps the
+  panel out of `expectNoMisses`' reach later). `tour-cards.spec.ts` checks misses only at 720 px and wider: at 390 and
+  360 the ticket tour's step 2 light misses as covered, on fd40226d's engine too (safeinsights/sssb#747).
+- **Gate probe.** The new `tour-bar-alone.spec.ts` was run against the engine of fd40226d (its three files and the
+  catalogs put back): all five tests failed (a button in the card, Next's label). Restored, they pass. Run again after
+  the review rounds, against `int-tour-changes` at 329c7435's kit and showcase sources: five failed (four on a button
+  in the card, one on Next's label); restored, five passed.
+
 ## The header's name goes home through a handler; the demo's security screen takes `homeHref` (2026-12-14, `tour-changes/s8-home-links`)
 
 safeinsights/sssb#738 and #737 (S8 of the `int-tour-changes` plan).

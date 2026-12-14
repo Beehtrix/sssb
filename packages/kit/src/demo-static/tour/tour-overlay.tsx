@@ -2,7 +2,7 @@
 
 import { Box, Button, Group, Stack, Text, UnstyledButton } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
+import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { TourSpeedControl } from '../../components/simulator/tours-app'
 import type { TourMiss } from './contracts'
 import { cancellable, CURSOR_ID, CURSOR_RING_ID } from './driver'
@@ -14,6 +14,8 @@ import { colorAlpha, tourToken } from './tokens'
 import {
     type CastStageView,
     PROMPT_Z,
+    StageCardContext,
+    type StageCardRole,
     type StageCardView,
     stopPress,
     stopPressKeepFocus,
@@ -40,6 +42,11 @@ import {
  * never lifted, the dim has a hole where it is), shield 1190, bar 1200, guard prompt 1250, cursor 1300. The cursor stays
  * above the bar so it can visibly travel over it.
  *
+ * THE BAR ALONE MOVES A TOUR (safeinsights/sssb#664): no stage card has a button. The bar's Next says what comes next
+ * (`nextLabel`), held at the width of the tour's longest label so Back never moves; it takes the focus when a card
+ * comes up (unless the focus is on another of the bar's controls), and is described by that card's heading and text. A stray press on a card asks (./tour-stage.tsx,
+ * `StageCardContext`), and Esc on the bar asks while a card is up. The guard's prompt is the one modal.
+ *
  * THE CARDS FADE (safeinsights/sssb#632): the cast switcher, the opening page, a stage card and the guard's prompt fade
  * in with their backdrop, and fade out the same way, kept on screen (inert) while they go (`Presence`), with the
  * spotlight's timing.
@@ -64,6 +71,13 @@ export interface TourOverlayProps {
     narration: ReactNode
     /** An `advance` script is mid-flight — the buttons lock so a double Next cannot skip a beat. */
     advancing: boolean
+    /**
+     * What Next says (safeinsights/sssb#664): the engine's Start, a step's own label, Finish, or Next (and Next while the
+     * tour is derailed). Without it, Next, or Finish on the last step.
+     */
+    nextLabel?: string | undefined
+    /** Every label Next can say in this tour: Next is held at the width of the longest, so the buttons never move. */
+    nextLabels?: readonly string[] | undefined
     /** Whether a spotlight is asked for and its target exists (the light itself, and its motion, is ./spotlight.tsx's). */
     spotlit: boolean
     /** Targets the CURRENT step has asked for and not found. The bar always counts them (`data-step-misses`, which the
@@ -100,14 +114,13 @@ export interface TourOverlayProps {
      *  runs. */
     speed: TourSpeed
     onSpeedChange: (value: TourSpeed) => void
-    /** The cast switcher, while a `switchTo` is on stage: its tiles, the pick, and a switch scene's reason. A waiting
-     *  scene's Continue is `onNext`. */
+    /** The cast switcher, while a `switchTo` is on stage: its tiles, the pick, and a switch scene's reason. */
     cast: CastStageView | null
-    /** The tour's opening page, while it is up. Its Start is `onNext`. */
+    /** The tour's opening page, while it is up. */
     intro: TourIntroView | null
-    /** A show action's card (`showEmail`, `showJob`, `showActor`), while it is on stage. Its Continue is `onNext`. */
+    /** A show action's card (`showEmail`, `showJob`, `showActor`), while it is on stage. */
     card: StageCardView | null
-    /** Esc on a stage card: the guard's prompt, as anywhere else in a tour. */
+    /** Esc on a stage card or on the bar while one is up, and a stray press on a card: the guard's prompt. */
     onStageEscape: () => void
     /** The bar's Simulator button, for a tour that hides the pill: opens or closes the panel. */
     onToggleSimulator?: (() => void) | undefined
@@ -130,39 +143,30 @@ export interface TourOverlayProps {
 const VEIL_Z = 1195
 
 /**
- * A show action's card, on the shield's layer like the cast switcher: the email, job or actor card, with the stage's
- * Continue button (the bar's Next) and Esc as the guard's prompt.
+ * A show action's card, on the shield's layer like the cast switcher: the email, job or actor card, with no button
+ * (the bar's Next moves on, safeinsights/sssb#664) and Esc as the guard's prompt.
  */
-function TourStageCard({
-    card,
-    onContinue,
-    continueDisabled,
-    onEscape,
-}: {
-    card: StageCardView
-    onContinue: () => void
-    continueDisabled: boolean
-    onEscape: () => void
-}) {
-    const t = useTranslations('simulator')
-    const actions = (
-        <Button
-            size="xs"
-            data-testid="tour-stage-continue"
-            data-autofocus
-            data-disabled={continueDisabled}
-            aria-disabled={continueDisabled}
-            onClick={() => {
-                if (!continueDisabled) onContinue()
-            }}
-        >
-            {t('tourStageContinue')}
-        </Button>
-    )
+function TourStageCard({ card, onEscape }: { card: StageCardView; onEscape: () => void }) {
     // The whole view, so a card can show every string the engine resolved for it.
-    if (card.variant === 'email') return <TourEmailCard {...card} actions={actions} onEscape={onEscape} />
-    if (card.variant === 'job') return <TourJobCard job={card.job} actions={actions} onEscape={onEscape} />
-    return <TourActorCard {...card} actions={actions} onEscape={onEscape} />
+    if (card.variant === 'email') return <TourEmailCard {...card} actions={null} onEscape={onEscape} />
+    if (card.variant === 'job') return <TourJobCard job={card.job} onEscape={onEscape} />
+    return <TourActorCard {...card} actions={null} onEscape={onEscape} />
+}
+
+/** Whether the focus is nowhere a viewer can see or use: on the page itself, or in something fading out (inert). */
+function focusLost(): boolean {
+    const focused = document.activeElement
+    return focused === null || focused === document.body || focused.closest('[inert]') !== null
+}
+
+/** Which stage card is up, as a key that changes when another one comes up: the cast scene's pick, a card's row. */
+function stageKey(intro: TourIntroView | null, cast: CastStageView | null, card: StageCardView | null): string | null {
+    // The one on top: a card is drawn after the opening page, which is drawn after the cast switcher.
+    if (card)
+        return `card:${card.variant}:${card.variant === 'email' ? card.email.id : card.variant === 'job' ? card.job.id : ''}`
+    if (intro) return 'intro'
+    if (cast) return `cast:${cast.target}`
+    return null
 }
 
 /** The narrowest viewport the bar has room for its speed control in, beside its buttons. */
@@ -221,9 +225,9 @@ export const CLEARANCE_PROPERTY = '--sssb-tour-clearance'
 
 /**
  * Keep what `value` shows on screen while it fades out, and fade it in when it comes: a card (or the prompt) is a
- * `TourDialog`, whose backdrop is the one element under this wrapper, so the fade is that backdrop's opacity; the card's
- * own entrance inside it is the dialog's. While it goes the copy is inert: no focus, no press, nothing for a reader.
- * A new value while one goes replaces it at once. Where the fade would not be seen (reduced motion, Fast), it goes at once.
+ * `TourDialog`, whose backdrop is the one element under this wrapper, so the fade is that backdrop's opacity; the
+ * dialog itself has no entrance of its own (safeinsights/sssb#749). While it goes the copy is inert: no focus, no
+ * press, nothing for a reader. A new value while one goes replaces it at once. Where the fade would not be seen (reduced motion, Fast), it goes at once.
  */
 export function Presence<T>({ value, children }: { value: T | null; children: (value: T) => ReactNode }) {
     // The last value shown, and whether it is on its way out.
@@ -267,13 +271,16 @@ export function Presence<T>({ value, children }: { value: T | null; children: (v
         const was = wasLeavingRef.current
         wasLeavingRef.current = leaving
         if (!was || leaving || !present) return
-        const focused = document.activeElement
-        if (focused && focused !== document.body) return
-        // The dialog's own first choice (its `data-autofocus` button), else the dialog itself.
+        // Only a modal's: a stage card leaves the focus to the bar (safeinsights/sssb#664), whose Next the overlay gives
+        // it. A modal takes it from wherever it is outside (the overlay gave it to Next as the modal faded), or the
+        // viewer's keys would act behind it.
         const wrap = wrapRef.current
+        const modal = '[role="dialog"][aria-modal="true"]'
+        const focused = document.activeElement
+        if (!wrap?.querySelector(modal) || (focused && wrap.contains(focused))) return
+        // The dialog's own first choice (its `data-autofocus` button), else the dialog itself.
         const target =
-            wrap?.querySelector<HTMLElement>('[role="dialog"] [data-autofocus]') ??
-            wrap?.querySelector<HTMLElement>('[role="dialog"]')
+            wrap?.querySelector<HTMLElement>(`${modal} [data-autofocus]`) ?? wrap?.querySelector<HTMLElement>(modal)
         target?.focus({ preventScroll: true })
     }, [leaving, present])
 
@@ -377,6 +384,8 @@ export function TourOverlay({
     total,
     narration,
     advancing,
+    nextLabel,
+    nextLabels,
     spotlit,
     misses,
     showProblems,
@@ -439,6 +448,93 @@ export function TourOverlay({
     const reducedMotion = usePrefersReducedMotion()
     const preparingBarRef = useRef<HTMLDivElement | null>(null)
     usePublishedClearance(preparingBarRef, preparing && !active)
+
+    // The stage cards' part (./tour-stage.tsx, `StageCardContext`): each kind its own ids, so a card fading out and the
+    // next coming up never share one.
+    const stageId = useId()
+    const upKey = active ? stageKey(intro, cast, card) : null
+    // Where the story is, for a card's press that asks late (`StageCardRole.story`): each Next the bar or a card takes
+    // counts, and so do the step and the card.
+    const [nexts, setNexts] = useState(0)
+    const pressNext = () => {
+        setNexts((count) => count + 1)
+        onNext()
+    }
+    const stageRole = (kind: string): StageCardRole => ({
+        headingId: `${stageId}${kind}-heading`,
+        bodyId: `${stageId}${kind}-body`,
+        onAsk: onStageEscape,
+        // Enter on a card is Next, and moves nothing while an advance runs or the prompt is up, as Next itself does not.
+        onNext: () => {
+            if (!advancing && !guardPrompt) pressNext()
+        },
+        story: `${upKey}|${stepIndex}|${nexts}`,
+        busy: advancing || guardPrompt,
+    })
+    const upKind = upKey?.split(':')[0] ?? null
+    const upRole = upKind === null ? null : stageRole(upKind)
+
+    // The focus is the bar's while a stage card is up (safeinsights/sssb#664): Next takes it when a card comes up, and
+    // again when it fell to the page meanwhile (Next was busy) or is left in the prompt as it fades (inert) after a press
+    // on the card took it to the page. The prompt holds its own while it is up.
+    const nextRef = useRef<HTMLButtonElement | null>(null)
+    const focusedKey = useRef<string | null>(null)
+    useEffect(() => {
+        const cameUp = upKey !== focusedKey.current
+        focusedKey.current = upKey
+        if (upKey === null || guardPrompt) return
+        const focused = document.activeElement
+        // A control of the bar the viewer is on keeps it: their Enter there must not become Next.
+        if (focused && barRef.current?.contains(focused)) return
+        if (!cameUp && !focusLost()) return
+        nextRef.current?.focus({ preventScroll: true })
+    }, [upKey, guardPrompt, advancing])
+
+    useEffect(() => {
+        // While a card is up, a focus that falls to the page (a press on a card that is no Tab stop, a field the ghost
+        // typed in and let go) goes back to Next, once any press is over: a selection the viewer is dragging is theirs.
+        if (upKey === null || guardPrompt) return
+        let pressing = false
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const reclaim = () => {
+            clearTimeout(timer)
+            timer = setTimeout(() => {
+                if (!pressing && focusLost()) nextRef.current?.focus({ preventScroll: true })
+            }, 0)
+        }
+        const down = () => {
+            pressing = true
+        }
+        const up = () => {
+            pressing = false
+            reclaim()
+        }
+        // Capture on the document: the shield and the cards stop a press before it bubbles that far. A press can end
+        // with no release the page hears (a context menu took it, a drag left, the window lost the focus).
+        const ends = ['pointerup', 'pointercancel', 'contextmenu', 'dragend'] as const
+        document.addEventListener('focusout', reclaim, true)
+        document.addEventListener('pointerdown', down, true)
+        for (const kind of ends) document.addEventListener(kind, up, true)
+        window.addEventListener('blur', up)
+        return () => {
+            clearTimeout(timer)
+            document.removeEventListener('focusout', reclaim, true)
+            document.removeEventListener('pointerdown', down, true)
+            for (const kind of ends) document.removeEventListener(kind, up, true)
+            window.removeEventListener('blur', up)
+        }
+    }, [upKey, guardPrompt])
+
+    function onBarKeyDown(event: KeyboardEvent<HTMLElement>) {
+        // Esc on the bar asks while a card is up, as it does on the card; a held Esc's repeats do not ask again.
+        if (event.key !== 'Escape' || upKey === null || guardPrompt) return
+        event.preventDefault()
+        event.stopPropagation()
+        if (!event.repeat) onStageEscape()
+    }
+
+    const shownLabel = nextLabel ?? (stepIndex >= total - 1 ? t('tourFinish') : t('tourNext'))
+    const sizerLabels = [...new Set([shownLabel, ...(nextLabels ?? [])])]
 
     return (
         <>
@@ -533,27 +629,23 @@ export function TourOverlay({
             {/* The stage (safeinsights/sssb#522): a card on the shield's layer. Esc there is the guard's prompt. */}
             <Presence value={active ? cast : null}>
                 {(shown) => (
-                    <TourCastStage
-                        {...shown}
-                        onContinue={onNext}
-                        continueDisabled={advancing}
-                        onEscape={onStageEscape}
-                    />
+                    <StageCardContext.Provider value={stageRole('cast')}>
+                        <TourCastStage {...shown} onEscape={onStageEscape} />
+                    </StageCardContext.Provider>
                 )}
             </Presence>
             <Presence value={active ? intro : null}>
                 {(shown) => (
-                    <TourIntroCard {...shown} onStart={onNext} startDisabled={advancing} onEscape={onStageEscape} />
+                    <StageCardContext.Provider value={stageRole('intro')}>
+                        <TourIntroCard {...shown} onEscape={onStageEscape} />
+                    </StageCardContext.Provider>
                 )}
             </Presence>
             <Presence value={active ? card : null}>
                 {(shown) => (
-                    <TourStageCard
-                        card={shown}
-                        onContinue={onNext}
-                        continueDisabled={advancing}
-                        onEscape={onStageEscape}
-                    />
+                    <StageCardContext.Provider value={stageRole('card')}>
+                        <TourStageCard card={shown} onEscape={onStageEscape} />
+                    </StageCardContext.Provider>
                 )}
             </Presence>
 
@@ -643,6 +735,7 @@ export function TourOverlay({
                     onPointerDown={stopPress}
                     onMouseDown={stopPressKeepFocus}
                     onTouchStart={stopPress}
+                    onKeyDown={onBarKeyDown}
                     style={oneRow ? barStyle : stackedBarStyle}
                 >
                     {/* What the step says besides its narration, above the bar rather than in it: the bar does not grow for it. */}
@@ -764,9 +857,37 @@ export function TourOverlay({
                             >
                                 {t('tourBack')}
                             </Button>
-                            <Button size="xs" data-testid="tour-next" loading={advancing} onClick={onNext}>
-                                {stepIndex >= total - 1 ? t('tourFinish') : t('tourNext')}
-                            </Button>
+                            {/* Next and, in the same grid cell, every label it can say, out of sight: the cell is as wide
+                                as the widest, so the bar's buttons never move as the label changes (safeinsights/sssb#664). */}
+                            <Box style={{ display: 'inline-grid', flexShrink: 0 }}>
+                                <Box
+                                    aria-hidden="true"
+                                    inert
+                                    data-testid="tour-next-sizer"
+                                    style={{ gridArea: '1 / 1', display: 'grid', visibility: 'hidden' }}
+                                >
+                                    {sizerLabels.map((label) => (
+                                        <Button key={label} component="span" size="xs" style={{ gridArea: '1 / 1' }}>
+                                            {label}
+                                        </Button>
+                                    ))}
+                                </Box>
+                                <Button
+                                    ref={nextRef}
+                                    size="xs"
+                                    data-testid="tour-next"
+                                    loading={advancing}
+                                    // Behind the prompt it moves nothing: the focus can be left on it there for a moment
+                                    // (a prompt raised again as it faded), and Enter would press it.
+                                    onClick={() => {
+                                        if (!guardPrompt) pressNext()
+                                    }}
+                                    aria-describedby={upRole ? `${upRole.headingId} ${upRole.bodyId}` : undefined}
+                                    style={{ gridArea: '1 / 1' }}
+                                >
+                                    {shownLabel}
+                                </Button>
+                            </Box>
                         </Group>
                     </Group>
                 </Box>
