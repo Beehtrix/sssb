@@ -436,6 +436,45 @@ describe('the covered check', () => {
         await until(() => report.mock.calls.length > 0)
         expect(report).toHaveBeenCalledWith('covered')
     })
+
+    it("looks again while a dialog's exit still covers the target, and reports nothing once it lifts (safeinsights/sssb#767)", async () => {
+        // A Back replay reaches the step's light a few ms after the Next that closed a dialog: its overlay fades out over
+        // the target for a couple of hundred ms (a Mantine Modal's exit), then leaves the page.
+        setDriverSpeed(0.001)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60), { 'data-testid': 'lit' })
+        const overlay = placed(() => rectOf(0, 0, 768, 1024))
+        document.elementsFromPoint = () => (overlay.isConnected ? [overlay, target] : [target])
+        setTimeout(() => overlay.remove(), 250)
+        const report = vi.fn()
+        lightTarget(target, report)
+        const settled = lightSettled('[data-testid="lit"]', lightSettleCapMs())
+        let done = false
+        void settled.then(() => {
+            done = true
+        })
+        await until(() => done || report.mock.calls.length > 0)
+        // It settled, and only once the dialog had gone: a light-first step's script goes on with the target in view.
+        expect(report).not.toHaveBeenCalled()
+        expect(done).toBe(true)
+        expect(overlay.isConnected).toBe(false)
+    })
+
+    it('still reports a target the app keeps covered, once its looks have run out', async () => {
+        setDriverSpeed(0.001)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60))
+        const cover = placed(() => rectOf(0, 0, 768, 1024))
+        document.elementsFromPoint = () => [cover, target]
+        const report = vi.fn()
+        const startedAt = Date.now()
+        lightTarget(target, report)
+        await until(() => report.mock.calls.length > 0, 5_000)
+        expect(report).toHaveBeenCalledWith('covered')
+        expect(report).toHaveBeenCalledTimes(1)
+        // Not at once: the cover had its chance to lift.
+        expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1_000)
+    })
 })
 
 describe('what keeps a lit target from view (safeinsights/sssb#667)', () => {
