@@ -9,8 +9,8 @@ import * as driver from './driver'
 import { useSpotlight } from './spotlight'
 import { startTour, useCanStartTour } from './start-tour'
 import type { StageCardView } from './tour-stage'
-import type { TourStep } from './contracts'
-import { type TourStageSource, upcomingStage, useTours, type ToursHandle } from './use-tours'
+import type { TourAction, TourStep } from './contracts'
+import { holdOnNext, type TourStageSource, upcomingStage, useTours, type ToursHandle } from './use-tours'
 
 /**
  * Scenes and start (safeinsights/sssb#620, #527): a tour's opening page, a switch told as a step of its own, the light
@@ -1056,6 +1056,31 @@ describe('useTours, the words and the backdrop of a switch scene (safeinsights/s
         })
         await until(() => step() === '1' && byTestId('tour-stage-backdrop') === null)
         expect(byTestId('tour-stage-backdrop')).toBeNull()
+    })
+})
+
+describe('holdOnNext: what the backdrop holds for when Next takes a card down', () => {
+    const card = { textKey: 'x', script: [['showEmail', { to: 'p' }]] } as TourStep
+    const plain = { textKey: 'x', script: [['click', '#go']] } as TourStep
+    it.each([
+        ['no advance, a card next', undefined, card, { now: 'card', afterCast: 'card' }],
+        ['no advance, nothing next', undefined, plain, { now: null, afterCast: null }],
+        ['no advance, the last step', undefined, undefined, { now: null, afterCast: null }],
+        ['an advance that clicks first', [['click', '#go']], card, { now: null, afterCast: null }],
+        // The switcher is a card of the advance's own: it is held for, then what the next step opens with.
+        ['a quick switch, nothing after', [['switchTo', 'p']], plain, { now: 'scene', afterCast: null }],
+        ['a quick switch, then a card', [['switchTo', 'p']], card, { now: 'scene', afterCast: 'card' }],
+        [
+            'a switch and then a click',
+            [
+                ['switchTo', 'p'],
+                ['click', '#go'],
+            ],
+            card,
+            { now: 'scene', afterCast: null },
+        ],
+    ] as const)('%s', (_what, advance, after, hold) => {
+        expect(holdOnNext(advance as TourAction[] | undefined, after)).toEqual(hold)
     })
 })
 

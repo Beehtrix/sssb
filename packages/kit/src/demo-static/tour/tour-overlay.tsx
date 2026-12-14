@@ -494,7 +494,8 @@ export function TourOverlay({
               ? 'scene'
               : null
     const [backdrop, setBackdrop] = useState<StageKind | null>(onTop)
-    const wantBackdrop = onTop ?? (active && backdrop !== null ? stageHold : null)
+    // A hold keeps a card's or a scene's backdrop; the prompt's is not one a hold may take over, since no card was under it.
+    const wantBackdrop = onTop ?? (active && (backdrop === 'scene' || backdrop === 'card') ? stageHold : null)
     if (wantBackdrop !== backdrop) setBackdrop(wantBackdrop)
 
     // The focus is the bar's while a stage card is up (safeinsights/sssb#664): Next takes it when a card comes up, and

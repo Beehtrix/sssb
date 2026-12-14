@@ -15595,6 +15595,11 @@ avatar and tone the words rather than take an opacity.
   A hold keeps a backdrop that is up; it never brings one up by itself.
     - Rejected: a fixed linger after every card. It would dim the page over the cursor's first action whenever no card
       followed.
+    - An advance that opens with a switch holds for the switcher, a card of its own, and then for what the next step
+      opens with (`holdOnNext`); the prompt's backdrop is never one a hold takes over.
+    - Kept: a show action whose row never arrives keeps the held backdrop up, with no card on it, until its miss
+      (`EXPECT_TIMEOUT_MS`, 8 s). It is what holding costs while a slow host fetches the card; the page came back up in
+      that wait before.
 - **The prompt over a card adds no second dim.** The one backdrop rises to just under the prompt (over the card and the
   bar, as the prompt's own backdrop did) and takes `dialog-backdrop`; when the prompt goes, it drops back.
     - Rejected: leaving the backdrop under the card and the bar undimmed under the prompt. The prompt is the one modal,
@@ -15602,8 +15607,9 @@ avatar and tone the words rather than take an opacity.
 - **Defaults.** `scene-backdrop` reads `var(--sssb-tour-scene-backdrop, var(--sssb-tour-dialog-backdrop,
 rgba(16,30,42,0.62)))`, and `card-backdrop` the same chain with today's 0.45. The scene is darker: the person changes,
   not only the page.
-- **The cursor waits for a card to go.** The engine holds the cursor for the card's fade out each time it takes a card
-  down (`holdCursorFor`), and every move waits that out first, `CARD_EXIT_CAP_MS` (1 s, real time) at most. On Next the
+- **The cursor waits for a card to go.** The engine holds the cursor for the card's fade out each time it takes down a
+  card that was up (`holdCursorFor`), and every move waits that out first, `CARD_EXIT_CAP_MS` (1 s, real time) at most;
+  never while the script is fast-forwarded or replayed, where nothing fades. On Next the
   advance's own first pause already outlasts the fade; the wait matters after the switcher's pick, where the script went
   straight on.
     - Rejected: a handshake with the overlay's `Presence`. React commits the fade after the driver may already have

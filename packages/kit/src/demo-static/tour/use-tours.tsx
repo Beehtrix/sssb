@@ -816,6 +816,21 @@ interface CastStage {
     waiting?: boolean
 }
 
+/**
+ * What the backdrop holds for when Next takes a step's card down (safeinsights/sssb#674): `now`, as the advance begins,
+ * and `afterCast`, once a switcher the advance opens has gone. An advance that opens with a switch shows the switcher, a
+ * card of its own, first; after it, or with no advance at all, the next step's first card if nothing else moves the page
+ * before it (`upcomingStage`). An advance that does anything else first holds nothing: the viewer watches it.
+ */
+export function holdOnNext(
+    advance: readonly TourAction[] | undefined,
+    after: TourStep | undefined,
+): { now: 'scene' | 'card' | null; afterCast: 'scene' | 'card' | null } {
+    const quiet = !advance || advance.every((action) => action[0] === 'switchTo')
+    const afterCast = quiet && after ? upcomingStage(after, 0) : null
+    return { now: advance?.[0]?.[0] === 'switchTo' ? 'scene' : afterCast, afterCast }
+}
+
 /** A card is going: the cursor sets off only once it has faded (./driver.ts `holdCursorFor`, safeinsights/sssb#674). */
 function leaveStage() {
     holdCursorFor(motionMs(tourPace().cardFadeOutMs))
@@ -922,6 +937,10 @@ export function useTours(
     const holdStepRef = useRef(false)
     // A show action's card (`showEmail`, `showJob`, `showActor`), and the actor-log subscription an actor card holds.
     const [card, setCard] = useState<StageCard | null>(null)
+    // Whether a show action's card is up, as the engine last put it: only a card that was up has a fade to wait out.
+    const cardUpRef = useRef(false)
+    // What the backdrop holds for once the switcher an advance opened has gone (`holdOnNext`).
+    const afterCastHoldRef = useRef<'scene' | 'card' | null>(null)
     const actorLogOffRef = useRef<(() => void) | null>(null)
     // Each step's baseline (see StageBaseline), and the first step's read while its script waits on it.
     const baselinesRef = useRef<StageBaselines>({})
@@ -1198,7 +1217,8 @@ export function useTours(
         actorLogOffRef.current?.()
         actorLogOffRef.current = null
         setCard(null)
-        leaveStage()
+        if (cardUpRef.current) leaveStage()
+        cardUpRef.current = false
     }
 
     /**
@@ -1225,6 +1245,7 @@ export function useTours(
             shownActorsRef.current.actors.add(next.actor)
             setHoldTick((count) => count + 1)
         }
+        cardUpRef.current = true
         setCard(next)
     }
 
@@ -1234,6 +1255,7 @@ export function useTours(
         cancelSwitchRef.current = null
         setCastStage(null)
         setStageHold(null)
+        afterCastHoldRef.current = null
         closeCard()
     }
 
@@ -1334,7 +1356,8 @@ export function useTours(
                     ? { ...current, waiting: false }
                     : { target: person },
             )
-            setStageHold(null)
+            // The switcher is up: what the backdrop holds for now is what comes after it.
+            setStageHold(afterCastHoldRef.current)
             return { tile: `[data-testid="tour-cast-${person}"]`, ...(staged ? { staged } : {}) }
         },
         switchPerson: (person) => {
@@ -1795,11 +1818,11 @@ export function useTours(
         // longer waiting: the cursor picks its tile next.
         closeCard()
         setCastStage((current) => (current?.waiting ? { ...current, waiting: false } : current))
-        // The next step opens with a card, and nothing on the page moves first (no advance, or only this scene's pick):
-        // the backdrop stays up for it (safeinsights/sssb#674). Anything else to watch first, and it fades.
-        const after = tour.steps[idx + 1]
-        const quiet = !advance || advance.every((action) => action[0] === 'switchTo')
-        setStageHold(quiet && after ? upcomingStage(after, 0) : null)
+        // The backdrop stays up for the next card when nothing on the page moves first (`holdOnNext`, safeinsights/sssb#674):
+        // the switcher an advance opens with, and after it, or with no advance, the next step's first card.
+        const hold = holdOnNext(advance, tour.steps[idx + 1])
+        afterCastHoldRef.current = hold.afterCast
+        setStageHold(hold.now)
         // A step with no advance moves the resume marker on before it reads anything: a host that reloads while the read
         // is in flight (a server host whose navigation remounts the tour) then comes back on the next beat, with the
         // viewer's Next kept, rather than on this one with it lost. One that has an advance must not move it yet: the

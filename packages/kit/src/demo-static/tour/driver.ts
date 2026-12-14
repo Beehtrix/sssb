@@ -154,8 +154,9 @@ export function holdCursorFor(ms: number) {
     if (ms > 0) cursorHeldUntil = Math.max(cursorHeldUntil, Date.now() + ms)
 }
 
-/** Wait out a card's exit before the cursor moves, capped. */
+/** Wait out a card's exit before the cursor moves, capped; not while fast-forwarding or replaying, where nothing fades. */
 async function untilCardGone() {
+    if (typesAtOnce()) return
     const wait = Math.min(cursorHeldUntil - Date.now(), CARD_EXIT_CAP_MS)
     if (wait > 0) await realSleep(wait)
 }
@@ -545,7 +546,7 @@ async function showCardAction(ctx: ScriptContext, action: string, target: string
 }
 
 /**
- * Whether typing sets a field's whole value at once: the driver is fast-forwarding (Next pressed mid-type), or the speed
+ * Whether typing sets a field's whole value at once (and whether the cursor skips the wait for a leaving card): the driver is fast-forwarding (Next pressed mid-type), or the speed
  * is a replay's (Back runs a step again at a thousandth of its pace, safeinsights/sssb#670). Fast, Normal and Slow type
  * a character at a time, so a viewer sees a field that loads as you type at work.
  */

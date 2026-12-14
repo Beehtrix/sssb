@@ -838,6 +838,14 @@ describe('one backdrop, held between cards and coloured by their kind (safeinsig
         expect(backdrop()).toBeNull()
     })
 
+    it("does not hand the prompt's backdrop to a hold: with no card under the prompt, it goes when the prompt does", async () => {
+        // A step that opens with a card, entered with no backdrop up; the viewer raises the prompt before the card comes.
+        await render(<TourOverlay {...overlayProps({ stageHold: 'card', guardPrompt: true })} />)
+        expect(backdrop()!.getAttribute('data-kind')).toBe('dialog')
+        await render(<TourOverlay {...overlayProps({ stageHold: 'card' })} />)
+        expect(backdrop() === null || leaving()).toBe(true)
+    })
+
     it('never starts on a hold alone: with no card up, nothing dims', async () => {
         await render(<TourOverlay {...overlayProps({ stageHold: 'card' })} />)
         expect(backdrop()).toBeNull()

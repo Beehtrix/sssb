@@ -5,7 +5,8 @@ import { onStep } from './support/tours'
 
 /**
  * One backdrop held between the tour's cards, coloured by their kind (safeinsights/sssb#674, #678), read back from a
- * real browser at presentation speed (Normal), where the fades are seen. The backdrop is sampled on every frame:
+ * real browser at presentation speed (Normal), where the fades are seen. The backdrop is looked at on every frame, and
+ * every 5 ms between them:
  * - from the opening page into the first switch scene, two cards in a row, it never fades below full and never leaves;
  * - each kind shows its own token: the scene's, the email card's, and the guard's prompt's;
  * - raising the prompt over the email changes the kind under it: its colour moves from the card's to the dialog's
@@ -38,29 +39,50 @@ async function start(page: Page, speed: 'normal' | 'fast') {
     await expect(page.getByTestId('tour-intro')).toBeVisible()
 }
 
-/** Start sampling the backdrop on every frame: how many there are, its opacity (its own and its wrapper's) and colour. */
+/** One look at the backdrop: how many there are, its opacity and colour, and whether a card is up over it. */
+interface Sample {
+    count: number
+    opacity: number
+    colour: string
+    cardUp: boolean
+}
+
+/**
+ * Start looking at the backdrop on every frame, and every 5 ms between them: a headless browser can paint seldom, and
+ * the moment between two cards is short.
+ */
 async function sample(page: Page) {
     await page.evaluate(() => {
-        const frames: Array<{ count: number; opacity: number; colour: string }> = []
-        ;(window as unknown as { __frames: typeof frames }).__frames = frames
-        const tick = () => {
+        const frames: Sample[] = []
+        const state = window as unknown as { __frames: Sample[]; __stop?: boolean; __timer?: number }
+        state.__frames = frames
+        const look = () => {
             const all = document.querySelectorAll<HTMLElement>('[data-testid="tour-stage-backdrop"]')
             const one = all[0]
+            // A card is up while its dialog is in the page and not on its way out (inert while it fades).
+            const dialogs = [...document.querySelectorAll('[role="dialog"]')]
             frames.push({
                 count: all.length,
                 opacity: one ? Number(getComputedStyle(one).opacity) : 0,
                 colour: one ? getComputedStyle(one).backgroundColor : 'none',
+                cardUp: dialogs.some((dialog) => dialog.closest('[inert]') === null),
             })
-            if (!(window as unknown as { __stop?: boolean }).__stop) requestAnimationFrame(tick)
+        }
+        const tick = () => {
+            look()
+            if (!state.__stop) requestAnimationFrame(tick)
         }
         requestAnimationFrame(tick)
+        state.__timer = window.setInterval(look, 5)
     })
 }
 
-async function sampled(page: Page) {
+async function sampled(page: Page): Promise<Sample[]> {
     return page.evaluate(() => {
-        ;(window as unknown as { __stop: boolean }).__stop = true
-        return (window as unknown as { __frames: Array<{ count: number; opacity: number; colour: string }> }).__frames
+        const state = window as unknown as { __frames: Sample[]; __stop?: boolean; __timer?: number }
+        state.__stop = true
+        window.clearInterval(state.__timer)
+        return state.__frames
     })
 }
 
@@ -91,10 +113,11 @@ test('the backdrop stays at full strength from the opening page into the first s
     await page.getByTestId('tour-next').click()
     await expect(page.getByTestId('tour-scene-reason')).toHaveAttribute('data-waiting', 'true', { timeout: 30_000 })
     const frames = await sampled(page)
-    expect(frames.length, 'frames were sampled').toBeGreaterThan(10)
+    // Looks taken in the moment between the cards, neither one up: what the hold is for, so the test has seen it.
+    expect(frames.filter((frame) => !frame.cardUp).length, 'looks taken between the two cards').toBeGreaterThan(0)
     expect(
         frames.filter((frame) => frame.count !== 1),
-        'one backdrop, on every frame',
+        'one backdrop, on every look',
     ).toEqual([])
     expect(Math.min(...frames.map((frame) => frame.opacity)), 'never below full between the cards').toBe(1)
     expect(new Set(frames.map((frame) => frame.colour)), "the scene's colour throughout").toEqual(

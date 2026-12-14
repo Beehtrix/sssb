@@ -519,6 +519,26 @@ describe('the cursor and a card that is leaving (safeinsights/sssb#674)', () => 
         expect(await pressedAfterHold(900)).toBe(900 + 650 + 120)
     })
 
+    it('does not wait on a replay, which shows no card fading', async () => {
+        document.body.replaceChildren()
+        vi.useFakeTimers()
+        try {
+            setUp()
+            setDriverSpeed(0.001)
+            const target = placed(() => rectOf(300), { id: 'go' })
+            let pressAt = -1
+            target.addEventListener('click', () => (pressAt = Date.now()))
+            const start = Date.now()
+            holdCursorFor(900)
+            const done = runScript([['click', '#go']], () => undefined)
+            await vi.advanceTimersByTimeAsync(20_000)
+            await done
+            expect(pressAt - start).toBeLessThan(50)
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it('waits no longer than its cap, whatever a hold asks', async () => {
         // The script's first pause, then the move's wait, capped, then the rest and the press.
         expect(await pressedAfterHold(60_000)).toBe(350 + CARD_EXIT_CAP_MS + 650 + 120)
