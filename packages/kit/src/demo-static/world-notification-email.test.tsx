@@ -179,7 +179,13 @@ describe("the demo's notification email's one link", () => {
 
         const html = sent()[0]!.html
         expect(html).not.toContain('<script>')
-        expect(html).not.toMatch(/href="[^"]*"[^>]*>[^<]*<script/)
+        // Parsed, so the check holds whatever the markup's shape: no script element exists anywhere, and the link's
+        // address is one attribute value that carries the hostile text without it becoming markup.
+        const doc = new DOMParser().parseFromString(html, 'text/html')
+        expect(doc.querySelector('script')).toBeNull()
+        const links = doc.querySelectorAll('a')
+        expect(links).toHaveLength(1)
+        expect(links[0]!.getAttribute('href')).toContain('%3Cscript%3E')
         expect(html).toContain('&amp;y=2')
     })
 })

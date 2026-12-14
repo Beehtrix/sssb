@@ -2,19 +2,13 @@
 
 import { type RefObject, useEffect, useLayoutEffect, useRef } from 'react'
 
+import { prefersReducedMotion } from './pace'
+
 /** How far from the end still counts as the end, in px: a fractional scroll position never lands exactly on it. */
 const END_SLACK = 2
 
 /** Input that is the viewer's own: a smooth scroll the box is still making stops being "ours" the moment they act. */
 const VIEWER_INPUT = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
-
-function reducedMotion(): boolean {
-    return (
-        typeof window !== 'undefined' &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    )
-}
 
 /**
  * A log that follows its newest line (safeinsights/sssb#675): each time `latest` changes, the box scrolls to its end,
@@ -84,6 +78,6 @@ export function useFollowEnd(ref: RefObject<HTMLElement | null>, latest: string 
         }
         if (latest === before || !following.current) return
         scrolling.current = true
-        box.scrollTo({ top: box.scrollHeight, behavior: reducedMotion() ? 'auto' : 'smooth' })
+        box.scrollTo({ top: box.scrollHeight, behavior: prefersReducedMotion() ? 'auto' : 'smooth' })
     }, [ref, latest])
 }

@@ -1,4 +1,4 @@
-import { driverSpeed, tourPace } from './pace'
+import { driverSpeed, prefersReducedMotion, tourPace } from './pace'
 
 /**
  * REVEAL: bring what a tour is about to touch or light into view, the least it takes (safeinsights/sssb#618, #634).
@@ -29,12 +29,10 @@ export type RevealCover = 'bar' | 'header' | 'footer'
 
 /**
  * What a reveal found. `scrolled`: whether it moved anything. `coveredBy`: what still covers the target after the move
- * (null when it is in view), which the caller records as a miss worded by `coveredMiss`. `underBar` is
- * `coveredBy === 'bar'`, kept for callers that ask only about the bar.
+ * (null when it is in view), which the caller records as a miss worded by `coveredMiss`.
  */
 export interface RevealResult {
     scrolled: boolean
-    underBar: boolean
     coveredBy: RevealCover | null
 }
 
@@ -391,9 +389,10 @@ const SMOOTH_START_MS = 150
 /**
  * Wait for a scroll to come to rest: the target's rect still for two frames, or `scrollend`, or the real-time cap. A
  * smooth scroll may not move the page for its first frames, so until the rect has moved (or `SMOOTH_START_MS` has gone
- * by) neither stillness nor a `scrollend` (which may be another scroll's) counts.
+ * by) neither stillness nor a `scrollend` (which may be another scroll's) counts. Answers false when the cap ended the
+ * wait with the scroll still under way (a long smooth scroll on a slow machine), true otherwise.
  */
-async function settle(target: Element, smooth: boolean, hurry: () => boolean): Promise<void> {
+async function settle(target: Element, smooth: boolean, hurry: () => boolean): Promise<boolean> {
     const from = Date.now()
     const cap = from + tourPace().scrollSettle
     // Where it is, both ways: a reveal may move it only sideways.
@@ -416,14 +415,15 @@ async function settle(target: Element, smooth: boolean, hurry: () => boolean): P
         let still = 0
         while (!ended && Date.now() < cap) {
             // Hurried (Next fast-forwards the script) while a smooth scroll is under way: the caller jumps instead.
-            if (hurry()) return
+            if (hurry()) return true
             await nextFrame()
             const now = at()
             if (differs(now, first)) moved = true
             still = differs(now, last) ? 0 : still + 1
             last = now
-            if (still >= 2 && started()) return
+            if (still >= 2 && started()) return true
         }
+        return ended
     } finally {
         window.removeEventListener('scrollend', onEnd, { capture: true })
     }
@@ -451,10 +451,6 @@ function releaseMargins(el: HTMLElement) {
     margins.delete(el)
     el.style.scrollMarginTop = held.top
     el.style.scrollMarginBottom = held.bottom
-}
-
-function prefersReducedMotion(): boolean {
-    return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 }
 
 /** A little air between the target and what it is kept clear of. */
@@ -488,9 +484,10 @@ async function moveInto(
                 behavior,
             })
         move(instant ? 'auto' : 'smooth')
-        await settle(el, !instant, hurry)
-        // Hurried mid-scroll: jump to where the scroll was going, and settle that.
-        if (!instant && hurry()) {
+        const rested = await settle(el, !instant, hurry)
+        // Hurried mid-scroll, or still under way when the wait's cap ran out (a long smooth scroll on a slow machine):
+        // jump to where the scroll was going, and settle that, so what is judged is where the move ends, not a frame of it.
+        if (!instant && (hurry() || !rested)) {
             move('auto')
             await settle(el, false, () => false)
         }
@@ -511,7 +508,7 @@ async function moveInto(
 export async function reveal(target: Element, options: { instant?: () => boolean } = {}): Promise<RevealResult> {
     const rect = target.getBoundingClientRect()
     const hurry = options.instant ?? (() => false)
-    if (isRevealed(target)) return { scrolled: false, underBar: false, coveredBy: null }
+    if (isRevealed(target)) return { scrolled: false, coveredBy: null }
     if (inTourDialog(target)) {
         // Within its card only: the bar and the app's header are under the card, never over it.
         try {
@@ -520,7 +517,7 @@ export async function reveal(target: Element, options: { instant?: () => boolean
         } catch {
             // no layout engine: nothing moved
         }
-        return { scrolled: true, underBar: false, coveredBy: null }
+        return { scrolled: true, coveredBy: null }
     }
     // The move is sized by the two edges alone: an ancestor that clips the target moves with the scroll, so it
     // decides only whether the target is in view, never how far to scroll.
@@ -538,5 +535,5 @@ export async function reveal(target: Element, options: { instant?: () => boolean
     if (coverOf(target) && (bottom < edges.bottom - 0.5 || top > edges.top + 0.5))
         await moveInto(el, rect.height, freeBand(target), instant || hurry(), hurry)
     const coveredBy = coverOf(target)
-    return { scrolled: true, underBar: coveredBy === 'bar', coveredBy }
+    return { scrolled: true, coveredBy }
 }

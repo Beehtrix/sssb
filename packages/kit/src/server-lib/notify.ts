@@ -68,6 +68,21 @@ interface NotifyInput {
     actionUrl?: string
 }
 
+/** Kinds already warned about, so a bad `actionUrl` is said once per process rather than on every send. */
+const refusedActionUrlKinds = new Set<string>()
+
+/**
+ * A kind whose copy has a link was sent with an `actionUrl` that is not an absolute `http:` or `https:` URL: the email
+ * goes without its link, and the log says so once per kind (never the URL itself, which may carry a token).
+ */
+function warnRefusedActionUrl(kind: string) {
+    if (refusedActionUrlKinds.has(kind)) return
+    refusedActionUrlKinds.add(kind)
+    console.warn(
+        `SSSB notification "${kind}": its actionUrl is not an absolute http(s) URL without credentials, so the email has no link`,
+    )
+}
+
 /**
  * Fan ONE notification out to one recipient across their enabled channels (per-channel isolated).
  * INTERNAL — producers call the higher-level `notifyAdmins` / `notifyJobTerminal` below; a
@@ -113,7 +128,12 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<void> {
                 footer: t(`${FRAMEWORK_NOTIFICATION_NAMESPACE}.emailFooter`),
             }
             // The link, built as the static demo's twin builds it (`notificationEmailAction`): an absolute http(s) URL only.
-            const action = notificationEmailAction(copy, actionUrl, (key, values) => t(key, values))
+            const action = notificationEmailAction(
+                copy,
+                actionUrl,
+                (key, values) => t(key, values),
+                () => warnRefusedActionUrl(input.kind),
+            )
             // The app's template, if it registers one (`notificationEmailHtml`), makes the HTML part from escaped copy;
             // SSSB's template still makes the plain-text part, from the same copy.
             const html = appNotificationEmailHtml(
@@ -166,6 +186,8 @@ export async function notifyAdmins(
         kind: NotificationKind
         payload: NotificationPayload
         excludeUserId?: string
+        /** The email's link, for a kind whose copy has one (`NotifyInput.actionUrl`), the same for every admin. */
+        actionUrl?: string | undefined
     },
 ): Promise<number> {
     const admins = input.members.filter(
@@ -185,6 +207,7 @@ export async function notifyAdmins(
                 recipientName: admin.name ?? admin.email,
                 kind: input.kind,
                 payload: input.payload,
+                ...(input.actionUrl !== undefined && { actionUrl: input.actionUrl }),
             }),
         ),
     )
@@ -211,7 +234,7 @@ export async function notifyMember(
         payload: NotificationPayload
         excludeUserId?: string
         /** The email's link, for a kind whose copy has one (`NotifyInput.actionUrl`). */
-        actionUrl?: string
+        actionUrl?: string | undefined
     },
 ): Promise<boolean> {
     if (input.recipientUserId === input.excludeUserId) return false

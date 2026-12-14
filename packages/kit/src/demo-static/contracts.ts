@@ -227,9 +227,10 @@ export interface NotifyOptions {
     /**
      * The absolute `http:` or `https:` URL the email's one link goes to, for a kind whose copy has an `actionKey`: the
      * caller passes it, as the server's caller does, because the demo has no public origin of its own to build one from.
-     * Absent, or for a kind without an `actionKey`, or not an absolute http(s) URL: the email has no link.
+     * Absent, or for a kind without an `actionKey`, or not an absolute http(s) URL: the email has no link. The demo's
+     * Mail tab shows the link but cannot follow it, as the demo has no page at that address: it says so when pressed.
      */
-    actionUrl?: string
+    actionUrl?: string | undefined
 }
 
 /**

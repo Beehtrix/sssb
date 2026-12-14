@@ -681,7 +681,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   HTML-escaped, with the link (when there is one) an absolute `http:` or `https:` URL, escaped the same way: interpolate
   them as they are, never escape them again, and never build markup from anything else a person typed. Keep it pure (no
   React, no DOM, no I/O, not `async`), since the seam is bundled for the browser too. A template that throws, or returns
-  anything but a non-empty string, sends SSSB's template instead, with a warning in the server's log.
+  anything but a non-empty string, sends SSSB's template instead, with a warning in the server's log. A kind's link is
+  the absolute `http:` or `https:` URL its caller passes as `actionUrl` (`notifyMember` and `notifyAdmins` take one, and
+  the static demo's `world.notifyMemberOf` and `world.notifyAdminsOf` take it as a last `{ actionUrl }`); a relative
+  one, or one with a user name or password in it, is dropped, with a warning naming the kind.
 - Terms, privacy notice and copyright are yours: their text, any pages or settings for them, and the footer, in your own
   layout. SSSB's sign-in and invitation screens take them as an optional `legal` node, shown below the card: pass it
   wherever you render `SignInScreen`, `AcceptInviteScreen`, `AcceptInviteShell` or `AcceptInvitationPage`, in every branch of the page, and to

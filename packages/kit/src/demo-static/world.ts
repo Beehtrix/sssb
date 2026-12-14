@@ -586,7 +586,16 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 const footer = tNotifications('emailFooter')
                 // The email's one link (safeinsights/sssb#671), built as the server's send builds it from the URL its
                 // caller passes: the demo has no public origin, so a caller that wants a link names the URL itself.
-                const action = notificationEmailAction(copy, options?.actionUrl, (key, values) => tRoot(key, values))
+                const action = notificationEmailAction(
+                    copy,
+                    options?.actionUrl,
+                    (key, values) => tRoot(key, values),
+                    // As the server's send says it: the link the caller asked for is gone, and why.
+                    () =>
+                        console.warn(
+                            `SSSB notification "${kind}": its actionUrl is not an absolute http(s) URL without credentials, so the email has no link`,
+                        ),
+                )
                 // The app's template when it registers one (`notificationEmailHtml`), handed the same escaped copy as
                 // the server's send; else the hand-built twin of SSSB's.
                 const html =

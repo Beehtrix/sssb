@@ -421,14 +421,14 @@ describe('the light settles (safeinsights/sssb#668)', () => {
         expect(again.done).toBe(true)
     })
 
-    it('waits for what the selector matches, so a node the app replaced before the light found it still counts', async () => {
+    it('settles once the light is on an element that the selector matches', async () => {
         setDriverSpeed(0.02)
         await mountScrim()
-        // The element the step saw has gone; the light settles on its replacement, which the selector matches.
-        const replacement = placed(() => rectOf(120, 60), { 'data-testid': 'form' })
-        document.elementsFromPoint = () => [replacement]
+        // The light settles on an element the selector matches.
+        const lit = placed(() => rectOf(120, 60), { 'data-testid': 'form' })
+        document.elementsFromPoint = () => [lit]
         const settled = tracked(lightSettled('[data-testid="form"]', 10_000))
-        lightTarget(replacement, vi.fn())
+        lightTarget(lit, vi.fn())
         await until(() => settled.done)
         expect(settled.done).toBe(true)
     })
@@ -456,7 +456,7 @@ describe('the light settles (safeinsights/sssb#668)', () => {
         first.scrollIntoView = vi.fn() // never lands in view: its light never settles
         const second = placed(() => rectOf(120, 60), { class: 'row' })
         document.elementsFromPoint = () => [second]
-        const onSecond = tracked(lightSettled('[data-testid="none"]', 10_000))
+        const onNoMatch = tracked(lightSettled('[data-testid="none"]', 10_000))
         lightTarget(second, vi.fn())
         await until(() => scrim().getAttribute('data-shown') !== null)
         await act(() => sleep(400))
@@ -468,7 +468,7 @@ describe('the light settles (safeinsights/sssb#668)', () => {
         const onWay = tracked(lightSettled('.row', 150))
         await act(() => sleep(0))
         expect(onWay.done).toBe(false)
-        expect(onSecond.done).toBe(false)
+        expect(onNoMatch.done).toBe(false)
     })
 
     it('matches nothing for a selector the browser refuses, and so waits out its cap', async () => {
@@ -497,7 +497,7 @@ describe('the light settles (safeinsights/sssb#668)', () => {
         expect(report).toHaveBeenCalledWith('hidden')
     })
 
-    it('never settles with no scrim to show the light, so the cap must end the wait', async () => {
+    it("is not settled after 100 ms with no scrim to show the light, and the cap is the light's own waits summed", async () => {
         const target = placed(() => rectOf(120, 60), { 'data-testid': 'unshown' })
         const settled = tracked(lightSettled('[data-testid="unshown"]', 300))
         lightTarget(target, vi.fn())

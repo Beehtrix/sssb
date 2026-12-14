@@ -9,7 +9,7 @@ import type { WorldJobLike } from '../../components/simulator/jobs-app'
 import type { MailItem } from '../../components/simulator/mail-app'
 import { cancellable } from './driver'
 import { useFollowEnd } from './follow-end'
-import { driverSpeed } from './pace'
+import { driverSpeed, prefersReducedMotion, REDUCED_MOTION_QUERY } from './pace'
 import { tourToken } from './tokens'
 
 /**
@@ -39,23 +39,15 @@ export const PROMPT_Z = 1250
 /** Marks the tour's own controls (the bar, the report, a dialog): the keyboard guard leaves keys aimed at them alone. */
 export const TOUR_CONTROL_ATTR = 'data-tour-control'
 
-const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
-
-function readReducedMotion(): boolean {
-    return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        ? window.matchMedia(REDUCED_MOTION).matches
-        : false
-}
-
 /**
  * Whether the viewer asked for less motion. Read when the component first renders (a dialog only ever mounts on the
  * client, so its first frame already knows), and followed when it changes.
  */
-function usePrefersReducedMotion(): boolean {
-    const [reduced, setReduced] = useState(readReducedMotion)
+export function usePrefersReducedMotion(): boolean {
+    const [reduced, setReduced] = useState(prefersReducedMotion)
     useEffect(() => {
         if (typeof window.matchMedia !== 'function') return
-        const query = window.matchMedia(REDUCED_MOTION)
+        const query = window.matchMedia(REDUCED_MOTION_QUERY)
         const onChange = (event: MediaQueryListEvent) => setReduced(event.matches)
         query.addEventListener('change', onChange)
         return () => query.removeEventListener('change', onChange)
@@ -82,6 +74,17 @@ function swallow(event: SyntheticEvent) {
 export function stopPress(event: SyntheticEvent) {
     event.stopPropagation()
     event.nativeEvent.stopImmediatePropagation()
+}
+
+/**
+ * `stopPress`, and a pointer press on one of the bar's BUTTONS takes no focus: the click still fires, and the keyboard
+ * still reaches and presses every button (Tab then goes on from wherever the focus was, not from the button pressed). Pressed while a script has the app's menu open (a combobox it is about to
+ * pick from), a focus move to Next would close that menu under the script, and the pick would miss. A field of the
+ * bar's own (its speed) still takes focus on a press.
+ */
+export function stopPressKeepFocus(event: SyntheticEvent) {
+    stopPress(event)
+    if (event.target instanceof Element && event.target.closest('button')) event.preventDefault()
 }
 
 /** Whether a box scrolls along one axis, the way the wheel turned (`delta`'s sign). */
@@ -242,6 +245,8 @@ export interface TourDialogProps {
     testId: string
     /** The card's width, as a CSS length. A card with a lot to show (the email's body) asks for more than the default. */
     width?: string | undefined
+    /** The id of the element that says what the card is about, read with its heading when it opens. */
+    describedBy?: string | undefined
 }
 
 /** The card's padding, in px: the sticky actions take it back (`bottom`), so it is named once. */
@@ -254,16 +259,35 @@ const ENTER_MS = 220
  * A card over a dimmed, blurred page. Reduced motion keeps the dim and drops the blur and the entrance. Focus moves
  * into the card when it opens and goes back where it was when it closes.
  */
-export function TourDialog({ heading, children, actions, onEscape, zIndex, testId, width }: TourDialogProps) {
+export function TourDialog({
+    heading,
+    children,
+    actions,
+    onEscape,
+    zIndex,
+    testId,
+    width,
+    describedBy,
+}: TourDialogProps) {
     const headingId = useId()
     const reduced = usePrefersReducedMotion()
     const cardRef = useRef<HTMLDivElement | null>(null)
+    // Whatever held the focus when the card was asked for, read as it first renders: a card opened from outside React's
+    // own events (the browser's Back, a script) has its focus trap focus its button before an effect could read it.
+    const [previous] = useState(() =>
+        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null,
+    )
 
     useEffect(() => {
-        // Hand focus back to whatever held it once the card closes: the viewer's place, not the top of the page.
-        const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
-        return () => previous?.focus({ preventScroll: true })
-    }, [])
+        // Hand focus back to whatever held it once the card closes: the viewer's place, not the top of the page. Not to a
+        // control that has gone, nor to one of the card's own.
+        const card = cardRef.current
+        return () => {
+            if (previous?.isConnected && !card?.contains(previous)) previous.focus({ preventScroll: true })
+        }
+    }, [previous])
 
     useEffect(() => {
         // The control that held the focus can go while the card stays (a scene's Continue once its Next is pressed): the
@@ -334,6 +358,7 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby={headingId}
+                    aria-describedby={describedBy}
                     data-testid={testId}
                     // Focusable itself, so a card with nothing to press (the cast switcher) still takes the focus the
                     // trap holds: it then rests on the dialog, which its heading names.
@@ -698,7 +723,10 @@ const JOB_STATUS_LABELS: Record<string, string> = {
     failed: 'statusFailed',
 }
 
-/** The timeline's box: its border and padding, then room for a job's usual three lines (about 54 px, measured). */
+/**
+ * The timeline's box: its border and padding, then 56 px of room for a job's usual three lines, which measure about
+ * 54. The 2 px of slack is deliberate, so a line height that rounds up never tips the box into a scrollbar.
+ */
 const TIMELINE_HEIGHT = 8 + 1 + 56
 
 /** A job as the job card shows it, and the actor card under its log: its kind, team, status and timeline. */
@@ -733,6 +761,8 @@ export function StageJob({ job, labelledBy }: { job: WorldJobLike; labelledBy?: 
                     overflowY: 'auto',
                     // Rows do not wrap: a narrow card clips them rather than add a scrollbar that takes the box's height.
                     overflowX: 'hidden',
+                    // The focus ring sits clear of the text, which has no padding of its own to keep it off the edge.
+                    outlineOffset: 2,
                 }}
             >
                 <JobTimeline timeline={job.timeline} />

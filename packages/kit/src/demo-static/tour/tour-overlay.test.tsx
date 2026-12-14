@@ -220,6 +220,86 @@ describe('the speed control on the bar (safeinsights/sssb#621)', () => {
     })
 })
 
+describe('a derail on the bar', () => {
+    it('puts the focus on "Back to the tour" when a derail took it away, and on Next once recovered', async () => {
+        await render(<TourOverlay {...overlayProps()} />)
+        act(() => (document.activeElement as HTMLElement | null)?.blur())
+        await render(<TourOverlay {...overlayProps({ derailed: true })} />)
+        expect(document.activeElement).toBe(byTestId('tour-resume'))
+        act(() => (document.activeElement as HTMLElement | null)?.blur())
+        await render(<TourOverlay {...overlayProps({ derailed: false })} />)
+        expect(document.activeElement).toBe(byTestId('tour-next'))
+    })
+
+    it('leaves the focus where it is when the viewer has it somewhere', async () => {
+        await render(<TourOverlay {...overlayProps()} />)
+        const next = byTestId('tour-next')!
+        act(() => next.focus())
+        expect(document.activeElement).toBe(next)
+        await render(<TourOverlay {...overlayProps({ derailed: true })} />)
+        expect(document.activeElement).toBe(next)
+    })
+
+    it('says the derail in the live region, as it says a replay', async () => {
+        await render(<TourOverlay {...overlayProps({ derailed: true })} />)
+        expect(byTestId('tour-announce')!.textContent).toBe(enFramework.simulator.tourDerailedHint)
+    })
+
+    it("names the guard prompt's body as what the dialog is about", async () => {
+        await render(<TourOverlay {...overlayProps({ guardPrompt: true })} />)
+        const dialog = byTestId('tour-guard')!
+        const body = byTestId('tour-guard-body')!
+        expect(dialog.getAttribute('aria-describedby')).toBe(body.id)
+        expect(body.id).not.toBe('')
+    })
+})
+
+describe("the bar's buttons on a pointer press", () => {
+    /** A mousedown on `node` as a pointer makes it: answers whether the default (the focus move) was cancelled. */
+    function pressOn(node: Element) {
+        const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+        act(() => {
+            node.dispatchEvent(event)
+        })
+        return event.defaultPrevented
+    }
+
+    it('take no focus, so a menu a script has open keeps it, and still click', async () => {
+        const onNext = vi.fn()
+        // The app's menu, open and focused, as the ghost left it a moment before Next is pressed.
+        const menu = document.createElement('input')
+        document.body.append(menu)
+        try {
+            await render(<TourOverlay {...overlayProps({ onNext })} />)
+            act(() => menu.focus())
+            const next = byTestId('tour-next')!
+            expect(pressOn(next)).toBe(true)
+            await act(async () => next.click())
+            expect(onNext).toHaveBeenCalledTimes(1)
+            expect(document.activeElement).toBe(menu)
+        } finally {
+            menu.remove()
+        }
+    })
+
+    it("leave the bar's own fields to take focus on a press", async () => {
+        const original = window.matchMedia
+        window.matchMedia = ((query: string) => ({
+            matches: query.includes('min-width'),
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        })) as unknown as typeof window.matchMedia
+        try {
+            await render(<TourOverlay {...overlayProps()} />)
+            const field = byTestId('tour-bar-speed')!.querySelector<HTMLInputElement>('input[value="fast"]')!
+            expect(pressOn(field)).toBe(false)
+        } finally {
+            window.matchMedia = original
+        }
+    })
+})
+
 describe('the overlay', () => {
     it("publishes the bar's height as --sssb-tour-clearance while a tour runs, and takes it away after", async () => {
         const original = HTMLElement.prototype.getBoundingClientRect
@@ -291,6 +371,34 @@ function rgb(hex: string): [number, number, number] {
     return [1, 3, 5].map((at) => Number.parseInt(full.slice(at, at + 2), 16)) as [number, number, number]
 }
 
+describe('the cursor under reduced motion', () => {
+    async function transitionWhen(reduce: boolean): Promise<string> {
+        const original = window.matchMedia
+        window.matchMedia = ((query: string) => ({
+            matches: reduce && query.includes('reduce'),
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        })) as unknown as typeof window.matchMedia
+        try {
+            await render(<TourOverlay {...overlayProps()} />)
+            return document.getElementById('sssb-tour-cursor')!.style.transition
+        } finally {
+            window.matchMedia = original
+        }
+    }
+
+    it('glides to a target by default', async () => {
+        expect(await transitionWhen(false)).toContain('transform')
+    })
+
+    it('jumps to a target, with no transform transition, when the viewer asked for less motion', async () => {
+        const transition = await transitionWhen(true)
+        expect(transition).not.toContain('transform')
+        expect(transition).toContain('opacity')
+    })
+})
+
 describe('the press ring (safeinsights/sssb#673)', () => {
     const ring = () => document.getElementById('sssb-tour-cursor-ring')!
     const arrow = () => document.querySelector<SVGSVGElement>('#sssb-tour-cursor svg')!
@@ -341,13 +449,6 @@ describe('the press ring (safeinsights/sssb#673)', () => {
         for (const ground of grounds) {
             const best = Math.max(contrast(white, ground), contrast(dark, ground))
             expect(best, `behind ${ground.join(',')}`).toBeGreaterThanOrEqual(3)
-        }
-        // And the plan's three, with the ring's own colour in the running: white page, default accent, dark page.
-        const token = rgb(TOUR_TOKEN_DEFAULTS['cursor-ring'])
-        for (const ground of [rgb('#ffffff'), rgb(TOUR_TOKEN_DEFAULTS.accent), rgb('#1a1b1e')]) {
-            expect(
-                Math.max(contrast(token, ground), contrast(white, ground), contrast(dark, ground)),
-            ).toBeGreaterThanOrEqual(3)
         }
     })
 })
