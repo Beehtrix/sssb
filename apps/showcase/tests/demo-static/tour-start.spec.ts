@@ -46,6 +46,11 @@ test("the welcome screen's button starts the tour: its opening page, then a swit
     await page.getByTestId('tour-next').click()
     await onStep(page, 2, { notDerailed: true })
     await expect(page.getByTestId('tour-stage-cast')).toHaveCount(0)
+    // Step 2's own misses too (safeinsights/sssb#731): the bar is on step 2 before its light and its script have run, so
+    // the count above can pass before either has had a chance to miss. Once the tour comes to rest (the bar's
+    // `data-driving` clears), nothing was missed, and a miss is named in the failure.
+    await expect(page.getByTestId('tour-bar')).not.toHaveAttribute('data-driving', /.*/, { timeout: 20_000 })
+    await expectNoMisses(page.getByTestId('tour-bar'), 'step 2: nothing missed once its script has run')
 
     // While a tour runs, the welcome screen is not where the viewer is; leaving ends it cleanly.
     await page.getByTestId('tour-exit').click()
