@@ -15142,3 +15142,41 @@ demo mounts its actors inline, never installs it, and ships none of it.
   (`public-surface.test.ts` holds it).
 - **S2a's notes, rechecked on the merged base:** `use-tours.tsx` is still the engine's one entry from outside `tour/`
   (`shell.tsx`, `simulator-host.tsx`), and `ToursHandle` keeps its four fields.
+
+## The release rehearsal is four jobs, and only for pull requests into main (2026-12-14, `ci/release-rehearsal`)
+
+safeinsights/sssb#720: after the unit tests were sharded, `release-dry-run` was the longest job of a pull request that
+carries a changeset (10.7 to 19.1 minutes on the runs of 2026-12-14, against 6 to 7 for the unit shards), because it ran
+the whole of `sssb ci lint-typecheck-unit`, unsharded and with coverage, in the job that also cuts the release commit.
+Decisions made here (JP approved the plan on 2026-12-14, K1):
+
+- **Four jobs, with the release commit handed on as a git bundle.** `release-dry-run` plans, verifies and cuts the
+  commit as before and uploads `refs/tags/v<version>` with its history as the artifact `rehearsed-release` (19 MB, kept
+  a day); `release-dry-run-lint-typecheck` and two shards of `release-dry-run-unit` check it out and run the commands
+  `checks` runs (`--only lint-typecheck`, and `--only unit --shard i/2 --no-coverage`); `release-dry-run-pack` packs and
+  dry-runs the publish after them. A test holds those two command lines equal to the reusable workflow's (less `--apps`
+  and the coverage switch) and the shard count equal to `checks`' own. No job holds more than `contents: read`. This reverses the 2026-12-11 entry, "The release
+  commit's checks run before the tag is cut", which rejected a job of its own because the suite then cost one job's time;
+  sharding the suite elsewhere is what changed. Rejected: a patch instead of a bundle (the jobs would re-apply and recommit
+  it, so the commit under test would not be the rehearsed one); narrowing the rehearsal to the tests that read versions (JP: a list nothing keeps current).
+- **The bundle holds the whole history, and a downstream job fetches it into an ordinary checkout.** A thin bundle
+  would need the merge commit and `origin/main`, which a depth-1 checkout lacks and a moved `main` changes; the full
+  bundle needs nothing from GitHub. The checkout step keeps an `origin` remote, as the release commit's own `checks`
+  run has, and the step fails unless `HEAD` is the rehearsed `sha`. Rejected: `git init` in an empty workspace (no `origin`).
+- **Pack waits for lint, typecheck and both shards**, as the plan says: a release red in its suite is not worth
+  packing. Rejected: packing beside them, which would save about a minute on a green run.
+- **`--no-coverage`**: nothing gates on coverage, and pull requests already run without it.
+- **A pull request whose base is not `main` is not rehearsed**, and its step summary says so. Only a merge to `main`
+  releases; the integration branch's pull request into `main` runs the rehearsal with every changeset of the branch in it
+  (a version-only failure shows there, not on the slice's pull request: it has happened once, at v0.9.0). The check is on
+  `github.base_ref`, so a push to `main` and a pull request into `main` rehearse as before. Rejected: a skip by head
+  branch name, which a rename defeats.
+- **No ruleset change.** None of the four is a required check, as `release-dry-run` never was; if one becomes required,
+  all four names must be added together, since `release-dry-run` alone no longer holds the suite's verdict.
+- **Measured** (run 49324153804, a pull request into `main` with a patch changeset pending): the rehearsal took 8.5
+  minutes from start to its last job (cut 0.7, unit shards 6.8 and 4.9, lint and typecheck 2.8, pack 1.0), against 10.7 to
+  19.1 before (12.3 to 14.4 typically), and no longer sets the run's wall time (`adoption-probe`, 8.0). It costs about
+  3 more runner-minutes (16 against 12 to 14): three more checkouts, installs and downloads.
+- **Gate probes**, both reverted: a test that passes at 0.27.0 and fails at the rehearsed 0.27.1 was red only in
+  `release-dry-run-unit (2/2)` (run 49321400420), with `sssb / unit` green and the pack job skipped; a pull request into
+  `int-tour-changes` ran `release-dry-run` for 8 seconds, every step after `is the base main?` skipped (run 49321420108).

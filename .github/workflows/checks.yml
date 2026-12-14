@@ -267,7 +267,7 @@ jobs:
                   echo "version=$version" >> "$GITHUB_OUTPUT"
                   echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
             # The rehearsed release commit exists only in this checkout, so the jobs that run on it take it from a bundle: the
-            # tag and every commit behind it (about 15 MB, already compressed), so that it stands alone wherever it is
+            # tag and every commit behind it (about 20 MB, already compressed), so that it stands alone wherever it is
             # fetched, with nothing to ask GitHub for.
             - name: hand on the rehearsed release commit
               if: ${{ steps.docs.outputs.docs-only != 'true' && steps.release.outputs.version != '' }}
