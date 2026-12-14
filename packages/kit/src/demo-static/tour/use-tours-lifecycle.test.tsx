@@ -23,6 +23,36 @@ vi.mock('./driver', async (importOriginal) => {
     return { ...actual, runScript: vi.fn(actual.runScript) }
 })
 
+/**
+ * A light that never settles while the test holds it (#711): a step that lights first stays in its wait for the light
+ * until `release` is called. Hoisted: the spotlight mock uses it.
+ */
+const lightGate = vi.hoisted(() => ({ held: null as Promise<void> | null, release: () => undefined as void }))
+
+vi.mock('./spotlight', async (importOriginal) => {
+    const actual = await importOriginal<typeof import('./spotlight')>()
+    return {
+        ...actual,
+        lightSettled: vi.fn(
+            (selector: string, capMs: number) => lightGate.held ?? actual.lightSettled(selector, capMs),
+        ),
+    }
+})
+
+/** Hold every light-first step in its wait for the light, until the returned release. */
+function holdLight(): () => void {
+    let release: () => void = () => undefined
+    lightGate.held = new Promise<void>((resolve) => {
+        release = resolve
+    })
+    lightGate.release = () => {
+        lightGate.held = null
+        release()
+    }
+    cleanups.push(() => lightGate.release())
+    return () => lightGate.release()
+}
+
 /** What the `long-type` tour types: long enough that a Back lands while it is still typing. Hoisted: the tours mock uses it. */
 const { LONG_TEXT } = vi.hoisted(() => ({
     LONG_TEXT: 'The label printer feeds a blank label for every order, on both machines, since this morning.',
@@ -1651,6 +1681,38 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         await until(() => step() === '2', 15_000)
         expect(mounted.counts.go).toBe(2)
     }, 40_000)
+
+    it("absorbs the app's late move during a step's wait for its light, and the script runs there (#711)", async () => {
+        installNavigation()
+        window.location.hash = '#/start'
+        const release = holdLight()
+        const mounted = await mount()
+        await start(mounted, 'lit-recover')
+        // The step has entered and waits for its light; its script has not started. Past the window after the step's entry
+        // in which any move counts as the tour's own (#527), so only the wait itself can make this one the tour's.
+        await act(() => sleep(1_000))
+        expect(mounted.counts.go).toBe(0)
+        // A route change the app makes late (an advance's own move landing after the driver stopped).
+        window.location.hash = '#/late'
+        await act(() => sleep(1_000))
+        expect(byTestId('tour-derailed')).toBeNull()
+        release()
+        await until(() => mounted.counts.go === 1 && !driver.isDriving())
+        expect(byTestId('tour-derailed')).toBeNull()
+        expect(window.location.hash).toBe('#/late')
+    }, 30_000)
+
+    it('still derails on a move during the wait for the light in a browser with no navigation guard (#711)', async () => {
+        // No Navigation API: the location poll is the only guard, so it cannot tell the app's move from the viewer's Back.
+        window.location.hash = '#/start'
+        holdLight()
+        const mounted = await mount()
+        await start(mounted, 'lit-recover')
+        await act(() => sleep(1_000))
+        window.location.hash = '#/elsewhere'
+        await until(() => byTestId('tour-derailed') !== null)
+        expect(mounted.counts.go).toBe(0)
+    }, 30_000)
 
     it('recovers the same way into a step with no light (control)', async () => {
         const { back } = installNavigation()
