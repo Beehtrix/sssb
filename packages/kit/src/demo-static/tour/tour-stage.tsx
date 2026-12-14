@@ -264,6 +264,13 @@ export interface StageCardRole {
     bodyId: string
     onAsk: () => void
     onNext: () => void
+    /**
+     * Where the story is: it changes with every Next, step and card. A press on the card asks only after
+     * `DOUBLE_PRESS_MS`, and not if the story has moved on since the press went down, or is `busy`.
+     */
+    story: string
+    /** An advance is running, or the prompt is up: a late ask would land on either. */
+    busy: boolean
 }
 
 export const StageCardContext = createContext<StageCardRole | null>(null)
@@ -384,6 +391,12 @@ export function TourDialog({
     const cardRef = useRef<HTMLDivElement | null>(null)
     const pressRef = useRef<PressStart | null>(null)
     const askTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
+    const pressStoryRef = useRef<string | undefined>(undefined)
+    // The stage's part as it is now, for an ask that comes after the press.
+    const liveStageRef = useRef(stage)
+    useEffect(() => {
+        liveStageRef.current = stage
+    })
     useEffect(() => () => clearTimeout(askTimerRef.current), [])
     // A stage card is a stop for Tab only while it scrolls: a keyboard then reaches what is below the fold.
     const scrolls = useScrolls(cardRef, !modal)
@@ -456,22 +469,28 @@ export function TourDialog({
         pressRef.current = { x: event.clientX, y: event.clientY, onCard }
         // A second press on the card: the first was half of a double, which selects; it does not ask.
         if (onCard) clearTimeout(askTimerRef.current)
+        if (onCard) pressStoryRef.current = stage?.story
     }
 
     function pressUp(event: MouseEvent) {
         const start = pressRef.current
         pressRef.current = null
         if (!stage || !strayPress(event, start, cardRef.current)) return
+        // One ask for one press sequence: a card press still waiting gives way to this one.
+        clearTimeout(askTimerRef.current)
         if (!start?.onCard) {
             stage.onAsk()
             return
         }
-        clearTimeout(askTimerRef.current)
+        const story = pressStoryRef.current
         askTimerRef.current = setTimeout(() => {
             const card = cardRef.current
-            // Not from a card on its way out (Next was pressed meanwhile), nor over a selection the press made.
+            // Not from a card on its way out, nor over a selection the press made, nor once the story has moved on or
+            // is busy (an advance, a prompt raised another way).
             if (!card?.isConnected || card.closest('[inert]') || selectsIn(card)) return
-            stage.onAsk()
+            const live = liveStageRef.current
+            if (!live || live.busy || live.story !== story) return
+            live.onAsk()
         }, DOUBLE_PRESS_MS)
     }
 

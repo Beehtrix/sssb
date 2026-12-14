@@ -457,6 +457,36 @@ describe('the bar alone moves a tour (safeinsights/sssb#664)', () => {
         expect(onStageEscape).toHaveBeenCalledTimes(1)
     })
 
+    it("drops a card press's pending ask once Next, an advance or the prompt has come since", async () => {
+        const onStageEscape = vi.fn()
+        const props = { card: actor, onStageEscape }
+        await render(<TourOverlay {...overlayProps(props)} />)
+        // Next pressed while the press waits for a second one.
+        press(byTestId('tour-stage-actor')!)
+        act(() => byTestId('tour-next')!.click())
+        await pastDoublePress()
+        // An advance under way (Next from the page's own Enter, which the overlay never sees).
+        press(byTestId('tour-stage-actor')!)
+        await render(<TourOverlay {...overlayProps({ ...props, advancing: true })} />)
+        await pastDoublePress()
+        await render(<TourOverlay {...overlayProps(props)} />)
+        // The prompt raised another way meanwhile (the browser's Back): its reason stays its own.
+        press(byTestId('tour-stage-actor')!)
+        await render(<TourOverlay {...overlayProps({ ...props, guardPrompt: true })} />)
+        await pastDoublePress()
+        expect(onStageEscape).not.toHaveBeenCalled()
+    })
+
+    it('asks once for a press on the card and then one on the backdrop', async () => {
+        const onStageEscape = vi.fn()
+        await render(<TourOverlay {...overlayProps({ card: actor, onStageEscape })} />)
+        press(byTestId('tour-stage-actor')!)
+        press(byTestId('tour-stage-actor-backdrop')!)
+        expect(onStageEscape).toHaveBeenCalledTimes(1)
+        await pastDoublePress()
+        expect(onStageEscape).toHaveBeenCalledTimes(1)
+    })
+
     it('moves nothing while the prompt is up: neither Next nor Enter on the card', async () => {
         const onNext = vi.fn()
         await render(<TourOverlay {...overlayProps({ card: actor, guardPrompt: true, onNext })} />)

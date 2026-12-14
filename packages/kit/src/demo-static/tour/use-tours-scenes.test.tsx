@@ -441,6 +441,20 @@ describe('useTours, the opening page (safeinsights/sssb#620)', () => {
         for (const text of ['Show me', 'Send the request', 'Next', 'All done']) expect(sizer).toContain(text)
     })
 
+    it('says Next while the tour is derailed, where Next brings the story back rather than doing the step', async () => {
+        await mount({ tourId: 'labels' })
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => step() === '1' && !driver.isDriving())
+        expect(byTestId('tour-next')!.textContent).toBe('Send the request')
+        // The viewer's own navigation, well after the tour last moved the page.
+        await act(() => sleep(1_300))
+        window.location.hash = '#elsewhere'
+        await until(() => byTestId('tour-derailed') !== null)
+        expect(byTestId('tour-next')!.textContent).toBe('Next')
+    }, 20_000)
+
     it('says Start on the opening page and Finish on the last step when the tour names neither', async () => {
         await mount({ tourId: 'opening' })
         expect(byTestId('tour-next')!.textContent).toBe('Start')

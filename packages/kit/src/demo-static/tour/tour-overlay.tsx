@@ -452,16 +452,25 @@ export function TourOverlay({
     // The stage cards' part (./tour-stage.tsx, `StageCardContext`): each kind its own ids, so a card fading out and the
     // next coming up never share one.
     const stageId = useId()
+    const upKey = active ? stageKey(intro, cast, card) : null
+    // Where the story is, for a card's press that asks late (`StageCardRole.story`): each Next the bar or a card takes
+    // counts, and so do the step and the card.
+    const [nexts, setNexts] = useState(0)
+    const pressNext = () => {
+        setNexts((count) => count + 1)
+        onNext()
+    }
     const stageRole = (kind: string): StageCardRole => ({
         headingId: `${stageId}${kind}-heading`,
         bodyId: `${stageId}${kind}-body`,
         onAsk: onStageEscape,
         // Enter on a card is Next, and moves nothing while an advance runs, as Next itself does not.
         onNext: () => {
-            if (!advancing && !guardPrompt) onNext()
+            if (!advancing && !guardPrompt) pressNext()
         },
+        story: `${upKey}|${stepIndex}|${nexts}`,
+        busy: advancing || guardPrompt,
     })
-    const upKey = active ? stageKey(intro, cast, card) : null
     const upKind = upKey?.split(':')[0] ?? null
     const upRole = upKind === null ? null : stageRole(upKind)
 
@@ -870,7 +879,7 @@ export function TourOverlay({
                                     loading={advancing}
                                     // Behind the prompt it moves nothing: the keyboard can still reach it there.
                                     onClick={() => {
-                                        if (!guardPrompt) onNext()
+                                        if (!guardPrompt) pressNext()
                                     }}
                                     aria-describedby={upRole ? `${upRole.headingId} ${upRole.bodyId}` : undefined}
                                     style={{ gridArea: '1 / 1' }}

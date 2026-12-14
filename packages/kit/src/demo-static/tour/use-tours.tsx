@@ -2687,10 +2687,19 @@ export function useTours(
         if (key) return t(key)
         return at >= steps.length - 1 ? tKit('tourFinish') : tKit('tourNext')
     }
-    const nextLabel = !touring ? undefined : introUp ? labelAt('intro') : labelAt(Math.max(idx, 0))
+    // While derailed, Next brings the story back (`recover`) rather than doing the step: it says Next.
+    const nextLabel = !touring
+        ? undefined
+        : derailed
+          ? tKit('tourNext')
+          : introUp
+            ? labelAt('intro')
+            : labelAt(Math.max(idx, 0))
     // Every label the tour can show, for the bar to hold Next at the widest.
     const nextLabels =
-        touring && tour ? [...(tour.intro ? [labelAt('intro')] : []), ...steps.map((_, at) => labelAt(at))] : undefined
+        touring && tour
+            ? [...(tour.intro ? [labelAt('intro')] : []), ...steps.map((_, at) => labelAt(at)), tKit('tourNext')]
+            : undefined
 
     // The card as the overlay shows it, every string resolved: the cards translate nothing of the tour's.
     const cardView: StageCardView | null =

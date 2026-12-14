@@ -15203,6 +15203,12 @@ adds word for word); `simulator.tourStageContinue` is gone.
   from wherever it is outside it, not only from the page. A held Esc's repeats neither close the prompt nor raise it
   again. A press with no release the page hears (a context menu, a drag out, the window left) no longer stops the
   focus coming back to Next.
+- **Review round 3 (Opus) fixes**, all three low: a card press's late ask is dropped once the story has moved on (a
+  Next, a step, another card) or is busy (an advance, a prompt raised another way, such as the browser's Back, whose
+  reason it would otherwise overwrite), which the overlay passes in the context as `story` and `busy`; a backdrop press
+  cancels a card press still waiting, so one press sequence asks once; and while the tour is derailed Next says Next,
+  since it brings the story back rather than doing the step's own action. Round 3 found nothing at medium or above,
+  so the code rounds end there.
 - **The card's ref was always empty under the trap.** Mantine's `FocusTrap` clones its child with its own ref, so on
   fd40226d the card's entrance and the prompt's keep-focus effect never ran. The ref now goes to the trap as `innerRef`.
   The entrance is removed rather than switched on, so this slice adds no motion: switched on, it shows the actor card
