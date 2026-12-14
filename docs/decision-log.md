@@ -15152,7 +15152,7 @@ Decisions made here (JP approved the plan on 2026-12-14, K1):
 
 - **Four jobs, with the release commit handed on as a git bundle.** `release-dry-run` plans, verifies and cuts the
   commit as before and uploads `refs/tags/v<version>` with its history as the artifact `rehearsed-release` (19 MB, kept
-  a day); `release-dry-run-lint-typecheck` and two shards of `release-dry-run-unit` check it out and run the commands
+  7 days, as the shard reports are, so a failed job re-run days later still finds it); `release-dry-run-lint-typecheck` and two shards of `release-dry-run-unit` check it out and run the commands
   `checks` runs (`--only lint-typecheck`, and `--only unit --shard i/2 --no-coverage`); `release-dry-run-pack` packs and
   dry-runs the publish after them. A test holds those two command lines equal to the reusable workflow's (less `--apps`
   and the coverage switch) and the shard count equal to `checks`' own. No job holds more than `contents: read`. This reverses the 2026-12-11 entry, "The release
@@ -15170,7 +15170,9 @@ Decisions made here (JP approved the plan on 2026-12-14, K1):
   releases; the integration branch's pull request into `main` runs the rehearsal with every changeset of the branch in it
   (a version-only failure shows there, not on the slice's pull request: it has happened once, at v0.9.0). The check is on
   `github.base_ref`, so a push to `main` and a pull request into `main` rehearse as before. Rejected: a skip by head
-  branch name, which a rename defeats.
+  branch name, which a rename defeats. Known gap, accepted: a pull request retargeted to `main` after it opened starts no
+  new run (`edited` is not among `pull_request`'s default types), so it keeps its earlier skip until it is pushed to;
+  the push to `main` runs the rehearsal and holds `plan` as before, so a release is still gated, a pull request later.
 - **No ruleset change.** None of the four is a required check, as `release-dry-run` never was; if one becomes required,
   all four names must be added together, since `release-dry-run` alone no longer holds the suite's verdict.
 - **Measured** (run 49324153804, a pull request into `main` with a patch changeset pending): the rehearsal took 8.5

@@ -402,8 +402,8 @@ describe('the one way onto npm', () => {
         expect(steps[bundle]?.if).toBe(gate)
         expect(steps[bundle]?.env).toEqual({ VERSION: '${{ steps.release.outputs.version }}' })
         // the whole history, so the commit stands alone wherever it is fetched; the tag is the ref it carries
-        expect(steps[bundle]?.run).toContain(
-            'git bundle create "$RUNNER_TEMP/rehearsed/release.bundle" "refs/tags/v$VERSION"',
+        expect(steps[bundle]?.run).toMatch(
+            /^git bundle create "\$RUNNER_TEMP\/rehearsed\/release\.bundle" "refs\/tags\/v\$VERSION"$/m,
         )
         expect(upload).toBeGreaterThan(bundle)
         expect(steps[upload]?.if).toBe(gate)
@@ -433,7 +433,6 @@ describe('the one way onto npm', () => {
                     ? ['release-dry-run', 'release-dry-run-lint-typecheck', 'release-dry-run-unit']
                     : ['release-dry-run'],
             )
-            expect((job as { 'continue-on-error'?: unknown })['continue-on-error'], name).toBeUndefined()
             // the commit is the one the rehearsal made, taken from the bundle before anything is installed
             const own = stepsOf(name)
             const take = own.findIndex((s) => s.name === 'check out the rehearsed release commit')
@@ -453,8 +452,16 @@ describe('the one way onto npm', () => {
             expect(taken.indexOf('git checkout --detach'), name).toBeLessThan(taken.indexOf('git rev-parse HEAD'))
             const setup = own.findIndex((s) => s.uses?.startsWith('pnpm/action-setup@'))
             expect(setup, name).toBeGreaterThan(take)
-            for (const each of own) {
-                expect(each['continue-on-error'], `${name}: ${each.name ?? each.run}`).toBeUndefined()
+            // the job's own `if` gates all of it: a step that could skip would run the suite or the pack on a
+            // different commit, or not at all, with the check green
+            for (const each of own) expect(each.if, `${name}: ${each.name ?? each.uses ?? each.run}`).toBeUndefined()
+        }
+        // no job or step of the four can fail and go on, or swallow a failure: the cutting job's too, whose failure
+        // would otherwise leave `checks` green for `plan` and skip the rest
+        for (const name of REHEARSAL) {
+            expect((jobOf(name) as RehearsalJob)['continue-on-error'], name).toBeUndefined()
+            for (const each of stepsOf(name)) {
+                expect(each['continue-on-error'], `${name}: ${each.name ?? each.uses ?? each.run}`).toBeUndefined()
                 expect(each.run ?? '', `${name}: ${each.name}`).not.toMatch(SWALLOWED_FAILURE)
             }
         }

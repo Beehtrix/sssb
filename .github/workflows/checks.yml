@@ -283,7 +283,7 @@ jobs:
                   name: rehearsed-release
                   path: ${{ runner.temp }}/rehearsed/release.bundle
                   if-no-files-found: error
-                  retention-days: 1
+                  retention-days: 7
                   compression-level: 0
                   # A re-run of this job cuts the commit again; the run's artifact is the last attempt's, which is the
                   # one `needs.release-dry-run.outputs` names.
