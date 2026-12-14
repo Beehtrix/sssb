@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '@sssb/tools/testing/tmp-dir'
-import { SERVICE_JWT_AUDIENCE } from '@sssb/kit/service-auth/verify'
+import { SERVICE_JWT_AUDIENCE, type ServiceCallerOptions } from '@sssb/kit/service-auth/verify'
 import { namedServiceKey } from '../../../../tests/named-service-key'
 import { withServiceCaller } from './respond'
 
@@ -26,13 +26,16 @@ beforeAll(async () => {
     sign = await namedServiceKey(fakeDb)
 }, 30_000)
 
-const call = (route: ReturnType<typeof withServiceCaller>, token: string) =>
+/** What `withServiceCaller` makes of a route with no dynamic segment. */
+type Route = (request: Request, context: { params: Promise<Record<string, string>> }) => Promise<Response>
+
+const call = (route: Route, token: string) =>
     route(new Request('http://localhost/api/service/jobs', { headers: { 'x-sssb-service-token': token } }), {
         params: Promise.resolve({}),
     })
 
 /** A route that answers with what the wrapper handed it of the caller. */
-const route = (options?: Parameters<typeof withServiceCaller>[1]) =>
+const route = (options?: ServiceCallerOptions): Route =>
     withServiceCaller(async ({ identity }) => Response.json({ noAudience: identity.noAudience ?? false }), options)
 
 describe('withServiceCaller', () => {
