@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
+import { runTo, startTour } from './support/tours'
 
 /**
  * The press ring and the arrow's tip (safeinsights/sssb#673): the ghost cursor puts its box's origin on the point it
@@ -27,9 +28,6 @@ test("the ring is centred on the pressed element's aim point, and the arrow's ti
     test.setTimeout(120_000)
     expect(PRESS_STEP, 'the ticket tour presses something in a script').toBeGreaterThan(0)
     await page.goto(indexUrl)
-    await page.getByTestId('simulator-pill').click()
-    await page.getByTestId('simulator-tab-tours').click()
-    await page.getByTestId('tour-fast').click()
     // Every click the ghost makes (not a trusted one: the viewer's own), read as it lands: the driver's aim at the element
     // it presses (the middle, never more than 140 px in), where it sent the cursor, and where the ring and the arrow's tip
     // are from the cursor's origin (the glide may still be under way at Fast, so positions are read against that origin).
@@ -64,16 +62,8 @@ test("the ring is centred on the pressed element's aim point, and the arrow's ti
             true,
         )
     })
-    await page.getByTestId(`tour-start-${TOUR.id}`).click()
-    if (TOUR.intro) {
-        await expect(page.getByTestId('tour-intro')).toBeVisible()
-        await page.getByTestId('tour-next').click()
-    }
-    for (let step = 1; step < PRESS_STEP; step += 1) {
-        await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step))
-        await page.getByTestId('tour-next').click()
-    }
-    await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(PRESS_STEP))
+    await startTour(page, { id: TOUR.id })
+    await runTo(page, PRESS_STEP)
     await expect
         .poll(async () => page.evaluate(() => (window as unknown as { __presses: unknown[] }).__presses.length))
         .toBeGreaterThan(0)

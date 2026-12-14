@@ -15142,3 +15142,68 @@ demo mounts its actors inline, never installs it, and ships none of it.
   (`public-surface.test.ts` holds it).
 - **S2a's notes, rechecked on the merged base:** `use-tours.tsx` is still the engine's one entry from outside `tour/`
   (`shell.tsx`, `simulator-host.tsx`), and `ToursHandle` keeps its four fields.
+
+## A tour's press lands early in a script; a replay types at once (2026-12-14, `tour-changes/s3-press-type`)
+
+safeinsights/sssb#672 and #670. The driver's `pressAt` waited for the ring and a pause (380 + 700 ms at Normal) before
+every press, and `typeAction` set one more character per event, so a Back replay (speed 0.001) still dispatched one
+`input` per character.
+
+- **A press lands early in a script and late in an advance.** `pressAt` reads `ctx.phase` (`'script'` or `'advance'`, set
+  by `runScript`). Early starts the ring, waits `pressEarlyMs` (a new pace field, 120, scaled by the speed like every
+  other) and presses, with the ring playing on over the result. Late is today's timing. A third item on `click`,
+  `{ lands: 'early' | 'late' }`, overrides either phase. `clickAfterMs` was already counted from the press and stays.
+  The check for a target under the bar still runs just before the press, whichever way it lands.
+    - Rejected: shortening `clickBeforeMs` for scripts. The ring would still be waited out, and the advance's pause is
+      the viewer's registration of the press they asked for.
+    - Rejected: a pace override for `pressEarlyMs` in `TourPaceOverrides`. Nothing asked for it, and `lands` is the
+      per-click knob.
+- **The default covers every click the driver makes in a script,** the `panel` action's tab and pill presses included
+  (they go through the same `clickAction`). Rejected: early only for an explicit `click`, which would leave the panel's
+  presses slow in the very phase the issue is about.
+- **`select` keeps its ring wait, and so does the cast switcher's pick.** Neither is a press the page answers (a value set, a tile the host switches on), and the issue is about presses. A script that clicks and then selects shows an early press and a select with its ring; that is deliberate.
+- **A replay sets a typed field at once.** `typeAction` sets the whole value with `setNativeValue`, then dispatches the
+  same one `input` the last character sent (the character path sends no `change`, so none is added), when the driver is
+  fast-forwarding or `driverSpeed()` is under 0.01. It looks before every character, so Next pressed mid-type finishes
+  the field in one step. Fast (0.02), Normal and Slow type visibly.
+    - Rejected: importing `REPLAY_SPEED` from `use-tours.tsx` to compare against. That file is another slice's, and a
+      threshold in `driver.ts` between a replay's 0.001 and Fast's 0.02 states the rule where it is applied.
+- **Sizes.** The showcase's demo 1150059 (was about 1149854, +205 bytes), the starter's 970072 (was 970100). Both budgets
+  stand.
+
+## The static tour specs share their start-up, and a failed miss check names the miss (2026-12-14, `tour-changes/s1-spec-helpers`)
+
+safeinsights/sssb#716. The showcase's static-demo tour specs copied the same start (the Simulator's pill, the Tours tab, the
+speed, Start, the opening page) and the same step wait, and a failed `data-misses` check printed a count and nothing
+else: the texts are on screen only while "Show tour problems" is on. They now share `apps/showcase/tests/demo-static/support/tours.ts`:
+`startTour(page, { id, speed, problems })`, `onStep(page, step, { notDerailed })`, `runTo(page, last)` and
+`expectNoMisses(locator, message)`. The specs `tours`, `tour-back`, `tour-navigation`, `tour-scroll`, `tour-foot`, `tour-ring`,
+`tour-spotlight` and `tour-actor` use it. `tour-start`, `tour-cards` and `tour-light-first` keep their own start-up
+until the slices that own them move them onto it. Specs only: nothing ships, no changeset.
+
+- **`expectNoMisses` turns the problems on only when it has a miss to name.** A check that passes reads the bar's
+  `data-step-misses` or the report's `data-misses` as before, with "Show tour problems" off as a viewer has it. A check
+  that fails turns the switch on from the Simulator's panel, reads the `tour-miss` and `tour-report-miss` lines, and
+  fails with them in the assertion's received value (`1 miss(es): click [...] (under the tour bar)`).
+    - Rejected: turning the problems on in every `startTour`. The gate would then run in a configuration no viewer has,
+      and the bar's strip and the report's wording would differ from what one sees. `startTour({ problems: true })` is
+      there for the specs that already turned it on themselves.
+- **The check polls, as `toHaveAttribute` did.** It is an `expect.poll` on one line of text, so a count that settles at 0
+  within the timeout still passes, and the failure shows the texts.
+    - Rejected: a `toHaveAttribute` in a `try` that reads the texts afterwards. Its message is fixed before the texts
+      are known.
+- **A failing check reads the texts once and keeps its own failure.** After the first poll times out, the helper turns the
+  switch on (its panel clicks bounded at 3 s, so a hidden pill cannot turn a miss into a click timeout), reads the line
+  once and fails with it; if the count has cleared by then, it rethrows the first failure instead of passing. An element
+  with no misses attribute is reported as such, never as 0.
+    - Rejected: a second poll after the switch is on, which let a count that cleared 10 to 15 s in pass.
+- **The opening page check moves into `startTour`.** It asserts the page names the tour's length, which `tours.spec.ts`
+  did for every tour. Every spec now starts from a page that did.
+- **One wait for a step: a minute for the veil and for the bar's step.** `tour-back` waited 30 s for the step and
+  `tour-navigation` 60 s; the longer one holds. Only a failing run waits longer.
+- **`runTo` also checks each step before the last for misses.** The two copies differed (`tour-scroll`'s checked, `tour-foot`'s
+  did not). The step it stops on is left unchecked, because `tour-foot` expects a miss there.
+- **Sizes.** Specs ship nowhere: the showcase's demo is 1149854 of 1161000 before and after, and the starter's is unchanged.
+- **Gate probe.** With a bogus selector in the ticket tour's Dashboard click (a scratch commit, reverted by the next one),
+  `tours.spec.ts` fails with `1 miss(es): Not found (click): [data-testid="nav-dashboard-bogus"]` in its message, with the
+  problems off at the start; reverted, it passes. Both commits are in the PR.
