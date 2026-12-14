@@ -1,6 +1,7 @@
 import path from 'node:path'
-import { expect, type Page, test } from '@playwright/test'
+import { expect, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
+import { expectNoMisses, onStep, startTour } from './support/tours'
 
 /**
  * Back, and a reload, in the `file://` demo (safeinsights/sssb#614, #619).
@@ -16,33 +17,12 @@ import { tours } from '../../src/app-config/tours'
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
 const tour = tours.find((candidate) => candidate.id === 'ticket-end-to-end')!
 
-async function startTicketTour(page: Page) {
-    await page.goto(indexUrl)
-    await page.getByTestId('simulator-pill').click()
-    await page.getByTestId('simulator-tab-tours').click()
-    await page.getByTestId('tour-fast').click()
-    await page.getByTestId(`tour-start-${tour.id}`).click()
-    if (tour.intro) {
-        await expect(page.getByTestId('tour-intro')).toBeVisible()
-        await page.getByTestId('tour-next').click()
-    }
-}
-
-/** The bar is on `step`, with nothing missed there and the replay's veil gone. */
-async function onStep(page: Page, step: number) {
-    // A replay to a late step waits for the world as the first pass did (an actor finishing its job): seconds, not more.
-    await expect(page.getByTestId('tour-replay-veil'), `step ${step}: the veil is gone`).toHaveCount(0, {
-        timeout: 60_000,
-    })
-    await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step), { timeout: 30_000 })
-    await expect(page.getByTestId('tour-bar'), `step ${step}: nothing missed`).toHaveAttribute('data-step-misses', '0')
-}
-
 test('Back across a switch and a submission replays the tour, and the walkthrough still runs clean', async ({
     page,
 }) => {
     test.setTimeout(240_000)
-    await startTicketTour(page)
+    await page.goto(indexUrl)
+    await startTour(page, { id: tour.id })
 
     // Step 1 is the switch scene; its Next becomes Dana. Back from step 2 replays to it: the start world again, the scene
     // up again, waiting for Next.
@@ -73,11 +53,12 @@ test('Back across a switch and a submission replays the tour, and the walkthroug
     }
     const report = page.getByTestId('tour-report')
     await expect(report).toBeVisible()
-    await expect(report).toHaveAttribute('data-misses', '0')
+    await expectNoMisses(report, 'the run report')
 })
 
 test('a reload mid-tour asks first, and one made anyway ends the tour with a notice', async ({ page }) => {
-    await startTicketTour(page)
+    await page.goto(indexUrl)
+    await startTour(page, { id: tour.id })
     await page.getByTestId('tour-next').click()
     await onStep(page, 2)
 
@@ -104,14 +85,7 @@ for (const each of tours) {
     test(`tour "${each.id}" walks forwards and backwards with nothing missed`, async ({ page }) => {
         test.setTimeout(420_000)
         await page.goto(indexUrl)
-        await page.getByTestId('simulator-pill').click()
-        await page.getByTestId('simulator-tab-tours').click()
-        await page.getByTestId('tour-fast').click()
-        await page.getByTestId(`tour-start-${each.id}`).click()
-        if (each.intro) {
-            await expect(page.getByTestId('tour-intro')).toBeVisible()
-            await page.getByTestId('tour-next').click()
-        }
+        await startTour(page, { id: each.id })
         for (let step = 1; step <= each.steps.length; step += 1) {
             await onStep(page, step)
             if (step > 1) {
@@ -128,6 +102,6 @@ for (const each of tours) {
         }
         const report = page.getByTestId('tour-report')
         await expect(report).toBeVisible()
-        await expect(report).toHaveAttribute('data-misses', '0')
+        await expectNoMisses(report, 'the run report')
     })
 }
