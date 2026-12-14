@@ -14664,3 +14664,48 @@ The frame transport's split out of `actor-log-bus.ts` (S2b) waits for the tour f
   fails the typecheck above, and one that moves the entry fails the never-imported check. One that has a host import
   another engine module directly fails nothing: that module stays in the demo, so the list of what the shell imports
   from `tour/` is what to recheck.
+
+## The whole-branch review of int-demo-layout, before its PR to main (2026-12-13, `demo-layout/branch-review-fixes`)
+
+The branch's slices (#696, #700, #707, #708, #710, #712) were each reviewed alone, so the branch was reviewed as one
+change against v0.26.0: six independent reviewers, one per dimension (engine and slice interplay, seams and what ships,
+authorization, accessibility, what CodeQL would raise, hygiene), given the diff and not the slices' own conclusions.
+No blocker. What held up was fixed here; the rest is below.
+
+- **The pin test that stands in for the authorization scan on `frameGlueProps` now pins names, not modules.** The scan
+  counts the helper by name and does not read it; the test recorded only module specifiers and `auth.<member>` written
+  literally, so a further import from `@sssb/kit/adapters/index` (`db`), `auth` held in a variable, destructured or
+  indexed, or another seed export all passed. It now records every name imported, each from its module, and every use
+  of `auth`, which must be a call of `listMyOrgs`. Seen red, in both apps, on each of eight such changes, and green on
+  the helper as it is. This matters most in the starter, whose `(protected)` layout named its reads itself at v0.26.0
+  and now rests on the helper.
+    - Rejected: moving the reads back into the layouts and handing the helper `orgs`. The scan would judge them again,
+      but both layouts would repeat the reads, and the helper exists so the `(account)` layout cannot drift from
+      `(protected)`'s frame.
+    - Kept: the `[locale]/layout.tsx` entry admits `frameGlueProps` to any layout at that URL, a future group layout
+      included. TypeScript holds the helper to an `AuthUser`, and `listMyOrgs` lists nothing for a pending session.
+- **A pending person who arrives at the security page with no `returnTo` on this origin is sent to the same page with
+  the dashboard as theirs** (`?returnTo=/<locale>/dashboard`), on both apps' server pages. Framing the page made it
+  mount again once the session counts, and the page could only give `continueTo` from the address, so that person lost
+  the Continue link and the focus. The sign-in pages already send that address.
+    - Rejected: giving a signed-in person `continueTo` to the dashboard by default, which would offer Continue on every
+      ordinary visit to the page.
+- **The server's ticket page answers a miss with the app's own not-found screen** (`tickets/[id]/not-found.tsx`), the
+  one the static demo shows, translated and inside the frame, where it showed Next's default page. It reads nothing, so
+  a missing ticket, another team's and no id still look alike, with the same 404.
+- **In the demo, the app's own security address (`routes.security`) is not kept as where a pending person was going**,
+  so the security page no longer offers Continue to itself. Seen red without the change.
+- **The no-tours swap returns its module id with forward slashes**, as Vite writes ids on every platform.
+- **Doc fixes:** what the layout parts reach (the six screens' own cards and buttons; the sections and security steps
+  they hold are not parts yet, safeinsights/sssb#695), and "Now deletable" narrowed to match; the adopting reference's
+  security page (framed when signed in), its copy step (the helper and its test come too) and the starter's budget
+  rule; the starter changeset's "To adopt" (the glue's `continueTo`, the pin test, the redirect); `appRoute` catch-alls
+  now take over `profile` and `security`, so that changeset's Action is `required` (the bump was already `minor`); the
+  shell's exported types named for adopters; `exactOptionalPropertyTypes` in the `homeHref` snippets; stale comments.
+- **Accepted, filed:** the counted-to-pending remount on a framed security page (removing the app drops its notice), a
+  stale destination across two pending episodes, and Back from the `signedOut` code step, as safeinsights/sssb#727; a
+  missing or unfocusable `headingId` heading, as safeinsights/sssb#728.
+- **Accepted, not filed:** a signed-in person given a crafted `security?returnTo=` sees a Continue link to that
+  same-origin path, which J4 chose; the demo holds a person behind a blocking agreement before the security page while
+  the server's `(account)` layout does not (it runs no gates, as before this branch); duplicated presentational code
+  inside the showcase (the ticket literal on both hosts) and the five screens' heading conditionals, left as they read.
