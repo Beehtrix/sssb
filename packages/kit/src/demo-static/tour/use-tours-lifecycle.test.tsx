@@ -948,16 +948,23 @@ describe("useTours, the bar's driving signal (safeinsights/sssb#711)", () => {
         expect(driving()).toBeNull()
     }, 30_000)
 
-    it('is off once Exit ends a step that was still waiting for its light', async () => {
-        holdLight()
+    it('is off once Exit ends a step that was still waiting for its light, for the next tour too', async () => {
+        const release = holdLight()
         const mounted = await mount()
         await act(async () => {
             mounted.handle.current.tab!.onStart('lit-recover')
         })
         await until(() => driving() === 'true')
         await press('tour-exit')
-        expect(byTestId('tour-bar')?.getAttribute('data-driving') ?? null).toBeNull()
         expect(mounted.counts.go).toBe(0)
+        // The bar is gone with the tour, so the next tour's bar is what shows it: an opening page drives nothing, while
+        // the step Exit left is still waiting for its light, its entry not yet unwound.
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('intro-replay')
+        })
+        await until(() => byTestId('tour-intro') !== null)
+        expect(driving()).toBeNull()
+        release()
     }, 30_000)
 })
 
@@ -1033,6 +1040,8 @@ describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () =
         // The rest of the script belongs to the page the link opens, and the record stays as the press left it.
         expect(mounted.counts.check).toBe(0)
         expect(marker()?.ran).toMatchObject({ idx: 0, done: 1, pressed: true, navigated: true })
+        // The document is leaving: the bar still says the tour is driving, so nothing reads this page as at rest.
+        expect(byTestId('tour-bar')?.getAttribute('data-driving')).toBe('true')
     })
 
     it('goes on after a link the app takes over, which stays in the page', async () => {

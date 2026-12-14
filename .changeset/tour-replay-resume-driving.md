@@ -1,5 +1,6 @@
 ---
 '@sssb/kit': patch
+'@sssb/create': patch
 ---
 
 ### A Back replay through a link ends on a server host, and the tour bar says while the tour is moving the page

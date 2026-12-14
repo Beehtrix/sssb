@@ -15635,3 +15635,22 @@ rgba(16,30,42,0.62)))`, and `card-backdrop` the same chain with today's 0.45. Th
   unpruned demo, one raise per branch, an entry in a commit of its own with the number) and its history from git. The
   showcase had none because, under the old fork model, a file added under `apps/showcase/` came back into an adopter's
   tree on the next merge; ADR-0014's generated workspaces carry no showcase.
+
+## The whole-branch review of `int-tour-changes` (2026-12-14, `tour-changes/branch-review-fixes`)
+
+The branch's slices (S1 to S8) were reviewed as one change against `main`. Four independent reviewers on Fable each took one dimension: the engine and how the slices meet, seams and what ships, accessibility, and CodeQL with hygiene. A fifth agent ran the static tour specs repeatedly. No reviewer found a HIGH. All 137 runs of the flake check passed, 6x CPU throttle included. The MEDIUM and LOW findings that held up when checked against the code were fixed here, or filed.
+
+- **Focus that a disabled bar button lets go of goes back to it.** Mantine disables Next while it advances and Back while it replays, and the browser then moves the focus to the page. A step's script also takes the focus into the app to type, then drops it on the page. The bar keeps the control the focus was lost from, and gives the focus back to it once the tour is at rest (no `data-driving`), or to Next if that control is gone or still disabled. When a card is up, the card's effect does the same.
+    - It acts only when the focus is lost (on `body`, or inside something inert).
+    - It lets go of the control when the viewer moves to another of the tour's controls, or into the app while the tour is off its path. A field the ghost types in under the shield does not count: the first version cleared the ref there, which the re-review found.
+    - Rejected: always focusing Next. A keyboard user going back several steps would lose Back after each press.
+- **A held Enter's repeats on the bar are dropped there.** The key guard lets keys aimed at the tour's own controls through, and the focus now stays on Next. Each repeat would otherwise click it again.
+    - Rejected: checking `repeat` in Next's `onClick`, which a click event does not carry.
+- **Esc on the bar asks whether or not a card is up**, as Esc on the page and on a card do. The opening page's line now says that Esc offers to leave, which is what it does.
+- **`data-driving` holds while a script's press loads another document.** The entry that the press cancelled clears `entering` only after `OWN_MOVE_UNLOAD_MS`, the wait the own-move record already gives a page to go. The next document sets it again as it resumes, and the opening page clears it.
+    - Rejected: never clearing it. A link whose document never comes (a 204, a download, a declined `beforeunload`) would leave the bar driving until the next step. A replay in that case still sticks under its veil; that predates the branch and is added to safeinsights/sssb#763.
+- **An actor card's `placeKey` hides its title.** That is the frame design (the place heads the panel), so the docs and the changeset now say so, rather than the card showing both.
+    - Rejected: showing the title too. It would bring back the heading that the frames slice chose to replace, and cost bytes.
+- **`/sssb:new-tour`'s gate step names the spec's helper** (`support/tours.ts`), which the spec now imports.
+- **Changesets whose change reached the plugin or the starter also name `@sssb/create`**, as `.changeset/README.md` asks. The fixed group makes the version the same either way.
+- **Filed:** safeinsights/sssb#760 (a move started by Next's `advance` to another document is not recorded as the step's own), #761 (an email body clipped by its frame), #762 (smaller accessibility follow-ups), #763 (a prompt drops the backdrop hold; reveal jumps).

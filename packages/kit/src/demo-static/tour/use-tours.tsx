@@ -905,6 +905,11 @@ export function useTours(
     // The run token of the step whose entry (its wait for a light, then its script) is under way, or null: the bar's
     // `data-driving` (safeinsights/sssb#711), with `advancing` and a replay.
     const [entering, setEntering] = useState<number | null>(null)
+    /**
+     * The entry whose press is loading another document: its unwinding leaves `entering` set until the page has had
+     * `OWN_MOVE_UNLOAD_MS` to go, so the bar is not at rest on the page that is leaving.
+     */
+    const leavingRef = useRef<number | null>(null)
     const [spotlight, setSpotlight] = useState<string | null>(null)
     const [misses, setMisses] = useState<StepMiss[]>([])
     const [showProblems, setShowProblems] = useState(false)
@@ -1130,6 +1135,9 @@ export function useTours(
                 })
                 // The page is leaving for the document the press opened: nothing more runs here (a replay included).
                 if (navigates && runTokenRef.current === token) {
+                    // Still driving while the document goes: a spec that waits for `data-driving` to clear must not
+                    // read this page as at rest (the next one sets it again as it resumes the step).
+                    leavingRef.current = token
                     runTokenRef.current += 1
                     cancelScript()
                 }
@@ -1437,6 +1445,8 @@ export function useTours(
         restoreSpeed()
         ranRef.current = null
         setAdvancing(false)
+        // An entry script still unwinding from a sleep is not driving the opening page.
+        setEntering(null)
         setActiveId(tourId)
         setIdx(0)
         setIntroUp(true)
@@ -1596,7 +1606,13 @@ export function useTours(
                 releaseAppFocus()
             })
             // The entry is over, run or abandoned; a later step's own entry is not this one's to clear.
-            .finally(() => setEntering((current) => (current === token ? null : current)))
+            .finally(() => {
+                const clear = () => setEntering((current) => (current === token ? null : current))
+                // A press's document that never comes (a declined `beforeunload`, a 204, a download) leaves this one
+                // in place: it is at rest after all, once the wait for an unload has run out.
+                if (leavingRef.current === token) window.setTimeout(clear, OWN_MOVE_UNLOAD_MS)
+                else clear()
+            })
     }
 
     /** End the run: its report (unless it never began, as an Exit while its world was being built), and the marker cleared. */
@@ -2609,7 +2625,9 @@ export function useTours(
     useEffect(() => {
         // A step's own move to another document (safeinsights/sssb#714): its script ended, and a moment later the page
         // that its press started loading arrives (a redirect after a form's submit, an app's assign after a click). The
-        // marker's `place` is where the script ended, so that page would come up derailed.
+        // marker's `place` is where the script ended, so that page would come up derailed. A move that a press in Next's
+        // `advance` starts is not covered: the marker is already the next step's, so the record never matches
+        // (safeinsights/sssb#760).
         //
         // A move counts as the step's own when the page starts it (its `navigate` event) while the driver drives, or
         // within the late-move window after (`justMoved`, #527, as the location poll counts one within the document).

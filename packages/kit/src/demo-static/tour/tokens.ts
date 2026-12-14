@@ -20,8 +20,8 @@
  * for the guard's prompt and every stage card: `dialog-bg`, `dialog-fg`, `dialog-muted`, `dialog-border`,
  * `dialog-backdrop` (the dim and blur behind the guard's prompt, and what the next two fall back to), `scene-backdrop`
  * (behind the opening page and a switch scene) and `card-backdrop` (behind the email, job and actor cards): one
- * backdrop is held between cards and takes the kind of the one on top (safeinsights/sssb#674, #678), `tile-bg` (the cast switcher's tiles), `accent` (the current
- * person's tile, and its "Now") and `banner-bg` with `banner-fg` (the simulated-email banner). Every card is a frame round
+ * backdrop is held between cards and takes the kind of the one on top (safeinsights/sssb#674, #678), `tile-bg` (the cast switcher's tiles), `accent` (the pick's edge in a
+ * switch scene, and the "Now" on the current person's tile) and `banner-bg` with `banner-fg` (the simulated-email banner). Every card is a frame round
  * one panel (safeinsights/sssb#677): `dialog-bg`, `dialog-fg` and `dialog-border` are the PANEL's, and the frame group is
  * the frame's: `frame-bg` (the tour's own plain frame, a CSS `background`, so an image or a gradient is one value) and
  * `frame-label-fg` (the label in its top edge, "Guided tour"). The outside group, for the frame a card that shows

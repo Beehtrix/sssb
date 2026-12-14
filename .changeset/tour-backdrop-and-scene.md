@@ -1,5 +1,6 @@
 ---
 '@sssb/kit': minor
+'@sssb/create': minor
 ---
 
 ### One backdrop held between tour cards, coloured by their kind, and a switch scene that says who is next
@@ -29,4 +30,6 @@ override (`i18n-partition` fails a key the kit no longer has), and words its sce
 whose cast's addresses mattered sets `showEmail: true` on those members. An app that wants a scene and a card dimmed
 differently sets `--sssb-tour-scene-backdrop` and `--sssb-tour-card-backdrop`; one that set
 `--sssb-tour-dialog-backdrop` alone keeps its look. A spec that read the dim's colour or blur from a card's
-`<card>-backdrop` (`tour-guard-backdrop`, say) reads `[data-testid="tour-stage-backdrop"]` instead.
+`<card>-backdrop` (`tour-guard-backdrop`, say) reads `[data-testid="tour-stage-backdrop"]` instead. With every change of this release, the tour adds about 10 kB to
+a static demo that includes it (SSSB's own grew from about 1149854 to 1159982 bytes): an app whose
+`check:demo-size` budget is close to its demo's size may need to raise it, by its own rule.

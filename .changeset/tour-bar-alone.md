@@ -28,7 +28,9 @@ A spec that waits for a switch scene to wait for Next reads `data-waiting="true"
 catalog overrides `simulator.tourStageContinue`, delete that key: `i18n-partition` fails an override of a key the kit
 no longer has. To give a step's Next your own word, add `nextKey: 'namespace.key'` to the step in
 `src/app-config/tours.ts` (or to `intro` for the opening page's Start), with the text in your catalog in every
-language, under 20 letters so it shares a phone's bar with Exit and Back.
+language, under 20 letters so it shares a phone's bar with Exit and Back. `simulator.tourIntroHow`, the opening page's line on how
+a tour works, is reworded for the bar's button: an app that overrides it rewords its own text too, which
+`i18n-partition` cannot tell you, since the key is kept.
 
 **Now deletable.** A spec helper that presses a tour card's own Start or Continue button before falling back to the
 bar's Next.

@@ -432,9 +432,7 @@ export function TourOverlay({
     useEffect(() => {
         const before = wasDerailed.current
         wasDerailed.current = derailed
-        if (before === derailed || !active) return
-        const focused = document.activeElement
-        if (focused !== null && focused !== document.body) return
+        if (before === derailed || !active || !focusLost()) return
         barRef.current
             ?.querySelector<HTMLElement>(`[data-testid="${derailed ? 'tour-resume' : 'tour-next'}"]`)
             ?.focus({ preventScroll: true })
@@ -447,10 +445,10 @@ export function TourOverlay({
     // The report's Dismiss takes the focus when a tour ends with nothing else holding it.
     const dismissRef = useRef<HTMLButtonElement | null>(null)
     const reported = report !== null
+    // Nothing else holds it when it is on the page or in something fading out: "Leave the tour" pressed by keyboard is
+    // still the focused element, inert, while the prompt fades at Slow and Normal.
     useEffect(() => {
-        const active = document.activeElement
-        if (reported && (active === null || active === document.body))
-            dismissRef.current?.focus({ preventScroll: true })
+        if (reported && focusLost()) dismissRef.current?.focus({ preventScroll: true })
     }, [reported])
     const reducedMotion = usePrefersReducedMotion()
     const preparingBarRef = useRef<HTMLDivElement | null>(null)
@@ -502,17 +500,28 @@ export function TourOverlay({
     // again when it fell to the page meanwhile (Next was busy) or is left in the prompt as it fades (inert) after a press
     // on the card took it to the page. The prompt holds its own while it is up.
     const nextRef = useRef<HTMLButtonElement | null>(null)
+    // The bar's control the viewer was on (`onFocus` on the bar), kept while the focus goes nowhere the viewer can use: a
+    // button its press disabled (Next while it advances, Back while it replays) lets go of it, and the ghost's typing takes
+    // it into the app under the shield, then drops it on the page. Given back once the tour is at rest, Back included,
+    // so a keyboard user can press Back again; Next if it is gone or still disabled.
+    const barFocusRef = useRef<HTMLElement | null>(null)
+    const barControl = () => {
+        const was = barFocusRef.current
+        const usable = was !== null && was.isConnected && !(was instanceof HTMLButtonElement && was.disabled)
+        return usable ? was : nextRef.current
+    }
     const focusedKey = useRef<string | null>(null)
     useEffect(() => {
         const cameUp = upKey !== focusedKey.current
         focusedKey.current = upKey
-        if (upKey === null || guardPrompt) return
+        // A replay's cards are not where it ends: the focus is given back once it has.
+        if (upKey === null || guardPrompt || replaying) return
         const focused = document.activeElement
         // A control of the bar the viewer is on keeps it: their Enter there must not become Next.
         if (focused && barRef.current?.contains(focused)) return
         if (!cameUp && !focusLost()) return
-        nextRef.current?.focus({ preventScroll: true })
-    }, [upKey, guardPrompt, advancing])
+        ;(focusLost() ? barControl() : nextRef.current)?.focus({ preventScroll: true })
+    }, [upKey, guardPrompt, advancing, replaying])
 
     useEffect(() => {
         // While a card is up, a focus that falls to the page (a press on a card that is no Tab stop, a field the ghost
@@ -549,9 +558,22 @@ export function TourOverlay({
         }
     }, [upKey, guardPrompt])
 
+    // With no card up, the same once the tour is at rest (the step's script has let go of the focus it typed with too).
+    useEffect(() => {
+        if (!active || guardPrompt || driving || replaying) return
+        if (!barFocusRef.current || !focusLost()) return
+        barControl()?.focus({ preventScroll: true })
+    }, [active, guardPrompt, driving, replaying, canBack, stepIndex])
+
     function onBarKeyDown(event: KeyboardEvent<HTMLElement>) {
-        // Esc on the bar asks while a card is up, as it does on the card; a held Esc's repeats do not ask again.
-        if (event.key !== 'Escape' || upKey === null || guardPrompt) return
+        // A held Enter's repeats press nothing: the focus stays on Next after the first press (or comes back to it), and
+        // each repeat would click it again, running the tour on step after step.
+        if (event.key === 'Enter' && event.repeat) {
+            event.preventDefault()
+            return
+        }
+        // Esc on the bar asks, as it does on a card and on the page; a held Esc's repeats do not ask again.
+        if (event.key !== 'Escape' || guardPrompt) return
         event.preventDefault()
         event.stopPropagation()
         if (!event.repeat) onStageEscape()
@@ -766,6 +788,17 @@ export function TourOverlay({
                     onMouseDown={stopPressKeepFocus}
                     onTouchStart={stopPress}
                     onKeyDown={onBarKeyDown}
+                    onFocus={(event) => {
+                        barFocusRef.current = event.target
+                    }}
+                    onBlur={(event) => {
+                        // Gone to another of the tour's controls (a card's log, the prompt), or into the app while the
+                        // tour is off its path and the app is the viewer's: not the bar's to take back. The app under
+                        // the shield is not the viewer's, so a field the ghost types in keeps it.
+                        const to = event.relatedTarget
+                        if (!(to instanceof Element) || barRef.current?.contains(to)) return
+                        if (derailed || to.closest(`[${TOUR_CONTROL_ATTR}]`)) barFocusRef.current = null
+                    }}
                     style={oneRow ? barStyle : stackedBarStyle}
                 >
                     {/* What the step says besides its narration, above the bar rather than in it: the bar does not grow for it. */}

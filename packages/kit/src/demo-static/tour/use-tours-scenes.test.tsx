@@ -412,7 +412,7 @@ async function mount(
 }
 
 describe('useTours, the opening page (safeinsights/sssb#620)', () => {
-    it("shows the tour's title, summary, length, cast and text, and runs nothing until Start", async () => {
+    it("shows the tour's title, summary, length, cast and text, and runs nothing until the bar's Start", async () => {
         await mount({ tourId: 'opening' })
         const intro = byTestId('tour-intro')!
         expect(intro).not.toBeNull()

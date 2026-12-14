@@ -47,7 +47,7 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
     - **Open with an opening page** for a tour a newcomer starts cold: `intro: { textKey }` on the tour shows its title,
       summary, cast, length and your text, with a line on how a tour works, and waits for the bar's Next, which says
       Start (`intro: { textKey, nextKey }` gives it your own word). Back from step 1 returns to it.
-    - **The bar alone moves a tour**: no card has a button. `nextKey: 'namespace.key'` on a step makes the bar's Next say
+    - **The bar alone moves a tour**: no stage card has a button (the guard's prompt keeps its two). `nextKey: 'namespace.key'` on a step makes the bar's Next say
       what it does there ("Send the request"); without it Next says Next, and Finish on the last step. Keep a label
       under 20 letters, in every language: at 390 px Exit, Back and Next share one row, and Next is as wide as the
       tour's longest label on every step. A spec moves the tour with `tour-next`.
@@ -60,8 +60,8 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
    `'[data-combobox-option][value="x"]:not([style*="display: none"] *)'`.
     - **When a click lands.** A `click` in a step's `script` lands early, a beat after its ring starts (120 ms at
       Normal), and the ring plays on over the result; a `click` in an `advance` lands late, after the ring and a pause
-      (about 1.1 s at Normal), so the viewer registers it before the page changes. `['click', selector, { lands: 'early'
-| 'late' }]` overrides that for one click. The rest after a click (`pace.clickRestMs`) counts from the press either
+      (about 1.1 s at Normal), so the viewer registers it before the page changes. `lands: 'early'` or `'late'` as a
+      click's third element (`['click', selector, { lands: 'early' }]`) overrides that for one click. The rest after a click (`pace.clickRestMs`) counts from the press either
       way. While a tour replays for Back, or the viewer presses Next mid-type, a `type` action sets the whole value at
       once.
 5. **Assert as you go**: `['expect', sel]` and `['expectText', sel, text]` turn the tour into a test. Put one after
@@ -100,8 +100,9 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
       labelled "Guided tour" (override the kit's `simulator.tourFrameLabel` to reword it). The email and actor cards show
       something outside the product, so they wear the striped outside frame instead: its label is the "Outside the app"
       badge, and the panel is headed by the place (the email card's "Email", the actor card's title) with a line on what
-      plays it in the demo. An actor card's job sits under it in a second, plain frame. `outside: { placeKey,
-playedByKey }` on the action rewords the place or the line from your catalog, and `outside: false` gives the card
+      plays it in the demo. An actor card's job sits under it in a second, plain frame. `outside: { placeKey, playedByKey }`
+      on the action rewords the place or the line from your catalog (an actor card's place IS its heading: with a
+      `placeKey`, its `titleKey` is not shown, so give the place the words you want there), and `outside: false` gives the card
       the plain frame. To name your product in the badge, override the kit's `simulator.tourOutsideBadge` in your own
       catalog. The frame never scrolls: on a small screen the panel scrolls inside it.
 
@@ -142,8 +143,11 @@ playedByKey }` on the action rewords the place or the line from your catalog, an
    the end-of-run report is `data-misses="0"`. The app was generated without one, because it had no tours: with
    your first, create `tests/demo-static/tours.spec.ts` (in place of `tests/demo-static/no-tours.spec.ts`) from the
    reference app's
-   (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/tests/demo-static/tours.spec.ts`). It iterates the
-   registry, so it needs no editing for later tours. Run it with `pnpm build:demo-static && pnpm e2e:demo-static`.
+   (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/tests/demo-static/tours.spec.ts`), and create
+   `tests/demo-static/support/tours.ts`, the helper it imports, from the reference app's too
+   (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/tests/demo-static/support/tours.ts`): it starts a tour
+   from the Tours tab and puts the misses' texts in a failure. Both read your registry, so they need no
+   editing for later tours. Run it with `pnpm build:demo-static && pnpm e2e:demo-static`.
    A viewer is shown none of a tour's misses (a target it did not find): they would only see a tour that looks broken. The
    bar always carries `data-step-misses` (the current step's count) and the report `data-misses` (the run's), which is what
    the gate reads, and neither names a miss on screen until you turn on the Tours tab's **Show tour problems** (kept in
@@ -152,8 +156,9 @@ playedByKey }` on the action rewords the place or the line from your catalog, an
    "(under the tour bar)", "(under a fixed header)" or "(under a fixed footer)", the app's own bars counted. While a
    tour runs, the browser's Back and Forward ask the viewer first, so a spec that presses them sees the guard prompt
    (`tour-guard`) rather than another page. While the tour moves the page, the tour bar (`data-testid="tour-bar"`)
-   carries `data-driving="true"`: through a step's wait for its light, its script, Next's advance and a Back replay; it
-   is gone once the tour is at rest. A spec that clicks the page, or reads `data-step-misses` for a step's own script,
+   carries `data-driving="true"`: through a step's wait for its light, its script, Next's advance, a Back replay and a
+   press that loads another document; it is gone once the step's script is done, though a light judged after the script
+   may still be scrolling into view and fading in. A spec that clicks the page, or reads `data-step-misses` for a step's own script,
    waits for it to clear first: `await expect(page.getByTestId('tour-bar')).not.toHaveAttribute('data-driving', /.*/)`.
    A step whose light is judged after its script can still record a miss a moment later, so wait for `tour-spotlight`
    (or for the miss) before reading the count.

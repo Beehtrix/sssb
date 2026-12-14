@@ -1,5 +1,6 @@
 ---
 '@sssb/kit': minor
+'@sssb/create': minor
 ---
 
 ### Every tour card is a frame with a label in its top edge
@@ -30,4 +31,7 @@ its look to `--sssb-tour-outside-frame-bg`, for example
 `--sssb-tour-outside-frame-bg: repeating-linear-gradient(135deg, #9775fa 0 10px, #b197fc 10px 20px);`. An app that
 coloured the cards with `--sssb-tour-dialog-*` may set `--sssb-tour-frame-bg` and `--sssb-tour-frame-label-fg` to a
 frame its own dialogs never wear. To reword the plain frame's label, override `simulator.tourFrameLabel`. A spec that
-read a card's `tabindex` to see that it scrolls reads the card's panel (`[data-testid="<card>-panel"]`) instead.
+read a card's `tabindex` to see that it scrolls reads the card's panel (`[data-testid="<card>-panel"]`) instead. An actor
+card whose action gives `outside: { placeKey }` is now headed by that place, and its `titleKey` is not shown (before,
+the title headed the card and the place sat inside the frame): put the words the card should lead with in the place, or
+drop the `placeKey` to keep the title.

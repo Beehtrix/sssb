@@ -869,3 +869,152 @@ describe('one backdrop, held between cards and coloured by their kind (safeinsig
         expect(backdrop()).toBeNull()
     })
 })
+
+describe("the bar keeps a keyboard's place", () => {
+    const keyDown = (node: Element, init: KeyboardEventInit) => {
+        const event = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ...init })
+        act(() => void node.dispatchEvent(event))
+        return event
+    }
+    /**
+     * A browser takes the focus off a button that becomes disabled; happy-dom neither does that nor blurs a disabled
+     * button, so the test lets go of it first, as the browser does, to nowhere.
+     */
+    const letGo = () => {
+        act(() => (document.activeElement as HTMLElement | null)?.blur())
+        expect(document.activeElement).toBe(document.body)
+    }
+
+    it('gives the focus back to Next after an advance disabled it, on a step with no card', async () => {
+        await render(<TourOverlay {...overlayProps()} />)
+        act(() => byTestId('tour-next')!.focus())
+        letGo()
+        await render(<TourOverlay {...overlayProps({ advancing: true })} />)
+        await render(<TourOverlay {...overlayProps({ advancing: false, stepIndex: 1 })} />)
+        expect(document.activeElement).toBe(byTestId('tour-next'))
+    })
+
+    it('gives it back to Back after a replay, so Back can be pressed again', async () => {
+        await render(<TourOverlay {...overlayProps({ canBack: true, stepIndex: 2 })} />)
+        act(() => byTestId('tour-back')!.focus())
+        letGo()
+        await render(
+            <TourOverlay {...overlayProps({ canBack: true, stepIndex: 2, replaying: true, advancing: true })} />,
+        )
+        await render(<TourOverlay {...overlayProps({ canBack: true, stepIndex: 1 })} />)
+        expect(document.activeElement).toBe(byTestId('tour-back'))
+    })
+
+    it("leaves a focus the viewer took to another of the tour's controls alone", async () => {
+        const control = document.createElement('div')
+        control.setAttribute('data-tour-control', '')
+        const inside = document.createElement('button')
+        control.append(inside)
+        document.body.append(control)
+        await render(<TourOverlay {...overlayProps()} />)
+        act(() => byTestId('tour-next')!.focus())
+        act(() => inside.focus())
+        letGo()
+        await render(<TourOverlay {...overlayProps({ advancing: true })} />)
+        await render(<TourOverlay {...overlayProps({ advancing: false, stepIndex: 1 })} />)
+        expect(document.activeElement).toBe(document.body)
+    })
+
+    it('takes the focus back from a field the ghost typed in once the step is at rest', async () => {
+        const field = document.createElement('input')
+        document.body.append(field)
+        await render(<TourOverlay {...overlayProps()} />)
+        act(() => byTestId('tour-next')!.focus())
+        await render(<TourOverlay {...overlayProps({ stepIndex: 1, driving: true })} />)
+        // The ghost types in the app, then lets go of it (`releaseAppFocus`).
+        act(() => field.focus())
+        letGo()
+        expect(document.activeElement).toBe(document.body)
+        // Not while the step still drives: the ghost may take the focus again for its next field.
+        await render(<TourOverlay {...overlayProps({ stepIndex: 1, driving: true, canBack: true })} />)
+        expect(document.activeElement).toBe(document.body)
+        await render(<TourOverlay {...overlayProps({ stepIndex: 1, driving: false, canBack: true })} />)
+        expect(document.activeElement).toBe(byTestId('tour-next'))
+    })
+
+    it('gives it back to Back after a replay that ends on a step with a card', async () => {
+        const job: StageCardView = {
+            variant: 'job',
+            job: {
+                id: 'job-1',
+                kind: 'fixture-sweep',
+                status: 'running',
+                tenantSlug: 'harbor',
+                orgSlug: null,
+                createdAt: '2026-12-14T00:00:00.000Z',
+                timeline: [],
+            },
+        }
+        await render(<TourOverlay {...overlayProps({ canBack: true, stepIndex: 3 })} />)
+        act(() => byTestId('tour-back')!.focus())
+        letGo()
+        await render(
+            <TourOverlay
+                {...overlayProps({ canBack: true, stepIndex: 2, replaying: true, advancing: true, card: job })}
+            />,
+        )
+        await render(<TourOverlay {...overlayProps({ canBack: true, stepIndex: 2, card: job })} />)
+        expect(document.activeElement).toBe(byTestId('tour-back'))
+    })
+
+    it("takes nothing back while a replay's cards come and go: it ends somewhere else", async () => {
+        const card: StageCardView = { variant: 'actor', title: 'An actor', entries: [], job: null, outside: null }
+        await render(<TourOverlay {...overlayProps({ canBack: true, stepIndex: 3 })} />)
+        act(() => byTestId('tour-exit')!.focus())
+        letGo()
+        await render(<TourOverlay {...overlayProps({ canBack: true, stepIndex: 2, replaying: true, card })} />)
+        expect(document.activeElement).toBe(document.body)
+    })
+
+    it('lets go of the control the viewer was on when they move into the app while the tour is off its path', async () => {
+        const field = document.createElement('input')
+        document.body.append(field)
+        await render(<TourOverlay {...overlayProps({ derailed: true })} />)
+        act(() => byTestId('tour-next')!.focus())
+        act(() => field.focus())
+        letGo()
+        await render(<TourOverlay {...overlayProps({ derailed: true, canBack: true })} />)
+        expect(document.activeElement).toBe(document.body)
+    })
+
+    it('gives it to Next when the control the viewer was on is still disabled (Back into the first step)', async () => {
+        await render(<TourOverlay {...overlayProps({ canBack: true, stepIndex: 1 })} />)
+        act(() => byTestId('tour-back')!.focus())
+        letGo()
+        await render(<TourOverlay {...overlayProps({ canBack: true, stepIndex: 1, replaying: true })} />)
+        await render(<TourOverlay {...overlayProps({ canBack: false, stepIndex: 0 })} />)
+        expect(document.activeElement).toBe(byTestId('tour-next'))
+    })
+
+    it('puts the focus on "Back to the tour" when a derail closes the prompt it was in', async () => {
+        await render(<TourOverlay {...overlayProps({ guardPrompt: true })} />)
+        act(() => byTestId('tour-guard-leave')!.focus())
+        await render(<TourOverlay {...overlayProps({ guardPrompt: false, derailed: true })} />)
+        expect(document.activeElement).toBe(byTestId('tour-resume'))
+    })
+
+    it("presses nothing on a held Enter's repeats on Next", async () => {
+        await render(<TourOverlay {...overlayProps()} />)
+        expect(keyDown(byTestId('tour-next')!, { key: 'Enter', repeat: true }).defaultPrevented).toBe(true)
+        expect(keyDown(byTestId('tour-next')!, { key: 'Enter' }).defaultPrevented).toBe(false)
+    })
+
+    it('asks on Esc on the bar with no card up, as it does on the page', async () => {
+        const onStageEscape = vi.fn()
+        await render(<TourOverlay {...overlayProps({ onStageEscape })} />)
+        keyDown(byTestId('tour-next')!, { key: 'Escape' })
+        expect(onStageEscape).toHaveBeenCalledTimes(1)
+    })
+
+    it("gives the report's Dismiss the focus when Leave, pressed by keyboard, is fading out with the prompt", async () => {
+        await render(<TourOverlay {...overlayProps({ guardPrompt: true })} />)
+        act(() => byTestId('tour-guard-leave')!.focus())
+        await render(<TourOverlay {...overlayProps({ active: false, report: { steps: 2, misses: [] } })} />)
+        expect(document.activeElement).toBe(byTestId('tour-report-dismiss'))
+    })
+})
