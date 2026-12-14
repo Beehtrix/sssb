@@ -24,8 +24,8 @@ The attribute is absent otherwise.
 Three smaller fixes:
 
 - A route change the app makes late, during a step's wait for its light, now counts as the tour's own and no longer derails it. This holds in a browser with the Navigation API. Without it, the location poll is the only guard, and such a move still derails.
-- A page that the browser's Back or Forward brings back from its back-forward cache now takes the tour up even if the page was left before the tour started.
-- A step whose last press loads another page a moment after its script ended (a redirect, or an app's own assign after a click) carries on on that page instead of coming up derailed.
+- On a host whose world outlives a reload, a page that the browser's Back or Forward brings back from its back-forward cache now takes the tour up even if the page was left before the tour started.
+- A step whose press loads another page after a delay, landing after the step's script has ended (a redirect after a form's submit, or an app's own assign after a click), now carries on on that page instead of coming up derailed. This holds in a browser with the Navigation API.
 
 **To adopt.**
 
