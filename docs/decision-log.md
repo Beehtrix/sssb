@@ -15209,6 +15209,7 @@ adds word for word); `simulator.tourStageContinue` is gone.
   360 the ticket tour's step 2 light misses as covered, on fd40226d's engine too (safeinsights/sssb#747).
 - **Gate probe.** The new `tour-bar-alone.spec.ts` was run against the engine of fd40226d (its three files and the
   catalogs put back): all five tests failed (a button in the card, Next's label). Restored, they pass.
+
 ## A tour's press lands early in a script; a replay types at once (2026-12-14, `tour-changes/s3-press-type`)
 
 safeinsights/sssb#672 and #670. The driver's `pressAt` waited for the ring and a pause (380 + 700 ms at Normal) before
