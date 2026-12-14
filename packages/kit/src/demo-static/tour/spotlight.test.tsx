@@ -137,6 +137,53 @@ describe('the hole', () => {
         expect(scrim().style.clipPath).toContain(`V${foot - 10}`)
     })
 
+    it('keeps its padded foot for a target painted over the footer, that ends in its band (a portaled menu)', async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        const foot = window.innerHeight - 60
+        const footer = placed(() => rectOf(foot, 0, 60, window.innerWidth))
+        footer.style.position = 'fixed'
+        const menu = placed(() => rectOf(10, 60, foot + 30 - 10))
+        menu.scrollIntoView = vi.fn()
+        // The menu is over the footer down to its own foot; the rows the footer is probed on are below it.
+        document.elementsFromPoint = (_x: number, y: number) =>
+            y < foot ? [menu] : y < foot + 30 ? [menu, footer] : [footer]
+        lightTarget(menu, () => undefined)
+        await until(() => scrim().getAttribute('data-shown') === 'true')
+        expect(halo().style.height).toBe(`${foot + 30 - 10 + 12}px`)
+    })
+
+    it('keeps its whole hole for a target wholly under the footer, never a line across it', async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        const foot = window.innerHeight - 60
+        const footer = placed(() => rectOf(foot, 0, 60, window.innerWidth))
+        footer.style.position = 'fixed'
+        const target = placed(() => rectOf(foot + 10, 60, 20))
+        target.scrollIntoView = vi.fn()
+        document.elementsFromPoint = (_x: number, y: number) => (y >= foot ? [footer, target] : [])
+        lightTarget(target, () => undefined)
+        await until(() => scrim().getAttribute('data-shown') === 'true')
+        expect(halo().style.height).toBe('32px')
+    })
+
+    it('ends at a footer that appears while the target stays put, once it looks again', async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        const foot = window.innerHeight - 60
+        const target = placed(() => rectOf(10, 60, 900))
+        target.scrollIntoView = vi.fn()
+        document.elementsFromPoint = () => [target]
+        lightTarget(target, () => undefined)
+        await until(() => scrim().getAttribute('data-shown') === 'true')
+        expect(halo().style.height).toBe('912px')
+        const footer = placed(() => rectOf(foot, 0, 60, window.innerWidth))
+        footer.style.position = 'fixed'
+        document.elementsFromPoint = (_x: number, y: number) => (y >= foot ? [footer, target] : [target])
+        await until(() => halo().style.height === `${foot - 4}px`, 1_000)
+        expect(halo().style.height).toBe(`${foot - 4}px`)
+    })
+
     it('keeps its padded foot when no footer is pinned over the target', async () => {
         setDriverSpeed(0.02)
         await mountScrim()

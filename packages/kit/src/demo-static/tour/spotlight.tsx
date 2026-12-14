@@ -240,8 +240,10 @@ function footerOver(el: Element, r: DOMRect): number {
 const holeOf = (el: Element): Rect => {
     const r = el.getBoundingClientRect()
     const top = r.top - HOLE_PAD
-    const bottom = Math.min(r.bottom + HOLE_PAD, footerOver(el, r))
-    return { left: r.left - HOLE_PAD, top, width: r.width + HOLE_PAD * 2, height: Math.max(0, bottom - top) }
+    const foot = footerOver(el, r)
+    // A target wholly under the footer keeps its whole hole: cut to nothing, the halo would be a line across the footer.
+    const bottom = foot > top ? Math.min(r.bottom + HOLE_PAD, foot) : r.bottom + HOLE_PAD
+    return { left: r.left - HOLE_PAD, top, width: r.width + HOLE_PAD * 2, height: bottom - top }
 }
 
 const n = (value: number) => Math.round(value * 10) / 10

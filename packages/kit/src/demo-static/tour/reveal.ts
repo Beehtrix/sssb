@@ -228,7 +228,21 @@ export function footerTop(target: Element): number {
                 (getComputedStyle(node).position === 'fixed' || pinnedToBottom(node)),
         ).map((box) => box.top)
     })
-    return Math.min(Infinity, ...tops)
+    const top = Math.min(Infinity, ...tops)
+    return top < rect.bottom && paintedOverAt(target, rect, Math.max(top, rect.top)) ? Infinity : top
+}
+
+/**
+ * Whether `target` is painted over whatever is pinned at row `from` and below: its own layer is what shows one row in,
+ * at the middle of what shows of it (a menu or a dialog portaled above an app's footer, ending in the footer's band, short
+ * of the rows `footerTop` probes).
+ */
+function paintedOverAt(target: Element, rect: DOMRect, from: number): boolean {
+    if (typeof document.elementsFromPoint !== 'function') return false
+    const y = Math.min(from + 1, rect.bottom - 1)
+    const x = Math.min(Math.max((Math.max(rect.left, 0) + Math.min(rect.right, lastColumn() + 1)) / 2, 0), lastColumn())
+    const hit = document.elementsFromPoint(x, y).find((element) => !isTourLayer(element))
+    return hit !== undefined && inTargetsLayer(hit, target)
 }
 
 /** Whether `box` runs under at least half of the width that shows of `rect` (clipped to the viewport). */
