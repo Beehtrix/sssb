@@ -31,7 +31,8 @@ export type TourAction =
      */
     | ['click', string, { lands?: 'early' | 'late' }?]
     /** Move, focus, hide the cursor, and type character by character (native setter + input event, so
-     *  controlled components update). */
+     *  controlled components update). While a tour replays for Back, or the viewer presses Next mid-type, the whole value
+     *  is set at once, with the one `input` event the last character would have sent. */
     | ['type', string, string]
     /** Set a NATIVE `<select>` and fire `change`. Mantine's combobox is not a native select — open and
      *  pick it with two `click`s instead, which is also the better thing to watch. */
@@ -252,7 +253,7 @@ export interface TourDefinition {
 
 /**
  * A tour's own pace, in milliseconds at Normal speed, for a tour that should read slower or quicker than the kit's
- * defaults (700 ms before a click is the same for every tour). Each one left out keeps the default.
+ * defaults (the 700 ms pause before a late click is the same for every tour). Each one left out keeps the default.
  */
 export interface TourPaceOverrides {
     /** The rest after each click, before the next action (default 1,100). */

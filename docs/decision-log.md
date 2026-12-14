@@ -15209,6 +15209,33 @@ adds word for word); `simulator.tourStageContinue` is gone.
   360 the ticket tour's step 2 light misses as covered, on fd40226d's engine too (safeinsights/sssb#747).
 - **Gate probe.** The new `tour-bar-alone.spec.ts` was run against the engine of fd40226d (its three files and the
   catalogs put back): all five tests failed (a button in the card, Next's label). Restored, they pass.
+## A tour's press lands early in a script; a replay types at once (2026-12-14, `tour-changes/s3-press-type`)
+
+safeinsights/sssb#672 and #670. The driver's `pressAt` waited for the ring and a pause (380 + 700 ms at Normal) before
+every press, and `typeAction` set one more character per event, so a Back replay (speed 0.001) still dispatched one
+`input` per character.
+
+- **A press lands early in a script and late in an advance.** `pressAt` reads `ctx.phase` (`'script'` or `'advance'`, set
+  by `runScript`). Early starts the ring, waits `pressEarlyMs` (a new pace field, 120, scaled by the speed like every
+  other) and presses, with the ring playing on over the result. Late is today's timing. A third item on `click`,
+  `{ lands: 'early' | 'late' }`, overrides either phase. `clickAfterMs` was already counted from the press and stays.
+  The check for a target under the bar still runs just before the press, whichever way it lands.
+    - Rejected: shortening `clickBeforeMs` for scripts. The ring would still be waited out, and the advance's pause is
+      the viewer's registration of the press they asked for.
+    - Rejected: a pace override for `pressEarlyMs` in `TourPaceOverrides`. Nothing asked for it, and `lands` is the
+      per-click knob.
+- **The default covers every click the driver makes in a script,** the `panel` action's tab and pill presses included
+  (they go through the same `clickAction`). Rejected: early only for an explicit `click`, which would leave the panel's
+  presses slow in the very phase the issue is about.
+- **`select` keeps its ring wait, and so does the cast switcher's pick.** Neither is a press the page answers (a value set, a tile the host switches on), and the issue is about presses. A script that clicks and then selects shows an early press and a select with its ring; that is deliberate.
+- **A replay sets a typed field at once.** `typeAction` sets the whole value with `setNativeValue`, then dispatches the
+  same one `input` the last character sent (the character path sends no `change`, so none is added), when the driver is
+  fast-forwarding or `driverSpeed()` is under 0.01. It looks before every character, so Next pressed mid-type finishes
+  the field in one step. Fast (0.02), Normal and Slow type visibly.
+    - Rejected: importing `REPLAY_SPEED` from `use-tours.tsx` to compare against. That file is another slice's, and a
+      threshold in `driver.ts` between a replay's 0.001 and Fast's 0.02 states the rule where it is applied.
+- **Sizes.** The showcase's demo 1150059 (was about 1149854, +205 bytes), the starter's 970072 (was 970100). Both budgets
+  stand.
 
 ## The static tour specs share their start-up, and a failed miss check names the miss (2026-12-14, `tour-changes/s1-spec-helpers`)
 
