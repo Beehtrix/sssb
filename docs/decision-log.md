@@ -15143,6 +15143,40 @@ demo mounts its actors inline, never installs it, and ships none of it.
 - **S2a's notes, rechecked on the merged base:** `use-tours.tsx` is still the engine's one entry from outside `tour/`
   (`shell.tsx`, `simulator-host.tsx`), and `ToursHandle` keeps its four fields.
 
+## A smooth scroll counts as started only once it moves (2026-12-14, `tour-changes/s4-light-settle`)
+
+safeinsights/sssb#734 (S4 of the `int-tour-changes` plan). A light-first step whose target is below the fold could end
+with a miss on a slow machine: `reveal.ts`'s `settle()` treated a smooth scroll as started once 150 ms had passed, moved
+or not, so two still frames before a late start answered "rested", `moveInto` skipped its jump, and the target was judged
+below the fold (`(under the tour bar)`). Reproduced on the showcase's light-first step under a CDP CPU throttle: the
+light's smooth scroll showed its first movement after about 25 ms unthrottled, 50 ms at 6x, 100 ms at 10x, 260 ms at 20x
+and 410 ms at 30x (always the second or third frame). The step missed the card in every run at 20x (6 of 6) and at 30x
+(1 of 1), and in 12 of 20 runs at 10x.
+
+- **The settle rule, not a longer bound.** A smooth scroll counts as started only once the target has moved; before
+  that, neither still frames nor a `scrollend` is rest. One that has not moved within `SMOOTH_START_MS` answers "not at
+  rest", and `moveInto` jumps to where it was going and judges the target there, as it already did when the cap ran out
+  mid-scroll (#722). Exceeding the bound costs a jump, never a miss.
+    - Rejected: a longer `SMOOTH_START_MS` with the old meaning, which only moves the machine speed at which it fails.
+- **The bound is 500 ms of real time**, above the 410 ms measured at 30x, so a scroll that starts on any machine this
+  side of that is waited for and glides; later than that, it jumps.
+    - Rejected: a bound in frames. A machine whose frames stall would make it unbounded in time, and a smooth reveal that
+      can never move its target (one stuck under the bar) would hold the step for as long.
+    - The cost: such a reveal now waits 500 ms before its jump and its miss, where it waited 150 ms and two frames.
+- **Movement is measured from where the target was before the scroll was asked for**, not from the first read inside
+  `settle()`, so a scroll that has already moved it by then counts as started instead of jumping.
+- **No second look in the light.** `spotlight.tsx`'s `check()` still looks once: the reveal now answers where the move
+  ends, and a light that looked again by itself would hide a misjudged move rather than fix it.
+- **The spec.** `tour-light-first.spec.ts` gains a case at Normal under a 20x throttle, from the step before the light
+  (red on the old rule, 3 of 3; the throttle is set through a CDP session, which only Chromium has, the one project the
+  static-demo config runs), and its failure message names each miss from the bar's strip until the spec moves onto
+  #716's helper. `TOUR_CPU_THROTTLE=<rate>` runs both paces under another throttle, for repeats.
+    - Rejected: committing 6x and 10x cases. 6x passed on the old rule, so it guards nothing, and 20x reproduces on
+      every run.
+- **Sizes**, measured at fd40226d plus this change: the showcase's demo 1149854 before and 1149909 after (+55 bytes), the
+  starter's 970072 both times. With #745 and the review fixes (next entry), at 4d07cb4f: the showcase's 1154249 before
+  and 1155048 after (+799 bytes, 5952 left under 1161000), the starter's 970290 both times. Both budgets stay.
+
 ## The tour bar alone moves a tour (2026-12-14, `tour-changes/s2-bar-alone`)
 
 safeinsights/sssb#664, S2 of the `int-tour-changes` plan. The opening page, the switch scene and the stage cards lost
@@ -15383,3 +15417,42 @@ stalled.
       any move long after the script. Without the Navigation API nothing changes.
 - **Sizes.** The showcase's demo is 1155243 of 1161000 (S2's merge measured about 1154249, so +994 bytes). The
   starter's is 970290 of 1070000. Both budgets stand.
+## The light's hole ends at an app's pinned footer (2026-12-14, `tour-changes/s4-light-settle`)
+
+safeinsights/sssb#745, added to S4 by the manager. A lit target taller than the room above an app's sticky footer took
+the footer into the spotlight's hole: the hole was the target's rect, padded, whatever lay over it.
+
+- **The hole's foot is the top of the footer `reveal.ts` already finds** (`footerTop`, split out of `bottomInset`, which
+  now takes the lowest of it, the bar and the root's scroll padding). Only a painted footer clips the hole: not the bar,
+  which is painted over the dim anyway, nor `scroll-padding-bottom`, which hides nothing, so a target under the bar
+  keeps the hole it had.
+    - Rejected: clipping at `bottomInset` as the issue proposed. That would also cut the hole at the bar's top, moving
+      the halo's foot from under the bar to its edge, and at a scroll padding, dimming a part of the target in view.
+- **The issue's premise was half right.** It says the hole's top is already clipped to `topInset`; it is not. A sticky
+  header over a tall lit target is lit the same way. Left as safeinsights/sssb#751, so this change stays the footer.
+- **The halo rounds the clipped foot**, as it rounds every corner of the hole (the issue's open question). Running it flat
+  to say the target goes on would need a second shape for the ring.
+- **The lookup is cached per target.** `holeFoot` hit-tests the page (two rows of three points, and one point where a footer
+  meets the target) and walks styles, and the
+  hole's frame loop runs every frame. The light looks again only when the target's rect changes, or every 250 ms while
+  it stays put (a footer that appears while nothing moves).
+- **A target in the tour's own layers** (a card's content) keeps its full hole: those layers are painted over every
+  app's footer.
+- **The spec** (`tour-footer-hole.spec.ts`, 390 by 844) checks the hole's geometry, not misses. At that width the
+  Simulator's panel (360 by 844) stays over the page while a tour runs, so the light finds the lit card's middle covered:
+  filed as safeinsights/sssb#750.
+- **From the second review round:** a target painted over the footer where they meet (a menu portaled above it, ending
+  in the footer's band, short of the rows the footer is probed on) is not clipped, and nor is one wholly under the footer,
+  whose hole cut to nothing would leave the halo as a glowing line across it. The painted-over check is the light's alone
+  (`holeFoot`): put first in `footerTop`, which `bottomInset` shares, it stopped the reveal from moving a dropdown's
+  option clear of a footer at the clearance, and `tour-scroll.spec.ts` caught the press under the footer on CI. A press
+  stays held to the footer's top whatever is painted over it; only the light's dim follows the paint order.
+    - Left: a footer is counted when it runs under at least half of what shows of the target (`bottomInset`'s rule), and
+      the hole is cut across the target's whole width. A footer under only the main column of a target that also spans a
+      side panel dims the side panel's foot too. Rejected: a stricter width rule for the hole alone, which would make
+      the light and the reveal disagree about the same footer.
+- **From the review of #734:** a `scrollend` now counts once the target has moved by then, though no frame saw it move (a
+  short scroll between two slow frames), and a jump settles from where it lands, so it rests a frame sooner. Left: a
+  smooth reveal that cannot move its target now waits 500 ms before its jump, and the driver's `revealFor` makes up to
+  five such reveals before it records the miss, about 1.75 s more on a path that ends in a miss anyway. Passing
+  `instant` for its retries would bring the old timing back, but `driver.ts` is S3's.
