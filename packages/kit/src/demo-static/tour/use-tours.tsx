@@ -94,6 +94,13 @@ const DERAIL_POLL_MS = 400
  * for that move (safeinsights/sssb#714): a slow server's answer, not a move that never unloaded (a download, a 204).
  */
 const OWN_MOVE_UNLOAD_MS = 15_000
+
+/** A step's own move to another document, as its `navigate` event flagged it (#714): the step, when, how far its script got. */
+interface OwnMove {
+    idx: number
+    at: number
+    done?: number
+}
 const RESUME_KEY = 'app-simulator-tour'
 /** The viewer's speed (`slow`, `normal` or `fast`; the old Fast switch's `'true'` reads as Fast). The key keeps its name,
  *  so a viewer who had Fast on still has it. */
@@ -2529,10 +2536,10 @@ export function useTours(
         if (!touring || !navigation) return
         // `done`: a move started mid-script (a press that is no link: a form's submit, a handler's assign) records how far
         // the script had got with that press, as a link's press does (#567), and the page that loads runs the rest.
-        let own: { idx: number; at: number; done?: number } | null = null
+        let own: OwnMove | null = null
         const onNavigate = (event: NavigateEventLike) => {
             const driving = isDriving() && !isDriverPaused()
-            const flagged =
+            const flagged: OwnMove | null =
                 !event.userInitiated &&
                 event.navigationType !== 'traverse' &&
                 event.navigationType !== 'reload' &&
