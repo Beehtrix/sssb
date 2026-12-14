@@ -58,6 +58,7 @@ describe('frameGlueProps', () => {
      * `auth`, which must be a call of the one member it needs, the caller's own teams. A port reached any other way (a
      * further import from the adapters, `auth` held in a variable, destructured or indexed) fails it, as the scan fails
      * the same on a page. Change it on purpose, and authorize in the layouts that call it if it reads an org's data.
+     * Like the scan, it holds the file against an edit that adds a read, not against code written to get past it.
      */
     test("reads nothing but the caller's own teams and the seed's tenants, which the authorization scan cannot see", () => {
         const file = path.join(__dirname, 'frame-glue-props.tsx')
@@ -79,7 +80,13 @@ describe('frameGlueProps', () => {
             const symbol = ts.isShorthandPropertyAssignment(name.parent)
                 ? checker.getShorthandAssignmentValueSymbol(name.parent)
                 : checker.getSymbolAtLocation(name)
-            return symbol?.declarations?.some((declaration) => declaration.getSourceFile() === source) === true
+            // An ambient declaration (`declare const fetch: any`, `declare global`) emits nothing: the name is the global.
+            return (
+                symbol?.declarations?.some(
+                    (declaration) =>
+                        declaration.getSourceFile() === source && (declaration.flags & ts.NodeFlags.Ambient) === 0,
+                ) === true
+            )
         }
         /** A name that refers to a value: not a member's or a key's name, not a type, not an intrinsic JSX tag. */
         const isReference = (name: ts.Identifier): boolean => {
@@ -91,7 +98,10 @@ describe('frameGlueProps', () => {
             if (ts.isJsxOpeningLikeElement(parent) || ts.isJsxClosingElement(parent)) {
                 if (parent.tagName === name && /^[a-z]/.test(name.text)) return false
             }
-            for (let at: ts.Node = name; at !== source; at = at.parent) if (ts.isTypeNode(at)) return false
+            // A class's `extends` and an instantiation expression (`fetch<T>`) hold a value in a type node's shape.
+            for (let at: ts.Node = name; at !== source; at = at.parent) {
+                if (ts.isTypeNode(at) && !ts.isExpressionWithTypeArguments(at)) return false
+            }
             return true
         }
         const visit = (node: ts.Node): void => {
@@ -136,12 +146,15 @@ describe('frameGlueProps', () => {
             if (ts.isElementAccessExpression(node) && !ts.isLiteralExpression(node.argumentExpression)) {
                 escapes.push(`[${node.argumentExpression.getText(source)}]`)
             }
-            if (ts.isPropertyAccessExpression(node) && ['constructor', '__proto__'].includes(node.name.text)) {
-                escapes.push(node.name.text)
+            if (ts.isComputedPropertyName(node) && !ts.isLiteralExpression(node.expression)) {
+                escapes.push(`[${node.expression.getText(source)}]`)
             }
-            if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
-                if (['constructor', '__proto__'].includes(node.argumentExpression.text))
-                    escapes.push(node.argumentExpression.text)
+            // `Function` by way of any value's `constructor`, however it is reached: a member, a key, a destructure.
+            if (
+                (ts.isIdentifier(node) || ts.isStringLiteralLike(node)) &&
+                ['constructor', '__proto__'].includes(node.text)
+            ) {
+                escapes.push(node.text)
             }
             if (ts.isIdentifier(node) && node.text === 'auth') {
                 const access = node.parent
