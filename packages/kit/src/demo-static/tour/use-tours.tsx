@@ -88,6 +88,12 @@ const JOB_LIST_CAP = 50
 const SCENE_PEOPLE_TRIES = 6
 /** How often the derail guard samples the location (there is no event that covers every router). */
 const DERAIL_POLL_MS = 400
+
+/**
+ * How long after a step's own move to another document starts its page may take to unload and still count as leaving
+ * for that move (safeinsights/sssb#714): a slow server's answer, not a move that never unloaded (a download, a 204).
+ */
+const OWN_MOVE_UNLOAD_MS = 15_000
 const RESUME_KEY = 'app-simulator-tour'
 /** The viewer's speed (`slow`, `normal` or `fast`; the old Fast switch's `'true'` reads as Fast). The key keeps its name,
  *  so a viewer who had Fast on still has it. */
@@ -1610,6 +1616,7 @@ export function useTours(
         cancelScript()
         hideCursor()
         runTokenRef.current += 1
+        setEntering(null)
         settledRef.current = { idx: marker.idx, at: place }
         ranRef.current = marker.ran?.idx === marker.idx ? marker.ran : null
         stepLocationRef.current = place
@@ -2313,8 +2320,10 @@ export function useTours(
     useEffect(() => {
         // A page the browser's Back or Forward brings back from its back-forward cache, left before the tour began here
         // (safeinsights/sssb#714): the tour went on on later pages, and its marker says where. While a tour runs, the
-        // navigation guard's effect below hears this itself; an idle page takes it up here.
-        if (touring) return
+        // navigation guard's effect below hears this itself; an idle page takes it up here. Only on a host whose world
+        // outlives a reload: on one whose world lives in the page, that marker is another page load's, which this page's
+        // world never built, and the page must not end that tour over it.
+        if (touring || !worldSurvivesReload) return
         const onIdlePageShow = (event: PageTransitionEvent) => {
             if (!event.persisted) return
             const stored = readResumeMarker()
@@ -2322,7 +2331,7 @@ export function useTours(
         }
         window.addEventListener('pageshow', onIdlePageShow)
         return () => window.removeEventListener('pageshow', onIdlePageShow)
-    }, [touring])
+    }, [touring, worldSurvivesReload])
 
     useEffect(() => {
         // The NAVIGATION GUARD (safeinsights/sssb#665, ./navigation-guard.ts): the browser's Back, Forward and address bar,
@@ -2487,7 +2496,7 @@ export function useTours(
         // The stop waits for a microtask (safeinsights/sssb#723): a press on a link to another document starts the unload
         // inside the press, before the press returns, and the driver records the press (the marker's `ran`, `navigated`)
         // right after it, in the same task. Stopped at once, the replay lost that record, and every page the link loaded
-        // pressed it again. A microtask still runs before anything the replay awaits.
+        // pressed it again. The microtask still runs before the replay's next step: what the press awaits next is a timer.
         if (!worldSurvivesReload || replayTo === null) return
         const stop = () => {
             queueMicrotask(() => {
@@ -2504,23 +2513,39 @@ export function useTours(
     }, [replayTo, worldSurvivesReload])
 
     useEffect(() => {
-        // A step's own late move to another document (safeinsights/sssb#714): the script ended, and a moment later its
+        // A step's own late move to another document (safeinsights/sssb#714): its script ended, and a moment later its
         // last press loads another page (a redirect, an app's assign after a click). The marker's `place` is where the
-        // script ended, so that page would come up derailed. A move to another document that starts within the late-move
-        // window after the script (`justMoved`, #527, as the location poll does within the document) is the step's own:
-        // the marker drops `place`, and records the script as run through to a page it loaded, so the page that loads
-        // enters the step rather than press again. Never the browser's Back or Forward (a traverse), whose page comes up
-        // derailed as before; and only where the Navigation API says which kind of move it is.
+        // script ended, so that page would come up derailed. A move to another document that the page starts while the
+        // driver drives, or within the late-move window after it (`justMoved`, #527, as the location poll counts one within
+        // the document), is the step's own, if nothing the viewer did started it and it is neither a traverse (the
+        // browser's Back or Forward, whose page comes up derailed as before) nor a reload (whose page runs the step again,
+        // as before). Its page's `pagehide`, if it comes for that move (on the same step, within `OWN_MOVE_UNLOAD_MS`, and
+        // not after the page came back from the cache), drops `place` and records the script as run through to a page it
+        // loaded, so the page that loads enters the step rather than press again. Only where the Navigation API says
+        // which kind of move it is.
         const navigation = pageNavigation()
         if (!touring || !navigation) return
-        let stepsOwn = false
+        let own: { idx: number; at: number } | null = null
         const onNavigate = (event: NavigateEventLike) => {
-            stepsOwn = event.navigationType !== 'traverse' && event.destination.sameDocument !== true && justMoved()
+            own =
+                !event.userInitiated &&
+                event.navigationType !== 'traverse' &&
+                event.navigationType !== 'reload' &&
+                event.destination.sameDocument !== true &&
+                ((isDriving() && !isDriverPaused()) || justMoved())
+                    ? { idx: idxRef.current, at: Date.now() }
+                    : null
+        }
+        // A page back from the cache is not leaving for the move it was flagged for.
+        const onPageShow = () => {
+            own = null
         }
         const onPageHide = () => {
-            if (!stepsOwn) return
+            const flagged = own
+            own = null
+            if (!flagged || Date.now() - flagged.at > OWN_MOVE_UNLOAD_MS) return
             const current = readResumeMarker()
-            if (!current || current.replay || current.place === undefined) return
+            if (!current || current.replay || current.place === undefined || current.idx !== flagged.idx) return
             const step = appTours.find((candidate) => candidate.id === current.tourId)?.steps[current.idx]
             if (!step) return
             const { place, ...rest } = current
@@ -2530,9 +2555,11 @@ export function useTours(
             })
         }
         navigation.addEventListener('navigate', onNavigate)
+        window.addEventListener('pageshow', onPageShow)
         window.addEventListener('pagehide', onPageHide)
         return () => {
             navigation.removeEventListener('navigate', onNavigate)
+            window.removeEventListener('pageshow', onPageShow)
             window.removeEventListener('pagehide', onPageHide)
         }
     }, [touring])

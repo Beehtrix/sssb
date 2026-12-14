@@ -50,6 +50,11 @@ test("the welcome screen's button starts the tour: its opening page, then a swit
     // the count above can pass before either has had a chance to miss. Once the tour comes to rest (the bar's
     // `data-driving` clears), nothing was missed, and a miss is named in the failure.
     await expect(page.getByTestId('tour-bar')).not.toHaveAttribute('data-driving', /.*/, { timeout: 20_000 })
+    // Its light is judged a moment after the script (found, or a miss once it gives up): wait for it either way, so a
+    // miss is on the bar before the count is read, and named.
+    await expect(page.getByTestId('tour-spotlight'))
+        .toBeVisible()
+        .catch(() => undefined)
     await expectNoMisses(page.getByTestId('tour-bar'), 'step 2: nothing missed once its script has run')
 
     // While a tour runs, the welcome screen is not where the viewer is; leaving ends it cleanly.

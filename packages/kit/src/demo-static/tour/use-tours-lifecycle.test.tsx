@@ -1442,7 +1442,7 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
             return prevented
         }
         /** A move to another document the browser starts (a link, an assign, a form, a redirect), or its Back to one. */
-        const leave = (navigationType: 'push' | 'traverse') =>
+        const leave = (navigationType: 'push' | 'traverse' | 'reload') =>
             act(() => {
                 for (const listener of listeners)
                     listener({
@@ -1704,6 +1704,18 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         expect(step()).toBe('2')
     })
 
+    it("leaves another page load's tour alone on a static host's idle page back from the cache (#714)", async () => {
+        await mount({ worldSurvivesReload: false })
+        const stored = JSON.stringify({ tourId: 'light', idx: 1, misses: [], pageLoad: 'a-later-load' })
+        window.sessionStorage.setItem('app-simulator-tour', stored)
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        await act(() => sleep(200))
+        expect(byTestId('tour-bar')).toBeNull()
+        expect(window.sessionStorage.getItem('app-simulator-tour')).toBe(stored)
+    })
+
     it('stays idle on a page the cache brings back when no tour is under way (#714)', async () => {
         await mount()
         await act(async () => {
@@ -1841,9 +1853,33 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
             window.dispatchEvent(new Event('pagehide'))
         })
         expect(place()).toBe(settled)
+        // Nor a reload, whose page runs the step again as before.
+        leave('reload')
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        expect(place()).toBe(settled)
         // A move the viewer makes later (an address typed, a bookmark) is not the step's own.
         await act(() => sleep(1_000))
         leave('push')
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        expect(place()).toBe(settled)
+        expect(mounted.counts.go).toBe(0)
+    }, 30_000)
+
+    it("forgets the step's own move once the page comes back from the cache, so a later unload keeps the place (#714)", async () => {
+        const { leave } = installNavigation()
+        const mounted = await mount()
+        await start(mounted, 'light')
+        await until(() => place() !== undefined)
+        const settled = place()
+        // The step's own move starts, but the page does not go (or goes and comes back from the cache).
+        leave('push')
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: false }))
+        })
         await act(async () => {
             window.dispatchEvent(new Event('pagehide'))
         })
