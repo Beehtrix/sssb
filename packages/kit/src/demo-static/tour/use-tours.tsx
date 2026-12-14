@@ -905,6 +905,8 @@ export function useTours(
     // The run token of the step whose entry (its wait for a light, then its script) is under way, or null: the bar's
     // `data-driving` (safeinsights/sssb#711), with `advancing` and a replay.
     const [entering, setEntering] = useState<number | null>(null)
+    /** The entry whose press is loading another document: its unwinding leaves `entering` set, as a replay's leaves Back's. */
+    const leavingRef = useRef<number | null>(null)
     const [spotlight, setSpotlight] = useState<string | null>(null)
     const [misses, setMisses] = useState<StepMiss[]>([])
     const [showProblems, setShowProblems] = useState(false)
@@ -1130,6 +1132,9 @@ export function useTours(
                 })
                 // The page is leaving for the document the press opened: nothing more runs here (a replay included).
                 if (navigates && runTokenRef.current === token) {
+                    // Still driving while the document goes: a spec that waits for `data-driving` to clear must not
+                    // read this page as at rest (the next one sets it again as it resumes the step).
+                    leavingRef.current = token
                     runTokenRef.current += 1
                     cancelScript()
                 }
@@ -1437,6 +1442,8 @@ export function useTours(
         restoreSpeed()
         ranRef.current = null
         setAdvancing(false)
+        // An entry script still unwinding from a sleep is not driving the opening page.
+        setEntering(null)
         setActiveId(tourId)
         setIdx(0)
         setIntroUp(true)
@@ -1596,7 +1603,9 @@ export function useTours(
                 releaseAppFocus()
             })
             // The entry is over, run or abandoned; a later step's own entry is not this one's to clear.
-            .finally(() => setEntering((current) => (current === token ? null : current)))
+            .finally(() =>
+                setEntering((current) => (current === token && leavingRef.current !== token ? null : current)),
+            )
     }
 
     /** End the run: its report (unless it never began, as an Exit while its world was being built), and the marker cleared. */

@@ -432,9 +432,7 @@ export function TourOverlay({
     useEffect(() => {
         const before = wasDerailed.current
         wasDerailed.current = derailed
-        if (before === derailed || !active) return
-        const focused = document.activeElement
-        if (focused !== null && focused !== document.body) return
+        if (before === derailed || !active || !focusLost()) return
         barRef.current
             ?.querySelector<HTMLElement>(`[data-testid="${derailed ? 'tour-resume' : 'tour-next'}"]`)
             ?.focus({ preventScroll: true })
@@ -447,10 +445,10 @@ export function TourOverlay({
     // The report's Dismiss takes the focus when a tour ends with nothing else holding it.
     const dismissRef = useRef<HTMLButtonElement | null>(null)
     const reported = report !== null
+    // Nothing else holds it when it is on the page or in something fading out: "Leave the tour" pressed by keyboard is
+    // still the focused element, inert, while the prompt fades at Slow and Normal.
     useEffect(() => {
-        const active = document.activeElement
-        if (reported && (active === null || active === document.body))
-            dismissRef.current?.focus({ preventScroll: true })
+        if (reported && focusLost()) dismissRef.current?.focus({ preventScroll: true })
     }, [reported])
     const reducedMotion = usePrefersReducedMotion()
     const preparingBarRef = useRef<HTMLDivElement | null>(null)
@@ -549,9 +547,26 @@ export function TourOverlay({
         }
     }, [upKey, guardPrompt])
 
+    // The bar's control the viewer is on, kept while the focus is lost from it to nowhere: a button the press disabled
+    // (Next while it advances, Back while it replays) lets go of the focus, and the page is then all a keyboard has.
+    const barFocusRef = useRef<HTMLElement | null>(null)
+    useEffect(() => {
+        if (!active || guardPrompt || advancing || replaying) return
+        const was = barFocusRef.current
+        if (!was || !focusLost()) return
+        const usable = was.isConnected && !(was instanceof HTMLButtonElement && was.disabled)
+        ;(usable ? was : nextRef.current)?.focus({ preventScroll: true })
+    }, [active, guardPrompt, advancing, replaying, canBack, stepIndex])
+
     function onBarKeyDown(event: KeyboardEvent<HTMLElement>) {
-        // Esc on the bar asks while a card is up, as it does on the card; a held Esc's repeats do not ask again.
-        if (event.key !== 'Escape' || upKey === null || guardPrompt) return
+        // A held Enter's repeats press nothing: the focus stays on Next after the first press (or comes back to it), and
+        // each repeat would click it again, running the tour on step after step.
+        if (event.key === 'Enter' && event.repeat) {
+            event.preventDefault()
+            return
+        }
+        // Esc on the bar asks, as it does on a card and on the page; a held Esc's repeats do not ask again.
+        if (event.key !== 'Escape' || guardPrompt) return
         event.preventDefault()
         event.stopPropagation()
         if (!event.repeat) onStageEscape()
@@ -766,6 +781,14 @@ export function TourOverlay({
                     onMouseDown={stopPressKeepFocus}
                     onTouchStart={stopPress}
                     onKeyDown={onBarKeyDown}
+                    onFocus={(event) => {
+                        barFocusRef.current = event.target
+                    }}
+                    onBlur={(event) => {
+                        // Gone somewhere else the viewer can use: not the bar's to take back.
+                        const to = event.relatedTarget
+                        if (to instanceof Node && !barRef.current?.contains(to)) barFocusRef.current = null
+                    }}
                     style={oneRow ? barStyle : stackedBarStyle}
                 >
                     {/* What the step says besides its narration, above the bar rather than in it: the bar does not grow for it. */}
