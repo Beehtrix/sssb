@@ -2,14 +2,26 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 import SecurityPage from './page'
 import { SecurityGlue } from './security-glue'
 
-const h = vi.hoisted(() => ({ getCurrentUser: vi.fn(), pendingSecondFactor: vi.fn(), redirect: vi.fn() }))
+const h = vi.hoisted(() => ({
+    getCurrentUser: vi.fn(),
+    pendingSecondFactor: vi.fn(),
+    redirect: vi.fn(),
+    simulated: true,
+}))
+vi.mock('@sssb/kit/adapters/real/pending-security-screen', () => ({
+    RealPendingSecurityScreen: function RealPendingSecurityScreen() {
+        return null
+    },
+}))
 vi.mock('@sssb/kit/adapters/index', () => ({
     auth: {
         getCurrentUser: h.getCurrentUser,
         pendingSecondFactor: h.pendingSecondFactor,
         signInPath: () => '/signin',
     },
-    isSimulated: true,
+    get isSimulated() {
+        return h.simulated
+    },
 }))
 vi.mock('next/navigation', () => ({
     redirect: (to: string) => {
@@ -22,7 +34,8 @@ vi.mock('next-intl/server', () => ({ setRequestLocale: () => {} }))
 const FACTOR = { factors: ['authenticator'], backupCodes: true }
 
 beforeEach(() => {
-    for (const fn of Object.values(h)) fn.mockReset()
+    h.simulated = true
+    for (const fn of [h.getCurrentUser, h.pendingSecondFactor, h.redirect]) fn.mockReset()
     h.getCurrentUser.mockResolvedValue(null)
     h.pendingSecondFactor.mockResolvedValue(null)
 })
@@ -62,6 +75,24 @@ describe('the security page', () => {
         // A pending person's way on is `returnTo`, not `continueTo`, which is for a person who is signed in.
         expect((await page('/en/profile')).props.continueTo).toBeUndefined()
         expect(h.redirect).not.toHaveBeenCalled()
+    })
+
+    test('in real mode hands the real screen the same: continueTo for a signed-in person, returnTo for a pending one', async () => {
+        h.simulated = false
+        const { RealPendingSecurityScreen } = await import('@sssb/kit/adapters/real/pending-security-screen')
+        h.getCurrentUser.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
+        const signedIn = await page('/en/profile?tab=1')
+        expect(signedIn.type).toBe(RealPendingSecurityScreen)
+        expect(signedIn.props).toMatchObject({ initial: FACTOR, continueTo: '/en/profile?tab=1' })
+        expect(signedIn.props.returnTo).toBeUndefined()
+        expect((await page('//evil.example')).props.continueTo).toBeUndefined()
+
+        h.getCurrentUser.mockResolvedValue(null)
+        h.pendingSecondFactor.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
+        const pending = await page('/en/profile')
+        expect(pending.type).toBe(RealPendingSecurityScreen)
+        expect(pending.props).toMatchObject({ returnTo: '/en/profile' })
+        expect(pending.props.continueTo).toBeUndefined()
     })
 
     test('sends nobody signed in to sign in', async () => {
