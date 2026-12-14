@@ -4,11 +4,12 @@ import type { ToursHandle, useTours as engine } from './use-tours'
 /**
  * THE TOUR ENGINE'S STAND-IN, for a static demo built with `staticDemoConfig({ tours: false })` (`@sssb/tools/vite`,
  * safeinsights/sssb#656). The preset resolves the engine (./use-tours.tsx) to this module, so a demo whose app
- * registers no tours ships none of the engine: the handle below is the one the engine gives an app with no tours, so
- * the Simulator has no Tours tab and nothing draws an overlay.
+ * registers no tours ships none of the engine. The handle below has no Tours tab, no focus and no expand request, as
+ * the engine's has for an app with no tours, and no overlay at all where the engine's renders one with no tour active.
  *
- * Its types come from the engine (type imports, erased before the build resolves anything), so a change to the handle
- * or to the hook's options fails the typecheck here rather than the demo.
+ * Its types come from the engine (type imports, erased before the build resolves anything). A change to the handle
+ * fails the typecheck here rather than the demo; the hook is typed as the engine's, so the shell's call is checked
+ * against the engine's options, which this one reads none of.
  *
  * An app that registers a tour with the option still set would lose it without a word, so that throws instead, when the
  * shell renders: the app's static demo fails its own specs, and the message names the line to remove.

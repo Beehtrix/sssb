@@ -31,7 +31,7 @@ Re-based 2026-12-13, down to 1070000, for leaving the tour engine out of the dem
 kept, room to grow to the size of SSSB's showcase rounded up, could no longer hold with the other one: built with the
 Mantine pruning taken out, the starter's demo is now 1110600 bytes, smaller than the showcase's 1141724, so a number
 that size would no longer fail when the pruning stops. The rule is now room for an app's own screens, below the
-unpruned build: 1070000 leaves 100981 bytes (10.4%) and sits 40600 bytes below the unpruned build. The guided tour's
+unpruned build: 1070000 leaves 100981 bytes (9.4%) and sits 40600 bytes below the unpruned build. The guided tour's
 fixes raised the number to 1150000 on their own line, in an entry dated the same day; whichever of the two merged
 first, this number replaces that one, because what those fixes grew is mostly the engine this demo no longer carries.
 

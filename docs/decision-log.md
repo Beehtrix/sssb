@@ -14631,8 +14631,16 @@ The frame transport's split out of `actor-log-bus.ts` (S2b) waits for the tour f
     - Rejected: a warning instead of the never-imported failure. A warning in a build log is read by nobody, and the
       option's whole promise is the bytes.
 - **The stand-in takes its types from the engine** (`import type`, erased before anything resolves): `useTours` is
-  declared `typeof engine`, so a change to the handle or to the hook's options fails the kit's strict typecheck there.
-  Seen red: adding a field to `ToursHandle` fails `no-tours.ts`.
+  declared `typeof engine`, so a change to the handle fails the kit's strict typecheck there, and the shell's call is
+  checked against the engine's options (the stand-in reads none of them, so a change to them fails nothing here). Seen
+  red: adding a field to `ToursHandle` fails `no-tours.ts`. Its overlay is `null`, where the engine's is a
+  `TourOverlay` with no tour active.
+- **An import of the engine with a query** (`?raw`, say) resolves to the stand-in with the same query, so what it asks is
+  asked of the stand-in rather than dropped. A symlinked path to the engine is matched by its real path; a unit test
+  holds both (seen red: comparing paths without `realpath` fails the symlink case).
+- **`docs/adopting-reference.md` counts the kit's internal modules,** and `public-surface.test.ts` holds it: 170 becomes
+  171 with the stand-in. The tour fixes change the same line for their own new modules, so the merge of main takes the
+  count the test computes. The manager agreed to this file.
 - **Its unit test is a new colocated file**, `tour/no-tours.test.ts`, beside the new module: the plan names the test, the
   brief named only the module, and the manager agreed. It touches no file the tour fixes touch.
 - **The starter's spec** (`tests/demo-static/no-tours.spec.ts`) reads the built file for `data-tour-control`, the
@@ -14643,7 +14651,7 @@ The frame transport's split out of `actor-log-bus.ts` (S2b) waits for the tour f
   1041379 before and 969019 after (72360 less); the showcase's 1141724 both times. Built with the Mantine pruning taken
   out, the starter's is 1110600, under the showcase's size, so the old rule (room to grow to the showcase's size, below the
   unpruned build) could not hold. The new rule is room for an app's own screens, about 100 KB, below the unpruned build:
-  969019 + 100000, rounded, leaves 100981 bytes (10.4%) and sits 40600 below the unpruned build.
+  969019 + 100000, rounded, leaves 100981 bytes (9.4% of the number) and sits 40600 below the unpruned build.
     - Rejected: keeping 1130000 under the showcase rule, which is now above the unpruned build and so no longer fails when
       the pruning stops.
     - The tour fixes raise the same number to 1150000 on their own branch. Merged with `origin/int-tour-fixes` at 99e5acba

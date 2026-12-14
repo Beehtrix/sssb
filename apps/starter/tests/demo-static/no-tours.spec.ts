@@ -8,7 +8,7 @@ const indexUrl = `file://${indexFile}`
 /**
  * This app registers no tours, and vite.demo.config.ts builds its static demo with `tours: false`, so the tour engine
  * is left out of the file. When you write your first tour, remove that option and this spec with it: a tour registered
- * while the option is set fails the demo when it renders, and this spec says so first.
+ * while the option is set fails the demo when it renders, and this spec shows that error.
  */
 test('the static demo leaves the tour engine out, and still runs', async ({ page }) => {
     // The attribute the engine marks its own controls with, which no other module writes: gone with the engine.

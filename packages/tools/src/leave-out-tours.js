@@ -4,8 +4,8 @@
 //
 // The demo shell imports the engine (`@sssb/kit/demo-static/tour/use-tours`) whatever the app registers, and the
 // single-file build inlines all of it, which is tens of kilobytes an app with no tours never runs. This plugin
-// resolves that module to the kit's stand-in beside it (`no-tours.ts`), which hands the shell the same handle the
-// engine gives an app with no tours, and throws if the app registers one. The shell, the seam and the server host do
+// resolves that module to the kit's stand-in beside it (`no-tours.ts`), which hands the shell no Tours tab and no
+// overlay, and throws if the app registers a tour. The shell, the seam and the server host do
 // not change.
 //
 // The engine is matched by the FILE an import resolves to, inside the app's own @sssb/kit (found through kit.js, rule
