@@ -384,7 +384,7 @@ describe('when a press lands (safeinsights/sssb#672)', () => {
                 const ring = placed(() => rectOf(0, 0, 0, 0), { id: CURSOR_RING_ID }, 'div')
                 let ringAt = -1
                 ring.animate = (() => {
-                    ringAt = Date.now()
+                    if (ringAt < 0) ringAt = Date.now() // the pill's ring, not the tab's after it
                     return { finished: Promise.resolve() }
                 }) as unknown as typeof ring.animate
                 const panel = placed(() => rectOf(100, 400, 600, 300), { 'data-testid': 'simulator-panel' }, 'div')
