@@ -962,6 +962,26 @@ describe("the bar keeps a keyboard's place", () => {
         expect(document.activeElement).toBe(byTestId('tour-back'))
     })
 
+    it("takes nothing back while a replay's cards come and go: it ends somewhere else", async () => {
+        const card: StageCardView = { variant: 'actor', title: 'An actor', entries: [], job: null, outside: null }
+        await render(<TourOverlay {...overlayProps({ canBack: true, stepIndex: 3 })} />)
+        act(() => byTestId('tour-exit')!.focus())
+        letGo()
+        await render(<TourOverlay {...overlayProps({ canBack: true, stepIndex: 2, replaying: true, card })} />)
+        expect(document.activeElement).toBe(document.body)
+    })
+
+    it('lets go of the control the viewer was on when they move into the app while the tour is off its path', async () => {
+        const field = document.createElement('input')
+        document.body.append(field)
+        await render(<TourOverlay {...overlayProps({ derailed: true })} />)
+        act(() => byTestId('tour-next')!.focus())
+        act(() => field.focus())
+        letGo()
+        await render(<TourOverlay {...overlayProps({ derailed: true, canBack: true })} />)
+        expect(document.activeElement).toBe(document.body)
+    })
+
     it('gives it to Next when the control the viewer was on is still disabled (Back into the first step)', async () => {
         await render(<TourOverlay {...overlayProps({ canBack: true, stepIndex: 1 })} />)
         act(() => byTestId('tour-back')!.focus())
