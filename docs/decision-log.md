@@ -15191,6 +15191,17 @@ adds word for word); `simulator.tourStageContinue` is gone.
   the keyboard scrolls.
 - **Sizes.** Measured on this branch over fd40226d: the showcase's demo 1149854 before and 1152412 after (2558 more,
   under the 1161000 budget); the starter's 970072 before and 970009 after (63 less: only the catalog key reaches it).
+- **Review round 1 (Opus) fixes.** While a card is up, a focus that falls to the page (a press on a card that is no Tab
+  stop, a field the ghost typed in and let go) goes back to Next once the pointer is up, from a `focusout` and
+  `pointerup` listener the overlay holds; a press still down is left alone, so a selection the viewer drags is theirs. A
+  card that comes up leaves the focus where it is if it is on a control of the bar (Enter on Exit must not become Next).
+  The prompt's focus hand-back skips a focus put somewhere since, a stage card, and what the shield hides.
+    - Rejected: refocusing Next on `focusout` at once, which would pull the focus during a drag-selection.
+- **The card's ref was always empty under the trap.** Mantine's `FocusTrap` clones its child with its own ref, so on
+  fd40226d the card's entrance and the prompt's keep-focus effect never ran. The ref now goes to the trap as `innerRef`.
+  The entrance is removed rather than switched on, so this slice adds no motion: switched on, it shows the actor card
+  at 0.98 scale for two frames at Fast, which `tour-actor.spec.ts`'s #675 check catches. Whether a card should have
+  one is safeinsights/sssb#749, with the card fades of #674.
 - **On S1's spec helpers** (`support/tours.ts`). `tour-start.spec.ts` and `tour-cards.spec.ts` use them;
   `tour-bar-alone.spec.ts` uses `onStep` and `expectNoMisses` but keeps its own start, because `startTour` presses
   through the opening page that spec checks, and it turns "Show tour problems" on as it starts (the shield keeps the

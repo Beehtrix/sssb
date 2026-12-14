@@ -22,9 +22,8 @@ import { JobTimeline } from '../../components/job-timeline'
 import type { ActorLogEntry } from '../../components/simulator/actor-runtime'
 import type { WorldJobLike } from '../../components/simulator/jobs-app'
 import type { MailItem } from '../../components/simulator/mail-app'
-import { cancellable } from './driver'
 import { useFollowEnd } from './follow-end'
-import { driverSpeed, prefersReducedMotion, REDUCED_MOTION_QUERY } from './pace'
+import { prefersReducedMotion, REDUCED_MOTION_QUERY } from './pace'
 import { tourToken } from './tokens'
 
 /**
@@ -352,11 +351,8 @@ export interface TourDialogProps {
 /** The card's padding, in px: the sticky actions take it back (`bottom`), so it is named once. */
 const CARD_PADDING = 20
 
-/** The base duration of the card's entrance, scaled by the driver's speed (Fast is fast here too). */
-const ENTER_MS = 220
-
 /**
- * A card over a dimmed, blurred page. Reduced motion keeps the dim and drops the blur and the entrance. Outside a stage
+ * A card over a dimmed, blurred page. Reduced motion keeps the dim and drops the blur. Outside a stage
  * (the guard's prompt) it is a modal: focus moves into the card when it opens and goes back where it was when it
  * closes. Inside one (`StageCardContext`) it is a stage card, as that says.
  */
@@ -427,19 +423,6 @@ export function TourDialog({
         }
     }, [modal])
 
-    useEffect(() => {
-        if (reduced) return
-        cancellable(
-            cardRef.current?.animate?.(
-                [
-                    { opacity: 0, transform: 'translateY(8px) scale(0.98)' },
-                    { opacity: 1, transform: 'none' },
-                ],
-                { duration: Math.max(1, ENTER_MS * Math.min(1, driverSpeed())), easing: 'cubic-bezier(.2,.7,.3,1)' },
-            ),
-        )
-    }, [reduced])
-
     function onKeyDown(event: KeyboardEvent<HTMLDivElement>) {
         if (event.key === 'Escape') {
             event.preventDefault()
@@ -466,8 +449,16 @@ export function TourDialog({
         if (stage && strayPress(event, start, cardRef.current)) stage.onAsk()
     }
 
-    // A modal holds the focus in a trap; a stage card has none (and a trap that is off would drop the card's ref).
-    const trapIfModal = (node: ReactElement) => (modal ? <FocusTrap active>{node}</FocusTrap> : node)
+    // A modal holds the focus in a trap; a stage card has none. The trap clones the card with a ref of its own, so the
+    // card's is handed to it (`innerRef`), or the card's ref would stay empty.
+    const trapIfModal = (node: ReactElement) =>
+        modal ? (
+            <FocusTrap active innerRef={cardRef}>
+                {node}
+            </FocusTrap>
+        ) : (
+            node
+        )
 
     // The card's own pointer handlers stop the press there, so the backdrop's see only a press on the backdrop itself.
     return (
