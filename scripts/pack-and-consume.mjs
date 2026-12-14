@@ -58,6 +58,7 @@
 // Both shapes install from ONE committed lockfile seed (scripts/pack-and-consume/consumer-lock.yaml), written from the
 // multi-app shape: the generated shape's importers (the root, apps/console, apps/console/infra) are a subset of it, so its
 // resolution is the seed's too, and a third-party release cannot turn either check red on a PR that did not cause it.
+// The multi-app shape's two recipes (an install from a registry, and by URL) start from its installed lockfile likewise.
 //
 // The workspaces are left in place after a run, so a failure can be inspected; the next run wipes them.
 
@@ -1373,6 +1374,25 @@ http.createServer((request, response) => {
 `
 
 /**
+ * A recipe's workspace starts from the lockfile the multi-app workspace has just installed, so third-party packages keep
+ * the versions resolved there and only `@sssb/*` is new to it. Resolved afresh, it met a package two days old whose
+ * exactly pinned dependency, published three minutes later, was still inside `minimumReleaseAge`, and failed the v0.26.0
+ * release on a change nobody made (safeinsights/sssb#701). Its importers are another workspace's, and pnpm drops them.
+ * @param {string} dir
+ */
+function installRecipe(dir) {
+    const installed = readFileSync(path.join(WS, 'pnpm-lock.yaml'), 'utf8')
+    const lock = path.join(dir, 'pnpm-lock.yaml')
+    write(lock, installed)
+    run('pnpm', ['install', '--no-frozen-lockfile', '--ignore-scripts'], { cwd: dir })
+    const beyond = packagesBeyondSeed(installed, readFileSync(lock, 'utf8'))
+    if (beyond.length > 0)
+        fail(
+            `${path.basename(dir)} resolved ${beyond.length} third-party version(s) the multi-app workspace's install does not hold, so another project's release can fail this one: ${beyond.slice(0, 5).join(', ')}`,
+        )
+}
+
+/**
  * THE PLAIN RELEASE'S INSTALL, as an adopter does it: `@sssb/*` by VERSION from a registry, in the specifier the packed
  * generator writes when run without `--sssb` (`^<its version>`), the scope pointed at a local registry serving these
  * tarballs (an `.npmrc` for `@sssb:` alone, so everything else comes from the real registry). It runs for every
@@ -1439,7 +1459,7 @@ function registryRecipe() {
             path.join(dir, 'infra', 'package.json'),
             `${JSON.stringify({ name: 'infra', private: true, dependencies: { ...sssb, 'aws-cdk-lib': infra['aws-cdk-lib'], constructs: infra.constructs } }, null, 4)}\n`,
         )
-        run('pnpm', ['install', '--ignore-scripts'], { cwd: dir })
+        installRecipe(dir)
         const at = (/** @type {string} */ name) => realpathSync(path.join(dir, 'infra', 'node_modules', '@sssb', name))
         const peer = realpathSync(path.join(path.dirname(at('cdk')), 'tools'))
         if (peer !== at('tools')) fail(`@sssb/cdk's peer @sssb/tools is ${peer}, not the package's own ${at('tools')}`)
@@ -1517,7 +1537,7 @@ function notesRecipe() {
             path.join(dir, 'infra', 'package.json'),
             `${JSON.stringify({ name: 'infra', private: true, dependencies: { ...sssb, 'aws-cdk-lib': infra['aws-cdk-lib'], constructs: infra.constructs } }, null, 4)}\n`,
         )
-        run('pnpm', ['install', '--ignore-scripts'], { cwd: dir })
+        installRecipe(dir)
         const at = (/** @type {string} */ name) => realpathSync(path.join(dir, 'infra', 'node_modules', '@sssb', name))
         const peer = realpathSync(path.join(path.dirname(at('cdk')), 'tools'))
         if (peer !== at('tools')) fail(`@sssb/cdk's peer @sssb/tools is ${peer}, not the package's own ${at('tools')}`)

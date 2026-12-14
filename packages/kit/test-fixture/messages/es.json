@@ -1,5 +1,6 @@
 {
     "appNotifications": {
+        "kindDocketFlagged": "Expediente marcado",
         "titleDocketFlagged": "Expediente marcado",
         "bodyDocketFlagged": "{org} marcó el expediente «{label}».",
         "smsDocketFlagged": "{org} marcó «{label}».",

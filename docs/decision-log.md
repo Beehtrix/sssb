@@ -14600,6 +14600,20 @@ in from it.
   drops box shadows and the ring's border is the system colour. The arrow is drawn above the ring (it was beneath it),
   since the ring is now centred on the tip and would cover it as the ripple opens.
 
+## Pack and consume's recipes start from the multi-app workspace's lockfile (2026-12-13, `fix/recipe-install-lockfile`)
+
+- **What happened.** v0.26.0's release commit failed `pack-and-consume`, and nothing was published until the job was run
+  again. `@clerk/nextjs@7.15.0` pins `@clerk/mosaic` to exactly 0.21.0, which was published three minutes after it. For
+  three minutes, two days later, `minimumReleaseAge` let the first in and refused the second. The job ran then.
+- **The cause was a fresh resolution, not the two days.** `registryRecipe` installed with no lockfile, unlike the two
+  workspaces, which start from the committed seed. It and `notesRecipe` now start from the lockfile the multi-app workspace
+  has just installed, and fail if they resolve a third-party version it does not hold (safeinsights/sssb#701).
+- **Rejected.** Another length for the guard, which only moves the window. Waiting for the cutoff, which keeps the fresh
+  resolution. Exempting the vendor, or leaving the guard out of the recipes, which install under it as an adopter does.
+- **What is given up.** The recipes were the installs that resolved everything afresh, and so could show a break in a new
+  third-party version before an adopter met it. They did so only when a pull request or a release happened to run, and
+  stopped that instead.
+
 ## The tour fixes, reviewed as one branch (2026-12-13, `tour-fixes/branch-review-fixes`)
 
 The whole-branch review of `int-tour-fixes` (#665-#669, #671, #673, #675) against main, before its release. Independent
