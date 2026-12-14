@@ -249,4 +249,17 @@ describe('the overlay', () => {
         await act(() => sleep(260))
         expect(byTestId('tour-guard')).toBeNull()
     })
+
+    it("names the browser's Back and Forward when they raised the prompt, and the page's clicks otherwise (safeinsights/sssb#665)", async () => {
+        const simulator = enFramework.simulator as Record<string, string>
+        await render(<TourOverlay {...overlayProps({ guardPrompt: true })} />)
+        expect(byTestId('tour-guard-body')!.textContent).toBe(simulator['tourGuardBody'])
+        expect(byTestId('tour-guard-body')!.getAttribute('data-reason')).toBe('click')
+        await render(<TourOverlay {...overlayProps({ guardPrompt: true, guardReason: 'browser' })} />)
+        expect(byTestId('tour-guard-body')!.textContent).toBe(simulator['tourGuardBrowserBody'])
+        expect(byTestId('tour-guard-body')!.getAttribute('data-reason')).toBe('browser')
+        // The copy points to the bar's own Back and Next, by the words the bar shows.
+        expect(simulator['tourGuardBrowserBody']).toContain(simulator['tourBack'])
+        expect(simulator['tourGuardBrowserBody']).toContain(simulator['tourNext'])
+    })
 })

@@ -14348,6 +14348,63 @@ path and opacity, so the next paint at the same key returned before it set `visi
   scrolls, the rect is the same each time, and the spec fails on the unfixed build (seen, 2026-12-13) and passes with
   the fix. Rejected: scrolling the page back by hand before Next, which the tour's own reveal undoes.
 
+## A running tour holds the browser's Back and Forward (2026-12-13, `tour-fixes/s7-navigation`)
+
+safeinsights/sssb#665: the browser's Back, Forward or an address edit moved the page under a running tour and left the
+bar on its step. Next then ran the step's advance on the wrong page. The derail poll settled its baseline whenever a
+script was driving, so a Back during a long `type` was never seen. The maintainer approved holding the move and asking
+(J1 of the `int-tour-fixes` plan), with "Leave the tour" completing it.
+
+- **The guard is the Navigation API's `navigate` event** (`demo-static/tour/navigation-guard.ts`). Support, read
+  2026-12-13: Chromium since 102, Safari since 26.2 (2025-12-12), Firefox since 147 (2026-01-13), so every current
+  engine; Baseline "newly available" since 2026-01-13. A browser without it gives the engine no event, and the engine
+  keeps its location poll, with the poll's old blind spot while a script drives. Rejected: guessing a traversal from
+  `popstate` or `hashchange`, which a hash-routed app's own moves fire too, so the guess would derail the tour on its
+  own clicks.
+- **Which moves are held.** A user-initiated move that is not a reload, and a traverse while nothing of the tour is
+  moving the page (no script driving, no replay), when the event is cancelable. **Narrower than the plan's "a
+  traversal" while a script drives:** a traverse the browser does not call user-initiated, made while the ghost drives,
+  passes, because an app's own "back" control that a tour presses calls `history.back()`, and holding that would
+  stop the tour on its own script. The browser's buttons, keys and address bar are user-initiated, and Playwright's
+  `page.goBack()` is held mid-`type` in Chromium (the static-demo spec records it), so the case the issue reports is
+  covered. A reload passes: the static host asks about it already, and a server host reloads itself.
+- **Leave makes the move after the tour ends**, by `navigation.traverseTo(key)` or `navigation.navigate(url)`, with the
+  guard stopped first: a traverse the tour makes itself is not user-initiated, and with no script driving the guard
+  would hold it again.
+- **A move the guard cannot hold derails at once.** The script, a Next's advance, or a replay is cancelled, the stage
+  and the light come down, and the resume marker is written for the step with its place, so a remount comes up
+  derailed too. A page restored from the back-forward cache (`pageshow` with `persisted`) counts as such a move: its
+  engine comes back as it was when the page was left.
+- **Next and "Back to the tour" recover the same way** (the plan's decided-here 5): a replay to the current step where
+  the tour can replay, otherwise the step's place and the step entered again, never its advance. **The place is where
+  the step began** (`entries`), falling back on where its script left the page: the step's script is written to start
+  there. Rejected: keeping "Back to the tour"'s old target, where the script had left the page, from which the script
+  runs again on a page it did not expect.
+- **The resume marker carries the step's place** (`place`), written once its script has finished, and only while the
+  marker still names that step (a Next pressed as the script ended has moved it on). A remount whose page is somewhere
+  else comes up derailed, its script not run there: on a server host the browser's Back loads the page before, which
+  the event cannot hold. Unless the step's last action was a press, whose own reload may land anywhere (#567's rule).
+  It applies on both hosts; on the static host a remount is within one page load and its place matches.
+- **The prompt names the browser** (`guardReason`, a new catalog key, `simulator.tourGuardBrowserBody`, in English
+  and Spanish). Its title and buttons are the click guard's own.
+- **Demo size.** The showcase's demo grew by 3,447 bytes, to 1,138,114 (budget 1,161,000); the starter's by 3,447, to
+  1,041,146 (budget 1,130,000). The showcase was already past the starter's number on the base (1,134,667), so the
+  starter's rule (room to grow to the showcase's size, rounded up) was broken before this slice; this slice owns
+  neither `apps/starter/DEMO-SIZE.md` nor its `package.json`, so it leaves the number to the branch.
+- **Review round 1 (2026-12-13).** An Opus reviewer found four things in the original work, all fixed:
+    - **A replay carried the step's old place**, so recovering at the first step on a server host came back derailed after its
+      build's reload, for ever. `replay()` now clears it (every step it replays begins again), and `resumeAt` reads no place
+      from a replay's marker.
+    - **The "last action was a press" exemption is gone.** A press's progress is overwritten by the next `onProgress`, so
+      it never held for a marker written after the script finished; it held only for one `derailNow` wrote, where it ran
+      the step on the page the browser loaded. Rejected: deciding it from the step's definition, which would re-run a
+      step whose last press reloads elsewhere, as the code before this slice did.
+    - **A page back from the back-forward cache** takes up the resume marker, as an engine mounting on a fresh load would
+      (`restoreFromCache`), rather than writing its own older step over the tour's later progress. A tour ended since
+      ends there with no report.
+    - **The e2e specs assert the outcome they can predict**: the static demo's Back mid-`type` is held in Chromium, and the
+      server host's Back to another document is not asked about and comes up derailed.
+
 ## Tour cards: the foot, the email frame, and a log that keeps its size (2026-12-13, `tour-fixes/s3-cards`)
 
 safeinsights/sssb#669 and #675, kept small: safeinsights/sssb#677 will make the frame the card and scroll its content
@@ -14458,3 +14515,17 @@ statements of this log's own among them:
 - **Migration 0031's entry is `required`**, for an app that machines call: until the database is migrated the new server
   answers each of them a 500. Rejected: a server that tolerates the missing column, which would hide a missed migration
   and needs an error check of its own on each transport.
+- **Review round 2 (2026-12-13).** An Opus reviewer found no defect at MEDIUM or above, and four LOWs, all fixed:
+    - **A static host's page back from the cache under another page load's marker** ends the tour with the reload notice,
+      as a mount after a reload does, rather than resuming that marker's steps on this page's world.
+    - **A page back from the cache, and a recovery,** clear the "page on its way out" flag a `beforeunload` left, so their
+      misses are not dropped from the run report.
+    - **The tour's own late move** (a route that lands a render after its script, #527) moves the step's place with it, so
+      a remount there resumes rather than coming up derailed.
+    - **A move to another document the page cannot cancel passes** rather than derailing: a leave prompt answered "Stay"
+      keeps the page, and a page that does go is taken up by the page that loads (or comes back from the cache).
+    - Phase 1 ends here: round 2 found nothing at MEDIUM or above.
+- **Claims pass (2026-12-13).** Two lines above are out of date and stand corrected here: "a move the guard cannot hold
+  derails at once" holds for a move within the document only (round 2: one to another document passes), and "unless the
+  step's last action was a press" went in round 1. The demo sizes, measured again on the head merged with v0.26.0: the
+  showcase's 1,138,525 bytes (+3,858 on its base, 1,134,667), the starter's 1,041,557 (+3,858 on 1,037,699).

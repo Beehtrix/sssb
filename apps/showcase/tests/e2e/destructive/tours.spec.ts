@@ -192,6 +192,59 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
     })
 }
 
+// The browser's own Back on this host (safeinsights/sssb#665). Step 4's script presses a nav link, which here loads a new
+// document, so the Back after it is a move to another document, which the page has no say in: the page before loads,
+// the tour comes up derailed there (its step's script left the page somewhere else), and Next replays to step 4 across
+// this host's reloads rather than run step 4's Next on the wrong page. The test ends with the page and the bar on step
+// 4, nothing missed, and the story going on from there.
+for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-end')) {
+    test("the browser's Back mid-tour ends with the page and the bar on the same step", async ({ page }) => {
+        test.setTimeout(420_000)
+        await signInAs(page, 'person-staff')
+        await page.goto('/en/dashboard')
+        await openSimulatorPanel(page)
+        await page.getByTestId('simulator-tab-tours').click()
+        await page.getByTestId('tour-fast').click()
+        await page.getByTestId(`tour-start-${tour.id}`).click()
+        await expect(page.getByTestId('tour-intro')).toBeVisible({ timeout: coldRoute(60_000) })
+        await page.getByTestId('tour-next').click()
+
+        const onStep = async (step: number) => {
+            await expect(page.getByTestId('tour-replay-veil')).toHaveCount(0, { timeout: coldRoute(90_000) })
+            await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step), {
+                timeout: coldRoute(90_000),
+            })
+            await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
+        }
+        for (const step of [1, 2, 3]) {
+            await onStep(step)
+            await nextFrom(page, step)
+        }
+        await onStep(4)
+        // Step 4's script has run to its end: its last look is for the new ticket on the dashboard.
+        await expect(page).toHaveURL(/\/dashboard/, { timeout: coldRoute(60_000) })
+        const settled = page.url()
+
+        // A move to another document, which the page has no say in: no prompt, and the page before loads.
+        await page.goBack({ waitUntil: 'commit', timeout: coldRoute(30_000) })
+        await expect(page).not.toHaveURL(settled)
+        await expect(page.getByTestId('tour-guard')).toHaveCount(0)
+        // The bar still on step 4, over the page before: derailed, and Next brings the story back.
+        await expect(page.getByTestId('tour-derailed')).toBeVisible({ timeout: coldRoute(60_000) })
+        await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '4')
+        await page.getByTestId('tour-next').click()
+        await onStep(4)
+        await expect(page.getByTestId('tour-derailed')).toHaveCount(0)
+        await expect(page).toHaveURL(/\/dashboard/, { timeout: coldRoute(90_000) })
+
+        // The story goes on from there, with nothing missed.
+        await nextFrom(page, 4)
+        await onStep(5)
+        await page.getByTestId('tour-exit').click()
+        await expect(page.getByTestId('tour-report')).toHaveAttribute('data-misses', '0')
+    })
+}
+
 // The whole ticket tour on this host, with nothing missed (safeinsights/sssb#567). Its reloads (the reset, the switch,
 // the held-jobs flag, the team switch) and its links (the nav items are plain links here, which load a new document)
 // interrupt steps mid-script. The page a script's link loads carries on after the link rather than running the script

@@ -400,6 +400,7 @@
         "tourReportDismiss": "Descartar",
         "tourGuardTitle": "Estás en un recorrido guiado",
         "tourGuardBody": "El recorrido maneja la aplicación por ti, así que los clics en la página están en pausa. Pulsa Siguiente en la barra para avanzar, o sal del recorrido para explorar por tu cuenta.",
+        "tourGuardBrowserBody": "El recorrido maneja la aplicación por ti, así que los botones Atrás y Adelante del navegador están en pausa. Usa Atrás y Siguiente en la barra para moverte por el recorrido, o sal del recorrido para ir adonde ibas.",
         "tourGuardContinue": "Seguir con el recorrido",
         "tourGuardLeave": "Salir del recorrido",
         "tourBarSimulator": "Simulador",
