@@ -15175,3 +15175,39 @@ of 20 runs at 10x.
       every run.
 - **Sizes**, measured at fd40226d plus this change: the showcase's demo 1149854 before and 1149909 after (+55 bytes), the
   starter's 970072 both times. Both budgets stay.
+## The static tour specs share their start-up, and a failed miss check names the miss (2026-12-14, `tour-changes/s1-spec-helpers`)
+
+safeinsights/sssb#716. The showcase's static-demo tour specs copied the same start (the Simulator's pill, the Tours tab, the
+speed, Start, the opening page) and the same step wait, and a failed `data-misses` check printed a count and nothing
+else: the texts are on screen only while "Show tour problems" is on. They now share `apps/showcase/tests/demo-static/support/tours.ts`:
+`startTour(page, { id, speed, problems })`, `onStep(page, step, { notDerailed })`, `runTo(page, last)` and
+`expectNoMisses(locator, message)`. The specs `tours`, `tour-back`, `tour-navigation`, `tour-scroll`, `tour-foot`, `tour-ring`,
+`tour-spotlight` and `tour-actor` use it. `tour-start`, `tour-cards` and `tour-light-first` keep their own start-up
+until the slices that own them move them onto it. Specs only: nothing ships, no changeset.
+
+- **`expectNoMisses` turns the problems on only when it has a miss to name.** A check that passes reads the bar's
+  `data-step-misses` or the report's `data-misses` as before, with "Show tour problems" off as a viewer has it. A check
+  that fails turns the switch on from the Simulator's panel, reads the `tour-miss` and `tour-report-miss` lines, and
+  fails with them in the assertion's received value (`1 miss(es): click [...] (under the tour bar)`).
+    - Rejected: turning the problems on in every `startTour`. The gate would then run in a configuration no viewer has,
+      and the bar's strip and the report's wording would differ from what one sees. `startTour({ problems: true })` is
+      there for the specs that already turned it on themselves.
+- **The check polls, as `toHaveAttribute` did.** It is an `expect.poll` on one line of text, so a count that settles at 0
+  within the timeout still passes, and the failure shows the texts.
+    - Rejected: a `toHaveAttribute` in a `try` that reads the texts afterwards. Its message is fixed before the texts
+      are known.
+- **A failing check reads the texts once and keeps its own failure.** After the first poll times out, the helper turns the
+  switch on (its panel clicks bounded at 3 s, so a hidden pill cannot turn a miss into a click timeout), reads the line
+  once and fails with it; if the count has cleared by then, it rethrows the first failure instead of passing. An element
+  with no misses attribute is reported as such, never as 0.
+    - Rejected: a second poll after the switch is on, which let a count that cleared 10 to 15 s in pass.
+- **The opening page check moves into `startTour`.** It asserts the page names the tour's length, which `tours.spec.ts`
+  did for every tour. Every spec now starts from a page that did.
+- **One wait for a step: a minute for the veil and for the bar's step.** `tour-back` waited 30 s for the step and
+  `tour-navigation` 60 s; the longer one holds. Only a failing run waits longer.
+- **`runTo` also checks each step before the last for misses.** The two copies differed (`tour-scroll`'s checked, `tour-foot`'s
+  did not). The step it stops on is left unchecked, because `tour-foot` expects a miss there.
+- **Sizes.** Specs ship nowhere: the showcase's demo is 1149854 of 1161000 before and after, and the starter's is unchanged.
+- **Gate probe.** With a bogus selector in the ticket tour's Dashboard click (a scratch commit, reverted by the next one),
+  `tours.spec.ts` fails with `1 miss(es): Not found (click): [data-testid="nav-dashboard-bogus"]` in its message, with the
+  problems off at the start; reverted, it passes. Both commits are in the PR.
