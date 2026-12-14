@@ -383,7 +383,7 @@ describe('the light settles (safeinsights/sssb#668)', () => {
         // A smooth scroll that glides from 1600 to 300 over 300 ms, frame by frame.
         let since = 0
         const topNow = () => (since ? Math.max(300, 1600 - ((Date.now() - since) * 1300) / 300) : 1600)
-        const target = placed(() => rectOf(topNow(), 60))
+        const target = placed(() => rectOf(topNow(), 60), { 'data-testid': 'gliding' })
         target.scrollIntoView = (() => {
             since = Date.now()
         }) as typeof target.scrollIntoView
@@ -394,7 +394,7 @@ describe('the light settles (safeinsights/sssb#668)', () => {
             setTimeout(() => callback(performance.now()), 16)) as unknown as typeof window.requestAnimationFrame
         try {
             const report = vi.fn()
-            const settled = tracked(lightSettled(target))
+            const settled = tracked(lightSettled('[data-testid="gliding"]', 10_000))
             lightTarget(target, report)
             await act(() => sleep(150))
             expect(settled.done).toBe(false)
@@ -411,52 +411,72 @@ describe('the light settles (safeinsights/sssb#668)', () => {
     it('answers at once for a light already settled on its target', async () => {
         setDriverSpeed(0.02)
         await mountScrim()
-        const target = placed(() => rectOf(120, 60))
+        const target = placed(() => rectOf(120, 60), { 'data-testid': 'lit' })
         document.elementsFromPoint = () => [target]
-        const first = tracked(lightSettled(target))
+        const first = tracked(lightSettled('[data-testid="lit"]', 10_000))
         lightTarget(target, vi.fn())
         await until(() => first.done)
-        const again = tracked(lightSettled(target))
+        const again = tracked(lightSettled('[data-testid="lit"]', 10_000))
         await act(() => sleep(0))
         expect(again.done).toBe(true)
     })
 
-    it('lets go when the light goes out, or moves to another element, before it settles', async () => {
+    it('waits for what the selector matches, so a node the app replaced before the light found it still counts', async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        // The element the step saw has gone; the light settles on its replacement, which the selector matches.
+        const replacement = placed(() => rectOf(120, 60), { 'data-testid': 'form' })
+        document.elementsFromPoint = () => [replacement]
+        const settled = tracked(lightSettled('[data-testid="form"]', 10_000))
+        lightTarget(replacement, vi.fn())
+        await until(() => settled.done)
+        expect(settled.done).toBe(true)
+    })
+
+    it('gives up at its cap when the light never settles, and forgets the waiter', async () => {
         setDriverSpeed(1)
         await mountScrim()
-        const slow = placed(() => rectOf(1600, 60))
-        slow.scrollIntoView = vi.fn() // never lands: the light is still on its way when it is put out
-        const out = tracked(lightSettled(slow))
-        const mine = lightTarget(slow, vi.fn())
-        await act(() => sleep(20))
-        releaseLight(mine)
-        await act(() => sleep(0))
-        expect(out.done).toBe(true)
-        const other = placed(() => rectOf(120, 60))
-        const moved = tracked(lightSettled(slow))
+        const slow = placed(() => rectOf(1600, 60), { 'data-testid': 'slow' })
+        slow.scrollIntoView = vi.fn() // never lands in view
+        const started = Date.now()
+        const settled = tracked(lightSettled('[data-testid="slow"]', 200))
         lightTarget(slow, vi.fn())
-        await act(() => sleep(20))
-        lightTarget(other, vi.fn())
-        await act(() => sleep(0))
-        expect(moved.done).toBe(true)
+        await act(() => sleep(100))
+        expect(settled.done).toBe(false)
+        await until(() => settled.done)
+        expect(Date.now() - started).toBeGreaterThanOrEqual(190)
+        expect(Date.now() - started).toBeLessThan(1_000)
+    })
+
+    it('matches nothing for a selector the browser refuses, and so waits out its cap', async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60))
+        document.elementsFromPoint = () => [target]
+        const settled = tracked(lightSettled('[[not a selector', 150))
+        lightTarget(target, vi.fn())
+        await act(() => sleep(80))
+        expect(settled.done).toBe(false)
+        await until(() => settled.done)
+        expect(settled.done).toBe(true)
     })
 
     it('settles on a target found hidden, with its miss', async () => {
         setDriverSpeed(0.02)
         await mountScrim()
-        const target = placed(() => rectOf(0, 0, 0, 0))
+        const target = placed(() => rectOf(0, 0, 0, 0), { 'data-testid': 'gone' })
         target.style.display = 'none'
         const report = vi.fn()
-        const settled = tracked(lightSettled(target))
+        const settled = tracked(lightSettled('[data-testid="gone"]', 10_000))
         lightTarget(target, report)
         await until(() => settled.done)
         expect(settled.done).toBe(true)
         expect(report).toHaveBeenCalledWith('hidden')
     })
 
-    it('never settles with no scrim to show the light, so a caller caps the wait', async () => {
-        const target = placed(() => rectOf(120, 60))
-        const settled = tracked(lightSettled(target))
+    it('never settles with no scrim to show the light: the cap is what ends the wait', async () => {
+        const target = placed(() => rectOf(120, 60), { 'data-testid': 'unshown' })
+        const settled = tracked(lightSettled('[data-testid="unshown"]', 300))
         lightTarget(target, vi.fn())
         await act(() => sleep(100))
         expect(settled.done).toBe(false)

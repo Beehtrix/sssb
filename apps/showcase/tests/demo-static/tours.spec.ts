@@ -130,7 +130,7 @@ for (const tour of tours.slice(0, 1)) {
             expect(teamLink).not.toBeNull()
             await page.mouse.click(teamLink!.x + teamLink!.width / 2, teamLink!.y + teamLink!.height / 2)
             await expect(page.getByTestId('tour-guard')).toBeVisible({ timeout: 1_000 })
-        }).toPass()
+        }).toPass({ timeout: 20_000 })
 
         await expect(page.getByTestId('tour-guard')).toBeVisible()
         expect(page.url()).toBe(before)

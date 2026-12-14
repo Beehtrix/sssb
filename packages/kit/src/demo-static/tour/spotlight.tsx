@@ -83,30 +83,27 @@ interface LightRequest {
 let request: LightRequest | null = null
 const listeners = new Set<() => void>()
 
-/** Who waits for the light to settle on an element (`lightSettled`). */
-const settleWaiters = new Set<{ target: Element; resolve: () => void }>()
+/** Who waits for the light to settle on what a selector matches (`lightSettled`). */
+const settleWaiters = new Set<{ selector: string; resolve: () => void }>()
 
-/** Let go of everyone waiting on `target`. */
-function releaseWaiters(target: Element) {
-    for (const waiter of settleWaiters) {
-        if (waiter.target !== target) continue
-        settleWaiters.delete(waiter)
-        waiter.resolve()
+/** Whether `element` matches `selector`; a selector the browser refuses matches nothing. */
+function matches(element: Element, selector: string): boolean {
+    try {
+        return element.matches(selector)
+    } catch {
+        return false
     }
 }
 
 function setRequest(next: LightRequest | null) {
-    const before = request
     request = next
-    // A light that goes out, or moves to another element, before it settled will never settle on its old target.
-    if (before && before.target !== next?.target) releaseWaiters(before.target)
     for (const listener of listeners) listener()
 }
 
 /** The light is done with `asked`: it is revealed, in, and checked (or found hidden). Whoever waits on it goes on. */
 function settle(asked: LightRequest) {
     asked.settled = true
-    if (request === asked) releaseWaiters(asked.target)
+    for (const waiter of settleWaiters) if (matches(asked.target, waiter.selector)) waiter.resolve()
 }
 
 /** Ask for `target` to be lit. Answers the request, so only its owner can put it out. */
@@ -117,16 +114,28 @@ export function lightTarget(target: HTMLElement, report: (why: string) => void, 
 }
 
 /**
- * Resolves once the light has SETTLED on `target` (safeinsights/sssb#668): its reveal has scrolled the target into
- * view and that scroll has come to rest (./reveal.ts), the light has faded in on it, and its check has run (or it found
- * the target hidden). Resolves at once when the light has already settled on it, and as soon as the light goes out or
- * moves to another element before it settles: nothing then will scroll for it. A step that lights before its script
- * waits on this, so the script's first reveal never cancels the light's smooth scroll (`goto` in ./use-tours.tsx).
- * Never rejects; it may never resolve when no scrim shows the light, so a caller caps the wait (`lightSettleCapMs`).
+ * Resolves once the light has SETTLED on what `selector` matches (safeinsights/sssb#668): its reveal has scrolled the
+ * target into view and that scroll has come to rest (./reveal.ts), the light has faded in on it, and its check has run
+ * (or it found the target hidden). Resolves at once when the light has already settled on a match, and after `capMs`
+ * whatever happens: a light that never settles (no scrim shows it, its target never comes) holds nobody up for longer,
+ * and the waiter is then forgotten. Keyed by selector, not element, so a target the app replaces before the light first
+ * finds it is still waited for. A step that lights before its script waits on this, so the script's first reveal never
+ * cancels the light's smooth scroll (`goto` in ./use-tours.tsx). Never rejects.
  */
-export function lightSettled(target: Element): Promise<void> {
-    if (request?.target === target && request.settled) return Promise.resolve()
-    return new Promise((resolve) => settleWaiters.add({ target, resolve }))
+export function lightSettled(selector: string, capMs: number): Promise<void> {
+    if (request?.settled && matches(request.target, selector)) return Promise.resolve()
+    return new Promise((resolve) => {
+        const waiter = {
+            selector,
+            resolve: () => {
+                clearTimeout(timer)
+                settleWaiters.delete(waiter)
+                resolve()
+            },
+        }
+        const timer = setTimeout(waiter.resolve, capMs)
+        settleWaiters.add(waiter)
+    })
 }
 
 /**

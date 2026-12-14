@@ -672,6 +672,72 @@ describe('useTours, a light-first step whose target is below the fold (safeinsig
     )
 })
 
+describe('useTours, Next while a light-first step waits for its light (safeinsights/sssb#668)', () => {
+    it("fast-forwards the step's script rather than skipping it", async () => {
+        const page = scrollingPage()
+        try {
+            const app = (
+                <form data-testid="app-form">
+                    <input data-testid="app-name" />
+                </form>
+            )
+            window.localStorage.setItem('app-simulator-tour-fast', 'normal')
+            await mount({ tourId: 'light-first-fold', fast: false, app })
+            // Still waiting: the light's long scroll is under way, and the script has not begun.
+            expect((byTestId('app-name') as HTMLInputElement).value).toBe('')
+            await act(async () => {
+                byTestId('tour-next')!.click()
+            })
+            const pressed = Date.now()
+            await until(() => step() === '2')
+            expect(step()).toBe('2')
+            expect((byTestId('app-name') as HTMLInputElement).value).toBe('Ada')
+            // Next cut the wait short: it did not sit out the light's scroll and fade (about 1.5 s here).
+            expect(Date.now() - pressed).toBeLessThan(1_100)
+        } finally {
+            page.restore()
+        }
+    }, 30_000)
+})
+
+describe('useTours, a light-first target the app replaces before the light first finds it', () => {
+    it('starts the script once the light settles on the new node, not at the cap', async () => {
+        let rekey: () => void = () => undefined
+        function App() {
+            const [version, setVersion] = useState(0)
+            rekey = () => setVersion((n) => n + 1)
+            return (
+                <form key={version} data-testid="app-form" data-version={version}>
+                    <input data-testid="app-name" />
+                </form>
+            )
+        }
+        // The app re-keys its form just after the step lights it, before the light's first poll (60 ms) finds it.
+        const form = '[data-testid="app-form"]'
+        const actual = vi.mocked(useSpotlight).getMockImplementation()!
+        let rekeyed = false
+        vi.mocked(useSpotlight).mockImplementation((options) => {
+            if (options.spotlight === form && !rekeyed) {
+                rekeyed = true
+                setTimeout(() => act(() => rekey()), 5)
+            }
+            return actual(options)
+        })
+        try {
+            const started = Date.now()
+            await mount({ tourId: 'light-first', app: <App /> })
+            await until(() => (byTestId('app-name') as HTMLInputElement | null)?.value === 'Ada Lovelace', 8_000)
+            expect(rekeyed).toBe(true)
+            expect(byTestId('app-form')?.getAttribute('data-version')).toBe('1')
+            expect((byTestId('app-name') as HTMLInputElement).value).toBe('Ada Lovelace')
+            // Well inside the cap (about 3.9 s at Fast), which keying the wait by the old node would have waited out.
+            expect(Date.now() - started).toBeLessThan(2_000)
+        } finally {
+            vi.mocked(useSpotlight).mockImplementation(actual)
+        }
+    }, 30_000)
+})
+
 describe('useTours, a first light whose element the script replaced', () => {
     it('keeps the spotlight on its selector while the script replaces the lit element (the light finds the new one)', async () => {
         function App() {

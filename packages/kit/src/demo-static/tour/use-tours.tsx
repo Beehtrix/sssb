@@ -860,6 +860,12 @@ export function useTours(
     // Each step's baseline (see StageBaseline), and the first step's read while its script waits on it.
     const baselinesRef = useRef<StageBaselines>({})
     const baselinePendingRef = useRef<Promise<void> | null>(null)
+    /**
+     * A light-first step's script waiting for its light (`goto`, safeinsights/sssb#668): the step's run token, a way to
+     * cut the wait short, and `ready`, after which the script has begun. Next awaits it, so the script it fast-forwards is
+     * never one that has not started yet (and would then never run).
+     */
+    const entryWaitRef = useRef<{ token: number; hurry: () => void; ready: Promise<void> } | null>(null)
     // Read by the driver's stage actions, which run after the render that started them.
     const sourceRef = useRef(source)
     useEffect(() => {
@@ -1411,11 +1417,18 @@ export function useTours(
         // A step that lights first: its script waits for the light to SETTLE (safeinsights/sssb#668). The light's reveal
         // scrolls smoothly at Slow and Normal, and the script's first action reveals a control inside the target: started
         // together, the later smooth scroll cancels the earlier one, and the light's target can end under the bar. Once
-        // the light has settled, the control inside it is in view, so one reveal serves both. Capped, so a light that never
-        // shows (no scrim) holds the script up only a while.
-        if (litFirst) {
-            const light = withinDeadline(lightSettled(litFirst), lightSettleCapMs())
-            ready = Promise.all([ready, light]).then(() => undefined)
+        // the light has settled, the control inside it is in view, so one reveal serves both. Capped
+        // (`lightSettleCapMs`), and cut short by a Next pressed meanwhile (`entryWaitRef`), which then fast-forwards the
+        // script as it would one under way rather than skipping it.
+        if (litFirst && lit !== null) {
+            let hurry: () => void = () => undefined
+            const hurried = new Promise<void>((resolve) => {
+                hurry = resolve
+            })
+            ready = Promise.all([ready, Promise.race([lightSettled(lit, lightSettleCapMs()), hurried])]).then(
+                () => undefined,
+            )
+            entryWaitRef.current = { token, hurry, ready }
         }
         void ready
             .then(() =>
@@ -1636,6 +1649,13 @@ export function useTours(
         setAdvancing(true)
         // The first step's script is waiting on its baseline: let it begin, so the wait below sees it driving.
         if (baselinePendingRef.current) await baselinePendingRef.current
+        // A light-first step's script is waiting for its light: cut that short and let the script begin, so the wait below
+        // sees it driving and fast-forwards it. Otherwise the step would move on and the script would never run.
+        const entryWait = entryWaitRef.current
+        if (entryWait?.token === token) {
+            entryWait.hurry()
+            await entryWait.ready
+        }
         // Next DURING an entry script fast-forwards it to completion rather than cancelling it: a
         // cancelled script leaves a half-typed form on screen, which reads as a bug.
         if (isDriving()) {
