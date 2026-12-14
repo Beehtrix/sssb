@@ -14612,12 +14612,19 @@ what was decided:
       second recovery.
     - A Back the page could not hold, landing within one poll of a script's end, is the viewer's: the guard's quiet
       window closes on a derail. It used to be taken for the tour's own late move and written into the step's place.
-    - On a host whose pages reload, a remount before a step's script has ended comes up derailed when the page is where
-      an EARLIER step stood, since that is what a Back leaves. Rejected: derailing whenever the page differs from where
-      the step began. That overturns #567's rule (a remount part-way through a script on a page that has moved runs it
-      from the top again), which a test pins.
-    - Also: an app's own traverse while a step waits for its light, or within one poll of the tour moving the page, is
-      the tour's, not the viewer's. And a derail the poll sees cancels a script still waiting for its light.
+    - On a host whose pages reload, a remount before a step's script has ended comes up derailed when the browser's Back
+      or Forward brought the page there: it came back from the back-forward cache, or the Navigation API says this page
+      load was a traverse (`navigation.activation`, read only on another page load, since it stays the same for the
+      document's whole life). Where nothing says, a page where an earlier step began counts. The review's second pass
+      showed that the earlier-step test alone misses the usual case: a Back lands where the step before's script ended,
+      not where any step began. Rejected: derailing whenever the page differs from where the step began, which
+      overturns #567's rule (a remount part-way through a script, on a page that has moved for another reason, runs it
+      from the top again), which a test pins. Also rejected: counting any other page load whose script had pressed
+      nothing, which a server host's own reload at a start or a switch could trip.
+    - Also: an app's own traverse within one poll of the tour moving the page is the tour's, not the viewer's. One during
+      a step's wait for its light is held and asked about as before: the location poll does not count that wait as the
+      tour's either, and the two guards must agree. A derail the poll sees cancels a script still waiting for its light,
+      and lets go of a Next waiting on it, which was otherwise left spinning.
 - **A press on the bar's buttons takes no focus.** This was the flake in `tour-back.spec.ts`'s ticket walk, and a viewer
   can hit it too. Next pressed while step 11's script had the app's multi-select open moved the focus to the bar, which
   closed the menu, and the pick missed. The review reproduced it 4 times in 12 under load, and 16 times in 17 with the

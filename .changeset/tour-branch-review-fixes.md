@@ -18,10 +18,12 @@
   again on the page it has just returned to, so the next Next advances.
 - A browser Back the page could not hold, landing just after a step's script ended, no longer becomes the step's place,
   so a remount there still comes up derailed.
-- On a host whose pages reload, a browser Back that lands on an earlier step's page while a step's script is still
-  running comes up derailed there, rather than running that step's script on the wrong page.
-- The app's own `history.back()`, made a moment after the tour moved the page or while a step waits for its light, is
-  no longer taken for the viewer's browser Back.
+- On a host whose pages reload, a browser Back or Forward that loads another page while a step's script is still
+  running comes up derailed there, rather than running that step's script on the wrong page: a page that loaded by the
+  browser's Back or Forward, or came back from its back-forward cache. Where the browser does not say how the page was
+  loaded, a page where an earlier step began counts.
+- The app's own `history.back()`, made within a moment of the tour moving the page, is no longer taken for the viewer's
+  browser Back.
 - The prompt a browser Back raises gives the focus back to where it was when it closes. A derail is announced to screen
   readers, and when it takes the focus away the focus goes to "Back to the tour"; once recovered, to Next. The prompt's
   body is read with its title.

@@ -1651,4 +1651,83 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         await act(() => sleep(900))
         expect(back(true, false)).toBe(true)
     }, 30_000)
+
+    /** The marker a step's entry script leaves before it ends, on another page load: where steps began, no place yet. */
+    function midScriptMarker() {
+        const at = (hash: string) => `${window.location.origin}${window.location.pathname}${hash}`
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'light',
+                idx: 1,
+                misses: [],
+                pageLoad: 'a-later-load',
+                entries: { '0': at('#/home'), '1': at('#/a') },
+                ran: { idx: 1, done: 0, at: at('#/a') },
+            }),
+        )
+    }
+
+    it("comes up derailed on a page the browser's Back loaded mid-script, wherever that page is", async () => {
+        // The page the previous step's script ended on: no step began there.
+        window.location.hash = '#/a-list'
+        midScriptMarker()
+        Object.defineProperty(window, 'navigation', {
+            value: {
+                addEventListener: () => undefined,
+                removeEventListener: () => undefined,
+                activation: { navigationType: 'traverse' },
+            },
+            configurable: true,
+            writable: true,
+        })
+        cleanups.push(() => {
+            delete (window as { navigation?: unknown }).navigation
+        })
+        vi.mocked(driver.runScript).mockClear()
+        await mount()
+        await until(() => step() === '2')
+        await act(() => sleep(600))
+        expect(scriptsRun()).toEqual([])
+        expect(byTestId('tour-derailed')).not.toBeNull()
+    }, 30_000)
+
+    it('runs the script from the top on a page that moved for another reason (a reload elsewhere, #567)', async () => {
+        window.location.hash = '#/a-list'
+        midScriptMarker()
+        Object.defineProperty(window, 'navigation', {
+            value: {
+                addEventListener: () => undefined,
+                removeEventListener: () => undefined,
+                activation: { navigationType: 'reload' },
+            },
+            configurable: true,
+            writable: true,
+        })
+        cleanups.push(() => {
+            delete (window as { navigation?: unknown }).navigation
+        })
+        vi.mocked(driver.runScript).mockClear()
+        await mount()
+        await until(() => step() === '2' && scriptsRun().length > 0)
+        expect(byTestId('tour-derailed')).toBeNull()
+    }, 30_000)
+
+    it('comes up derailed on a page brought back from the cache mid-script, wherever that page is', async () => {
+        // A host whose world survives a reload, as a server's does: the other page load's marker is still this world's.
+        const mounted = await mount({ worldSurvivesReload: true })
+        await start(mounted, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        // Step 2's script had begun elsewhere and not ended, as the tour left it on the pages after this one.
+        window.location.hash = '#/a-list'
+        midScriptMarker()
+        vi.mocked(driver.runScript).mockClear()
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        await until(() => step() === '2')
+        await act(() => sleep(600))
+        expect(scriptsRun()).toEqual([])
+        expect(byTestId('tour-derailed')).not.toBeNull()
+    }, 30_000)
 })
