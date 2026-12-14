@@ -408,7 +408,6 @@
         "tourCastSwitching": "Switching to {name}",
         "tourCastCurrent": "Now",
         "tourCastNext": "Next: {name}",
-        "tourStageContinue": "Continue",
         "tourIntroStart": "Start",
         "tourIntroLength": "{count, plural, one {# step} other {# steps}}",
         "tourIntroHow": "Press Next to move on and Back to go back, or Esc to leave the tour. Nothing changes in the app until you press Next.",

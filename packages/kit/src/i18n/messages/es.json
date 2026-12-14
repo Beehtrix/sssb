@@ -408,7 +408,6 @@
         "tourCastSwitching": "Cambiando a {name}",
         "tourCastCurrent": "Ahora",
         "tourCastNext": "Siguiente: {name}",
-        "tourStageContinue": "Continuar",
         "tourIntroStart": "Empezar",
         "tourIntroLength": "{count, plural, one {# paso} other {# pasos}}",
         "tourIntroHow": "Pulsa Siguiente para avanzar y Atrás para volver, o Esc para salir del recorrido. Nada cambia en la aplicación hasta que pulses Siguiente.",

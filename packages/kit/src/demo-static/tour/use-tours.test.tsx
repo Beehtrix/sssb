@@ -1061,14 +1061,15 @@ describe('useTours, the cast switcher (safeinsights/sssb#522) and the focus (#52
         await until(() => byTestId('tour-stage-cast') !== null)
         seen.push(byTestId('tour-cast-person-a')?.textContent ?? null)
         seen.push(byTestId('tour-cast-person-b')?.getAttribute('data-current') ?? null)
-        // A dialog with nothing to press still holds the focus: it rests on the dialog itself.
-        await until(() => document.activeElement?.getAttribute('data-testid') === 'tour-stage-cast', 1_000)
-        seen.push(document.activeElement?.getAttribute('data-testid') ?? null)
+        // A stage card holds no focus (safeinsights/sssb#664): the bar's Next takes it, once the advance that put the
+        // switcher up lets it, never the card.
+        await act(() => sleep(200))
+        seen.push(byTestId('tour-stage-cast')?.contains(document.activeElement) ? 'in the card' : 'not in the card')
         await until(() => step() === '2' && byTestId('tour-stage-cast') === null)
         expect(seen[0]).toContain('Ada')
         expect(seen[0]).toContain('Has a part')
         expect(seen[1]).toBe('true')
-        expect(seen[2]).toBe('tour-stage-cast')
+        expect(seen[2]).toBe('not in the card')
         expect(select).toHaveBeenCalledExactlyOnceWith('person:person-a')
         expect(step()).toBe('2')
         expect(byTestId('tour-stage-cast')).toBeNull()
