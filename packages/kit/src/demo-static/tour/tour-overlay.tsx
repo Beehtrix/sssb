@@ -199,12 +199,12 @@ const visuallyHidden = {
     border: 0,
 } as const
 
-/** The custom property the bar's height is published as while a tour runs. */
 /**
  * The ghost cursor's drawing. The driver puts the cursor box's origin on the point it presses; the arrow's tip (the first
  * point of its path, in a 24-unit box) and the ring's middle are on that origin. The ring's two edges are literals, like
  * the arrow's own fill and stroke, and not a token: one edge colour fails on a button of its own colour, and two always
- * leave one with at least 4 to 1 against any ground (white against the dark, the worst case is a mid-tone of relative luminance 0.21, at 4.0).
+ * leave one with at least 4 to 1 against any ground (the worst case, a mid-tone of relative luminance 0.21, is 4.0; the test
+ * holds the 3 to 1 that WCAG 1.4.11 asks of a control's edge).
  */
 const CURSOR_SIZE = 33
 const CURSOR_TIP = { x: 5, y: 3 } as const
@@ -214,6 +214,7 @@ export const RING_EDGE_OUTER = '#fff'
 /** The ring's inner edge, and the arrow's fill. */
 export const RING_EDGE_INNER = '#14232f'
 
+/** The custom property the bar's height is published as while a tour runs. */
 export const CLEARANCE_PROPERTY = '--sssb-tour-clearance'
 
 /**
@@ -455,6 +456,8 @@ export function TourOverlay({
                         viewBox="0 0 24 24"
                         style={{
                             position: 'absolute',
+                            // Above the ring, which is centred on the tip: the tip stays in view as the ring opens.
+                            zIndex: 1,
                             left: (-CURSOR_TIP.x * CURSOR_SIZE) / 24,
                             top: (-CURSOR_TIP.y * CURSOR_SIZE) / 24,
                         }}

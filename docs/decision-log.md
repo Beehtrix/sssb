@@ -14552,3 +14552,8 @@ in from it.
   number was last set) and the starter's 1045044. 1150000 leaves 104956 bytes (9.1%), and sits below the starter built
   with the Mantine pruning taken out (1186625). The showcase's own budget (1161000) has 18988 bytes (1.6%) left: not
   changed here.
+- **Left as drawn, from the review.** The edges are inside the ring, so they scale with the ripple (about 0.5 px at its
+  first frame, full width from the middle of it); the inner edge sits against the ring's own colour and tint, not the
+  bare ground, so the contrast test's picture is slightly kinder than the drawing; with forced colours the browser
+  drops box shadows and the ring's border is the system colour. The arrow is drawn above the ring (it was beneath it),
+  since the ring is now centred on the tip and would cover it as the ripple opens.
