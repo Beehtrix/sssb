@@ -448,6 +448,29 @@ describe('the light settles (safeinsights/sssb#668)', () => {
         expect(Date.now() - started).toBeLessThan(1_000)
     })
 
+    it("does not answer at once for a light still on its way, nor for one settled on another of the selector's matches", async () => {
+        setDriverSpeed(1)
+        await mountScrim()
+        // Two rows the selector matches: the light settled on the second, but the selector finds the first.
+        const first = placed(() => rectOf(1600, 60), { class: 'row' })
+        first.scrollIntoView = vi.fn() // never lands in view: its light never settles
+        const second = placed(() => rectOf(120, 60), { class: 'row' })
+        document.elementsFromPoint = () => [second]
+        const onSecond = tracked(lightSettled('[data-testid="none"]', 10_000))
+        lightTarget(second, vi.fn())
+        await until(() => scrim().getAttribute('data-shown') !== null)
+        await act(() => sleep(400))
+        const other = tracked(lightSettled('.row', 150))
+        await act(() => sleep(0))
+        expect(other.done).toBe(false)
+        // And one still revealing its target: not settled, so no answer yet.
+        lightTarget(first, vi.fn())
+        const onWay = tracked(lightSettled('.row', 150))
+        await act(() => sleep(0))
+        expect(onWay.done).toBe(false)
+        expect(onSecond.done).toBe(false)
+    })
+
     it('matches nothing for a selector the browser refuses, and so waits out its cap', async () => {
         setDriverSpeed(0.02)
         await mountScrim()

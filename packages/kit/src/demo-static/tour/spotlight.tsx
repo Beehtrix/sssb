@@ -86,10 +86,13 @@ const listeners = new Set<() => void>()
 /** Who waits for the light to settle on what a selector matches (`lightSettled`). */
 const settleWaiters = new Set<{ selector: string; resolve: () => void }>()
 
-/** Whether `element` matches `selector`; a selector the browser refuses matches nothing. */
-function matches(element: Element, selector: string): boolean {
+/**
+ * Whether `element` is what `selector` finds now: its first match, as the light's own poll lights (`useSpotlight`), not
+ * any match. A selector the browser refuses finds nothing.
+ */
+function found(element: Element, selector: string): boolean {
     try {
-        return element.matches(selector)
+        return document.querySelector(selector) === element
     } catch {
         return false
     }
@@ -103,7 +106,7 @@ function setRequest(next: LightRequest | null) {
 /** The light is done with `asked`: it is revealed, in, and checked (or found hidden). Whoever waits on it goes on. */
 function settle(asked: LightRequest) {
     asked.settled = true
-    for (const waiter of settleWaiters) if (matches(asked.target, waiter.selector)) waiter.resolve()
+    for (const waiter of settleWaiters) if (found(asked.target, waiter.selector)) waiter.resolve()
 }
 
 /** Ask for `target` to be lit. Answers the request, so only its owner can put it out. */
@@ -114,16 +117,16 @@ export function lightTarget(target: HTMLElement, report: (why: string) => void, 
 }
 
 /**
- * Resolves once the light has SETTLED on what `selector` matches (safeinsights/sssb#668): its reveal has scrolled the
- * target into view and that scroll has come to rest (./reveal.ts), the light has faded in on it, and its check has run
- * (or it found the target hidden). Resolves at once when the light has already settled on a match, and after `capMs`
- * whatever happens: a light that never settles (no scrim shows it, its target never comes) holds nobody up for longer,
+ * Resolves once the light has SETTLED on what `selector` finds (its first match, safeinsights/sssb#668): its reveal has
+ * scrolled the target into view and that scroll has come to rest (./reveal.ts), the light has faded in on it, and its
+ * check has run (or it found the target hidden). Resolves at once when the light has already settled on it, and after
+ * `capMs` whatever happens: a light that never settles (no scrim shows it, its target never comes) holds nobody up for longer,
  * and the waiter is then forgotten. Keyed by selector, not element, so a target the app replaces before the light first
  * finds it is still waited for. A step that lights before its script waits on this, so the script's first reveal never
  * cancels the light's smooth scroll (`goto` in ./use-tours.tsx). Never rejects.
  */
 export function lightSettled(selector: string, capMs: number): Promise<void> {
-    if (request?.settled && matches(request.target, selector)) return Promise.resolve()
+    if (request?.settled && found(request.target, selector)) return Promise.resolve()
     return new Promise((resolve) => {
         const waiter = {
             selector,

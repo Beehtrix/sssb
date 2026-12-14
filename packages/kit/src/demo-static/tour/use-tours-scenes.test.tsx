@@ -159,6 +159,13 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // A lit step with no script: nothing races its light, so nothing waits for it.
+            id: 'light-no-script',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [{ textKey: 'probe.one', spotlight: '[data-testid="app-form"]' }, { textKey: 'probe.two' }],
+        },
+        {
             // A first light whose script's click replaces the lit element (a keyed re-render).
             id: 'light-rekey',
             titleKey: 'probe.title',
@@ -694,6 +701,21 @@ describe('useTours, Next while a light-first step waits for its light (safeinsig
             expect((byTestId('app-name') as HTMLInputElement).value).toBe('Ada')
             // Next cut the wait short: it did not sit out the light's scroll and fade (about 1.5 s here).
             expect(Date.now() - pressed).toBeLessThan(1_100)
+        } finally {
+            page.restore()
+        }
+    }, 30_000)
+})
+
+describe('useTours, a lit step with no script', () => {
+    it('does not wait for its light: the step settles at once, its place in the resume marker', async () => {
+        const page = scrollingPage()
+        try {
+            window.localStorage.setItem('app-simulator-tour-fast', 'normal')
+            await mount({ tourId: 'light-no-script', fast: false, app: <form data-testid="app-form" /> })
+            // The light's long scroll and fade take well over a second here; the step's place is written before it ends.
+            await until(() => marker()?.place !== undefined, 400)
+            expect(marker()?.place).toBeDefined()
         } finally {
             page.restore()
         }

@@ -862,7 +862,7 @@ export function useTours(
     const baselinePendingRef = useRef<Promise<void> | null>(null)
     /**
      * A light-first step's script waiting for its light (`goto`, safeinsights/sssb#668): the step's run token, a way to
-     * cut the wait short, and `ready`, after which the script has begun. Next awaits it, so the script it fast-forwards is
+     * cut the wait short, and `ready`, after which the script has begun (a step waits only when it has a script to run). Next awaits it, so the script it fast-forwards is
      * never one that has not started yet (and would then never run).
      */
     const entryWaitRef = useRef<{ token: number; hurry: () => void; ready: Promise<void> } | null>(null)
@@ -1419,8 +1419,9 @@ export function useTours(
         // together, the later smooth scroll cancels the earlier one, and the light's target can end under the bar. Once
         // the light has settled, the control inside it is in view, so one reveal serves both. Capped
         // (`lightSettleCapMs`), and cut short by a Next pressed meanwhile (`entryWaitRef`), which then fast-forwards the
-        // script as it would one under way rather than skipping it.
-        if (litFirst && lit !== null) {
+        // script as it would one under way rather than skipping it. A step with nothing left to run has no race: it does
+        // not wait.
+        if (litFirst && lit !== null && (step.script?.length ?? 0) > from) {
             let hurry: () => void = () => undefined
             const hurried = new Promise<void>((resolve) => {
                 hurry = resolve
