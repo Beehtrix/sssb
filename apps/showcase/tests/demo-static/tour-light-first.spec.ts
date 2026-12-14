@@ -49,11 +49,13 @@ async function misses(page: Page): Promise<string> {
     return `${count}${named.length > 0 ? `: ${named.join('; ')}` : ''}`
 }
 
-const CASES: Array<{ speed: 'slow' | 'normal'; rate?: number }> = [
-    { speed: 'slow', rate: THROTTLE },
-    { speed: 'normal', rate: THROTTLE },
-    { speed: 'normal', rate: THROTTLE ?? 20 },
-]
+/** Both paces, then Normal under a 20x throttle; or both paces under the throttle `TOUR_CPU_THROTTLE` asks for. */
+const CASES: Array<{ speed: 'slow' | 'normal'; rate?: number }> = THROTTLE
+    ? [
+          { speed: 'slow', rate: THROTTLE },
+          { speed: 'normal', rate: THROTTLE },
+      ]
+    : [{ speed: 'slow' }, { speed: 'normal' }, { speed: 'normal', rate: 20 }]
 
 for (const { speed, rate } of CASES) {
     const name = `a light-first step whose target is below the fold ends in view, at ${speed}${rate ? `, CPU throttled ${rate}x` : ''}`
