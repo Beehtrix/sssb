@@ -640,7 +640,7 @@ describe('the bar alone moves a tour (safeinsights/sssb#664)', () => {
 
     it('puts the card in the Tab order only when it scrolls', async () => {
         await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1 })} />)
-        expect(byTestId('tour-intro')!.getAttribute('tabindex')).not.toBe('0')
+        expect(byTestId('tour-intro-panel')!.getAttribute('tabindex')).not.toBe('0')
         await render(<TourOverlay {...overlayProps()} />)
         await act(() => sleep(260))
         const scrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight')
@@ -650,7 +650,7 @@ describe('the bar alone moves a tour (safeinsights/sssb#664)', () => {
         Object.defineProperty(Element.prototype, 'clientHeight', { configurable: true, get: () => 400 })
         try {
             await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1 })} />)
-            expect(byTestId('tour-intro')!.getAttribute('tabindex')).toBe('0')
+            expect(byTestId('tour-intro-panel')!.getAttribute('tabindex')).toBe('0')
         } finally {
             if (scrollHeight) Object.defineProperty(Element.prototype, 'scrollHeight', scrollHeight)
             if (clientHeight) Object.defineProperty(Element.prototype, 'clientHeight', clientHeight)

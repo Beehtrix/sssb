@@ -23,7 +23,6 @@ const EMAIL: MailItem = {
 const OUTSIDE: OutsideView = { badge: 'Outside the app', place: 'Email', playedBy: "Played by the demo's Simulator" }
 
 type Props = Partial<Parameters<typeof TourEmailCard>[0]>
-const CONTINUE = 'Continue'
 const byTestId = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
 const text = (testId: string) => byTestId(testId)?.textContent ?? null
 
@@ -43,7 +42,6 @@ async function render(props: Props = {}) {
                         from="Northwind <support@example.test>"
                         show={{ sent: true, banner: true }}
                         outside={OUTSIDE}
-                        actions={<button type="button">{CONTINUE}</button>}
                         onEscape={() => {}}
                         {...props}
                     />
@@ -102,25 +100,37 @@ describe('TourEmailCard', () => {
         // static walkthrough (tour-cards.spec.ts) measures them in a browser.
     })
 
-    it("keeps Continue stuck to the card's foot, in view however tall the card is", async () => {
+    it('is the outside frame itself: the badge in its edge, the place as its heading, the email in its panel', async () => {
         await render()
-        const actions = byTestId('tour-stage-email-actions')!
-        expect(actions.style.position).toBe('sticky')
-        expect(actions.style.bottom).toBe('-20px')
-        expect(actions.textContent).toBe(CONTINUE)
-    })
-
-    it('wears the outside frame around the email, and none when the action drops it', async () => {
-        await render()
+        const card = byTestId('tour-stage-email')!
+        expect(card.getAttribute('data-frame')).toBe('outside')
         const frame = byTestId('tour-outside-frame')!
+        expect(card.contains(frame)).toBe(true)
         expect(frame.contains(byTestId('tour-stage-email-body'))).toBe(true)
         expect(frame.contains(byTestId('tour-stage-email-banner'))).toBe(true)
         expect(text('tour-outside-place')).toBe('Email')
-        await act(async () => root?.unmount())
-        document.body.replaceChildren()
+        // The heading above the frame is gone: the place says what the card shows.
+        expect(card.textContent).not.toContain('An email goes out')
+        const names = (card.getAttribute('aria-labelledby') ?? '').split(' ')
+        expect(names.map((id) => document.getElementById(id)?.textContent)).toEqual(['Outside the app', 'Email'])
+    })
+
+    it('wears the plain frame when the action drops the outside one, still headed "Email"', async () => {
         await render({ outside: null })
         expect(byTestId('tour-outside-frame')).toBeNull()
-        expect(byTestId('tour-stage-email-body')).not.toBeNull()
+        const card = byTestId('tour-stage-email')!
+        expect(card.getAttribute('data-frame')).toBe('plain')
+        expect(byTestId('tour-stage-email-frame')!.contains(byTestId('tour-stage-email-body'))).toBe(true)
+        const names = (card.getAttribute('aria-labelledby') ?? '').split(' ')
+        expect(names.map((id) => document.getElementById(id)?.textContent)).toEqual(['Guided tour', 'Email'])
+    })
+
+    it('lets the body fill the panel, which scrolls when the screen leaves too little room', async () => {
+        await render()
+        const body = byTestId('tour-stage-email-body')!
+        // It grows into the panel's room, from a floor of 160 px; the panel, not the card, scrolls past that.
+        expect(body.style.flex).toBe('1 0 160px')
+        expect(byTestId('tour-stage-email-panel')!.style.overflowY).toBe('auto')
     })
 })
 

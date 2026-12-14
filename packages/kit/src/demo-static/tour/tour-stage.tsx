@@ -4,6 +4,7 @@ import { Avatar, Box, FocusTrap, Group, SimpleGrid, Stack, Text } from '@mantine
 import { useTranslations } from 'next-intl'
 import {
     createContext,
+    type CSSProperties,
     type KeyboardEvent,
     type MouseEvent,
     type PointerEvent,
@@ -23,6 +24,7 @@ import type { ActorLogEntry } from '../../components/simulator/actor-runtime'
 import type { WorldJobLike } from '../../components/simulator/jobs-app'
 import type { MailItem } from '../../components/simulator/mail-app'
 import { useFollowEnd } from './follow-end'
+import { OUTSIDE_FRAME_BG, OutsideBadge, OutsideHeading } from './outside-frame'
 import { prefersReducedMotion, REDUCED_MOTION_QUERY } from './pace'
 import { tourToken } from './tokens'
 
@@ -254,7 +256,7 @@ export function TourShield({ onPoint }: { onPoint: (x: number, y: number) => voi
  * switcher and a show action's card, and never around the guard's prompt. A `TourDialog` inside it is no modal:
  * - it holds no focus (no trap, no `aria-modal`): the overlay puts the focus on the bar's Next when the card comes up
  *   (unless it is on another of the bar's controls), and Tab moves between the bar and the card's scroll regions: the
- *   card itself, a stop only while it scrolls, and a log or a timeline in it;
+ *   card's panel (`<test id>-panel`, inside its frame), a stop only while it scrolls, and a log or a timeline in it;
  * - a press on the backdrop raises the guard's prompt (`onAsk`) at once, and a press on the card after
  *   `DOUBLE_PRESS_MS`, but for a drag (a selection, a touch scroll), a press that ends a text selection (a second press
  *   in that time among them), and a press on a scrollbar;
@@ -332,7 +334,7 @@ function selectsIn(card: HTMLElement | null): boolean {
 export const DOUBLE_PRESS_MS = 300
 
 /** Whether a box's content is taller than the box, followed as either changes size. */
-function useScrolls(ref: RefObject<HTMLElement | null>, watch: boolean): boolean {
+export function useScrolls(ref: RefObject<HTMLElement | null>, watch: boolean): boolean {
     const [scrolls, setScrolls] = useState(false)
     useLayoutEffect(() => {
         const node = ref.current
@@ -349,7 +351,7 @@ function useScrolls(ref: RefObject<HTMLElement | null>, watch: boolean): boolean
 }
 
 export interface TourDialogProps {
-    /** The card's heading; it also names the dialog. */
+    /** The card's heading, at the head of its panel; with the frame's label it names the dialog. */
     heading: ReactNode
     children?: ReactNode
     /**
@@ -365,15 +367,132 @@ export interface TourDialogProps {
     width?: string | undefined
     /** The id of the element that says what the card is about, read with its heading when it opens. */
     describedBy?: string | undefined
+    /**
+     * The outside frame (./outside-frame.tsx) instead of the plain one: the card shows something outside the product. Its
+     * badge is the frame's label, and `heading` is drawn as the place, with what plays it under it. Null or left out: the
+     * plain frame, labelled "Guided tour".
+     */
+    outside?: OutsideView | null | undefined
+    /** What the card shows under its main frame, in frames of its own (`TourFrame`): the actor's job. */
+    below?: ReactNode
+    /**
+     * The card takes the room above the bar, up to `FILL_MAX`, and its panel's content may grow into it (the email's body
+     * fills the panel). Left out, the card is as tall as its content, and no taller than the room.
+     */
+    fill?: boolean | undefined
 }
 
-/** The card's padding, in px: the sticky actions take it back (`bottom`), so it is named once. */
-const CARD_PADDING = 20
+/** The panel's padding, in px: the sticky actions take it back (`bottom`), so it is named once. */
+const PANEL_PADDING = 16
+/** The frame's top edge, where its label sits, and its other three edges, in px (safeinsights/sssb#677). */
+const FRAME_TOP = 40
+const FRAME_EDGE = 10
+/** The tallest a filling card grows, as a CSS length: past it a big screen gains nothing from a taller email. */
+const FILL_MAX = '760px'
 
 /**
- * A card over a dimmed, blurred page. Reduced motion keeps the dim and drops the blur. Outside a stage
- * (the guard's prompt) it is a modal: focus moves into the card when it opens and goes back where it was when it
- * closes. Inside one (`StageCardContext`) it is a stage card, as that says.
+ * One FRAME of a card (safeinsights/sssb#677): a thick edge round one panel, about 10 px at the sides and the foot and 40
+ * at the top, where its label sits at the left. The plain frame is the tour's own (`frame-bg`, its label in
+ * `frame-label-fg`); the outside frame (`outside`) wears the stripes of `outside-frame-bg` and its badge as the label. The
+ * frame never scrolls: `panel` is what scrolls, inside it, so all four edges stay in view.
+ *
+ * `TourDialog` draws a card's main frame with this; a card puts a second one below it (`below`, the actor's job).
+ */
+export function TourFrame({
+    label,
+    labelId,
+    outside,
+    testId,
+    grow,
+    children,
+}: {
+    /** The plain frame's label (the outside frame's is its badge). */
+    label: ReactNode
+    labelId: string
+    outside?: OutsideView | null | undefined
+    testId: string
+    /** The frame takes what room its card has, and gives it to its panel. */
+    grow?: boolean | undefined
+    /** The panel: what scrolls inside the frame. */
+    children: ReactNode
+}) {
+    return (
+        <Box
+            data-testid={outside ? 'tour-outside-frame' : testId}
+            style={{
+                position: 'relative',
+                display: 'flex',
+                flexDirection: 'column',
+                // The frame shrinks to the room it has, and the panel inside it scrolls: the frame itself never does.
+                flex: grow ? '1 1 auto' : '0 1 auto',
+                minHeight: 0,
+                padding: `${FRAME_TOP}px ${FRAME_EDGE}px ${FRAME_EDGE}px`,
+                background: outside ? OUTSIDE_FRAME_BG : tourToken('frame-bg'),
+                borderRadius: 14,
+                boxShadow: '0 18px 60px rgba(0,0,0,0.45)',
+            }}
+        >
+            <Box
+                style={{
+                    position: 'absolute',
+                    top: 0,
+                    left: 14,
+                    right: 14,
+                    height: FRAME_TOP,
+                    display: 'flex',
+                    alignItems: 'center',
+                    minWidth: 0,
+                }}
+            >
+                {outside ? (
+                    <OutsideBadge outside={outside} id={labelId} />
+                ) : (
+                    <Text
+                        id={labelId}
+                        component="span"
+                        size="sm"
+                        fw={700}
+                        data-testid={`${testId}-label`}
+                        style={{
+                            color: tourToken('frame-label-fg'),
+                            whiteSpace: 'nowrap',
+                            overflow: 'hidden',
+                            textOverflow: 'ellipsis',
+                        }}
+                    >
+                        {label}
+                    </Text>
+                )}
+            </Box>
+            {children}
+        </Box>
+    )
+}
+
+/** The panel inside a frame: the card's own surface (`dialog-*`), which scrolls when its content is taller than its room. */
+export function framePanelStyle(grow: boolean | undefined): CSSProperties {
+    return {
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 'var(--mantine-spacing-md)',
+        flex: grow ? '1 1 auto' : '0 1 auto',
+        minHeight: 0,
+        overflowY: 'auto',
+        background: tourToken('dialog-bg'),
+        color: tourToken('dialog-fg'),
+        borderWidth: 1,
+        borderStyle: 'solid',
+        borderColor: tourToken('dialog-border'),
+        borderRadius: 8,
+        padding: PANEL_PADDING,
+    }
+}
+
+/**
+ * A card over a dimmed, blurred page, drawn as a frame round one panel (`TourFrame`, safeinsights/sssb#677), with
+ * anything `below` it in frames of its own. Reduced motion keeps the dim and drops the blur. Outside a stage (the guard's
+ * prompt) it is a modal: focus moves into the card when it opens and goes back where it was when it closes. Inside one
+ * (`StageCardContext`) it is a stage card, as that says, and its panel is the scroll region Tab reaches.
  */
 export function TourDialog({
     heading,
@@ -384,13 +503,19 @@ export function TourDialog({
     testId,
     width,
     describedBy,
+    outside,
+    below,
+    fill,
 }: TourDialogProps) {
+    const t = useTranslations('simulator')
     const stage = useContext(StageCardContext)
     const modal = stage === null
     const ownHeadingId = useId()
     const headingId = stage?.headingId ?? ownHeadingId
+    const labelId = useId()
     const reduced = usePrefersReducedMotion()
     const cardRef = useRef<HTMLDivElement | null>(null)
+    const panelRef = useRef<HTMLDivElement | null>(null)
     const pressRef = useRef<PressStart | null>(null)
     const askTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
     const pressStoryRef = useRef<string | undefined>(undefined)
@@ -400,8 +525,8 @@ export function TourDialog({
         liveStageRef.current = stage
     })
     useEffect(() => () => clearTimeout(askTimerRef.current), [])
-    // A stage card is a stop for Tab only while it scrolls: a keyboard then reaches what is below the fold.
-    const scrolls = useScrolls(cardRef, !modal)
+    // A stage card's panel is a stop for Tab only while it scrolls: a keyboard then reaches what is below the fold.
+    const scrolls = useScrolls(panelRef, !modal)
     // Whatever held the focus when the card was asked for, read as it first renders: a card opened from outside React's
     // own events (the browser's Back, a script) has its focus trap focus its button before an effect could read it.
     const [previous] = useState(() =>
@@ -433,7 +558,7 @@ export function TourDialog({
 
     useEffect(() => {
         // The control that held the focus can go while the card stays: the focus then falls to the page, under a modal.
-        // Take it back to the card itself, which its heading names. A stage card leaves the focus to the bar.
+        // Take it back to the card itself, which its label and heading name. A stage card leaves the focus to the bar.
         const card = cardRef.current
         if (!card || !modal) return
         const keep = () => {
@@ -543,13 +668,16 @@ export function TourDialog({
                     ref={cardRef}
                     role="dialog"
                     aria-modal={modal ? 'true' : undefined}
-                    aria-labelledby={headingId}
+                    // Named by the frame's label and the panel's heading together: a reader hears "Guided tour" or the
+                    // outside badge first (safeinsights/sssb#677).
+                    aria-labelledby={`${labelId} ${headingId}`}
                     aria-describedby={describedBy}
                     data-testid={testId}
+                    data-frame={outside ? 'outside' : 'plain'}
                     // A modal is focusable itself, so one with nothing to press still takes the focus the trap holds: it
-                    // then rests on the dialog, which its heading names. A stage card is a Tab stop only while it scrolls,
-                    // and otherwise takes no focus, not even from a press.
-                    tabIndex={modal ? -1 : scrolls ? 0 : undefined}
+                    // then rests on the dialog, which its label and heading name. A stage card takes no focus, not even
+                    // from a press: its panel is the Tab stop, while it scrolls.
+                    tabIndex={modal ? -1 : undefined}
                     data-autofocus={modal && !actions ? true : undefined}
                     onKeyDown={onKeyDown}
                     // The backdrop swallows clicks; the card's own buttons must still get theirs, and no press reaches
@@ -566,48 +694,70 @@ export function TourDialog({
                     onTouchStart={stopPress}
                     style={{
                         width: width ?? 'min(560px, 100%)',
-                        // The backdrop fills the viewport less its padding (the bar's room included): the card fits in it.
+                        // The backdrop fills the viewport less its padding (the bar's room included): the card fits in it,
+                        // and a filling card takes that room, up to `FILL_MAX`.
                         maxHeight: '100%',
-                        overflowY: 'auto',
-                        background: tourToken('dialog-bg'),
+                        height: fill ? `min(100%, ${FILL_MAX})` : undefined,
+                        display: 'flex',
+                        flexDirection: 'column',
+                        gap: FRAME_EDGE,
                         color: tourToken('dialog-fg'),
-                        border: `1px solid ${tourToken('dialog-border')}`,
-                        borderRadius: 12,
-                        boxShadow: '0 18px 60px rgba(0,0,0,0.45)',
-                        padding: CARD_PADDING,
                     }}
                 >
-                    <Stack gap="md">
-                        <Text id={headingId} fw={700} size="lg" style={{ color: tourToken('dialog-fg') }}>
-                            {heading}
-                        </Text>
-                        {children === undefined || children === null ? null : (
-                            <Stack gap="md" id={stage?.bodyId}>
-                                {children}
-                            </Stack>
-                        )}
-                        {actions ? (
-                            // Stuck to the foot of the card's scroll, so a card taller than the screen leaves its buttons in
-                            // view (the focus the dialog gives its first choice is then seen). It sticks at the card's edge, not
-                            // at the edge of its content, so `bottom` is the card's padding taken back (a card whose actions
-                            // stuck at 0 would show its last 20 px of content below them). The padding and the negative
-                            // margin cancel, so a card that fits is laid out as it always was.
-                            <Group
-                                justify="flex-end"
-                                gap="xs"
-                                data-testid={`${testId}-actions`}
-                                style={{
-                                    position: 'sticky',
-                                    bottom: -CARD_PADDING,
-                                    background: tourToken('dialog-bg'),
-                                    padding: '10px 0',
-                                    margin: '-10px 0',
-                                }}
-                            >
-                                {actions}
-                            </Group>
-                        ) : null}
-                    </Stack>
+                    <TourFrame
+                        label={t('tourFrameLabel')}
+                        labelId={labelId}
+                        outside={outside}
+                        testId={`${testId}-frame`}
+                        grow={fill}
+                    >
+                        <Box
+                            ref={panelRef}
+                            data-testid={`${testId}-panel`}
+                            tabIndex={!modal && scrolls ? 0 : undefined}
+                            style={framePanelStyle(fill)}
+                        >
+                            {outside ? (
+                                <OutsideHeading outside={outside} id={headingId} place={heading} />
+                            ) : (
+                                <Text id={headingId} fw={700} size="lg" style={{ color: tourToken('dialog-fg') }}>
+                                    {heading}
+                                </Text>
+                            )}
+                            {children === undefined || children === null ? null : (
+                                <Stack
+                                    gap="md"
+                                    id={stage?.bodyId}
+                                    // A filling card's content grows into the panel's room (the email's body takes it).
+                                    style={fill ? { flex: '1 0 auto' } : undefined}
+                                >
+                                    {children}
+                                </Stack>
+                            )}
+                            {actions ? (
+                                // Stuck to the foot of the panel's scroll, so a panel taller than its room leaves its buttons
+                                // in view (the focus the dialog gives its first choice is then seen). It sticks at the panel's
+                                // edge, not at the edge of its content, so `bottom` is the panel's padding taken back (actions
+                                // stuck at 0 would show the last 16 px of content below them). The padding and the negative
+                                // margin cancel, so a panel that fits is laid out as if they were not there.
+                                <Group
+                                    justify="flex-end"
+                                    gap="xs"
+                                    data-testid={`${testId}-actions`}
+                                    style={{
+                                        position: 'sticky',
+                                        bottom: -PANEL_PADDING,
+                                        background: tourToken('dialog-bg'),
+                                        padding: '10px 0',
+                                        margin: '-10px 0',
+                                    }}
+                                >
+                                    {actions}
+                                </Group>
+                            ) : null}
+                        </Box>
+                    </TourFrame>
+                    {below}
                 </Box>,
             )}
         </Box>

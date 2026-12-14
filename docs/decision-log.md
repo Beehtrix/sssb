@@ -15350,6 +15350,59 @@ until the slices that own them move them onto it. Specs only: nothing ships, no 
   `tours.spec.ts` fails with `1 miss(es): Not found (click): [data-testid="nav-dashboard-bogus"]` in its message, with the
   problems off at the start; reverted, it passes. Both commits are in the PR.
 
+## Every tour card is a frame with a label in its top edge; the actor log's rows keep their keys (2026-12-14, `tour-changes/s6-card-frames`)
+
+safeinsights/sssb#677 and #715, built on the approved `int-tour-changes` plan. A card was a rounded box like an app's own
+dialog, and the outside frame (safeinsights/sssb#633) was a second box inside it. An app's answers on #677 settled its
+open questions: the actor's job goes in a second plain frame, `dialog-*` style the panel and `frame-bg` the frame,
+`outside-border` and `outside-stripe` go, one catalog key for the label, and the test ids stay.
+
+- **The dialog holds its frames; a frame holds one panel.** `TourDialog`'s `role="dialog"` element (its test id, the
+  focus trap's `innerRef`, the press handling) is a column of frames: its main `TourFrame` and anything `below` it (the
+  actor's job). A frame is 40 px at the top, where its label sits, and 10 px elsewhere; it never scrolls. The panel inside
+  is what scrolls, and, on a stage card, the Tab stop while it does (`<card test id>-panel`). The dialog is named by the
+  label and the heading together (`aria-labelledby` naming both).
+    - Rejected: `role="dialog"` on the panel. The actor's job frame would then lie outside the dialog, and the label
+      outside what a reader is told is the card.
+- **Default colours.** `frame-bg` `#1864ab` with `frame-label-fg` white, a frame an app's own dialog is unlikely to wear;
+  `outside-frame-bg` stripes of `#9775fa` and `#b197fc`, with the badge's own solid `#7048e8` (unchanged) standing out on
+  them. Both backgrounds are one CSS `background` value, so an app sets stripes or an image in one token.
+    - Rejected: a grey frame near `dialog-border`, which is what an app's own dialog edge looks like: the reproduction in
+      #677 would still not tell them apart.
+- **The actor's job frame is labelled as the job** (`simulator.tourActorJob`, "The job it is working"), not "Guided tour".
+  The label says what the frame holds, and the job is the app's own work, not the tour speaking. On a short screen both
+  frames shrink and each panel scrolls; the job's panel is a Tab stop while it does, as the main one is.
+    - Rejected: holding the job's frame at its full size, which on a short screen (844 by 390) leaves the log's frame
+      almost no room.
+- **The 10 px between the actor's two frames is part of the card**: a press there asks after the card's delay, as a
+  press on a frame's edge does, not at once as a press on the backdrop does. It lies inside the dialog's box.
+- **The email under `outside: false`** wears the plain frame, headed by the kit's `simulator.tourOutsidePlaceEmail`
+  ("Email"), the same word the outside frame's place uses by default. `simulator.tourEmailTitle` is removed, as the plan
+  says. `TourActorCard.titleKey` stays required this release (the plan's decision): it heads the plain frame, and is the
+  place's default.
+- **The email's body fills the panel.** The email card asks for the room above the bar (`fill`: the card's height is
+  `min(100%, 760px)`), and its body is a flex item from a floor of 160 px; past that the panel scrolls. This replaces the
+  body's `clamp(...)`. The sticky foot of safeinsights/sssb#669 now sits at the foot of the panel, and only the guard's
+  prompt has buttons to keep there. In English, at 390 by 844 the email now fits without scrolling (the old spec's
+  scrolling-card test failed there, and now runs at 360 by 640 alone, where the panel scrolls).
+- **`outside-frame.tsx` stays, as the home of the outside frame's parts** (its badge, its heading, its background), which
+  `TourDialog` puts in the card. The kit's internal module count stays 174.
+    - Rejected: folding them into `tour-stage.tsx` and deleting the module, which changes the count that
+      `public-surface.test.ts` pins and that sibling slices also touch.
+- **The email and actor cards keep an `actions?: null` prop.** The overlay (S5's file this wave) still passes
+  `actions={null}` after safeinsights/sssb#664; the type now says a card takes no button. Whoever next owns
+  `tour-overlay.tsx` may drop both.
+- **The actor card's row keys (#715)** come from a module-level `WeakMap` from each entry object to a count, given the
+  first time a card sees the entry. The engine keeps a card's entries by slicing and filtering the same objects
+  (`heardNext`, `actorWork`), and the bus hands every subscriber the same object, so the identity holds and the fallback
+  (an `id` on `ActorLogEntry`, written in `actor-shell.tsx`) is not needed.
+    - Rejected: a map held in the card's state, which the React compiler's lint refuses to see mutated during render.
+- **Tests.** `tour-cards.spec.ts` is rewritten to #677's done-when at 1440x900, 1280x640 and 390x844 in both languages.
+  The job card has no tour in the showcase, so its frame is the unit tests' alone. Two assertions in S2's
+  `tour-overlay.test.tsx` move from the card to its panel's test id, with the manager's agreement.
+- **Sizes.** Measured on `int-tour-changes` at b7f5ac75 (S4 merged) and on this branch merged with it: the showcase's
+  demo 1155048 before and 1156002 after (+954 bytes), the starter's 970290 before and 970286 after. Both budgets stand.
+
 ## The light's hole ends at an app's pinned footer (2026-12-14, `tour-changes/s4-light-settle`)
 
 safeinsights/sssb#745, added to S4 by the manager. A lit target taller than the room above an app's sticky footer took
