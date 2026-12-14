@@ -467,6 +467,52 @@ describe('the bar alone moves a tour (safeinsights/sssb#664)', () => {
         expect(document.activeElement).toBe(byTestId('tour-next'))
     })
 
+    it('takes the focus back to Next when it falls to the page while a card is up, once the press is over', async () => {
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1 })} />)
+        const next = byTestId('tour-next')!
+        expect(document.activeElement).toBe(next)
+        // A drag across the card's text: the press went down (the focus fell to the page), and does not ask.
+        act(() => {
+            byTestId('tour-intro-text')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+            next.blur()
+        })
+        await act(() => sleep(20))
+        // Not while the pointer is down: the selection the viewer is making is theirs.
+        expect(document.activeElement).not.toBe(next)
+        act(() => {
+            byTestId('tour-intro-text')!.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }))
+        })
+        await act(() => sleep(20))
+        expect(document.activeElement).toBe(next)
+        // A script that blurred a field it had focused (the ghost's typing done) leaves the focus on the page too.
+        const field = document.createElement('input')
+        document.body.append(field)
+        act(() => field.focus())
+        act(() => field.blur())
+        await act(() => sleep(20))
+        expect(document.activeElement).toBe(next)
+    })
+
+    it('leaves the focus on a control of the bar when a card comes up', async () => {
+        await render(<TourOverlay {...overlayProps()} />)
+        const exit = byTestId('tour-exit')!
+        act(() => exit.focus())
+        await render(<TourOverlay {...overlayProps({ card: job })} />)
+        expect(document.activeElement).toBe(exit)
+    })
+
+    it('gives the focus to Next, not to the card a press had focused, when the prompt over it closes', async () => {
+        await render(<TourOverlay {...overlayProps({ card: actor })} />)
+        // The actor's log is a scroll region the press focused, then the press asked.
+        const log = byTestId('tour-stage-actor-log')!
+        act(() => log.focus())
+        await render(<TourOverlay {...overlayProps({ card: actor, guardPrompt: true })} />)
+        act(() => byTestId('tour-guard-continue')!.focus())
+        await render(<TourOverlay {...overlayProps({ card: actor, guardPrompt: false })} />)
+        await act(() => sleep(260))
+        expect(document.activeElement).toBe(byTestId('tour-next'))
+    })
+
     it("describes Next by the card's heading and its text", async () => {
         await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1 })} />)
         const ids = byTestId('tour-next')!.getAttribute('aria-describedby')!.split(' ')

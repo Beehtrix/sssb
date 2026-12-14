@@ -153,6 +153,12 @@ function TourStageCard({ card, onEscape }: { card: StageCardView; onEscape: () =
     return <TourActorCard {...card} actions={null} onEscape={onEscape} />
 }
 
+/** Whether the focus is nowhere a viewer can see or use: on the page itself, or in something fading out (inert). */
+function focusLost(): boolean {
+    const focused = document.activeElement
+    return focused === null || focused === document.body || focused.closest('[inert]') !== null
+}
+
 /** Which stage card is up, as a key that changes when another one comes up: the cast scene's pick, a card's row. */
 function stageKey(intro: TourIntroView | null, cast: CastStageView | null, card: StageCardView | null): string | null {
     // The one on top: a card is drawn after the opening page, which is drawn after the cast switcher.
@@ -467,10 +473,44 @@ export function TourOverlay({
         focusedKey.current = upKey
         if (upKey === null || guardPrompt) return
         const focused = document.activeElement
-        const lost = focused === null || focused === document.body || focused.closest('[inert]') !== null
-        if (!cameUp && !lost) return
+        // A control of the bar the viewer is on keeps it: their Enter there must not become Next.
+        if (focused && barRef.current?.contains(focused)) return
+        if (!cameUp && !focusLost()) return
         nextRef.current?.focus({ preventScroll: true })
     }, [upKey, guardPrompt, advancing])
+
+    useEffect(() => {
+        // While a card is up, a focus that falls to the page (a press on a card that is no Tab stop, a field the ghost
+        // typed in and let go) goes back to Next, once any press is over: a selection the viewer is dragging is theirs.
+        if (upKey === null || guardPrompt) return
+        let pressing = false
+        let timer: ReturnType<typeof setTimeout> | undefined
+        const reclaim = () => {
+            clearTimeout(timer)
+            timer = setTimeout(() => {
+                if (!pressing && focusLost()) nextRef.current?.focus({ preventScroll: true })
+            }, 0)
+        }
+        const down = () => {
+            pressing = true
+        }
+        const up = () => {
+            pressing = false
+            reclaim()
+        }
+        // Capture on the document: the shield and the cards stop a press before it bubbles that far.
+        document.addEventListener('focusout', reclaim, true)
+        document.addEventListener('pointerdown', down, true)
+        document.addEventListener('pointerup', up, true)
+        document.addEventListener('pointercancel', up, true)
+        return () => {
+            clearTimeout(timer)
+            document.removeEventListener('focusout', reclaim, true)
+            document.removeEventListener('pointerdown', down, true)
+            document.removeEventListener('pointerup', up, true)
+            document.removeEventListener('pointercancel', up, true)
+        }
+    }, [upKey, guardPrompt])
 
     function onBarKeyDown(event: KeyboardEvent<HTMLElement>) {
         // Esc on the bar asks while a card is up, as it does on the card.

@@ -396,7 +396,15 @@ export function TourDialog({
         if (!modal) return
         const card = cardRef.current
         return () => {
-            if (previous?.isConnected && !card?.contains(previous)) previous.focus({ preventScroll: true })
+            if (!previous?.isConnected || card?.contains(previous)) return
+            // Not over a focus the viewer or the overlay has put somewhere since (the overlay gives a stage card's Next
+            // the focus as the prompt fades).
+            const focused = document.activeElement
+            if (focused && focused !== document.body && !card?.contains(focused) && !focused.closest('[inert]')) return
+            // Not into a stage card (a press on its scroll region focused it, then asked: the bar's Next has the focus
+            // while a card is up), nor into what the shield hides from assistive technology.
+            if (previous.closest('[role="dialog"]:not([aria-modal="true"]), [aria-hidden="true"]')) return
+            previous.focus({ preventScroll: true })
         }
     }, [previous, modal])
 
