@@ -80,11 +80,17 @@ describe('frameGlueProps', () => {
             const symbol = ts.isShorthandPropertyAssignment(name.parent)
                 ? checker.getShorthandAssignmentValueSymbol(name.parent)
                 : checker.getSymbolAtLocation(name)
-            // An ambient declaration (`declare const fetch: any`, `declare global`) emits nothing: the name is the global.
+            // An ambient declaration (`declare const fetch: any`, inside `declare global`) emits nothing: the name is the global.
+            const ambient = (declaration: ts.Node): boolean => {
+                for (let at: ts.Node | undefined = declaration; at !== undefined; at = at.parent) {
+                    const modifiers = ts.canHaveModifiers(at) ? ts.getModifiers(at) : undefined
+                    if (modifiers?.some((modifier) => modifier.kind === ts.SyntaxKind.DeclareKeyword)) return true
+                }
+                return false
+            }
             return (
                 symbol?.declarations?.some(
-                    (declaration) =>
-                        declaration.getSourceFile() === source && (declaration.flags & ts.NodeFlags.Ambient) === 0,
+                    (declaration) => declaration.getSourceFile() === source && !ambient(declaration),
                 ) === true
             )
         }
