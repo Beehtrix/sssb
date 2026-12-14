@@ -15176,6 +15176,7 @@ and 410 ms at 30x (always the second or third frame). The step missed the card i
 - **Sizes**, measured at fd40226d plus this change: the showcase's demo 1149854 before and 1149909 after (+55 bytes), the
   starter's 970072 both times. With #745 (next entry), at 329c7435: the showcase's 1150059 before and 1150482 after
   (+423 bytes), the starter's 970072 both times. Both budgets stay.
+
 ## The header's name goes home through a handler; the demo's security screen takes `homeHref` (2026-12-14, `tour-changes/s8-home-links`)
 
 safeinsights/sssb#738 and #737 (S8 of the `int-tour-changes` plan).
