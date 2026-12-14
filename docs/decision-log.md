@@ -15164,6 +15164,11 @@ until the slices that own them move them onto it. Specs only: nothing ships, no 
   within the timeout still passes, and the failure shows the texts.
     - Rejected: a `toHaveAttribute` in a `try` that reads the texts afterwards. Its message is fixed before the texts
       are known.
+- **A failing check reads the texts once and keeps its own failure.** After the first poll times out, the helper turns the
+  switch on (its panel clicks bounded at 3 s, so a hidden pill cannot turn a miss into a click timeout), reads the line
+  once and fails with it; if the count has cleared by then, it rethrows the first failure instead of passing. An element
+  with no misses attribute is reported as such, never as 0.
+    - Rejected: a second poll after the switch is on, which let a count that cleared 10 to 15 s in pass.
 - **The opening page check moves into `startTour`.** It asserts the page names the tour's length, which `tours.spec.ts`
   did for every tour. Every spec now starts from a page that did.
 - **One wait for a step: a minute for the veil and for the bar's step.** `tour-back` waited 30 s for the step and
