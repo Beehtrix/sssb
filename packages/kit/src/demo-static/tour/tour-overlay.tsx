@@ -126,6 +126,11 @@ export interface TourOverlayProps {
     onToggleSimulator?: (() => void) | undefined
     /** Back is replaying the tour to an earlier step (safeinsights/sssb#614): the "Going back…" veil covers the page. */
     replaying?: boolean
+    /**
+     * The tour is moving the page (safeinsights/sssb#711): a step's wait for its light, its script, Next's advance, or a
+     * replay. The bar carries `data-driving` meanwhile, so an app's specs can wait for the tour to come to rest.
+     */
+    driving?: boolean
     /** A start is building the tour's world, before its first step (safeinsights/sssb#580): the bar says so, with Exit. */
     preparing?: boolean
     /** The bar's Exit while preparing: the start is abandoned. */
@@ -411,6 +416,7 @@ export function TourOverlay({
     onStageEscape,
     onToggleSimulator,
     replaying = false,
+    driving = false,
     preparing = false,
     onCancelStart,
     reloadNotice = false,
@@ -731,6 +737,7 @@ export function TourOverlay({
                     aria-label={t('tourBarLabel')}
                     data-testid="tour-bar"
                     data-step-misses={misses.length}
+                    data-driving={driving ? 'true' : undefined}
                     {...{ [TOUR_CONTROL_ATTR]: '' }}
                     onPointerDown={stopPress}
                     onMouseDown={stopPressKeepFocus}

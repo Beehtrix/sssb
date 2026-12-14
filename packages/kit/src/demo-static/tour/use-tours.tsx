@@ -835,6 +835,9 @@ export function useTours(
     const [introUp, setIntroUp] = useState(false)
     const [idx, setIdx] = useState(-1)
     const [advancing, setAdvancing] = useState(false)
+    // The run token of the step whose entry (its wait for a light, then its script) is under way, or null: the bar's
+    // `data-driving` (safeinsights/sssb#711), with `advancing` and a replay.
+    const [entering, setEntering] = useState<number | null>(null)
     const [spotlight, setSpotlight] = useState<string | null>(null)
     const [misses, setMisses] = useState<StepMiss[]>([])
     const [showProblems, setShowProblems] = useState(false)
@@ -1372,6 +1375,7 @@ export function useTours(
         holdDriver()
         cancelScript()
         const token = (runTokenRef.current += 1)
+        setEntering(token)
         // A replay that was under way has handed over (or was abandoned): the veil lifts and the viewer's speed is back.
         setReplayTo(null)
         setReplayStep(-1)
@@ -1491,6 +1495,8 @@ export function useTours(
                 // scrolls rather than reaching the app's field (the guard holds it either way); the value stays.
                 releaseAppFocus()
             })
+            // The entry is over, run or abandoned; a later step's own entry is not this one's to clear.
+            .finally(() => setEntering((current) => (current === token ? null : current)))
     }
 
     /** End the run: its report (unless it never began, as an Exit while its world was being built), and the marker cleared. */
@@ -1514,6 +1520,7 @@ export function useTours(
         setIdx(-1)
         setIntroUp(false)
         setAdvancing(false)
+        setEntering(null)
         setSpotlight(null)
         setDerailed(false)
         setGuardPrompt(false)
@@ -2095,6 +2102,7 @@ export function useTours(
         setReplayStep(-1)
         restoreSpeed()
         setAdvancing(false)
+        setEntering(null)
         closePrompt()
         clearStage()
         setSpotlight(null)
@@ -2256,6 +2264,7 @@ export function useTours(
             if (awaitingLight()) {
                 runTokenRef.current += 1
                 setAdvancing(false)
+                setEntering(null)
             }
             setDerailed(true)
         }, DERAIL_POLL_MS)
@@ -2749,6 +2758,7 @@ export function useTours(
                 // The opening page speaks for itself: the bar names the tour while it is up.
                 narration={introUp && tour ? t(tour.titleKey) : step ? rich(step.textKey) : null}
                 advancing={advancing}
+                driving={touring && (advancing || replayTo !== null || entering !== null)}
                 nextLabel={nextLabel}
                 nextLabels={nextLabels}
                 spotlit={spotlit}
