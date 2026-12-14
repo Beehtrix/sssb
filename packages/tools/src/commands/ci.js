@@ -13,9 +13,9 @@
 //       [--no-coverage]                          the unit run (`test:unit`) even where the workspace defines the
 //                                                coverage run (`test:coverage`), which it otherwise runs instead
 //   sssb ci merge-unit --shards <n>              merge the n shards' blob reports into one report (and one coverage
-//       [--no-coverage]                          report, unless the shards ran without coverage), failing when any
-//                                                shard's is missing
-//   sssb ci contract                            the workspace's real-Postgres contract tests
+//       [--no-coverage]                          report, unless the shards ran without coverage), failing unless
+//                                                exactly those n reports are there
+//   sssb ci contract                             the workspace's real-Postgres contract tests
 //   sssb ci matrix [--apps <dirs>]               print the e2e shards and the static-demo apps (and write both to
 //                                                $GITHUB_OUTPUT as `e2e=` and `demo-static=`)
 //   sssb ci e2e-shards [--apps <dirs>]           print the e2e shard matrix alone (and write `matrix=`)

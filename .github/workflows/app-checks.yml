@@ -10,7 +10,7 @@
 #                 synth: ./apps/console/infra
 #
 # and requires the check `sssb / all-checks` (the caller's job name, then this workflow's job), which fails unless
-# every job below ran and passed. SSSB's own checks.yml calls it the same way, by its local path.
+# every job below that the inputs ask for ran and passed, and every other was skipped. SSSB's own checks.yml calls it the same way, by its local path.
 #
 # Orchestration only. Every job's work is one `pnpm exec sssb ci <job>` command (@sssb/tools), so it comes from the
 # caller's lockfile and cannot drift from the packages the app installed; the other steps are setup, the coverage
@@ -151,8 +151,9 @@ jobs:
 
     # The unit tests in `unit-shards` Vitest shards, one runner each, when the caller asks for more than one. Vitest
     # assigns test files to shards by a hash of their paths. Each shard writes its blob report, kept as an artifact for
-    # `unit-merge`; the coverage report a shard writes covers only its own files, so the coverage summary is the merged
-    # run's. The matrix lists the shards for each count the input allows: a count outside 1 to 8 finds none, and fails.
+    # `unit-merge`; the coverage a shard measures is its own tests', so the coverage summary is the merged run's, and a
+    # shard checks no thresholds (`sssb ci`'s `shardArgs`). The matrix lists the shards for each count the input allows:
+    # a count outside 1 to 8 finds none, and all-checks fails it.
     unit-shard:
         name: unit (${{ matrix.shard }}/${{ inputs.unit-shards }})
         if: inputs.unit-shards > 1
