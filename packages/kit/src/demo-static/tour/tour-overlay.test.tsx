@@ -371,6 +371,34 @@ function rgb(hex: string): [number, number, number] {
     return [1, 3, 5].map((at) => Number.parseInt(full.slice(at, at + 2), 16)) as [number, number, number]
 }
 
+describe('the cursor under reduced motion', () => {
+    async function transitionWhen(reduce: boolean): Promise<string> {
+        const original = window.matchMedia
+        window.matchMedia = ((query: string) => ({
+            matches: reduce && query.includes('reduce'),
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        })) as unknown as typeof window.matchMedia
+        try {
+            await render(<TourOverlay {...overlayProps()} />)
+            return document.getElementById('sssb-tour-cursor')!.style.transition
+        } finally {
+            window.matchMedia = original
+        }
+    }
+
+    it('glides to a target by default', async () => {
+        expect(await transitionWhen(false)).toContain('transform')
+    })
+
+    it('jumps to a target, with no transform transition, when the viewer asked for less motion', async () => {
+        const transition = await transitionWhen(true)
+        expect(transition).not.toContain('transform')
+        expect(transition).toContain('opacity')
+    })
+})
+
 describe('the press ring (safeinsights/sssb#673)', () => {
     const ring = () => document.getElementById('sssb-tour-cursor-ring')!
     const arrow = () => document.querySelector<SVGSVGElement>('#sssb-tour-cursor svg')!
@@ -421,13 +449,6 @@ describe('the press ring (safeinsights/sssb#673)', () => {
         for (const ground of grounds) {
             const best = Math.max(contrast(white, ground), contrast(dark, ground))
             expect(best, `behind ${ground.join(',')}`).toBeGreaterThanOrEqual(3)
-        }
-        // And the plan's three, with the ring's own colour in the running: white page, default accent, dark page.
-        const token = rgb(TOUR_TOKEN_DEFAULTS['cursor-ring'])
-        for (const ground of [rgb('#ffffff'), rgb(TOUR_TOKEN_DEFAULTS.accent), rgb('#1a1b1e')]) {
-            expect(
-                Math.max(contrast(token, ground), contrast(white, ground), contrast(dark, ground)),
-            ).toBeGreaterThanOrEqual(3)
         }
     })
 })

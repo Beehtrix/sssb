@@ -1,5 +1,5 @@
 import type { TourAction, TourActorCard, TourEmailMatch, TourMiss } from './contracts'
-import { driverSpeed, tourPace } from './pace'
+import { driverSpeed, prefersReducedMotion, tourPace } from './pace'
 import { coveredMiss, isTourLayer, pointUnderBar, reveal } from './reveal'
 
 /**
@@ -326,16 +326,15 @@ export function cancellable(animation: Animation | undefined): Animation | undef
 /** The click halo. Web Animations API rather than a stylesheet: SSSB components ship no global CSS. */
 async function ripple() {
     const ring = document.getElementById(CURSOR_RING_ID)
-    cancellable(
-        ring?.animate(
-            [
-                { opacity: 1, transform: 'scale(0.35)' },
-                { opacity: 0.8, transform: 'scale(1.45)', offset: 0.55 },
-                { opacity: 0, transform: 'scale(1.95)' },
-            ],
-            { duration: 700, easing: 'cubic-bezier(.15,.6,.25,1)' },
-        ),
-    )
+    // Under reduced motion the ring is a flash that fades, not a halo that grows.
+    const frames: Keyframe[] = prefersReducedMotion()
+        ? [{ opacity: 1 }, { opacity: 0 }]
+        : [
+              { opacity: 1, transform: 'scale(0.35)' },
+              { opacity: 0.8, transform: 'scale(1.45)', offset: 0.55 },
+              { opacity: 0, transform: 'scale(1.95)' },
+          ]
+    cancellable(ring?.animate(frames, { duration: 700, easing: 'cubic-bezier(.15,.6,.25,1)' }))
     await sleep(tourPace().rippleMs)
 }
 

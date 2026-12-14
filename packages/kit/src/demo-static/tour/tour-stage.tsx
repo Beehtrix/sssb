@@ -9,7 +9,7 @@ import type { WorldJobLike } from '../../components/simulator/jobs-app'
 import type { MailItem } from '../../components/simulator/mail-app'
 import { cancellable } from './driver'
 import { useFollowEnd } from './follow-end'
-import { driverSpeed } from './pace'
+import { driverSpeed, prefersReducedMotion, REDUCED_MOTION_QUERY } from './pace'
 import { tourToken } from './tokens'
 
 /**
@@ -39,23 +39,15 @@ export const PROMPT_Z = 1250
 /** Marks the tour's own controls (the bar, the report, a dialog): the keyboard guard leaves keys aimed at them alone. */
 export const TOUR_CONTROL_ATTR = 'data-tour-control'
 
-const REDUCED_MOTION = '(prefers-reduced-motion: reduce)'
-
-function readReducedMotion(): boolean {
-    return typeof window !== 'undefined' && typeof window.matchMedia === 'function'
-        ? window.matchMedia(REDUCED_MOTION).matches
-        : false
-}
-
 /**
  * Whether the viewer asked for less motion. Read when the component first renders (a dialog only ever mounts on the
  * client, so its first frame already knows), and followed when it changes.
  */
-function usePrefersReducedMotion(): boolean {
-    const [reduced, setReduced] = useState(readReducedMotion)
+export function usePrefersReducedMotion(): boolean {
+    const [reduced, setReduced] = useState(prefersReducedMotion)
     useEffect(() => {
         if (typeof window.matchMedia !== 'function') return
-        const query = window.matchMedia(REDUCED_MOTION)
+        const query = window.matchMedia(REDUCED_MOTION_QUERY)
         const onChange = (event: MediaQueryListEvent) => setReduced(event.matches)
         query.addEventListener('change', onChange)
         return () => query.removeEventListener('change', onChange)
@@ -731,7 +723,10 @@ const JOB_STATUS_LABELS: Record<string, string> = {
     failed: 'statusFailed',
 }
 
-/** The timeline's box: its border and padding, then room for a job's usual three lines (about 54 px, measured). */
+/**
+ * The timeline's box: its border and padding, then 56 px of room for a job's usual three lines, which measure about
+ * 54. The 2 px of slack is deliberate, so a line height that rounds up never tips the box into a scrollbar.
+ */
 const TIMELINE_HEIGHT = 8 + 1 + 56
 
 /** A job as the job card shows it, and the actor card under its log: its kind, team, status and timeline. */
@@ -766,6 +761,8 @@ export function StageJob({ job, labelledBy }: { job: WorldJobLike; labelledBy?: 
                     overflowY: 'auto',
                     // Rows do not wrap: a narrow card clips them rather than add a scrollbar that takes the box's height.
                     overflowX: 'hidden',
+                    // The focus ring sits clear of the text, which has no padding of its own to keep it off the edge.
+                    outlineOffset: 2,
                 }}
             >
                 <JobTimeline timeline={job.timeline} />

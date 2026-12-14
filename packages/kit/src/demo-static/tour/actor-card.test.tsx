@@ -93,7 +93,7 @@ describe("the actor's log box (safeinsights/sssb#675)", () => {
         expect(log().contains(byTestId('tour-stage-actor-waiting'))).toBe(true)
     })
 
-    it('holds its entries, and is the same box with none, one or several', async () => {
+    it('holds its entries, and is the same box with none or with several', async () => {
         await render({ entries: [], job: null })
         const empty = log().getAttribute('style')
         await act(async () => root?.unmount())
@@ -104,12 +104,13 @@ describe("the actor's log box (safeinsights/sssb#675)", () => {
         expect(log().querySelectorAll('[data-testid="tour-stage-actor-entry"]')).toHaveLength(3)
     })
 
-    it('has a height of its own, and scrolls rather than grows', async () => {
+    it('scrolls on its own, and its focus ring stands clear of the text', async () => {
         await render({ entries: [entry(1)], job: null })
         // Its height is a `clamp` of the screen's, which happy-dom's style object drops: the height is
         // `tests/demo-static/tour-actor.spec.ts`'s. Here, that it scrolls.
         const style = log().getAttribute('style') ?? ''
         expect(style).toContain('overflow-y: auto')
+        expect(style).toContain('outline-offset: 2px')
     })
 
     it('can be reached by keyboard, and is named by the visible "Log" label', async () => {

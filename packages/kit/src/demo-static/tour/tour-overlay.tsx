@@ -24,6 +24,7 @@ import {
     type TourIntroView,
     TourJobCard,
     TourShield,
+    usePrefersReducedMotion,
 } from './tour-stage'
 
 /**
@@ -435,6 +436,7 @@ export function TourOverlay({
         if (reported && (active === null || active === document.body))
             dismissRef.current?.focus({ preventScroll: true })
     }, [reported])
+    const reducedMotion = usePrefersReducedMotion()
     const preparingBarRef = useRef<HTMLDivElement | null>(null)
     usePublishedClearance(preparingBarRef, preparing && !active)
 
@@ -458,7 +460,10 @@ export function TourOverlay({
                         zIndex: 1300,
                         opacity: 0,
                         pointerEvents: 'none',
-                        transition: 'transform .68s cubic-bezier(.3,.75,.3,1), opacity .3s',
+                        // Under reduced motion the cursor jumps to each target instead of gliding to it.
+                        transition: reducedMotion
+                            ? 'opacity .3s'
+                            : 'transform .68s cubic-bezier(.3,.75,.3,1), opacity .3s',
                         filter: 'drop-shadow(0 2px 7px rgba(16,30,42,.45))',
                     }}
                 >

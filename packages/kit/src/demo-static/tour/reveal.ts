@@ -1,4 +1,4 @@
-import { driverSpeed, tourPace } from './pace'
+import { driverSpeed, prefersReducedMotion, tourPace } from './pace'
 
 /**
  * REVEAL: bring what a tour is about to touch or light into view, the least it takes (safeinsights/sssb#618, #634).
@@ -29,12 +29,10 @@ export type RevealCover = 'bar' | 'header' | 'footer'
 
 /**
  * What a reveal found. `scrolled`: whether it moved anything. `coveredBy`: what still covers the target after the move
- * (null when it is in view), which the caller records as a miss worded by `coveredMiss`. `underBar` is
- * `coveredBy === 'bar'`, kept for callers that ask only about the bar.
+ * (null when it is in view), which the caller records as a miss worded by `coveredMiss`.
  */
 export interface RevealResult {
     scrolled: boolean
-    underBar: boolean
     coveredBy: RevealCover | null
 }
 
@@ -453,10 +451,6 @@ function releaseMargins(el: HTMLElement) {
     el.style.scrollMarginBottom = held.bottom
 }
 
-function prefersReducedMotion(): boolean {
-    return typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
-}
-
 /** A little air between the target and what it is kept clear of. */
 const AIR_PX = 8
 
@@ -511,7 +505,7 @@ async function moveInto(
 export async function reveal(target: Element, options: { instant?: () => boolean } = {}): Promise<RevealResult> {
     const rect = target.getBoundingClientRect()
     const hurry = options.instant ?? (() => false)
-    if (isRevealed(target)) return { scrolled: false, underBar: false, coveredBy: null }
+    if (isRevealed(target)) return { scrolled: false, coveredBy: null }
     if (inTourDialog(target)) {
         // Within its card only: the bar and the app's header are under the card, never over it.
         try {
@@ -520,7 +514,7 @@ export async function reveal(target: Element, options: { instant?: () => boolean
         } catch {
             // no layout engine: nothing moved
         }
-        return { scrolled: true, underBar: false, coveredBy: null }
+        return { scrolled: true, coveredBy: null }
     }
     // The move is sized by the two edges alone: an ancestor that clips the target moves with the scroll, so it
     // decides only whether the target is in view, never how far to scroll.
@@ -538,5 +532,5 @@ export async function reveal(target: Element, options: { instant?: () => boolean
     if (coverOf(target) && (bottom < edges.bottom - 0.5 || top > edges.top + 0.5))
         await moveInto(el, rect.height, freeBand(target), instant || hurry(), hurry)
     const coveredBy = coverOf(target)
-    return { scrolled: true, underBar: coveredBy === 'bar', coveredBy }
+    return { scrolled: true, coveredBy }
 }

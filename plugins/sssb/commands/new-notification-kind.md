@@ -38,4 +38,6 @@ register:
    screen lists preferences through `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/app/api/notification-prefs/route.ts`.
    The static demo already hands your frame a bell and shows the profile screen's preferences: if the demo world
    produces the kind, mirror it in `src/demo-static/app.tsx` with `world.notifyMemberOf` or `world.notifyAdminsOf`
-   and check it there. Finish with `pnpm verify`.
+   and check it there. A kind whose copy has an `actionKey` (the email's button) takes its link as the twins' last
+   argument, `{ actionUrl }`, the absolute URL your server's call passes (pass `undefined` for an argument before it you
+   do not use); the demo's Mail tab draws that link but cannot follow it. Finish with `pnpm verify`.

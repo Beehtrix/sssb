@@ -2,7 +2,7 @@ import { expect, type Page, test } from '@playwright/test'
 import { openSimulatorPanel } from '../support/simulator'
 import { signInAs } from '../support/people'
 import { tours } from '../../../src/app-config/tours'
-import { coldRoute } from '../support/budgets'
+import { coldRoute, TOUR_REPLAY_BUDGET } from '../support/budgets'
 
 /**
  * Press the tour bar's Next on `step`, as a viewer would, and press it again if the step has not moved: on this host a
@@ -23,6 +23,35 @@ async function nextFrom(page: Page, step: number) {
             .catch(() => false)
         if (moved || (await page.getByTestId('tour-report').count()) > 0) return
     }
+}
+
+/**
+ * Sign in as Sam, start a tour at preview speed from the Tours tab, and press past its opening page. The tour's start is a
+ * reset, which on this host reloads the page: the intro is waited for on the other side of that.
+ */
+async function startTourAsStaff(page: Page, tourId: string) {
+    await signInAs(page, 'person-staff')
+    await page.goto('/en/dashboard')
+    await openSimulatorPanel(page)
+    await page.getByTestId('simulator-tab-tours').click()
+    await page.getByTestId('tour-fast').click()
+    await page.getByTestId(`tour-start-${tourId}`).click()
+    await expect(page.getByTestId('tour-intro')).toBeVisible({ timeout: coldRoute(60_000) })
+    await page.getByTestId('tour-next').click()
+}
+
+/** The tour's resume marker as stored (a JSON string), or null where there is none or the page is between documents. */
+function readMarker(page: Page) {
+    return page.evaluate(() => window.sessionStorage.getItem('app-simulator-tour')).catch(() => null)
+}
+
+/** The bar is on `step` with nothing missed, once any replay's veil has cleared. */
+async function onStep(page: Page, step: number) {
+    await expect(page.getByTestId('tour-replay-veil')).toHaveCount(0, { timeout: TOUR_REPLAY_BUDGET })
+    await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step), {
+        timeout: coldRoute(90_000),
+    })
+    await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
 }
 
 /**
@@ -149,42 +178,31 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
 for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-end')) {
     test('Back replays the tour across its reloads, and lands on the step it went back to', async ({ page }) => {
         test.setTimeout(420_000)
-        await signInAs(page, 'person-staff')
-        await page.goto('/en/dashboard')
-        await openSimulatorPanel(page)
-        await page.getByTestId('simulator-tab-tours').click()
-        await page.getByTestId('tour-fast').click()
-        await page.getByTestId(`tour-start-${tour.id}`).click()
-        await expect(page.getByTestId('tour-intro')).toBeVisible({ timeout: coldRoute(60_000) })
-        await page.getByTestId('tour-next').click()
-
-        const onStep = async (step: number) => {
-            await expect(page.getByTestId('tour-replay-veil')).toHaveCount(0, { timeout: coldRoute(90_000) })
-            await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step), {
-                timeout: coldRoute(90_000),
-            })
-            await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
-        }
+        await startTourAsStaff(page, tour.id)
         // Step 1's Next is the switch to Dana, step 3's files an email: both change the world.
         for (const step of [1, 2, 3]) {
-            await onStep(step)
+            await onStep(page, step)
             await nextFrom(page, step)
         }
-        await onStep(4)
+        await onStep(page, 4)
         await page.getByTestId('tour-back').click()
-        await onStep(3)
+        await onStep(page, 3)
         await expect(page.getByTestId('signed-in-as')).toContainText('Dana Okoye')
 
         // On past step 7's Next, a click that flips the held-jobs flag, whose request reloads the page. Back from step 9
         // replays across that reload too: the replay waits out the click's reload rather than run on, and the step it
         // lands on finds its analyze button.
         for (const step of [3, 4, 5, 6, 7, 8]) {
-            await onStep(step)
+            await onStep(page, step)
             await nextFrom(page, step)
         }
-        await onStep(9)
+        await onStep(page, 9)
+        // Step 9 shows the analyzer's card, which keeps minting its log until its work is done: Back waits for that.
+        await expect(page.locator('[data-testid="tour-stage-actor"][data-done="true"]')).toBeVisible({
+            timeout: 30_000,
+        })
         await page.getByTestId('tour-back').click()
-        await onStep(8)
+        await onStep(page, 8)
         await expect(page.locator('[data-tour="analyze-bundle"]')).toBeVisible()
 
         await page.getByTestId('tour-exit').click()
@@ -200,29 +218,24 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
 for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-end')) {
     test("the browser's Back mid-tour ends with the page and the bar on the same step", async ({ page }) => {
         test.setTimeout(420_000)
-        await signInAs(page, 'person-staff')
-        await page.goto('/en/dashboard')
-        await openSimulatorPanel(page)
-        await page.getByTestId('simulator-tab-tours').click()
-        await page.getByTestId('tour-fast').click()
-        await page.getByTestId(`tour-start-${tour.id}`).click()
-        await expect(page.getByTestId('tour-intro')).toBeVisible({ timeout: coldRoute(60_000) })
-        await page.getByTestId('tour-next').click()
-
-        const onStep = async (step: number) => {
-            await expect(page.getByTestId('tour-replay-veil')).toHaveCount(0, { timeout: coldRoute(90_000) })
-            await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step), {
-                timeout: coldRoute(90_000),
-            })
-            await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
-        }
+        await startTourAsStaff(page, tour.id)
         for (const step of [1, 2, 3]) {
-            await onStep(step)
+            await onStep(page, step)
             await nextFrom(page, step)
         }
-        await onStep(4)
-        // Step 4's script has run to its end: its last look is for the new ticket on the dashboard.
-        await expect(page).toHaveURL(/\/dashboard/, { timeout: coldRoute(60_000) })
+        await onStep(page, 4)
+        // Step 4's script has run to its end, which is when the resume marker names where it left the page: the URL alone
+        // would say nothing, since step 4 begins on the dashboard too.
+        await expect
+            .poll(
+                async () => {
+                    const raw = await readMarker(page)
+                    const parsed = raw ? (JSON.parse(raw) as { idx?: number; place?: string; replay?: unknown }) : null
+                    return parsed?.idx === 3 && /\/dashboard/.test(parsed.place ?? '') && !parsed.replay
+                },
+                { timeout: coldRoute(60_000) },
+            )
+            .toBe(true)
         const settled = page.url()
 
         // A move to another document, which the page has no say in: no prompt, and the page before loads.
@@ -233,13 +246,13 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
         await expect(page.getByTestId('tour-derailed')).toBeVisible({ timeout: coldRoute(60_000) })
         await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '4')
         await page.getByTestId('tour-next').click()
-        await onStep(4)
+        await onStep(page, 4)
         await expect(page.getByTestId('tour-derailed')).toHaveCount(0)
         await expect(page).toHaveURL(/\/dashboard/, { timeout: coldRoute(90_000) })
 
         // The story goes on from there, with nothing missed.
         await nextFrom(page, 4)
-        await onStep(5)
+        await onStep(page, 5)
         await page.getByTestId('tour-exit').click()
         await expect(page.getByTestId('tour-report')).toHaveAttribute('data-misses', '0')
     })
@@ -262,15 +275,8 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
         page.on('console', (message) => {
             if (message.type() === 'warning' || message.type() === 'error') note(`console ${message.text()}`)
         })
-        const marker = () => page.evaluate(() => window.sessionStorage.getItem('app-simulator-tour')).catch(() => null)
-        await signInAs(page, 'person-staff')
-        await page.goto('/en/dashboard')
-        await openSimulatorPanel(page)
-        await page.getByTestId('simulator-tab-tours').click()
-        await page.getByTestId('tour-fast').click()
-        await page.getByTestId(`tour-start-${tour.id}`).click()
-        await expect(page.getByTestId('tour-intro')).toBeVisible({ timeout: coldRoute(60_000) })
-        await page.getByTestId('tour-next').click()
+        const marker = () => readMarker(page)
+        await startTourAsStaff(page, tour.id)
 
         for (let step = 1; step <= tour.steps.length; step += 1) {
             try {

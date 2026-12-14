@@ -13,8 +13,9 @@ import { type OutsideView, STAGE_Z, StageJob, TourDialog } from './tour-stage'
 /**
  * The log's height, from the card's first moment: the card does not grow as lines arrive (safeinsights/sssb#675). About
  * 200 px, and less on a short screen, where the tour bar's room and the rest of the card come off the screen's height
- * (the rest is about 420 px with a job under the log, plus the card's 32 px of room and 2 of border: measured at 1280 by
- * 720 and 1440 by 900).
+ * (the rest is about 420 px with a job under the log, plus the card's 32 px of room and 2 of border, 454 in all: measured
+ * at 1280 by 720 and 1440 by 900). The 460 is deliberate: 6 px of slack, so a font that renders a little taller does not
+ * push the card off a short screen.
  */
 const LOG_HEIGHT = 'clamp(96px, calc(100vh - 460px - var(--sssb-tour-clearance, 0px)), 200px)'
 
@@ -91,7 +92,8 @@ export function TourActorCard({
                     aria-labelledby={logLabelId}
                     tabIndex={0}
                     data-testid="tour-stage-actor-log"
-                    style={{ height: LOG_HEIGHT, overflowY: 'auto' }}
+                    // The focus ring sits clear of the text, which has no padding of its own to keep it off the edge.
+                    style={{ height: LOG_HEIGHT, overflowY: 'auto', outlineOffset: 2 }}
                 >
                     {entries.length === 0 ? (
                         <Text

@@ -912,8 +912,8 @@ export function useTours(
     useEffect(() => {
         idxRef.current = idx
     }, [idx])
-    // Where the story is meant to be standing: captured when a step's entry script finishes, and the
-    // place "Back to the tour" returns to.
+    // Where the step's script left the page, captured when its entry script finishes: the derail guard's reference,
+    // the source of the resume marker's `place`, and `recover`'s fallback when it cannot replay.
     const stepLocationRef = useRef<string | null>(null)
     // The step whose entry script has finished, and where it left the page: the resume marker's `place` (#665).
     const settledRef = useRef<{ idx: number; at: string } | null>(null)

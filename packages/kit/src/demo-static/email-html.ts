@@ -12,6 +12,15 @@ function escapeHtml(value: string): string {
     return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
+/** The one button both emails draw, centred in its own paragraph. `href` is escaped here, so a caller passes it raw. */
+function buttonHtml(href: string, label: string): string {
+    return (
+        `<p style="text-align:center;margin:24px 0"><a href="${escapeHtml(href)}" ` +
+        `style="background-color:#4c6ef5;color:#ffffff;border-radius:6px;padding:12px 24px;` +
+        `text-decoration:none;display:inline-block">${escapeHtml(label)}</a></p>`
+    )
+}
+
 /**
  * Twin of the server's notification email (../server-lib/notify.ts): a heading, a body line, for a kind whose email links
  * somewhere its one button (safeinsights/sssb#671), and the footer. The values are already-translated copy, and that copy
@@ -24,12 +33,7 @@ export function buildNotificationEmailHtml(
     labels: { title: string; body: string; footer: string },
     action?: { href: string; label: string },
 ): string {
-    const link =
-        action && /^https?:\/\//i.test(action.href)
-            ? `<p style="text-align:center;margin:24px 0"><a href="${escapeHtml(action.href)}" ` +
-              `style="background-color:#4c6ef5;color:#ffffff;border-radius:6px;padding:12px 24px;` +
-              `text-decoration:none;display:inline-block">${escapeHtml(action.label)}</a></p>`
-            : ''
+    const link = action && /^https?:\/\//i.test(action.href) ? buttonHtml(action.href, action.label) : ''
     return `<h2>${escapeHtml(labels.title)}</h2><p>${escapeHtml(labels.body)}</p>${link}<p>${escapeHtml(labels.footer)}</p>`
 }
 
@@ -43,9 +47,7 @@ export function buildInviteEmailHtml(
         `<body style="background-color:#f4f4f5;font-family:sans-serif">` +
         `<div style="background-color:#ffffff;border-radius:8px;margin:40px auto;padding:24px;max-width:480px">` +
         `<h2>${escapeHtml(labels.heading)}</h2><p>${escapeHtml(labels.body)}</p>` +
-        `<p style="text-align:center;margin:24px 0"><a href="${safeUrl}" ` +
-        `style="background-color:#4c6ef5;color:#ffffff;border-radius:6px;padding:12px 24px;` +
-        `text-decoration:none;display:inline-block">${escapeHtml(labels.button)}</a></p>` +
+        buttonHtml(acceptUrl, labels.button) +
         `<p style="font-size:12px;color:#666666">${escapeHtml(labels.linkFallback)} ${safeUrl}</p>` +
         `</div></body>`
     )
