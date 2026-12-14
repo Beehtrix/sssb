@@ -27,7 +27,9 @@ register:
    (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/domain/ticket-changes.ts`), which its ticket
    route (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/app/api/tickets/[id]/route.ts`) calls.
 3. **Prefs ride free**: every registered kind appears in notification preferences (`NOTIFICATION_KINDS` composes
-   framework ∪ app), with no extra wiring, wherever the app shows preferences.
+   framework ∪ app), with no extra wiring, wherever the app shows preferences. The grid labels its row with the
+   app catalog's `appNotifications.kind<Name>`, the kind in PascalCase (`ticket.assigned` is `kindTicketAssigned`):
+   add it to both catalogs too, or the row shows the key.
 4. **Test**: assert produce → fan-out (the reference app's
    `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/app-config/notifications.test.ts`). That test
    is the server's proof: a generated app's page frame has no bell (`src/components/app-frame.tsx` renders none, and
@@ -38,4 +40,6 @@ register:
    screen lists preferences through `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/app/api/notification-prefs/route.ts`.
    The static demo already hands your frame a bell and shows the profile screen's preferences: if the demo world
    produces the kind, mirror it in `src/demo-static/app.tsx` with `world.notifyMemberOf` or `world.notifyAdminsOf`
-   and check it there. Finish with `pnpm verify`.
+   and check it there. A kind whose copy has an `actionKey` (the email's button) takes its link as the twins' last
+   argument, `{ actionUrl }`, the absolute URL your server's call passes (pass `undefined` for an argument before it you
+   do not use); the demo's Mail tab draws that link but cannot follow it. Finish with `pnpm verify`.

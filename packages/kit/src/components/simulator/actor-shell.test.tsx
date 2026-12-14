@@ -16,7 +16,7 @@ const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 const unmounts: Array<() => void> = []
 
 afterEach(() => {
-    for (const unmount of unmounts.splice(0)) unmount()
+    for (const unmount of unmounts.splice(0)) act(unmount)
     setTourHold([])
 })
 

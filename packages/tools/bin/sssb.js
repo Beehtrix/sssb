@@ -83,7 +83,8 @@ const COMMANDS = {
     },
     ci: {
         load: () => import('../src/commands/ci.js'),
-        summary: "a CI job's logic: lint-typecheck-unit, contract, matrix, e2e-shards, e2e, demo-static, synth",
+        summary:
+            "a CI job's logic: lint-typecheck-unit, merge-unit, contract, matrix, e2e-shards, e2e, demo-static, synth",
     },
 }
 

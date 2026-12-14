@@ -419,7 +419,7 @@ describe('the backup codes', () => {
     it('are not shown again by the overview or kept after the screen is left', async () => {
         const screen = await render(NONE)
         await setUp(screen)
-        screen.unmount()
+        act(screen.unmount)
         expect(document.body.innerHTML).not.toContain(CODES[0])
         // Nor are they put anywhere that outlives the page.
         const kept = JSON.stringify([{ ...localStorage }, { ...sessionStorage }, location.href])
@@ -617,7 +617,7 @@ describe('proof before a change', () => {
         screen.client.removeAuthenticator.mockResolvedValueOnce(asked)
         await click(screen.container, 'security-remove')
         await click(screen.container, 'security-remove-confirm')
-        screen.unmount()
+        act(screen.unmount)
         expect(asked.cancel).toHaveBeenCalledTimes(1)
     })
 
@@ -653,7 +653,7 @@ describe('a challenge the screen cannot keep', () => {
         screen.client.removeAuthenticator.mockReturnValueOnce(late.promise)
         await click(screen.container, 'security-remove')
         await click(screen.container, 'security-remove-confirm')
-        screen.unmount()
+        act(screen.unmount)
         const asked = challenge<void>(['code'])
         await act(async () => late.resolve(asked))
         expect(asked.cancel).toHaveBeenCalledTimes(1)
@@ -671,7 +671,7 @@ describe('a challenge the screen cannot keep', () => {
         await click(screen.container, 'security-remove-confirm')
         await type(screen.container, 'confirm-identity-code', '123456')
         await submit(screen.container)
-        screen.unmount()
+        act(screen.unmount)
         await act(async () => answer.resolve(second))
         expect(first.cancel).toHaveBeenCalledTimes(1)
         expect(second.cancel).toHaveBeenCalledTimes(1)
@@ -721,7 +721,7 @@ describe('a challenge the screen cannot keep', () => {
         expect(alertText(container)).toBe(copy.securityActionFailed)
         expect(unusable.cancel).toHaveBeenCalledTimes(1)
         // Nothing is left to cancel, or to answer again, when the person goes.
-        screen.unmount()
+        act(screen.unmount)
         expect(first.cancel).not.toHaveBeenCalled()
         expect(first.confirm).toHaveBeenCalledTimes(1)
     })
@@ -998,7 +998,7 @@ describe('a person whose session lacks a required second factor', () => {
         const none = await render(NONE, { locale, extras: { pending: pendingOn() } })
         await scan(none.container)
         // One screen at a time: a page has one main landmark.
-        none.unmount()
+        act(none.unmount)
         unmounts.pop()
         const enrolled = await render(APP, { locale, extras: { pending: pendingOn(async () => false) } })
         await click(enrolled.container, 'security-sign-in-again')

@@ -3,7 +3,17 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { setDriverSpeed } from './pace'
-import { holePath, isCovered, lightTarget, mayGlide, releaseLight, SpotlightScrim, useSpotlight } from './spotlight'
+import {
+    holePath,
+    isCovered,
+    lightSettleCapMs,
+    lightSettled,
+    lightTarget,
+    mayGlide,
+    releaseLight,
+    SpotlightScrim,
+    useSpotlight,
+} from './spotlight'
 
 /**
  * The light (safeinsights/sssb#616): one dim with a hole that follows its target, never restyling it, fading between
@@ -143,6 +153,37 @@ describe('the hole', () => {
         releaseLight(first)
         await until(() => scrim().style.clipPath.includes('M34 394'))
         expect(scrim().getAttribute('data-shown')).toBe('true')
+    })
+
+    it('shows again when the same element is lit at the same rect after a release, with no fade (safeinsights/sssb#666)', async () => {
+        const original = window.matchMedia
+        window.matchMedia = ((query: string) => ({
+            matches: query.includes('reduce'),
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        })) as unknown as typeof window.matchMedia
+        try {
+            await mountScrim()
+            const target = placed(() => rectOf(120, 40))
+            const first = lightTarget(target, () => undefined)
+            await until(() => scrim().getAttribute('data-shown') === 'true')
+            expect(scrim().style.visibility).toBe('visible')
+
+            await act(async () => releaseLight(first))
+            await until(() => scrim().style.visibility === 'hidden')
+            expect(scrim().style.visibility).toBe('hidden')
+            expect(scrim().hasAttribute('data-shown')).toBe(false)
+
+            // The same node, in the same place: the path and opacity are what was drawn before the light went out.
+            lightTarget(target, () => undefined)
+            await until(() => scrim().getAttribute('data-shown') === 'true')
+            expect(scrim().getAttribute('data-shown')).toBe('true')
+            expect(scrim().style.visibility).toBe('visible')
+            expect(halo().style.visibility).toBe('visible')
+        } finally {
+            window.matchMedia = original
+        }
     })
 })
 
@@ -305,6 +346,166 @@ describe('the covered check', () => {
         lightTarget(target, report)
         await until(() => report.mock.calls.length > 0)
         expect(report).toHaveBeenCalledWith('covered')
+    })
+})
+
+describe('what keeps a lit target from view (safeinsights/sssb#667)', () => {
+    it("names an app's fixed header, not the tour bar, when it covers the target", async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        const header = placed(() => rectOf(0, 0, 64, 1024))
+        header.style.position = 'fixed'
+        const target = placed(() => rectOf(10, 60, 30))
+        target.scrollIntoView = vi.fn()
+        document.elementsFromPoint = (_x: number, y: number) => (y < 64 ? [header] : [target])
+        const report = vi.fn()
+        lightTarget(target, report)
+        await until(() => report.mock.calls.length > 0)
+        expect(report).toHaveBeenCalledWith('under a fixed header')
+        expect(report).toHaveBeenCalledTimes(1)
+    })
+})
+
+describe('the light settles (safeinsights/sssb#668)', () => {
+    /** Whether a promise has resolved yet. */
+    function tracked(promise: Promise<void>) {
+        const state = { done: false }
+        void promise.then(() => {
+            state.done = true
+        })
+        return state
+    }
+
+    it('settles only once the reveal has come to rest and the light is in: not while its scroll is under way', async () => {
+        setDriverSpeed(0.5)
+        await mountScrim()
+        placed(() => rectOf(window.innerHeight - 76, 0, 76, 1024), { 'data-testid': 'tour-bar' })
+        // A smooth scroll that glides from 1600 to 300 over 300 ms, frame by frame.
+        let since = 0
+        const topNow = () => (since ? Math.max(300, 1600 - ((Date.now() - since) * 1300) / 300) : 1600)
+        const target = placed(() => rectOf(topNow(), 60), { 'data-testid': 'gliding' })
+        target.scrollIntoView = (() => {
+            since = Date.now()
+        }) as typeof target.scrollIntoView
+        document.elementsFromPoint = () => [target]
+        // Frames at a screen's pace: happy-dom runs them back to back, where a gliding target looks still between two.
+        const frame = window.requestAnimationFrame
+        window.requestAnimationFrame = ((callback: FrameRequestCallback) =>
+            setTimeout(() => callback(performance.now()), 16)) as unknown as typeof window.requestAnimationFrame
+        try {
+            const report = vi.fn()
+            const settled = tracked(lightSettled('[data-testid="gliding"]', 10_000))
+            lightTarget(target, report)
+            await act(() => sleep(150))
+            expect(settled.done).toBe(false)
+            await until(() => settled.done)
+            expect(settled.done).toBe(true)
+            expect(topNow()).toBe(300)
+            expect(scrim().getAttribute('data-shown')).not.toBeNull()
+            expect(report).not.toHaveBeenCalled()
+        } finally {
+            window.requestAnimationFrame = frame
+        }
+    })
+
+    it('answers at once for a light already settled on its target', async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60), { 'data-testid': 'lit' })
+        document.elementsFromPoint = () => [target]
+        const first = tracked(lightSettled('[data-testid="lit"]', 10_000))
+        lightTarget(target, vi.fn())
+        await until(() => first.done)
+        const again = tracked(lightSettled('[data-testid="lit"]', 10_000))
+        await act(() => sleep(0))
+        expect(again.done).toBe(true)
+    })
+
+    it('settles once the light is on an element that the selector matches', async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        // The light settles on an element the selector matches.
+        const lit = placed(() => rectOf(120, 60), { 'data-testid': 'form' })
+        document.elementsFromPoint = () => [lit]
+        const settled = tracked(lightSettled('[data-testid="form"]', 10_000))
+        lightTarget(lit, vi.fn())
+        await until(() => settled.done)
+        expect(settled.done).toBe(true)
+    })
+
+    it('gives up at its cap when the light never settles', async () => {
+        setDriverSpeed(1)
+        await mountScrim()
+        const slow = placed(() => rectOf(1600, 60), { 'data-testid': 'slow' })
+        slow.scrollIntoView = vi.fn() // never lands in view
+        const started = Date.now()
+        const settled = tracked(lightSettled('[data-testid="slow"]', 200))
+        lightTarget(slow, vi.fn())
+        await act(() => sleep(100))
+        expect(settled.done).toBe(false)
+        await until(() => settled.done)
+        expect(Date.now() - started).toBeGreaterThanOrEqual(190)
+        expect(Date.now() - started).toBeLessThan(1_000)
+    })
+
+    it("does not answer at once for a light still on its way, nor for one settled on another of the selector's matches", async () => {
+        setDriverSpeed(1)
+        await mountScrim()
+        // Two rows the selector matches: the light settled on the second, but the selector finds the first.
+        const first = placed(() => rectOf(1600, 60), { class: 'row' })
+        first.scrollIntoView = vi.fn() // never lands in view: its light never settles
+        const second = placed(() => rectOf(120, 60), { class: 'row' })
+        document.elementsFromPoint = () => [second]
+        const onNoMatch = tracked(lightSettled('[data-testid="none"]', 10_000))
+        lightTarget(second, vi.fn())
+        await until(() => scrim().getAttribute('data-shown') !== null)
+        await act(() => sleep(400))
+        const other = tracked(lightSettled('.row', 150))
+        await act(() => sleep(0))
+        expect(other.done).toBe(false)
+        // And one still revealing its target: not settled, so no answer yet.
+        lightTarget(first, vi.fn())
+        const onWay = tracked(lightSettled('.row', 150))
+        await act(() => sleep(0))
+        expect(onWay.done).toBe(false)
+        expect(onNoMatch.done).toBe(false)
+    })
+
+    it('matches nothing for a selector the browser refuses, and so waits out its cap', async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60))
+        document.elementsFromPoint = () => [target]
+        const settled = tracked(lightSettled('[[not a selector', 150))
+        lightTarget(target, vi.fn())
+        await act(() => sleep(80))
+        expect(settled.done).toBe(false)
+        await until(() => settled.done)
+        expect(settled.done).toBe(true)
+    })
+
+    it('settles on a target found hidden, with its miss', async () => {
+        setDriverSpeed(0.02)
+        await mountScrim()
+        const target = placed(() => rectOf(0, 0, 0, 0), { 'data-testid': 'gone' })
+        target.style.display = 'none'
+        const report = vi.fn()
+        const settled = tracked(lightSettled('[data-testid="gone"]', 10_000))
+        lightTarget(target, report)
+        await until(() => settled.done)
+        expect(settled.done).toBe(true)
+        expect(report).toHaveBeenCalledWith('hidden')
+    })
+
+    it("is not settled after 100 ms with no scrim to show the light, and the cap is the light's own waits summed", async () => {
+        const target = placed(() => rectOf(120, 60), { 'data-testid': 'unshown' })
+        const settled = tracked(lightSettled('[data-testid="unshown"]', 300))
+        lightTarget(target, vi.fn())
+        await act(() => sleep(100))
+        expect(settled.done).toBe(false)
+        setDriverSpeed(1)
+        // The light's wait for its target (1.5 s), its fade out and in (180 ms each), and two scroll settles (1.2 s each).
+        expect(lightSettleCapMs()).toBe(1_500 + 2 * 180 + 2 * 1_200)
     })
 })
 

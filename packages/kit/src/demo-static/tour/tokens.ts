@@ -6,7 +6,9 @@
  * `bar-height` on `body`, and the halo reads its colour from the spotlit element, so a property set below those does not
  * reach them), without `!important`, and a property it leaves unset takes its default below. The colours of the bar, the
  * report, the scrim, the halo, the cursor's ring, the dialogs and the stage's cards come through here. What stays
- * literal: the shadows, the cursor arrow's own fill and stroke, and the white page an email's body is drawn on.
+ * literal: the shadows, the cursor arrow's own fill and stroke, the ring's two edges (a white outer edge and, inside it,
+ * the arrow's dark: one of them has at least 4 to 1 against any ground, which the one `cursor-ring` colour cannot promise
+ * on a button of its own colour), and the white page an email's body is drawn on.
  *
  * The status group: `status-warn` (the derail hint), `status-bad` (a miss) and `status-ok` (a clean run), set with the
  * bar's colours, since they are drawn on it. The bar group: `bar-bg`, `bar-fg`, `bar-muted` and `bar-border`, and

@@ -126,3 +126,15 @@ export function setDriverSpeed(scale: number) {
 export function driverSpeed(): number {
     return speedScale
 }
+
+/** The media query for a viewer who asked the system for less motion. */
+export const REDUCED_MOTION_QUERY = '(prefers-reduced-motion: reduce)'
+
+/** Whether the viewer asked for less motion, read when it is needed (safe where there is no window or no `matchMedia`). */
+export function prefersReducedMotion(): boolean {
+    return (
+        typeof window !== 'undefined' &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia(REDUCED_MOTION_QUERY).matches
+    )
+}

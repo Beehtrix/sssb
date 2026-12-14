@@ -23,6 +23,11 @@ vi.mock('./driver', async (importOriginal) => {
     return { ...actual, runScript: vi.fn(actual.runScript) }
 })
 
+/** What the `long-type` tour types: long enough that a Back lands while it is still typing. Hoisted: the tours mock uses it. */
+const { LONG_TEXT } = vi.hoisted(() => ({
+    LONG_TEXT: 'The label printer feeds a blank label for every order, on both machines, since this morning.',
+}))
+
 const click = (testId: string) => ['click', `[data-testid="${testId}"]`] as ['click', string]
 
 vi.mock('@sssb/app-config/tours', () => ({
@@ -250,6 +255,40 @@ vi.mock('@sssb/app-config/tours', () => ({
             cast: [{ person: 'person-a', roleKey: 'probe.role' }],
             steps: [{ textKey: 'probe.one', advance: [['switchTo', 'person-a']] }, { textKey: 'probe.two' }],
         },
+        {
+            id: 'unlit-recover',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [{ textKey: 'probe.one', script: [['click', '[data-testid="app-go"]']] }, { textKey: 'probe.two' }],
+        },
+        {
+            id: 'lit-recover',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    spotlight: '[data-testid="app-around-frame"]',
+                    script: [['click', '[data-testid="app-go"]']],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
+            // #665: a long `type` the browser's Back lands in the middle of. No start world: recovery goes to the step's
+            // place and enters it again.
+            id: 'long-type',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    script: [['type', '[data-testid="app-field"]', LONG_TEXT]],
+                    advance: [['click', '[data-testid="app-send"]']],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
     ],
 }))
 
@@ -404,6 +443,7 @@ async function mount(
                 >
                     {messages.probe.two}
                 </a>
+                <input data-testid="app-field" aria-label="field" />
                 <button type="button" data-testid="app-hash-a" onClick={() => (window.location.hash = '#/a')} />
                 <button type="button" data-testid="app-hash-b" onClick={() => (window.location.hash = '#/b')} />
                 <button
@@ -1204,4 +1244,531 @@ describe('useTours, the branch review', () => {
         expect(heldByTour('probe-actor')).toBe(true)
         await act(async () => build(true))
     })
+})
+
+describe("useTours, the browser's Back, Forward and address bar (safeinsights/sssb#665)", () => {
+    type Listener = (event: {
+        navigationType: string
+        userInitiated: boolean
+        cancelable: boolean
+        destination: { url: string; key?: string | null }
+        preventDefault: () => void
+    }) => void
+
+    /** A Navigation API on the window for the test's length: a `navigate` the test fires, and its two ways to move. */
+    function installNavigation() {
+        const listeners = new Set<Listener>()
+        const navigation = {
+            addEventListener: (_type: string, listener: Listener) => void listeners.add(listener),
+            removeEventListener: (_type: string, listener: Listener) => void listeners.delete(listener),
+            traverseTo: vi.fn(),
+            navigate: vi.fn(),
+        }
+        Object.defineProperty(window, 'navigation', { value: navigation, configurable: true, writable: true })
+        cleanups.push(() => {
+            delete (window as { navigation?: unknown }).navigation
+        })
+        /** The browser's Back to the entry before (or the app's own `history.back()`): answers whether the page cancelled it. */
+        const back = (cancelable = true, userInitiated = true) => {
+            let prevented = false
+            act(() => {
+                for (const listener of listeners)
+                    listener({
+                        navigationType: 'traverse',
+                        userInitiated,
+                        cancelable,
+                        destination: { url: `${window.location.origin}/#/before`, key: 'entry-before' },
+                        preventDefault: () => {
+                            prevented = true
+                        },
+                    })
+            })
+            return prevented
+        }
+        return { navigation, back }
+    }
+
+    it("holds the browser's Back mid-tour and asks, in words that name it, and Continue stays on the step", async () => {
+        const { navigation, back } = installNavigation()
+        const mounted = await mount()
+        await start(mounted, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        expect(back()).toBe(true)
+        await until(() => byTestId('tour-guard') !== null)
+        expect(byTestId('tour-guard-body')!.getAttribute('data-reason')).toBe('browser')
+        await press('tour-guard-continue')
+        await until(() => byTestId('tour-guard-backdrop') === null)
+        expect(step()).toBe('1')
+        expect(window.location.hash).toBe('#/a')
+        expect(navigation.traverseTo).not.toHaveBeenCalled()
+        expect(byTestId('tour-derailed')).toBeNull()
+    })
+
+    it('leaves the tour, then makes the move the viewer asked for, on Leave the tour', async () => {
+        const { navigation, back } = installNavigation()
+        const mounted = await mount()
+        await start(mounted, 'light')
+        await until(() => !driver.isDriving())
+        back()
+        await until(() => byTestId('tour-guard') !== null)
+        await press('tour-guard-leave')
+        expect(byTestId('tour-bar')).toBeNull()
+        expect(byTestId('tour-report')).not.toBeNull()
+        expect(navigation.traverseTo).toHaveBeenCalledWith('entry-before')
+        // With the tour over, the browser's Back is the browser's again.
+        expect(back()).toBe(false)
+    })
+
+    it('holds a Back that lands during a long type, and the script waits under the prompt', async () => {
+        const { back } = installNavigation()
+        const mounted = await mount({ fast: false })
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('long-type')
+        })
+        const field = () => byTestId('app-field') as HTMLInputElement
+        await until(() => step() === '1' && field().value.length > 3)
+        expect(driver.isDriving()).toBe(true)
+        expect(back()).toBe(true)
+        await until(() => byTestId('tour-guard') !== null)
+        const typed = field().value.length
+        await act(() => sleep(400))
+        // Held where it was: the prompt pauses the ghost.
+        expect(field().value.length).toBe(typed)
+        expect(typed).toBeLessThan(LONG_TEXT.length)
+    }, 30_000)
+
+    it('derails at once on a Back it could not hold during a long type, and stops the script there', async () => {
+        const { back } = installNavigation()
+        const mounted = await mount({ fast: false })
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('long-type')
+        })
+        const field = () => byTestId('app-field') as HTMLInputElement
+        await until(() => step() === '1' && field().value.length > 3)
+        expect(back(false)).toBe(false)
+        window.location.hash = '#/before'
+        await until(() => byTestId('tour-derailed') !== null && !driver.isDriving(), 3_000)
+        expect(byTestId('tour-derailed')).not.toBeNull()
+        expect(driver.isDriving()).toBe(false)
+        const typed = field().value.length
+        await act(() => sleep(400))
+        // The script stopped where the Back found it, and nothing it would have done on the wrong page is a miss.
+        expect(field().value.length).toBe(typed)
+        expect(typed).toBeLessThan(LONG_TEXT.length)
+        expect(stepMisses()).toBe('0')
+        expect(mounted.counts.send).toBe(0)
+    }, 30_000)
+
+    it("replays to the current step on Next while derailed, and never runs the step's advance", async () => {
+        let snapshots = 0
+        const mounted = await mount({
+            onSnapshot: () => {
+                snapshots += 1
+                mounted.counts.go = 0
+                mounted.counts.send = 0
+                mounted.counts.check = 0
+                return true
+            },
+        })
+        await start(mounted, 'replay')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        // The viewer reads a while, then the browser's Back moves the page (no Navigation API here: the guard's poll).
+        await act(() => sleep(900))
+        window.location.hash = '#/somewhere-else'
+        await until(() => byTestId('tour-derailed') !== null)
+
+        vi.mocked(driver.runScript).mockClear()
+        await press('tour-next')
+        await until(
+            () => byTestId('tour-replay-veil') === null && step() === '2' && !driver.isDriving() && snapshots === 2,
+        )
+        // The start world again, the first step replayed on it (its script and its advance), and step 2 entered: its own
+        // advance never ran, on the wrong page or the right one.
+        expect(snapshots).toBe(2)
+        expect(mounted.counts).toMatchObject({ go: 1, send: 1, check: 0 })
+        expect(byTestId('tour-derailed')).toBeNull()
+        expect(scriptsRun().filter((run) => run.phase === 'advance')).toEqual([
+            { first: click('app-send'), phase: 'advance' },
+        ])
+        expect(missTargets()).toEqual([])
+    }, 30_000)
+
+    it('recovers the same way on Back to the tour', async () => {
+        let snapshots = 0
+        const mounted = await mount({
+            onSnapshot: () => {
+                snapshots += 1
+                mounted.counts.send = 0
+                mounted.counts.check = 0
+                return true
+            },
+        })
+        await start(mounted, 'replay')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await act(() => sleep(900))
+        window.location.hash = '#/somewhere-else'
+        await until(() => byTestId('tour-resume') !== null)
+        await press('tour-resume')
+        await until(
+            () => byTestId('tour-replay-veil') === null && step() === '2' && !driver.isDriving() && snapshots === 2,
+        )
+        // A replay, as Next's: the start world again, step 1's advance replayed on it, and step 2's own never run.
+        expect(snapshots).toBe(2)
+        expect(mounted.counts).toMatchObject({ send: 1, check: 0 })
+        expect(byTestId('tour-derailed')).toBeNull()
+    }, 30_000)
+
+    it("goes to the step's place and enters it again on Next while derailed, for a tour that cannot replay", async () => {
+        window.location.hash = '#/start'
+        const mounted = await mount()
+        await start(mounted, 'no-start')
+        await act(() => sleep(900))
+        window.location.hash = '#/somewhere-else'
+        await until(() => byTestId('tour-derailed') !== null)
+        await press('tour-next')
+        await until(() => byTestId('tour-derailed') === null && !driver.isDriving())
+        // Back where the step began, on the same step, and its Next's advance (a press of app-go) never ran.
+        expect(window.location.hash).toBe('#/start')
+        expect(step()).toBe('1')
+        expect(mounted.counts.go).toBe(0)
+        // The viewer's next Next is an ordinary one again.
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        expect(mounted.counts.go).toBe(1)
+    }, 30_000)
+
+    it('comes up derailed on a remount whose page is not where its step left it, and runs nothing there', async () => {
+        const first = await mount()
+        await start(first, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        expect(marker()).toMatchObject({ idx: 0, place: expect.stringContaining('#/a') })
+        // A server host's Back loads the page before: the engine mounts again there.
+        first.unmount()
+        window.location.hash = '#/before'
+        vi.mocked(driver.runScript).mockClear()
+        await mount()
+        await until(() => step() === '1' && byTestId('tour-derailed') !== null)
+        await act(() => sleep(200))
+        expect(scriptsRun()).toEqual([])
+        expect(window.location.hash).toBe('#/before')
+        // And Next brings the story back: the step's place, then its script.
+        await press('tour-next')
+        await until(() => window.location.hash === '#/a' && byTestId('tour-derailed') === null && !driver.isDriving())
+        expect(step()).toBe('1')
+    }, 30_000)
+
+    it("writes no place into a replay's marker, so the reload of its build does not come up derailed", async () => {
+        let builds = 0
+        // The replay's build does not finish while the test reads the marker, as the host would be reloading. It is
+        // settled when the test ends: the driver keeps a start in flight across mounts, and the next test's start waits on it.
+        let finish: (built: boolean) => void = () => undefined
+        cleanups.push(() => finish(false))
+        const mounted = await mount({
+            onSnapshot: () =>
+                (builds += 1) === 1
+                    ? true
+                    : new Promise<boolean>((resolve) => {
+                          finish = resolve
+                      }),
+        })
+        await start(mounted, 'replay')
+        expect(marker()).toMatchObject({ idx: 0, place: expect.any(String) })
+        await act(() => sleep(900))
+        window.location.hash = '#/somewhere-else'
+        await until(() => byTestId('tour-derailed') !== null)
+        await press('tour-next')
+        await until(() => builds === 2)
+        expect(marker()).toMatchObject({ idx: 0, replay: { to: 0 } })
+        expect(marker()).not.toHaveProperty('place')
+    })
+
+    it('takes up where the tour got to on later pages when the browser brings this page back from its cache', async () => {
+        const mounted = await mount()
+        await start(mounted, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        // The tour went on to step 2 on a later page, whose script left it at #/b; the browser's Back restores this one.
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'light',
+                idx: 1,
+                misses: [],
+                pageLoad: 'a-later-load',
+                place: `${window.location.origin}${window.location.pathname}#/b`,
+            }),
+        )
+        vi.mocked(driver.runScript).mockClear()
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        await until(() => step() === '2' && byTestId('tour-derailed') !== null)
+        expect(scriptsRun()).toEqual([])
+        // A tour that has ended since ends here too, with no report.
+        window.sessionStorage.removeItem('app-simulator-tour')
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        expect(byTestId('tour-bar')).toBeNull()
+        expect(byTestId('tour-report')).toBeNull()
+    })
+
+    it("ends the tour with the reload notice when a static host's page comes back from the cache under another load's marker", async () => {
+        const mounted = await mount({ worldSurvivesReload: false })
+        await start(mounted, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({ tourId: 'light', idx: 1, misses: [], pageLoad: 'a-later-load' }),
+        )
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        expect(byTestId('tour-bar')).toBeNull()
+        expect(byTestId('tour-reload-notice')).not.toBeNull()
+        expect(marker()).toBeNull()
+    })
+
+    it("keeps the step's place where the tour's own late move left it, so a remount there resumes", async () => {
+        const mounted = await mount()
+        await start(mounted, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        // A route the step's own click changes a render later (#527): within one poll of the script's end.
+        window.location.hash = '#/a-later'
+        await until(() => (marker() as { place?: string } | null)?.place?.endsWith('#/a-later') === true, 3_000)
+        expect(byTestId('tour-derailed')).toBeNull()
+        mounted.unmount()
+        await mount()
+        await until(() => step() === '1' && !driver.isDriving())
+        await act(() => sleep(200))
+        expect(byTestId('tour-derailed')).toBeNull()
+    })
+
+    it('resumes as before on a remount where its step left the page', async () => {
+        const first = await mount()
+        await start(first, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        first.unmount()
+        await mount()
+        await until(() => step() === '1' && !driver.isDriving())
+        await act(() => sleep(200))
+        expect(byTestId('tour-derailed')).toBeNull()
+    })
+    it('recovers into a step that lights first without coming up derailed again, and its next Next advances', async () => {
+        const { back } = installNavigation()
+        window.location.hash = '#/start'
+        window.localStorage.setItem('app-simulator-tour-fast', 'slow')
+        const mounted = await mount({ fast: false })
+        await start(mounted, 'lit-recover')
+        await until(() => mounted.counts.go === 1 && !driver.isDriving())
+        await act(() => sleep(900))
+        // A browser Back the page could not hold: the tour derails.
+        expect(back(false)).toBe(false)
+        window.location.hash = '#/before'
+        await until(() => byTestId('tour-derailed') !== null)
+        await act(() => sleep(900))
+        // Next recovers: back to the step's place, its light waited for, its script run again.
+        await press('tour-next')
+        await until(() => mounted.counts.go === 2 && !driver.isDriving(), 15_000)
+        await act(() => sleep(900))
+        expect(window.location.hash).toBe('#/start')
+        expect(byTestId('tour-derailed')).toBeNull()
+        // So the next Next advances, rather than recovering again.
+        await press('tour-next')
+        await until(() => step() === '2', 15_000)
+        expect(mounted.counts.go).toBe(2)
+    }, 40_000)
+
+    it('recovers the same way into a step with no light (control)', async () => {
+        const { back } = installNavigation()
+        window.location.hash = '#/start'
+        window.localStorage.setItem('app-simulator-tour-fast', 'slow')
+        const mounted = await mount({ fast: false })
+        await start(mounted, 'unlit-recover')
+        await until(() => mounted.counts.go === 1 && !driver.isDriving())
+        await act(() => sleep(900))
+        expect(back(false)).toBe(false)
+        window.location.hash = '#/before'
+        await until(() => byTestId('tour-derailed') !== null)
+        await act(() => sleep(900))
+        await press('tour-next')
+        await until(() => mounted.counts.go === 2 && !driver.isDriving(), 15_000)
+        await act(() => sleep(900))
+        expect(window.location.hash).toBe('#/start')
+        expect(byTestId('tour-derailed')).toBeNull()
+    }, 40_000)
+
+    it("keeps the step's place when a Back it could not hold lands just after the script ends", async () => {
+        const { back } = installNavigation()
+        const mounted = await mount()
+        await start(mounted, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        expect(back(false)).toBe(false)
+        window.location.hash = '#/before'
+        await until(() => byTestId('tour-derailed') !== null)
+        await act(() => sleep(1000))
+        expect((marker() as { place?: string }).place).toMatch(/#\/a$/)
+        mounted.unmount()
+        await mount()
+        await until(() => step() === '1')
+        await act(() => sleep(300))
+        expect(byTestId('tour-derailed')).not.toBeNull()
+    }, 30_000)
+
+    it("does not run a step's script on another page after a remount that came before the script ended", async () => {
+        const at = (hash: string) => `${window.location.origin}${window.location.pathname}${hash}`
+        window.location.hash = '#/before'
+        // The marker as a step's entry script leaves it before it ends: where the step began, and no place yet.
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'light',
+                idx: 1,
+                misses: [],
+                pageLoad: 'a-later-load',
+                entries: { '0': at('#/before'), '1': at('#/a') },
+                ran: { idx: 1, done: 0, at: at('#/a') },
+            }),
+        )
+        vi.mocked(driver.runScript).mockClear()
+        await mount()
+        await until(() => step() === '2')
+        await act(() => sleep(600))
+        expect(scriptsRun()).toEqual([])
+        expect(byTestId('tour-derailed')).not.toBeNull()
+    }, 30_000)
+
+    it("lets the app's own traverse pass when it lands a moment after the tour moved the page", async () => {
+        const { back } = installNavigation()
+        const mounted = await mount()
+        await start(mounted, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        // The app's "back" control, which the step's last click pressed, lands a render after the script ended.
+        expect(back(true, false)).toBe(false)
+        expect(byTestId('tour-guard')).toBeNull()
+        // Long after, nothing of the tour moving the page: the same traverse is held as the viewer's.
+        await act(() => sleep(900))
+        expect(back(true, false)).toBe(true)
+    }, 30_000)
+
+    /** The marker a step's entry script leaves before it ends, on another page load: where steps began, no place yet. */
+    function midScriptMarker() {
+        const at = (hash: string) => `${window.location.origin}${window.location.pathname}${hash}`
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'light',
+                idx: 1,
+                misses: [],
+                pageLoad: 'a-later-load',
+                entries: { '0': at('#/home'), '1': at('#/a') },
+                ran: { idx: 1, done: 0, at: at('#/a') },
+            }),
+        )
+    }
+
+    it("comes up derailed on a page the browser's Back loaded mid-script, wherever that page is", async () => {
+        // The page the previous step's script ended on: no step began there.
+        window.location.hash = '#/a-list'
+        midScriptMarker()
+        Object.defineProperty(window, 'navigation', {
+            value: {
+                addEventListener: () => undefined,
+                removeEventListener: () => undefined,
+                activation: { navigationType: 'traverse' },
+            },
+            configurable: true,
+            writable: true,
+        })
+        cleanups.push(() => {
+            delete (window as { navigation?: unknown }).navigation
+        })
+        vi.mocked(driver.runScript).mockClear()
+        await mount()
+        await until(() => step() === '2')
+        await act(() => sleep(600))
+        expect(scriptsRun()).toEqual([])
+        expect(byTestId('tour-derailed')).not.toBeNull()
+    }, 30_000)
+
+    it('runs the script from the top on a page that moved for another reason (a reload elsewhere, #567)', async () => {
+        window.location.hash = '#/a-list'
+        midScriptMarker()
+        Object.defineProperty(window, 'navigation', {
+            value: {
+                addEventListener: () => undefined,
+                removeEventListener: () => undefined,
+                activation: { navigationType: 'reload' },
+            },
+            configurable: true,
+            writable: true,
+        })
+        cleanups.push(() => {
+            delete (window as { navigation?: unknown }).navigation
+        })
+        vi.mocked(driver.runScript).mockClear()
+        await mount()
+        await until(() => step() === '2' && scriptsRun().length > 0)
+        expect(step()).toBe('2')
+        expect(scriptsRun().length).toBeGreaterThan(0)
+        expect(byTestId('tour-derailed')).toBeNull()
+    }, 30_000)
+
+    it('comes up derailed on a page brought back from the cache mid-script, wherever that page is', async () => {
+        // A host whose world survives a reload, as a server's does: the other page load's marker is still this world's.
+        const mounted = await mount({ worldSurvivesReload: true })
+        await start(mounted, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        // Step 2's script had begun elsewhere and not ended, as the tour left it on the pages after this one.
+        window.location.hash = '#/a-list'
+        midScriptMarker()
+        vi.mocked(driver.runScript).mockClear()
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        await until(() => step() === '2')
+        await act(() => sleep(600))
+        expect(scriptsRun()).toEqual([])
+        expect(byTestId('tour-derailed')).not.toBeNull()
+    }, 30_000)
+
+    it("resumes as before when the cache brings back the very page the step's script began on", async () => {
+        const mounted = await mount({ worldSurvivesReload: true })
+        await start(mounted, 'light')
+        await until(() => window.location.hash === '#/a' && !driver.isDriving())
+        // Step 2 began here, on #/a, and its script had not ended: back on that page, it runs from the top here.
+        midScriptMarker()
+        vi.mocked(driver.runScript).mockClear()
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        await until(() => step() === '2' && scriptsRun().length > 0)
+        expect(step()).toBe('2')
+        expect(scriptsRun().length).toBeGreaterThan(0)
+        expect(byTestId('tour-derailed')).toBeNull()
+    }, 30_000)
+
+    it("finishes a replay whose build reloaded onto the first step's page, rather than derail it", async () => {
+        const at = (hash: string) => `${window.location.origin}${window.location.pathname}${hash}`
+        // A replay to step 2 that has got there, its last page load on the page where step 1 began (a start world's page).
+        window.location.hash = '#/home'
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'light',
+                idx: 1,
+                misses: [],
+                pageLoad: 'a-later-load',
+                entries: { '0': at('#/home'), '1': at('#/a') },
+                replay: { to: 1 },
+            }),
+        )
+        vi.mocked(driver.runScript).mockClear()
+        await mount({ worldSurvivesReload: true })
+        await until(() => step() === '2' && scriptsRun().length > 0)
+        expect(step()).toBe('2')
+        expect(scriptsRun().length).toBeGreaterThan(0)
+        expect(byTestId('tour-derailed')).toBeNull()
+    }, 30_000)
 })

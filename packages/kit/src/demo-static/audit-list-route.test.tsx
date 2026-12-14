@@ -12,7 +12,10 @@ import { AuditListRoute } from './audit-list-route'
 // The static demo's twin of the activity page (safeinsights/sssb#473) holds the server's rules: the active tenant and
 // team only, no person's own copy, names for the team's members only, the same filters, and no ids or pseudonyms.
 
-const APP: MessageTree = { auditActions: { docket: { created: 'filed a docket' } } }
+const APP: MessageTree = {
+    auditActions: { docket: { created: 'filed a docket' } },
+    auditGroups: { dockets: 'Dockets' },
+}
 const PSEUDONYM = 'erased:00000000-0000-4000-8000-000000000042'
 
 const entry = (overrides: Partial<AuditEntry> & { id: string }): AuditEntry => ({

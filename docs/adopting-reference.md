@@ -146,7 +146,11 @@ ends as the signal asked.
   flag stays on `next dev`). Its `docs-only` input (false unless you set it) is a fast path for a change
   you have judged can affect none of the contract tests, e2e, static demos and synth: those jobs then report success
   without running their work, so compute it from what your own pull request changed, as SSSB's own `checks.yml` does
-  (`.github/scripts/docs-only.sh` in SSSB's repository). `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
+  (`.github/scripts/docs-only.sh` in SSSB's repository). Its `unit-shards` input (1 unless you set it, up to 8) splits
+  the unit tests into that many Vitest shards on runners of their own, merged by a `unit-merge` job, and moves lint,
+  typecheck and the checks into a `lint-typecheck` job beside them (`split-lint-typecheck: true` makes that move
+  alone): worth it once the unit tests are your pull requests' longest job. Its `coverage` input (true unless you set
+  it) set to false runs `test:unit` rather than `test:coverage`. `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
   `secret-scan` runs gitleaks with your `.gitleaks.toml` over a pull request's own commits, and over a push to `main`'s whole
   history, never every branch (`.github/scripts/secret-scan-range.sh` picks the range).
 - **The owner files**, from `--repo` and `--owner`: `CODEOWNERS`, `SECURITY.md` (your own short policy, which
@@ -478,7 +482,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 196 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 171 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 173 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
