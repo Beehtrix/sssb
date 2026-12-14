@@ -81,7 +81,7 @@ export type DemoShellScreenOptions = ScreenLayoutProps
  * What an app may ask of the shell's security screen: the screen options, and where its link back to the app leads.
  * `homeHref` left out is the dashboard, `#/dashboard`; another address is used as given; `undefined`, given on purpose
  * (`{ homeHref: undefined }`), leaves the link out, as a page does on the server where the app's own header is
- * already above it.
+ * already above it. The shell mounts no `SecurityScreenContext`, so no `homeHref` from one stands in for it.
  */
 export type DemoShellSecurityOptions = DemoShellScreenOptions & { homeHref?: string | undefined }
 

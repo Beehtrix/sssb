@@ -36,7 +36,7 @@ export interface AppHeaderProps extends Pick<MantineStyleProps, 'bg' | 'c' | 'p'
      * `homeHref` and called on an ordinary press only, a click or Enter on the link, with the browser's own
      * navigation prevented; a press with a modifier key held or with another button (open in a new tab, a middle
      * click) stays the browser's, as does a press something else already handled. The kit's screens know no router,
-     * so the host supplies it: `(href) => router.push(href)`. Used only with `homeHref`; left out, the link is the
+     * so the host supplies it: `(href) => router.push(href)` (with Next's typed routes, `href as Route`). Used only with `homeHref`; left out, the link is the
      * plain one and loads the page.
      */
     onHome?: (href: string) => void
