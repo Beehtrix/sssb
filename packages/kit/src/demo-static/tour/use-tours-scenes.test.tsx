@@ -714,8 +714,8 @@ describe('useTours, a lit step with no script', () => {
             window.localStorage.setItem('app-simulator-tour-fast', 'normal')
             await mount({ tourId: 'light-no-script', fast: false, app: <form data-testid="app-form" /> })
             // The light's long scroll and fade take well over a second here; the step's place is written before it ends.
-            await until(() => marker()?.place !== undefined, 400)
-            expect(marker()?.place).toBeDefined()
+            await until(() => marker()?.['place'] !== undefined, 400)
+            expect(marker()?.['place']).toBeDefined()
         } finally {
             page.restore()
         }
