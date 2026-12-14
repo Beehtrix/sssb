@@ -2,7 +2,7 @@
 
 import { Box, Button, Group, Stack, Text, UnstyledButton } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { type ReactNode, useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { TourSpeedControl } from '../../components/simulator/tours-app'
 import type { TourMiss } from './contracts'
 import { cancellable, CURSOR_ID, CURSOR_RING_ID } from './driver'
@@ -408,6 +408,20 @@ export function TourOverlay({
 }: TourOverlayProps) {
     const t = useTranslations('simulator')
     const barRef = useRef<HTMLDivElement | null>(null)
+    const guardBodyId = useId()
+    // A derail, and a recovery, can take away the control the focus was on (the prompt a derail closes, "Back to the
+    // tour" once pressed): the focus then falls to the page. Give it the bar's way on instead, the button now there.
+    const wasDerailed = useRef(derailed)
+    useEffect(() => {
+        const before = wasDerailed.current
+        wasDerailed.current = derailed
+        if (before === derailed || !active) return
+        const focused = document.activeElement
+        if (focused !== null && focused !== document.body) return
+        barRef.current
+            ?.querySelector<HTMLElement>(`[data-testid="${derailed ? 'tour-resume' : 'tour-next'}"]`)
+            ?.focus({ preventScroll: true })
+    }, [derailed, active])
     usePublishedClearance(barRef, active)
     // Not on a phone-sized screen, where the speed control would push Next off the bar (the Tours tab keeps it, for a
     // choice made before the tour starts).
@@ -499,7 +513,13 @@ export function TourOverlay({
                 {...{ [TOUR_CONTROL_ATTR]: '' }}
                 style={visuallyHidden}
             >
-                {active && replaying ? t('tourGoingBack') : preparing && !active ? t('tourPreparing') : ''}
+                {active && replaying
+                    ? t('tourGoingBack')
+                    : active && derailed
+                      ? t('tourDerailedHint')
+                      : preparing && !active
+                        ? t('tourPreparing')
+                        : ''}
             </Box>
 
             {/* The click guard (safeinsights/sssb#520): over the app and the Simulator panel, under the bar. */}
@@ -570,6 +590,7 @@ export function TourOverlay({
                     <TourDialog
                         testId="tour-guard"
                         heading={t('tourGuardTitle')}
+                        describedBy={guardBodyId}
                         zIndex={PROMPT_Z}
                         onEscape={onGuardContinue}
                         actions={
@@ -594,6 +615,7 @@ export function TourOverlay({
                         }
                     >
                         <Text
+                            id={guardBodyId}
                             size="sm"
                             data-testid="tour-guard-body"
                             data-reason={guardReason}

@@ -253,6 +253,8 @@ export interface TourDialogProps {
     testId: string
     /** The card's width, as a CSS length. A card with a lot to show (the email's body) asks for more than the default. */
     width?: string | undefined
+    /** The id of the element that says what the card is about, read with its heading when it opens. */
+    describedBy?: string | undefined
 }
 
 /** The card's padding, in px: the sticky actions take it back (`bottom`), so it is named once. */
@@ -265,16 +267,35 @@ const ENTER_MS = 220
  * A card over a dimmed, blurred page. Reduced motion keeps the dim and drops the blur and the entrance. Focus moves
  * into the card when it opens and goes back where it was when it closes.
  */
-export function TourDialog({ heading, children, actions, onEscape, zIndex, testId, width }: TourDialogProps) {
+export function TourDialog({
+    heading,
+    children,
+    actions,
+    onEscape,
+    zIndex,
+    testId,
+    width,
+    describedBy,
+}: TourDialogProps) {
     const headingId = useId()
     const reduced = usePrefersReducedMotion()
     const cardRef = useRef<HTMLDivElement | null>(null)
+    // Whatever held the focus when the card was asked for, read as it first renders: a card opened from outside React's
+    // own events (the browser's Back, a script) has its focus trap focus its button before an effect could read it.
+    const [previous] = useState(() =>
+        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+            ? document.activeElement
+            : null,
+    )
 
     useEffect(() => {
-        // Hand focus back to whatever held it once the card closes: the viewer's place, not the top of the page.
-        const previous = document.activeElement instanceof HTMLElement ? document.activeElement : null
-        return () => previous?.focus({ preventScroll: true })
-    }, [])
+        // Hand focus back to whatever held it once the card closes: the viewer's place, not the top of the page. Not to a
+        // control that has gone, nor to one of the card's own.
+        const card = cardRef.current
+        return () => {
+            if (previous?.isConnected && !card?.contains(previous)) previous.focus({ preventScroll: true })
+        }
+    }, [previous])
 
     useEffect(() => {
         // The control that held the focus can go while the card stays (a scene's Continue once its Next is pressed): the
@@ -345,6 +366,7 @@ export function TourDialog({ heading, children, actions, onEscape, zIndex, testI
                     role="dialog"
                     aria-modal="true"
                     aria-labelledby={headingId}
+                    aria-describedby={describedBy}
                     data-testid={testId}
                     // Focusable itself, so a card with nothing to press (the cast switcher) still takes the focus the
                     // trap holds: it then rests on the dialog, which its heading names.

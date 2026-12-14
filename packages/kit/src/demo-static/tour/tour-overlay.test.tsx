@@ -220,6 +220,40 @@ describe('the speed control on the bar (safeinsights/sssb#621)', () => {
     })
 })
 
+describe('a derail on the bar', () => {
+    it('puts the focus on "Back to the tour" when a derail took it away, and on Next once recovered', async () => {
+        await render(<TourOverlay {...overlayProps()} />)
+        act(() => (document.activeElement as HTMLElement | null)?.blur())
+        await render(<TourOverlay {...overlayProps({ derailed: true })} />)
+        expect(document.activeElement).toBe(byTestId('tour-resume'))
+        act(() => (document.activeElement as HTMLElement | null)?.blur())
+        await render(<TourOverlay {...overlayProps({ derailed: false })} />)
+        expect(document.activeElement).toBe(byTestId('tour-next'))
+    })
+
+    it('leaves the focus where it is when the viewer has it somewhere', async () => {
+        await render(<TourOverlay {...overlayProps()} />)
+        const next = byTestId('tour-next')!
+        act(() => next.focus())
+        expect(document.activeElement).toBe(next)
+        await render(<TourOverlay {...overlayProps({ derailed: true })} />)
+        expect(document.activeElement).toBe(next)
+    })
+
+    it('says the derail in the live region, as it says a replay', async () => {
+        await render(<TourOverlay {...overlayProps({ derailed: true })} />)
+        expect(byTestId('tour-announce')!.textContent).toBe(enFramework.simulator.tourDerailedHint)
+    })
+
+    it("names the guard prompt's body as what the dialog is about", async () => {
+        await render(<TourOverlay {...overlayProps({ guardPrompt: true })} />)
+        const dialog = byTestId('tour-guard')!
+        const body = byTestId('tour-guard-body')!
+        expect(dialog.getAttribute('aria-describedby')).toBe(body.id)
+        expect(body.id).not.toBe('')
+    })
+})
+
 describe("the bar's buttons on a pointer press", () => {
     /** A mousedown on `node` as a pointer makes it: answers whether the default (the focus move) was cancelled. */
     function pressOn(node: Element) {
