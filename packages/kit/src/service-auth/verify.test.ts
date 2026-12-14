@@ -4,7 +4,7 @@ import { makeTestTmpDir } from '../testing/tmp-dir'
 import { fakeDb } from '../adapters/fake/db'
 import type { DbPort } from '../ports/db'
 import { AuthRequiredError } from '../ports/errors'
-import { SERVICE_JWT_AUDIENCE, verifyServiceCaller } from './verify'
+import { SERVICE_JWT_AUDIENCE, type ServiceCallerOptions, verifyServiceCaller } from './verify'
 
 // Real RS256 crypto against real pglite rows in a throwaway data dir — verify.ts imports no vendor
 // adapters, so nothing here trips `server-only` and the whole verification path runs for real.
@@ -319,7 +319,11 @@ describe('a token with no audience', () => {
             },
         }
     }
-    const verify = (token: string) => verifyServiceCaller(fakeDb, req(token))
+    /** On a route that admits a token with no audience, unless `options` says otherwise. */
+    const ADMITS: ServiceCallerOptions = { allowNoAudience: true }
+    const verify = (token: string, options = ADMITS) => verifyServiceCaller(fakeDb, req(token), options)
+    const refuse = (token: string, options = ADMITS) =>
+        expect(verifyServiceCaller(fakeDb, req(token), options)).rejects.toBeInstanceOf(AuthRequiredError)
     const now = () => Math.floor(Date.now() / 1000)
 
     test('verifies on the key named for it, and the identity says so', async () => {
@@ -335,13 +339,44 @@ describe('a token with no audience', () => {
         })
     })
 
+    test('is refused on its own key by a route that does not admit it, the same 401 as a key not named', async () => {
+        const legacy = await caller('svc-legacy-route', 'the old caller')
+        const token = await legacy.sign()
+        for (const options of [undefined, {}, { allowNoAudience: false }, { maxTokenAge: 60 }]) {
+            await expect(verifyServiceCaller(fakeDb, req(token), options)).rejects.toBeInstanceOf(AuthRequiredError)
+        }
+        expect((await verify(token)).keyId).toBe(legacy.keyId)
+        // The refusal is the one a key that is not named gets: same error, same message.
+        const plain = await caller('svc-plain-route', null)
+        const caught = (error: unknown) => error
+        const byRoute = await verifyServiceCaller(fakeDb, req(token)).catch(caught)
+        const byKey = await verify(await plain.sign()).catch(caught)
+        expect(byRoute).toBeInstanceOf(AuthRequiredError)
+        expect(byRoute).toEqual(byKey)
+    })
+
+    test('a token that names this app is unaffected by the option, on a named key or not', async () => {
+        const legacy = await caller('svc-legacy-unaffected', 'the old caller')
+        const plain = await caller('svc-plain-unaffected', null)
+        for (const who of [legacy, plain]) {
+            const token = await who.sign({ aud: SERVICE_JWT_AUDIENCE })
+            for (const allowNoAudience of [undefined, false, true]) {
+                const identity = await verify(token, { allowNoAudience })
+                expect(identity.keyId).toBe(who.keyId)
+                expect(identity).not.toHaveProperty('noAudience')
+            }
+            // A wrong one is refused whatever the route says.
+            await refuse(await who.sign({ aud: 'another-service' }))
+        }
+    })
+
     test('is refused on every other key, another key of the same org included', async () => {
         const plain = await caller('svc-plain', null)
-        await expectReject(await plain.sign())
+        await refuse(await plain.sign())
         // Beside a named key: the exception is the key's, never the org's.
         const named = await caller('svc-mixed', 'the old caller')
         const beside = await caller('svc-mixed', null, named.org)
-        await expectReject(await beside.sign())
+        await refuse(await beside.sign())
         expect((await verify(await named.sign())).keyId).toBe(named.keyId)
         expect((await verify(await beside.sign({ aud: SERVICE_JWT_AUDIENCE }))).keyId).toBe(beside.keyId)
     })
@@ -349,7 +384,7 @@ describe('a token with no audience', () => {
     test('a claim that is there must name this app, on the named key too, whatever it holds', async () => {
         const legacy = await caller('svc-legacy-aud', 'the old caller')
         for (const aud of ['another-service', null, '', [], ['another-service'], 0, false, {}]) {
-            await expectReject(await legacy.sign({ aud }))
+            await refuse(await legacy.sign({ aud }))
         }
         for (const aud of [SERVICE_JWT_AUDIENCE, [SERVICE_JWT_AUDIENCE, 'another-service']]) {
             const identity = await verify(await legacy.sign({ aud }))
@@ -364,28 +399,28 @@ describe('a token with no audience', () => {
         const aged = (seconds: number, claims: Claims = {}) =>
             legacy.sign({ iat: now() - seconds, exp: now() + 600, ...claims })
         expect((await verify(await aged(4 * 60))).keyId).toBe(legacy.keyId)
-        await expectReject(await aged(6 * 60))
+        await refuse(await aged(6 * 60))
         expect((await verify(await aged(14 * 60, { aud: SERVICE_JWT_AUDIENCE }))).keyId).toBe(legacy.keyId)
         // Nor made younger by a time still to come.
-        await expectReject(await aged(-10 * 60))
+        await refuse(await aged(-10 * 60))
     })
 
     test('is held to everything else alike', async () => {
         const legacy = await caller('svc-legacy-rest', 'the old caller')
         const other = await caller('svc-legacy-other', 'another old caller')
-        await expectReject(await legacy.sign({ exp: now() - 60 }))
-        await expectReject(await legacy.sign({ exp: undefined }))
-        await expectReject(await legacy.sign({ iat: undefined }))
-        await expectReject(await legacy.sign({ iss: undefined }))
+        await refuse(await legacy.sign({ exp: now() - 60 }))
+        await refuse(await legacy.sign({ exp: undefined }))
+        await refuse(await legacy.sign({ iat: undefined }))
+        await refuse(await legacy.sign({ iss: undefined }))
         // Signed with its own key, in another org's name.
-        await expectReject(await legacy.sign({ iss: other.org.orgSlug }))
+        await refuse(await legacy.sign({ iss: other.org.orgSlug }))
         await fakeDb
             .getDb()
             .updateTable('service_keys')
             .set({ revoked_at: new Date().toISOString() })
             .where('id', '=', legacy.keyId)
             .execute()
-        await expectReject(await legacy.sign())
+        await refuse(await legacy.sign())
     })
 
     test('a clock half a minute out still passes, with an audience or without', async () => {
@@ -461,7 +496,9 @@ describe('a token with no audience', () => {
             },
         )
         const standIn = { ready: async () => {}, getDb: () => query } as unknown as DbPort
-        await expect(verifyServiceCaller(standIn, req(await legacy.sign()))).rejects.toBeInstanceOf(AuthRequiredError)
+        await expect(verifyServiceCaller(standIn, req(await legacy.sign()), ADMITS)).rejects.toBeInstanceOf(
+            AuthRequiredError,
+        )
         const ordinary = await legacy.sign({ aud: SERVICE_JWT_AUDIENCE })
         expect((await verifyServiceCaller(standIn, req(ordinary))).keyId).toBe(legacy.keyId)
     })
@@ -469,6 +506,91 @@ describe('a token with no audience', () => {
     test('the exception always says something: the database refuses a blank reason', async () => {
         for (const reason of ['', '   ', '\n\t', 'x'.repeat(501)]) {
             await expect(caller(`svc-blank-${reason.length}`, reason)).rejects.toThrow('no_audience_reason')
+        }
+    })
+})
+
+/**
+ * A route's own age limit (`maxTokenAge`, safeinsights/sssb#736): it can lower SSSB's, never raise it, and a value that
+ * cannot be a limit is the route's mistake, thrown at the call.
+ */
+describe("a route's maxTokenAge", () => {
+    const now = () => Math.floor(Date.now() / 1000)
+    let sign: (seconds: number, aud?: string) => Promise<string>
+    let keyId: string
+
+    beforeAll(async () => {
+        const org = await makeOrg('svc-age')
+        const kp = await genKeypair()
+        const row = await fakeDb
+            .getDb()
+            .insertInto('service_keys')
+            .values({
+                tenant_id: org.tenantId,
+                org_id: org.orgId,
+                public_key_pem: kp.publicKeyPem,
+                no_audience_reason: 'the old caller',
+            })
+            .returning('id')
+            .executeTakeFirstOrThrow()
+        keyId = row.id
+        // Issued `seconds` ago, with an expiry far enough off that only the age can refuse it.
+        sign = (seconds, aud) =>
+            new SignJWT({ iss: org.orgSlug, iat: now() - seconds, exp: now() + 3600, ...(aud && { aud }) })
+                .setProtectedHeader({ alg: 'RS256' })
+                .sign(kp.privateKey)
+    })
+
+    const verify = (token: string, options: ServiceCallerOptions) => verifyServiceCaller(fakeDb, req(token), options)
+    const refused = (token: string, options: ServiceCallerOptions) =>
+        expect(verify(token, options)).rejects.toBeInstanceOf(AuthRequiredError)
+
+    // With an audience SSSB allows 15 minutes, without one 5; the clock allowance is half a minute either way.
+    for (const [label, aud, kitLimit, extra] of [
+        ['with an audience', SERVICE_JWT_AUDIENCE, 15 * 60, {}],
+        ['with no audience', undefined, 5 * 60, { allowNoAudience: true }],
+    ] as const) {
+        describe(label, () => {
+            test("a token older than the route's limit and younger than SSSB's is refused, with the same 401", async () => {
+                const token = await sign(3 * 60, aud)
+                expect((await verify(token, extra)).keyId).toBe(keyId)
+                const refusal = await verify(token, { ...extra, maxTokenAge: 120 }).catch((error: unknown) => error)
+                expect(refusal).toBeInstanceOf(AuthRequiredError)
+                // The same as a token too old for SSSB itself.
+                const tooOld = await verify(await sign(kitLimit + 120, aud), extra).catch((error: unknown) => error)
+                expect(refusal).toEqual(tooOld)
+                // Younger than the route's limit, it passes.
+                expect((await verify(await sign(60, aud), { ...extra, maxTokenAge: 120 })).keyId).toBe(keyId)
+            })
+
+            test("a limit above SSSB's never admits an older token", async () => {
+                const token = await sign(kitLimit + 120, aud)
+                for (const maxTokenAge of [kitLimit + 600, 24 * 3600, Number.MAX_SAFE_INTEGER, Number.MAX_VALUE]) {
+                    await refused(token, { ...extra, maxTokenAge })
+                }
+                // And changes nothing for one SSSB admits.
+                expect(
+                    (await verify(await sign(kitLimit - 120, aud), { ...extra, maxTokenAge: kitLimit * 10 })).keyId,
+                ).toBe(keyId)
+            })
+        })
+    }
+
+    test('a value that cannot be a limit throws, never a 401 and never a pass, whether or not a token is sent', async () => {
+        const fresh = await sign(0, SERVICE_JWT_AUDIENCE)
+        for (const maxTokenAge of [Number.NaN, 0, -0, -60, Number.POSITIVE_INFINITY, Number.NEGATIVE_INFINITY]) {
+            await expect(verify(fresh, { maxTokenAge })).rejects.toThrow(TypeError)
+            await expect(
+                verifyServiceCaller(fakeDb, new Request('http://localhost/x'), { maxTokenAge }),
+            ).rejects.toThrow(TypeError)
+        }
+        for (const maxTokenAge of ['120', null, {}]) {
+            await expect(verify(fresh, { maxTokenAge } as unknown as ServiceCallerOptions)).rejects.toThrow(TypeError)
+        }
+        for (const allowNoAudience of ['true', 1, null]) {
+            await expect(verify(fresh, { allowNoAudience } as unknown as ServiceCallerOptions)).rejects.toThrow(
+                TypeError,
+            )
         }
     })
 })
