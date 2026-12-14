@@ -330,9 +330,16 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   with a `calls` gate on the function that redeems the code.
 - A service key's token must name the app in `aud`. Only a counterparty that cannot be changed is let off: an operator
   sets `no_audience_reason` on that one row of `service_keys`, saying who and why, and its tokens may then leave `aud`
-  out, for at most five minutes each (`@sssb/kit/service-auth/verify`). Never set it for a caller you can change, nor on
-  a key the counterparty also signs with for another service: whoever it sends such a token to can use it here. The
-  identity then has `noAudience: true`; a route that caller has no business with refuses it.
+  out, for at most five minutes each, on a route that admits them. A route admits them by passing
+  `{ allowNoAudience: true }` as `verifyServiceCaller`'s options (`@sssb/kit/service-auth/verify`), which the wrapper
+  that verifies a `service/` route's caller takes from the route and hands on: `withServiceCaller(handler, options)`.
+  Every other route refuses such a token with the same 401 as any other failure, so a named key reaches only the routes
+  that pass the option: pass it on the routes that counterparty calls, and on no other. Never set the reason for a
+  caller you can change, nor on a key the counterparty also signs with for another service: whoever it sends such a
+  token to can use it here. The identity then has `noAudience: true`.
+- A token may be at most 15 minutes old, or 5 with no audience. A route that wants its callers' tokens younger passes
+  `maxTokenAge`, in seconds, in the same options: the smaller limit applies, so a value above SSSB's changes nothing, and
+  one that is not a finite number above zero throws on every request.
 - A machine's payload over 1 MB, the most a request body may hold behind `SssbApp`, goes straight to the store:
   `mintMachineUpload` and `confirmMachineUpload` (`@sssb/kit/server-lib/machine-upload`), each called by a `service/`
   route of yours after it authorizes. Pass the owner from the verified `identity`, never from the request, and keep the

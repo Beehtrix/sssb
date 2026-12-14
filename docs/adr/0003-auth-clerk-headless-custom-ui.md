@@ -324,3 +324,11 @@ most five minutes after it was issued. Everything else a token is held to stands
 must name this app on every key, and no request can set the column. What is given up is the protection against a replay
 by another service the same key signs for, for that one counterparty. The decision log's entry of this date has the
 rejected alternatives.
+
+## Addendum (2026-12-14): a token with no audience reaches only the routes that admit it
+
+The addendum above has a token with no `aud` verify on the key named for it. Since safeinsights/sssb#735 it takes the
+route's word too: `verifyServiceCaller` admits such a token only where the route passes `allowNoAudience: true`, and
+every other route refuses it with the same 401 as any other failure. A route may also hold its callers' tokens to less
+than SSSB's age limit (`maxTokenAge`, safeinsights/sssb#736), never to more. The decision log's entry of this date has
+the rejected alternatives.

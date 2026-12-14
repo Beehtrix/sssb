@@ -108,9 +108,10 @@ the interesting reports are about that shape being wrong:
 - **Service-to-service auth.** RS256 JWTs, audience-pinned, with a required `iat`/`exp` and a maximum
   age. Key material is per-org. One exception, off until an operator names a key for it with a reason
   (`service_keys.no_audience_reason`, `packages/kit/src/db/migrations/0031_service_key_no_audience.ts`): that key's
-  tokens may carry no audience, for a third as long. A token that does carry one must name this app on every key.
-  A token is not single-use: whoever captures one can use it until it expires, at most 15 minutes after it was
-  issued, or 5 where it carries no audience.
+  tokens may carry no audience, for a third as long, on the routes that admit them (`allowNoAudience`, which a route
+  passes to `verifyServiceCaller`); every other route refuses them. A token that does carry one must name this app on
+  every key. A token is not single-use: whoever captures one can use it until it expires, at most 15 minutes after it
+  was issued, or 5 where it carries no audience, or less where the route sets `maxTokenAge`.
 - **Webhook signatures.** Outbound deliveries are signed; inbound webhooks are verified before the
   handler runs, including freshness and single-use tokens. Note the recorded limit on the single-use
   half: the inbound replay store is an in-process map (`packages/kit/src/service-auth/mailgun.ts`), so
