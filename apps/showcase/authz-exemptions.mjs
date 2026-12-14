@@ -9,15 +9,18 @@
 export default {
     outsideApi: {
         files: {
-            // The (protected) group's layout shares this URL and authorizes, so it needs no entry; the (account) group's
-            // layout, which frames the security page for a person who is signed in, does not authorize.
+            // The root locale layout and the (protected) group's layout share this URL. The root one names nothing the scan
+            // counts and the (protected) one authorizes, so neither needs the entry; the (account) group's layout, which
+            // frames the security page for a person who is signed in, does not authorize.
             '[locale]/layout.tsx': {
                 reason:
                     "The page frame's parts for the caller (frameGlueProps): the caller's own teams, which the session " +
                     "gives (listMyOrgs), the seed's tenants, the instance's own list, not an org's data (findTenant), and " +
                     "whether the caller's own abilities let them approve personal-data requests, a UI check that decides " +
-                    'what the nav offers, not what is read (canInActiveOrg). The (account) layout hands them to a person ' +
-                    'who is signed in only.',
+                    "what the nav offers, not what is read (canInActiveOrg), and, in real mode, the provider's own user " +
+                    "menu, built from the caller's name and email. The scan counts the helper by name and does not read it: " +
+                    '`frame-glue-props.test.tsx` pins what it imports. The (account) layout hands them to a person who is ' +
+                    'signed in only.',
                 mustMatch: {
                     kind: 'reads-only',
                     names: { frameGlueProps: 'src/app/[locale]/(protected)/frame-glue-props.tsx' },

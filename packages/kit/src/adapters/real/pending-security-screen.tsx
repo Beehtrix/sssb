@@ -21,8 +21,10 @@ const SIGN_OUT_ROUTE = '/api/auth/signout'
  * through Clerk's client, as `RealUserMenu` does (./user-menu.tsx), falling back to the sign-out route, and goes to
  * `signInHref` with `returnTo`.
  *
- * Render it for both kinds of person, so the screen keeps its state when the server's answer changes. Its props are
- * plain data, so a server page can render it.
+ * Render it for both kinds of person, so the server's answer changing is the page's props changing. When the page's
+ * layout frames it for a signed-in person only (the apps' `(account)` layout), the frame appearing around it mounts the
+ * screen again and drops its state, so pass `continueTo` for the way on a pending person's `returnTo` carried. Its props
+ * are plain data, so a server page can render it.
  *
  * AUTHORED — CUTOVER (`auth-second-factor`): run once against a Clerk development instance, on an app's sandbox on
  * 2026-12-06, where a pending person set up an app, gave a code and went on with no new sign-in; the row stays open for

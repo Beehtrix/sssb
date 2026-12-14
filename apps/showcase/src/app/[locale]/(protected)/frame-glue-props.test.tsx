@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs'
+import path from 'node:path'
+import ts from 'typescript'
 import { describe, expect, test, vi } from 'vitest'
 import { frameGlueProps } from './frame-glue-props'
 
@@ -48,5 +51,49 @@ describe('frameGlueProps', () => {
             profileHref: '/es/profile',
             securityHref: '/es/security',
         })
+    })
+
+    /**
+     * The authorization scan does not read this file (the layouts only name `frameGlueProps`, which the app's
+     * exemption admits), so this holds what it reads: the modules it imports, and the one member of `auth` it uses, the
+     * caller's own teams. Change it on purpose, and authorize in the layouts that call it if it reads an org's data.
+     */
+    test("reads nothing but the caller's own teams and the seed's tenants, which the authorization scan cannot see", () => {
+        const file = path.join(__dirname, 'frame-glue-props.tsx')
+        const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
+        const imported: string[] = []
+        const authMembers = new Set<string>()
+        const visit = (node: ts.Node): void => {
+            if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
+                imported.push(node.moduleSpecifier.text)
+            } else if (
+                ts.isCallExpression(node) &&
+                node.expression.kind === ts.SyntaxKind.ImportKeyword &&
+                node.arguments[0] !== undefined &&
+                ts.isStringLiteral(node.arguments[0])
+            ) {
+                imported.push(node.arguments[0].text)
+            } else if (
+                ts.isPropertyAccessExpression(node) &&
+                ts.isIdentifier(node.expression) &&
+                node.expression.text === 'auth'
+            ) {
+                authMembers.add(node.name.text)
+            }
+            ts.forEachChild(node, visit)
+        }
+        visit(source)
+        expect(imported.sort()).toEqual(
+            [
+                './frame-glue',
+                '@app/seed',
+                '@sssb/kit/adapters/index',
+                '@sssb/kit/adapters/real/user-menu',
+                '@sssb/kit/authz/authorize',
+                '@sssb/kit/ports/auth',
+                'react',
+            ].map((specifier) => specifier.replace(/^'|'$/g, '')),
+        )
+        expect([...authMembers]).toEqual(['listMyOrgs'])
     })
 })

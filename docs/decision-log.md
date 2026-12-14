@@ -14449,8 +14449,8 @@ deployment of a generated app serves.
 - **The layout frames, and never redirects.** Both apps' `(account)/layout.tsx` render the app's `FrameGlue` when
   `auth.getCurrentUser()` answers a person, and return the page as it is otherwise. A pending session is nobody to
   `getCurrentUser()`, so it gets the bare page with no check of its own. The conformance check `second-factor-page` reads
-  the layout and everything it imports at any depth: with a `redirect` added to the shared helper it goes red, and
-  with it removed it goes green.
+  the layout and everything it imports at any depth: with a `redirect` added to the starter's shared helper it goes red,
+  and with it removed it goes green.
     - Rejected: framing in the page itself. The frame would then be a per-page choice, and the next page added under
       `(account)` would not get one.
     - Rejected: a client-side frame that appears once the screen sees the session count. It would flash the bare page,
@@ -14465,7 +14465,9 @@ deployment of a generated app serves.
   counted under its name, so both apps' `authz-exemptions.mjs` now carry `[locale]/layout.tsx` with `frameGlueProps`
   (the starter's entry named `findTenant`, which the layouts no longer import; the showcase's `(protected)` layout
   authorizes and needed none, but the `(account)` layout does not). The reason says what the helper reads: the caller's own
-  teams, the seed's tenants, and a UI ability check.
+  teams, the seed's tenants, a UI ability check and, in real mode, the provider's user menu. The scan counts the helper by
+  its name and does not read it, so the layouts' own reads are no longer scanned one by one, which a review of this entry
+  found (see its addendum below).
     - Rejected: `authorize(...)` in the `(account)` layout. Nothing it reads is org-scoped, and the page rules say the
       security page needs none.
 - **`continueTo` for a signed-in person only.** The security page passes `sameOriginPath(returnTo)` as `continueTo` when
@@ -14483,3 +14485,27 @@ deployment of a generated app serves.
 - **The server security specs see the frame.** Each app's spec checks that the framed page shows the header and the
   user menu, and signs out from that menu instead of going back to the app first. The starter's second-factor spec checks
   the pending page has no header, the frame appears once the code is taken, and Continue is still there.
+
+### Addendum: review of the framed security page (2026-12-13)
+
+One Opus code review and, because the slice changes two apps' authorization exemptions, one Fable review of them. Neither
+found a data path to a pending or signed-out visitor: the layout returns the page bare before the helper is evaluated,
+and `listMyOrgs` answers `[]` for a pending session besides. The framed page shows a signed-in person nothing
+`(protected)` does not (including the showcase's person blocked by an agreement, who already gets the frame around the
+gate).
+
+- **Fixed: the exemption gate pins the helper's name, not what it reads.** A read added inside `frameGlueProps` would pass
+  `authz-mutations` unseen, where the same read in a layout is refused (`auth.listMembers`, a `db` import). Each app's
+  `frame-glue-props.test.tsx` now pins the helper's imports and the one member of `auth` it uses (`listMyOrgs`), and the
+  helper's doc says the scan does not read it. Seen red: `auth.listMembers` and an import of `listAllPeople` in the
+  starter's helper each fail it.
+    - Rejected: doing the reads in each layout and handing the results to a helper that imports no adapter. The layouts
+      would then repeat the same reads and the real-mode menu's construction, about twenty lines in each of two layouts per
+      app, which is what the helper exists to avoid.
+- **Fixed: real mode, `SecurityGlue` and the frame helper had no tests.** Added: the page's real-mode branch, the glue's
+  `continueTo`, and the helper in both modes.
+- **Left, filed as safeinsights/sssb#705: removing the only authenticator app, where a second factor is required, remounts
+  the screen** and loses the "removed" notice, since the person is then pending and the layout drops the frame. The reverse
+  of what `continueTo` fixes. UX only.
+- **Left: the shared URL key admits the helper in the root locale layout too.** It is the framework's design for an
+  exemption, and the helper reads only the caller's own things.

@@ -11,6 +11,11 @@ import type { FrameGlue } from './frame-glue'
  * in. It never turns anybody away: it reads the person it is handed, and the layout that calls it decides what to do for
  * a person it was not handed (the `(account)` layout shows the page bare), so the security page's conformance check
  * (`second-factor-page`) can read it under a layout that must not redirect.
+ *
+ * The authorization scan (`authz-mutations`) does not read this file: the layouts name `frameGlueProps` and the app's
+ * `authz-exemptions.mjs` admits that one name for them, so what it reads is held by `frame-glue-props.test.tsx` instead,
+ * which pins its imports and the one member of `auth` it uses. A read of an org's data added here needs `authorize(...)`
+ * in every layout that calls it, and that test changed on purpose.
  */
 export async function frameGlueProps(
     user: AuthUser,
