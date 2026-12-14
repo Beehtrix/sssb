@@ -14606,3 +14606,61 @@ ships changes, so its changeset is empty. It uses what S1, S3, S4a and S4b built
   the showcase's code and is scoped to the team.
 - **The showcase's budget stays at 1161000.** It measures 1,141,724 after this slice (+3,287 over 1,138,437), 19,276 of room
   (1.6%), under its 3% rule's trigger.
+
+## A static demo with no tours leaves the tour engine out (2026-12-13, `demo-layout/s2a-no-tours`)
+
+The safe half of safeinsights/sssb#656, J2 and J3 of the `int-demo-layout` plan. `staticDemoConfig({ tours: false })`
+adds a resolve plugin (`packages/tools/src/leave-out-tours.js`) that resolves the kit's tour engine,
+`demo-static/tour/use-tours.tsx`, to a stand-in shipped beside it, `demo-static/tour/no-tours.ts`. The starter sets it.
+The frame transport's split out of `actor-log-bus.ts` (S2b) waits for the tour fixes, which change the engine now.
+
+- **The engine is matched by the file an import resolves to, in the app's own kit.** The plugin finds the engine with
+  `resolveAppsKit(appDir, 'demo-static/tour/use-tours')` (the published subpath, rule 4) and the stand-in as its
+  sibling, checked with `assertAppsKitFile`. It asks Vite to resolve each specifier that names `use-tours` and swaps only
+  when the result's real path is the engine, so the shell's relative import and the published subpath are both caught,
+  and an app's own file of that name or another instance's engine is not.
+    - Rejected: an alias on the specifier `./tour/use-tours`. It would miss the published subpath, and catch any module
+      of the app's that imports a file of that name.
+- **The option fails loudly in three ways.** A registered tour with the option set throws as the shell first renders,
+  naming the option (the stand-in reads `tours` from the seam). A build that loads the engine anyway fails. A build in
+  which the engine was never imported fails too: the kit would then reach its tours through another module, and the
+  option would quietly leave nothing out. That last check runs on a build only, since the dev server loads modules on
+  demand.
+    - Rejected: throwing when the stand-in module loads rather than when the hook runs. A throw in render is what a unit
+      test can call, and both leave the page empty; the starter's spec shows the message either way.
+    - Rejected: a warning instead of the never-imported failure. A warning in a build log is read by nobody, and the
+      option's whole promise is the bytes.
+- **The stand-in takes its types from the engine** (`import type`, erased before anything resolves): `useTours` is
+  declared `typeof engine`, so a change to the handle fails the kit's strict typecheck there, and the shell's call is
+  checked against the engine's options (the stand-in reads none of them, so a change to them fails nothing here). Seen
+  red: adding a field to `ToursHandle` fails `no-tours.ts`. Its overlay is `null`, where the engine's is a
+  `TourOverlay` with no tour active.
+- **An import of the engine with a query** (`?raw`, say) resolves to the stand-in with the same query, so what it asks is
+  asked of the stand-in rather than dropped. A symlinked path to the engine is matched by its real path; a unit test
+  holds both (seen red: comparing paths without `realpath` fails the symlink case).
+- **`docs/adopting-reference.md` counts the kit's internal modules,** and `public-surface.test.ts` holds it: 170 becomes
+  171 with the stand-in. The tour fixes change the same line for their own new modules, so the merge of main takes the
+  count the test computes. The manager agreed to this file.
+- **Its unit test is a new colocated file**, `tour/no-tours.test.ts`, beside the new module: the plan names the test, the
+  brief named only the module, and the manager agreed. It touches no file the tour fixes touch.
+- **The starter's spec** (`tests/demo-static/no-tours.spec.ts`) reads the built file for `data-tour-control`, the
+  attribute only the engine writes, then loads the demo and checks no Tours tab and no page error. When the heading does
+  not show, it reports the page errors first, so a tour registered with the option set fails with the stand-in's
+  message rather than a timeout.
+- **The starter's budget is re-based to 1070000 (J3).** Measured on `int-demo-layout` at c951bf36: the starter's demo
+  1041379 before and 969019 after (72360 less); the showcase's 1141724 both times. Built with the Mantine pruning taken
+  out, the starter's is 1110600, under the showcase's size, so the old rule (room to grow to the showcase's size, below the
+  unpruned build) could not hold. The new rule is room for an app's own screens, about 100 KB, below the unpruned build:
+  969019 + 100000, rounded, leaves 100981 bytes (9.4% of the number) and sits 40600 below the unpruned build.
+    - Rejected: keeping 1130000 under the showcase rule, which is now above the unpruned build and so no longer fails when
+      the pruning stops.
+    - The tour fixes raise the same number to 1150000 on their own branch. Merged with `origin/int-tour-fixes` at 99e5acba
+      (a throwaway merge), the starter's demo is 970078 and the showcase's 1150317, and the starter's static specs pass, so
+      1070000 holds after either order. `DEMO-SIZE.md`'s entry says so, and the conflict in `apps/starter/package.json`
+      resolves to 1070000.
+- **What the tour fixes' merge must recheck.** On `origin/int-tour-fixes` at 99e5acba, `use-tours.tsx` is still the
+  engine's one entry (`shell.tsx` and `simulator-host.tsx` import it; its new modules, `follow-end.ts` and
+  `navigation-guard.ts`, are reached only through it), and `ToursHandle` is unchanged. A later change to the handle
+  fails the typecheck above, and one that moves the entry fails the never-imported check. One that has a host import
+  another engine module directly fails nothing: that module stays in the demo, so the list of what the shell imports
+  from `tour/` is what to recheck.
