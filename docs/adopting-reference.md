@@ -595,8 +595,10 @@ tour's `cast`), `['showEmail', { to, subject? }]` (an email the world sent: `to`
 from its start, with `job` the job it works, and `data-done="true"` on the card once that work has ended; so no step
 before an actor's card may wait on that actor's work). A tour may open on an **intro page** (`intro: { textKey }`: its title, cast, length and a
 line on how a tour works, waiting for the bar's Next), and a step may be a **switch scene** (`switchTo: { person, reasonKey }`:
-the cast switcher says who the viewer becomes and why, and the cursor picks only after Next), which `/sssb:new-tour`
-recommends over the quick `['switchTo', personId]` beside other work in an `advance`. A show action takes only a row its step's own Next made (by its place in the list, never its
+the cast switcher names who the viewer becomes in its heading, "You start as {name}" on the first step and "Next, you
+are {name}" after, or your own `titleKey` given `{name}`, says why, and the cursor picks only after Next), which
+`/sssb:new-tour` recommends over the quick `['switchTo', personId]` beside other work in an `advance`. A cast member's
+tile shows their address only where the tour sets `showEmail: true` on them, and the tiles are rows under 600px. A show action takes only a row its step's own Next made (by its place in the list, never its
 time; Back shows the same one again), so show a thing in the step right after the Next that caused it; one that never
 arrives, or that the engine cannot tell apart (a Next that reset the world), is a miss. A card stays until the step ends (in an `advance`, until that script ends), and a step with a card has no
 `spotlight`. Both of SSSB's hosts give the engine the world it reads (`useTours`' `stage`: `people`, `viewpoint`,
@@ -610,7 +612,22 @@ Next, any other (on a card or its backdrop too) asks whether to leave, Enter is 
 your own that clicks the app mid-tour must leave the tour first (`tour-exit`). No card has a button: the tour bar's Next
 (`tour-next`) alone moves a tour, holds the focus while a card is up, and says what comes next: Start on the intro page
 (or the intro's `nextKey`), a step's own `nextKey`, Finish on the last step, else Next (and Next while the tour is off
-its path, where it brings the story back).
+its path, where it brings the story back). While the tour moves the page, the bar carries `data-driving="true"`: through
+a step's wait for its light, its script, Next's advance and a Back replay, and it is gone once the tour is at rest. A
+spec of yours that clicks the page, or reads `data-step-misses` for a step's own script, waits for it to clear first
+(`await expect(page.getByTestId('tour-bar')).not.toHaveAttribute('data-driving', /.*/)`); a step whose light is judged
+after its script can still record a miss a moment later, so wait for `tour-spotlight` (or the miss) before reading the
+count.
+
+One **backdrop** dims and blurs the page behind every card, held from one card to the next while the next thing on stage
+is a card too, so the page never comes back up between them, and coloured by the kind of card on top:
+`--sssb-tour-scene-backdrop` behind the opening page and a switch scene, `--sssb-tour-card-backdrop` behind the email,
+job and actor cards, `--sssb-tour-dialog-backdrop` behind the guard's prompt (raised over a card, it takes that colour
+rather than adding a second dim) and the "Going back…" veil. A scene's or a card's left unset takes
+`--sssb-tour-dialog-backdrop` where you set it, so an app that set only that one sees it behind every card; with none
+set, the kit's own defaults dim a scene more than a card. A change of kind is a fade of the colour, and a card fades in
+and out over its backdrop (none at Fast or under reduced motion); the ghost cursor waits for a card to go before it
+moves.
 
 Every card is a **frame** round one panel, with a label in its top edge, so a viewer can tell the tour's card from your
 app's own dialog however you colour the panel. The opening page, the switch scene, the job card and the guard's prompt
