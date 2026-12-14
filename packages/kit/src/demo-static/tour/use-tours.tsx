@@ -2221,13 +2221,17 @@ export function useTours(
         // no more than one interval after the tour last moved the page, is the tour's own.
         if (!touring) return
         settleDerail()
+        // A step's wait for its light is part of its run (safeinsights/sssb#711): a move then is the app's own, landing
+        // late after the step before, as one while the driver drives is. Only where the navigation guard is there to hold
+        // the viewer's Back and Forward meanwhile: without it, this poll is the only guard, and a move then still derails.
+        const guarded = pageNavigation() !== undefined
         let polledAt = Date.now()
         const id = setInterval(() => {
             const previous = polledAt
             polledAt = Date.now()
             // A script held by the prompt is not driving: a navigation then is the viewer's (the Back button).
             // A replay moves the page itself between its scripts too (a reset, a switch's route).
-            if ((isDriving() && !isDriverPaused()) || replayToRef.current !== null) {
+            if ((isDriving() && !isDriverPaused()) || replayToRef.current !== null || (guarded && awaitingLight())) {
                 settleDerail()
                 return
             }
@@ -2247,8 +2251,8 @@ export function useTours(
                 }
                 return
             }
-            // A script still waiting for its light would start on the page the viewer moved to: it does not start, and a Next
-            // waiting on it is let go, as a derail lets it go.
+            // A script still waiting for its light (where there is no navigation guard) would start on the page the viewer
+            // moved to: it does not start, and a Next waiting on it is let go, as a derail lets it go.
             if (awaitingLight()) {
                 runTokenRef.current += 1
                 setAdvancing(false)
@@ -2297,8 +2301,9 @@ export function useTours(
         // stops the tour where it is; one to another document passes, and the page that loads takes the tour up.
         if (!touring) return
         const stop = watchNavigation(pageNavigation(), {
-            // The app's own traverse may land a render after a script or a goto. Not during a step's wait for its light, which
-            // the location poll does not count as the tour's either: such a move is held and asked about, as before.
+            // The app's own traverse may land a render after a script or a goto. Not during a step's wait for its light: a
+            // traverse then is held and asked about, as before, while the location poll counts the app's other moves then
+            // as the tour's (#711). So the two still agree on traverses.
             ownMoves: () => isDriving() || replayToRef.current !== null || justMoved(),
             onHold: (move) => navigationRef.current.hold(move),
             onMoved: () => navigationRef.current.moved(),
