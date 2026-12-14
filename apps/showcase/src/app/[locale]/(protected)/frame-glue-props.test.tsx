@@ -103,7 +103,11 @@ describe('frameGlueProps', () => {
             if ((ts.isPropertyAssignment(parent) || ts.isPropertyDeclaration(parent)) && parent.name === name)
                 return false
             if (ts.isJsxAttribute(parent) || (ts.isBindingElement(parent) && parent.propertyName === name)) return false
-            if (ts.isJsxOpeningLikeElement(parent) || ts.isJsxClosingElement(parent)) {
+            if (
+                ts.isJsxOpeningElement(parent) ||
+                ts.isJsxSelfClosingElement(parent) ||
+                ts.isJsxClosingElement(parent)
+            ) {
                 if (parent.tagName === name && /^[a-z]/.test(name.text)) return false
             }
             // A class's `extends` and an instantiation expression (`fetch<T>`) hold a value in a type node's shape.
