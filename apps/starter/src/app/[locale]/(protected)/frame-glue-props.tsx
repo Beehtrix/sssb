@@ -13,7 +13,7 @@ import type { FrameGlue } from './frame-glue'
  *
  * The authorization scan (`authz-mutations`) does not read this file: the layouts name `frameGlueProps` and the app's
  * `authz-exemptions.mjs` admits that one name for them, so what it reads is held by `frame-glue-props.test.tsx` instead,
- * which pins its imports and the one member of `auth` it uses. A read of an org's data added here needs `authorize(...)`
+ * which pins every name it imports, each from its module, and its one use of `auth`, a call of `listMyOrgs`. A read of an org's data added here needs `authorize(...)`
  * in every layout that calls it, and that test changed on purpose.
  */
 export async function frameGlueProps(

@@ -284,22 +284,25 @@ export function DemoShell({
         const requested = () => window.location.hash.replace(/^#\/?/, '')
         const elsewhere = (wanted: string) =>
             matchHashRoute('security', wanted) === null && matchHashRoute('accept-invite/:id', wanted) === null
+        // The app's own security page (`routes.security`) is sent to the bare one too, but is not where they were going:
+        // the way on from the security page would lead back to it.
+        const onTheWay = (wanted: string) => wanted !== '' && !isPage(securityRoute, wanted)
         const keep = () => {
             const wanted = requested()
             if (leaving.current || !elsewhere(wanted)) return
-            if (wanted !== '') setAsked({ personId, route: wanted })
+            if (onTheWay(wanted)) setAsked({ personId, route: wanted })
             go('security')
         }
         const first = requested()
         if (elsewhere(first)) {
             // Where they were going when the session turned out to be pending (a route they signed in at, say).
-            // eslint-disable-next-line react-hooks/set-state-in-effect -- read from the hash, which React does not hold
-            if (first !== '' && first !== 'dashboard') setAsked({ personId, route: first })
+
+            if (first !== 'dashboard' && onTheWay(first)) setAsked({ personId, route: first })
             go('security')
         }
         window.addEventListener('hashchange', keep)
         return () => window.removeEventListener('hashchange', keep)
-    }, [pending, personId])
+    }, [pending, personId, securityRoute])
     // Where a person this session saw pending was going, kept for the security page they pass their factor on. A frame
     // appears around that page once the session counts, which mounts the screen again; this keeps its way on.
     const onSecurityPage = path === 'security' || isPage(securityRoute, route)

@@ -53,44 +53,74 @@ describe('frameGlueProps', () => {
 
     /**
      * The authorization scan does not read this file (the layouts only name `frameGlueProps`, which the app's
-     * exemption admits), so this holds what it reads: the modules it imports, and the one member of `auth` it uses, the
-     * caller's own teams. Change it on purpose, and authorize in the layouts that call it if it reads an org's data.
+     * exemption admits), so this holds what it reads: every name it imports, each from its module, and every use of
+     * `auth`, which must be a call of the one member it needs, the caller's own teams. A port reached any other way (a
+     * further import from the adapters, `auth` held in a variable, destructured or indexed) fails it, as the scan fails
+     * the same on a page. Change it on purpose, and authorize in the layouts that call it if it reads an org's data.
      */
     test("reads nothing but the caller's own teams and the seed's tenants, which the authorization scan cannot see", () => {
         const file = path.join(__dirname, 'frame-glue-props.tsx')
         const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
         const imported: string[] = []
-        const authMembers = new Set<string>()
+        const authUses: string[] = []
         const visit = (node: ts.Node): void => {
             if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
-                imported.push(node.moduleSpecifier.text)
-            } else if (
+                const from = node.moduleSpecifier.text
+                const clause = node.importClause
+                const typeOnly = clause?.isTypeOnly === true
+                if (clause?.name) imported.push(`${from}: default ${clause.name.text}`)
+                const bindings = clause?.namedBindings
+                if (bindings && ts.isNamespaceImport(bindings)) imported.push(`${from}: * as ${bindings.name.text}`)
+                if (bindings && ts.isNamedImports(bindings)) {
+                    for (const element of bindings.elements) {
+                        const name = element.propertyName ? `${element.propertyName.text} as ` : ''
+                        const kind = typeOnly || element.isTypeOnly ? 'type ' : ''
+                        imported.push(`${from}: ${kind}${name}${element.name.text}`)
+                    }
+                }
+                if (!clause) imported.push(`${from}: (side effect)`)
+                return
+            }
+            if (
                 ts.isCallExpression(node) &&
                 node.expression.kind === ts.SyntaxKind.ImportKeyword &&
                 node.arguments[0] !== undefined &&
                 ts.isStringLiteral(node.arguments[0])
             ) {
-                imported.push(node.arguments[0].text)
-            } else if (
-                ts.isPropertyAccessExpression(node) &&
-                ts.isIdentifier(node.expression) &&
-                node.expression.text === 'auth'
-            ) {
-                authMembers.add(node.name.text)
+                // `const { A, B } = await import('…')` names what it takes; anything else takes the whole module.
+                const from = node.arguments[0].text
+                const awaited = ts.isAwaitExpression(node.parent) ? node.parent : undefined
+                const declared = awaited && ts.isVariableDeclaration(awaited.parent) ? awaited.parent : undefined
+                if (declared && ts.isObjectBindingPattern(declared.name)) {
+                    for (const element of declared.name.elements) imported.push(`${from}: ${element.getText(source)}`)
+                } else {
+                    imported.push(`${from}: *`)
+                }
+            }
+            if (ts.isIdentifier(node) && node.text === 'auth') {
+                const access = node.parent
+                const called =
+                    ts.isPropertyAccessExpression(access) &&
+                    access.expression === node &&
+                    ts.isCallExpression(access.parent) &&
+                    access.parent.expression === access
+                authUses.push(called ? `auth.${access.name.text}()` : `auth (${ts.SyntaxKind[access.kind]})`)
             }
             ts.forEachChild(node, visit)
         }
         visit(source)
         expect(imported.sort()).toEqual(
             [
-                './frame-glue',
-                '@/seed',
-                '@sssb/kit/adapters/index',
-                '@sssb/kit/adapters/real/user-menu',
-                '@sssb/kit/ports/auth',
-                'react',
-            ].map((specifier) => specifier.replace(/^'|'$/g, '')),
+                'react: type ComponentProps',
+                'react: type ReactNode',
+                '@sssb/kit/adapters/index: auth',
+                '@sssb/kit/adapters/index: isSimulated',
+                '@sssb/kit/ports/auth: type AuthUser',
+                '@/seed: findTenant',
+                './frame-glue: type FrameGlue',
+                '@sssb/kit/adapters/real/user-menu: RealUserMenu',
+            ].sort(),
         )
-        expect([...authMembers]).toEqual(['listMyOrgs'])
+        expect(authUses).toEqual(['auth.listMyOrgs()'])
     })
 })

@@ -19,7 +19,7 @@ export default {
                     "whether the caller's own abilities let them approve personal-data requests, a UI check that decides " +
                     "what the nav offers, not what is read (canInActiveOrg), and, in real mode, the provider's own user " +
                     "menu, built from the caller's name and email. The scan counts the helper by name and does not read it: " +
-                    '`frame-glue-props.test.tsx` pins what it imports. The (account) layout hands them to a person who is ' +
+                    '`frame-glue-props.test.tsx` pins every name it imports and its one use of `auth`. The (account) layout hands them to a person who is ' +
                     'signed in only.',
                 mustMatch: {
                     kind: 'reads-only',
