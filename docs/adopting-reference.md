@@ -596,7 +596,8 @@ shield keeps the viewer's clicks and keys off the app and the panel: a click on 
 Next, any other (on a card or its backdrop too) asks whether to leave, Enter is Next and Esc offers to leave; a test of
 your own that clicks the app mid-tour must leave the tour first (`tour-exit`). No card has a button: the tour bar's Next
 (`tour-next`) alone moves a tour, holds the focus while a card is up, and says what comes next: Start on the intro page
-(or the intro's `nextKey`), a step's own `nextKey`, Finish on the last step, else Next.
+(or the intro's `nextKey`), a step's own `nextKey`, Finish on the last step, else Next (and Next while the tour is off
+its path, where it brings the story back).
 
 The email and actor cards show something outside your product, so each is drawn in an **outside-the-app frame**: a
 dashed, striped border, an "Outside the app" badge, the place (the email's "Email", the actor's title) and a line on

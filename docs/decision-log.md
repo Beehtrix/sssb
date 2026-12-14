@@ -15158,7 +15158,7 @@ adds word for word); `simulator.tourStageContinue` is gone.
     - Rejected: a `modal` prop and the handlers passed down by each card. The email and actor cards would have had to
       forward them, and those files are S6's in this wave; the context leaves them untouched (the overlay passes them
       `actions={null}`).
-    - Mantine's `FocusTrap` with `active={false}` drops its child's ref, so a stage card is not wrapped in one at all.
+    - A stage card is not wrapped in Mantine's `FocusTrap` at all (the trap takes its child's ref: below).
 - **A step's own label wins over Finish.** The order is the plan's: the opening page's (`intro.nextKey`, else the kit's
   Start), a step's `nextKey`, Finish on the last step, else Next. An app that names its last Next has said what it does.
     - Rejected: Finish on the last step whatever the step says.
@@ -15192,6 +15192,9 @@ adds word for word); `simulator.tourStageContinue` is gone.
   the keyboard scrolls.
 - **Sizes.** Measured on this branch over fd40226d: the showcase's demo 1149854 before and 1152412 after (2558 more,
   under the 1161000 budget); the starter's 970072 before and 970009 after (63 less: only the catalog key reaches it).
+  After the review rounds, over `int-tour-changes` at 329c7435 (S1 and S3 merged): the showcase's 1150268 before and
+  1154040 after (3772 more, above the plan's 2.5 KB estimate: the focus and press handling the rounds added; 6960 left
+  under the budget, which S7 raises); the starter's 970244 before and 970081 after.
 - **Review round 1 (Opus) fixes.** While a card is up, a focus that falls to the page (a press on a card that is no Tab
   stop, a field the ghost typed in and let go) goes back to Next once the pointer is up, from a `focusout` and
   `pointerup` listener the overlay holds; a press still down is left alone, so a selection the viewer drags is theirs. A
@@ -15220,7 +15223,9 @@ adds word for word); `simulator.tourStageContinue` is gone.
   panel out of `expectNoMisses`' reach later). `tour-cards.spec.ts` checks misses only at 720 px and wider: at 390 and
   360 the ticket tour's step 2 light misses as covered, on fd40226d's engine too (safeinsights/sssb#747).
 - **Gate probe.** The new `tour-bar-alone.spec.ts` was run against the engine of fd40226d (its three files and the
-  catalogs put back): all five tests failed (a button in the card, Next's label). Restored, they pass.
+  catalogs put back): all five tests failed (a button in the card, Next's label). Restored, they pass. Run again after
+  the review rounds, against `int-tour-changes` at 329c7435's kit and showcase sources: five failed (four on a button
+  in the card, one on Next's label); restored, five passed.
 
 ## A tour's press lands early in a script; a replay types at once (2026-12-14, `tour-changes/s3-press-type`)
 
