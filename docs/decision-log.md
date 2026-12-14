@@ -14599,3 +14599,69 @@ in from it.
   bare ground, so the contrast test's picture is slightly kinder than the drawing; with forced colours the browser
   drops box shadows and the ring's border is the system colour. The arrow is drawn above the ring (it was beneath it),
   since the ring is now centred on the tip and would cover it as the ripple opens.
+
+## The tour fixes, reviewed as one branch (2026-12-13, `tour-fixes/branch-review-fixes`)
+
+The whole-branch review of `int-tour-fixes` (#665-#669, #671, #673, #675) against main, before its release. Independent
+reviewers, one per dimension, read the branch's diff and the code, without the slices' own notes. What held up, and
+what was decided:
+
+- **The fixes met each other in three places, now covered by tests that failed first.**
+    - Entering a step resets the derail guard's baseline. Without it, recovering into a step that lights first came up
+      derailed again: the script waited for its light, so nothing reset the baseline, and the next Next was spent on a
+      second recovery.
+    - A Back the page could not hold, landing within one poll of a script's end, is the viewer's: the guard's quiet
+      window closes on a derail. It used to be taken for the tour's own late move and written into the step's place.
+    - On a host whose pages reload, a remount before a step's script has ended comes up derailed when the page is where
+      an EARLIER step stood, since that is what a Back leaves. Rejected: derailing whenever the page differs from where
+      the step began. That overturns #567's rule (a remount part-way through a script on a page that has moved runs it
+      from the top again), which a test pins.
+    - Also: an app's own traverse while a step waits for its light, or within one poll of the tour moving the page, is
+      the tour's, not the viewer's. And a derail the poll sees cancels a script still waiting for its light.
+- **A press on the bar's buttons takes no focus.** This was the flake in `tour-back.spec.ts`'s ticket walk, and a viewer
+  can hit it too. Next pressed while step 11's script had the app's multi-select open moved the focus to the bar, which
+  closed the menu, and the pick missed. The review reproduced it 4 times in 12 under load, and 16 times in 17 with the
+  press in the 190-210 ms window after the step showed. With the fix the walk passed 12 of 12 under the same load. The
+  mousedown on a bar button is cancelled, so the click still fires and the keyboard is unchanged. A field of the bar's
+  (its speed) still takes focus. Rejected: only making the spec wait for each script to end, which hides the viewer's
+  bug; the spec keeps pressing Next mid-script, which is what it tests.
+- **The server's tour spec waits for what it means.**
+    - A Back replay's veil gets a budget of its own, 60 s (`TOUR_REPLAY_BUDGET`). Resets, reloads and fixed graces can
+      outrun the 10 s CI wait (#655 named 90 s, which is the local figure).
+    - The derail test waits for the marker to name step 4's place, since the URL alone proved nothing.
+    - Back at step 9 waits for the actor's card to finish. Its key mint raced the reset Back starts, which is the
+      `ENOENT` seen next to one CI failure; filed as #713, as it did not cause that failure.
+- **The notification email's link.**
+    - `notifyAdmins` takes an `actionUrl`, as `notifyMember` does, so the demo's admin twin offers nothing the server
+      cannot.
+    - A refused URL is said once per kind in the log, naming the kind and never the URL, which may carry a token.
+    - A URL with a user name or password is refused, since it reads as one host and goes to another.
+    - The changeset now says a relative `actionUrl` loses its button on upgrade. Rejected: making that `minor`, since the
+      field always asked for an absolute URL.
+    - The demo's Mail tab cannot follow the link (the demo has no page at that address): said rather than built.
+- **Accessibility.**
+    - The prompt a browser Back raises gives the focus back to where it was. The dialog read the focused element in an
+      effect, after its trap had focused its own button; it now reads it as it first renders.
+    - A derail is said in the bar's live region, and when it took the focus away the focus goes to "Back to the tour",
+      then to Next once recovered.
+    - The guard prompt's body describes its dialog.
+    - With reduced motion, the press ring fades rather than grows and the cursor jumps rather than glides.
+    - The focus ring clears the text in the log and timeline boxes.
+    - Not changed: the guard's copy names Back and Forward but not the address bar it also holds. Accepted: the address
+      bar is the rarer case, and the prompt's Continue and Leave read true for it.
+- **Size.** The showcase's demo is 1143459 bytes of 1161000 (17541 left, 1.5%). Its budget is not raised. Its rule is
+  about 3% over what it measures, raised only when a feature crosses it (#659 asks for the rule to be written down),
+  and nothing crossed it. With `int-demo-layout`'s growth, about 4.3 KB, the two branches together measure about
+  1147800, still under. The starter's is 1046491 of 1150000.
+- **Corrections to this branch's records above.**
+    - The starter-budget entry's figures were measured before the light-first slice merged: at that head the showcase
+      was 1142722, not 1142021; the starter 1045754, not 1045053; and the showcase had 18278 bytes left, not 18988.
+      `apps/starter/DEMO-SIZE.md` and its changeset now carry this head's figures: 1143459 and 1046491, 103509 left,
+      unpruned starter 1188072.
+    - `RevealResult.underBar`, which the reveal entry kept for callers that ask only about the bar, is gone: nothing
+      read it.
+- **Filed, not fixed here:**
+    - #713, the simulated service-key mint racing a reset.
+    - #714, resuming after a back-forward-cache return to an idle page, and a cross-document move after a script.
+    - #715, the actor log's row keys.
+    - #716, shared helpers for the static tour specs, and miss texts in their failure messages.
