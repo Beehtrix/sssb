@@ -14,6 +14,7 @@ import {
     type TourOverlayProps,
 } from './tour-overlay'
 import { TOUR_TOKEN_DEFAULTS } from './tokens'
+import { type CastStageView, DOUBLE_PRESS_MS, type StageCardView, type TourIntroView } from './tour-stage'
 
 /**
  * What the overlay adds around the cards and the bar (safeinsights/sssb#632, #634): a card fades out kept on screen and
@@ -57,7 +58,10 @@ const Card = ({ label }: { label: string }) => (
     </div>
 )
 
-/** A dialog the way `TourDialog` is one: it takes focus when it opens and hands it back where it was when it unmounts. */
+/**
+ * A modal dialog the way `TourDialog` is one outside a stage (the guard's prompt): it takes focus when it opens and hands it
+ * back where it was when it unmounts.
+ */
 function FocusCard({ id }: { id: string }) {
     const ref = useRef<HTMLButtonElement | null>(null)
     useEffect(() => {
@@ -67,7 +71,7 @@ function FocusCard({ id }: { id: string }) {
     }, [])
     return (
         <div data-testid={`${id}-backdrop`}>
-            <div role="dialog">
+            <div role="dialog" aria-modal="true">
                 <button type="button" ref={ref} data-testid={id} data-autofocus />
             </div>
         </div>
@@ -349,6 +353,324 @@ describe('the overlay', () => {
         // The copy points to the bar's own Back and Next, by the words the bar shows.
         expect(simulator['tourGuardBrowserBody']).toContain(simulator['tourBack'])
         expect(simulator['tourGuardBrowserBody']).toContain(simulator['tourNext'])
+    })
+})
+
+describe('the bar alone moves a tour (safeinsights/sssb#664)', () => {
+    const intro: TourIntroView = { title: 'The tour', summary: 'What it is', text: 'Its text', steps: 2, cast: [] }
+    const cast: CastStageView = {
+        tiles: [{ person: 'person-a', name: 'Ada', email: 'ada@example.test', role: 'Runs the desk', current: false }],
+        target: 'person-a',
+        scene: { reason: 'Ada runs the desk.', waiting: true },
+    }
+    const job: StageCardView = {
+        variant: 'job',
+        job: {
+            id: 'job-1',
+            kind: 'fixture-sweep',
+            status: 'running',
+            tenantSlug: 'harbor',
+            orgSlug: null,
+            createdAt: '2026-12-14T00:00:00.000Z',
+            timeline: [],
+        },
+    }
+    const actor: StageCardView = { variant: 'actor', title: 'An actor', entries: [], job: null, outside: null }
+    /** Every stage card, by the test id of its dialog, with the props that put it up. */
+    const stages: Array<[string, Partial<TourOverlayProps>]> = [
+        ['tour-intro', { intro, stepIndex: -1 }],
+        ['tour-stage-cast', { cast }],
+        ['tour-stage-job-card', { card: job }],
+        ['tour-stage-actor', { card: actor }],
+    ]
+
+    /** A pointer press as a viewer makes it: down at one point, up (the click) at another. */
+    function press(node: Element, from = { x: 10, y: 10 }, to = from, detail = 1) {
+        act(() => {
+            node.dispatchEvent(
+                new MouseEvent('pointerdown', { bubbles: true, cancelable: true, clientX: from.x, clientY: from.y }),
+            )
+            node.dispatchEvent(
+                new MouseEvent('click', { bubbles: true, cancelable: true, clientX: to.x, clientY: to.y, detail }),
+            )
+        })
+    }
+
+    /** Past the wait a press on a card makes before it asks, for a second press of a double. */
+    const pastDoublePress = () => act(() => sleep(DOUBLE_PRESS_MS + 50))
+
+    function key(node: Element, name: string) {
+        act(() => {
+            node.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true, cancelable: true }))
+        })
+    }
+
+    it.each(stages)('puts no button in %s', async (testId, props) => {
+        await render(<TourOverlay {...overlayProps(props)} />)
+        const dialog = byTestId(testId)!
+        expect(dialog).not.toBeNull()
+        expect(dialog.querySelectorAll('button, [role="button"]')).toHaveLength(0)
+        expect(byTestId(`${testId}-actions`)).toBeNull()
+    })
+
+    it.each(stages)('makes %s no modal: no aria-modal, and the focus goes to the bar’s Next', async (testId, props) => {
+        await render(<TourOverlay {...overlayProps(props)} />)
+        expect(byTestId(testId)!.hasAttribute('aria-modal')).toBe(false)
+        expect(document.activeElement).toBe(byTestId('tour-next'))
+    })
+
+    it.each(stages)('asks on a press on %s, and on its backdrop', async (testId, props) => {
+        const onStageEscape = vi.fn()
+        await render(<TourOverlay {...overlayProps({ ...props, onStageEscape })} />)
+        press(byTestId(testId)!)
+        await pastDoublePress()
+        expect(onStageEscape).toHaveBeenCalledTimes(1)
+        // The backdrop holds no text to select: it asks at once.
+        press(byTestId(`${testId}-backdrop`)!)
+        expect(onStageEscape).toHaveBeenCalledTimes(2)
+    })
+
+    it('does not ask on a press that ends a text selection, or on a drag across the card', async () => {
+        const onStageEscape = vi.fn()
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1, onStageEscape })} />)
+        const text = byTestId('tour-intro-text')!
+        // A drag: the press went down at one place and came up at another (a selection, a touch scroll).
+        press(text, { x: 10, y: 10 }, { x: 80, y: 12 })
+        await pastDoublePress()
+        expect(onStageEscape).not.toHaveBeenCalled()
+        // A double press that selects a word: its first press waits, and the second cancels the ask.
+        press(text)
+        press(text, undefined, undefined, 2)
+        const range = document.createRange()
+        range.selectNodeContents(text)
+        window.getSelection()!.removeAllRanges()
+        window.getSelection()!.addRange(range)
+        await pastDoublePress()
+        expect(onStageEscape).not.toHaveBeenCalled()
+        // A shift-press that ends a selection: the pointer stayed put, and the selection is the press's.
+        press(text)
+        await pastDoublePress()
+        expect(onStageEscape).not.toHaveBeenCalled()
+        window.getSelection()!.removeAllRanges()
+        press(text)
+        await pastDoublePress()
+        expect(onStageEscape).toHaveBeenCalledTimes(1)
+    })
+
+    it("drops a card press's pending ask once Next, an advance or the prompt has come since", async () => {
+        const onStageEscape = vi.fn()
+        const props = { card: actor, onStageEscape }
+        await render(<TourOverlay {...overlayProps(props)} />)
+        // Next pressed while the press waits for a second one.
+        press(byTestId('tour-stage-actor')!)
+        act(() => byTestId('tour-next')!.click())
+        await pastDoublePress()
+        // An advance under way (Next from the page's own Enter, which the overlay never sees).
+        press(byTestId('tour-stage-actor')!)
+        await render(<TourOverlay {...overlayProps({ ...props, advancing: true })} />)
+        await pastDoublePress()
+        await render(<TourOverlay {...overlayProps(props)} />)
+        // The prompt raised another way meanwhile (the browser's Back): its reason stays its own.
+        press(byTestId('tour-stage-actor')!)
+        await render(<TourOverlay {...overlayProps({ ...props, guardPrompt: true })} />)
+        await pastDoublePress()
+        expect(onStageEscape).not.toHaveBeenCalled()
+    })
+
+    it('asks once for a press on the card and then one on the backdrop', async () => {
+        const onStageEscape = vi.fn()
+        await render(<TourOverlay {...overlayProps({ card: actor, onStageEscape })} />)
+        press(byTestId('tour-stage-actor')!)
+        press(byTestId('tour-stage-actor-backdrop')!)
+        expect(onStageEscape).toHaveBeenCalledTimes(1)
+        await pastDoublePress()
+        expect(onStageEscape).toHaveBeenCalledTimes(1)
+    })
+
+    it('moves nothing while the prompt is up: neither Next nor Enter on the card', async () => {
+        const onNext = vi.fn()
+        await render(<TourOverlay {...overlayProps({ card: actor, guardPrompt: true, onNext })} />)
+        act(() => byTestId('tour-next')!.click())
+        key(byTestId('tour-stage-actor')!, 'Enter')
+        expect(onNext).not.toHaveBeenCalled()
+    })
+
+    it('puts the focus in a prompt raised again while it fades, not on Next behind it', async () => {
+        await render(<TourOverlay {...overlayProps({ card: actor, guardPrompt: true })} />)
+        act(() => byTestId('tour-guard-continue')!.focus())
+        // Continue: the prompt fades, inert, and the overlay gives Next the focus.
+        await render(<TourOverlay {...overlayProps({ card: actor, guardPrompt: false })} />)
+        expect(document.activeElement).toBe(byTestId('tour-next'))
+        // A second Esc on the bar before the fade is over raises it again: the same dialog, back.
+        await render(<TourOverlay {...overlayProps({ card: actor, guardPrompt: true })} />)
+        await act(() => sleep(20))
+        expect(byTestId('tour-guard')!.contains(document.activeElement)).toBe(true)
+    })
+
+    it('ignores a held Esc on the bar: one press, one prompt', async () => {
+        const onStageEscape = vi.fn()
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1, onStageEscape })} />)
+        act(() => {
+            byTestId('tour-next')!.dispatchEvent(
+                new KeyboardEvent('keydown', { key: 'Escape', repeat: true, bubbles: true, cancelable: true }),
+            )
+        })
+        expect(onStageEscape).not.toHaveBeenCalled()
+    })
+
+    it('reclaims the focus after a press that never got its release (a context menu, the window left)', async () => {
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1 })} />)
+        const next = byTestId('tour-next')!
+        act(() => {
+            byTestId('tour-intro-text')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+            next.blur()
+            byTestId('tour-intro-text')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true }))
+        })
+        await act(() => sleep(20))
+        expect(document.activeElement).toBe(next)
+        act(() => {
+            byTestId('tour-intro-text')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+            next.blur()
+            window.dispatchEvent(new Event('blur'))
+        })
+        await act(() => sleep(20))
+        expect(document.activeElement).toBe(next)
+    })
+
+    it('keeps the guard prompt a modal over a card, and gives the focus back to Next when it closes', async () => {
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1 })} />)
+        expect(document.activeElement).toBe(byTestId('tour-next'))
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1, guardPrompt: true })} />)
+        expect(byTestId('tour-guard')!.getAttribute('aria-modal')).toBe('true')
+        // happy-dom has no layout, so Mantine's trap finds nothing to focus: take the focus as it does in a browser.
+        act(() => byTestId('tour-guard-continue')!.focus())
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1, guardPrompt: false })} />)
+        await act(() => sleep(260))
+        expect(document.activeElement).toBe(byTestId('tour-next'))
+    })
+
+    it('gives the focus to Next when the prompt closes, though a press on the card had taken it to the page', async () => {
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1 })} />)
+        // A press on a card that does not scroll takes the focus to the page (the card is no stop), then asks.
+        act(() => (document.activeElement as HTMLElement | null)?.blur())
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1, guardPrompt: true })} />)
+        act(() => byTestId('tour-guard-continue')!.focus())
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1, guardPrompt: false })} />)
+        await act(() => sleep(260))
+        expect(document.activeElement).toBe(byTestId('tour-next'))
+    })
+
+    it('takes the focus back to Next when it falls to the page while a card is up, once the press is over', async () => {
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1 })} />)
+        const next = byTestId('tour-next')!
+        expect(document.activeElement).toBe(next)
+        // A drag across the card's text: the press went down (the focus fell to the page), and does not ask.
+        act(() => {
+            byTestId('tour-intro-text')!.dispatchEvent(new MouseEvent('pointerdown', { bubbles: true }))
+            next.blur()
+        })
+        await act(() => sleep(20))
+        // Not while the pointer is down: the selection the viewer is making is theirs.
+        expect(document.activeElement).not.toBe(next)
+        act(() => {
+            byTestId('tour-intro-text')!.dispatchEvent(new MouseEvent('pointerup', { bubbles: true }))
+        })
+        await act(() => sleep(20))
+        expect(document.activeElement).toBe(next)
+        // A script that blurred a field it had focused (the ghost's typing done) leaves the focus on the page too.
+        const field = document.createElement('input')
+        document.body.append(field)
+        act(() => field.focus())
+        act(() => field.blur())
+        await act(() => sleep(20))
+        expect(document.activeElement).toBe(next)
+    })
+
+    it('leaves the focus on a control of the bar when a card comes up', async () => {
+        await render(<TourOverlay {...overlayProps()} />)
+        const exit = byTestId('tour-exit')!
+        act(() => exit.focus())
+        await render(<TourOverlay {...overlayProps({ card: job })} />)
+        expect(document.activeElement).toBe(exit)
+    })
+
+    it('gives the focus to Next, not to the card a press had focused, when the prompt over it closes', async () => {
+        await render(<TourOverlay {...overlayProps({ card: actor })} />)
+        // The actor's log is a scroll region the press focused, then the press asked.
+        const log = byTestId('tour-stage-actor-log')!
+        act(() => log.focus())
+        await render(<TourOverlay {...overlayProps({ card: actor, guardPrompt: true })} />)
+        act(() => byTestId('tour-guard-continue')!.focus())
+        await render(<TourOverlay {...overlayProps({ card: actor, guardPrompt: false })} />)
+        await act(() => sleep(260))
+        expect(document.activeElement).toBe(byTestId('tour-next'))
+    })
+
+    it("describes Next by the card's heading and its text", async () => {
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1 })} />)
+        const ids = byTestId('tour-next')!.getAttribute('aria-describedby')!.split(' ')
+        expect(ids).toHaveLength(2)
+        const [heading, body] = ids.map((id) => document.getElementById(id))
+        expect(heading!.textContent).toBe('The tour')
+        expect(body!.textContent).toContain('Its text')
+        expect(byTestId('tour-intro')!.contains(heading!)).toBe(true)
+        // No card, no description.
+        await render(<TourOverlay {...overlayProps()} />)
+        await act(() => sleep(260))
+        expect(byTestId('tour-next')!.hasAttribute('aria-describedby')).toBe(false)
+    })
+
+    it('takes Enter on a card as Next, and Esc on the card or on the bar as the prompt', async () => {
+        const onNext = vi.fn()
+        const onStageEscape = vi.fn()
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1, onNext, onStageEscape })} />)
+        key(byTestId('tour-intro')!, 'Enter')
+        expect(onNext).toHaveBeenCalledTimes(1)
+        key(byTestId('tour-intro')!, 'Escape')
+        expect(onStageEscape).toHaveBeenCalledTimes(1)
+        key(byTestId('tour-next')!, 'Escape')
+        expect(onStageEscape).toHaveBeenCalledTimes(2)
+        // While an advance runs, Enter moves nothing, as Next itself does not.
+        await render(
+            <TourOverlay {...overlayProps({ intro, stepIndex: -1, onNext, onStageEscape, advancing: true })} />,
+        )
+        key(byTestId('tour-intro')!, 'Enter')
+        expect(onNext).toHaveBeenCalledTimes(1)
+    })
+
+    it('puts the card in the Tab order only when it scrolls', async () => {
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1 })} />)
+        expect(byTestId('tour-intro')!.getAttribute('tabindex')).not.toBe('0')
+        await render(<TourOverlay {...overlayProps()} />)
+        await act(() => sleep(260))
+        const scrollHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'scrollHeight')
+        const clientHeight = Object.getOwnPropertyDescriptor(Element.prototype, 'clientHeight')
+        // happy-dom has no layout: a card taller than its box, as a browser would measure it.
+        Object.defineProperty(Element.prototype, 'scrollHeight', { configurable: true, get: () => 900 })
+        Object.defineProperty(Element.prototype, 'clientHeight', { configurable: true, get: () => 400 })
+        try {
+            await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1 })} />)
+            expect(byTestId('tour-intro')!.getAttribute('tabindex')).toBe('0')
+        } finally {
+            if (scrollHeight) Object.defineProperty(Element.prototype, 'scrollHeight', scrollHeight)
+            if (clientHeight) Object.defineProperty(Element.prototype, 'clientHeight', clientHeight)
+        }
+    })
+
+    it('says what comes next on the bar, at the width of the longest label, so Back never moves', async () => {
+        const labels = ['Start', 'Next', 'Send the request', 'Finish']
+        await render(<TourOverlay {...overlayProps({ nextLabel: 'Send the request', nextLabels: labels })} />)
+        const next = byTestId('tour-next')!
+        expect(next.textContent).toBe('Send the request')
+        // The sizer holds every label, out of sight and out of reach: Next is as wide as the widest.
+        const sizer = byTestId('tour-next-sizer')!
+        for (const label of labels) expect(sizer.textContent).toContain(label)
+        expect(sizer.getAttribute('aria-hidden')).toBe('true')
+        expect(sizer.querySelectorAll('button')).toHaveLength(0)
+        expect(next.parentElement).toBe(sizer.parentElement)
+        // Without a label of its own, Next and Finish, as before.
+        await render(<TourOverlay {...overlayProps({ stepIndex: 1, total: 2 })} />)
+        expect(byTestId('tour-next')!.textContent).toBe('Finish')
     })
 })
 

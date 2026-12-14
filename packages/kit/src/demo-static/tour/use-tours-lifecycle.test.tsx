@@ -582,7 +582,7 @@ describe('useTours, Back (safeinsights/sssb#614)', () => {
         await start(mounted, 'replay-card')
         await press('tour-next')
         await until(() => byTestId('tour-stage-email') !== null)
-        await press('tour-stage-continue')
+        await press('tour-next')
         await until(() => step() === '3' && !driver.isDriving())
 
         await press('tour-back')

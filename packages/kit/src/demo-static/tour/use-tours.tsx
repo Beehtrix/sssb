@@ -650,14 +650,15 @@ function tabStop(node: HTMLElement, candidates: readonly HTMLElement[]): boolean
 
 /**
  * Tab while a tour runs (safeinsights/sssb#581): the app is hidden from assistive technology, so focus must not walk into
- * it. Tab moves among the tour's own controls instead (a dialog's, when one is up), wrapping at the ends. Inside a dialog
- * its own focus trap already does this, so the guard leaves it be. Answers whether it moved the focus.
+ * it. Tab moves among the tour's own controls instead, wrapping at the ends: the bar's, and a stage card's scroll regions
+ * (safeinsights/sssb#664: a stage card is no modal), or the guard's prompt's alone while it is up.
+ * Inside the prompt its own focus trap already does this, so the guard leaves it be. Answers whether it moved the focus.
  */
 export function cycleTourFocus(backwards: boolean): boolean {
     const active = document.activeElement
-    const tourDialog = `[${TOUR_CONTROL_ATTR}] [role="dialog"]`
+    const tourDialog = `[${TOUR_CONTROL_ATTR}] [role="dialog"][aria-modal="true"]`
     if (active instanceof Element && active.closest(tourDialog)) return false
-    // A card fading out is inert: the one to reach is the one arriving, or the bar.
+    // A prompt fading out is inert: the one to reach is the one arriving, or the bar.
     const dialog = [...document.querySelectorAll<HTMLElement>(tourDialog)]
         .filter((node) => !node.closest('[inert]'))
         .pop()
@@ -778,7 +779,7 @@ interface CastStage {
     target: string
     /** A switch scene's reason (`TourSwitchScene.reasonKey`). */
     reasonKey?: string
-    /** A scene before the viewer's Next: the switcher shows its Continue. */
+    /** A scene before the viewer's Next: the switcher waits for it. */
     waiting?: boolean
 }
 
@@ -1265,7 +1266,7 @@ export function useTours(
             if (!world.people().some((row) => row.key === `person:${person}`)) return { miss: 'not in the world' }
             // One card at a time: a show action's card gives way.
             closeCard()
-            // A switch scene's pick keeps its reason up while the cursor makes it (no Continue now: Next was pressed).
+            // A switch scene's pick keeps its reason up while the cursor makes it (no longer waiting: Next was pressed).
             const scene = castStageRef.current
             const staged = scene?.target === person && scene.reasonKey !== undefined
             setCastStage((current) =>
@@ -1705,8 +1706,8 @@ export function useTours(
             while (isDriving()) await new Promise((resolve) => setTimeout(resolve, 60))
         }
         if (runTokenRef.current !== token) return
-        // The step's card comes down on Next, before the advance changes the world under it. A switch scene stays up, its
-        // Continue gone: the cursor picks its tile next.
+        // The step's card comes down on Next, before the advance changes the world under it. A switch scene stays up, no
+        // longer waiting: the cursor picks its tile next.
         closeCard()
         setCastStage((current) => (current?.waiting ? { ...current, waiting: false } : current))
         // A step with no advance moves the resume marker on before it reads anything: a host that reloads while the read
@@ -2677,6 +2678,29 @@ export function useTours(
                   playedBy: outside?.playedByKey ? t(outside.playedByKey) : tKit('tourOutsidePlayedBy'),
               }
 
+    // What the bar's Next says (safeinsights/sssb#664): the opening page's Start (the tour's own word, else the kit's), a
+    // step's own label, Finish on the last step, else Next. A step's own label wins over Finish: the app said what its
+    // last Next does.
+    const labelAt = (at: number | 'intro'): string => {
+        if (at === 'intro') return tour?.intro?.nextKey ? t(tour.intro.nextKey) : tKit('tourIntroStart')
+        const key = steps[at]?.nextKey
+        if (key) return t(key)
+        return at >= steps.length - 1 ? tKit('tourFinish') : tKit('tourNext')
+    }
+    // While derailed, Next brings the story back (`recover`) rather than doing the step: it says Next.
+    const nextLabel = !touring
+        ? undefined
+        : derailed
+          ? tKit('tourNext')
+          : introUp
+            ? labelAt('intro')
+            : labelAt(Math.max(idx, 0))
+    // Every label the tour can show, for the bar to hold Next at the widest.
+    const nextLabels =
+        touring && tour
+            ? [...(tour.intro ? [labelAt('intro')] : []), ...steps.map((_, at) => labelAt(at)), tKit('tourNext')]
+            : undefined
+
     // The card as the overlay shows it, every string resolved: the cards translate nothing of the tour's.
     const cardView: StageCardView | null =
         card === null
@@ -2714,6 +2738,8 @@ export function useTours(
                 // The opening page speaks for itself: the bar names the tour while it is up.
                 narration={introUp && tour ? t(tour.titleKey) : step ? rich(step.textKey) : null}
                 advancing={advancing}
+                nextLabel={nextLabel}
+                nextLabels={nextLabels}
                 spotlit={spotlit}
                 misses={stepMisses}
                 showProblems={showProblems}

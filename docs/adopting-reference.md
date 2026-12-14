@@ -581,7 +581,7 @@ tour's `cast`), `['showEmail', { to, subject? }]` (an email the world sent: `to`
 `['showActor', { actor, titleKey, job? }]` (one of your `actors.ts` actors at work: one piece of its work, held until its card is up so the card sees it
 from its start, with `job` the job it works, and `data-done="true"` on the card once that work has ended; so no step
 before an actor's card may wait on that actor's work). A tour may open on an **intro page** (`intro: { textKey }`: its title, cast, length and a
-line on how a tour works, waiting for Start), and a step may be a **switch scene** (`switchTo: { person, reasonKey }`:
+line on how a tour works, waiting for the bar's Next), and a step may be a **switch scene** (`switchTo: { person, reasonKey }`:
 the cast switcher says who the viewer becomes and why, and the cursor picks only after Next), which `/sssb:new-tour`
 recommends over the quick `['switchTo', personId]` beside other work in an `advance`. A show action takes only a row its step's own Next made (by its place in the list, never its
 time; Back shows the same one again), so show a thing in the step right after the Next that caused it; one that never
@@ -593,8 +593,11 @@ line (with none, it has none). Your own page starts a tour with `startTour(id)` 
 `@sssb/kit/demo-static/tour/start-tour` (show its button only while `useCanStartTour(id)` is true). `hideSimulator: true`
 hides the Simulator's pill while the tour runs (the tour bar's Simulator button opens the panel). While a tour runs, a
 shield keeps the viewer's clicks and keys off the app and the panel: a click on what the step's Next would click is
-Next, any other asks whether to leave, Enter is Next and Esc offers to leave; a test of your own that clicks the app
-mid-tour must leave the tour first (`tour-exit`).
+Next, any other (on a card or its backdrop too) asks whether to leave, Enter is Next and Esc offers to leave; a test of
+your own that clicks the app mid-tour must leave the tour first (`tour-exit`). No card has a button: the tour bar's Next
+(`tour-next`) alone moves a tour, holds the focus while a card is up, and says what comes next: Start on the intro page
+(or the intro's `nextKey`), a step's own `nextKey`, Finish on the last step, else Next (and Next while the tour is off
+its path, where it brings the story back).
 
 The email and actor cards show something outside your product, so each is drawn in an **outside-the-app frame**: a
 dashed, striped border, an "Outside the app" badge, the place (the email's "Email", the actor's title) and a line on

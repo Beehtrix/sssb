@@ -1,12 +1,13 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
+import { expectNoMisses, onStep } from './support/tours'
 
 /**
  * A tour started from the APP's own page (safeinsights/sssb#620): the welcome screen's "Take the tour" button calls
  * `startTour` from `@sssb/kit/demo-static/tour/start-tour`, shown only while the page has a tour engine to start it. The
  * tour it starts opens on its opening page, and its first step is a switch scene that waits for Next before the cursor
- * picks anyone.
+ * picks anyone. Neither card has a button: the tour bar's Next moves the tour on (safeinsights/sssb#664).
  */
 
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
@@ -28,25 +29,25 @@ test("the welcome screen's button starts the tour: its opening page, then a swit
     for (const member of tour.cast ?? [])
         await expect(page.getByTestId(`tour-intro-cast-${member.person}`)).toBeVisible()
     await expect(page.getByTestId('tour-back')).toBeDisabled()
-    await page.getByTestId('tour-intro-start').click()
+    await expect(intro.locator('button')).toHaveCount(0)
+    await page.getByTestId('tour-next').click()
     await expect(intro).toHaveCount(0)
 
-    // Step 1 is the switch scene: the pick marked, the reason shown, and the switcher waiting on its Continue.
-    await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '1')
+    // Step 1 is the switch scene: the pick marked, the reason shown, and the switcher waiting on the bar's Next.
+    await onStep(page, 1)
     await expect(page.getByTestId('tour-scene-reason')).toBeVisible()
     await expect(page.getByTestId(`tour-cast-${scene.person}`)).toHaveAttribute('data-next', 'true')
-    await expect(page.getByTestId('tour-scene-continue')).toBeVisible()
+    await expect(page.getByTestId('tour-scene-reason')).toHaveAttribute('data-waiting', 'true')
+    await expect(page.getByTestId('tour-stage-cast').locator('button')).toHaveCount(0)
     // Back from step 1 is the opening page again.
     await expect(page.getByTestId('tour-back')).toBeEnabled()
 
-    // Continue: the cursor picks the tile and the switch runs; the story moves on as the person picked, on its path.
-    await page.getByTestId('tour-scene-continue').click()
-    await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '2', { timeout: 60_000 })
+    // Next: the cursor picks the tile and the switch runs; the story moves on as the person picked, on its path.
+    await page.getByTestId('tour-next').click()
+    await onStep(page, 2, { notDerailed: true })
     await expect(page.getByTestId('tour-stage-cast')).toHaveCount(0)
-    await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
-    await expect(page.getByTestId('tour-derailed')).toHaveCount(0)
 
     // While a tour runs, the welcome screen is not where the viewer is; leaving ends it cleanly.
     await page.getByTestId('tour-exit').click()
-    await expect(page.getByTestId('tour-report')).toHaveAttribute('data-misses', '0')
+    await expectNoMisses(page.getByTestId('tour-report'))
 })
