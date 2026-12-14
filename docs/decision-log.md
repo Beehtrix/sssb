@@ -15389,6 +15389,7 @@ the footer into the spotlight's hole: the hole was the target's rect, padded, wh
   smooth reveal that cannot move its target now waits 500 ms before its jump, and the driver's `revealFor` makes up to
   five such reveals before it records the miss, about 1.75 s more on a path that ends in a miss anyway. Passing
   `instant` for its retries would bring the old timing back, but `driver.ts` is S3's.
+
 ## The release rehearsal is four jobs, and only for pull requests into main (2026-12-14, `ci/release-rehearsal`)
 
 safeinsights/sssb#720: after the unit tests were sharded, `release-dry-run` was the longest job of a pull request that
