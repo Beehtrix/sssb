@@ -74,7 +74,7 @@ const SLOW_READ_MS = 1_000
  * What the page does, in CI's log, so a Back replay that stalls shows where (safeinsights/sssb#723): each document the
  * main frame loads, the page's warnings and errors, and the app's API: each request that changes the world (anything
  * but a GET: a reset, a viewpoint switch, a flag) as it starts and as it ends, with its status and how long it took, and
- * each GET that failed or took longer than `SLOW_READ_MS` (the reads a replay waits on: the people, the stage's lists).
+ * each GET that failed, answered with an error status or took longer than `SLOW_READ_MS` (the reads a replay waits on: the people, the stage's lists).
  */
 function tracePage(page: Page) {
     const isApi = (url: string) => new URL(url).pathname.startsWith('/api/')
@@ -95,10 +95,16 @@ function tracePage(page: Page) {
     })
     page.on('requestfinished', (request) => {
         if (!isApi(request.url())) return
-        if (request.method() === 'GET' && request.timing().responseEnd < SLOW_READ_MS) return
         void request
             .response()
-            .then((response) => logTour(`finished ${named(request)} ${response?.status() ?? '-'} ${took(request)}`))
+            .then((response) => {
+                const quiet =
+                    request.method() === 'GET' &&
+                    request.timing().responseEnd < SLOW_READ_MS &&
+                    response !== null &&
+                    response.status() < 400
+                if (!quiet) logTour(`finished ${named(request)} ${response?.status() ?? '-'} ${took(request)}`)
+            })
             .catch(() => undefined)
     })
     page.on('requestfailed', (request) => {
@@ -157,6 +163,8 @@ async function onStep(page: Page, step: number) {
     }
     if (logged !== 0) logTour(`step ${step}: replay ended after ${waited()}`)
     await expect(page.getByTestId('tour-replay-veil')).toHaveCount(0)
+    // A replay the page moved under is dropped as derailed, with the marker on its target and no `replay`: not an end.
+    await expect(page.getByTestId('tour-derailed')).toHaveCount(0)
     await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step))
     await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
 }
