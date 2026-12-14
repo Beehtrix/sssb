@@ -13,8 +13,8 @@ import { withServiceCaller } from '../../stand-ins'
  * the call (`export const POST = withServiceCaller(…)`), the shape the showcase's service route has.
  *
  * `withServiceCaller` is imported from ../../stand-ins.ts, for the reason given there. The POST hands it SSSB's options
- * too (`verifyServiceCaller`'s, safeinsights/sssb#735 and #736): a second argument that is not a function is no part of
- * the handler, and the gate still holds.
+ * too (`verifyServiceCaller`'s, safeinsights/sssb#735 and #736): the scan reads only the first argument as the handler,
+ * and the gate still holds.
  */
 /** The machine's READ, under the same two requirements: wrapped by `withServiceCaller`, and authorized. */
 export const GET = withServiceCaller(async ({ identity }) => {

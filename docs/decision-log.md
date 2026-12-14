@@ -15678,7 +15678,8 @@ Decisions:
   SSSB's limit would then turn an app's once-legal value into an error on every request.
 - **A value that cannot be a limit throws a `TypeError`, on every request, before the token is read.** Not a finite
   number above zero (`NaN`, `0`, a negative, `Infinity`, a string): a programming error, which must not read as the
-  caller's 401 nor pass as no limit (`Math.min` with `NaN` is `NaN`, no limit at all). Before the token, so a request
+  caller's 401. `Math.min` with `NaN` is `NaN`, which is no limit; the JWT library (jose 6) happens to refuse it, inside
+  the verifier's `catch`, so every caller would get a 401, and the limit would rest on the library's own check. Before the token, so a request
   that carries none shows it too. A test proves each. `allowNoAudience` that is not a boolean throws the same way.
   Rejected: a 401, which hides the route's mistake as the caller's; truthiness, which would read `'false'` as yes.
 - **The limit keeps SSSB's half-minute clock allowance**, as SSSB's own does: a route's 120 seconds refuses a token
@@ -15686,8 +15687,8 @@ Decisions:
 - **The wrapper takes the options as its second argument** (`withServiceCaller(handler, options)`), and the recipe shows
   them there, not a wrapper of its own (the manager's decision on #735's open question). Rejected: options first, which
   would change the shape of every service route's call; a second wrapper per legacy caller, a second thing to keep
-  verifying as the first does. The authorization scan's `wrapped-by` gate reads only the functions a wrapper is handed,
-  so an options object is no part of the handler; a scan test and the fixture's `service/jobs` POST pin that.
+  verifying as the first does. The authorization scan reads only `withServiceCaller`'s first argument as the handler
+  (below); a scan test and the fixture's `service/jobs` POST show the gate holding with options beside it.
 - **The scan reads only `withServiceCaller`'s first argument.** It walked every argument a wrapper is handed, so a
   function in the new options place, which type-checks as the options once it carries an `allowNoAudience` property,
   counted as the handler: a route whose real handler never authorizes passed (the branch's review, both reviewers).

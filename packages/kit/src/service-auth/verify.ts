@@ -53,8 +53,9 @@ export interface ServiceCallerOptions {
 
 /**
  * The options checked before anything else: a mistake in them is the route's, and throws (a 500), never a 401 that
- * reads as the caller's. `Math.min` with `NaN` is `NaN`, so an unchecked one would not lower the limit. Each is read
- * once, and only as the object's own property: one inherited from a polluted `Object.prototype` is not the route's.
+ * reads as the caller's. `Math.min` with `NaN` is `NaN`, which is no limit; the JWT library refuses it today (inside
+ * the loop's `catch`, so every caller would get a 401), and nothing here should rest on that. Each is read once, and only
+ * as the object's own property: one inherited from a polluted `Object.prototype` is not the route's.
  */
 function checkOptions(options: ServiceCallerOptions): { allowNoAudience: boolean; maxTokenAge: number } {
     const allowNoAudience: unknown = Object.hasOwn(options, 'allowNoAudience') ? options.allowNoAudience : undefined

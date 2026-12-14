@@ -35,4 +35,8 @@ To find the named keys, as the table's owner:
 `SELECT id, org_id, no_audience_reason FROM service_keys WHERE no_audience_reason IS NOT NULL AND revoked_at IS NULL`.
 No such key: nothing to do.
 
+The authorization scan now reads only the first argument of a `withServiceCaller(…)` call as the route's handler, so a
+function given anywhere else in that call no longer counts as authorizing. A wrapper of yours that takes the handler in
+another place fails the scan until it takes it first, as `withServiceCaller(handler, options)`.
+
 **Now deletable.** A check of `identity.noAudience` that refuses such a caller on a route it has no business with.

@@ -510,10 +510,6 @@ describe('a token with no audience', () => {
     })
 })
 
-/**
- * A route's own age limit (`maxTokenAge`, safeinsights/sssb#736): it can lower SSSB's, never raise it, and a value that
- * cannot be a limit is the route's mistake, thrown at the call.
- */
 test("an option inherited from a polluted Object.prototype is not the route's", async () => {
     const kp = await genKeypair()
     const org = await makeOrg('svc-polluted')
@@ -543,6 +539,10 @@ test("an option inherited from a polluted Object.prototype is not the route's", 
     expect((await verifyServiceCaller(fakeDb, req(token), { allowNoAudience: true })).orgId).toBe(org.orgId)
 })
 
+/**
+ * A route's own age limit (`maxTokenAge`, safeinsights/sssb#736): it can lower SSSB's, never raise it, and a value that
+ * cannot be a limit is the route's mistake, thrown at the call.
+ */
 describe("a route's maxTokenAge", () => {
     const now = () => Math.floor(Date.now() / 1000)
     let sign: (seconds: number, aud?: string) => Promise<string>

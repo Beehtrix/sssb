@@ -15,7 +15,7 @@ import { mapPortErrors } from '../respond'
  * a mutating service handler passes that actor to `authorize(...)` like any other route, which is why
  * these routes have no exemption from the authorization scan.
  *
- * `options` are SSSB's, handed to `verifyServiceCaller` as they are: `allowNoAudience: true` on the one route a caller
+ * `options` are SSSB's, handed to `verifyServiceCaller` as they are: `allowNoAudience: true` on the routes a caller
  * that sends no audience needs (its key named for it by an operator; every other route refuses its tokens), and
  * `maxTokenAge` to hold this route's callers to a shorter age than SSSB's. Fixed in the route's code, never read from
  * the request.
