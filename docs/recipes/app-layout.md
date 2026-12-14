@@ -41,7 +41,7 @@ did. A logo with no text of its own needs `homeLabel` (from your catalog) on `Ap
 **Home without a page load.** The kit's screens know no router, so a press of the name loads the page again unless the frame
 passes `onHome`: `AppHeader` calls it with `homeHref` on an ordinary press (the primary button, no modifier key), with the
 browser's navigation prevented, and leaves a modifier-key or middle-button press, "open in a new tab" included, to the
-browser. The server's glue passes its router's push (`(href) => router.push(href)`); the demo passes none, since its
+browser. The server's glue passes its router's push (`(href) => router.push(href as Route)`, the cast typed routes need); the demo passes none, since its
 address is a hash.
 
 - **On the server**, the protected layout renders the frame through its client glue,
