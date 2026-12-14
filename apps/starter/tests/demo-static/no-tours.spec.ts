@@ -12,15 +12,22 @@ const indexUrl = `file://${indexFile}`
  */
 test('the static demo leaves the tour engine out, and still runs', async ({ page }) => {
     // The attribute the engine marks its own controls with, which no other module writes: gone with the engine.
-    expect(readFileSync(indexFile, 'utf8')).not.toContain('data-tour-control')
+    const shipsEngine = readFileSync(indexFile, 'utf8').includes('data-tour-control')
+    expect(shipsEngine, 'the demo ships the tour engine: is `tours: false` still in vite.demo.config.ts?').toBe(false)
 
     const errors: string[] = []
     page.on('pageerror', (error) => errors.push(error.message))
     await page.goto(indexUrl)
-    await expect(page.getByRole('heading', { level: 1 })).toBeVisible()
+    // A tour registered with the option still set throws as the shell first renders, naming the option, and leaves the
+    // page empty: the failure then shows that message rather than only a missing heading.
+    await expect(page.getByRole('heading', { level: 1 }))
+        .toBeVisible()
+        .catch((error: unknown) => {
+            expect(errors).toEqual([])
+            throw error
+        })
     await page.getByTestId('simulator-pill').click()
     await expect(page.getByTestId('simulator-panel')).toBeVisible()
     await expect(page.getByTestId('simulator-tab-tours')).toHaveCount(0)
-    // A tour registered with the option still set throws here, naming it.
     expect(errors).toEqual([])
 })
