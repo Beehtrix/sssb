@@ -1,6 +1,6 @@
 import { findOrg, findTenant, type SeedPerson } from '@sssb/app-config/seed'
 import { presets } from '@sssb/app-config/presets'
-import { Anchor, Badge, Button, Group } from '@mantine/core'
+import { Anchor, Badge, Button, Group, Stack, Text } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { type ComponentType, type ReactElement, type ReactNode, useEffect, useRef, useState } from 'react'
 import { AcceptancesSection } from '../components/agreements/acceptances-section'
@@ -11,6 +11,7 @@ import { AppHeader } from '../components/app-header'
 import { AcceptInviteScreen, type AcceptInviteState } from '../components/auth/accept-invite-screen'
 import { OrgSwitcher } from '../components/auth/org-switcher'
 import { PeoplePicker } from '../components/auth/people-picker'
+import { type SecondFactor, SecondFactorStep } from '../components/auth/second-factor-step'
 import { SecurityScreen } from '../components/auth/security-screen'
 import { useSecondFactorStepUp } from '../components/auth/second-factor-step-up'
 import { SignInScreen } from '../components/auth/sign-in-screen'
@@ -24,6 +25,7 @@ import { NotificationPrefsSection } from '../components/notifications/notificati
 import { OrgScreen, type OrgMember } from '../components/org-screen'
 import { YourDataSection } from '../components/personal-data/your-data-section'
 import { ProfileScreen } from '../components/profile-screen'
+import type { ScreenLayoutProps } from '../components/parts'
 import { WebhookEndpointsCard } from '../components/webhook-endpoints-card'
 import { type Locale, LOCALES } from '../core/locale'
 import { NOTIFICATION_CHANNELS_IN_USE, unreadCount } from '../core/notifications'
@@ -68,6 +70,35 @@ async function runServerErrorScenario(): Promise<ScrubResult> {
     return { raw: structuredClone(base), scrubbed: scrubEvent(structuredClone(base)) }
 }
 
+/**
+ * What an app may ask of the shell's own account screens: what every page screen takes, the layout keys (`ScreenLayout`)
+ * and `headingId`, the id of the app's own heading for the page (the screen then renders no `h1`, and the security
+ * screen focuses that heading where it would focus its own).
+ */
+export type DemoShellScreenOptions = ScreenLayoutProps
+
+/**
+ * The shell's own account screens, bound to the simulated world, for an app's page to hold (`appRoute`'s third
+ * argument). Each returns a new element: render it where the page shows the screen.
+ */
+export interface DemoShellKit {
+    /** The person's security screen, as the shell's `security` route shows it. */
+    security: (options?: DemoShellScreenOptions) => ReactElement
+    /** The person's profile, as the shell's `profile` route shows it. */
+    profile: (options?: DemoShellScreenOptions) => ReactElement
+}
+
+/** What `appRoute` is told beside the route and the person. */
+export interface DemoShellAppRouteContext {
+    /**
+     * The team the person acts in: the active team while the shell renders; at sign-in, the team they will land in,
+     * their first, as the demo's sign-in sets it. Scope what the page shows to it.
+     */
+    activeOrg: string
+    /** The shell's own account screens, for a page of the app's that holds one. */
+    kit: DemoShellKit
+}
+
 export interface DemoShellProps {
     world: DemoWorld
     locale: Locale
@@ -84,13 +115,34 @@ export interface DemoShellProps {
     /** The product's display name for the header. REQUIRED, and passed straight to AppHeader — see the
      *  note there on why the framework catalog no longer carries a default for it. */
     appName: ReactNode
+    /**
+     * Where the header's product name leads: the shell's own header gets it, and an app `frame` is handed it as its
+     * `homeHref`. It defaults to the welcome route, `#/`, the demo's front door, the screen a signed-out visitor starts from; the
+     * server's frame leads to the dashboard. A person's page is kept across the visit (safeinsights/sssb#662). Give
+     * `#/dashboard` for the same place as the server.
+     */
+    homeHref?: string
     /** The app's legal links or text for the sign-in and accept-invite screens, as its server pages pass them. */
     legal?: ReactNode
     /**
+     * The app's whole signed-out screen (safeinsights/sssb#125), for a visitor who is not signed in, on any route but
+     * three, which keep what they show without it: the welcome route (`''`, `#/`), `signin` (the shell's picker, with
+     * every seeded person: the second-factor code step is seen and tested there), and `accept-invite/…`. Left out,
+     * those visitors see the picker, as they always did. `route` is the hash without its `#/`, query included, as
+     * `appRoute` reads it. `signIn(personId)` signs that person in through the shell's own path: they land on `route`
+     * when SSSB or the app's `appRoute` can show it for them, and on the dashboard otherwise, as the server's
+     * `signin?returnTo=` does. A person with an authenticator app is not signed in by it: the shell's own code step
+     * takes the screen's place, on the same route, and the person lands on `route` once the code is taken (its back
+     * button returns to this screen). It is rendered as a component, so it may use hooks. The page's chrome is the
+     * app's: it is shown without the app's `frame`, which wraps only signed-in pages.
+     */
+    signedOut?: (at: { route: string; signIn: (personId: string) => void }) => ReactNode
+    /**
      * The app's page frame, the same component its server's protected layout renders (`AppFrameProps`). Given one, the
-     * shell renders it around every page of a signed-in person, SSSB's own screens included, but what the server serves
-     * outside its protected layout: the welcome screen (the welcome route, `signin`, and a route that is no page),
-     * `security` and `accept-invite/…`; and it adds nothing to
+     * shell renders it around every page of a signed-in person, SSSB's own screens included, the security page too, but
+     * what the server serves outside its protected layout: the welcome screen (the welcome route, `signin`, and a route
+     * that is no page) and `accept-invite/…`. A person whose session is pending a second factor gets the security page
+     * without it, as the server's `(account)` layout serves them. It adds nothing to
      * `nav`, which is the app's alone, as on the server (the operators' personal-data entry included). Without one, the
      * shell's own frame (`AppHeader`) is shown as it always was. Pass a component declared at module level: a new
      * function each render remounts the page.
@@ -99,13 +151,24 @@ export interface DemoShellProps {
     /**
      * The app's own pages: the screen for a route (the hash without its `#/`, query included; `matchHashRoute` reads
      * one), or `null` for a route that is not the app's, which shows the welcome screen. Asked for a signed-in person no
-     * gate holds, after SSSB's own routes, so an app cannot shadow them; its screen is inside `frame`. Answer a
-     * not-found screen, not `null`, for a page of yours whose record is missing. It is called while the shell renders,
-     * and at sign-in from an event handler, to learn whether the person signing in at a route can land on it, before
-     * the world has signed them in: use no hooks in it, decide from `route` and the `person` it is given alone, and
-     * return an element.
+     * gate holds, after SSSB's own routes, so an app cannot shadow them, but for `profile` and `security`, which it is
+     * asked for first: its page for either holds the shell's screen (`at.kit`), and `null` shows the shell's own. A
+     * person whose session is pending a second factor always gets the shell's bare security page. Its screen is inside
+     * `frame`. Answer a not-found screen, not `null`, for a page of yours whose record is missing. `at.activeOrg` is the
+     * team the person acts in. It is called while the shell renders, and at sign-in from an event handler, to learn
+     * whether the person signing in at a route can land on it, before the world has signed them in: use no hooks in it,
+     * decide from what it is given alone, and return an element (the kit's elements built then are thrown away).
      */
-    appRoute?: (route: string, person: SeedPerson) => ReactElement | null
+    appRoute?: (route: string, person: SeedPerson, at: DemoShellAppRouteContext) => ReactElement | null
+    /**
+     * Where the shell's own links to the account pages lead, as hash routes (a leading `#/` is optional): the user menu's
+     * profile and security, the step-up's "set one up" link, the profile's link to security and the bell's link to a
+     * copy that is ready. Left out, they lead to SSSB's `profile` and `security`. Point one at a page of your own that
+     * `appRoute` answers. The security page is known by its route's path and the query values it names, so account tabs
+     * told apart by a query are different pages. A session pending a second factor is still sent to `security`, the
+     * shell's bare page.
+     */
+    routes?: { profile?: string | undefined; security?: string | undefined }
     /**
      * Where the bell leads for a notification of the app's own kinds: a hash link, `null` for none, or `undefined` to
      * leave the kind to SSSB (a held erasure, a copy that is ready). The server's bell takes the same answer from the
@@ -133,8 +196,31 @@ export interface DemoShellProps {
  */
 const KIT_ROUTES = ['dashboard', 'profile', 'security', 'org', 'personal-data', AUDIT_ROUTE, 'personal-data/held/:id']
 
+/** A route as `routes` gives it, without a leading `#/` or `/` (anchored, so it removes one prefix at most). */
+const routeOf = (given: string | undefined, fallback: string) => given?.replace(/^#?\/?/, '') || fallback
+
+/** Whether `route` is the page at `address`: its path, and each query value the address names (an account tab, say). */
+function isPage(address: string, route: string): boolean {
+    const queryAt = address.indexOf('?')
+    const match = matchHashRoute(queryAt === -1 ? address : address.slice(0, queryAt), route)
+    if (match === null) return false
+    const named = new URLSearchParams(queryAt === -1 ? '' : address.slice(queryAt + 1))
+    return [...named].every(([key, value]) => match.search.get(key) === value)
+}
+
 /** The twin of the age the showcase's endpoint and invitation routes ask for. */
 const GRANT_STEP_UP_MINUTES = 10
+
+/** The app's signed-out screen, rendered as a component of its own so that it may use hooks. */
+function SignedOutSlot({
+    render,
+    at,
+}: {
+    render: NonNullable<DemoShellProps['signedOut']>
+    at: Parameters<NonNullable<DemoShellProps['signedOut']>>[0]
+}) {
+    return <>{render(at)}</>
+}
 
 export function DemoShell({
     world,
@@ -145,15 +231,19 @@ export function DemoShell({
     dashboard,
     extraTabs,
     appName,
+    homeHref = '#/',
     legal,
+    signedOut,
     frame,
     appRoute,
+    routes,
     notificationHref,
     coachmark,
     mailFrom,
 }: DemoShellProps) {
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
+    const tAuth = useTranslations('auth')
     const tOrg = useTranslations('org')
     const tActivity = useTranslations('auditList')
     // An invitation the step-up refused: the world did not run, so it has no error of its own to show.
@@ -166,8 +256,10 @@ export function DemoShell({
     // a route they ask for meanwhile is where they are going once they have signed in again.
     const pending = person !== null && world.pendingSecondFactor
     const personId = person?.id ?? ''
+    const profileRoute = routeOf(routes?.profile, 'profile')
+    const securityRoute = routeOf(routes?.security, 'security')
     // The demo has no server to answer a step-up, so the sensitive action's call answers it here.
-    const stepUp = useSecondFactorStepUp(world.secondFactorClient, { securityHref: '#/security' })
+    const stepUp = useSecondFactorStepUp(world.secondFactorClient, { securityHref: `#/${securityRoute}` })
     /** The twin of a route that asks for a recent second factor before it grants something: refused rejects. */
     const granting = async (grant: () => unknown) => {
         const answered = await stepUp.run(async () => {
@@ -190,22 +282,35 @@ export function DemoShell({
         const requested = () => window.location.hash.replace(/^#\/?/, '')
         const elsewhere = (wanted: string) =>
             matchHashRoute('security', wanted) === null && matchHashRoute('accept-invite/:id', wanted) === null
+        // The app's own security page (`routes.security`) is sent to the bare one too, but is not where they were going:
+        // the way on from the security page would lead back to it.
+        const onTheWay = (wanted: string) => wanted !== '' && !isPage(securityRoute, wanted)
         const keep = () => {
             const wanted = requested()
             if (leaving.current || !elsewhere(wanted)) return
-            if (wanted !== '') setAsked({ personId, route: wanted })
+            if (onTheWay(wanted)) setAsked({ personId, route: wanted })
             go('security')
         }
         const first = requested()
         if (elsewhere(first)) {
             // Where they were going when the session turned out to be pending (a route they signed in at, say).
-            // eslint-disable-next-line react-hooks/set-state-in-effect -- read from the hash, which React does not hold
-            if (first !== '' && first !== 'dashboard') setAsked({ personId, route: first })
+            if (first !== 'dashboard' && onTheWay(first)) setAsked({ personId, route: first })
             go('security')
         }
         window.addEventListener('hashchange', keep)
         return () => window.removeEventListener('hashchange', keep)
-    }, [pending, personId])
+    }, [pending, personId, securityRoute])
+    // Where a person this session saw pending was going, kept for the security page they pass their factor on. A frame
+    // appears around that page once the session counts, which mounts the screen again; this keeps its way on.
+    const onSecurityPage = path === 'security' || isPage(securityRoute, route)
+    const [passed, setPassed] = useState<{ personId: string; route: string } | null>(null)
+    if (pending && (passed?.personId !== personId || passed.route !== destination)) {
+        setPassed({ personId, route: destination })
+    } else if (!pending && passed !== null && (passed.personId !== personId || !onSecurityPage)) {
+        setPassed(null)
+    }
+    const continueTo =
+        !pending && passed !== null && passed.personId === personId && onSecurityPage ? `#/${passed.route}` : undefined
     // A person who signed in again to finish is sent on to where they were going, wherever the sign-in landed them.
     const returning = useRef<{ personId: string; route: string } | null>(null)
     useEffect(() => {
@@ -259,6 +364,67 @@ export function DemoShell({
         },
     })
 
+    /** The shell's own account screens for this person, bound to the world: its routes' screens, and `appRoute`'s kit. */
+    const kitFor = (who: SeedPerson): DemoShellKit => ({
+        // Keyed by person: the screen starts from the state it is given, so another person gets a screen of their own.
+        security: (options = {}) => (
+            <SecurityScreen
+                key={who.id}
+                client={world.secondFactorClient}
+                initial={world.secondFactorState}
+                homeHref="#/dashboard"
+                {...(continueTo === undefined ? {} : { continueTo })}
+                {...options}
+            />
+        ),
+        profile: (options = {}) => (
+            <ProfileScreen
+                initial={{ name, locale }}
+                secondFactor={world.secondFactorState}
+                onSecurity={() => go(securityRoute)}
+                email={who.email}
+                locales={[...LOCALES]}
+                onSave={async (values) => {
+                    world.saveProfile({ name: values.name })
+                    onLocaleChange(values.locale as Locale)
+                }}
+                extraSection={
+                    <>
+                        <NotificationPrefsSection
+                            prefs={world.notifPrefs[`${who.id}:${activeOrgSlug}`] ?? []}
+                            onToggle={async (kind, channel, enabled) => world.toggleNotifPref(kind, channel, enabled)}
+                        />
+                        <AcceptancesSection
+                            acceptances={world.acceptances
+                                .filter((x) => x.userId === who.id)
+                                .map((x) => {
+                                    const a = world.agreements.find((ag) => ag.id === x.agreementId)
+                                    return {
+                                        agreementId: x.agreementId,
+                                        title: a?.title ?? x.agreementId,
+                                        kind: a?.kind ?? '',
+                                        version: x.version,
+                                        acceptedAt: x.acceptedAt,
+                                    }
+                                })
+                                .sort((a, b) => b.acceptedAt.localeCompare(a.acceptedAt))}
+                        />
+                        {pd.selfView ? (
+                            <YourDataSection
+                                view={pd.selfView}
+                                onRequestExport={pd.requestExport}
+                                onDownload={pd.downloadExport}
+                                onRequestErase={pd.requestErase}
+                                onCancelErase={pd.cancelErase}
+                            />
+                        ) : null}
+                    </>
+                }
+                {...options}
+            />
+        ),
+    })
+
     /**
      * The route a person signing in at this one lands on: the route itself when the shell renders it (one of SSSB's,
      * or one the app's `appRoute` answers), the twin of the server's `signin?returnTo=`; otherwise the dashboard.
@@ -269,12 +435,26 @@ export function DemoShell({
         const picked = world.allPeople.find((p) => p.id === personId)
         if (!picked || !appRoute) return undefined
         try {
-            return (appRoute(route, picked) ?? null) === null ? undefined : route
+            // The team the sign-in lands them in: their first, as the world's sign-in sets it.
+            const at = { activeOrg: picked.memberships[0]?.orgSlug ?? '', kit: kitFor(picked) }
+            return (appRoute(route, picked, at) ?? null) === null ? undefined : route
         } catch {
             // An app route that cannot answer for a person not yet signed in: the dashboard, as for any other route.
             return undefined
         }
     }
+
+    /** The sign-in the app's `signedOut` screen asked a person with an authenticator app for: the code is still to come. */
+    const [codeStep, setCodeStep] = useState<{
+        personId: string
+        route: string
+        factors: readonly [SecondFactor, ...SecondFactor[]]
+        /** Too many wrong codes: the world refuses every code now, which the step's own error would not say. */
+        lockedOut?: boolean
+    } | null>(null)
+    // It belongs to the route it was asked at, and to nobody being signed in: anything else drops it, so it is not shown
+    // again by a later visit to the route (a state change while rendering, which React re-renders at once).
+    if (codeStep !== null && (person !== null || codeStep.route !== route)) setCodeStep(null)
 
     const signInScreen = (
         <SignInScreen
@@ -326,7 +506,57 @@ export function DemoShell({
             )
         }
 
-        if (!person) return signInScreen
+        if (!person) {
+            if (!signedOut || path === 'signin') return signInScreen
+            if (codeStep) {
+                return (
+                    <SignInScreen
+                        legal={legal}
+                        body={
+                            <Stack gap="sm">
+                                {codeStep.lockedOut ? (
+                                    <Text size="sm" c="red.8" role="alert" data-testid="picker-too-many-attempts">
+                                        {tAuth('pickerTooManyAttempts')}
+                                    </Text>
+                                ) : null}
+                                <SecondFactorStep
+                                    key={codeStep.personId}
+                                    factors={codeStep.factors}
+                                    // The simulated world offers an authenticator and backup codes, neither of which is sent.
+                                    onSend={() => Promise.resolve(false)}
+                                    onVerify={async (kind, code) => {
+                                        const result = await world.verifySignIn(
+                                            codeStep.personId,
+                                            kind,
+                                            code,
+                                            returnTo(codeStep.personId),
+                                        )
+                                        // The step stays, with the notice the picker shows, and the person can go back.
+                                        if (result === 'too-many-attempts')
+                                            setCodeStep({ ...codeStep, lockedOut: true })
+                                        return result === true
+                                    }}
+                                    onBack={() => setCodeStep(null)}
+                                />
+                            </Stack>
+                        }
+                    />
+                )
+            }
+            return (
+                <SignedOutSlot
+                    render={signedOut}
+                    at={{
+                        route,
+                        signIn: (pickedId) => {
+                            const challenge = world.signIn(pickedId, returnTo(pickedId))
+                            const [first, ...rest] = challenge ? challenge.secondFactor : []
+                            if (first) setCodeStep({ personId: pickedId, route, factors: [first, ...rest] })
+                        },
+                    }}
+                />
+            )
+        }
         // Before the gates and every screen of the app's: nothing but the security screen is theirs yet.
         if (pending) {
             return (
@@ -385,69 +615,18 @@ export function DemoShell({
                 />
             )
         }
+        const kit = kitFor(person)
+        const at = { activeOrg: activeOrgSlug, kit }
         switch (activity ? 'org' : path) {
             case 'signin':
                 return welcome
             case 'dashboard':
                 return dashboard(person)
+            // The app is asked first for the account pages, which its page may hold the shell's screen in.
             case 'security':
-                // Keyed by person: the screen starts from the state it is given, so another person gets a screen of their own.
-                return (
-                    <SecurityScreen
-                        key={person.id}
-                        client={world.secondFactorClient}
-                        initial={world.secondFactorState}
-                        homeHref="#/dashboard"
-                    />
-                )
+                return appRoute?.(route, person, at) ?? kit.security()
             case 'profile':
-                return (
-                    <ProfileScreen
-                        initial={{ name, locale }}
-                        secondFactor={world.secondFactorState}
-                        onSecurity={() => go('security')}
-                        email={person.email}
-                        locales={[...LOCALES]}
-                        onSave={async (values) => {
-                            world.saveProfile({ name: values.name })
-                            onLocaleChange(values.locale as Locale)
-                        }}
-                        extraSection={
-                            <>
-                                <NotificationPrefsSection
-                                    prefs={world.notifPrefs[`${person.id}:${activeOrgSlug}`] ?? []}
-                                    onToggle={async (kind, channel, enabled) =>
-                                        world.toggleNotifPref(kind, channel, enabled)
-                                    }
-                                />
-                                <AcceptancesSection
-                                    acceptances={world.acceptances
-                                        .filter((x) => x.userId === person.id)
-                                        .map((x) => {
-                                            const a = world.agreements.find((ag) => ag.id === x.agreementId)
-                                            return {
-                                                agreementId: x.agreementId,
-                                                title: a?.title ?? x.agreementId,
-                                                kind: a?.kind ?? '',
-                                                version: x.version,
-                                                acceptedAt: x.acceptedAt,
-                                            }
-                                        })
-                                        .sort((a, b) => b.acceptedAt.localeCompare(a.acceptedAt))}
-                                />
-                                {pd.selfView ? (
-                                    <YourDataSection
-                                        view={pd.selfView}
-                                        onRequestExport={pd.requestExport}
-                                        onDownload={pd.downloadExport}
-                                        onRequestErase={pd.requestErase}
-                                        onCancelErase={pd.cancelErase}
-                                    />
-                                ) : null}
-                            </>
-                        }
-                    />
-                )
+                return appRoute?.(route, person, at) ?? kit.profile()
             case 'personal-data':
                 // The operators' page; anyone else is sent to the dashboard, as the server's page does.
                 return pd.isOperator ? <PersonalDataOperatorsRoute data={pd} /> : dashboard(person)
@@ -524,7 +703,7 @@ export function DemoShell({
                 )
             }
             default:
-                return appRoute?.(route, person) ?? welcome
+                return appRoute?.(route, person, at) ?? welcome
         }
     })()
 
@@ -534,14 +713,13 @@ export function DemoShell({
             return `#/personal-data/held/${encodeURIComponent((item.payload as { requestId: string }).requestId)}`
         }
         // A copy that is ready is downloaded from the profile, as the app's own bell links it.
-        return item.kind === 'personal-data.export-ready' ? '#/profile' : null
+        return item.kind === 'personal-data.export-ready' ? `#/${profileRoute}` : null
     }
-    // The pages a frame wraps: a signed-in person's. The app's frame leaves out what the server serves outside its
-    // protected layout: the welcome screen (the welcome route, sign-in, and a route that is no page, as the server's
-    // not-found page is), accepting an invitation, and security, which a session pending a second factor must reach and
-    // which must not remount when that session passes one. The shell's own frame keeps the header it always showed there.
-    const outsideProtected =
-        screen === welcome || path === 'security' || matchHashRoute('accept-invite/:id', route) !== null
+    // The pages a frame wraps: a signed-in person's whose session counts. The app's frame leaves out what the server
+    // serves outside its protected layout: the welcome screen (the welcome route, sign-in, and a route that is no page, as
+    // the server's not-found page is) and accepting an invitation. The security page is framed once the session counts,
+    // as the server's `(account)` layout frames it; a pending session gets it bare, never remounted while pending.
+    const outsideProtected = screen === welcome || matchHashRoute('accept-invite/:id', route) !== null
     const framed = person !== null && !pending && (frame === undefined || !outsideProtected)
     const demoBanner = world.demoBannerOn ? <DemoBanner /> : null
     const advisory =
@@ -553,6 +731,7 @@ export function DemoShell({
         framed && person !== null
             ? {
                   appName,
+                  homeHref,
                   tenantName: tenant.name,
                   bell: (
                       <NotificationBell
@@ -604,8 +783,8 @@ export function DemoShell({
                   userMenu: (
                       <UserMenu
                           user={{ name, email: person.email }}
-                          onProfile={() => go('profile')}
-                          onSecurity={() => go('security')}
+                          onProfile={() => go(profileRoute)}
+                          onSecurity={() => go(securityRoute)}
                           onSignOut={world.signOut}
                       />
                   ),
@@ -633,6 +812,7 @@ export function DemoShell({
                 <AppHeader
                     tenantName={parts.tenantName}
                     appName={parts.appName}
+                    homeHref={parts.homeHref}
                     bell={parts.bell}
                     nav={parts.nav}
                     controls={

@@ -2,9 +2,10 @@ import { MantineProvider } from '@mantine/core'
 import { loadAppMessages } from '@sssb/app-config/messages'
 import { people } from '@sssb/app-config/seed'
 import { NextIntlClientProvider } from 'next-intl'
-import { act } from 'react'
+import { act, type ComponentType } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
+import type { AppFrameProps } from '../components/app-frame'
 import { totpCode } from '../core/totp'
 import enFramework from '../i18n/messages/en.json'
 import { mergeMessages } from '../i18n/messages'
@@ -26,10 +27,22 @@ afterEach(() => {
     window.location.hash = ''
 })
 
-async function mount(options: DemoWorldOptions = {}) {
+/** An app's page frame, around the page: enough to see whether a page is framed. */
+function Frame({ userMenu, children }: AppFrameProps) {
+    return (
+        <div data-testid="frame">
+            {userMenu}
+            {children}
+        </div>
+    )
+}
+
+async function mount(options: DemoWorldOptions = {}, frame?: ComponentType<AppFrameProps>) {
     const messages = mergeMessages(enFramework, await loadAppMessages('en'))
     const world = {} as { current: World }
     function Harness() {
+        // The test reads the world the harness rendered with, as the other shell tests do.
+        // eslint-disable-next-line react-hooks/immutability
         world.current = useDemoWorld(options)
         return (
             <DemoShell
@@ -41,6 +54,7 @@ async function mount(options: DemoWorldOptions = {}) {
                 dashboard={() => <p data-testid="dashboard" />}
                 extraTabs={[]}
                 appName="Fixture"
+                {...(frame ? { frame } : {})}
             />
         )
     }
@@ -192,5 +206,64 @@ describe('the static demo with a required second factor', () => {
         await enrol(world)
         await run(() => world.current.selectPerson(`person:${PERSON}`))
         expect(world.current.pendingSecondFactor).toBe(false)
+    })
+
+    it('keeps the way on when the frame appears around the security page as the code is taken', async () => {
+        const { world, there, byId, press, typeCode } = await mount({ secondFactor: 'all' }, Frame)
+        await run(() => world.current.signIn(PERSON))
+        await run(() => void (window.location.hash = '#/profile'))
+        expect(window.location.hash).toBe('#/security')
+        expect(there('frame')).toBe(false)
+        const pendingScreen = byId('security-screen')
+        await press('security-set-up')
+        const secret = byId('security-secret')!.textContent!.trim()
+        const field = byId('security-code') as HTMLInputElement
+        await run(() => {
+            Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(
+                field,
+                totpCode(secret, Date.now()),
+            )
+            field.dispatchEvent(new Event('input', { bubbles: true }))
+        })
+        await run(() => field.form!.dispatchEvent(new Event('submit', { bubbles: true, cancelable: true })))
+        // While pending, the page is the same screen throughout: its backup codes are never lost to a remount.
+        expect(there('security-backup-codes')).toBe(true)
+        expect(byId('security-screen')).toBe(pendingScreen)
+        await press('security-backup-saved')
+        await press('security-done')
+        await press('security-verify')
+        await typeCode(totpCode(secret, Date.now() + 30_000))
+        expect(world.current.pendingSecondFactor).toBe(false)
+        // The frame is there now, around a screen mounted again, and the screen still offers the way on.
+        expect(there('frame')).toBe(true)
+        expect(byId('frame')!.querySelector('[data-testid="security-screen"]')).not.toBeNull()
+        expect(byId('security-continue')?.getAttribute('href')).toBe('#/profile')
+        // The keyboard's place is the new screen's heading, not the page's body, which the old screen's field left.
+        expect(document.activeElement?.tagName).toBe('H1')
+        expect(byId('frame')!.contains(document.activeElement)).toBe(true)
+        // Once the person leaves the page, it is forgotten: a later visit offers no Continue.
+        await run(() => void (window.location.hash = '#/dashboard'))
+        await run(() => void (window.location.hash = '#/security'))
+        expect(there('security-continue')).toBe(false)
+        expect(there('security-home')).toBe(true)
+    })
+
+    it("never hands one person's way on to another who is shown the security page next", async () => {
+        const other = people[1]!.id
+        const { world, there } = await mount({ secondFactor: { some: { people: (p) => p.userId === PERSON } } }, Frame)
+        // The other person was last on the security page, so the Simulator returns them there.
+        await run(() => world.current.selectPerson(`person:${other}`))
+        await run(() => void (window.location.hash = '#/security'))
+        await run(() => world.current.selectPerson(`person:${PERSON}`))
+        expect(world.current.pendingSecondFactor).toBe(true)
+        await enrol(world)
+        await run(() => world.current.selectPerson(`person:${PERSON}`))
+        expect(world.current.pendingSecondFactor).toBe(false)
+        expect(there('security-continue')).toBe(true)
+        await run(() => world.current.selectPerson(`person:${other}`))
+        expect(world.current.person?.id).toBe(other)
+        expect(window.location.hash).toBe('#/security')
+        expect(there('security-screen')).toBe(true)
+        expect(there('security-continue')).toBe(false)
     })
 })

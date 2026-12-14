@@ -3,7 +3,7 @@
 import { useReverification, useSession, useUser } from '@clerk/nextjs'
 import { isClerkAPIResponseError } from '@clerk/nextjs/errors'
 import { useEffect, useMemo, useRef } from 'react'
-import { SecurityScreen } from '../../components/auth/security-screen'
+import { SecurityScreen, type SecurityScreenProps } from '../../components/auth/security-screen'
 import { hasSecondFactor, secondFactorState, type SecondFactorState } from '../../core/second-factor'
 import type {
     AuthenticatorKey,
@@ -63,13 +63,14 @@ import type {
 export function RealSecurityScreen({
     initial,
     onChanged,
+    ...screen
 }: {
     /** The signed-in user's `secondFactor`; left out, the screen opens on no factor (`SecurityScreen`). */
     initial?: SecondFactorState | undefined
     onChanged?: () => void
-}) {
+} & Omit<SecurityScreenProps, 'client' | 'initial' | 'onChanged'>) {
     const client = useRealSecondFactorClient()
-    return <SecurityScreen client={client} initial={initial} {...(onChanged ? { onChanged } : {})} />
+    return <SecurityScreen client={client} initial={initial} {...(onChanged ? { onChanged } : {})} {...screen} />
 }
 
 /**

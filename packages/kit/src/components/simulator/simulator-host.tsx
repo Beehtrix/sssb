@@ -24,6 +24,7 @@ import { NOTIFICATION_CHANNELS_IN_USE } from '../../core/notifications'
 import { resolveWorldStart } from '../../core/presets'
 import { sameOriginPath } from '../../core/same-origin-path'
 import { useTours } from '../../demo-static/tour/use-tours'
+import { installActorLogFrames } from './actor-log-frames'
 import type { ScrubResult } from './errors-app'
 import type { InboundComposeInput } from './inbound-app'
 import type { DevTickerLike } from './jobs-app'
@@ -253,6 +254,9 @@ export function SimulatorHost({
     const snapshotsTickets = useTickets()
     const flagsTickets = useTickets()
     const agreementsTickets = useTickets()
+    // This host mounts each actor in a frame of its own page, so a tour's actor card hears the frames' logs, and they
+    // hear its hold, through the bus's frame transport.
+    useEffect(() => installActorLogFrames(), [])
     // The app's tours (`@sssb/app-config/tours`, read by the engine itself). A tour's starting world resolves the same
     // way on every host (`resolveWorldStart`): a reset, a registered demo preset, or here a saved snapshot. Each reloads
     // the page, and the engine's resume marker carries the tour across it.

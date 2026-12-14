@@ -26,7 +26,7 @@ const CREW = 'fixture-crew'
 const STEWARD = 'fixture-steward'
 
 /** A sidebar layout: the nav and the team switcher at the side, the rest across the top. */
-function SidebarFrame({ appName, tenantName, nav, bell, orgSwitcher, userMenu, children }: AppFrameProps) {
+function SidebarFrame({ appName, homeHref, tenantName, nav, bell, orgSwitcher, userMenu, children }: AppFrameProps) {
     return (
         <div data-testid="frame">
             <aside data-testid="frame-sidebar">
@@ -34,7 +34,9 @@ function SidebarFrame({ appName, tenantName, nav, bell, orgSwitcher, userMenu, c
                 {orgSwitcher}
             </aside>
             <header data-testid="frame-top">
-                <span data-testid="frame-app-name">{appName}</span>
+                <span data-testid="frame-app-name">
+                    {homeHref === undefined ? appName : <a href={homeHref}>{appName}</a>}
+                </span>
                 <span data-testid="active-tenant">{tenantName}</span>
                 {bell}
                 {userMenu}
@@ -59,6 +61,7 @@ interface Mount {
     frame?: boolean
     appRoute?: boolean | ((route: string) => ReactElement | null)
     notificationHref?: (item: NotificationItem) => string | null | undefined
+    homeHref?: string
     options?: DemoWorldOptions
 }
 
@@ -68,7 +71,7 @@ afterEach(() => {
     window.location.hash = ''
 })
 
-async function mount({ frame = true, appRoute = true, notificationHref, options = {} }: Mount = {}) {
+async function mount({ frame = true, appRoute = true, notificationHref, homeHref, options = {} }: Mount = {}) {
     const messages = mergeMessages(enFramework, await loadAppMessages('en'))
     const world = {} as { current: World }
     function Harness() {
@@ -88,6 +91,7 @@ async function mount({ frame = true, appRoute = true, notificationHref, options 
                 {...(frame ? { frame: SidebarFrame } : {})}
                 {...(appRoute ? { appRoute: appRoute === true ? itemRoute : appRoute } : {})}
                 {...(notificationHref ? { notificationHref } : {})}
+                {...(homeHref === undefined ? {} : { homeHref })}
             />
         )
     }
@@ -178,7 +182,7 @@ describe("DemoShell's app frame", () => {
     it('leaves out what the server serves outside its protected layout', async () => {
         const { world, there } = await mount()
         await run(() => world.current.signIn(CREW))
-        for (const outside of ['#/', '#/signin', '#/security', '#/accept-invite/none', '#/no-such-page']) {
+        for (const outside of ['#/', '#/signin', '#/accept-invite/none', '#/no-such-page']) {
             await route(outside)
             expect(there('frame'), outside).toBe(false)
         }
@@ -186,6 +190,20 @@ describe("DemoShell's app frame", () => {
         await run(() => world.current.signOut())
         await route('#/dashboard')
         expect(there('frame')).toBe(false)
+    })
+
+    it('frames the security page once the session counts, and leaves it bare while it is pending', async () => {
+        const counted = await mount()
+        await run(() => counted.world.current.signIn(CREW))
+        await route('#/security')
+        expect(counted.framed('security-screen')).toBe(true)
+        for (const unmount of unmounts.splice(0)) act(unmount)
+
+        const pending = await mount({ options: { secondFactor: 'all' } })
+        await run(() => pending.world.current.signIn(CREW))
+        expect(window.location.hash).toBe('#/security')
+        expect(pending.there('security-pending-lead')).toBe(true)
+        expect(pending.there('frame')).toBe(false)
     })
 
     it('gives a signed-in person a way back from the security page, as the server does', async () => {
@@ -213,6 +231,47 @@ describe("DemoShell's app frame", () => {
     })
 })
 
+describe("DemoShell's home link (safeinsights/sssb#663)", () => {
+    it("hands the frame the welcome route as home, and the app's own address when it gives one", async () => {
+        const { world, byId } = await mount()
+        await run(() => world.current.signIn(CREW))
+        expect(byId('frame-app-name')?.querySelector('a')?.getAttribute('href')).toBe('#/')
+        for (const unmount of unmounts.splice(0)) act(unmount)
+
+        const other = await mount({ homeHref: '#/dashboard' })
+        await run(() => other.world.current.signIn(CREW))
+        expect(other.byId('frame-app-name')?.querySelector('a')?.getAttribute('href')).toBe('#/dashboard')
+    })
+
+    it("links the name of the shell's own header home too, when the app has no frame", async () => {
+        const { world, page } = await mount({ frame: false })
+        await run(() => world.current.signIn(CREW))
+        const name = page().querySelector('[data-sssb-app-header] [data-part="appName"] a')
+        expect(name?.getAttribute('href')).toBe('#/')
+        expect(name?.textContent).toBe('Fixture')
+        for (const unmount of unmounts.splice(0)) act(unmount)
+
+        const other = await mount({ frame: false, homeHref: '#/dashboard' })
+        await run(() => other.world.current.signIn(CREW))
+        expect(other.page().querySelector('[data-sssb-app-header] [data-part="appName"] a')?.getAttribute('href')).toBe(
+            '#/dashboard',
+        )
+    })
+
+    it('leads the name to the welcome route, and the page they were on is still theirs', async () => {
+        const { world, byId, there } = await mount()
+        await run(() => world.current.signIn(CREW))
+        await route('#/org')
+        await run(() => byId('frame-app-name')?.querySelector('a')?.click())
+        expect(window.location.hash).toBe('#/')
+        expect(there('welcome')).toBe(true)
+        // Back to the page they were on, as the Simulator's People tab does (safeinsights/sssb#662).
+        await run(() => world.current.selectPerson(`person:${STEWARD}`))
+        await run(() => world.current.selectPerson(`person:${CREW}`))
+        expect(window.location.hash).toBe('#/org')
+    })
+})
+
 describe("DemoShell's app routes", () => {
     it('renders an app page by its params, and its not-found screen for a missing record', async () => {
         const { world, there } = await mount()
@@ -226,14 +285,17 @@ describe("DemoShell's app routes", () => {
         expect(there('welcome')).toBe(true)
     })
 
-    it("asks SSSB's routes first, query or not", async () => {
+    it("asks SSSB's routes first, query or not, but for the account pages", async () => {
         const { world, there } = await mount({ frame: false, appRoute: () => <p data-testid="catch-all" /> })
         await run(() => world.current.signIn(CREW))
-        for (const hash of ['#/profile', '#/profile?from=menu']) {
+        for (const hash of ['#/org', '#/org?from=menu']) {
             await route(hash)
-            expect(there('your-data'), hash).toBe(true)
+            expect(there('member-table'), hash).toBe(true)
             expect(there('catch-all'), hash).toBe(false)
         }
+        // `profile` and `security` are the app's to answer first (shell-account.test.tsx).
+        await route('#/profile')
+        expect(there('catch-all')).toBe(true)
     })
 
     it('lands a person who signs in at a page on that page, and anywhere else on the dashboard', async () => {

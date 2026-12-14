@@ -52,6 +52,18 @@
         "changeFailed": "That change didn't stick — the ticket may have moved on. Reload to see where it is.",
         "loadMore": "Show older tickets"
     },
+    "ticketPage": {
+        "back": "Back to the queue",
+        "statusLine": "Status: {status}",
+        "assigneeLine": "Assigned to: {who}",
+        "assigned": "A team member",
+        "notFoundTitle": "No such ticket",
+        "notFoundBody": "This team has no ticket with that address. It may belong to another team, or it may have been deleted."
+    },
+    "account": {
+        "title": "Your account",
+        "lead": "Sign-in and second-factor settings for your account."
+    },
     "jobs": {
         "exportTitle": "Export the queue",
         "exportHint": "Export this team's tickets to a CSV file. The export runs in the background and its progress shows below.",

@@ -3,6 +3,7 @@
 import { useRouter } from 'next/navigation'
 import { useMemo } from 'react'
 import { simulatedSecondFactorClient } from '@sssb/kit/adapters/fake/second-factor-client'
+import { ACCOUNT_HEADING_ID } from '@/components/account-page'
 import { SecurityScreen } from '@sssb/kit/components/auth/security-screen'
 import type { SecondFactorState } from '@sssb/kit/core/second-factor'
 
@@ -14,10 +15,13 @@ import type { SecondFactorState } from '@sssb/kit/core/second-factor'
 export function SecurityGlue({
     initial,
     returnTo,
+    continueTo,
     locale,
 }: {
     initial?: SecondFactorState | undefined
     returnTo?: string | undefined
+    /** For a person who is signed in: where they were going (a path on this origin), offered as Continue. */
+    continueTo?: string | undefined
     locale: string
 }) {
     const router = useRouter()
@@ -43,6 +47,8 @@ export function SecurityGlue({
             initial={initial}
             onChanged={() => router.refresh()}
             pending={pending}
+            continueTo={continueTo}
+            headingId={ACCOUNT_HEADING_ID}
             homeHref={`/${locale}/dashboard`}
         />
     )

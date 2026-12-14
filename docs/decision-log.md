@@ -14296,6 +14296,129 @@ hygiene, and size. Every finding was checked against the code before anything ch
     - The tour's remaining accessibility and motion leftovers (#658).
     - A written rule for the showcase's demo budget (#659).
 
+## The header's name links home, and the demo takes the app's signed-out screen (2026-12-13, `demo-layout/s3-home-signed-out`)
+
+Slice S3 of `int-demo-layout` (safeinsights/sssb#662, #663, #125). The maintainer approved the plan, J6 included: the starter's header
+name links home on both hosts, `#/` in the demo and the dashboard on the server.
+
+- **#662, the welcome route keeps the remembered page.** The continuity effect in `world.ts` keeps the remembered route
+  while the route is `''` or `signin` (queries ignored), and still updates the team. A person who has no remembered
+  route is stored with `dashboard`. The effect used to store the route itself, `signin` for the sign-in route and `dashboard` for
+  the welcome route.
+    - Rejected: not storing at all on those routes. The team would then stop following the person while they are on the
+      welcome screen, and a switch back would land on a team they had left.
+- **#663, the link sits inside the `appName` part.** `AppHeader` wraps the name in an `a` inside its existing `span`, with
+  `color: inherit` and no underline set inline, so the link looks as the name did. Its accessible name is the name's own
+  text, or `homeLabel`, which has no default, since one framework catalog cannot name two products.
+    - Rejected: making the part itself the anchor. It changes the tag of a part an app may select, and `bare` and `styles`
+      on `appName` would then style a link.
+    - Rejected: a new `appNameLink` part. More public API for what `appName`'s own class and styles already reach.
+- **#663, the demo's default home is `#/`** (J6), and it applies to the shell's own header too, the one an app with no
+  `frame` shows: both headers lead the same way. `DemoShell`'s `homeHref` changes it. Rejected: the dashboard in the demo,
+  which matches the server but gives the welcome screen, the demo's front door, no way back from the header.
+- **#125, `signedOut` is rendered as a component, not called.** The prop's type is the plan's, a function returning
+  `ReactNode`, but the shell renders it through a small component, so the app's function may use hooks. Called inline in
+  `DemoShell`'s render, a hook in it would join `DemoShell`'s own hooks and change their order when a person signs in.
+- **#125, the code step is the shell's own, in place.** `signIn(personId)` calls the world's `signIn` through `returnTo`. A
+  person with an authenticator app gets a `SecondFactorStep` inside `SignInScreen`, with the route unchanged, and `verifySignIn`
+  lands them on `returnTo`'s route. The step's back button returns to the app's screen. A wrong code and too many wrong
+  codes both read as a wrong code and leave the step open.
+    - Rejected: returning to the picker with its lock-out notice, as the `PeoplePicker` does. The picker is not on this
+      route, and the app's screen cannot be asked to show a notice it was never told about.
+    - Rejected: handing the app the challenge to render. Every app would then rebuild the second step, which is the shell's
+      own and has its own tests.
+- **#125, the step belongs to the route it was asked at.** It is dropped when the route changes or a person is signed in,
+  by adjusting state during render. Left in place it would come back on a later visit to the route.
+- **#125, the app's screen has no frame.** It is shown where the shell shows the picker, which the frame never wraps, as
+  the server's sign-in page sits outside the protected layout.
+- **#125 closes with `signedOut` only.** The chrome override is `frame` (0.24.0, #514), and the narrower picker is
+  superseded by `signedOut`. `#/signin` keeps every seeded person by design.
+- **The showcase gets a server page-frame spec.** It had a static page-frame spec only, and the plan puts the header's
+  link check in each app's page-frame spec on both hosts. `apps/showcase/tests/e2e/page-frame.spec.ts` is new, with the check
+  in `apps/showcase/tests/page-frame.ts`, which both of the showcase's specs call.
+
+### Review round 1 of the same slice (2026-12-13)
+
+An independent code review found nothing at MEDIUM or above, and four low findings.
+
+- **Fixed: the lockout.** After too many wrong codes the world refuses every code, so the step's single generic error would
+  have kept saying "didn't work", even for the right one. The step now shows the picker's own lockout notice above it
+  and stays open. The step's own button still goes back to the app's screen.
+- **Fixed: the underline.** The link's `text-decoration: none` is inline, so an app's hover or focus underline could not
+  beat it. It is set only while the `appName` part has its look: a `bare` name leaves it to the app's rules.
+- **Left as it is: a stale `signIn`.** `signIn` captures the route of the render that handed it out, and the app's screen
+  stays mounted when the route moves. An app that calls it late signs the person in at the older route (or the dashboard,
+  where the shell cannot show it), and a code step asked for at the older route is dropped at once, since the route has
+  moved. The screen's own state is the app's to keep current.
+- **Left as it is: Back from the code step shows a fresh app screen.** The step takes the screen's place, so the screen's
+  own state is gone. The alternative, keeping the screen mounted but hidden, would leave its focus and its fields live
+  under the step.
+
+## SSSB's page screens embed in an app's page and take its classes by part (2026-12-13, `demo-layout/s1-screen-layout`)
+
+safeinsights/sssb#650, #651, and #543's `continueTo`. The maintainer chose the shape (J1 of the `int-demo-layout` plan):
+one new subpath, `@sssb/kit/components/screen-layout`, with a `ScreenLayout` provider (`embedded`, `classNames`,
+`styles`, `bare`) and the types `ScreenLayoutOptions` and `ScreenPart`; the same keys as props on the six page screens;
+`headingId` per screen; parts named by weight; `bare` for cards only. Decided here:
+
+- **The count is 196, not 195.** The plan counted 194 published subpaths at the branch's base (fc18adf7); counted there,
+  it was already 195, and CLAUDE.md and `docs/adopting-reference.md` said so. The new subpath makes 196, and `parts.ts`
+  makes the internal modules 170. Rejected: nothing; the plan's number was a miscount, and the gate counts.
+- **A button's `data-part` names both its parts**, space-separated: `data-part="button dangerButton"`, selected with
+  `[data-part~="button"]` or `[data-part~="dangerButton"]`. Its classes are both parts' classes, and its inline style is
+  `button`'s, then its weight's. Rejected: `data-part` naming the weight alone (a stylesheet could not select every
+  button by one attribute), and a second attribute for the weight (two names for one idea).
+- **A button's weight follows how it looks today**, so restyling by weight agrees with what Mantine shows: a filled
+  button in the theme's colour is `primaryButton`; a red one, filled or outlined, is `dangerButton` (confirming a
+  member's removal or an invitation's revocation, confirming the authenticator's removal, starting and confirming an
+  erasure, cancelling a request); every other (`default`, `subtle`, `light`) is `secondaryButton`, cancels included, and
+  so is the button that opens a member's removal, which is `default` today. The pending person's "sign in again" is primary when it is filled
+  (their way on) and secondary when it is not. Rejected: a weight by action, which the plan rejected as names that
+  differ on each screen.
+- **`classNames` and `styles` merge part by part; `embedded` and `bare` key by key.** A screen's `classNames.card`
+  replaces `ScreenLayout`'s `classNames.card` and leaves its `primaryButton` in place. Rejected: a prop's whole
+  `classNames` replacing the context's, which would make one screen's single override drop the frame's every class.
+- **`bare` is a boolean**, since only cards have a look it can take away. A bare card gets no `withBorder`, `padding` or
+  `radius`; Mantine's Card stylesheet still gives it its default padding, radius and background, never inline, so an
+  app's `card` class loaded after Mantine's styles replaces them (the apps import `@mantine/core/styles.css` unlayered,
+  so the two tie on specificity). Rejected: `AppHeader`'s `boolean | parts[]`, whose list could only
+  ever hold `card`.
+- **Every screen's root carries `data-part="root"`, embedded or not**, and its cards and buttons their parts, whether
+  or not a key is passed. That adds attributes to every screen's markup and changes nothing else. Rejected: attributes
+  only when a key is set, which would leave a stylesheet that selects `data-part` without a hook on a plain page.
+- **What reads the layout stays internal.** The context, `useScreenParts`, `partProps` (the helper `AppHeader` moves
+  onto in S4b) and the root (`ScreenRoot`) live in the internal `components/parts.ts`; the subpath publishes only
+  `ScreenLayout` and the two types, and each screen's exported `*Props` carries the keys. Rejected: publishing
+  `useScreenParts` for an app's own screens, a hook with no caller yet.
+- **`continueTo` yields to the screen's own pending state.** While the screen holds a pending person's `returnTo`, its
+  Continue goes there; `continueTo` is for a screen that mounts after the session came to count and never held one.
+  `SecurityScreenContext` carries it too, for a host that renders the screen through a component; but
+  `RealPendingSecurityScreen` provides that context itself with only `pending` and `homeHref`, so passing `continueTo`
+  there, and `headingId` and the layout keys through `RealSecurityScreen`, is the real-mode adapters' change, outside
+  this slice (the plan's server slice owns `pending-security-screen.tsx`). The host checks it is a path on its own
+  origin; the screen does not, as it does not for `returnTo`. Rejected: `continueTo` over
+  `returnTo`, when both name where this person was going and the held one is this session's own.
+- **Buttons inside the security screen's steps are not parts yet.** The authenticator set-up, the identity check and
+  the backup-codes panel are their own components (`authenticator-setup.tsx`, `confirm-identity-step.tsx`,
+  `backup-codes-panel.tsx`), outside this slice's files, as are the cards and buttons an app passes in a slot
+  (`OrgScreen`'s `children`, `ProfileScreen`'s `extraSection`). Filed as safeinsights/sssb#695. Rejected: widening the
+  slice's files without the manager.
+- **Nested `ScreenLayout`s merge, and a part given `undefined` is no part given.** A page's own `ScreenLayout` inside
+  its frame's adds to it by the same rule as a screen's props, and `{ card: undefined }` keeps the frame's card class
+  (the part types admit `undefined`, for an app that builds them conditionally). Found by the review. Rejected: an inner
+  provider replacing the outer, which loses the frame's classes to a page that only wants `embedded`.
+- **A whole page's vertical padding is inline structure, not Mantine's `py`.** `py="xl"` was an inline style prop, which
+  Mantine applies after `style`, so `styles.root` could not change it; the root now sets `paddingBlock` to the same
+  value through its `structure`, under `styles.root`. A theme that gives `Container` a default `py` now changes these six
+  screens' padding, where the explicit `py` used to override it; accepted, since that is what such a theme asks for.
+  Found by the review. Rejected: `py={0}` with the inline padding, which would hide a theme's default and add a prop.
+- **Continue from `continueTo` alone does not say the session passed a second factor.** That sentence is true for a
+  person this screen saw pending; a host passes `continueTo` to any signed-in person with a same-origin `returnTo`, who
+  may have no factor at all. Found by the review. Rejected: the sentence whenever a factor is on file, which still
+  claims what this session did, not what the account holds.
+- **Sizes.** Showcase's static demo 1,136,393 of 1,161,000 bytes (+2,262 over the base's 1,134,131), the starter's
+  1,039,353 of 1,130,000 (+2,262 over 1,037,091). No budget raised.
+
 ## The demo's notification email takes its link from its caller (2026-12-13, `tour-fixes/s2-demo-email-action`)
 
 safeinsights/sssb#671: an app's `notificationEmailHtml` was handed `action` (the email's one link) on the server and
@@ -14515,6 +14638,286 @@ statements of this log's own among them:
 - **Migration 0031's entry is `required`**, for an app that machines call: until the database is migrated the new server
   answers each of them a 500. Rejected: a server that tolerates the missing column, which would hide a missed migration
   and needs an error check of its own on each transport.
+
+## The static demo's account pages sit in an app's layout (2026-12-13, `demo-layout/s4b-demo-account`)
+
+safeinsights/sssb#543 (the demo half), #652, #603's team argument, and `AppHeader` on the shared parts helper. The
+maintainer chose the shape (J5 of the `int-demo-layout` plan): `appRoute(route, person, { activeOrg, kit })` with
+`kit.security(opts?)` and `kit.profile(opts?)`, `appRoute` asked first for `profile` and `security` for a signed-in,
+non-pending person, and an explicit `routes` prop; and J4's demo half, a pending person kept on the shell's bare security
+page. Decided here:
+
+- **The shell remembers where a person it saw pending was going only while they stay on the security page.** Once the
+  session counts, the app's frame appears around the page, which mounts the screen again; the shell then passes
+  `continueTo` to the new screen. It forgets on a move to any other page, or for another person, so a later visit to
+  the security page offers no stale Continue. Both the shell's `security` and the app's `routes.security` count as the
+  security page. Rejected: keeping it for the rest of the session (a Continue on every later visit), and leaving the
+  page bare until the person leaves it to spare the remount (the hosts would disagree, and the server's page is framed).
+- **While the session is pending, the screen is never mounted again.** The frame wraps only a session that counts, so
+  the pending page keeps its place through set-up and the backup codes. A test holds the same element across them.
+- **The kit's security screen keeps its "back to the app" link (`homeHref="#/dashboard"`) inside the frame**, as the
+  shell's security page always passed it, and as the server's page keeps it for a signed-in person with no
+  `returnTo`. Rejected: dropping it once framed, which would make the two hosts differ.
+- **At sign-in, `activeOrg` is the picked person's first membership**, the team the world's sign-in lands them in, and
+  `kit` is built for them and thrown away. Every demo person has a membership; the fallback `''` is never reached.
+- **The test of the step-up's link spies on `useSecondFactorStepUp`'s `securityHref`.** The demo's world cannot reach
+  the step-up's "set one up" state for a signed-in person whose session counts (a removed authenticator also forgets the
+  passed factor). Rejected: leaving that one of the four links untested.
+- **The changeset files this as `optional`, with a check.** An `appRoute` that answered every route, rather than `null`
+  for those that are not its own as its contract says, now takes over `profile` and `security`; the changeset says to
+  return `null` for them. Rejected: `required`, since an app that follows the contract does nothing.
+- **Both apps' static `security.spec.ts` lose the step back to the app before signing out.** The page is inside the
+  frame, so its user menu is there; the manager gave this slice that file for it.
+- **A security screen that mounts with `continueTo` and no `pending` takes the focus to its heading**, the app's
+  (`headingId`) or its own, once. The frame's arrival remounts the screen while its identity check's field holds the
+  focus, which then fell to the page's body; the review found it in the built demo. The manager gave this slice
+  `security-screen.tsx` for it. On the server the same holds for a reload with a `returnTo`, where focusing the page's
+  heading is harmless. Rejected: an effect in the shell that finds the heading in the page, which cannot see an app's
+  `headingId`.
+- **What the remount still drops is accepted.** The new screen does not say "This session has passed your second
+  factor": S1 kept that sentence to a screen that saw the person pending, and `continueTo` alone makes no such claim.
+  A person who removes their only factor where one is required goes from the framed page to the bare pending one, which
+  remounts the screen and drops its "removed" notice; the pending page then says what they must do. Rejected: holding
+  the screen at one place across the frame's arrival and departure, which would need the frame to wrap the pending page
+  as well, against the server's `(account)` layout.
+- **`routes` values are taken with or without a leading `#/` or `/`, and the security page is known by the route's
+  path and the query values its address names**: an address with a query still keeps the way on, and account tabs told
+  apart by a query (`account?tab=security`, `account?tab=profile`) are different pages, so the profile tab forgets it.
+  Extra query values on the route do not matter. Found by the review's two rounds. Rejected: comparing the whole route,
+  which a query of the app's own would break.
+- **`partProps` is exported now that `AppHeader` uses it**, with no change to what the header renders: its tests pass
+  unchanged.
+- **Sizes.** Showcase's static demo 1,138,437 of 1,161,000 bytes (+874 over the base's 1,137,563), the starter's
+  1,041,379 of 1,130,000 (+856 over 1,040,523). No budget raised.
+
+## The security page is framed on the server for a person who is signed in (2026-12-13, `demo-layout/s4a-security-framed`)
+
+Slice S4a of `int-demo-layout` (safeinsights/sssb#543, the server half; the demo half is S4b's). The maintainer approved
+J4: the `(account)` layout frames the security page for a person who is signed in on both hosts, a pending session stays
+bare, and a signed-in person who arrives with a same-origin `returnTo` is offered Continue. This changes what a real
+deployment of a generated app serves.
+
+- **The layout frames, and never redirects.** Both apps' `(account)/layout.tsx` render the app's `FrameGlue` when
+  `auth.getCurrentUser()` answers a person, and return the page as it is otherwise. A pending session is nobody to
+  `getCurrentUser()`, so it gets the bare page with no check of its own. The conformance check `second-factor-page` reads
+  the layout and everything it imports at any depth: with a `redirect` added to the starter's shared helper it goes red,
+  and with it removed it goes green.
+    - Rejected: framing in the page itself. The frame would then be a per-page choice, and the next page added under
+      `(account)` would not get one.
+    - Rejected: a client-side frame that appears once the screen sees the session count. It would flash the bare page,
+      and the server's answer is what says the session counts.
+- **One helper builds the frame's parts.** `(protected)/frame-glue-props.tsx` in each app (`frameGlueProps(user, locale)`)
+  holds what `(protected)/layout.tsx` built inline: the person's teams, their tenant's name, the user menu and, in the
+  showcase, whether they act for the operators. It imports no `redirect`, and both layouts call it. The showcase's gates
+  (agreements), page-view tracker and demo banner stay in its `(protected)` layout: the `(account)` layout adds none of
+  them, as the security page was always outside them.
+    - Rejected: two copies of the parts. They would drift, and `jscpd` counts them.
+- **The authz exemption names the helper.** The scan judges a layout as a read, and a local server component or helper is
+  counted under its name, so both apps' `authz-exemptions.mjs` now carry `[locale]/layout.tsx` with `frameGlueProps`
+  (the starter's entry named `findTenant`, which the layouts no longer import; the showcase's `(protected)` layout
+  authorizes and needed none, but the `(account)` layout does not). The reason says what the helper reads: the caller's own
+  teams, the seed's tenants, a UI ability check and, in real mode, the provider's user menu. The scan counts the helper by
+  its name and does not read it, so the layouts' own reads are no longer scanned one by one, which a review of this entry
+  found (see its addendum below).
+    - Rejected: `authorize(...)` in the `(account)` layout. Nothing it reads is org-scoped, and the page rules say the
+      security page needs none.
+- **`continueTo` for a signed-in person only.** The security page passes `sameOriginPath(returnTo)` as `continueTo` when
+  `getCurrentUser()` answers a person, and nothing otherwise (no default, since nothing says they were on the way
+  anywhere). A pending person's `returnTo` is unchanged, defaulting to the dashboard. This replaces the page test that pinned
+  "nowhere they were going, whatever the URL says". `//evil.example`, an absolute URL and a backslash path give none.
+    - Rejected: also passing it for a pending person. Their `returnTo` already carries it, and `continueTo` alone proves no
+      second factor (the screen says so).
+- **Real mode: `RealPendingSecurityScreen` and `RealSecurityScreen` take what the screen takes.** `continueTo` goes through
+  the context the wrapper provides, so the real-mode pending screen has it too, which the screens' changeset said it did
+  not. `headingId` and the layout keys are props only, so the wrapper hands them on, and `RealSecurityScreen` takes every
+  prop of `SecurityScreen` but its client. S5's embedded server page needs them, and the file was in no slice's list, so
+  it came here.
+    - Rejected: leaving it to S5. The wrapper's props are part of this slice's contract with the page.
+- **The server security specs see the frame.** Each app's spec checks that the framed page shows the header and the
+  user menu, and signs out from that menu instead of going back to the app first. The starter's second-factor spec checks
+  the pending page has no header, the frame appears once the code is taken, and Continue is still there.
+
+### Addendum: review of the framed security page (2026-12-13)
+
+One Opus code review and, because the slice changes two apps' authorization exemptions, one Fable review of them. Neither
+found a data path to a pending or signed-out visitor: the layout returns the page bare before the helper is evaluated,
+and `listMyOrgs` answers `[]` for a pending session besides. The framed page shows a signed-in person nothing
+`(protected)` does not (including the showcase's person blocked by an agreement, who already gets the frame around the
+gate).
+
+- **Fixed: the exemption gate pins the helper's name, not what it reads.** A read added inside `frameGlueProps` would pass
+  `authz-mutations` unseen, where the same read in a layout is refused (`auth.listMembers`, a `db` import). Each app's
+  `frame-glue-props.test.tsx` now pins the helper's imports and the one member of `auth` it uses (`listMyOrgs`), and the
+  helper's doc says the scan does not read it. Seen red: `auth.listMembers` and an import of `listAllPeople` in the
+  starter's helper each fail it.
+    - Rejected: doing the reads in each layout and handing the results to a helper that imports no adapter. The layouts
+      would then repeat the same reads and the real-mode menu's construction, about twenty lines in each of two layouts per
+      app, which is what the helper exists to avoid.
+- **Fixed: real mode, `SecurityGlue` and the frame helper had no tests.** Added: the page's real-mode branch, the glue's
+  `continueTo`, and the helper in both modes.
+- **Left, filed as safeinsights/sssb#705: removing the only authenticator app, where a second factor is required, remounts
+  the screen** and loses the "removed" notice, since the person is then pending and the layout drops the frame. The reverse
+  of what `continueTo` fixes. UX only.
+- **Left: the shared URL key admits the helper in the root locale layout too.** It is the framework's design for an
+  exemption, and the helper reads only the caller's own things.
+
+## The showcase proves the layout work: a ticket's page and an embedded account page (2026-12-14, `demo-layout/s5-showcase-proofs`)
+
+Slice S5 of `int-demo-layout` (safeinsights/sssb#603, and the proofs of #650 and #652). The showcase only: nothing it
+ships changes, so its changeset is empty. It uses what S1, S3, S4a and S4b built, on both hosts.
+
+- **A ticket's page (#603).** `TicketScreen` and `TicketNotFoundScreen` (`src/components/ticket-screen.tsx`) are
+  router-agnostic. The server page `(protected)/tickets/[id]/page.tsx` resolves the person's tenant and team, authorizes
+  `read` of `Ticket` on that org as `GET /api/tickets` does, rejects an id that is no uuid, reads `ticketForOrg` in
+  `withTenant` scoped to the org, and answers `notFound()` for a ticket that is missing and for one that is another team's.
+  The demo's `appRoute` finds the ticket scoped to `activeOrg` and its tenant, and answers `TicketNotFoundScreen` for the
+  same two cases. `TicketsCard` takes `hrefFor`, which each host gives (a server path from the dashboard glue, a hash route
+  from the demo).
+    - Rejected: showing the assignee's name. A page may read the `auth` object only through six session members
+      (`PAGE_MEMBERS`), and `getMember` is not one, so the name would come through a helper the scan cannot read. The page
+      says "Assigned to: a team member", since the ticket page reads nothing but the ticket.
+    - Rejected: a refusal page for a person who may not read tickets (the role `none`, placed in the team without standing).
+      `authorize` throws for them, and nothing under `src/app` turns a throw into a page, so the server page checks
+      `canInActiveOrg` first and answers the same not-found as any other address, with `authorize` still the held gate, and
+      the demo's twin shows the not-found screen. A review found the first version answered them a 500.
+- **An account page that embeds the security screen (#650, #652).** `AccountPage` (`src/components/account-page.tsx`)
+  brings the page's `main` and heading (`id="account-heading"`, `tabIndex={-1}`) and renders `ScreenLayout embedded`
+  around what it holds. The server's security page holds `SecurityGlue` (simulated) or `RealPendingSecurityScreen`
+  (real) in it, for a signed-in person inside the frame and for a pending session bare. The demo's `appRoute` holds
+  `kit.security({ headingId })` in it. A session pending a second factor in the demo still gets the shell's own bare page.
+    - The heading id is `ACCOUNT_HEADING_ID` in the client glue and the demo, and the literal `account-heading` in the
+      server page, which cannot get a string from a client module's export (it would be a reference to the module, not
+      the value). The page's test pins the literal to the constant.
+    - Rejected: the frame rendering `ScreenLayout`. The showcase's frame brings no `main`, and a pending session has no
+      frame, so the page that brings the `main` is what provides it.
+- **The demo's lookup is a module of its own,** `src/demo-static/ticket-lookup.ts`, so its three guards (the team, its
+  tenant and the person's read) are unit-tested: `app.tsx` is a composition root and no spec reached the last two, since
+  no seed person has no standing and org slugs are unique across the seed's tenants. Seen red: dropping the tenant clause,
+  and the read clause, each fails its test.
+- **Specs.** The demo's: `ticket-page.spec.ts` (the deep link survives a reload, a missing id, and another team's ticket
+  read off its own queue, then at the same address from the first team), `account-page.spec.ts` (one `main`, one heading,
+  axe, and focus back on the app's heading after a step). The server's: `ticket-page.spec.ts` (the link, the page, and
+  404 for another team's ticket, a missing one and an id that is no id), `security.spec.ts` (one `main`, one heading, the
+  screen inside), and `/en/security` joins the axe sweep. The server specs were not run here.
+    - Seen red: the demo without `headingId` fails both account specs, and the demo's ticket lookup without the team
+      scope fails the other-team spec.
+- **Files outside the plan's list.** `src/app-config/messages.ts` (the two namespaces, `ticketPage` and `account`, which the
+  `i18n-partition` check requires) and the dashboard glue (it passes `hrefFor`), and the recipe's snippet now points at
+  the showcase's code and is scoped to the team.
+- **The showcase's budget stays at 1161000.** It measures 1,141,724 after this slice (+3,287 over 1,138,437), 19,276 of room
+  (1.6%), under its 3% rule's trigger.
+
+## A static demo with no tours leaves the tour engine out (2026-12-13, `demo-layout/s2a-no-tours`)
+
+The safe half of safeinsights/sssb#656, J2 and J3 of the `int-demo-layout` plan. `staticDemoConfig({ tours: false })`
+adds a resolve plugin (`packages/tools/src/leave-out-tours.js`) that resolves the kit's tour engine,
+`demo-static/tour/use-tours.tsx`, to a stand-in shipped beside it, `demo-static/tour/no-tours.ts`. The starter sets it.
+The frame transport's split out of `actor-log-bus.ts` (S2b) waits for the tour fixes, which change the engine now.
+
+- **The engine is matched by the file an import resolves to, in the app's own kit.** The plugin finds the engine with
+  `resolveAppsKit(appDir, 'demo-static/tour/use-tours')` (the published subpath, rule 4) and the stand-in as its
+  sibling, checked with `assertAppsKitFile`. It asks Vite to resolve each specifier that names `use-tours` and swaps only
+  when the result's real path is the engine, so the shell's relative import and the published subpath are both caught,
+  and an app's own file of that name or another instance's engine is not.
+    - Rejected: an alias on the specifier `./tour/use-tours`. It would miss the published subpath, and catch any module
+      of the app's that imports a file of that name.
+- **The option fails loudly in three ways.** A registered tour with the option set throws as the shell first renders,
+  naming the option (the stand-in reads `tours` from the seam). A build that loads the engine anyway fails. A build in
+  which the engine was never imported fails too: the kit would then reach its tours through another module, and the
+  option would quietly leave nothing out. That last check runs on a build only, since the dev server loads modules on
+  demand.
+    - Rejected: throwing when the stand-in module loads rather than when the hook runs. A throw in render is what a unit
+      test can call, and both leave the page empty; the starter's spec shows the message either way.
+    - Rejected: a warning instead of the never-imported failure. A warning in a build log is read by nobody, and the
+      option's whole promise is the bytes.
+- **The stand-in takes its types from the engine** (`import type`, erased before anything resolves): `useTours` is
+  declared `typeof engine`, so a change to the handle fails the kit's strict typecheck there, and the shell's call is
+  checked against the engine's options (the stand-in reads none of them, so a change to them fails nothing here). Seen
+  red: adding a field to `ToursHandle` fails `no-tours.ts`. Its overlay is `null`, where the engine's is a
+  `TourOverlay` with no tour active.
+- **An import of the engine with a query** (`?raw`, say) resolves to the stand-in with the same query, so what it asks is
+  asked of the stand-in rather than dropped. A symlinked path to the engine is matched by its real path; a unit test
+  holds both (seen red: comparing paths without `realpath` fails the symlink case).
+- **`docs/adopting-reference.md` counts the kit's internal modules,** and `public-surface.test.ts` holds it: 170 becomes
+  171 with the stand-in. The tour fixes change the same line for their own new modules, so the merge of main takes the
+  count the test computes. The manager agreed to this file.
+- **Its unit test is a new colocated file**, `tour/no-tours.test.ts`, beside the new module: the plan names the test, the
+  brief named only the module, and the manager agreed. It touches no file the tour fixes touch.
+- **The starter's spec** (`tests/demo-static/no-tours.spec.ts`) reads the built file for `data-tour-control`, the
+  attribute only the engine writes, then loads the demo and checks no Tours tab and no page error. When the heading does
+  not show, it reports the page errors first, so a tour registered with the option set fails with the stand-in's
+  message rather than a timeout.
+- **The starter's budget is re-based to 1070000 (J3).** Measured on `int-demo-layout` at c951bf36: the starter's demo
+  1041379 before and 969019 after (72360 less); the showcase's 1141724 both times. Built with the Mantine pruning taken
+  out, the starter's is 1110600, under the showcase's size, so the old rule (room to grow to the showcase's size, below the
+  unpruned build) could not hold. The new rule is room for an app's own screens, about 100 KB, below the unpruned build:
+  969019 + 100000, rounded, leaves 100981 bytes (9.4% of the number) and sits 40600 below the unpruned build.
+    - Rejected: keeping 1130000 under the showcase rule, which is now above the unpruned build and so no longer fails when
+      the pruning stops.
+    - The tour fixes raise the same number to 1150000 on their own branch. Merged with `origin/int-tour-fixes` at 99e5acba
+      (a throwaway merge), the starter's demo is 970078 and the showcase's 1150317, and the starter's static specs pass, so
+      1070000 holds after either order. `DEMO-SIZE.md`'s entry says so, and the conflict in `apps/starter/package.json`
+      resolves to 1070000.
+- **What the tour fixes' merge must recheck.** On `origin/int-tour-fixes` at 99e5acba, `use-tours.tsx` is still the
+  engine's one entry (`shell.tsx` and `simulator-host.tsx` import it; its new modules, `follow-end.ts` and
+  `navigation-guard.ts`, are reached only through it), and `ToursHandle` is unchanged. A later change to the handle
+  fails the typecheck above, and one that moves the entry fails the never-imported check. One that has a host import
+  another engine module directly fails nothing: that module stays in the demo, so the list of what the shell imports
+  from `tour/` is what to recheck.
+
+## The whole-branch review of int-demo-layout, before its PR to main (2026-12-13, `demo-layout/branch-review-fixes`)
+
+The branch's slices (#696, #700, #707, #708, #710, #712) were each reviewed alone, so the branch was reviewed as one
+change against v0.26.0: six independent reviewers, one per dimension (engine and slice interplay, seams and what ships,
+authorization, accessibility, what CodeQL would raise, hygiene), given the diff and not the slices' own conclusions.
+No blocker. What held up was fixed here; the rest is below.
+
+- **The pin test that stands in for the authorization scan on `frameGlueProps` now holds the scan's rule for names.**
+  The scan counts the helper by name and does not read it; the test recorded only module specifiers and
+  `auth.<member>` written literally, so a further import from `@sssb/kit/adapters/index` (`db`), `auth` held in a
+  variable, destructured or indexed, or another seed export all passed. It now records every name imported, each from
+  its module, every `import()` (a specifier not written out counts as a new module), `import =` and re-exports, and
+  every use of `auth`, which must be a call of `listMyOrgs`; and, as the scan does for a page, it fails on any name the
+  file does not declare (an ambient `declare` does not count) but `undefined`, on a member or key computed at run time,
+  and on `constructor` or `__proto__` however reached. Two review rounds found ways past each earlier version (a
+  template-literal `import()`, then `global`, `Reflect` and computed keys, then ambient declarations, a value in an
+  `extends` clause and a destructured `constructor`); the last version was seen red, in both apps, on each of 28 such
+  changes, and green on the helper as it is and on two harmless edits. Like the scan, it holds the file against an
+  edit that adds a read, not against code written to get past it. This matters most in the starter, whose `(protected)` layout named its reads itself at v0.26.0
+  and now rests on the helper.
+    - Rejected: moving the reads back into the layouts and handing the helper `orgs`. The scan would judge them again,
+      but both layouts would repeat the reads, and the helper exists so the `(account)` layout cannot drift from
+      `(protected)`'s frame.
+    - Kept: the `[locale]/layout.tsx` entry admits `frameGlueProps` to any layout at that URL, a future group layout
+      included. TypeScript holds the helper to an `AuthUser`, and `listMyOrgs` lists nothing for a pending session.
+- **A pending person who arrives at the security page with no `returnTo` on this origin is sent to the same page with
+  the dashboard as theirs** (`?returnTo=/<locale>/dashboard`), on both apps' server pages. Framing the page made it
+  mount again once the session counts, and the page could only give `continueTo` from the address, so that person lost
+  the Continue link and the focus. The sign-in pages already send that address. A `returnTo` naming the security page
+  itself (in any case, with or without a trailing slash) counts as none, so Continue never leads back to the page; and a
+  locale whose dashboard path `sameOriginPath` refuses is answered not-found, so the redirect can never loop and the
+  page never hands the screen a path the check refused (the locale layout's `hasLocale` already refuses such a locale).
+    - Rejected: giving a signed-in person `continueTo` to the dashboard by default, which would offer Continue on every
+      ordinary visit to the page.
+- **The server's ticket page answers a miss with the app's own not-found screen** (`tickets/[id]/not-found.tsx`), the
+  one the static demo shows, translated and inside the frame, where it showed Next's default page. It reads nothing, so
+  a missing ticket, another team's and no id still look alike, with the same 404.
+- **In the demo, the app's own security address (`routes.security`) is not kept as where a pending person was going**,
+  so the security page no longer offers Continue to itself. Seen red without the change.
+- **The no-tours swap returns its module id with forward slashes**, as Vite writes ids on every platform.
+- **Doc fixes:** what the layout parts reach (the six screens' own cards and buttons; the sections and security steps
+  they hold are not parts yet, safeinsights/sssb#695), and "Now deletable" narrowed to match; the adopting reference's
+  security page (framed when signed in), its copy step (the helper and its test come too) and the starter's budget
+  rule; the starter changeset's "To adopt" (the glue's `continueTo`, the pin test, the redirect); `appRoute` catch-alls
+  now take over `profile` and `security`, so that changeset's Action is `required` (the bump was already `minor`); the
+  shell's exported types named for adopters; `exactOptionalPropertyTypes` in the `homeHref` snippets; stale comments.
+- **Accepted, filed:** the counted-to-pending remount on a framed security page (removing the app drops its notice), a
+  stale destination across two pending episodes, and Back from the `signedOut` code step, as safeinsights/sssb#727; a
+  missing or unfocusable `headingId` heading, as safeinsights/sssb#728.
+- **Accepted, not filed:** a signed-in person given a crafted `security?returnTo=` sees a Continue link to that
+  same-origin path, which J4 chose; the demo holds a person behind a blocking agreement before the security page while
+  the server's `(account)` layout does not (it runs no gates, as before this branch); duplicated presentational code
+  inside the showcase (the ticket literal on both hosts) and the five screens' heading conditionals, left as they read.
 - **Review round 2 (2026-12-13).** An Opus reviewer found no defect at MEDIUM or above, and four LOWs, all fixed:
     - **A static host's page back from the cache under another page load's marker** ends the tour with the reload notice,
       as a mount after a reload does, rather than resuming that marker's steps on this page's world.
@@ -14705,3 +15108,37 @@ what was decided:
     - #716, shared helpers for the static tour specs, and miss texts in their failure messages.
     - #721, a page move only the location poll sees during Next's waits still running the step's advance (older than
       this branch), and the two light-wait paths no unit test can yet reach.
+
+## The actor-log bus's frame transport leaves the bus (2026-12-14, `demo-layout/s2b-actor-log-frames`)
+
+The rest of safeinsights/sssb#656 (S2b of the `int-demo-layout` plan). The parent's half of the bus's frame transport
+moved from `components/simulator/actor-log-bus.ts` to a new `components/simulator/actor-log-frames.ts`: hearing the
+entries a frame posts, answering a frame's ask for the tour's hold, and posting each hold the engine sets to every frame.
+The server's Simulator host installs it (`installActorLogFrames()` in an effect of `simulator-host.tsx`). Every static
+demo mounts its actors inline, never installs it, and ships none of it.
+
+- **The frame's half stays in the bus.** A framed actor's page is the app's own route (the showcase's
+  `simulator/actors/[actor]/actor-host.tsx`), so moving it would ask every app to install it there. The plan allowed
+  this: the child half leaves only without an app change.
+- **The bus hands the transport three hooks:** `deliverActorLog` (an entry heard from a frame reaches every subscriber, as
+  a published one does), `onTourHoldSet` (each hold the engine sets, changed or not, as the old `postHold` ran on every
+  `setTourHold`), and `tourHold()`. The message types and the validation helpers (`hasExactKeys`, `bounded`) are exported
+  from the bus for the transport rather than moved to a third module, so the protocol's checks stay in one place.
+    - Rejected: each subscriber adding its own window listener, as before. One listener, while the transport is installed, delivers each entry
+      once to every subscriber, which is what the old per-subscriber listeners added up to.
+- **The install runs in an effect and counts.** Installing again only counts, and the transport runs until the last
+  uninstall, so React's double mount in development and a second host leave one listener. It posts the hold set so far
+  as it installs, for frames already in the page. It answers a frame's ask from the host's mount, where it used to start
+  with the engine's first hold; the answer before any tour is the empty hold, which is what an unanswered frame assumed.
+    - Rejected: installing at the host module's top level. It would run on import, on the server too, with no uninstall.
+- **Tests.** The cross-frame validation tests moved with the code to `actor-log-frames.test.ts`, which installs before
+  each. The bus's tests now hold that the bus alone hears no frame and answers no ask. One new test in
+  `simulator-host.test.tsx` holds that the mounted host answers a frame's ask and the unmounted one does not (seen red:
+  without the install line). The manager agreed to that file.
+- **Sizes.** Measured on `int-demo-layout` at 7189cee4: the showcase's demo 1151266 before and 1149882 after (1384 less);
+  the starter's 970100 both times (with `tours: false` it never reached the transport). Both budgets stay: the showcase's
+  1161000 and the starter's 1070000.
+- **`docs/adopting-reference.md`'s count** of the kit's internal modules is 174 with the new module
+  (`public-surface.test.ts` holds it).
+- **S2a's notes, rechecked on the merged base:** `use-tours.tsx` is still the engine's one entry from outside `tour/`
+  (`shell.tsx`, `simulator-host.tsx`), and `ToursHandle` keeps its four fields.

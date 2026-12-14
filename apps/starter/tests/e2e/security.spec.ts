@@ -49,7 +49,7 @@ async function shownBackupCodes(page: Page): Promise<string[]> {
     return (await listed.allTextContents()).map((text) => text.trim())
 }
 
-/** The security page stands outside the app's header, so it leads back to the app, where the user menu is. */
+/** The security screen's own way back to the app, offered whether or not the page is framed. */
 async function backToApp(page: Page) {
     await page.getByTestId('security-home').click()
     await page.waitForURL('**/dashboard')
@@ -70,6 +70,9 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     await page.getByTestId('user-menu').click()
     await page.getByTestId('menu-security').click()
     await page.waitForURL('**/en/security')
+    // The page is framed for a person who is signed in: the app's header, and its user menu, are there.
+    await expect(page.getByTestId('user-menu')).toBeVisible()
+    await expect(page.locator('[data-sssb-app-header]')).toBeVisible()
 
     // Setting up shows the secret; its code, from the app, turns it on. The Set up button can be pressed before the page
     // is interactive and then does nothing, so it is pressed again until the secret is there.
@@ -89,8 +92,7 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     await saveBackupCodes(page)
     await expect(page.getByTestId('security-remove')).toBeVisible()
 
-    // Signing out and in again asks for a code: no code, no session.
-    await backToApp(page)
+    // Signing out and in again asks for a code: no code, no session. The framed page signs out from its own menu.
     await signOut(page)
     await startSignIn(page)
     await expect(page.getByTestId('second-factor-step')).toBeVisible()

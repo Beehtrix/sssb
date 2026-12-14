@@ -22,6 +22,13 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
    every host. A saved snapshot's name does not: snapshots are saved on a server, through the Snapshots tab on
    `pnpm dev`; the static demo's Snapshots tab saves none, and such a tour fails the `file://` walkthrough gate. Then its
    steps. An app with no tours renders no Tours tab at all, so an empty `tours` is a real off-switch.
+
+    **With the first tour, build the engine into the static demo.** If your `vite.demo.config.ts` calls
+    `staticDemoConfig({ appDir: __dirname, tours: false })` (an app generated with it does), the engine is left out of
+    the single-file demo while `tours` is empty. Remove `tours: false` in the same change, and delete
+    `tests/demo-static/no-tours.spec.ts` if you have it, which holds the engine out. A tour registered while the option is set fails the static demo as it renders, with an error
+    naming the option.
+
 2. **Narration** goes in the APP catalog (`messages/en.json` and `messages/es.json`, a `tours` namespace listed in
    `APP_NAMESPACES` in `src/app-config/messages.ts`), referenced by FULLY-QUALIFIED key (`tours.myTourStep1`). Both
    locales, key-identical (the conformance suite holds it). `<b>` works (next-intl rich text): bold the one term per
@@ -115,7 +122,8 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
    from the start costs nothing in either.
 8. **The gate**: a static-demo spec that runs EVERY registered tour to its last step from `file://` and fails unless
    the end-of-run report is `data-misses="0"`. The app was generated without one, because it had no tours: with
-   your first, create `tests/demo-static/tours.spec.ts` from the reference app's
+   your first, create `tests/demo-static/tours.spec.ts` (in place of `tests/demo-static/no-tours.spec.ts`) from the
+   reference app's
    (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/tests/demo-static/tours.spec.ts`). It iterates the
    registry, so it needs no editing for later tours. Run it with `pnpm build:demo-static && pnpm e2e:demo-static`.
    A viewer is shown none of a tour's misses (a target it did not find): they would only see a tour that looks broken. The
@@ -152,4 +160,5 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
 11. **Watch it yourself** at presentation speed (in the static demo, Simulator → Tours → Start, Speed at Normal) before
     calling it done. A tour
     that passes CI can still be unreadable; the fast run proves the selectors, your eyes prove the story. Then check
-    the demo size budget (`pnpm check:demo-size`) and finish with `pnpm verify`.
+    the demo size budget (`pnpm check:demo-size`): the first tour brings the engine back into the demo, tens of
+    kilobytes, so raise the number if it asks, as `DEMO-SIZE.md` says. Finish with `pnpm verify`.

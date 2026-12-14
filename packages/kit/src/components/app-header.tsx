@@ -2,6 +2,7 @@
 
 import { Box, type MantineStyleProp, type MantineStyleProps } from '@mantine/core'
 import type { CSSProperties, ReactNode } from 'react'
+import { partProps } from './parts'
 
 /** A part of `AppHeader` that takes a class (`classNames`) and inline styles (`styles`), and carries `data-part`. */
 export type AppHeaderPart = 'root' | 'brand' | 'appName' | 'tenant' | 'actions'
@@ -22,6 +23,21 @@ export interface AppHeaderProps extends Pick<MantineStyleProps, 'bg' | 'c' | 'p'
      * something the compiler checks (ADR-0012, docs/adopting-reference.md).
      */
     appName: ReactNode
+    /**
+     * Where the product's name leads: with it set, `appName` is wrapped in a link (an `a`, in the tab order), the usual
+     * way home from a header. Left out, the name is plain content, as it always was. The link takes the name's colour
+     * and shows no underline (a `bare` name leaves the underline to the app's own rules), and sits inside the `appName` part,
+     * so that part's class and styles still reach the name.
+     * Each host says where home is: the server's frame passes its dashboard, and `DemoShell` the welcome route.
+     */
+    homeHref?: string
+    /**
+     * The link's accessible name, from the app's catalog. Needed when `appName` is a logo with no text of its own; left
+     * out, the link is named by the name's own text. It has no default: one framework catalog cannot name two products.
+     * Used only with `homeHref`. With a name that shows text, leave it out or start it with that text, so the link's name
+     * holds what a person sees (WCAG 2.5.3); and with `homeHref` set, `appName` holds no link or button of its own.
+     */
+    homeLabel?: string
     className?: string
     style?: MantineStyleProp
     /** A class for each part. */
@@ -59,6 +75,8 @@ export function AppHeader({
     nav,
     bell,
     appName,
+    homeHref,
+    homeLabel,
     className,
     style,
     classNames,
@@ -78,11 +96,8 @@ export function AppHeader({
     const set = (...names: Array<'bg' | 'c' | 'p' | 'px' | 'py'>) => names.some((name) => name in rootStyleProps)
     const looks = (name: AppHeaderPart) => (bare === true ? false : bare === false ? true : !bare.includes(name))
     // A part's attributes: the look unless it is bare, then its own `styles`, its class, and `data-part`.
-    const part = (name: AppHeaderPart, structure: CSSProperties, look: CSSProperties) => ({
-        'data-part': name,
-        style: { ...structure, ...(looks(name) ? look : {}), ...styles?.[name] },
-        ...(classNames?.[name] ? { className: classNames[name] } : {}),
-    })
+    const part = (name: AppHeaderPart, structure: CSSProperties, look: CSSProperties) =>
+        partProps(name, { classNames, styles }, { structure, look, bare })
     // The root's look sits under the app's `styles.root` and `style`, and leaves out what the app's own style props set,
     // so those win too, a responsive value (a generated class, which an inline default would beat) included.
     const root = part(
@@ -107,7 +122,17 @@ export function AppHeader({
         >
             <Box {...part('brand', ROW, { gap: 'var(--mantine-spacing-xs)' })}>
                 <Box component="span" {...part('appName', {}, { fontWeight: 700 })}>
-                    {appName}
+                    {homeHref === undefined ? (
+                        appName
+                    ) : (
+                        <a
+                            href={homeHref}
+                            style={{ color: 'inherit', ...(looks('appName') ? { textDecoration: 'none' } : {}) }}
+                            {...(homeLabel === undefined ? {} : { 'aria-label': homeLabel })}
+                        >
+                            {appName}
+                        </a>
+                    )}
                 </Box>
                 <Box
                     component="span"

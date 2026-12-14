@@ -1,6 +1,6 @@
 'use client'
 
-import { Anchor, Button, Card, Container, Group, Stack, Text, Title } from '@mantine/core'
+import { Anchor, Button, Card, Group, Stack, Text, Title } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { hasSecondFactor, NO_SECOND_FACTOR, secondFactorState, type SecondFactorState } from '../../core/second-factor'
@@ -11,6 +11,7 @@ import type {
     SecondFactorOutcome,
     SecondFactorProof,
 } from '../../ports/second-factor'
+import { ScreenRoot, useScreenParts, type ScreenLayoutProps } from '../parts'
 import { AuthenticatorSetup, type SetupError } from './authenticator-setup'
 import { BackupCodesPanel } from './backup-codes-panel'
 import { ConfirmIdentityStep, type ConfirmIdentityError } from './confirm-identity-step'
@@ -86,15 +87,38 @@ export interface SecurityPending {
 /** What a page around the screen may add to it. */
 export interface SecurityScreenExtras {
     pending?: SecurityPending | undefined
-    /** Where a person who is signed in goes back to the app, since the page may stand outside its header. */
+    /** Where a person who is signed in goes back to the app: a link of the screen's own, framed or not. */
     homeHref?: string | undefined
+    /**
+     * Where a person who is signed in and no longer pending was going, a path on this origin: the screen offers
+     * Continue to it, as it does once a pending person's session counts. It is for a screen that mounts again after
+     * that (a page framed once the session counts, or a reload), which no longer holds `pending`'s `returnTo`. The host
+     * checks that it is a path on this origin before it passes it.
+     */
+    continueTo?: string | undefined
+}
+
+/** `SecurityScreen`'s props: its own, the extras, and the layout keys (`ScreenLayout`) with `headingId`. */
+export interface SecurityScreenProps extends SecurityScreenExtras, ScreenLayoutProps {
+    client: SecondFactorClient
+    initial?: SecondFactorState | undefined
+    onChanged?: () => void
 }
 
 /**
- * The same two as the screen's props, for a host that renders the screen through a component it cannot pass them
+ * The same extras as the screen's props, for a host that renders the screen through a component it cannot pass them
  * through (`@sssb/kit/adapters/real/pending-security-screen`). A prop wins over the context.
  */
 export const SecurityScreenContext = createContext<SecurityScreenExtras>({})
+
+/** A view's heading takes focus: the app's own where it heads the page (`headingId`), else the view's own in `root`. */
+function focusHeading(root: HTMLElement | null, headingId: string | undefined) {
+    const heading =
+        headingId !== undefined
+            ? document.getElementById(headingId)
+            : root?.querySelector<HTMLElement>('[data-view-heading]')
+    heading?.focus()
+}
 
 /**
  * The person's own second factor: whether an authenticator app and backup codes are set up, and the ways to change
@@ -118,6 +142,12 @@ export const SecurityScreenContext = createContext<SecurityScreenExtras>({})
  * (`onChanged`); when `pending` is then gone, the session counts and the screen offers Continue to where the person was
  * going. All of it stays out of the way while a step is open, backup codes above all, since leaving would lose them.
  *
+ * `continueTo` offers the same Continue to a person who is signed in and not pending, for a screen that mounts after
+ * the session came to count (the page is framed then, or reloaded) and so never held `pending`'s `returnTo`.
+ *
+ * Embedded (`ScreenLayout`'s `embedded`, or the prop) it renders no `main`; with `headingId` it renders no `h1`, and
+ * focuses the app's heading where it would focus its own.
+ *
  * The backup codes are held in this component's state while they are shown and dropped when the person presses Done
  * (or leaves). They are never put in a URL, a log, storage or an attribute.
  */
@@ -127,15 +157,16 @@ export function SecurityScreen({
     onChanged,
     pending: pendingProp,
     homeHref: homeHrefProp,
-}: {
-    client: SecondFactorClient
-    initial?: SecondFactorState | undefined
-    onChanged?: () => void
-} & SecurityScreenExtras) {
+    continueTo: continueToProp,
+    headingId,
+    ...layout
+}: SecurityScreenProps) {
     const t = useTranslations('auth')
+    const parts = useScreenParts(layout)
     const extras = useContext(SecurityScreenContext)
     const pending = pendingProp ?? extras.pending
     const homeHref = homeHrefProp ?? extras.homeHref
+    const continueTo = continueToProp ?? extras.continueTo
     // Where a person who was pending was going, kept once the server says they no longer are.
     const [returnTo, setReturnTo] = useState(pending?.returnTo)
     if (pending && pending.returnTo !== returnTo) setReturnTo(pending.returnTo)
@@ -166,14 +197,23 @@ export function SecurityScreen({
     }, [])
 
     // A new view takes focus to its heading, so a screen reader hears the change and the pressed button's loss is not
-    // the end of the keyboard's place. The setup and confirm steps focus their own first field.
+    // the end of the keyboard's place. The setup and confirm steps focus their own first field. The overview's heading
+    // is the app's own when it heads the page (`headingId`).
     const shown = useRef(view.name)
     useEffect(() => {
         if (shown.current === view.name) return
         shown.current = view.name
         if (view.name === 'setup' || view.name === 'confirm') return
-        root.current?.querySelector<HTMLElement>('[data-view-heading]')?.focus()
-    }, [view.name])
+        focusHeading(root.current, view.name === 'overview' ? headingId : undefined)
+    }, [view.name, headingId])
+    // A screen that mounts with the way on and no pending state replaces the one the person was using: the page was
+    // framed, or reloaded, once their session came to count. Its heading takes the focus the old screen held, once.
+    const arrivedWithWayOn = useRef(continueTo !== undefined && pending === undefined)
+    useEffect(() => {
+        if (!arrivedWithWayOn.current) return
+        arrivedWithWayOn.current = false
+        focusHeading(root.current, headingId)
+    }, [headingId])
 
     /** Reads can overlap (a change, then Try again): only the newest one's answer is shown. */
     const reads = useRef(0)
@@ -399,23 +439,29 @@ export function SecurityScreen({
     const hasAuthenticator = state.factors.includes('authenticator')
     const hasPhone = state.factors.includes('phone')
     const hasFactor = hasSecondFactor({ secondFactor: state })
+    /** "Sign in again" is the pending person's way on (filled, the primary button) once a code cannot be. */
+    const signInAgainLeads = hasFactor && (!hasAuthenticator || codeTaken)
+    /** Continue goes where a pending person was going, or where the host says a person now signed in was. */
+    const continueHref = returnTo ?? continueTo
 
     return (
-        <Container component="main" size="sm" py="xl" ref={root} data-testid="security-screen">
+        <ScreenRoot parts={parts} size="sm" ref={root} testId="security-screen">
             <Stack gap="lg">
-                {view.name === 'overview' ? (
-                    <Title order={1} tabIndex={-1} data-view-heading>
+                {headingId !== undefined ? null : view.name === 'overview' ? (
+                    <Title order={1} tabIndex={-1} data-view-heading {...parts.part('heading')}>
                         {t('securityTitle')}
                     </Title>
                 ) : (
-                    <Title order={1}>{t('securityTitle')}</Title>
+                    <Title order={1} {...parts.part('heading')}>
+                        {t('securityTitle')}
+                    </Title>
                 )}
                 {/* Always mounted, so a screen reader hears the text arrive: a region inserted already filled is not read. */}
                 <Text role="status" size="sm" c="gray.7" data-testid="security-notice">
                     {view.name === 'overview' && notice === 'removed' ? t('securityRemoved') : null}
                 </Text>
                 {pending ? <Text data-testid="security-pending-lead">{t('securityPendingLead')}</Text> : null}
-                <Card withBorder padding="lg" radius="md">
+                <Card {...parts.card()}>
                     {view.name === 'overview' ? (
                         <Stack>
                             <Group justify="space-between" wrap="wrap" gap="sm">
@@ -431,11 +477,17 @@ export function SecurityScreen({
                                         disabled={busy}
                                         onClick={() => setView({ name: 'remove' })}
                                         data-testid="security-remove"
+                                        {...parts.button('secondary')}
                                     >
                                         {t('securityRemove')}
                                     </Button>
                                 ) : (
-                                    <Button loading={busy} onClick={startSetup} data-testid="security-set-up">
+                                    <Button
+                                        loading={busy}
+                                        onClick={startSetup}
+                                        data-testid="security-set-up"
+                                        {...parts.button('primary')}
+                                    >
                                         {t('securitySetUp')}
                                     </Button>
                                 )}
@@ -462,6 +514,7 @@ export function SecurityScreen({
                                             disabled={busy}
                                             onClick={newBackupCodes}
                                             data-testid="security-new-codes"
+                                            {...parts.button('secondary')}
                                         >
                                             {t('securityNewBackupCodes')}
                                         </Button>
@@ -485,8 +538,8 @@ export function SecurityScreen({
                                     <Button
                                         variant="default"
                                         onClick={() => void refresh()}
-                                        style={{ alignSelf: 'start' }}
                                         data-testid="security-retry"
+                                        {...parts.button('secondary', { alignSelf: 'start' })}
                                     >
                                         {t('securityRetry')}
                                     </Button>
@@ -527,6 +580,7 @@ export function SecurityScreen({
                                 loading={busy}
                                 onClick={removeAuthenticator}
                                 data-testid="security-remove-confirm"
+                                {...parts.button('danger')}
                             >
                                 {t('securityRemoveConfirm')}
                             </Button>
@@ -535,6 +589,7 @@ export function SecurityScreen({
                                 disabled={busy}
                                 onClick={() => setView({ name: 'overview' })}
                                 data-testid="security-cancel"
+                                {...parts.button('secondary')}
                             >
                                 {t('securityCancel')}
                             </Button>
@@ -562,24 +617,31 @@ export function SecurityScreen({
                         ) : null}
                         {/* Once a code was taken and the session still does not count, another code would not help. */}
                         {hasAuthenticator && !codeTaken ? (
-                            <Button disabled={busy || leaving} onClick={verifyToContinue} data-testid="security-verify">
+                            <Button
+                                disabled={busy || leaving}
+                                onClick={verifyToContinue}
+                                data-testid="security-verify"
+                                {...parts.button('primary')}
+                            >
                                 {t('securityPendingVerify')}
                             </Button>
                         ) : null}
                         <Button
-                            variant={hasFactor && (!hasAuthenticator || codeTaken) ? 'filled' : 'default'}
+                            variant={signInAgainLeads ? 'filled' : 'default'}
                             disabled={busy}
                             loading={leaving}
                             onClick={() => void leave(pending.signInAgain)}
                             data-testid={hasFactor ? 'security-sign-in-again' : 'security-sign-out'}
+                            {...parts.button(signInAgainLeads ? 'primary' : 'secondary')}
                         >
                             {t(hasFactor ? 'securitySignInAgain' : 'signOut')}
                         </Button>
                     </Stack>
-                ) : returnTo !== undefined ? (
+                ) : continueHref !== undefined ? (
                     <Stack gap="sm" align="flex-start">
-                        <Text size="sm">{t('securityPendingDone')}</Text>
-                        <Anchor href={returnTo} data-testid="security-continue">
+                        {/* Said only to the person this screen saw pending: `continueTo` alone proves no second factor. */}
+                        {returnTo !== undefined ? <Text size="sm">{t('securityPendingDone')}</Text> : null}
+                        <Anchor href={continueHref} data-testid="security-continue">
                             {t('securityContinue')}
                         </Anchor>
                     </Stack>
@@ -589,6 +651,6 @@ export function SecurityScreen({
                     </Anchor>
                 ) : null}
             </Stack>
-        </Container>
+        </ScreenRoot>
     )
 }

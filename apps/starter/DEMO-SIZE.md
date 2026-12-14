@@ -7,12 +7,12 @@ holds no number, and says what to look at first when the gate goes red.
 
 ## What this number is for
 
-The starter ships it roomy on purpose, sized for an app's own screens and not as a pacing gate: room to grow
-the starter to the size of SSSB's showcase, rounded up, before it asks anything of you. It still fails on gross
-bloat, and on the pruning of Mantine's stylesheet stopping (the number sits below what the starter measured
-before the CSS was pruned, below). Bloat in the framework of any size shows up in the showcase first, which is
-why this one can be roomy. If you want a pacing gate, set the number to what your app measures plus the
-headroom you want.
+The starter ships it roomy on purpose, sized for an app's own screens and not as a pacing gate: about 100 KB of
+room for your own screens over what the starter's demo measures, before it asks anything of you. It still fails on
+gross bloat, and on the pruning of Mantine's stylesheet stopping: the number sits below what the starter's demo
+measures with that pruning taken out (the history below has the numbers). Bloat in the framework of any size shows up
+in SSSB's showcase first, which is why this one can be roomy. If you want a pacing gate, set the number to what your
+app measures plus the headroom you want.
 
 ## How to change it
 
@@ -25,6 +25,15 @@ no app's number, so this file is where the history lives.
 None yet: this app's own changes go here.
 
 ## How it started (SSSB's history for the starter)
+
+Re-based 2026-12-13, down to 1070000, for leaving the tour engine out of the demo (`tours: false` in
+`vite.demo.config.ts`, safeinsights/sssb#656). The starter's demo fell from 1041379 to 969019 bytes. The rule it had
+kept, room to grow to the size of SSSB's showcase rounded up, could no longer hold with the other one: built with the
+Mantine pruning taken out, the starter's demo is now 1110600 bytes, smaller than the showcase's 1141724, so a number
+that size would no longer fail when the pruning stops. The rule is now room for an app's own screens, below the
+unpruned build: 1070000 leaves 100981 bytes (9.4%) and sits 40600 bytes below the unpruned build. The guided tour's
+fixes raised the number to 1150000 on their own line, in an entry dated the same day; whichever of the two merged
+first, this number replaces that one, because what those fixes grew is mostly the engine this demo no longer carries.
 
 Raised 2026-12-13, 1130000 → 1150000, for the guided tour's fixes (its light, cards, reveal, navigation guard and press
 ring). The showcase's demo grew to 1143653 bytes, past the old number, so the number no longer kept its rule, room to

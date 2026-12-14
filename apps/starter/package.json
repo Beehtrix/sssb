@@ -16,7 +16,7 @@
         "build:e2e": "NEXT_TELEMETRY_DISABLED=1 E2E_BUILD=1 APP_MODE=simulated next build",
         "start:e2e": "E2E_BUILD=1 APP_MODE=simulated sssb serve-standalone",
         "build:demo-static": "vite build --config vite.demo.config.ts",
-        "check:demo-size": "sssb check-demo-size 1150000",
+        "check:demo-size": "sssb check-demo-size 1070000",
         "e2e:demo-static": "playwright test --config playwright.demo.config.ts"
     },
     "dependencies": {

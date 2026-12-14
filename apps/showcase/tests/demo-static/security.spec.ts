@@ -19,9 +19,7 @@ async function startSignIn(page: Page) {
 }
 
 async function signOut(page: Page) {
-    // The security page sits outside the page frame, as the server's does: back to the app, then its menu.
-    const home = page.getByTestId('security-home')
-    if (await home.isVisible()) await home.click()
+    // The security page is inside the page frame for a signed-in person, so its menu is there.
     await page.getByTestId('user-menu').click()
     await page.getByTestId('menu-signout').click()
     await expect(page.getByTestId('dashboard-link')).toBeVisible()

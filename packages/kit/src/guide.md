@@ -558,7 +558,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - What such a session still reaches: sign-in, accept-invite, sign-out, the security page, the identity provider's own
   browser API and, in simulated mode, the Simulator's enrolment routes. The security page stays out of `(protected)`, reads `auth.pendingSecondFactor()` (which
   answers who the person is and what they have set up, nothing to authorize with), and sits under no layout that
-  redirects: the conformance suite's `second-factor-page` check holds it there. The sign-in page sends a person whose
+  redirects: the conformance suite's `second-factor-page` check holds it there. Its `(account)` layout may frame it for
+  a person who is signed in (`auth.getCurrentUser()` answers one) and leaves it bare for a pending session; once that
+  session counts, the frame appears around a page that mounts again, so the page passes a signed-in person's
+  same-origin `returnTo` to the screen as `continueTo`, which offers it as Continue. The sign-in page sends a person whose
   `auth.refusal()` says `second-factor-required` to it, with `returnTo`. Once they have an authenticator app there, a
   code from it (the step-up's check, `SecondFactorClient.verify()`) lets them continue in the same session where the
   identity provider then counts it (Clerk does, with no new sign-in: cutover row `auth-second-factor`), with signing in
@@ -618,6 +621,19 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   route (`#/<page>`), passing it as `nav`. A frame that leaves `AppHeader` out keeps `data-testid="active-tenant"` on the tenant's name. A page of yours under
   `(protected)` gets its twin in the demo through `DemoShell`'s `appRoute` (read the route with `matchHashRoute`, from
   `@sssb/kit/demo-static/hash-route`).
+- SSSB's page screens (`SecurityScreen`, `ProfileScreen`, `OrgScreen`, `AuditListScreen`, `PersonalDataRequestsScreen`,
+  `PersonalDataHeldNoticeScreen`) are whole pages by default, each with its own `main` and `h1`. A frame that brings its
+  own `main` renders `ScreenLayout` (`@sssb/kit/components/screen-layout`) once, around the page, in
+  `src/components/app-frame.tsx`: `embedded` drops the screens' landmark, width and vertical padding on both hosts,
+  and keeps their `h1`. `classNames` and `styles` style each part (`ScreenPart`: `root`, `heading`, `card`, `table`,
+  `button`, and buttons by weight, `primaryButton`, `secondaryButton` and `dangerButton`), which carries `data-part`
+  (a button's names both, `[data-part~="dangerButton"]`); `bare` drops the cards' border, padding and radius, leaving
+  only the defaults of Mantine's Card stylesheet for your `card` class to replace, and buttons take their look from
+  your Mantine theme. Parts reach the six screens' own cards and buttons, not the sections they hold from elsewhere (the
+  profile's notification, agreement and personal-data sections, the team screen's webhook endpoints card, the security
+  screen's set-up, confirm-identity and backup-code steps), which keep Mantine's look. Each screen takes the same keys
+  as props, a prop winning. Where your page heads a screen itself, pass the screen `headingId`, your heading's id, and give that heading
+  `tabIndex={-1}`: the screen renders no `h1`, and the security screen moves focus to yours where it would to its own.
 - An audit row is shown through `describeAuditEvent` (`@sssb/kit/core/audit`): label each of your audit verbs in your
   catalog's `auditActions` namespace (`auditActions.<verb>`), as plain text, and name actors from
   `loadAuditActors(deps, user, { ids })` (`@sssb/kit/server-lib/audit-actors`), `ids` being the actors of the rows your

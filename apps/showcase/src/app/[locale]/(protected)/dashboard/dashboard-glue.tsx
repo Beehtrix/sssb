@@ -1,5 +1,6 @@
 'use client'
 
+import { useLocale } from 'next-intl'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { AttachmentsCard, type AttachmentItem } from '@/components/attachments-card'
 import { DashboardScreen, type DashboardUser } from '@/components/dashboard-screen'
@@ -39,6 +40,7 @@ export function DashboardGlue({
     canCreateJob: boolean
     slaHighlight: boolean
 }) {
+    const locale = useLocale()
     const [tickets, setTickets] = useState<TicketItem[]>([])
     // The cursor for the queue's NEXT page, or null when the reader has reached the end. Held here
     // rather than in TicketsCard so the card stays a plain list — the glue owns fetching, always.
@@ -162,6 +164,7 @@ export function DashboardGlue({
                 slaHighlight={slaHighlight}
                 hasMore={ticketCursor !== null}
                 onLoadMore={() => loadTickets(ticketCursor)}
+                hrefFor={(ticket) => `/${locale}/tickets/${ticket.id}`}
                 onCreate={async (input) => {
                     const response = await fetch('/api/tickets', {
                         method: 'POST',
