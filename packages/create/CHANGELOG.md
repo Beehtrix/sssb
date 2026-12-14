@@ -1,5 +1,21 @@
 # @sssb/create
 
+## 0.28.0
+
+### Minor Changes
+
+- The header's name can go home through the app's router, and a demo page can leave out the security screen's link
+- One backdrop held between tour cards, coloured by their kind, and a switch scene that says who is next
+- The tour bar alone moves a tour: no buttons in its cards
+- Every tour card is a frame with a label in its top edge
+- A tour's presses land early where the page stays put, and a Back replay sets typed fields at once
+
+### Patch Changes
+
+- A Back replay through a link ends on a server host, and the tour bar says while the tour is moving the page
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.28.0/docs/releases/v0.28.0.md
+
 ## 0.27.0
 
 ### Minor Changes
