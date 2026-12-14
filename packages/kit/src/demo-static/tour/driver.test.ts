@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TourAction, TourMiss } from './contracts'
-import { CURSOR_ID, CURSOR_RING_ID, requestFastForward, runScript } from './driver'
+import { CARD_EXIT_CAP_MS, CURSOR_ID, CURSOR_RING_ID, holdCursorFor, requestFastForward, runScript } from './driver'
 import { setDriverSpeed } from './pace'
 
 /**
@@ -487,5 +487,39 @@ describe('typing (safeinsights/sssb#670)', () => {
         } finally {
             vi.useRealTimers()
         }
+    })
+})
+
+describe('the cursor and a card that is leaving (safeinsights/sssb#674)', () => {
+    /** Run one click under fake timers, with the cursor held for `held` ms as the script starts. */
+    async function pressedAfterHold(held: number): Promise<number> {
+        document.body.replaceChildren()
+        vi.useFakeTimers()
+        try {
+            setUp()
+            setDriverSpeed(1)
+            const target = placed(() => rectOf(300), { id: 'go' })
+            let pressAt = -1
+            target.addEventListener('click', () => (pressAt = Date.now()))
+            const start = Date.now()
+            holdCursorFor(held)
+            const done = runScript([['click', '#go']], () => undefined)
+            await vi.advanceTimersByTimeAsync(20_000)
+            await done
+            return pressAt - start
+        } finally {
+            vi.useRealTimers()
+        }
+    }
+
+    it('sets off only once the card has gone: the script waits out a hold longer than its own first pause', async () => {
+        // Without a hold: the script's first pause (350), the cursor's rest on the target (650), the early press (120).
+        expect(await pressedAfterHold(0)).toBe(350 + 650 + 120)
+        // A card leaving for 900 ms: the cursor waits for it before it moves, then rests and presses as ever.
+        expect(await pressedAfterHold(900)).toBe(900 + 650 + 120)
+    })
+
+    it('waits no longer than its cap, whatever a hold asks', async () => {
+        expect(await pressedAfterHold(60_000)).toBe(CARD_EXIT_CAP_MS + 650 + 120)
     })
 })

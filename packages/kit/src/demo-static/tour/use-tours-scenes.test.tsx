@@ -9,7 +9,8 @@ import * as driver from './driver'
 import { useSpotlight } from './spotlight'
 import { startTour, useCanStartTour } from './start-tour'
 import type { StageCardView } from './tour-stage'
-import { type TourStageSource, useTours, type ToursHandle } from './use-tours'
+import type { TourStep } from './contracts'
+import { type TourStageSource, upcomingStage, useTours, type ToursHandle } from './use-tours'
 
 /**
  * Scenes and start (safeinsights/sssb#620, #527): a tour's opening page, a switch told as a step of its own, the light
@@ -84,6 +85,24 @@ vi.mock('@sssb/app-config/tours', () => ({
             steps: [
                 { textKey: 'probe.one', switchTo: { person: 'person-a', reasonKey: 'probe.reason' } },
                 { textKey: 'probe.two' },
+            ],
+        },
+        {
+            // Two scenes: the first in the app's own words, the second in the kit's; one cast member shows an address.
+            id: 'scene-words',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            cast: [
+                { person: 'person-a', roleKey: 'probe.role', showEmail: true },
+                { person: 'person-b', roleKey: 'probe.role' },
+            ],
+            intro: { textKey: 'probe.intro' },
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    switchTo: { person: 'person-a', reasonKey: 'probe.reason', titleKey: 'probe.sceneTitle' },
+                },
+                { textKey: 'probe.two', switchTo: { person: 'person-b', reasonKey: 'probe.reason' } },
             ],
         },
         {
@@ -265,6 +284,7 @@ const messages = {
         begin: 'Show me',
         send: 'Send the request',
         done: 'All done',
+        sceneTitle: '{name} opens the desk',
     },
 }
 
@@ -535,7 +555,8 @@ describe('useTours, a switch scene (safeinsights/sssb#620)', () => {
         await mount({ tourId: 'scene', stage: { select } })
         await until(() => waiting())
         expect(byTestId('tour-stage-cast')!.querySelector('button')).toBeNull()
-        expect(byTestId('tour-scene-next')!.textContent).toBe('Next: Ada')
+        // The tour's first scene, in the kit's words: nobody came before it (safeinsights/sssb#679).
+        expect(byTestId('tour-scene-next')!.textContent).toBe('You start as Ada')
         expect(byTestId('tour-scene-reason')!.textContent).toBe('Ada runs the desk, so the story starts with Ada.')
         expect(byTestId('tour-cast-person-a')!.getAttribute('data-next')).toBe('true')
         expect(byTestId('tour-cast-person-b')!.getAttribute('data-next')).toBeNull()
@@ -983,4 +1004,90 @@ describe('useTours, what the email and actor cards are handed (safeinsights/sssb
             outside: null,
         })
     }, 20_000)
+})
+
+describe('useTours, the words and the backdrop of a switch scene (safeinsights/sssb#679, #674)', () => {
+    it("names the person in the app's own words on the first scene, the kit's on a later one, and shows an address only where asked", async () => {
+        await mount({ tourId: 'scene-words' })
+        // The opening page lists the cast with the same rule.
+        expect(byTestId('tour-intro-cast-person-a')!.textContent).toContain('person-a@example.test')
+        expect(byTestId('tour-intro-cast-person-b')!.textContent).not.toContain('@')
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => waiting())
+        expect(byTestId('tour-scene-next')!.textContent).toBe('Ada opens the desk')
+        expect(byTestId('tour-cast-person-a')!.textContent).toContain('person-a@example.test')
+        expect(byTestId('tour-cast-person-b')!.textContent).not.toContain('@')
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        await until(() => step() === '2' && waiting())
+        expect(byTestId('tour-scene-next')!.textContent).toBe('Next, you are Bo')
+    })
+
+    it('holds one backdrop from the opening page into the first scene: the page is never bright between them', async () => {
+        await mount({ tourId: 'scene-words' })
+        expect(byTestId('tour-stage-backdrop')).not.toBeNull()
+        const seen: Array<string | null> = []
+        await act(async () => {
+            byTestId('tour-next')!.click()
+        })
+        const deadline = Date.now() + 8_000
+        while (!waiting() && Date.now() < deadline) {
+            seen.push(byTestId('tour-stage-backdrop')?.getAttribute('data-kind') ?? null)
+            await act(() => sleep(5))
+        }
+        expect(waiting()).toBe(true)
+        expect(seen.length).toBeGreaterThan(0)
+        expect(seen.filter((kind) => kind !== 'scene')).toEqual([])
+    })
+})
+
+describe('upcomingStage: the card a step opens with, when nothing runs before it', () => {
+    it.each([
+        ['a scene with no script', { textKey: 'x', switchTo: { person: 'p', reasonKey: 'r' } }, 0, 'scene'],
+        [
+            'a scene whose script has run',
+            { textKey: 'x', script: [['pause', 1]], switchTo: { person: 'p', reasonKey: 'r' } },
+            1,
+            'scene',
+        ],
+        [
+            'a scene after a script still to run',
+            { textKey: 'x', script: [['pause', 1]], switchTo: { person: 'p', reasonKey: 'r' } },
+            0,
+            null,
+        ],
+        ['an email first', { textKey: 'x', script: [['showEmail', { to: 'p' }]] }, 0, 'card'],
+        [
+            'an actor first',
+            {
+                textKey: 'x',
+                script: [
+                    ['showActor', { actor: 'a', titleKey: 't' }],
+                    ['pause', 1],
+                ],
+            },
+            0,
+            'card',
+        ],
+        ['a job first', { textKey: 'x', script: [['showJob', 'kind']] }, 0, 'card'],
+        [
+            'a click before the card',
+            {
+                textKey: 'x',
+                script: [
+                    ['click', '#go'],
+                    ['showEmail', { to: 'p' }],
+                ],
+            },
+            0,
+            null,
+        ],
+        ['no card at all', { textKey: 'x', script: [['click', '#go']] }, 0, null],
+        ['nothing', { textKey: 'x' }, 0, null],
+    ] as const)('%s', (_what, step, from, kind) => {
+        expect(upcomingStage(step as TourStep, from)).toBe(kind)
+    })
 })

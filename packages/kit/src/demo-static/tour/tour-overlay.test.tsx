@@ -361,6 +361,7 @@ describe('the bar alone moves a tour (safeinsights/sssb#664)', () => {
     const cast: CastStageView = {
         tiles: [{ person: 'person-a', name: 'Ada', email: 'ada@example.test', role: 'Runs the desk', current: false }],
         target: 'person-a',
+        heading: 'You start as Ada',
         scene: { reason: 'Ada runs the desk.', waiting: true },
     }
     const job: StageCardView = {
@@ -772,5 +773,91 @@ describe('the press ring (safeinsights/sssb#673)', () => {
             const best = Math.max(contrast(white, ground), contrast(dark, ground))
             expect(best, `behind ${ground.join(',')}`).toBeGreaterThanOrEqual(3)
         }
+    })
+})
+
+describe('one backdrop, held between cards and coloured by their kind (safeinsights/sssb#674, #678)', () => {
+    const intro: TourIntroView = { title: 'The tour', summary: 'What it is', text: 'Its text', steps: 2, cast: [] }
+    const cast: CastStageView = {
+        tiles: [{ person: 'person-a', name: 'Ada', role: 'Runs the desk', current: false }],
+        target: 'person-a',
+        heading: 'You start as Ada',
+        scene: { reason: 'Ada runs the desk.', waiting: true },
+    }
+    const actor: StageCardView = { variant: 'actor', title: 'An actor', entries: [], job: null, outside: null }
+    const backdrops = () => document.querySelectorAll<HTMLElement>('[data-testid="tour-stage-backdrop"]')
+    const backdrop = () => byTestId('tour-stage-backdrop')
+    /** Whether the backdrop is on its way out (its `Presence` wrapper says so). */
+    const leaving = () => backdrop()?.parentElement?.getAttribute('data-leaving') === 'true'
+
+    it("paints the dim once, under the card: the card's own layer paints nothing", async () => {
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1 })} />)
+        expect(backdrops()).toHaveLength(1)
+        const layer = byTestId('tour-intro-backdrop')!
+        expect(layer.style.background).toBe('')
+        expect(layer.style.backdropFilter).toBe('')
+        expect(backdrop()!.style.backdropFilter).toContain('blur')
+        expect(backdrop()!.style.pointerEvents).toBe('none')
+    })
+
+    it.each([
+        ['the opening page', { intro, stepIndex: -1 }, 'scene'],
+        ['a switch scene', { cast }, 'scene'],
+        ['a card', { card: actor }, 'card'],
+    ] as const)('takes the kind of %s, and its token', async (_what, props, kind) => {
+        await render(<TourOverlay {...overlayProps(props)} />)
+        expect(backdrop()!.getAttribute('data-kind')).toBe(kind)
+        expect(backdrop()!.style.background).toContain(`var(--sssb-tour-${kind}-backdrop`)
+    })
+
+    it('holds through the moment between one card and the next, and changes its colour by tween', async () => {
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1 })} />)
+        const first = backdrop()
+        // The opening page goes; the scene it leads to is still to come, and the engine says so.
+        await render(<TourOverlay {...overlayProps({ stageHold: 'scene' })} />)
+        expect(backdrop()).toBe(first)
+        expect(leaving()).toBe(false)
+        await render(<TourOverlay {...overlayProps({ cast })} />)
+        expect(backdrop()).toBe(first)
+        // Then a card of the other kind: the same element, its colour a transition over the card's fade.
+        await render(<TourOverlay {...overlayProps({ stageHold: 'card' })} />)
+        await render(<TourOverlay {...overlayProps({ card: actor })} />)
+        expect(backdrop()).toBe(first)
+        expect(backdrop()!.getAttribute('data-kind')).toBe('card')
+        expect(backdrop()!.style.transition).toContain('background-color 320ms')
+    })
+
+    it('fades out when no card comes next, over the card fade, then goes', async () => {
+        await render(<TourOverlay {...overlayProps({ card: actor })} />)
+        await render(<TourOverlay {...overlayProps()} />)
+        expect(leaving()).toBe(true)
+        // The card's fade, 240 ms at Normal: longer than the light's 180.
+        await act(() => sleep(200))
+        expect(backdrop()).not.toBeNull()
+        await act(() => sleep(150))
+        expect(backdrop()).toBeNull()
+    })
+
+    it('never starts on a hold alone: with no card up, nothing dims', async () => {
+        await render(<TourOverlay {...overlayProps({ stageHold: 'card' })} />)
+        expect(backdrop()).toBeNull()
+    })
+
+    it("moves to the prompt's kind under the prompt over a card, so the page is dimmed once, not twice", async () => {
+        await render(<TourOverlay {...overlayProps({ card: actor })} />)
+        await render(<TourOverlay {...overlayProps({ card: actor, guardPrompt: true })} />)
+        expect(backdrops()).toHaveLength(1)
+        expect(backdrop()!.getAttribute('data-kind')).toBe('dialog')
+        expect(backdrop()!.style.background).toBe('var(--sssb-tour-dialog-backdrop, rgba(16,30,42,0.45))')
+        // Over the card and the bar, under the prompt.
+        expect(Number(backdrop()!.style.zIndex)).toBe(Number(byTestId('tour-guard-backdrop')!.style.zIndex) - 1)
+        expect(byTestId('tour-guard-backdrop')!.style.background).toBe('')
+    })
+
+    it('goes at once at Fast, where no fade would be seen', async () => {
+        setDriverSpeed(0.02)
+        await render(<TourOverlay {...overlayProps({ card: actor })} />)
+        await render(<TourOverlay {...overlayProps()} />)
+        expect(backdrop()).toBeNull()
     })
 })
