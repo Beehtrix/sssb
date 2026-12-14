@@ -1568,7 +1568,9 @@ export function useTours(
             traversed ||
             (marker.pageLoad !== PAGE_LOAD_ID && loadedByTraverse()) ||
             Object.entries(marker.entries ?? {}).some(([step, at]) => Number(step) < marker.idx && at === here)
-        // Never a replay's own marker: its build reloads the page wherever its start world puts it (the first step's page).
+        // Never a replay's own marker, whose reloads are the replay's: none reaches here with an entry for its step today (a
+        // replay records the steps before its target, and `goto` writes the target's marker without `replay`), so this is
+        // a guard against a later change, not a path anything takes.
         if (
             !marker.replay &&
             marker.place === undefined &&

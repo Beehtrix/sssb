@@ -14633,9 +14633,11 @@ what was decided:
   (its speed) still takes focus. Rejected: only making the spec wait for each script to end, which hides the viewer's
   bug; the spec keeps pressing Next mid-script, which is what it tests.
 - **Two more, found by this PR's own CI.**
-    - The mid-script derail on a resume never applies to a replay's own marker. A Back replay on the server reloads the
-      page as it builds the start world, and that load can land where the first step began: the earlier-step test took it
-      for the browser's Back and stopped the replay there, so the server spec's Back to step 8 never finished.
+    - The mid-script derail on a resume is kept off a replay's own marker. This was first taken for the cause of the
+      server spec's unfinished Back replay; a review then showed that no replay marker reaches the check with an entry
+      for its step (a replay records the steps before its target, and `goto` writes the target's marker without
+      `replay`), and CI still failed with it in. It stays as a guard against a later change, and the replay's stall is
+      #723.
     - A light-first step's target far below the fold was found "under the tour bar" on a slow machine. The reveal's wait
       for a smooth scroll is capped (`scrollSettle`, 1.2 s), and a long smooth scroll was still under way at the cap,
       so the light judged a frame of the scroll rather than where it ends. A smooth move still under way at the cap now

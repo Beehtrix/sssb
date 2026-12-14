@@ -1710,6 +1710,8 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         vi.mocked(driver.runScript).mockClear()
         await mount()
         await until(() => step() === '2' && scriptsRun().length > 0)
+        expect(step()).toBe('2')
+        expect(scriptsRun().length).toBeGreaterThan(0)
         expect(byTestId('tour-derailed')).toBeNull()
     }, 30_000)
 
@@ -1742,6 +1744,8 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
             window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
         })
         await until(() => step() === '2' && scriptsRun().length > 0)
+        expect(step()).toBe('2')
+        expect(scriptsRun().length).toBeGreaterThan(0)
         expect(byTestId('tour-derailed')).toBeNull()
     }, 30_000)
 
@@ -1763,6 +1767,8 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         vi.mocked(driver.runScript).mockClear()
         await mount({ worldSurvivesReload: true })
         await until(() => step() === '2' && scriptsRun().length > 0)
+        expect(step()).toBe('2')
+        expect(scriptsRun().length).toBeGreaterThan(0)
         expect(byTestId('tour-derailed')).toBeNull()
     }, 30_000)
 })
