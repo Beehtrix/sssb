@@ -14559,6 +14559,7 @@ Decisions:
   first poll also falls back to the cap. Rejected: keying the wait by selector, which `LightRequest` does not carry.
 - **What changes for a viewer**: on a light-first step the script now starts after the light is up, never during its
   fade or scroll. At Fast both are near-instant, so nothing visible changes there.
+
 ## The press ring is centred, with two edges; the starter's demo budget (2026-12-13, `tour-fixes/s4-ring`)
 
 safeinsights/sssb#673. The ring a tour's cursor draws when it presses was one colour (`cursor-ring`, a border and an 18%
