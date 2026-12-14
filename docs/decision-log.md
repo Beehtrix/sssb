@@ -15166,6 +15166,7 @@ safeinsights/sssb#738 and #737 (S8 of the `int-tour-changes` plan).
   type, which refused it, and the test that holds the three cases.
     - Rejected: leaving the link out whenever `embedded` is set (the issue's own non-proposal): a page may be embedded in
       a frame that has no way home.
+
 ## The static tour specs share their start-up, and a failed miss check names the miss (2026-12-14, `tour-changes/s1-spec-helpers`)
 
 safeinsights/sssb#716. The showcase's static-demo tour specs copied the same start (the Simulator's pill, the Tours tab, the
