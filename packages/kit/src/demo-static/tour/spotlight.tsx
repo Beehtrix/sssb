@@ -4,7 +4,7 @@ import { Box } from '@mantine/core'
 import { useEffect, useRef, useState } from 'react'
 import type { TourMiss } from './contracts'
 import { cancellable } from './driver'
-import { driverSpeed } from './pace'
+import { driverSpeed, tourPace } from './pace'
 import { coveredMiss, isRevealed, isTourLayer, type RevealCover, reveal } from './reveal'
 import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
 
@@ -74,6 +74,8 @@ interface LightRequest {
     report: (why: string) => void
     /** Asked for because the app replaced the lit node: the light moves to the new one where it stands. */
     replaces?: boolean
+    /** The light has SETTLED on this request (`lightSettled`): revealed, faded in and checked, or found hidden. */
+    settled?: boolean
 }
 
 // ONE light per page, as there is one driver (safeinsights/sssb#516): the engine holding the driver lights, and the scrim
@@ -81,9 +83,30 @@ interface LightRequest {
 let request: LightRequest | null = null
 const listeners = new Set<() => void>()
 
+/** Who waits for the light to settle on what a selector matches (`lightSettled`). */
+const settleWaiters = new Set<{ selector: string; resolve: () => void }>()
+
+/**
+ * Whether `element` is what `selector` finds now: its first match, as the light's own poll lights (`useSpotlight`), not
+ * any match. A selector the browser refuses finds nothing.
+ */
+function found(element: Element, selector: string): boolean {
+    try {
+        return document.querySelector(selector) === element
+    } catch {
+        return false
+    }
+}
+
 function setRequest(next: LightRequest | null) {
     request = next
     for (const listener of listeners) listener()
+}
+
+/** The light is done with `asked`: it is revealed, in, and checked (or found hidden). Whoever waits on it goes on. */
+function settle(asked: LightRequest) {
+    asked.settled = true
+    for (const waiter of settleWaiters) if (found(asked.target, waiter.selector)) waiter.resolve()
 }
 
 /** Ask for `target` to be lit. Answers the request, so only its owner can put it out. */
@@ -91,6 +114,39 @@ export function lightTarget(target: HTMLElement, report: (why: string) => void, 
     const mine = { target, report, replaces }
     setRequest(mine)
     return mine
+}
+
+/**
+ * Resolves once the light has SETTLED on what `selector` finds (its first match, safeinsights/sssb#668): its reveal has
+ * scrolled the target into view and that scroll has come to rest (./reveal.ts), the light has faded in on it, and its
+ * check has run (or it found the target hidden). Resolves at once when the light has already settled on it, and after
+ * `capMs` whatever happens: a light that never settles (no scrim shows it, its target never comes) holds nobody up for longer,
+ * and the waiter is then forgotten. Keyed by selector, not element, so a target the app replaces before the light first
+ * finds it is still waited for. A step that lights before its script waits on this, so the script's first reveal never
+ * cancels the light's smooth scroll (`goto` in ./use-tours.tsx). Never rejects.
+ */
+export function lightSettled(selector: string, capMs: number): Promise<void> {
+    if (request?.settled && found(request.target, selector)) return Promise.resolve()
+    return new Promise((resolve) => {
+        const waiter = {
+            selector,
+            resolve: () => {
+                clearTimeout(timer)
+                settleWaiters.delete(waiter)
+                resolve()
+            },
+        }
+        const timer = setTimeout(waiter.resolve, capMs)
+        settleWaiters.add(waiter)
+    })
+}
+
+/**
+ * How long a caller waits for `lightSettled` at most: the light's own wait for its target, its fade out and in, and two
+ * reveals' scroll settles (a reveal may make a second move, ./reveal.ts), which are real time.
+ */
+export function lightSettleCapMs(): number {
+    return SPOTLIGHT_TIMEOUT_MS + 2 * motionMs(FADE_MS) + 2 * tourPace().scrollSettle
 }
 
 /** Put a light out, if it is still the one lit (a later request is not this one's to put out). */
@@ -369,6 +425,7 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
             if (request !== asked) return
             if (coveredBy) asked.report(coveredMiss(coveredBy))
             else if (isCovered(asked.target)) asked.report('covered')
+            settle(asked)
         }
 
         const follow = async () => {
@@ -389,7 +446,10 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
                 if (opacity > 0 && !(await fadeTo(0, mine))) return
                 holeTarget = null
                 setHalo(null)
-                if (request === asked) asked.report('hidden')
+                if (request === asked) {
+                    asked.report('hidden')
+                    settle(asked)
+                }
                 return
             }
             if (holeTarget === target) {

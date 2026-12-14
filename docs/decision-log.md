@@ -14530,6 +14530,48 @@ statements of this log's own among them:
   step's last action was a press" went in round 1. The demo sizes, measured again on the head merged with v0.26.0: the
   showcase's 1,138,525 bytes (+3,858 on its base, 1,134,667), the starter's 1,041,557 (+3,858 on 1,037,699).
 
+## A light-first step's script waits for the light to settle (2026-12-13, `tour-fixes/s6-light-first`)
+
+safeinsights/sssb#668: a step that lights before its script (`lightsFirst`) could end with its target under the tour
+bar at Slow and Normal. The light's reveal and the script's first action both scrolled smoothly. The light's started
+first (at its first poll, about 60 ms in), and the script's started after the driver's `runStartMs` (350 ms at Normal,
+560 ms at Slow). A smooth scroll still under way was cancelled by the second one, which brought only the control inside
+the target into view. The issue had not been reproduced when the plan was written. This branch reproduces it twice:
+
+- in a unit model (`use-tours-scenes.test.tsx`), where a smooth `scrollIntoView` glides and a second one cancels the
+  first where it stands, at Slow and Normal and not at Fast;
+- in Chromium (`tour-light-first.spec.ts`), with the ticket tour's tickets card pushed 16000 px below the fold. The
+  engine before this change recorded `[data-testid="tickets-card"] (under the tour bar)` at both paces. At 1600 px it did
+  not, since a short smooth scroll ends before the script starts.
+
+Decisions:
+
+- **The script waits for the light to settle, rather than the engine revealing the target first** (the plan's decision
+  4). `spotlight.tsx` exposes `lightSettled(selector, capMs)`. It resolves once the light has settled on what the
+  selector finds now (its first match, as the light's own poll lights): the light's reveal has come to rest, it has faded
+  in and its check has run, or it found the target hidden. It resolves at once when the light has already settled there.
+  `goto` chains it into the step's `ready` when the step lights first and has a script to run. One reveal then serves
+  both: the control inside the target is in view. Rejected: the engine revealing the target before the light and the
+  script, which would be a third reveal of the same element and would still race the light's own.
+- **Keyed by selector, not by element.** Review found that keying by the element `goto` saw made the script sit out the
+  whole cap when the app replaced the node before the light's first poll, and left the waiter behind. Matching any
+  element the selector matches let a previous step's light, settled on another match, answer at once. So it compares
+  with `document.querySelector(selector)`, which is what the light lights.
+- **The wait has its own cap**, `lightSettleCapMs()`: the light's wait for its target, its fade out and in, and two
+  scroll settles (a reveal may make a second move). When it runs out, the waiter resolves and is forgotten. A light that
+  never shows (no scrim mounted, its target never there) then holds the script up only that long. Rejected: releasing
+  waiters when the light goes out or moves on, which let a selector change between two steps on the same element
+  release the wait before the new light had scrolled; `goto`'s run token already ignores a wait whose step has gone.
+- **Next cuts the wait short.** Review found that a Next pressed during the wait skipped the step's script: it was not
+  yet driving, so Next did not fast-forward it, and the step moved on. `goto` keeps the wait (`entryWaitRef`: its token,
+  a way to cut it short, and `ready`). Next cuts it short and awaits `ready`. By then `goto`'s `.then` has called
+  `runScript`, which counts itself driving before its first wait, so Next fast-forwards it, as it would a script under
+  way.
+- **A step with nothing left to run does not wait**: there is no script to race the light. Waiting there only delayed
+  the step's settling (its place in the resume marker) until the light was up.
+- **What changes for a viewer**: on a light-first step the script now starts after the light is up, never during its
+  fade or scroll. At Fast both are near-instant, so nothing visible changes there.
+
 ## The press ring is centred, with two edges; the starter's demo budget (2026-12-13, `tour-fixes/s4-ring`)
 
 safeinsights/sssb#673. The ring a tour's cursor draws when it presses was one colour (`cursor-ring`, a border and an 18%

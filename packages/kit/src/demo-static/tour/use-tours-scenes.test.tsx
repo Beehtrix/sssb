@@ -144,6 +144,28 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // A light-first step whose form starts below the fold (safeinsights/sssb#668): the light reveals the form, and the
+            // script's first action reveals a field near its top.
+            id: 'light-first-fold',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    spotlight: '[data-testid="app-form"]',
+                    script: [['type', '[data-testid="app-name"]', 'Ada']],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
+            // A lit step with no script: nothing races its light, so nothing waits for it.
+            id: 'light-no-script',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [{ textKey: 'probe.one', spotlight: '[data-testid="app-form"]' }, { textKey: 'probe.two' }],
+        },
+        {
             // A first light whose script's click replaces the lit element (a keyed re-render).
             id: 'light-rekey',
             titleKey: 'probe.title',
@@ -530,6 +552,211 @@ describe('useTours, light before the script', () => {
         await until(() => lit() !== null)
         expect(litWhileDriving).not.toBe(true)
         expect(lit()).not.toBeNull()
+    }, 30_000)
+})
+
+/**
+ * A page that scrolls, for the light-first race (safeinsights/sssb#668): happy-dom has no layout, so the form, its field
+ * and the tour bar say where they are, from one scroll offset. A smooth `scrollIntoView` glides there over `GLIDE_MS`,
+ * and a second one, as in a browser, cancels the first where it stands and glides from there to its own target. The
+ * glide is a long one, as a browser's smooth scroll over a long way can be: long enough that the light's scroll, which
+ * starts at the light's first poll, is still under way when the script's first action reveals its field after the
+ * driver's `runStartMs` (350 ms at Normal, 560 ms at Slow). That overlap is the race; Fast jumps, so it has none.
+ */
+const GLIDE_MS = 900
+
+function scrollingPage() {
+    const vh = window.innerHeight
+    const BAR = 76
+    // Page y and height of each element, below the fold: the field sits near the top of a 400 px form.
+    const place: Record<string, [number, number]> = { 'app-form': [vh + 600, 400], 'app-name': [vh + 610, 30] }
+    let offset = 0
+    let glide: { from: number; to: number; start: number } | null = null
+    const scrolls: Array<{ id: string; behavior: string | undefined }> = []
+    const now = () => {
+        if (glide) {
+            const t = Math.min(1, (performance.now() - glide.start) / GLIDE_MS)
+            offset = glide.from + (glide.to - glide.from) * t
+            if (t >= 1) glide = null
+        }
+        return offset
+    }
+    const rect = (top: number, height: number) =>
+        ({
+            top,
+            bottom: top + height,
+            left: 100,
+            right: 500,
+            width: 400,
+            height,
+            x: 100,
+            y: top,
+            toJSON: () => ({}),
+        }) as DOMRect
+    const rectBefore = Element.prototype.getBoundingClientRect
+    const scrollBefore = Element.prototype.scrollIntoView
+    const pointBefore = document.elementsFromPoint
+    Element.prototype.getBoundingClientRect = function (this: Element) {
+        const id = this.getAttribute('data-testid') ?? ''
+        if (id === 'tour-bar') return rect(vh - BAR, BAR)
+        const at = place[id]
+        return at ? rect(at[0] - now(), at[1]) : rectBefore.call(this)
+    }
+    Element.prototype.scrollIntoView = function (this: HTMLElement, arg?: boolean | ScrollIntoViewOptions) {
+        const id = this.getAttribute('data-testid') ?? ''
+        const at = place[id]
+        if (!at) return
+        const options = typeof arg === 'object' ? arg : {}
+        scrolls.push({ id, behavior: options.behavior })
+        const marginTop = parseFloat(this.style.scrollMarginTop) || 0
+        const marginBottom = parseFloat(this.style.scrollMarginBottom) || 0
+        const from = now()
+        const top = at[0] - from
+        const bottom = top + at[1]
+        let to = from
+        if (options.block === 'start') to = at[0] - marginTop
+        else if (bottom + marginBottom > vh) to = from + bottom + marginBottom - vh
+        else if (top - marginTop < 0) to = from + top - marginTop
+        to = Math.max(0, to)
+        if (options.behavior === 'smooth') glide = { from, to, start: performance.now() }
+        else {
+            glide = null
+            offset = to
+        }
+    }
+    // Nothing pinned, nothing covering: the bar alone bounds the band.
+    document.elementsFromPoint = () => []
+    // Frames at a screen's pace: happy-dom runs them back to back, where a gliding target looks still between two.
+    const frameBefore = window.requestAnimationFrame
+    window.requestAnimationFrame = ((callback: FrameRequestCallback) =>
+        setTimeout(() => callback(performance.now()), 16)) as unknown as typeof window.requestAnimationFrame
+    return {
+        scrolls,
+        /** Where an element is now, in the viewport. */
+        rectOf: (id: string) => rect(place[id]![0] - now(), place[id]![1]),
+        barTop: vh - BAR,
+        restore() {
+            Element.prototype.getBoundingClientRect = rectBefore
+            Element.prototype.scrollIntoView = scrollBefore
+            document.elementsFromPoint = pointBefore
+            window.requestAnimationFrame = frameBefore
+        },
+    }
+}
+
+describe('useTours, a light-first step whose target is below the fold (safeinsights/sssb#668)', () => {
+    const app = (
+        <form data-testid="app-form">
+            <input data-testid="app-name" />
+        </form>
+    )
+
+    it.each(['slow', 'normal', 'fast'])(
+        'at %s: the form ends in view, lit, with no miss, after one scroll',
+        async (speed) => {
+            const page = scrollingPage()
+            try {
+                window.localStorage.setItem('app-simulator-tour-fast', speed)
+                await mount({ tourId: 'light-first-fold', fast: false, app })
+                await until(
+                    () => (byTestId('app-name') as HTMLInputElement | null)?.value === 'Ada' && !driver.isDriving(),
+                    15_000,
+                )
+                // The light's own check comes once its fade is in: give it that.
+                await act(() => sleep(600))
+                const form = page.rectOf('app-form')
+                expect(missTargets()).toEqual([])
+                expect(form.top).toBeGreaterThanOrEqual(0)
+                expect(form.bottom).toBeLessThanOrEqual(page.barTop)
+                expect(lit()).not.toBeNull()
+                // One reveal serves both: the field is in view once the form is, so the script's own reveal does not scroll.
+                expect(page.scrolls.map((scroll) => scroll.id)).toEqual(['app-form'])
+            } finally {
+                page.restore()
+            }
+        },
+        30_000,
+    )
+})
+
+describe('useTours, Next while a light-first step waits for its light (safeinsights/sssb#668)', () => {
+    it("fast-forwards the step's script rather than skipping it", async () => {
+        const page = scrollingPage()
+        try {
+            const app = (
+                <form data-testid="app-form">
+                    <input data-testid="app-name" />
+                </form>
+            )
+            window.localStorage.setItem('app-simulator-tour-fast', 'normal')
+            await mount({ tourId: 'light-first-fold', fast: false, app })
+            // Still waiting: the light's long scroll is under way, and the script has not begun.
+            expect((byTestId('app-name') as HTMLInputElement).value).toBe('')
+            await act(async () => {
+                byTestId('tour-next')!.click()
+            })
+            const pressed = Date.now()
+            await until(() => step() === '2')
+            expect(step()).toBe('2')
+            expect((byTestId('app-name') as HTMLInputElement).value).toBe('Ada')
+            // Next cut the wait short: it did not sit out the light's scroll and fade (about 1.5 s here).
+            expect(Date.now() - pressed).toBeLessThan(1_100)
+        } finally {
+            page.restore()
+        }
+    }, 30_000)
+})
+
+describe('useTours, a lit step with no script', () => {
+    it('does not wait for its light: the step settles at once, its place in the resume marker', async () => {
+        const page = scrollingPage()
+        try {
+            window.localStorage.setItem('app-simulator-tour-fast', 'normal')
+            await mount({ tourId: 'light-no-script', fast: false, app: <form data-testid="app-form" /> })
+            // The light's long scroll and fade take well over a second here; the step's place is written before it ends.
+            await until(() => marker()?.['place'] !== undefined, 400)
+            expect(marker()?.['place']).toBeDefined()
+        } finally {
+            page.restore()
+        }
+    }, 30_000)
+})
+
+describe('useTours, a light-first target the app replaces before the light first finds it', () => {
+    it('starts the script once the light settles on the new node, not at the cap', async () => {
+        let rekey: () => void = () => undefined
+        function App() {
+            const [version, setVersion] = useState(0)
+            rekey = () => setVersion((n) => n + 1)
+            return (
+                <form key={version} data-testid="app-form" data-version={version}>
+                    <input data-testid="app-name" />
+                </form>
+            )
+        }
+        // The app re-keys its form just after the step lights it, before the light's first poll (60 ms) finds it.
+        const form = '[data-testid="app-form"]'
+        const actual = vi.mocked(useSpotlight).getMockImplementation()!
+        let rekeyed = false
+        vi.mocked(useSpotlight).mockImplementation((options) => {
+            if (options.spotlight === form && !rekeyed) {
+                rekeyed = true
+                setTimeout(() => act(() => rekey()), 5)
+            }
+            return actual(options)
+        })
+        try {
+            const started = Date.now()
+            await mount({ tourId: 'light-first', app: <App /> })
+            await until(() => (byTestId('app-name') as HTMLInputElement | null)?.value === 'Ada Lovelace', 8_000)
+            expect(rekeyed).toBe(true)
+            expect(byTestId('app-form')?.getAttribute('data-version')).toBe('1')
+            expect((byTestId('app-name') as HTMLInputElement).value).toBe('Ada Lovelace')
+            // Well inside the cap (about 3.9 s at Fast), which keying the wait by the old node would have waited out.
+            expect(Date.now() - started).toBeLessThan(2_000)
+        } finally {
+            vi.mocked(useSpotlight).mockImplementation(actual)
+        }
     }, 30_000)
 })
 
