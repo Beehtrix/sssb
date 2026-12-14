@@ -44,16 +44,16 @@ beforeEach(() => {
 type Shown = { type: unknown; props: { initial?: unknown; returnTo?: string; continueTo?: string; headingId?: string } }
 
 /** The page's element: the app's account page, around the screen. */
-async function wrapped(returnTo?: string) {
+async function wrapped(returnTo?: string, locale = 'en') {
     return (await SecurityPage({
-        params: Promise.resolve({ locale: 'en' }),
+        params: Promise.resolve({ locale }),
         searchParams: Promise.resolve(returnTo === undefined ? {} : { returnTo }),
     })) as { type: unknown; props: { children: Shown } }
 }
 
 /** The screen the account page holds. */
-async function page(returnTo?: string): Promise<Shown> {
-    return (await wrapped(returnTo)).props.children
+async function page(returnTo?: string, locale = 'en'): Promise<Shown> {
+    return (await wrapped(returnTo, locale)).props.children
 }
 
 describe('the security page', () => {
@@ -83,7 +83,16 @@ describe('the security page', () => {
 
     test('offers a signed-in person no Continue without a returnTo, or with one that leaves this origin', async () => {
         h.getCurrentUser.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
-        for (const returnTo of [undefined, '//evil.example', 'https://evil.example/', '/\\evil.example', 'dashboard']) {
+        for (const returnTo of [
+            undefined,
+            '//evil.example',
+            'https://evil.example/',
+            '/\\evil.example',
+            'dashboard',
+            // This page itself: its Continue would stay here.
+            '/en/security',
+            '/en/security?returnTo=%2Fen%2Fprofile',
+        ]) {
             const shown = await page(returnTo)
             expect(shown.props.continueTo, String(returnTo)).toBeUndefined()
             expect(shown.props.returnTo, String(returnTo)).toBeUndefined()
@@ -101,11 +110,19 @@ describe('the security page', () => {
     test('sends a pending person who names no way on, or one off this origin, to the same page with the dashboard as theirs', async () => {
         h.pendingSecondFactor.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
         // The address carries the way on, so the page framed and mounted again once the session counts still offers it.
-        for (const returnTo of [undefined, '//evil.example', 'https://evil.example/', 'dashboard']) {
+        for (const returnTo of [undefined, '//evil.example', 'https://evil.example/', 'dashboard', '/en/security']) {
             h.redirect.mockClear()
             await expect(page(returnTo), String(returnTo)).rejects.toThrow('NEXT_REDIRECT')
             expect(h.redirect, String(returnTo)).toHaveBeenCalledWith('/en/security?returnTo=%2Fen%2Fdashboard')
         }
+    })
+
+    test('never sends a pending person to an address it would send on again, whatever the locale holds', async () => {
+        h.pendingSecondFactor.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
+        // A locale whose dashboard path is not one `sameOriginPath` passes: no redirect, and the dashboard as the way on.
+        const shown = await page(undefined, 'a b')
+        expect(h.redirect).not.toHaveBeenCalled()
+        expect(shown.props.returnTo).toBe('/a b/dashboard')
     })
 
     test('in real mode hands the real screen the same: continueTo for a signed-in person, returnTo for a pending one', async () => {

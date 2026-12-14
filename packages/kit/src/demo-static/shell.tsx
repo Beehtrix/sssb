@@ -294,7 +294,6 @@ export function DemoShell({
         const first = requested()
         if (elsewhere(first)) {
             // Where they were going when the session turned out to be pending (a route they signed in at, say).
-
             if (first !== 'dashboard' && onTheWay(first)) setAsked({ personId, route: first })
             go('security')
         }

@@ -65,6 +65,18 @@ describe('frameGlueProps', () => {
         const source = ts.createSourceFile(file, readFileSync(file, 'utf8'), ts.ScriptTarget.Latest, true)
         const imported: string[] = []
         const authUses: string[] = []
+        const escapes: string[] = []
+        // Globals and members that reach a module, the network or code by another road than an import.
+        const ESCAPES = new Set([
+            'require',
+            'fetch',
+            'process',
+            'globalThis',
+            'eval',
+            'Function',
+            'constructor',
+            '__proto__',
+        ])
         const visit = (node: ts.Node): void => {
             if (ts.isImportDeclaration(node) && ts.isStringLiteral(node.moduleSpecifier)) {
                 const from = node.moduleSpecifier.text
@@ -83,21 +95,27 @@ describe('frameGlueProps', () => {
                 if (!clause) imported.push(`${from}: (side effect)`)
                 return
             }
-            if (
-                ts.isCallExpression(node) &&
-                node.expression.kind === ts.SyntaxKind.ImportKeyword &&
-                node.arguments[0] !== undefined &&
-                ts.isStringLiteral(node.arguments[0])
-            ) {
-                // `const { A, B } = await import('…')` names what it takes; anything else takes the whole module.
-                const from = node.arguments[0].text
+            if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+                // `const { A, B } = await import('…')` names what it takes; anything else takes the whole module, and a
+                // specifier that is not written out is a module nobody can pin.
+                const argument = node.arguments[0]
+                const from = argument !== undefined && ts.isStringLiteralLike(argument) ? argument.text : '(computed)'
                 const awaited = ts.isAwaitExpression(node.parent) ? node.parent : undefined
                 const declared = awaited && ts.isVariableDeclaration(awaited.parent) ? awaited.parent : undefined
-                if (declared && ts.isObjectBindingPattern(declared.name)) {
+                if (from !== '(computed)' && declared && ts.isObjectBindingPattern(declared.name)) {
                     for (const element of declared.name.elements) imported.push(`${from}: ${element.getText(source)}`)
                 } else {
                     imported.push(`${from}: *`)
                 }
+            }
+            // Other ways to reach a module or the outside, which the scan refuses on a page: none belongs here.
+            if (ts.isImportEqualsDeclaration(node)) imported.push(`(import =) ${node.getText(source)}`)
+            if (ts.isExportDeclaration(node) && node.moduleSpecifier)
+                imported.push(`(re-export) ${node.getText(source)}`)
+            if (ts.isMetaProperty(node)) escapes.push(node.getText(source))
+            if (ts.isIdentifier(node) && ESCAPES.has(node.text)) escapes.push(node.text)
+            if (ts.isElementAccessExpression(node) && ts.isStringLiteralLike(node.argumentExpression)) {
+                if (ESCAPES.has(node.argumentExpression.text)) escapes.push(node.argumentExpression.text)
             }
             if (ts.isIdentifier(node) && node.text === 'auth') {
                 const access = node.parent
@@ -125,5 +143,6 @@ describe('frameGlueProps', () => {
             ].sort(),
         )
         expect(authUses).toEqual(['auth.listMyOrgs()'])
+        expect(escapes).toEqual([])
     })
 })
