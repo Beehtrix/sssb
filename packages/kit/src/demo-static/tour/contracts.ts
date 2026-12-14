@@ -23,10 +23,16 @@
 export type TourAction =
     /** Glide the ghost cursor to an element (scrolls it into view first). */
     | ['move', string]
-    /** Move, ripple, pause, then fire a REAL click — React handles it exactly like a user's. */
-    | ['click', string]
+    /**
+     * Move, ripple, then fire a REAL click — React handles it exactly like a user's. A click in a step's `script` lands
+     * early, a beat after the ring starts, so the ring plays on over what the press did; a click in its `advance` lands
+     * late, after the ring and a pause, so the viewer registers it before the page changes. The optional third item
+     * (`{ lands: 'early' | 'late' }`) overrides that for this click.
+     */
+    | ['click', string, { lands?: 'early' | 'late' }?]
     /** Move, focus, hide the cursor, and type character by character (native setter + input event, so
-     *  controlled components update). */
+     *  controlled components update). While a tour replays for Back, or the viewer presses Next mid-type, the whole value
+     *  is set at once, with the one `input` event the last character would have sent. */
     | ['type', string, string]
     /** Set a NATIVE `<select>` and fire `change`. Mantine's combobox is not a native select — open and
      *  pick it with two `click`s instead, which is also the better thing to watch. */
@@ -157,6 +163,11 @@ export interface TourIntro {
     /** A fully-qualified key into the APP's catalog (see TourStep.textKey): what the viewer is about to watch. `<b>` is
      *  supported, as in narration. */
     textKey: string
+    /**
+     * A fully-qualified key into the APP's catalog (see TourStep.textKey): the label of the tour bar's Next while the
+     * opening page is up. Omit it and the kit's own wording (`simulator.tourIntroStart`) is used.
+     */
+    nextKey?: string
 }
 
 /** One beat of the story: what the viewer reads, and what the cursor does while they read it. */
@@ -185,6 +196,12 @@ export interface TourStep {
     spotlight?: string
     /** Make this step a switch scene (`TourSwitchScene`): the viewer becomes `person` when they press Next. */
     switchTo?: TourSwitchScene
+    /**
+     * A fully-qualified key into the APP's catalog (see `textKey`): the label of the tour bar's Next on this step, for a
+     * step whose Next does more than move on ("Send the invite", "Become the reviewer"). Omit it and the bar says Next,
+     * or Finish on the last step.
+     */
+    nextKey?: string
 }
 
 /** One person a tour uses: the cast switcher's tile, and a row the People tab keeps while the tour runs. */
@@ -236,7 +253,7 @@ export interface TourDefinition {
 
 /**
  * A tour's own pace, in milliseconds at Normal speed, for a tour that should read slower or quicker than the kit's
- * defaults (700 ms before a click is the same for every tour). Each one left out keeps the default.
+ * defaults (the 700 ms pause before a late click is the same for every tour). Each one left out keeps the default.
  */
 export interface TourPaceOverrides {
     /** The rest after each click, before the next action (default 1,100). */
