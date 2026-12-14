@@ -127,10 +127,20 @@ for (const [width, height] of sizes)
                 .evaluate((element) => getComputedStyle(element).backgroundColor)
             for (const other of await others.all()) {
                 for (const part of ['name', 'role']) {
-                    const colour = await other
-                        .locator(`[data-part="${part}"]`)
-                        .evaluate((element) => getComputedStyle(element).color)
-                    expect(contrast(colour, panelBg), `a faded ${part} passes 4.5 to 1`).toBeGreaterThanOrEqual(4.5)
+                    // The colour as seen: its own, blended into the panel by every opacity between it and the panel.
+                    const seen = await other.locator(`[data-part="${part}"]`).evaluate((element, ground) => {
+                        const rgb = (colour: string) =>
+                            (/rgba?\(([^)]+)\)/.exec(colour)?.[1] ?? '0,0,0').split(',').map((n) => Number(n.trim()))
+                        let alpha = 1
+                        for (let node: Element | null = element; node; node = node.parentElement) {
+                            alpha *= Number(getComputedStyle(node).opacity)
+                            if (node.getAttribute('data-testid') === 'tour-stage-cast-panel') break
+                        }
+                        const [text, back] = [rgb(getComputedStyle(element).color), rgb(ground)]
+                        const mixed = [0, 1, 2].map((at) => Math.round(text[at]! * alpha + back[at]! * (1 - alpha)))
+                        return `rgb(${mixed.join(', ')})`
+                    }, panelBg)
+                    expect(contrast(seen, panelBg), `a faded ${part} passes 4.5 to 1`).toBeGreaterThanOrEqual(4.5)
                 }
             }
         })
