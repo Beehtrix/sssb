@@ -301,6 +301,27 @@ describe('SimulatorHost: Tours', () => {
         expect(posts).toEqual([{ path, body }])
         expect(assign).toHaveBeenCalled()
     })
+
+    it("answers its actors' frames through the bus's frame transport while it is mounted, and not after", async () => {
+        const frame = { parent: window, postMessage: vi.fn() } as unknown as Window
+        const ask = () =>
+            window.dispatchEvent(
+                new MessageEvent('message', {
+                    data: { type: 'sssb-actor-hold-ask' },
+                    origin: window.location.origin,
+                    source: frame,
+                }),
+            )
+        await renderHost()
+        ask()
+        expect(frame.postMessage).toHaveBeenCalledExactlyOnceWith(
+            { type: 'sssb-actor-hold', actors: [] },
+            window.location.origin,
+        )
+        for (const unmount of unmounts.splice(0)) act(unmount)
+        ask()
+        expect(frame.postMessage).toHaveBeenCalledTimes(1)
+    })
 })
 
 describe('SimulatorHost: the subsystem tabs', () => {
