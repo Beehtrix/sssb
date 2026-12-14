@@ -58,12 +58,14 @@ profile, personal data, security). It leaves out what the server serves outside 
 - the security page of a session pending a second factor.
 
 The security page is framed once the session counts, on both hosts (safeinsights/sssb#543). A session pending a second
-factor is kept on it, and gets it bare: the server's `(account)` layout renders your frame glue only when
-`auth.getCurrentUser()` answers a person, and never redirects, and `DemoShell` frames it only for a session that is not
-pending. When that session passes its factor on the page, the frame appears around it, which mounts the security screen
-again. The screen's `continueTo` keeps its link to where the person was going across that: `DemoShell` passes it while
-the person is still on the page, and the server's security page passes the same-origin `returnTo` it arrives with,
-so a reload offers the link too.
+factor is kept on it, and gets it bare. On the server, the `(account)` layout renders your frame glue only when
+`auth.getCurrentUser()` answers a person, returns the page bare otherwise, and never redirects; the frame's parts come
+from your `frameGlueProps(user, locale)`, in `apps/<app>/src/app/[locale]/(protected)/frame-glue-props.tsx`, which the
+protected layout uses too. In the demo, `DemoShell` frames it only for a session that is not pending. When that session
+passes its factor on the page, the frame appears around it, which mounts the security screen again. The screen's
+`continueTo` keeps its link to where the person was going across that. `DemoShell` passes it while the person is still
+on the page. The server's security page passes the same-origin `returnTo` it arrives with to a signed-in person, so a
+reload offers the link too; a signed-in person who arrives without one gets the screen's own link back to the app.
 
 ## 2. A sidebar
 

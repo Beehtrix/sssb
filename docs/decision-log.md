@@ -14438,3 +14438,37 @@ statements of this log's own among them:
 - **Migration 0031's entry is `required`**, for an app that machines call: until the database is migrated the new server
   answers each of them a 500. Rejected: a server that tolerates the missing column, which would hide a missed migration
   and needs an error check of its own on each transport.
+
+## The static demo's account pages sit in an app's layout (2026-12-13, `demo-layout/s4b-demo-account`)
+
+safeinsights/sssb#543 (the demo half), #652, #603's team argument, and `AppHeader` on the shared parts helper. The
+maintainer chose the shape (J5 of the `int-demo-layout` plan): `appRoute(route, person, { activeOrg, kit })` with
+`kit.security(opts?)` and `kit.profile(opts?)`, `appRoute` asked first for `profile` and `security` for a signed-in,
+non-pending person, and an explicit `routes` prop; and J4's demo half, a pending person kept on the shell's bare security
+page. Decided here:
+
+- **The shell remembers where a person it saw pending was going only while they stay on the security page.** Once the
+  session counts, the app's frame appears around the page, which mounts the screen again; the shell then passes
+  `continueTo` to the new screen. It forgets on a move to any other page, or for another person, so a later visit to
+  the security page offers no stale Continue. Both the shell's `security` and the app's `routes.security` count as the
+  security page. Rejected: keeping it for the rest of the session (a Continue on every later visit), and leaving the
+  page bare until the person leaves it to spare the remount (the hosts would disagree, and the server's page is framed).
+- **While the session is pending, the screen is never mounted again.** The frame wraps only a session that counts, so
+  the pending page keeps its place through set-up and the backup codes. A test holds the same element across them.
+- **The kit's security screen keeps its "back to the app" link (`homeHref="#/dashboard"`) inside the frame**, as the
+  shell's security page always passed it, and as the server's page keeps it for a signed-in person with no
+  `returnTo`. Rejected: dropping it once framed, which would make the two hosts differ.
+- **At sign-in, `activeOrg` is the picked person's first membership**, the team the world's sign-in lands them in, and
+  `kit` is built for them and thrown away. Every demo person has a membership; the fallback `''` is never reached.
+- **The test of the step-up's link spies on `useSecondFactorStepUp`'s `securityHref`.** The demo's world cannot reach
+  the step-up's "set one up" state for a signed-in person whose session counts (a removed authenticator also forgets the
+  passed factor). Rejected: leaving that one of the four links untested.
+- **The changeset files this as `optional`, with a check.** An `appRoute` that answered every route, rather than `null`
+  for those that are not its own as its contract says, now takes over `profile` and `security`; the changeset says to
+  return `null` for them. Rejected: `required`, since an app that follows the contract does nothing.
+- **Both apps' static `security.spec.ts` lose the step back to the app before signing out.** The page is inside the
+  frame, so its user menu is there; the manager gave this slice that file for it.
+- **`partProps` is exported now that `AppHeader` uses it**, with no change to what the header renders: its tests pass
+  unchanged.
+- **Sizes.** Showcase's static demo 1,138,014 of 1,161,000 bytes (+451 over the base's 1,137,563), the starter's
+  1,040,971 of 1,130,000 (+448 over 1,040,523). No budget raised.
