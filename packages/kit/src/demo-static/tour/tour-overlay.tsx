@@ -458,8 +458,8 @@ export function TourOverlay({
     const upRole = upKind === null ? null : stageRole(upKind)
 
     // The focus is the bar's while a stage card is up (safeinsights/sssb#664): Next takes it when a card comes up, and
-    // again when it fell to the page meanwhile (Next was busy, the prompt closed over a press that took it). The prompt
-    // holds its own.
+    // again when it fell to the page meanwhile (Next was busy) or is left in the prompt as it fades (inert) after a press
+    // on the card took it to the page. The prompt holds its own while it is up.
     const nextRef = useRef<HTMLButtonElement | null>(null)
     const focusedKey = useRef<string | null>(null)
     useEffect(() => {
@@ -467,7 +467,8 @@ export function TourOverlay({
         focusedKey.current = upKey
         if (upKey === null || guardPrompt) return
         const focused = document.activeElement
-        if (!cameUp && focused !== null && focused !== document.body) return
+        const lost = focused === null || focused === document.body || focused.closest('[inert]') !== null
+        if (!cameUp && !lost) return
         nextRef.current?.focus({ preventScroll: true })
     }, [upKey, guardPrompt, advancing])
 

@@ -382,7 +382,10 @@ export function TourDialog({
     // Whatever held the focus when the card was asked for, read as it first renders: a card opened from outside React's
     // own events (the browser's Back, a script) has its focus trap focus its button before an effect could read it.
     const [previous] = useState(() =>
-        typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
+        // The page itself is nowhere to hand it back to: the overlay then gives it to the bar's Next.
+        typeof document !== 'undefined' &&
+        document.activeElement instanceof HTMLElement &&
+        document.activeElement !== document.body
             ? document.activeElement
             : null,
     )

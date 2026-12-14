@@ -78,12 +78,13 @@ async function sixTabsStay(page: Page, card: string) {
     }
 }
 
-/** Raise the prompt with a press, check it is up, and close it again with its Continue. */
+/** Raise the prompt with a press, check it is up, close it again with its Continue, and find the focus on Next. */
 async function pressAsks(page: Page, press: () => Promise<void>, what: string) {
     await press()
     await expect(page.getByTestId('tour-guard'), `a press on ${what} asks`).toBeVisible()
     await page.getByTestId('tour-guard-continue').click()
     await expect(page.getByTestId('tour-guard')).toHaveCount(0)
+    await expect(page.getByTestId('tour-next'), `the focus is back on Next after a press on ${what}`).toBeFocused()
 }
 
 /** The card is up with no button in it, and the bar's Next holds the focus. */

@@ -456,6 +456,17 @@ describe('the bar alone moves a tour (safeinsights/sssb#664)', () => {
         expect(document.activeElement).toBe(byTestId('tour-next'))
     })
 
+    it('gives the focus to Next when the prompt closes, though a press on the card had taken it to the page', async () => {
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1 })} />)
+        // A press on a card that does not scroll takes the focus to the page (the card is no stop), then asks.
+        act(() => (document.activeElement as HTMLElement | null)?.blur())
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1, guardPrompt: true })} />)
+        act(() => byTestId('tour-guard-continue')!.focus())
+        await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1, guardPrompt: false })} />)
+        await act(() => sleep(260))
+        expect(document.activeElement).toBe(byTestId('tour-next'))
+    })
+
     it("describes Next by the card's heading and its text", async () => {
         await render(<TourOverlay {...overlayProps({ intro, stepIndex: -1 })} />)
         const ids = byTestId('tour-next')!.getAttribute('aria-describedby')!.split(' ')
