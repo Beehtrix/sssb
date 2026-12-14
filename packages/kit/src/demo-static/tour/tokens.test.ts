@@ -18,7 +18,7 @@ describe('the tour theme tokens', () => {
         }
     })
 
-    it('has a token for the bar, its height, the scrim, the halo, the ring, the dialogs, the cards, the outside frame and the status colours', () => {
+    it('has a token for the bar, its height, the scrim, the halo, the ring, the dialogs, the frames of the cards, the outside frame and the status colours', () => {
         expect(Object.keys(TOUR_TOKEN_DEFAULTS).sort()).toEqual(
             [
                 'accent',
@@ -35,11 +35,12 @@ describe('the tour theme tokens', () => {
                 'dialog-border',
                 'dialog-fg',
                 'dialog-muted',
+                'frame-bg',
+                'frame-label-fg',
                 'halo',
                 'outside-badge-bg',
                 'outside-badge-fg',
-                'outside-border',
-                'outside-stripe',
+                'outside-frame-bg',
                 'scrim',
                 'status-bad',
                 'status-ok',

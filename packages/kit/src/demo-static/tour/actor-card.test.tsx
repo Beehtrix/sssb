@@ -8,7 +8,11 @@ import enFramework from '../../i18n/messages/en.json'
 import { TourActorCard } from './actor-card'
 import type { OutsideView } from './tour-stage'
 
-/** The actor card's outside frame (safeinsights/sssb#633): the actor's log wears it, the app's own job does not. */
+/**
+ * The actor card (safeinsights/sssb#633, #677): the card IS the outside frame, round the actor's log, and the app's own
+ * job sits under it in a second, plain frame. Its log's rows keep their nodes as the log drops its oldest
+ * (safeinsights/sssb#715).
+ */
 
 const OUTSIDE: OutsideView = { badge: 'Outside the app', place: 'Bundle analyzer', playedBy: 'Played by an actor' }
 const JOB = {
@@ -22,7 +26,6 @@ const JOB = {
 } satisfies WorldJobLike
 
 type Props = Partial<Parameters<typeof TourActorCard>[0]>
-const CONTINUE = 'Continue'
 const byTestId = (testId: string) => document.querySelector<HTMLElement>(`[data-testid="${testId}"]`)
 
 let root: Root | null = null
@@ -40,7 +43,6 @@ async function render(props: Props = {}) {
                         entries={[{ at: '2026-12-12T10:00:01.000Z', line: 'Scanning', note: 'Scanning the bundle' }]}
                         job={JOB}
                         outside={OUTSIDE}
-                        actions={<button type="button">{CONTINUE}</button>}
                         onEscape={() => {}}
                         {...props}
                     />
@@ -57,18 +59,31 @@ afterEach(async () => {
 })
 
 describe('TourActorCard', () => {
-    it("frames the actor's log as outside the app, with the place and what plays it", async () => {
+    it("is the outside frame round the actor's log, headed by the place and what plays it", async () => {
         await render()
+        const card = byTestId('tour-stage-actor')!
         const frame = byTestId('tour-outside-frame')!
+        expect(card.getAttribute('data-frame')).toBe('outside')
+        expect(card.contains(frame)).toBe(true)
         expect(byTestId('tour-outside-place')?.textContent).toBe('Bundle analyzer')
         expect(byTestId('tour-outside-played-by')?.textContent).toBe('Played by an actor')
         expect(frame.contains(byTestId('tour-stage-actor-entry'))).toBe(true)
     })
 
-    it("leaves the app's own job outside the frame", async () => {
+    it("puts the app's own job under the log, in a second, plain frame labelled as the job", async () => {
         await render()
-        expect(byTestId('tour-stage-job')).not.toBeNull()
-        expect(byTestId('tour-outside-frame')!.contains(byTestId('tour-stage-job'))).toBe(false)
+        const job = byTestId('tour-stage-job')!
+        expect(byTestId('tour-outside-frame')!.contains(job)).toBe(false)
+        const jobFrame = byTestId('tour-stage-actor-job-frame')!
+        expect(jobFrame.contains(job)).toBe(true)
+        expect(jobFrame.style.background).toContain('var(--sssb-tour-frame-bg')
+        expect(byTestId('tour-stage-actor')!.contains(jobFrame)).toBe(true)
+        expect(byTestId('tour-stage-actor-job-frame-label')?.textContent).toBe(enFramework.simulator.tourActorJob)
+    })
+
+    it('has no second frame when it shows no job', async () => {
+        await render({ job: null })
+        expect(byTestId('tour-stage-actor-job-frame')).toBeNull()
     })
 
     it('frames the waiting line too, before the actor has written anything', async () => {
@@ -76,10 +91,51 @@ describe('TourActorCard', () => {
         expect(byTestId('tour-outside-frame')!.contains(byTestId('tour-stage-actor-waiting'))).toBe(true)
     })
 
-    it('is as it was with no frame when the action drops it', async () => {
+    it('wears the plain frame when the action drops the outside one, headed by its title', async () => {
         await render({ outside: null })
         expect(byTestId('tour-outside-frame')).toBeNull()
-        expect(byTestId('tour-stage-actor-entry')).not.toBeNull()
+        expect(byTestId('tour-stage-actor')!.getAttribute('data-frame')).toBe('plain')
+        expect(byTestId('tour-stage-actor-frame')!.contains(byTestId('tour-stage-actor-entry'))).toBe(true)
+        const names = (byTestId('tour-stage-actor')!.getAttribute('aria-labelledby') ?? '').split(' ')
+        expect(names.map((id) => document.getElementById(id)?.textContent)).toEqual([
+            enFramework.simulator.tourFrameLabel,
+            'Bundle analyzer',
+        ])
+    })
+})
+
+describe("the log's rows once the log is full (safeinsights/sssb#715)", () => {
+    const entry = (n: number) => ({ at: '2026-12-12T10:00:00.000Z', line: `Line ${n}`, note: `Line ${n}` })
+
+    it('keeps the node of every row that stays, as the oldest entry drops for each new one', async () => {
+        // A full log: 50 entries, all written in the same second, as a fast actor writes them.
+        const all = Array.from({ length: 53 }, (_, n) => entry(n))
+        await render({ entries: all.slice(0, 50), job: null })
+        const rows = () => [...document.querySelectorAll<HTMLElement>('[data-testid="tour-stage-actor-entry"]')]
+        const before = new Map(rows().map((row) => [row.textContent, row]))
+        expect(before.size).toBe(50)
+        // Each new entry drops the oldest, as the engine keeps the card's last 50 (`heardNext`): the same entry objects.
+        for (const end of [51, 52, 53]) {
+            await act(async () => {
+                root!.render(
+                    <NextIntlClientProvider locale="en" messages={enFramework}>
+                        <MantineProvider>
+                            <TourActorCard
+                                title="Bundle analyzer"
+                                entries={all.slice(end - 50, end)}
+                                job={null}
+                                outside={OUTSIDE}
+                                onEscape={() => {}}
+                            />
+                        </MantineProvider>
+                    </NextIntlClientProvider>,
+                )
+            })
+        }
+        const after = rows()
+        expect(after.map((row) => row.textContent)).toEqual(all.slice(3).map((each) => each.note))
+        // The 47 rows kept from before are the same DOM nodes: nothing remounted, so the live region announces only the new.
+        for (const row of after.slice(0, 47)) expect(before.get(row.textContent)).toBe(row)
     })
 })
 
