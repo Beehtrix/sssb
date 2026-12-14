@@ -12,7 +12,9 @@ import { withServiceCaller } from '../../stand-ins'
  * caller and builds that actor: the scan requires both under `service/`, per verb, so the handler is itself
  * the call (`export const POST = withServiceCaller(…)`), the shape the showcase's service route has.
  *
- * `withServiceCaller` is imported from ../../stand-ins.ts, for the reason given there.
+ * `withServiceCaller` is imported from ../../stand-ins.ts, for the reason given there. The POST hands it SSSB's options
+ * too (`verifyServiceCaller`'s, safeinsights/sssb#735 and #736): a second argument that is not a function is no part of
+ * the handler, and the gate still holds.
  */
 /** The machine's READ, under the same two requirements: wrapped by `withServiceCaller`, and authorized. */
 export const GET = withServiceCaller(async ({ identity }) => {
@@ -20,7 +22,10 @@ export const GET = withServiceCaller(async ({ identity }) => {
     return Response.json({ jobs: [] })
 })
 
-export const POST = withServiceCaller(async ({ identity }) => {
-    authorize(abilityActorFromService(identity), 'update', { type: 'Job', orgId: identity.orgId })
-    return Response.json({ ok: true })
-})
+export const POST = withServiceCaller(
+    async ({ identity }) => {
+        authorize(abilityActorFromService(identity), 'update', { type: 'Job', orgId: identity.orgId })
+        return Response.json({ ok: true })
+    },
+    { allowNoAudience: true, maxTokenAge: 120 },
+)

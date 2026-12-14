@@ -5182,6 +5182,32 @@ describe('whose actor an authorize call is handed', () => {
         )
     })
 
+    it("passes a service route that hands withServiceCaller SSSB's options beside its function (safeinsights/sssb#735)", () => {
+        const job = "'update', { type: 'Job', orgId: 'depot' }"
+        const fn = `async ({ actor }) => { authorize(actor, ${job}); return new Response() }`
+        for (const options of [
+            '{ allowNoAudience: true }',
+            '{ maxTokenAge: 120 }',
+            '{ allowNoAudience: true, maxTokenAge: 120 }',
+            'OPTIONS',
+        ]) {
+            const source =
+                `${KIT}import { withServiceCaller } from '../respond'\nimport { OPTIONS } from '../options'\n` +
+                `export const POST = withServiceCaller<{ id: string }>(${fn}, ${options})\n`
+            expect(factsOf(source).wrappedBy).toBe('withServiceCaller')
+            expectVerdicts(verdicts({ 'route.ts': source }), { POST: 'authorized' })
+        }
+        // The options are not the handler: a function that does not authorize is open whatever they say.
+        expectVerdicts(
+            verdicts({
+                'route.ts':
+                    `${KIT}import { withServiceCaller } from '../respond'\n` +
+                    'export const POST = withServiceCaller(async () => new Response(), { allowNoAudience: true })\n',
+            }),
+            { POST: 'open' },
+        )
+    })
+
     it("refuses a page's own parameter as the actor (Next fills it from the URL)", () => {
         const dir = path.join(SCRATCH, `case-${++caseNumber}`)
         mkdirSync(dir, { recursive: true })
