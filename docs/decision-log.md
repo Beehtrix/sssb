@@ -15146,7 +15146,7 @@ demo mounts its actors inline, never installs it, and ships none of it.
 ## The release rehearsal is four jobs, and only for pull requests into main (2026-12-14, `ci/release-rehearsal`)
 
 safeinsights/sssb#720: after the unit tests were sharded, `release-dry-run` was the longest job of a pull request that
-carries a changeset (10.7 to 19.1 minutes on the runs of 2026-12-14, against 4.4 to 7.8 for the unit shards), because it ran
+carries a changeset (10.8 to 19.2 minutes on the runs of 2026-12-14, against 4.4 to 7.8 for the unit shards), because it ran
 the whole of `sssb ci lint-typecheck-unit`, unsharded and with coverage, in the job that also cuts the release commit.
 Decisions made here (JP approved the plan on 2026-12-14, K1):
 
