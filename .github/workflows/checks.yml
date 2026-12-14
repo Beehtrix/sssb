@@ -55,6 +55,9 @@ jobs:
             # they run in two shards, and lint, typecheck and the checks in a job beside them. Two is enough while a pull
             # request still waits on adoption-probe (8 to 12 minutes).
             unit-shards: 2
+            # Coverage only on a push to `main`, where its totals land on the run's page: nothing gates on it (no
+            # thresholds), and a pull request's unit run is faster without it.
+            coverage: ${{ github.event_name == 'push' }}
 
     # Whether this run is a pull request that changes only documentation (.github/scripts/docs-only.sh says what that
     # is), for the reusable workflow's `docs-only` input above, which has to be known when the call starts. The jobs

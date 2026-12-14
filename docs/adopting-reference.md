@@ -149,7 +149,8 @@ ends as the signal asked.
   (`.github/scripts/docs-only.sh` in SSSB's repository). Its `unit-shards` input (1 unless you set it, up to 8) splits
   the unit tests into that many Vitest shards on runners of their own, merged by a `unit-merge` job, and moves lint,
   typecheck and the checks into a `lint-typecheck` job beside them (`split-lint-typecheck: true` makes that move
-  alone): worth it once the unit tests are your pull requests' longest job. `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
+  alone): worth it once the unit tests are your pull requests' longest job. Its `coverage` input (true unless you set
+  it) set to false runs `test:unit` rather than `test:coverage`. `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
   `secret-scan` runs gitleaks with your `.gitleaks.toml` over a pull request's own commits, and over a push to `main`'s whole
   history, never every branch (`.github/scripts/secret-scan-range.sh` picks the range).
 - **The owner files**, from `--repo` and `--owner`: `CODEOWNERS`, `SECURITY.md` (your own short policy, which

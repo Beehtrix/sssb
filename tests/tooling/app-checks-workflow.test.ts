@@ -40,6 +40,8 @@ const SKIPPED = 'Skipped (docs-only change)'
 const isSkipStep = (step: Step) => step.name === SKIPPED
 
 type Inputs = { synth: string; split: boolean; shards: number }
+// Every job that runs the unit tests, or merges them, is told the same: `--no-coverage` exactly when `coverage` is false.
+const NO_COVERAGE_ENV = "${{ !inputs.coverage && 'true' || '' }}"
 /**
  * Every job of the reusable workflow that runs only for some inputs: its `if`, exactly, and the same condition in
  * JavaScript, which the all-checks cases below run the verdict against. A job not listed always runs (all-checks
@@ -63,6 +65,7 @@ describe('app-checks.yml, the reusable workflow', () => {
         expect(reusable.on.workflow_call?.secrets).toBeUndefined()
         expect(Object.keys(reusable.on.workflow_call?.inputs ?? {}).sort()).toEqual([
             'apps',
+            'coverage',
             'docs-only',
             'node-version-file',
             'split-lint-typecheck',
@@ -76,6 +79,7 @@ describe('app-checks.yml, the reusable workflow', () => {
         const inputs = reusable.on.workflow_call?.inputs ?? {}
         expect(inputs['split-lint-typecheck']).toMatchObject({ type: 'boolean', default: false })
         expect(inputs['unit-shards']).toMatchObject({ type: 'number', default: 1 })
+        expect(inputs['coverage']).toMatchObject({ type: 'boolean', default: true })
     })
 
     it('reads the repository and nothing else, in every job', () => {
@@ -168,10 +172,12 @@ describe('app-checks.yml, the reusable workflow', () => {
     // environment variables. Setup steps are the only others, and inline Node only where named.
     it('runs each job’s work as exactly one `pnpm exec sssb ci` command, and nothing softens it', () => {
         const WORK: Record<string, string> = {
-            'lint-typecheck-unit': 'pnpm exec sssb ci lint-typecheck-unit --apps "$APPS" ${ONLY:+--only "$ONLY"}',
+            'lint-typecheck-unit':
+                'pnpm exec sssb ci lint-typecheck-unit --apps "$APPS" ${ONLY:+--only "$ONLY"} ${NO_COVERAGE:+--no-coverage}',
             'lint-typecheck': 'pnpm exec sssb ci lint-typecheck-unit --apps "$APPS" --only lint-typecheck',
-            'unit-shard': 'pnpm exec sssb ci lint-typecheck-unit --apps "$APPS" --only unit --shard "$SHARD"',
-            'unit-merge': 'pnpm exec sssb ci merge-unit --shards "$SHARDS"',
+            'unit-shard':
+                'pnpm exec sssb ci lint-typecheck-unit --apps "$APPS" --only unit --shard "$SHARD" ${NO_COVERAGE:+--no-coverage}',
+            'unit-merge': 'pnpm exec sssb ci merge-unit --shards "$SHARDS" ${NO_COVERAGE:+--no-coverage}',
             contract: 'pnpm exec sssb ci contract',
             discover: 'pnpm exec sssb ci matrix --apps "$APPS"',
             e2e: 'pnpm exec sssb ci e2e --app "$APP" ${PROJECT:+--project "$PROJECT"}',
@@ -228,10 +234,15 @@ describe('app-checks.yml, the reusable workflow', () => {
             'lint-typecheck-unit': {
                 APPS: '${{ inputs.apps }}',
                 ONLY: "${{ inputs.split-lint-typecheck && 'unit' || '' }}",
+                NO_COVERAGE: NO_COVERAGE_ENV,
             },
             'lint-typecheck': { APPS: '${{ inputs.apps }}' },
-            'unit-shard': { APPS: '${{ inputs.apps }}', SHARD: '${{ matrix.shard }}/${{ inputs.unit-shards }}' },
-            'unit-merge': { SHARDS: '${{ inputs.unit-shards }}' },
+            'unit-shard': {
+                APPS: '${{ inputs.apps }}',
+                SHARD: '${{ matrix.shard }}/${{ inputs.unit-shards }}',
+                NO_COVERAGE: NO_COVERAGE_ENV,
+            },
+            'unit-merge': { SHARDS: '${{ inputs.unit-shards }}', NO_COVERAGE: NO_COVERAGE_ENV },
             contract: { CONTRACT_DATABASE_URL: 'postgres://postgres:postgres@localhost:5432/postgres' },
             discover: { APPS: '${{ inputs.apps }}' },
             e2e: {
@@ -338,8 +349,10 @@ describe("checks.yml's call to it", () => {
     // No `apps`: the workspace's apps are discovered, so adding, renaming or removing an app needs no edit here, and no
     // app can be left out by a list that went stale.
     it('covers every app, and synthesizes every app’s infra', () => {
-        expect(Object.keys(sssb.with ?? {}).sort()).toEqual(['docs-only', 'synth', 'unit-shards'])
+        expect(Object.keys(sssb.with ?? {}).sort()).toEqual(['coverage', 'docs-only', 'synth', 'unit-shards'])
         expect(sssb.with!['unit-shards']).toBe(2)
+        // Coverage on a push to `main` only: a pull request's unit run goes without.
+        expect(sssb.with!['coverage']).toBe("${{ github.event_name == 'push' }}")
         const infra = readdirSync(path.join(ROOT, 'apps'))
             .filter((app) => existsSync(path.join(ROOT, 'apps', app, 'infra', 'package.json')))
             .map((app) => `apps/${app}/infra`)

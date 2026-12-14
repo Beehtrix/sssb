@@ -953,6 +953,27 @@ describe('sssb ci, the reusable workflow’s jobs', () => {
         ])
     })
 
+    // `--no-coverage` runs the unit run where the coverage run would have run, sharded or not, and needs it to exist.
+    it('`--no-coverage` runs `test:unit` rather than `test:coverage`, and fails without it', () => {
+        const { root, ran } = scripted('ci-no-coverage', { lint: 0, typecheck: 0, 'test:unit': 0, 'test:coverage': 0 })
+        app(root, 'apps/alpha', { name: 'alpha' })
+        sssb(root, ['ci', 'lint-typecheck-unit', '--only', 'unit', '--no-coverage'])
+        sssb(root, ['ci', 'lint-typecheck-unit', '--only', 'unit', '--shard', '1/2', '--no-coverage'])
+        sssb(root, ['ci', 'lint-typecheck-unit', '--only', 'unit'])
+        expect(ran()).toEqual([
+            'test:unit',
+            'test:unit --shard=1/2 --reporter=default --reporter=blob',
+            'test:coverage',
+        ])
+
+        const only = scripted('ci-no-coverage-missing', { 'test:coverage': 0 })
+        app(only.root, 'apps/alpha', { name: 'alpha' })
+        const result = sssb(only.root, ['ci', 'lint-typecheck-unit', '--only', 'unit', '--no-coverage'])
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('has no `test:unit` script')
+        expect(only.ran()).toEqual([])
+    })
+
     it('`--only unit --shard` clears a stale report of its own shard before it runs, and leaves the others', () => {
         const { root } = scripted('ci-shard-stale', { 'test:unit': 0 })
         app(root, 'apps/alpha', { name: 'alpha' })
@@ -1007,6 +1028,12 @@ describe('sssb ci, the reusable workflow’s jobs', () => {
         reports(coverage.root, 'blob-1-3.json', 'blob-2-3.json', 'blob-3-3.json')
         expect(sssb(coverage.root, ['ci', 'merge-unit', '--shards', '3']).status).toBe(0)
         expect(coverage.called()).toEqual(['--merge-reports .vitest-reports --coverage'])
+
+        // Shards that ran without coverage carry none to merge.
+        const without = withVitest('ci-merge-no-coverage', { 'test:unit': 0, 'test:coverage': 0 })
+        reports(without.root, 'blob-1-2.json', 'blob-2-2.json')
+        expect(sssb(without.root, ['ci', 'merge-unit', '--shards', '2', '--no-coverage']).status).toBe(0)
+        expect(without.called()).toEqual(['--merge-reports .vitest-reports'])
     })
 
     it.each([

@@ -10,8 +10,11 @@
 //                                                half each, when the two run side by side
 //       [--shard <i>/<n>]                        with `--only unit`: the i-th of n Vitest shards, which also writes
 //                                                Vitest's blob report (.vitest-reports/blob-<i>-<n>.json)
+//       [--no-coverage]                          the unit run (`test:unit`) even where the workspace defines the
+//                                                coverage run (`test:coverage`), which it otherwise runs instead
 //   sssb ci merge-unit --shards <n>              merge the n shards' blob reports into one report (and one coverage
-//                                                report, with the coverage run), failing when any shard's is missing
+//       [--no-coverage]                          report, unless the shards ran without coverage), failing when any
+//                                                shard's is missing
 //   sssb ci contract                            the workspace's real-Postgres contract tests
 //   sssb ci matrix [--apps <dirs>]               print the e2e shards and the static-demo apps (and write both to
 //                                                $GITHUB_OUTPUT as `e2e=` and `demo-static=`)
@@ -38,6 +41,7 @@ import {
     normalAppDir,
     readJson,
     takeAppDir,
+    takeFlag,
     takeOption,
     UsageError,
     workspaceApps,
@@ -274,6 +278,9 @@ function rootScript(root, job, names) {
     return found
 }
 
+/** The unit run without coverage, for `--no-coverage`. */
+const UNIT_RUN = ['test:unit']
+
 /** Where Vitest's blob reporter writes a shard's report, and `vitest --merge-reports` reads them, by default. */
 const BLOB_DIR = '.vitest-reports'
 
@@ -391,11 +398,12 @@ export async function run(args) {
     }
     if (job === 'lint-typecheck-unit') {
         const usage =
-            'usage: sssb ci lint-typecheck-unit [--apps <dirs>] [--only lint-typecheck | --only unit [--shard <i>/<n>]]'
+            'usage: sssb ci lint-typecheck-unit [--apps <dirs>] [--only lint-typecheck | --only unit [--shard <i>/<n>]] [--no-coverage]'
         const listed = takeOption(rest, '--apps')
         // An empty `--only` or `--shard` is the option left out, as a workflow passes an input it left empty.
         const only = takeOption(rest, '--only') || undefined
         const shardValue = takeOption(rest, '--shard') || undefined
+        const noCoverage = takeFlag(rest, '--no-coverage')
         if (rest.length > 0) throw new UsageError(usage)
         if (only !== undefined && only !== 'lint-typecheck' && only !== 'unit') {
             throw new UsageError(`sssb ci lint-typecheck-unit: --only is lint-typecheck or unit, not ${only}\n${usage}`)
@@ -416,8 +424,10 @@ export async function run(args) {
             steps.push(['pnpm', 'run', rootScript(root, job, ['typecheck'])])
         }
         if (only !== 'lint-typecheck') {
-            // The coverage run is the unit run with coverage on; a workspace that defines it runs that one instead.
-            const unit = rootScript(root, job, ['test:coverage', 'test:unit'])
+            // The coverage run is the unit run with coverage on; a workspace that defines it runs that one instead,
+            // unless the caller wants no coverage, when the unit run must exist.
+            const chosen = rootScript(root, job, ['test:coverage', 'test:unit'])
+            const unit = noCoverage ? rootScript(root, job, UNIT_RUN) : chosen
             if (shard !== undefined && shard.count > 1) {
                 // A stale report from an earlier run here would be merged as this shard's.
                 rmSync(path.join(root, BLOB_DIR, `blob-${shard.index}-${shard.count}.json`), { force: true })
@@ -459,12 +469,17 @@ export async function run(args) {
     }
     if (job === 'merge-unit') {
         const shardsValue = takeOption(rest, '--shards')
-        if (shardsValue === undefined || rest.length > 0) throw new UsageError('usage: sssb ci merge-unit --shards <n>')
+        const noCoverage = takeFlag(rest, '--no-coverage')
+        if (shardsValue === undefined || rest.length > 0) {
+            throw new UsageError('usage: sssb ci merge-unit --shards <n> [--no-coverage]')
+        }
         const count = shardCount(shardsValue, '--shards')
         if (count < 2) throw new UsageError('sssb ci merge-unit: one shard is the whole run, with nothing to merge')
         const root = workspaceRootOf(process.cwd())
-        // The shards ran the coverage run when the workspace defines one, as `lint-typecheck-unit` chooses above.
-        const coverage = typeof readJson(path.join(root, 'package.json')).scripts?.['test:coverage'] === 'string'
+        // The shards ran the coverage run when the workspace defines one and they were not told otherwise, as
+        // `lint-typecheck-unit` chooses above.
+        const coverage =
+            !noCoverage && typeof readJson(path.join(root, 'package.json')).scripts?.['test:coverage'] === 'string'
         // Exactly the n shards' reports: one missing is a shard that reported nothing, and one more is a report this
         // run did not write, either of which would make the merged report a different run's.
         const expected = Array.from({ length: count }, (_, i) => `blob-${i + 1}-${count}.json`)

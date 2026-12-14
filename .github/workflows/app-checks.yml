@@ -25,7 +25,8 @@
 # (one report, and one coverage report from the coverage run), and moves lint, typecheck and the checks into
 # `lint-typecheck`, a job beside them; `split-lint-typecheck: true` makes that move alone. Either way `all-checks` judges
 # the jobs the inputs ask for, and expects the others skipped. Left out, the run is one `lint-typecheck-unit` job, as it
-# always was. Sharding assumes the unit script runs Vitest.
+# always was. Sharding assumes the unit script runs Vitest. `coverage: false` runs `test:unit` rather than
+# `test:coverage`, in whichever shape.
 #
 # `docs-only: true` is a fast path a caller opts into for a change it has judged can affect none of the expensive jobs
 # (SSSB's checks.yml passes it for a pull request that changes only documentation, `.github/scripts/docs-only.sh`).
@@ -70,6 +71,14 @@ on:
                     (named `unit`). A `unit-shards` over 1 does this too. False, the default, runs all of it in one job.
                 type: boolean
                 default: false
+            coverage:
+                description: >-
+                    True, the default, to run the coverage run (`test:coverage`) where the workspace defines one, and
+                    put its totals on the run's page. False runs the unit run (`test:unit`) instead, which must then
+                    exist: faster, with no coverage report. SSSB's own checks.yml turns it off for pull requests and
+                    keeps it for pushes to `main`.
+                type: boolean
+                default: true
             unit-shards:
                 description: >-
                     The number of Vitest shards to split the unit tests into, 1 to 8. Over 1, each shard runs on a
@@ -107,10 +116,11 @@ jobs:
                   node-version-file: ${{ inputs.node-version-file }}
                   cache: pnpm
             - run: pnpm install --frozen-lockfile
-            - run: pnpm exec sssb ci lint-typecheck-unit --apps "$APPS" ${ONLY:+--only "$ONLY"}
+            - run: pnpm exec sssb ci lint-typecheck-unit --apps "$APPS" ${ONLY:+--only "$ONLY"} ${NO_COVERAGE:+--no-coverage}
               env:
                   APPS: ${{ inputs.apps }}
                   ONLY: ${{ inputs.split-lint-typecheck && 'unit' || '' }}
+                  NO_COVERAGE: ${{ !inputs.coverage && 'true' || '' }}
             # A workspace whose unit run writes Vitest's json-summary coverage report gets its totals on the run's page.
             - name: coverage summary
               if: always() && hashFiles('coverage/coverage-summary.json') != ''
@@ -165,10 +175,11 @@ jobs:
                   node-version-file: ${{ inputs.node-version-file }}
                   cache: pnpm
             - run: pnpm install --frozen-lockfile
-            - run: pnpm exec sssb ci lint-typecheck-unit --apps "$APPS" --only unit --shard "$SHARD"
+            - run: pnpm exec sssb ci lint-typecheck-unit --apps "$APPS" --only unit --shard "$SHARD" ${NO_COVERAGE:+--no-coverage}
               env:
                   APPS: ${{ inputs.apps }}
                   SHARD: ${{ matrix.shard }}/${{ inputs.unit-shards }}
+                  NO_COVERAGE: ${{ !inputs.coverage && 'true' || '' }}
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
               with:
                   # Per shard, or every shard races for one artifact name and only one survives.
@@ -203,9 +214,10 @@ jobs:
                   pattern: unit-blob-*-of-${{ inputs.unit-shards }}
                   path: .vitest-reports
                   merge-multiple: true
-            - run: pnpm exec sssb ci merge-unit --shards "$SHARDS"
+            - run: pnpm exec sssb ci merge-unit --shards "$SHARDS" ${NO_COVERAGE:+--no-coverage}
               env:
                   SHARDS: ${{ inputs.unit-shards }}
+                  NO_COVERAGE: ${{ !inputs.coverage && 'true' || '' }}
             - name: coverage summary
               if: always() && hashFiles('coverage/coverage-summary.json') != ''
               run: node -e "const s=require('./coverage/coverage-summary.json').total; console.log('| metric | % |\n|---|---|', ...Object.entries(s).map(([k,v])=>'\n| '+k+' | '+v.pct+' |'))" >> "$GITHUB_STEP_SUMMARY"
