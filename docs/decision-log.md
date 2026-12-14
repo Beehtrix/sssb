@@ -15350,6 +15350,90 @@ until the slices that own them move them onto it. Specs only: nothing ships, no 
   `tours.spec.ts` fails with `1 miss(es): Not found (click): [data-testid="nav-dashboard-bogus"]` in its message, with the
   problems off at the start; reverted, it passes. Both commits are in the PR.
 
+## A Back replay through a link ends, and the tour bar says while it drives (2026-12-14, `tour-changes/s5-replay-fix`)
+
+safeinsights/sssb#723, #711, #714, #731. Phase 2 of slice S5. Phase 1 (#739) made the server spec name where the replay
+stalled.
+
+- **#723's cause.** The Back replay from step 9 looped for ever on the ticket tour's step 4. Step 4's script presses
+  `nav-dashboard`, which on the server host is a plain link that loads a new document. The chain:
+    - Chromium runs `beforeunload` inside the press (`el.click()`), before the press returns.
+    - While a replay runs, `use-tours.tsx` listens on `beforeunload` with a stop that bumps the run token and cancels the
+      script.
+    - So the driver's press record (`ctx.pressed`, then the marker's `ran.pressed`, `navigated`) found a stale token and
+      was dropped.
+    - Each page the link loaded then resumed the replay at step 4 with no record, ran the script from the top, and pressed
+      the link again, about every 340 ms.
+
+    Phase 1's three CI runs (run 49318253989, nine tries) showed exactly that. The marker sat at `idx: 3`, with no `ran`
+    or `ran.done: 1`, and never `navigated`; `/en/dashboard` loaded about 330 times a minute; no request failed at the
+    server. Of the plan's suspects, the second (the replay's `beforeunload` stop) is the one, in this form. The switch's
+    `untilReload`, the flag POST and the fixed waits played no part.
+
+- **The fix: the stop waits for a microtask.** The press record runs in the same task, right after `el.click()`
+  returns, so it lands first. The microtask is queued inside the press, so it runs before anything the press's return
+  queues, and nothing more of the replay runs on the outgoing document. A lifecycle test fails first: during a replay, a link press that dispatches
+  `beforeunload` synchronously must leave `ran: {pressed, navigated}` in the marker.
+    - Rejected: recording the press before `el.click()` for a link that seems to leave the document. That has to guess
+      before the app has had the chance to take the click over (`defaultPrevented`), and then correct the guess.
+    - Rejected: having the stop record the in-flight press itself. That needs the driver to expose a press in progress,
+      for the same result.
+- **This amends 2026-12-13's "log rather than fail"** ("The tour fixes, reviewed as one branch"). The server spec's
+  `onStep` fails again when a replay has not ended within `TOUR_REPLAY_BUDGET`. Phase 1's log-only switch
+  (`REPLAY_MUST_END`) is removed rather than set to `true`: a constant `true` would guard nothing.
+- **#711: the derail poll counts a move during a step's wait for its light as the tour's own**, as it does while the
+  driver drives. This amends the same 2026-12-13 entry, which kept that wait out so that the poll and the navigation
+  guard would agree on traverses. They still agree: the navigation guard holds a traverse during the wait and asks, as
+  before.
+    - The poll absorbs such moves only where the Navigation API is there (`pageNavigation()`). Without it, the poll is
+      the only guard and cannot tell the app's late move from the viewer's Back, so a move during the wait still
+      derails. A test pins each case. Every current engine has the API.
+- **#711: `data-driving` on the bar.**
+    - It is `"true"` while the tour moves the page: a step's wait for its light and its script, Next's advance, or a
+      replay. It is absent otherwise.
+    - A step's entry is held as its run token (`entering`). The token clears when the entry's chain settles, and on Exit
+      or a derail, so a run abandoned mid-wait never leaves the bar saying it drives.
+    - The showcase's click-guard test now waits for the attribute to clear, scrolls up and clicks once. That one click
+      must raise the guard. Rejected: keeping the retry, which would also pass if the shield swallowed a first click
+      without asking.
+    - It is documented for an app's specs in the changeset; the docs page takes it with S7.
+- **#731.** `tour-start.spec.ts` now waits for step 2's `data-driving` to clear, then asserts no misses, with the miss
+  texts on failure. Before, it read the count before step 2's script had run. Under load (`--workers=6`) it passed
+  240 of 240 (40, then 200), past the issue's 200.
+- **#714, a page the cache brings back from before the tour began.** An effect that runs while no tour runs listens for
+  `pageshow`. When it is `persisted` and there is a marker, it takes the tour up as a running tour's page does
+  (`restoreFromCache`).
+- **#714, a step's own move to another document.**
+    - The move is judged when it starts (its `navigate` event), not at `pagehide`, which a slow answer can delay. It
+      counts as the step's own when it starts while the driver drives, or within the late-move window after (#527's
+      `justMoved`). It must not be user-initiated, a traverse, a reload or within the document.
+    - The next `pagehide`, on the same step and within 15 s (`OWN_MOVE_UNLOAD_MS`), drops `place` so the new page does
+      not come up derailed. It also records the script as run through to a page it loaded (`ran.navigated`). The
+      record's `done` is the whole script for a move after the script ended. For a move a press started mid-script (a
+      form's submit, a handler's assign, which the driver does not see as a link), it is how far the script had got
+      with that press, as a link's press records, so the new page runs the rest.
+    - Rejected: only dropping `place`, as the plan first had it. A press whose page loads late carries no `navigated`,
+      so the new page load would run the script from the top and press again: the loop #567 fixed.
+    - The browser's Back or Forward to another document keeps `place`, and its page comes up derailed as before. So do
+      a reload and any move long after the script. Without the Navigation API nothing changes.
+    - Left for #757: a flagged move that never unloads (a 204, a download), followed within 15 s by the viewer leaving
+      through the address bar, which fires no `navigate`.
+- **#714, the idle page's `pageshow` listener runs only on a host whose world outlives a reload.** On a static host, the
+  marker is another page load's, and taking it up would end that tour with the reload notice.
+- **Review.** Two Opus rounds.
+    - Round 1 found a MEDIUM in the original work: the late-move flag could go stale and later drop a good `place`.
+      It is now per step, time-bounded and not user-initiated.
+    - Round 1's LOWs, all taken: reloads excluded, the idle listener limited to server hosts, `entering` cleared when a
+      resume comes up derailed, and `tour-start` waiting for step 2's light before its misses.
+    - Round 2 found no MEDIUM or above. Two of its LOWs, in round 1's fixes, were taken:
+        - a `pageshow` clear could forget a real move on a page still loading, so it is dropped (`pagehide` consumes
+          the flag);
+        - the mid-script `done` (above).
+
+        The third is #757.
+- **Sizes.** On S2's merge, the showcase's demo went from about 1154249 to 1155243 bytes (this slice: +994). With
+  S4 merged in, it is 1156310 of 1161000. The starter's is 970290 of 1070000. Both budgets stand.
+
 ## Every tour card is a frame with a label in its top edge; the actor log's rows keep their keys (2026-12-14, `tour-changes/s6-card-frames`)
 
 safeinsights/sssb#677 and #715, built on the approved `int-tour-changes` plan. A card was a rounded box like an app's own
