@@ -20,6 +20,9 @@ export const APP_NAMESPACES = [
     'dashboard',
     'nav',
     'tickets',
+    // A ticket's own page, and the app's account page that holds SSSB's security screen (src/components).
+    'ticketPage',
+    'account',
     'jobs',
     'escalations',
     'attachments',

@@ -1,6 +1,6 @@
 'use client'
 
-import { Badge, Button, Card, Group, Select, Stack, Text, TextInput, Textarea, Title } from '@mantine/core'
+import { Anchor, Badge, Button, Card, Group, Select, Stack, Text, TextInput, Textarea, Title } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { useState } from 'react'
 import { TICKET_SLA_HOURS, TICKET_STATUSES, type TicketStatus, isSlaBreached } from '@/domain/tickets'
@@ -22,7 +22,8 @@ export interface TicketAssignee {
     name: string
 }
 
-const STATUS_KEY: Record<TicketStatus, string> = {
+/** The catalog key of each status's name (`tickets.*`). */
+export const STATUS_KEY: Record<TicketStatus, string> = {
     open: 'statusOpen',
     pending: 'statusPending',
     resolved: 'statusResolved',
@@ -53,6 +54,7 @@ export function TicketsCard({
     nowMs,
     hasMore = false,
     onLoadMore,
+    hrefFor,
     onCreate,
     onUpdate,
     onDelete,
@@ -72,6 +74,11 @@ export function TicketsCard({
     hasMore?: boolean
     /** Appends the next page. Absent = this list does not page (the read-only/static callers). */
     onLoadMore?: () => Promise<void>
+    /**
+     * The address of a ticket's own page, which each host gives (a server path from the glue, a hash route from the static
+     * demo). With it, a row's reference is a link to the page; without it, plain text, as before.
+     */
+    hrefFor?: (ticket: TicketItem) => string
     /** Rejects when the ticket was not created: the card then keeps the draft and says so. */
     onCreate: (input: { subject: string; body: string }) => Promise<void>
     onUpdate: (id: string, changes: { status?: TicketStatus; assigneeUserId?: string | null }) => Promise<void>
@@ -130,9 +137,20 @@ export function TicketsCard({
                                     }}
                                 >
                                     <Group gap="xs" wrap="nowrap">
-                                        <Text size="sm" fw={700} c="gray.8">
-                                            {ticket.ref}
-                                        </Text>
+                                        {hrefFor ? (
+                                            <Anchor
+                                                href={hrefFor(ticket)}
+                                                size="sm"
+                                                fw={700}
+                                                data-testid={`ticket-link-${ticket.ref}`}
+                                            >
+                                                {ticket.ref}
+                                            </Anchor>
+                                        ) : (
+                                            <Text size="sm" fw={700} c="gray.8">
+                                                {ticket.ref}
+                                            </Text>
+                                        )}
                                         <Text size="sm" fw={600} style={{ flex: 1, minWidth: 0 }}>
                                             {ticket.subject}
                                         </Text>

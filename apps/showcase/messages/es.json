@@ -52,6 +52,18 @@
         "changeFailed": "El cambio no se guardó — puede que el ticket ya haya avanzado. Recarga para ver su estado.",
         "loadMore": "Ver tickets anteriores"
     },
+    "ticketPage": {
+        "back": "Volver a la cola",
+        "statusLine": "Estado: {status}",
+        "assigneeLine": "Asignado a: {who}",
+        "assigned": "Un miembro del equipo",
+        "notFoundTitle": "No existe ese ticket",
+        "notFoundBody": "Este equipo no tiene ningún ticket con esa dirección. Puede ser de otro equipo, o haberse eliminado."
+    },
+    "account": {
+        "title": "Tu cuenta",
+        "lead": "Ajustes de inicio de sesión y de segundo factor de tu cuenta."
+    },
     "jobs": {
         "exportTitle": "Exportar la cola",
         "exportHint": "Exporta los tickets de este equipo a un archivo CSV. La exportación se ejecuta en segundo plano y su progreso aparece abajo.",

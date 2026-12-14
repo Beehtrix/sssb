@@ -24,18 +24,21 @@ import type { SimulatorExtraTab } from '@sssb/kit/components/simulator/simulator
 import { type AssistantFixture, replayAssistant } from '@sssb/kit/demo-static/assistant-replay'
 import { LlmUnavailableError } from '@sssb/kit/ports/errors'
 import type { DemoInboundHandler } from '@sssb/kit/demo-static/contracts'
+import { matchHashRoute } from '@sssb/kit/demo-static/hash-route'
 import { DemoShell } from '@sssb/kit/demo-static/shell'
 import { useDemoWorld } from '@sssb/kit/demo-static/world'
 import { defineAbilitiesFor } from '@sssb/kit/core/abilities'
 import { hasStanding, isRestricted } from '@sssb/kit/core/roles'
 import { keysetPageInMemory, parseKeysetCursor } from '@sssb/kit/core/keyset'
 import type { Locale } from '@sssb/kit/core/locale'
+import { ACCOUNT_HEADING_ID, AccountPage } from '../components/account-page'
 import { AttachmentsCard, type AttachmentItem } from '../components/attachments-card'
 import { AppFrame } from '../components/app-frame'
 import { AppNav } from '../components/app-nav'
 import { DashboardScreen } from '../components/dashboard-screen'
 import { EscalationsCard, type EscalationItem } from '../components/escalations-card'
 import { ExportCard } from '../components/export-card'
+import { TicketNotFoundScreen, TicketScreen } from '../components/ticket-screen'
 import { TicketsCard, type TicketItem } from '../components/tickets-card'
 import { useMailFrom } from '../components/mail-from'
 import { WelcomeScreen } from '../components/welcome-screen'
@@ -342,21 +345,49 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
         content: <ActorsApp slots={actorSlots} world={{ held: world.jobsHeld, counts: world.jobCounts }} />,
     }))
 
+    /** The person's abilities acting in `orgSlug`: the same pure model the real server runs. */
+    function abilityIn(person: SeedPerson, orgSlug: string) {
+        return defineAbilitiesFor({
+            // The static shell's signed-in person IS a session, and only a stated session wields manage-all.
+            credential: { kind: 'session', id: null },
+            userId: person.id,
+            role: world.roleInOrg(person, orgSlug),
+            restricted: isRestricted(person.restricted, world.roleInOrg(person, orgSlug)),
+            activeOrgId: orgSlug,
+            // Staff seam: acting AS the desk-ops org activates manage-all, exactly like
+            // abilityActorFromUser derives it server-side — genuine parity, no degrade.
+            manageAll: orgSlug === staffOrgSlug,
+        })
+    }
+
+    /**
+     * Twin of the ticket page's lookup (`src/app/[locale]/(protected)/tickets/[id]/page.tsx`): the ticket named by `id`
+     * when it is the active team's, and the person may read the team's tickets, else nothing, whichever of those fails: a
+     * missing ticket and another team's read the same, as the server's one not-found answer does. The twin has no
+     * 403 page, so a person who may not read gets the not-found screen too.
+     */
+    function ticketOfTeam(id: string, person: SeedPerson, orgSlug: string): TicketItem | null {
+        const tenantSlug = findOrg(orgSlug)?.tenantSlug
+        if (!abilityIn(person, orgSlug).can('read', { type: 'Ticket', orgId: orgSlug })) return null
+        const found = demoTickets.find((t) => t.id === id && t.orgSlug === orgSlug && t.tenantSlug === tenantSlug)
+        return found
+            ? {
+                  id: found.id,
+                  ref: found.ref,
+                  subject: found.subject,
+                  body: found.body,
+                  status: found.status,
+                  assigneeUserId: found.assigneeUserId,
+                  createdAt: found.createdAt,
+              }
+            : null
+    }
+
     function renderDashboard(person: SeedPerson) {
         const { tenant, activeOrgSlug, org } = world
         // Same pure ability the real server runs — restricted people get a read-only TicketsCard here
         // too (ADR-0006 parity).
-        const ability = defineAbilitiesFor({
-            // The static shell's signed-in person IS a session, and only a stated session wields manage-all.
-            credential: { kind: 'session', id: null },
-            userId: person.id,
-            role: world.roleInOrg(person, activeOrgSlug),
-            restricted: isRestricted(person.restricted, world.roleInOrg(person, activeOrgSlug)),
-            activeOrgId: activeOrgSlug,
-            // Staff seam: acting AS the desk-ops org activates manage-all, exactly like
-            // abilityActorFromUser derives it server-side — genuine parity, no degrade.
-            manageAll: activeOrgSlug === staffOrgSlug,
-        })
+        const ability = abilityIn(person, activeOrgSlug)
         const canWriteTicket =
             ability.can('create', { type: 'Ticket', orgId: activeOrgSlug }) &&
             ability.can('update', { type: 'Ticket', orgId: activeOrgSlug })
@@ -499,6 +530,7 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
                     slaHighlight={slaHighlight}
                     hasMore={ticketQueue.hasMore}
                     onLoadMore={async () => setTicketPages((pages) => pages + 1)}
+                    hrefFor={(ticket) => `#/tickets/${ticket.id}`}
                     onCreate={async ({ subject, body }) => {
                         const id = crypto.randomUUID()
                         setDemoTickets((prev) => [
@@ -671,6 +703,24 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
             frame={AppFrame}
             nav={<AppNav showPersonalData={world.personalData.isOperator} hrefFor={(target) => `#/${target}`} />}
             dashboard={renderDashboard}
+            // The app's own pages: a ticket's page, scoped to the team the person acts in (`activeOrg`, which at sign-in
+            // is the team they will land in), and the account page, which holds the shell's security screen under the
+            // app's own heading, as the server's security page does.
+            appRoute={(route, person, { activeOrg, kit }) => {
+                const ticket = matchHashRoute('tickets/:id', route)
+                if (ticket) {
+                    const found = ticketOfTeam(ticket.params.id, person, activeOrg)
+                    return found ? (
+                        <TicketScreen ticket={found} backHref="#/dashboard" />
+                    ) : (
+                        <TicketNotFoundScreen backHref="#/dashboard" />
+                    )
+                }
+                if (matchHashRoute('security', route)) {
+                    return <AccountPage>{kit.security({ headingId: ACCOUNT_HEADING_ID })}</AccountPage>
+                }
+                return null
+            }}
             extraTabs={extraTabs}
             mailFrom={mailFrom}
         />
