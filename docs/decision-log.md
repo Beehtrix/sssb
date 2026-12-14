@@ -15142,3 +15142,36 @@ demo mounts its actors inline, never installs it, and ships none of it.
   (`public-surface.test.ts` holds it).
 - **S2a's notes, rechecked on the merged base:** `use-tours.tsx` is still the engine's one entry from outside `tour/`
   (`shell.tsx`, `simulator-host.tsx`), and `ToursHandle` keeps its four fields.
+
+## A smooth scroll counts as started only once it moves (2026-12-14, `tour-changes/s4-light-settle`)
+
+safeinsights/sssb#734 (S4 of the `int-tour-changes` plan). A light-first step whose target is below the fold could end
+with a miss on a slow machine: `reveal.ts`'s `settle()` treated a smooth scroll as started once 150 ms had passed, moved
+or not, so two still frames before a late start answered "rested", `moveInto` skipped its jump, and the target was judged
+below the fold (`(under the tour bar)`). Reproduced on the showcase's light-first step under a CDP CPU throttle: the
+light's smooth scroll showed its first movement after about 25 ms unthrottled, 50 ms at 6x, 100 ms at 10x, 260 ms at 20x
+and 410 ms at 30x (always the second or third frame), and the step missed the card at 20x and 30x every time, and in 12
+of 20 runs at 10x.
+
+- **The settle rule, not a longer bound.** A smooth scroll counts as started only once the target has moved; before
+  that, neither still frames nor a `scrollend` is rest. One that has not moved within `SMOOTH_START_MS` answers "not at
+  rest", and `moveInto` jumps to where it was going and judges the target there, as it already did when the cap ran out
+  mid-scroll (#722). Exceeding the bound costs a jump, never a miss.
+    - Rejected: a longer `SMOOTH_START_MS` with the old meaning, which only moves the machine speed at which it fails.
+- **The bound is 500 ms of real time**, above the 410 ms measured at 30x, so a scroll that starts on any machine this
+  side of that is waited for and glides; later than that, it jumps.
+    - Rejected: a bound in frames. A machine whose frames stall would make it unbounded in time, and a smooth reveal that
+      can never move its target (one stuck under the bar) would hold the step for as long.
+    - The cost: such a reveal now waits 500 ms before its jump and its miss, where it waited 150 ms and two frames.
+- **Movement is measured from where the target was before the scroll was asked for**, not from the first read inside
+  `settle()`, so a scroll that has already moved it by then counts as started instead of jumping.
+- **No second look in the light.** `spotlight.tsx`'s `check()` still looks once: the reveal now answers where the move
+  ends, and a light that looked again by itself would hide a misjudged move rather than fix it.
+- **The spec.** `tour-light-first.spec.ts` gains a case at Normal under a 20x throttle, from the step before the light
+  (red on the old rule, 3 of 3; the throttle is set through a CDP session, which only Chromium has, the one project the
+  static-demo config runs), and its failure message names each miss from the bar's strip until the spec moves onto
+  #716's helper. `TOUR_CPU_THROTTLE=<rate>` runs both paces under another throttle, for repeats.
+    - Rejected: committing 6x and 10x cases. 6x passed on the old rule, so it guards nothing, and 20x reproduces on
+      every run.
+- **Sizes**, measured at fd40226d plus this change: the showcase's demo 1149854 before and 1149909 after (+55 bytes), the
+  starter's 970072 both times. Both budgets stay.
