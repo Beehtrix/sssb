@@ -1,5 +1,7 @@
 'use client'
 
+import type { Route } from 'next'
+import { useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
 import { OrgSwitcher, type SwitcherOrg } from '@sssb/kit/components/auth/org-switcher'
@@ -32,10 +34,13 @@ export function FrameGlue({
     children: ReactNode
 }) {
     const t = useTranslations('welcome')
+    const router = useRouter()
     return (
         <AppFrame
             appName={t('appName')}
             homeHref={`/${locale}/dashboard`}
+            // The kit hands back the address it was given; typed routes cannot know it is one of the app's.
+            onHome={(href) => router.push(href as Route)}
             tenantName={tenantName}
             nav={<AppNav hrefFor={(target) => `/${locale}/${target}`} />}
             orgSwitcher={
