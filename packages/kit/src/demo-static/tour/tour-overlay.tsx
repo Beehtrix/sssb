@@ -199,6 +199,21 @@ const visuallyHidden = {
     border: 0,
 } as const
 
+/**
+ * The ghost cursor's drawing. The driver puts the cursor box's origin on the point it presses; the arrow's tip (the first
+ * point of its path, in a 24-unit box) and the ring's middle are on that origin. The ring's two edges are literals, like
+ * the arrow's own fill and stroke, and not a token: one edge colour fails on a button of its own colour, and two always
+ * leave one with at least 4 to 1 against any ground (the worst case, a mid-tone of relative luminance 0.21, is 4.0; the test
+ * holds the 3 to 1 that WCAG 1.4.11 asks of a control's edge).
+ */
+const CURSOR_SIZE = 33
+const CURSOR_TIP = { x: 5, y: 3 } as const
+const RING_SIZE = 50
+/** The ring's outer edge, and the arrow's outline. */
+export const RING_EDGE_OUTER = '#fff'
+/** The ring's inner edge, and the arrow's fill. */
+export const RING_EDGE_INNER = '#14232f'
+
 /** The custom property the bar's height is published as while a tour runs. */
 export const CLEARANCE_PROPERTY = '--sssb-tour-clearance'
 
@@ -432,19 +447,41 @@ export function TourOverlay({
                         filter: 'drop-shadow(0 2px 7px rgba(16,30,42,.45))',
                     }}
                 >
-                    <svg width="33" height="33" viewBox="0 0 24 24">
-                        <path d="M5 3l14 8-6.5 1.5L9 19z" fill="#14232f" stroke="#fff" strokeWidth="1.6" />
+                    {/* The arrow's tip is drawn at (5, 3) of its 24-unit box, so the svg is shifted that far up and left:
+                        the tip, and the ring's middle, are the cursor box's origin, which the driver puts on the point it
+                        presses (./driver.ts, `place`). */}
+                    <svg
+                        width={CURSOR_SIZE}
+                        height={CURSOR_SIZE}
+                        viewBox="0 0 24 24"
+                        style={{
+                            position: 'absolute',
+                            // Above the ring, which is centred on the tip: the tip stays in view as the ring opens.
+                            zIndex: 1,
+                            left: (-CURSOR_TIP.x * CURSOR_SIZE) / 24,
+                            top: (-CURSOR_TIP.y * CURSOR_SIZE) / 24,
+                        }}
+                    >
+                        <path
+                            d={`M${CURSOR_TIP.x} ${CURSOR_TIP.y}l14 8-6.5 1.5L9 19z`}
+                            fill={RING_EDGE_INNER}
+                            stroke={RING_EDGE_OUTER}
+                            strokeWidth="1.6"
+                        />
                     </svg>
                     <Box
                         id={CURSOR_RING_ID}
                         style={{
                             position: 'absolute',
-                            top: -9,
-                            left: -9,
-                            width: 50,
-                            height: 50,
+                            top: -RING_SIZE / 2,
+                            left: -RING_SIZE / 2,
+                            width: RING_SIZE,
+                            height: RING_SIZE,
                             borderRadius: '50%',
                             border: `3.5px solid ${tourToken('cursor-ring')}`,
+                            // The app's colour has an edge on each side, one light and one dark, so the ring shows on a
+                            // button of its own colour (one edge always has the contrast the colour lacks).
+                            boxShadow: `0 0 0 1.5px ${RING_EDGE_OUTER}, inset 0 0 0 1.5px ${RING_EDGE_INNER}`,
                             background: colorAlpha(tourToken('cursor-ring'), 18),
                             opacity: 0,
                         }}
