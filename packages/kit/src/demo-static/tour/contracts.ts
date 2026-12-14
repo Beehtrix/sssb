@@ -151,6 +151,12 @@ export interface TourSwitchScene {
     person: string
     /** A fully-qualified key into the APP's catalog (see TourStep.textKey): why the story becomes them now. */
     reasonKey: string
+    /**
+     * A fully-qualified key into the APP's catalog (see TourStep.textKey): the scene's heading, given `{name}`, the name on
+     * the person's tile ("{name} opens the desk"). Omit it and the kit's words name them: "You start as {name}" on the
+     * tour's first step, "Next, you are {name}" on any other (safeinsights/sssb#679).
+     */
+    titleKey?: string
 }
 
 /**
@@ -210,6 +216,11 @@ export interface TourCastMember {
     person: string
     /** A fully-qualified key into the APP's catalog (see TourStep.textKey): one line on their part in this tour. */
     roleKey: string
+    /**
+     * Show their email address on their tile, on the opening page and in a switch scene. Off unless set: on a phone an
+     * address takes several lines of a tile, and a tour rarely needs it (safeinsights/sssb#679).
+     */
+    showEmail?: boolean
 }
 
 /** A registered tour — what the Simulator Tours tab lists, and what Start runs. */

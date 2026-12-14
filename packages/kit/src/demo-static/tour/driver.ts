@@ -141,6 +141,26 @@ export function setDriverPaused(value: boolean) {
     paused = value
 }
 
+/**
+ * A card leaving the stage: the cursor does not set off until it has gone (safeinsights/sssb#674), so it never glides out
+ * from under a card still fading. The engine says how long, as it takes a card down (`holdCursorFor`, its fade at the
+ * viewer's speed); a move waits that out, `CARD_EXIT_CAP_MS` in real time at most, whatever it was told.
+ */
+let cursorHeldUntil = 0
+export const CARD_EXIT_CAP_MS = 1_000
+
+/** Hold the cursor for `ms` of real time from now (a card's fade out): its next move waits until then. */
+export function holdCursorFor(ms: number) {
+    if (ms > 0) cursorHeldUntil = Math.max(cursorHeldUntil, Date.now() + ms)
+}
+
+/** Wait out a card's exit before the cursor moves, capped; not while fast-forwarding or replaying, where nothing fades. */
+async function untilCardGone() {
+    if (typesAtOnce()) return
+    const wait = Math.min(cursorHeldUntil - Date.now(), CARD_EXIT_CAP_MS)
+    if (wait > 0) await realSleep(wait)
+}
+
 /** Whether the prompt holds the scripts: a held script still counts as driving, but moves nothing. */
 export function isDriverPaused(): boolean {
     return paused
@@ -286,10 +306,12 @@ const COVERED_LOOK_MS = 400
 async function revealFor(ctx: ScriptContext, action: string, selector: string, el: Element): Promise<boolean> {
     let { scrolled, coveredBy } = await reveal(el, { instant: () => fastForwarding })
     // A page still laying itself out (a server page whose lists are loading) can be too short to scroll the target clear
-    // yet: look again, a few times in real time, before calling it a miss. A target stuck under a bar stays there.
+    // yet: look again, a few times in real time, before calling it a miss. A target stuck under a bar stays there. The
+    // looks again jump: the first look's smooth scroll has had its chance, and a smooth one that cannot move its target
+    // waits for it to start before it jumps (./reveal.ts), which a target that stays covered would wait out each time.
     for (let look = 0; coveredBy && look < COVERED_LOOKS && ctx.alive(); look += 1) {
         await realSleep(COVERED_LOOK_MS)
-        const again = await reveal(el, { instant: () => fastForwarding })
+        const again = await reveal(el, { instant: () => true })
         scrolled ||= again.scrolled
         coveredBy = again.coveredBy
     }
@@ -305,6 +327,8 @@ async function revealFor(ctx: ScriptContext, action: string, selector: string, e
 
 /** Glide to an element: reveal it, then move the cursor onto it. Null when it is missing or covered. */
 async function moveTo(ctx: ScriptContext, action: string, selector: string): Promise<HTMLElement | null> {
+    // A card on its way out goes first: the page under it moves, and the cursor sets off, once it has gone.
+    await untilCardGone()
     const el = await resolve(ctx, action, selector)
     if (!el || !ctx.alive()) return null
     if (!(await revealFor(ctx, action, selector, el))) return null
@@ -522,7 +546,7 @@ async function showCardAction(ctx: ScriptContext, action: string, target: string
 }
 
 /**
- * Whether typing sets a field's whole value at once: the driver is fast-forwarding (Next pressed mid-type), or the speed
+ * Whether typing sets a field's whole value at once (and whether the cursor skips the wait for a leaving card): the driver is fast-forwarding (Next pressed mid-type), or the speed
  * is a replay's (Back runs a step again at a thousandth of its pace, safeinsights/sssb#670). Fast, Normal and Slow type
  * a character at a time, so a viewer sees a field that loads as you type at work.
  */

@@ -4,7 +4,7 @@ import { Box } from '@mantine/core'
 import { useEffect, useRef, useState } from 'react'
 import type { TourMiss } from './contracts'
 import { cancellable } from './driver'
-import { driverSpeed, prefersReducedMotion, tourPace } from './pace'
+import { motionMs, prefersReducedMotion, tourPace } from './pace'
 import { coveredMiss, holeFoot, isRevealed, isTourLayer, type RevealCover, reveal } from './reveal'
 import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
 
@@ -47,19 +47,6 @@ const GLIDE_REACH = 1 / 3
 /** The room between the target and the hole's edge, and the hole's corner radius. */
 const HOLE_PAD = 6
 const HOLE_RADIUS = 10
-
-/**
- * A duration at the current speed, or 0 where it would not be seen: reduced motion, or under one frame (Fast). The card
- * fades in ./tour-overlay.tsx share this, so the dim and a card come and go together.
- */
-export function motionMs(base: number): number {
-    if (prefersReducedMotion()) return 0
-    const ms = base * driverSpeed()
-    return ms < 17 ? 0 : ms
-}
-
-/** The fade a card and the light share. */
-export const TOUR_FADE_MS = FADE_MS
 
 /** What is asked to be lit: the target, and where the light reports what kept the viewer from seeing it. */
 interface LightRequest {

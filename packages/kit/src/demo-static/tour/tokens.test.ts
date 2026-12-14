@@ -14,6 +14,7 @@ describe('the tour theme tokens', () => {
         expect(tourToken('halo')).toBe('var(--sssb-tour-halo, rgb(252,196,25))')
         for (const name of Object.keys(TOUR_TOKEN_DEFAULTS) as Array<keyof typeof TOUR_TOKEN_DEFAULTS>) {
             expect(tourTokenProperty(name)).toBe(`--sssb-tour-${name}`)
+            if (name === 'scene-backdrop' || name === 'card-backdrop') continue
             expect(tourToken(name)).toBe(`var(--sssb-tour-${name}, ${TOUR_TOKEN_DEFAULTS[name]})`)
         }
     })
@@ -29,6 +30,7 @@ describe('the tour theme tokens', () => {
                 'bar-fg',
                 'bar-height',
                 'bar-muted',
+                'card-backdrop',
                 'cursor-ring',
                 'dialog-backdrop',
                 'dialog-bg',
@@ -41,6 +43,7 @@ describe('the tour theme tokens', () => {
                 'outside-badge-bg',
                 'outside-badge-fg',
                 'outside-frame-bg',
+                'scene-backdrop',
                 'scrim',
                 'status-bad',
                 'status-ok',
@@ -48,6 +51,18 @@ describe('the tour theme tokens', () => {
                 'tile-bg',
             ].sort(),
         )
+    })
+
+    it("reads a scene's and a card's backdrop from their own token, then dialog-backdrop, then the kit's own (safeinsights/sssb#678)", () => {
+        // An app that set only `dialog-backdrop` sees it on every kind, as before; one that set nothing gets the kit's
+        // two defaults, the scene darker than the card.
+        expect(tourToken('scene-backdrop')).toBe(
+            'var(--sssb-tour-scene-backdrop, var(--sssb-tour-dialog-backdrop, rgba(16,30,42,0.62)))',
+        )
+        expect(tourToken('card-backdrop')).toBe(
+            'var(--sssb-tour-card-backdrop, var(--sssb-tour-dialog-backdrop, rgba(16,30,42,0.45)))',
+        )
+        expect(tourToken('dialog-backdrop')).toBe('var(--sssb-tour-dialog-backdrop, rgba(16,30,42,0.45))')
     })
 
     it('resolves a token the way the element has it, for what cannot hold a var()', () => {

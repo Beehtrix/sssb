@@ -25,6 +25,9 @@ describe('the tour pace', () => {
             typeCharMs: 40,
             cardDwellMs: 900,
             castAfterMs: 900,
+            // A card and the one backdrop fade in and out over these (safeinsights/sssb#674); the light keeps its own 180.
+            cardFadeInMs: 320,
+            cardFadeOutMs: 240,
         })
     })
 

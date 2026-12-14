@@ -70,10 +70,14 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
    declare a `cast` (seed person ids, each with a `roleKey`), the `tabs` it uses and the job kinds it is about
    (`focus: { jobs }`); then:
     - **Becoming someone is a step of its own**: `switchTo: { person: 'person-…', reasonKey: 'namespace.key' }` on a
-      step (the switch scene). The cast switcher comes up with that person marked next and your reason under them, and
-      waits; on Next the cursor picks the tile and the switch runs through the Simulator's own path. Give the step a
-      `nextKey` ("Become Dana") and have its narration name it. A switch step has no `spotlight` and no card. Prefer it: a viewer learns who they become,
-      and why.
+      step (the switch scene). The cast switcher comes up with that person picked, its heading naming them, and your
+      reason under it, and waits; on Next the cursor picks the tile and the switch runs through the Simulator's own path.
+      The heading is the kit's "You start as {name}" on the tour's first step and "Next, you are {name}" on a later one;
+      `titleKey: 'namespace.key'` gives it your own words, with `{name}` the name on the tile. Give the step a `nextKey`
+      ("Become Dana") and have its narration name it. A switch step has no `spotlight` and no card. Prefer it: a viewer
+      learns who they become, and why.
+    - A cast member's tile shows their name, their part (`roleKey`) and, only where you set `showEmail: true` on them,
+      their address; on a screen under 600px the tiles are rows. The opening page lists the cast the same way.
     - `['switchTo', 'person-…']` (in `advance` only) is the quick switch, for one inside an `advance` beside other work.
     - `['showEmail', { to: 'person-…', subject: '…' }]` shows an email the world sent: `to` a seed person id or an
       address, `subject` a piece of its subject (simulated data, like typed content). `show: { sent: false }` drops its
@@ -147,7 +151,12 @@ playedByKey }` on the action rewords the place or the line from your catalog, an
    and the report lists everything. A target the step did find but could not bring into view says what covered it:
    "(under the tour bar)", "(under a fixed header)" or "(under a fixed footer)", the app's own bars counted. While a
    tour runs, the browser's Back and Forward ask the viewer first, so a spec that presses them sees the guard prompt
-   (`tour-guard`) rather than another page.
+   (`tour-guard`) rather than another page. While the tour moves the page, the tour bar (`data-testid="tour-bar"`)
+   carries `data-driving="true"`: through a step's wait for its light, its script, Next's advance and a Back replay; it
+   is gone once the tour is at rest. A spec that clicks the page, or reads `data-step-misses` for a step's own script,
+   waits for it to clear first: `await expect(page.getByTestId('tour-bar')).not.toHaveAttribute('data-driving', /.*/)`.
+   A step whose light is judged after its script can still record a miss a moment later, so wait for `tour-spotlight`
+   (or for the miss) before reading the count.
 9. **Make the bar look like the app** with the tour's theme tokens: custom properties you set in the app's own stylesheet
    (on `:root`, say), without `!important`. A property you leave unset takes the tour's own default:
     - the bar: `--sssb-tour-bar-bg`, `--sssb-tour-bar-fg`, `--sssb-tour-bar-muted`, `--sssb-tour-bar-border`, and
@@ -160,9 +169,13 @@ playedByKey }` on the action rewords the place or the line from your catalog, an
     - the page: `--sssb-tour-scrim` (the dim behind a spotlight), `--sssb-tour-halo` (the ring on the target) and
       `--sssb-tour-cursor-ring` (the click's ring);
     - the dialogs and cards: `--sssb-tour-dialog-bg`, `--sssb-tour-dialog-fg`, `--sssb-tour-dialog-muted` and
-      `--sssb-tour-dialog-border` (the panel inside each card's frame), `--sssb-tour-dialog-backdrop`,
-      `--sssb-tour-tile-bg` (the cast switcher's tiles), `--sssb-tour-accent` (the current person's tile),
-      `--sssb-tour-banner-bg` with `--sssb-tour-banner-fg` (the simulated-email banner);
+      `--sssb-tour-dialog-border` (the panel inside each card's frame), `--sssb-tour-tile-bg` (the cast switcher's tiles),
+      `--sssb-tour-accent` (the pick's edge and the "Now" on the current person's tile), `--sssb-tour-banner-bg` with
+      `--sssb-tour-banner-fg` (the simulated-email banner);
+    - the dim behind the cards: one backdrop, held from one card to the next and coloured by the kind on top:
+      `--sssb-tour-scene-backdrop` (the opening page and a switch scene), `--sssb-tour-card-backdrop` (the email, job
+      and actor cards) and `--sssb-tour-dialog-backdrop` (the guard's prompt, and the "Going back…" veil). A scene's or a
+      card's left unset takes `--sssb-tour-dialog-backdrop` if you set that, else the kit's own (the scene darker);
     - the frames round the cards: `--sssb-tour-frame-bg` (the tour's plain frame) with `--sssb-tour-frame-label-fg`
       (its label), and `--sssb-tour-outside-frame-bg` (the outside-the-app frame, stripes by default) with
       `--sssb-tour-outside-badge-bg` and `--sssb-tour-outside-badge-fg` (its "Outside the app" badge). The two frame

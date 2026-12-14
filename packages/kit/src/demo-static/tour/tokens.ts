@@ -18,7 +18,9 @@
  * see ./tour-overlay.tsx) and, until the bar's measured height is published, the room the page keeps clear under it. The page group: `scrim` (the dim over the app
  * behind a spotlight), `halo` (the ring on the spotlit target) and `cursor-ring` (the click's ring). The dialog group,
  * for the guard's prompt and every stage card: `dialog-bg`, `dialog-fg`, `dialog-muted`, `dialog-border`,
- * `dialog-backdrop` (the dim and blur behind a card), `tile-bg` (the cast switcher's tiles), `accent` (the current
+ * `dialog-backdrop` (the dim and blur behind the guard's prompt, and what the next two fall back to), `scene-backdrop`
+ * (behind the opening page and a switch scene) and `card-backdrop` (behind the email, job and actor cards): one
+ * backdrop is held between cards and takes the kind of the one on top (safeinsights/sssb#674, #678), `tile-bg` (the cast switcher's tiles), `accent` (the current
  * person's tile, and its "Now") and `banner-bg` with `banner-fg` (the simulated-email banner). Every card is a frame round
  * one panel (safeinsights/sssb#677): `dialog-bg`, `dialog-fg` and `dialog-border` are the PANEL's, and the frame group is
  * the frame's: `frame-bg` (the tour's own plain frame, a CSS `background`, so an image or a gradient is one value) and
@@ -46,6 +48,9 @@ export const TOUR_TOKEN_DEFAULTS = {
     'dialog-muted': '#adb5bd',
     'dialog-border': '#373a40',
     'dialog-backdrop': 'rgba(16,30,42,0.45)',
+    // The opening page and a switch scene are the bigger beat (the person changes, not only the page): darker.
+    'scene-backdrop': 'rgba(16,30,42,0.62)',
+    'card-backdrop': 'rgba(16,30,42,0.45)',
     'tile-bg': 'rgba(255,255,255,0.04)',
     accent: '#4dabf7',
     'status-warn': '#ffd43b',
@@ -69,6 +74,10 @@ export function tourTokenProperty(name: TourToken): string {
 
 /** A token as a CSS value: its property, then its default. */
 export function tourToken(name: TourToken): string {
+    // A scene's and a card's backdrop fall back to `dialog-backdrop` before the kit's own: an app that set only that one
+    // sees it behind every card, as it did before they had their own (safeinsights/sssb#678).
+    if (name === 'scene-backdrop' || name === 'card-backdrop')
+        return `var(${tourTokenProperty(name)}, var(${tourTokenProperty('dialog-backdrop')}, ${TOUR_TOKEN_DEFAULTS[name]}))`
     return `var(${tourTokenProperty(name)}, ${TOUR_TOKEN_DEFAULTS[name]})`
 }
 

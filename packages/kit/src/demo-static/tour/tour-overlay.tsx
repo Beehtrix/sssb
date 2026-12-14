@@ -6,17 +6,20 @@ import { type KeyboardEvent, type ReactNode, useEffect, useId, useLayoutEffect, 
 import { TourSpeedControl } from '../../components/simulator/tours-app'
 import type { TourMiss } from './contracts'
 import { cancellable, CURSOR_ID, CURSOR_RING_ID } from './driver'
-import type { TourSpeed } from './pace'
+import { motionMs, type TourSpeed, tourPace } from './pace'
 import { TourActorCard } from './actor-card'
 import { TourEmailCard } from './email-card'
-import { motionMs, SpotlightScrim, TOUR_FADE_MS } from './spotlight'
+import { SpotlightScrim } from './spotlight'
 import { colorAlpha, tourToken } from './tokens'
 import {
     type CastStageView,
     PROMPT_Z,
+    StageBackdrop,
     StageCardContext,
     type StageCardRole,
     type StageCardView,
+    type StageKind,
+    STAGE_Z,
     stopPress,
     stopPressKeepFocus,
     TOUR_CONTROL_ATTR,
@@ -26,6 +29,7 @@ import {
     type TourIntroView,
     TourJobCard,
     TourShield,
+    useMediaMatch,
     usePrefersReducedMotion,
 } from './tour-stage'
 
@@ -47,9 +51,12 @@ import {
  * comes up (unless the focus is on another of the bar's controls), and is described by that card's heading and text. A stray press on a card asks (./tour-stage.tsx,
  * `StageCardContext`), and Esc on the bar asks while a card is up. The guard's prompt is the one modal.
  *
- * THE CARDS FADE (safeinsights/sssb#632): the cast switcher, the opening page, a stage card and the guard's prompt fade
- * in with their backdrop, and fade out the same way, kept on screen (inert) while they go (`Presence`), with the
- * spotlight's timing.
+ * THE CARDS FADE (safeinsights/sssb#632, #674): the cast switcher, the opening page, a stage card and the guard's prompt
+ * fade in and out (`cardFadeInMs`, `cardFadeOutMs` in ./pace.ts), kept on screen (inert) while they go (`Presence`).
+ * ONE BACKDROP dims the page behind them all (`StageBackdrop`, ./tour-stage.tsx), coloured by the kind of card on top
+ * (#678), and held from one card to the next while the engine says one is coming (`stageHold`), so the page never comes
+ * back up between two cards in a row; with no card to come it fades out. Under the guard's prompt it rises over the card
+ * and the bar and takes the prompt's colour, so the page is dimmed once, never twice.
  *
  * THE FOOT CLEARANCE (safeinsights/sssb#634): while a tour runs, the bar's measured height is published on `:root` as
  * `--sssb-tour-clearance`, and removed when it ends, so an app's own sticky footer can sit above the bar
@@ -122,6 +129,11 @@ export interface TourOverlayProps {
     card: StageCardView | null
     /** Esc on a stage card or on the bar while one is up, and a stray press on a card: the guard's prompt. */
     onStageEscape: () => void
+    /**
+     * The engine's word that a card of this kind comes next, with nothing else on stage before it (safeinsights/sssb#674):
+     * the backdrop that is up stays up for it. It never brings one up by itself.
+     */
+    stageHold?: Exclude<StageKind, 'dialog'> | null
     /** The bar's Simulator button, for a tour that hides the pill: opens or closes the panel. */
     onToggleSimulator?: (() => void) | undefined
     /** Back is replaying the tour to an earlier step (safeinsights/sssb#614): the "Going back…" veil covers the page. */
@@ -153,9 +165,9 @@ const VEIL_Z = 1195
  */
 function TourStageCard({ card, onEscape }: { card: StageCardView; onEscape: () => void }) {
     // The whole view, so a card can show every string the engine resolved for it.
-    if (card.variant === 'email') return <TourEmailCard {...card} actions={null} onEscape={onEscape} />
+    if (card.variant === 'email') return <TourEmailCard {...card} onEscape={onEscape} />
     if (card.variant === 'job') return <TourJobCard job={card.job} onEscape={onEscape} />
-    return <TourActorCard {...card} actions={null} onEscape={onEscape} />
+    return <TourActorCard {...card} onEscape={onEscape} />
 }
 
 /** Whether the focus is nowhere a viewer can see or use: on the page itself, or in something fading out (inert). */
@@ -182,20 +194,6 @@ const SPEED_ON_BAR = '(min-width: 480px)'
  * above them, and the bar grows to hold both (its published clearance follows).
  */
 const ONE_ROW_BAR = '(min-width: 720px)'
-
-/** Whether a media query matches, followed as the screen changes (true before the first read, as on a wide screen). */
-function useMediaMatch(media: string): boolean {
-    const [matches, setMatches] = useState(true)
-    useEffect(() => {
-        if (typeof window.matchMedia !== 'function') return
-        const query = window.matchMedia(media)
-        const follow = () => setMatches(query.matches)
-        follow()
-        query.addEventListener('change', follow)
-        return () => query.removeEventListener('change', follow)
-    }, [media])
-    return matches
-}
 
 /** What a reader is told without being moved there: in the page, out of sight. */
 const visuallyHidden = {
@@ -229,10 +227,12 @@ export const RING_EDGE_INNER = '#14232f'
 export const CLEARANCE_PROPERTY = '--sssb-tour-clearance'
 
 /**
- * Keep what `value` shows on screen while it fades out, and fade it in when it comes: a card (or the prompt) is a
- * `TourDialog`, whose backdrop is the one element under this wrapper, so the fade is that backdrop's opacity; the
- * dialog itself has no entrance of its own (safeinsights/sssb#749). While it goes the copy is inert: no focus, no
- * press, nothing for a reader. A new value while one goes replaces it at once. Where the fade would not be seen (reduced motion, Fast), it goes at once.
+ * Keep what `value` shows on screen while it fades out, and fade it in when it comes, over the card's fade
+ * (`cardFadeInMs`, `cardFadeOutMs`): a card (or the prompt) is a `TourDialog`, whose layer is the one element under this
+ * wrapper, so the fade is that layer's opacity, and the stage backdrop is one too. A card has no entrance besides the
+ * fade (safeinsights/sssb#749): the backdrop held under it is the motion between cards. While it goes the copy is inert:
+ * no focus, no press, nothing for a reader. A new value while one goes replaces it at once. Where the fade would not be
+ * seen (reduced motion, Fast), it goes at once.
  */
 export function Presence<T>({ value, children }: { value: T | null; children: (value: T) => ReactNode }) {
     // The last value shown, and whether it is on its way out.
@@ -244,7 +244,7 @@ export function Presence<T>({ value, children }: { value: T | null; children: (v
         setLast(value)
         setLeaving(false)
     } else if (value === null && last !== null && !leaving) {
-        if (motionMs(TOUR_FADE_MS) > 0) setLeaving(true)
+        if (motionMs(tourPace().cardFadeOutMs) > 0) setLeaving(true)
         else setLast(null)
     }
     const wrapRef = useRef<HTMLDivElement | null>(null)
@@ -263,7 +263,7 @@ export function Presence<T>({ value, children }: { value: T | null; children: (v
     // In: the backdrop from clear, as it mounts and before it paints.
     useLayoutEffect(() => {
         if (!present) return
-        const ms = motionMs(TOUR_FADE_MS)
+        const ms = motionMs(tourPace().cardFadeInMs)
         const backdrop = wrapRef.current?.firstElementChild
         if (ms > 0)
             cancellable(backdrop?.animate?.([{ opacity: 0 }, { opacity: 1 }], { duration: ms, easing: 'ease-out' }))
@@ -292,7 +292,7 @@ export function Presence<T>({ value, children }: { value: T | null; children: (v
     // Out: to clear, then gone. A value that comes back meanwhile cancels it.
     useEffect(() => {
         if (!leaving) return
-        const ms = motionMs(TOUR_FADE_MS)
+        const ms = motionMs(tourPace().cardFadeOutMs)
         const backdrop = wrapRef.current?.firstElementChild
         const fade = cancellable(
             backdrop?.animate?.([{ opacity: 1 }, { opacity: 0 }], {
@@ -414,6 +414,7 @@ export function TourOverlay({
     intro,
     card,
     onStageEscape,
+    stageHold = null,
     onToggleSimulator,
     replaying = false,
     driving = false,
@@ -479,6 +480,23 @@ export function TourOverlay({
     })
     const upKind = upKey?.split(':')[0] ?? null
     const upRole = upKind === null ? null : stageRole(upKind)
+
+    // The one backdrop's kind (safeinsights/sssb#674, #678): the prompt's while it is up, else the card's on top, else, while
+    // a backdrop is already up and the engine holds the stage for a card to come, that card's. None otherwise: it fades.
+    const prompting = (active || preparing) && guardPrompt
+    const onTop: StageKind | null = prompting
+        ? 'dialog'
+        : !active
+          ? null
+          : card
+            ? 'card'
+            : intro || cast
+              ? 'scene'
+              : null
+    const [backdrop, setBackdrop] = useState<StageKind | null>(onTop)
+    // A hold keeps a card's or a scene's backdrop; the prompt's is not one a hold may take over, since no card was under it.
+    const wantBackdrop = onTop ?? (active && (backdrop === 'scene' || backdrop === 'card') ? stageHold : null)
+    if (wantBackdrop !== backdrop) setBackdrop(wantBackdrop)
 
     // The focus is the bar's while a stage card is up (safeinsights/sssb#664): Next takes it when a card comes up, and
     // again when it fell to the page meanwhile (Next was busy) or is left in the prompt as it fades (inert) after a press
@@ -631,6 +649,11 @@ export function TourOverlay({
 
             {/* The click guard (safeinsights/sssb#520): over the app and the Simulator panel, under the bar. */}
             {shielded ? <TourShield onPoint={onShieldPoint} /> : null}
+
+            {/* The one backdrop, over the shield and under the cards; under the prompt, over the card and the bar. */}
+            <Presence value={backdrop}>
+                {(kind) => <StageBackdrop kind={kind} zIndex={kind === 'dialog' ? PROMPT_Z - 1 : STAGE_Z} />}
+            </Presence>
 
             {/* The stage (safeinsights/sssb#522): a card on the shield's layer. Esc there is the guard's prompt. */}
             <Presence value={active ? cast : null}>

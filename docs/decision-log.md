@@ -15573,3 +15573,65 @@ Decisions made here (JP approved the plan on 2026-12-14, K1):
   `release-dry-run-unit (2/2)` (run 49321400420), with `sssb / unit` green and the pack job skipped (`release-dry-run-lint-typecheck` was red in that run too, from two type errors in the
   new tests that the next commit fixed); a pull request into
   `int-tour-changes` ran `release-dry-run` for 8 seconds, every step after `is the base main?` skipped (run 49321420108).
+
+## One backdrop held between tour cards and coloured by kind; a switch scene that says who is next (2026-12-14, `tour-changes/s7-backdrop-scene`)
+
+safeinsights/sssb#674, #678 and #679, with #749 settled and #659 written down, built on the approved `int-tour-changes`
+plan. An app's answers on #678 and #679 settled their open questions: the kit's defaults are open (that app sets all three
+tokens), the prompt over a card adds no dim of its own, the veil takes `dialog-backdrop`, one blur; `{name}` is the name
+on the tile, a kit default for the first scene is welcome, the address may be per person, and faded tiles fade the
+avatar and tone the words rather than take an opacity.
+
+- **One backdrop, painted once.** `StageBackdrop` (`tour-stage.tsx`) is mounted by the overlay, in a `Presence` of its
+  own, over the shield and under the cards: no new module. It takes no press. Each `TourDialog` keeps its full-screen
+  `<card>-backdrop` layer, which still takes the presses around the card (a press there asks at once), but paints
+  nothing.
+    - Rejected: moving the presses to the one backdrop. A held backdrop with no card up must let a press reach the
+      shield, and every spec and test that presses a card's backdrop would change for nothing.
+- **The engine says when to hold it.** `upcomingStage(step, from)` names the card a step opens with when nothing runs
+  before it: a show action as the next action, or, once the script has run, its switch scene. The engine sets it as
+  `stageHold` when it enters a step, and on Next when the step's advance moves nothing on the page (none, or only the
+  scene's own pick), and clears it when a card comes up, when the step's first action has run, and when its script ends.
+  A hold keeps a backdrop that is up; it never brings one up by itself.
+    - Rejected: a fixed linger after every card. It would dim the page over the cursor's first action whenever no card
+      followed.
+    - An advance that opens with a switch holds for the switcher, a card of its own, and then for what the next step
+      opens with (`holdOnNext`); the prompt's backdrop is never one a hold takes over.
+    - Kept: a show action whose row never arrives keeps the held backdrop up, with no card on it, until its miss
+      (`EXPECT_TIMEOUT_MS`, 8 s). It is what holding costs while a slow host fetches the card; the page came back up in
+      that wait before.
+- **The prompt over a card adds no second dim.** The one backdrop rises to just under the prompt (over the card and the
+  bar, as the prompt's own backdrop did) and takes `dialog-backdrop`; when the prompt goes, it drops back.
+    - Rejected: leaving the backdrop under the card and the bar undimmed under the prompt. The prompt is the one modal,
+      and everything behind it is out of reach.
+- **Defaults.** `scene-backdrop` reads `var(--sssb-tour-scene-backdrop, var(--sssb-tour-dialog-backdrop,
+rgba(16,30,42,0.62)))`, and `card-backdrop` the same chain with today's 0.45. The scene is darker: the person changes,
+  not only the page.
+- **The cursor waits for a card to go.** The engine holds the cursor for the card's fade out each time it takes down a
+  card that was up (`holdCursorFor`), and every move waits that out first, `CARD_EXIT_CAP_MS` (1 s, real time) at most;
+  never while the script is fast-forwarded or replayed, where nothing fades. On Next the
+  advance's own first pause already outlasts the fade; the wait matters after the switcher's pick, where the script went
+  straight on.
+    - Rejected: a handshake with the overlay's `Presence`. React commits the fade after the driver may already have
+      moved, and the fade's length is known to both.
+- **#749: no card entrance.** A card fades in and out (`cardFadeInMs` 320, `cardFadeOutMs` 240), with the held backdrop
+  under it as the motion between cards. A rise as well would move the card's box while it lands (#675's same-box check),
+  over a backdrop that no longer moves.
+- **The scene's words.** The heading is the scene's `titleKey` given `{name}`, else the kit's "You start as {name}" on
+  the tour's first step (`tourSceneFirst`), else "Next, you are {name}" (`tourSceneNext`); a quick switch keeps
+  "Switching to {name}". The Spanish "A continuación, eres {name}" avoids "Ahora", which is the tile's "Now".
+- **Faded tiles turn grey.** The others' avatars take `grayscale(1)` and their words `dialog-muted`.
+    - Rejected: the avatar at 0.4 opacity. Axe failed the initials on contrast (they are text), at both sizes.
+- **Rows under 600 px** through the overlay's own `useMediaMatch`, moved to `tour-stage.tsx`.
+    - Rejected: Mantine's `useMediaQuery`, which is in `@mantine/hooks`, not a dependency of the kit.
+- **Three people at 390 by 844.** The showcase's story has two. `tour-scene.spec.ts` checks that the room the panel
+  leaves above the bar holds one more row, on the opening page and the scene, in both languages; to make it hold in
+  Spanish, a row tile lost 2 px of padding each side, its avatar 4 px, and the grid 2 px between rows.
+    - Rejected: adding a third cast member to the showcase's story, who would have no part in it.
+- **The driver's looks again at a covered target jump** (S4's note): the first look is as the speed has it, the four
+  after it instant: in `driver-reveal.test.ts`, at Normal, a covered target's miss took 4.46 s before and 2.46 s after.
+- **S6's `actions={null}`** is gone from the overlay, and the `actions` prop from the email and actor cards.
+- **#659.** `apps/showcase/DEMO-SIZE.md` writes the showcase's rule down (about 3% over what it measures, below the
+  unpruned demo, one raise per branch, an entry in a commit of its own with the number) and its history from git. The
+  showcase had none because, under the old fork model, a file added under `apps/showcase/` came back into an adopter's
+  tree on the next merge; ADR-0014's generated workspaces carry no showcase.

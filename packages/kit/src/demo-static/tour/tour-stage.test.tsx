@@ -5,7 +5,15 @@ import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import enFramework from '../../i18n/messages/en.json'
-import { STAGE_Z, TourDialog, type TourDialogProps } from './tour-stage'
+import {
+    type CastStageView,
+    type CastTile,
+    STAGE_Z,
+    TourCastStage,
+    TourDialog,
+    type TourDialogProps,
+    TourIntroCard,
+} from './tour-stage'
 
 /**
  * The card as a frame (safeinsights/sssb#677): a frame round one panel, with a label in its top edge. The frame never
@@ -182,5 +190,122 @@ describe("the panel's foot (safeinsights/sssb#669)", () => {
         await act(async () => root?.unmount())
         root = null
         expect(document.activeElement).toBe(place)
+    })
+})
+
+describe('the switch scene and the opening page, their tiles (safeinsights/sssb#679)', () => {
+    const tiles: CastTile[] = [
+        { person: 'person-a', name: 'Ada', role: 'Runs the desk', current: false },
+        { person: 'person-b', name: 'Bo', email: 'bo@example.test', role: 'Answers', current: true },
+        { person: 'person-c', name: 'Cy', role: 'Watches', current: false },
+    ]
+    const scene: CastStageView = {
+        tiles,
+        target: 'person-a',
+        heading: 'You start as Ada',
+        scene: { reason: 'Ada runs the desk.', waiting: true },
+    }
+    const tile = (person: string) => byTestId(`tour-cast-${person}`)!
+
+    /** A screen narrower than 600 px, or not: the tiles ask `(max-width: 599.98px)`. */
+    function narrow(is: boolean) {
+        const original = window.matchMedia
+        window.matchMedia = ((query: string) => ({
+            matches: query.includes('max-width') ? is : !is,
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        })) as unknown as typeof window.matchMedia
+        return () => {
+            window.matchMedia = original
+        }
+    }
+
+    it('names the person once, in the heading, and nowhere says "Who\'s next"', async () => {
+        await mount(<TourCastStage {...scene} onEscape={() => {}} />)
+        const card = byTestId('tour-stage-cast')!
+        expect(byTestId('tour-scene-next')!.textContent).toBe('You start as Ada')
+        const names = (card.getAttribute('aria-labelledby') ?? '').split(' ')
+        expect(document.getElementById(names[1]!)!.textContent).toBe('You start as Ada')
+        expect(card.textContent).not.toContain("Who's next")
+        // The name shows in the heading and on its tile, and in no other line.
+        expect(card.textContent!.split('Ada').length - 1).toBe(3) // heading, tile, reason
+    })
+
+    it('shows the pick in full strength with a solid edge, and fades the others: their avatar, and their words to muted', async () => {
+        await mount(<TourCastStage {...scene} onEscape={() => {}} />)
+        expect(tile('person-a').getAttribute('data-next')).toBe('true')
+        expect(tile('person-a').style.borderStyle).toBe('solid')
+        expect(tile('person-a').style.borderColor).toContain('var(--sssb-tour-accent')
+        expect(tile('person-a').hasAttribute('data-faded')).toBe(false)
+        for (const other of ['person-b', 'person-c']) {
+            expect(tile(other).getAttribute('data-faded')).toBe('true')
+            // Never an opacity, on the tile or the avatar, which would take its words or initials under contrast: a grey
+            // avatar, and muted words.
+            expect(tile(other).style.opacity).toBe('')
+            const avatar = tile(other).querySelector<HTMLElement>('[data-part="avatar"]')!
+            expect(avatar.style.filter).toBe('grayscale(1)')
+            expect(avatar.style.opacity).toBe('')
+            expect(tile(other).querySelector<HTMLElement>('[data-part="name"]')!.style.color).toContain(
+                'var(--sssb-tour-dialog-muted',
+            )
+        }
+        // "Now" stays on the person being left.
+        expect(byTestId('tour-cast-now-person-b')!.style.visibility).toBe('visible')
+        expect(byTestId('tour-cast-now-person-a')!.style.visibility).toBe('hidden')
+    })
+
+    it('shows an address only where the tour asks for it', async () => {
+        await mount(<TourCastStage {...scene} onEscape={() => {}} />)
+        expect(tile('person-a').textContent).not.toContain('@')
+        expect(tile('person-b').textContent).toContain('bo@example.test')
+    })
+
+    it('lays the tiles out as columns on a wide screen, and as rows under 600 px', async () => {
+        let restore = narrow(false)
+        try {
+            await mount(<TourCastStage {...scene} onEscape={() => {}} />)
+            expect(tile('person-a').getAttribute('data-layout')).toBe('column')
+        } finally {
+            restore()
+        }
+        await act(async () => root?.unmount())
+        root = null
+        document.body.replaceChildren()
+        restore = narrow(true)
+        try {
+            await mount(<TourCastStage {...scene} onEscape={() => {}} />)
+            expect(tile('person-a').getAttribute('data-layout')).toBe('row')
+        } finally {
+            restore()
+        }
+    })
+
+    it('draws the opening page’s cast with the same rules: no address unless asked, rows under 600 px', async () => {
+        const restore = narrow(true)
+        try {
+            await mount(
+                <TourIntroCard
+                    title="The tour"
+                    summary="What it is"
+                    text="Its text"
+                    steps={3}
+                    cast={tiles.map(({ person, name, email, role }) => ({
+                        person,
+                        name,
+                        role,
+                        ...(email ? { email } : {}),
+                    }))}
+                    onEscape={() => {}}
+                />,
+            )
+            expect(byTestId('tour-intro-cast-person-a')!.textContent).not.toContain('@')
+            expect(byTestId('tour-intro-cast-person-b')!.textContent).toContain('bo@example.test')
+            expect(byTestId('tour-intro-cast-person-a')!.getAttribute('data-layout')).toBe('row')
+            // No pick on the opening page: nobody is faded.
+            expect(byTestId('tour-intro-cast-person-a')!.hasAttribute('data-faded')).toBe(false)
+        } finally {
+            restore()
+        }
     })
 })

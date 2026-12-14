@@ -26,6 +26,7 @@ import {
     claimDriver,
     holdsDriver,
     hideCursor,
+    holdCursorFor,
     isDriving,
     pendingStart,
     reclaimDriver,
@@ -45,7 +46,16 @@ import {
     pageNavigation,
     watchNavigation,
 } from './navigation-guard'
-import { paceOverrides, readSpeed, setDriverSpeed, setTourPace, TOUR_SPEEDS, type TourSpeed } from './pace'
+import {
+    motionMs,
+    paceOverrides,
+    readSpeed,
+    setDriverSpeed,
+    setTourPace,
+    TOUR_SPEEDS,
+    type TourSpeed,
+    tourPace,
+} from './pace'
 import { registerTourStarter, type TourStarter } from './start-registry'
 import { lightSettleCapMs, lightSettled, useSpotlight } from './spotlight'
 import { barClearance } from './tokens'
@@ -798,8 +808,46 @@ interface CastStage {
     target: string
     /** A switch scene's reason (`TourSwitchScene.reasonKey`). */
     reasonKey?: string
+    /** A switch scene's own heading (`TourSwitchScene.titleKey`), given the pick's name. */
+    titleKey?: string
+    /** The scene is the tour's first step's: the kit's heading says "You start as", not "Next". */
+    first?: boolean
     /** A scene before the viewer's Next: the switcher waits for it. */
     waiting?: boolean
+}
+
+/**
+ * What the backdrop holds for when Next takes a step's card down (safeinsights/sssb#674): `now`, as the advance begins,
+ * and `afterCast`, once a switcher the advance opens has gone. An advance that opens with a switch shows the switcher, a
+ * card of its own, first; after it, or with no advance at all, the next step's first card if nothing else moves the page
+ * before it (`upcomingStage`). An advance that does anything else first holds nothing: the viewer watches it.
+ */
+export function holdOnNext(
+    advance: readonly TourAction[] | undefined,
+    after: TourStep | undefined,
+): { now: 'scene' | 'card' | null; afterCast: 'scene' | 'card' | null } {
+    const quiet = !advance || advance.every((action) => action[0] === 'switchTo')
+    const afterCast = quiet && after ? upcomingStage(after, 0) : null
+    return { now: advance?.[0]?.[0] === 'switchTo' ? 'scene' : afterCast, afterCast }
+}
+
+/** A card is going: the cursor sets off only once it has faded (./driver.ts `holdCursorFor`, safeinsights/sssb#674). */
+function leaveStage() {
+    holdCursorFor(motionMs(tourPace().cardFadeOutMs))
+}
+
+/**
+ * The card a step opens with when nothing runs before it (safeinsights/sssb#674), from its action at `from` on: a show
+ * action there (`'card'`), or, once its script has no action left, a switch scene (`'scene'`). Null when anything else
+ * comes first, or no card at all: the backdrop then has nothing to hold for.
+ */
+export function upcomingStage(step: TourStep, from: number): 'scene' | 'card' | null {
+    const script = step.script ?? []
+    if (from < script.length) {
+        const kind = script[from]?.[0]
+        return kind === 'showEmail' || kind === 'showJob' || kind === 'showActor' ? 'card' : null
+    }
+    return step.switchTo ? 'scene' : null
 }
 
 /** A show action's card, as the engine keeps it: the row it found, followed while it is up. */
@@ -876,6 +924,8 @@ export function useTours(
     const [starting, setStarting] = useState(false)
     // The tour stage's card (the cast switcher), and the pick it waits for.
     const [castStage, setCastStage] = useState<CastStage | null>(null)
+    // The kind of card the story shows next with nothing between (`upcomingStage`): the backdrop that is up waits for it.
+    const [stageHold, setStageHold] = useState<'scene' | 'card' | null>(null)
     // Read by the driver's stage actions, which run after the render that put the stage up.
     const castStageRef = useRef<CastStage | null>(null)
     useEffect(() => {
@@ -887,6 +937,10 @@ export function useTours(
     const holdStepRef = useRef(false)
     // A show action's card (`showEmail`, `showJob`, `showActor`), and the actor-log subscription an actor card holds.
     const [card, setCard] = useState<StageCard | null>(null)
+    // Whether a show action's card is up, as the engine last put it: only a card that was up has a fade to wait out.
+    const cardUpRef = useRef(false)
+    // What the backdrop holds for once the switcher an advance opened has gone (`holdOnNext`).
+    const afterCastHoldRef = useRef<'scene' | 'card' | null>(null)
     const actorLogOffRef = useRef<(() => void) | null>(null)
     // Each step's baseline (see StageBaseline), and the first step's read while its script waits on it.
     const baselinesRef = useRef<StageBaselines>({})
@@ -1163,6 +1217,8 @@ export function useTours(
         actorLogOffRef.current?.()
         actorLogOffRef.current = null
         setCard(null)
+        if (cardUpRef.current) leaveStage()
+        cardUpRef.current = false
     }
 
     /**
@@ -1173,6 +1229,7 @@ export function useTours(
         closeCard()
         // One card at a time: the cast switcher gives way.
         setCastStage(null)
+        setStageHold(null)
         if (next.variant === 'actor') {
             actorLogOffRef.current = subscribeActorLog((actor, entry) => {
                 if (actor !== next.actor) return
@@ -1188,6 +1245,7 @@ export function useTours(
             shownActorsRef.current.actors.add(next.actor)
             setHoldTick((count) => count + 1)
         }
+        cardUpRef.current = true
         setCard(next)
     }
 
@@ -1196,6 +1254,8 @@ export function useTours(
         cancelSwitchRef.current?.()
         cancelSwitchRef.current = null
         setCastStage(null)
+        setStageHold(null)
+        afterCastHoldRef.current = null
         closeCard()
     }
 
@@ -1293,9 +1353,11 @@ export function useTours(
             const staged = scene?.target === person && scene.reasonKey !== undefined
             setCastStage((current) =>
                 current?.target === person && current.reasonKey !== undefined
-                    ? { target: person, reasonKey: current.reasonKey }
+                    ? { ...current, waiting: false }
                     : { target: person },
             )
+            // The switcher is up: what the backdrop holds for now is what comes after it.
+            setStageHold(afterCastHoldRef.current)
             return { tile: `[data-testid="tour-cast-${person}"]`, ...(staged ? { staged } : {}) }
         },
         switchPerson: (person) => {
@@ -1313,6 +1375,7 @@ export function useTours(
         closeStage: () => {
             cancelSwitchRef.current = null
             setCastStage(null)
+            leaveStage()
         },
         holdStep: () => {
             holdStepRef.current = true
@@ -1338,10 +1401,18 @@ export function useTours(
                 : null
         if (why) {
             addMiss({ action: 'switchTo', target: `${scene.person} (${why})` }, stepIndex)
+            setStageHold(null)
             return
         }
         closeCard()
-        setCastStage({ target: scene.person, reasonKey: scene.reasonKey, waiting: true })
+        setStageHold(null)
+        setCastStage({
+            target: scene.person,
+            reasonKey: scene.reasonKey,
+            ...(scene.titleKey === undefined ? {} : { titleKey: scene.titleKey }),
+            first: stepIndex === 0,
+            waiting: true,
+        })
     }
 
     /** The engine takes the driver (claiming it back if another mount idled it), and is the one an app's start reaches. */
@@ -1416,6 +1487,8 @@ export function useTours(
         setGuardPrompt(false)
         setStarting(false)
         clearStage()
+        // A step that opens with a card, nothing before it: the backdrop up from the card before waits for it.
+        setStageHold(upcomingStage(step, from))
         setReport(null)
         // The vignette lights AFTER the entry script, not before it: the script is usually what puts
         // the target on screen (it navigates, or opens a panel tab), so lighting first would race it —
@@ -1475,11 +1548,17 @@ export function useTours(
                 if (runTokenRef.current !== token) return undefined
                 // The wait is over and the script drives from here (`runScript` counts it as driving at once).
                 if (entryWaitRef.current?.token === token) entryWaitRef.current = null
+                const progress = progressInto(token, next, () => markerFor(tourId, next))
                 return runScript(step.script, (miss) => addMiss(miss, next), {
                     phase: 'script',
                     stage: bridgeFor(target, next, 'script'),
                     from,
-                    ...progressInto(token, next, () => markerFor(tourId, next)),
+                    ...progress,
+                    onProgress: (done: number) => {
+                        // The first action has run: whatever card it was, it is up or it missed, and holds nothing more.
+                        if (done > from && runTokenRef.current === token) setStageHold(null)
+                        progress.onProgress(done)
+                    },
                 })
             })
             .then(() => {
@@ -1496,6 +1575,8 @@ export function useTours(
                     writeResumeMarker({ ...current, place: window.location.href })
                 // A lit target the script replaced is found again by the light itself (./spotlight.tsx).
                 setSpotlight(lit)
+                // The script is over: only a switch scene still to open holds the backdrop now.
+                if (!step.switchTo) setStageHold(null)
                 if (step.switchTo) {
                     // A host that has just reloaded may not have its people yet: the scene waits for them a moment.
                     const presses = nextPressesRef.current
@@ -1737,6 +1818,11 @@ export function useTours(
         // longer waiting: the cursor picks its tile next.
         closeCard()
         setCastStage((current) => (current?.waiting ? { ...current, waiting: false } : current))
+        // The backdrop stays up for the next card when nothing on the page moves first (`holdOnNext`, safeinsights/sssb#674):
+        // the switcher an advance opens with, and after it, or with no advance, the next step's first card.
+        const hold = holdOnNext(advance, tour.steps[idx + 1])
+        afterCastHoldRef.current = hold.afterCast
+        setStageHold(hold.now)
         // A step with no advance moves the resume marker on before it reads anything: a host that reloads while the read
         // is in flight (a server host whose navigation remounts the tour) then comes back on the next beat, with the
         // viewer's Next kept, rather than on this one with it lost. One that has an advance must not move it yet: the
@@ -1787,6 +1873,7 @@ export function useTours(
             if (settledRef.current?.idx === idx) settledRef.current = { idx, at: window.location.href }
             writeResumeMarker(markerFor(tour.id, idx))
             setAdvancing(false)
+            setStageHold(null)
             hideCursor()
             settleDerail()
             if (step?.switchTo) openScene(tour, step, idx)
@@ -2737,7 +2824,8 @@ export function useTours(
                       {
                           person: member.person,
                           name: row.name ?? row.email,
-                          email: row.email,
+                          // The address only where the tour asks for it (safeinsights/sssb#679).
+                          ...(member.showEmail ? { email: row.email } : {}),
                           role: t(member.roleKey),
                           key: row.key,
                       },
@@ -2748,11 +2836,22 @@ export function useTours(
         castStage && tour?.cast && source
             ? castRows(tour.cast).map(({ key, ...tile }) => ({ ...tile, current: viewpoint === key }))
             : null
+    // The heading names the pick once (safeinsights/sssb#679), by the name on their tile: a scene's own words, else the
+    // kit's ("You start as" on the tour's first step, "Next, you are" after); a quick switch says it is switching.
+    const pickName = castTiles?.find((tile) => tile.person === castStage?.target)?.name ?? castStage?.target ?? ''
+    const castHeading = !castStage
+        ? ''
+        : castStage.reasonKey === undefined
+          ? tKit('tourCastSwitching', { name: pickName })
+          : castStage.titleKey
+            ? t(castStage.titleKey, { name: pickName })
+            : tKit(castStage.first ? 'tourSceneFirst' : 'tourSceneNext', { name: pickName })
     const castView: CastStageView | null =
         castTiles && castStage
             ? {
                   tiles: castTiles,
                   target: castStage.target,
+                  heading: castHeading,
                   scene:
                       castStage.reasonKey === undefined
                           ? undefined
@@ -2897,6 +2996,7 @@ export function useTours(
                 intro={introView}
                 card={cardView}
                 onStageEscape={() => raisePrompt('click')}
+                stageHold={stageHold}
                 onToggleSimulator={
                     touring && tour?.hideSimulator ? () => setExpandRequest((count) => count + 1) : undefined
                 }

@@ -66,8 +66,6 @@ export function TourEmailCard({
     from: string | null
     show: { sent: boolean; banner: boolean }
     outside: OutsideView | null
-    /** None: a stage card has no button (safeinsights/sssb#664). The overlay still says so with a `null`. */
-    actions?: null
     onEscape: () => void
 }) {
     const t = useTranslations('simulator')
