@@ -323,17 +323,23 @@ function parseShard(value) {
  * `merge-unit` merges, beside the reporters a run without `--reporter` would have (Vitest's default, with
  * `github-actions` on GitHub Actions). A reporter on the command line replaces the config's `reporters`, keeping the
  * options the config gives a reporter of the same name, so a config's choice of other reporters does not reach a
- * shard. One shard of one is the whole run, and adds nothing.
+ * shard. The blob report's path is given, since a config's own `outputFile` or `root` would otherwise move it. And a
+ * shard checks no coverage thresholds: its coverage is of its own files, every other included file counting as
+ * uncovered, so a threshold the whole run meets would fail every shard; `merge-unit` checks them on the merged
+ * coverage. One shard of one is the whole run, and adds nothing.
  * @param {{ index: number, count: number }} shard
+ * @param {string} root the workspace root, where `merge-unit` looks for the reports
  * @param {NodeJS.ProcessEnv} env
  */
-export function shardArgs(shard, env = process.env) {
+export function shardArgs(shard, root, env = process.env) {
     if (shard.count === 1) return []
     return [
         `--shard=${shard.index}/${shard.count}`,
         '--reporter=default',
         ...(env['GITHUB_ACTIONS'] === 'true' ? ['--reporter=github-actions'] : []),
         '--reporter=blob',
+        `--outputFile.blob=${path.join(root, BLOB_DIR, `blob-${shard.index}-${shard.count}.json`)}`,
+        '--no-coverage.thresholds',
     ]
 }
 
@@ -432,7 +438,7 @@ export async function run(args) {
                 // A stale report from an earlier run here would be merged as this shard's.
                 rmSync(path.join(root, BLOB_DIR, `blob-${shard.index}-${shard.count}.json`), { force: true })
             }
-            steps.push(['pnpm', 'run', unit, ...(shard === undefined ? [] : shardArgs(shard))])
+            steps.push(['pnpm', 'run', unit, ...(shard === undefined ? [] : shardArgs(shard, root))])
         }
         // Every step runs, so one red step does not hide the others; the job fails if any did.
         let status = 0

@@ -187,7 +187,8 @@ jobs:
                   path: .vitest-reports/blob-${{ matrix.shard }}-${{ inputs.unit-shards }}.json
                   include-hidden-files: true
                   if-no-files-found: error
-                  retention-days: 1
+                  # As long as the e2e reports: a shard re-run on its own days later still finds the others' here.
+                  retention-days: 7
 
     # The shards' reports merged into one, by the workspace's own Vitest and config (`sssb ci merge-unit`), which fails
     # unless every shard's report is there, and nothing else: the whole run's results, and with the coverage run its

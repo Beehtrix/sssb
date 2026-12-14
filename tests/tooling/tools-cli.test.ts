@@ -946,9 +946,11 @@ describe('sssb ci, the reusable workflow’s jobs', () => {
                 .status,
         ).toBe(0)
         expect(sssb(root, ['ci', 'lint-typecheck-unit', '--only', 'unit', '--shard', '1/1']).status).toBe(0)
+        const blob = (i: number, n: number) =>
+            `--outputFile.blob=${path.join(root, '.vitest-reports', `blob-${i}-${n}.json`)} --no-coverage.thresholds`
         expect(ran()).toEqual([
-            'test:unit --shard=2/3 --reporter=default --reporter=blob',
-            'test:unit --shard=1/2 --reporter=default --reporter=github-actions --reporter=blob',
+            `test:unit --shard=2/3 --reporter=default --reporter=blob ${blob(2, 3)}`,
+            `test:unit --shard=1/2 --reporter=default --reporter=github-actions --reporter=blob ${blob(1, 2)}`,
             'test:unit',
         ])
     })
@@ -962,7 +964,7 @@ describe('sssb ci, the reusable workflow’s jobs', () => {
         sssb(root, ['ci', 'lint-typecheck-unit', '--only', 'unit'])
         expect(ran()).toEqual([
             'test:unit',
-            'test:unit --shard=1/2 --reporter=default --reporter=blob',
+            `test:unit --shard=1/2 --reporter=default --reporter=blob --outputFile.blob=${path.join(root, '.vitest-reports/blob-1-2.json')} --no-coverage.thresholds`,
             'test:coverage',
         ])
 

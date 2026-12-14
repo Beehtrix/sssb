@@ -308,7 +308,7 @@ describe('app-checks.yml, the reusable workflow', () => {
             path: '.vitest-reports/blob-${{ matrix.shard }}-${{ inputs.unit-shards }}.json',
             'include-hidden-files': true,
             'if-no-files-found': 'error',
-            'retention-days': 1,
+            'retention-days': 7,
         })
         const download = reusable.jobs['unit-merge']!.steps!.find((s) =>
             s.uses?.startsWith('actions/download-artifact@'),
