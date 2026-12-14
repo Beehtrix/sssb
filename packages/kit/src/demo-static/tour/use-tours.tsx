@@ -2496,7 +2496,7 @@ export function useTours(
         // The stop waits for a microtask (safeinsights/sssb#723): a press on a link to another document starts the unload
         // inside the press, before the press returns, and the driver records the press (the marker's `ran`, `navigated`)
         // right after it, in the same task. Stopped at once, the replay lost that record, and every page the link loaded
-        // pressed it again. The microtask still runs before the replay's next step: what the press awaits next is a timer.
+        // pressed it again. The microtask is queued inside the press, so it runs before anything the press's return queues.
         if (!worldSurvivesReload || replayTo === null) return
         const stop = () => {
             queueMicrotask(() => {
@@ -2513,16 +2513,18 @@ export function useTours(
     }, [replayTo, worldSurvivesReload])
 
     useEffect(() => {
-        // A step's own late move to another document (safeinsights/sssb#714): its script ended, and a moment later its
-        // last press loads another page (a redirect, an app's assign after a click). The marker's `place` is where the
-        // script ended, so that page would come up derailed. A move to another document that the page starts while the
-        // driver drives, or within the late-move window after it (`justMoved`, #527, as the location poll counts one within
-        // the document), is the step's own, if nothing the viewer did started it and it is neither a traverse (the
-        // browser's Back or Forward, whose page comes up derailed as before) nor a reload (whose page runs the step again,
-        // as before). Its page's `pagehide`, if it comes for that move (the next `pagehide`, on the same step, within
-        // `OWN_MOVE_UNLOAD_MS`; any later `navigate` judges again), drops `place` and records the script as run through to a page it
-        // loaded, so the page that loads enters the step rather than press again. Only where the Navigation API says
-        // which kind of move it is.
+        // A step's own move to another document (safeinsights/sssb#714): its script ended, and a moment later the page
+        // that its press started loading arrives (a redirect after a form's submit, an app's assign after a click). The
+        // marker's `place` is where the script ended, so that page would come up derailed.
+        //
+        // A move counts as the step's own when the page starts it (its `navigate` event) while the driver drives, or
+        // within the late-move window after (`justMoved`, #527, as the location poll counts one within the document).
+        // It must not be the viewer's (`userInitiated`), a traverse (the browser's Back or Forward, whose page comes up
+        // derailed as before), a reload (whose page runs the step again, as before), or within the document.
+        //
+        // The next `pagehide`, on the same step and within `OWN_MOVE_UNLOAD_MS`, then drops `place` and records the
+        // script as run through to the page it loaded (`ran.navigated`), so that page enters the step rather than press
+        // again. Each `navigate` judges afresh. Only where the Navigation API says which kind of move it is.
         const navigation = pageNavigation()
         if (!touring || !navigation) return
         // `done`: a move started mid-script (a press that is no link: a form's submit, a handler's assign) records how far

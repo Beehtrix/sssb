@@ -15371,8 +15371,8 @@ stalled.
     `untilReload`, the flag POST and the fixed waits played no part.
 
 - **The fix: the stop waits for a microtask.** The press record runs in the same task, right after `el.click()`
-  returns, so it lands first. The microtask still runs before anything the replay awaits, so nothing more of the replay
-  runs on the outgoing document. A lifecycle test fails first: during a replay, a link press that dispatches
+  returns, so it lands first. The microtask is queued inside the press, so it runs before anything the press's return
+  queues, and nothing more of the replay runs on the outgoing document. A lifecycle test fails first: during a replay, a link press that dispatches
   `beforeunload` synchronously must leave `ran: {pressed, navigated}` in the marker.
     - Rejected: recording the press before `el.click()` for a link that seems to leave the document. That has to guess
       before the app has had the chance to take the click over (`defaultPrevented`), and then correct the guess.
@@ -15403,18 +15403,34 @@ stalled.
 - **#714, a page the cache brings back from before the tour began.** An effect that runs while no tour runs listens for
   `pageshow`. When it is `persisted` and there is a marker, it takes the tour up as a running tour's page does
   (`restoreFromCache`).
-- **#714, a step's own late move to another document.**
-    - The window is judged when the move starts (its `navigate` event), not at `pagehide`. A move that starts within
-      the late-move window after the script ended (#527's `justMoved`) counts as the step's own, provided it is not a
-      traverse and not within the document.
-    - On the `pagehide` that follows, the marker drops `place`, so the new page does not come up derailed. It also
-      records the step's script as run through to a page it loaded (`ran.navigated`, `done` = the script's length), so
-      the new page enters the step and does not press again.
-    - Rejected: only dropping `place`, as the plan first had it. A press whose page loads late (a click, then a
-      redirect) carries no `navigated`, so the new page load would run the script from the top and press again: the
-      loop #567 fixed.
-    - The browser's Back or Forward to another document keeps `place`, and its page comes up derailed as before. So does
-      any move long after the script. Without the Navigation API nothing changes.
+- **#714, a step's own move to another document.**
+    - The move is judged when it starts (its `navigate` event), not at `pagehide`, which a slow answer can delay. It
+      counts as the step's own when it starts while the driver drives, or within the late-move window after (#527's
+      `justMoved`). It must not be user-initiated, a traverse, a reload or within the document.
+    - The next `pagehide`, on the same step and within 15 s (`OWN_MOVE_UNLOAD_MS`), drops `place` so the new page does
+      not come up derailed. It also records the script as run through to a page it loaded (`ran.navigated`). The
+      record's `done` is the whole script for a move after the script ended. For a move a press started mid-script (a
+      form's submit, a handler's assign, which the driver does not see as a link), it is how far the script had got
+      with that press, as a link's press records, so the new page runs the rest.
+    - Rejected: only dropping `place`, as the plan first had it. A press whose page loads late carries no `navigated`,
+      so the new page load would run the script from the top and press again: the loop #567 fixed.
+    - The browser's Back or Forward to another document keeps `place`, and its page comes up derailed as before. So do
+      a reload and any move long after the script. Without the Navigation API nothing changes.
+    - Left for #757: a flagged move that never unloads (a 204, a download), followed within 15 s by the viewer leaving
+      through the address bar, which fires no `navigate`.
+- **#714, the idle page's `pageshow` listener runs only on a host whose world outlives a reload.** On a static host, the
+  marker is another page load's, and taking it up would end that tour with the reload notice.
+- **Review.** Two Opus rounds.
+    - Round 1 found a MEDIUM in the original work: the late-move flag could go stale and later drop a good `place`.
+      It is now per step, time-bounded and not user-initiated.
+    - Round 1's LOWs, all taken: reloads excluded, the idle listener limited to server hosts, `entering` cleared when a
+      resume comes up derailed, and `tour-start` waiting for step 2's light before its misses.
+    - Round 2 found no MEDIUM or above. Two of its LOWs, in round 1's fixes, were taken:
+        - a `pageshow` clear could forget a real move on a page still loading, so it is dropped (`pagehide` consumes
+          the flag);
+        - the mid-script `done` (above).
+
+        The third is #757.
 - **Sizes.** The showcase's demo is 1155243 of 1161000 (S2's merge measured about 1154249, so +994 bytes). The
   starter's is 970290 of 1070000. Both budgets stand.
 
