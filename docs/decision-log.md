@@ -14529,3 +14529,26 @@ statements of this log's own among them:
   derails at once" holds for a move within the document only (round 2: one to another document passes), and "unless the
   step's last action was a press" went in round 1. The demo sizes, measured again on the head merged with v0.26.0: the
   showcase's 1,138,525 bytes (+3,858 on its base, 1,134,667), the starter's 1,041,557 (+3,858 on 1,037,699).
+
+## The press ring is centred, with two edges; the starter's demo budget (2026-12-13, `tour-fixes/s4-ring`)
+
+safeinsights/sssb#673. The ring a tour's cursor draws when it presses was one colour (`cursor-ring`, a border and an 18%
+fill), so it vanished on a button of that colour, and it sat 16 px down and right of the point: the box was 50 px at
+-9, -9 of the cursor's origin, which the driver puts on the pressed point, and the arrow's tip was drawn 6.9 and 4.1 px
+in from it.
+
+- **Centred.** The ring is `top` and `left` of minus half its size, the cursor box's origin; the arrow's svg is shifted
+  up and left by its tip (the path's first point, scaled), so the tip is on the origin as well. Both are read in the
+  browser spec at the moment of a press, against the cursor's origin, since at Fast the glide can still be under way.
+- **Two literal edges, no new token.** A white outer edge (`0 0 0 1.5px`) and, inside the colour's border, the arrow's
+  own dark (`#14232f`, an inset `1.5px`). Rejected: the issue's `cursor-ring-edge` token. One edge colour has a ground it
+  fails on (white on a white button is 1 to 1), and two literals, like the arrow's own, always leave one edge with at
+  least 4 to 1: that is the worst case of white and `#14232f` over any ground (a mid-tone of relative luminance 0.21, 4.0), checked over a grid of
+  216 colours plus white, the default accent and `#1a1b1e` in `tour-overlay.test.tsx`. The plan said 4.5; the floor
+  the test holds is 3 (WCAG 1.4.11's for a control's edge). An app that set `cursor-ring` sees two thin edges around its
+  colour, and cannot restyle them.
+- **The starter's demo budget, 1130000 to 1150000.** By its rule (`apps/starter/DEMO-SIZE.md`: room to grow to the
+  showcase's size, rounded up to the next 10000): the showcase's demo is 1142012 at this branch's head (1128795 when the
+  number was last set) and the starter's 1045044. 1150000 leaves 104956 bytes (9.1%), and sits below the starter built
+  with the Mantine pruning taken out (1186625). The showcase's own budget (1161000) has 18988 bytes (1.6%) left: not
+  changed here.
