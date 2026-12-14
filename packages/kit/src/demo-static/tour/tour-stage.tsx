@@ -84,6 +84,17 @@ export function stopPress(event: SyntheticEvent) {
     event.nativeEvent.stopImmediatePropagation()
 }
 
+/**
+ * `stopPress`, and a pointer press on one of the bar's BUTTONS takes no focus: the click still fires, and the keyboard
+ * still reaches and presses every button. Pressed while a script has the app's menu open (a combobox it is about to
+ * pick from), a focus move to Next would close that menu under the script, and the pick would miss. A field of the
+ * bar's own (its speed) still takes focus on a press.
+ */
+export function stopPressKeepFocus(event: SyntheticEvent) {
+    stopPress(event)
+    if (event.target instanceof Element && event.target.closest('button')) event.preventDefault()
+}
+
 /** Whether a box scrolls along one axis, the way the wheel turned (`delta`'s sign). */
 function canScroll(node: Element, axis: 'x' | 'y', delta: number): boolean {
     const style = getComputedStyle(node)

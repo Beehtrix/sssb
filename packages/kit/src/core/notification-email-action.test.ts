@@ -89,4 +89,24 @@ describe('notificationEmailAction', () => {
         notificationEmailAction(copyWithoutAction(), URL_OK, spy)
         expect(asked).toEqual([])
     })
+
+    it('refuses a URL with a user name or password in it, which reads as one host and goes to another', () => {
+        for (const href of [
+            'https://app.example.test@elsewhere.example.test/',
+            'https://user:pass@app.example.test/x',
+        ]) {
+            expect(notificationEmailAction(copyWith(), href, t), href).toBeUndefined()
+        }
+    })
+
+    it('tells its caller when it refuses a URL it was given, and only then', () => {
+        let refused = 0
+        const onRefused = () => void (refused += 1)
+        notificationEmailAction(copyWith(), '/en/profile', t, onRefused)
+        expect(refused).toBe(1)
+        notificationEmailAction(copyWith(), URL_OK, t, onRefused)
+        notificationEmailAction(copyWith(), undefined, t, onRefused)
+        notificationEmailAction(copyWithoutAction(), '/en/profile', t, onRefused)
+        expect(refused).toBe(1)
+    })
 })

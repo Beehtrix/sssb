@@ -139,6 +139,60 @@ describe("the server's notification email with the app's template", () => {
         expect(received[0]).not.toHaveProperty('action')
     })
 
+    it('says once, by kind and never by the URL, when a link it was asked for is refused', async () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const actionUrl = '/es/profile?token=s3cret'
+        await sendOne(() => '<p>app</p>', undefined, {
+            kind: 'personal-data.export-ready',
+            payload: { requestId: 'r-1', expiresAt: '2026-12-19' },
+            actionUrl,
+        })
+        const said = warn.mock.calls.map((call) => String(call[0])).filter((line) => line.includes('actionUrl'))
+        expect(said).toEqual([expect.stringContaining('"personal-data.export-ready"')])
+        expect(said.join('')).not.toContain('s3cret')
+    })
+
+    it("gives every admin the kind's one link, as it gives the one member", async () => {
+        vi.resetModules()
+        const received: Array<{ action?: { href: string } }> = []
+        vi.doMock('@sssb/app-config/notifications', async (importOriginal) => {
+            const actual = await importOriginal<Record<string, unknown>>()
+            return {
+                notificationChannels: undefined,
+                ...actual,
+                notificationEmailHtml: (input: { action?: { href: string } }) => {
+                    received.push(input)
+                    return '<p>app</p>'
+                },
+            }
+        })
+        const { notifyAdmins } = await import('./notify')
+        const sent: EmailMessage[] = []
+        const second: Membership = { ...MEMBER, id: 'fixture-second', email: 'second@example.test' } as Membership
+        const reached = await notifyAdmins(
+            {
+                db: {} as DbPort,
+                email: { send: async (message: EmailMessage) => void sent.push(message) },
+                sms: async () => undefined,
+                resolveLocale: () => 'es',
+            },
+            {
+                members: [MEMBER, second],
+                tenantId: 'tenant',
+                orgId: 'org',
+                kind: 'personal-data.export-ready',
+                payload: { requestId: 'r-1', expiresAt: '2026-12-19' },
+                actionUrl: 'https://app.example.test/es/profile',
+            },
+        )
+        expect(reached).toBe(2)
+        expect(sent).toHaveLength(2)
+        expect(received.map((input) => input.action?.href)).toEqual([
+            'https://app.example.test/es/profile',
+            'https://app.example.test/es/profile',
+        ])
+    })
+
     it('hands the template only escaped copy, whatever the payload holds', async () => {
         const received: unknown[] = []
         await sendOne((input: unknown) => {

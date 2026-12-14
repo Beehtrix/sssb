@@ -220,6 +220,52 @@ describe('the speed control on the bar (safeinsights/sssb#621)', () => {
     })
 })
 
+describe("the bar's buttons on a pointer press", () => {
+    /** A mousedown on `node` as a pointer makes it: answers whether the default (the focus move) was cancelled. */
+    function pressOn(node: Element) {
+        const event = new MouseEvent('mousedown', { bubbles: true, cancelable: true })
+        act(() => {
+            node.dispatchEvent(event)
+        })
+        return event.defaultPrevented
+    }
+
+    it('take no focus, so a menu a script has open keeps it, and still click', async () => {
+        const onNext = vi.fn()
+        // The app's menu, open and focused, as the ghost left it a moment before Next is pressed.
+        const menu = document.createElement('input')
+        document.body.append(menu)
+        try {
+            await render(<TourOverlay {...overlayProps({ onNext })} />)
+            act(() => menu.focus())
+            const next = byTestId('tour-next')!
+            expect(pressOn(next)).toBe(true)
+            await act(async () => next.click())
+            expect(onNext).toHaveBeenCalledTimes(1)
+            expect(document.activeElement).toBe(menu)
+        } finally {
+            menu.remove()
+        }
+    })
+
+    it("leave the bar's own fields to take focus on a press", async () => {
+        const original = window.matchMedia
+        window.matchMedia = ((query: string) => ({
+            matches: query.includes('min-width'),
+            media: query,
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+        })) as unknown as typeof window.matchMedia
+        try {
+            await render(<TourOverlay {...overlayProps()} />)
+            const field = byTestId('tour-bar-speed')!.querySelector<HTMLInputElement>('input[value="fast"]')!
+            expect(pressOn(field)).toBe(false)
+        } finally {
+            window.matchMedia = original
+        }
+    })
+})
+
 describe('the overlay', () => {
     it("publishes the bar's height as --sssb-tour-clearance while a tour runs, and takes it away after", async () => {
         const original = HTMLElement.prototype.getBoundingClientRect

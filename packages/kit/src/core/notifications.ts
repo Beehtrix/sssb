@@ -99,7 +99,11 @@ function escapeHtml(value: string): string {
     return value.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char] ?? char)
 }
 
-/** The URL, when `href` is an absolute `http:` or `https:` one; anything else (a relative path, `javascript:`) is none. */
+/**
+ * The URL, when `href` is an absolute `http:` or `https:` one with no user name or password in it; anything else (a
+ * relative path, `javascript:`, `https://trusted.example@elsewhere.example`, which reads as one host and goes to
+ * another) is none.
+ */
 function absoluteHttpUrl(href: string): URL | undefined {
     let url: URL
     try {
@@ -107,6 +111,7 @@ function absoluteHttpUrl(href: string): URL | undefined {
     } catch {
         return undefined
     }
+    if (url.username !== '' || url.password !== '') return undefined
     return url.protocol === 'https:' || url.protocol === 'http:' ? url : undefined
 }
 
@@ -307,7 +312,8 @@ export function notificationNamespace(kind: NotificationKind): string {
 /**
  * The email's one link for a kind (safeinsights/sssb#671): the label the copy's `actionKey` names, in the namespace the
  * kind's copy lives in, over the absolute URL the caller passes. Undefined, and no link, when the kind has no `actionKey`,
- * the caller gave no URL, or the URL is not an absolute `http:` or `https:` one. `t` is the ROOT translator, so a key
+ * the caller gave no URL, or the URL is not an absolute `http:` or `https:` one (or carries a user name or password);
+ * `onRefused` hears of that last case, so a sender can say why the link is gone. `t` is the ROOT translator, so a key
  * is `namespace.key`, and the label is not asked for unless there is a link.
  *
  * The server's send (`server-lib/notify.ts`) and the static demo's (`demo-static/world.ts`) both build the link here,
@@ -319,9 +325,14 @@ export function notificationEmailAction(
     copy: Pick<NotificationCopy, 'actionKey' | 'namespace' | 'values'>,
     actionUrl: string | undefined,
     t: (key: string, values?: Record<string, string>) => string,
+    onRefused?: () => void,
 ): { href: string; label: string } | undefined {
-    const url = copy.actionKey && actionUrl ? absoluteHttpUrl(actionUrl) : undefined
-    if (!copy.actionKey || !url) return undefined
+    if (!copy.actionKey || !actionUrl) return undefined
+    const url = absoluteHttpUrl(actionUrl)
+    if (!url) {
+        onRefused?.()
+        return undefined
+    }
     return {
         href: url.href,
         label: t(`${copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE}.${copy.actionKey}`, copy.values),

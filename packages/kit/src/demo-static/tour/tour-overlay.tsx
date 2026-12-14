@@ -16,6 +16,7 @@ import {
     PROMPT_Z,
     type StageCardView,
     stopPress,
+    stopPressKeepFocus,
     TOUR_CONTROL_ATTR,
     TourCastStage,
     TourDialog,
@@ -613,7 +614,7 @@ export function TourOverlay({
                     data-step-misses={misses.length}
                     {...{ [TOUR_CONTROL_ATTR]: '' }}
                     onPointerDown={stopPress}
-                    onMouseDown={stopPress}
+                    onMouseDown={stopPressKeepFocus}
                     onTouchStart={stopPress}
                     style={oneRow ? barStyle : stackedBarStyle}
                 >
