@@ -18,6 +18,7 @@ const seen = vi.hoisted(() => ({
     refresh: vi.fn(),
     extras: {} as unknown,
     onChanged: undefined as (() => void) | undefined,
+    props: {} as Record<string, unknown>,
 }))
 vi.mock('@clerk/nextjs', () => ({
     useClerk: () => ({ signOut: clerk.signOut }),
@@ -28,8 +29,9 @@ vi.mock('./security-form', async () => {
     const { useContext } = await import('react')
     const { SecurityScreenContext } = await import('../../components/auth/security-screen')
     return {
-        RealSecurityScreen: ({ onChanged }: { onChanged?: () => void }) => {
+        RealSecurityScreen: ({ onChanged, ...props }: { onChanged?: () => void }) => {
             seen.extras = useContext(SecurityScreenContext)
+            seen.props = props
             seen.onChanged = onChanged
             return null
         },
@@ -54,12 +56,22 @@ afterEach(() => {
     vi.restoreAllMocks()
 })
 
-async function render(returnTo?: string): Promise<SecurityScreenExtras> {
+async function render(
+    returnTo?: string,
+    more: { continueTo?: string; headingId?: string; embedded?: boolean } = {},
+): Promise<SecurityScreenExtras> {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const { RealPendingSecurityScreen } = await import('./pending-security-screen')
     const root = createRoot(document.createElement('div'))
     await act(async () =>
-        root.render(<RealPendingSecurityScreen returnTo={returnTo} signInHref="/en/signin" homeHref="/en/dashboard" />),
+        root.render(
+            <RealPendingSecurityScreen
+                returnTo={returnTo}
+                signInHref="/en/signin"
+                homeHref="/en/dashboard"
+                {...more}
+            />,
+        ),
     )
     unmounts.push(() => root.unmount())
     return seen.extras as SecurityScreenExtras
@@ -73,6 +85,16 @@ describe('RealPendingSecurityScreen', () => {
         expect(extras).toEqual({ pending: undefined, homeHref: '/en/dashboard' })
         seen.onChanged!()
         expect(seen.refresh).toHaveBeenCalledTimes(1)
+    })
+
+    it('gives a signed-in person the page they were going to, which a screen that mounts again offers as Continue', async () => {
+        const extras = await render(undefined, { continueTo: '/en/profile?tab=1' })
+        expect(extras).toEqual({ pending: undefined, homeHref: '/en/dashboard', continueTo: '/en/profile?tab=1' })
+    })
+
+    it("hands the screen the app's own heading and layout keys, which the context does not carry", async () => {
+        await render(undefined, { headingId: 'page-title', embedded: true })
+        expect(seen.props).toMatchObject({ headingId: 'page-title', embedded: true })
     })
 
     it('ends this session through Clerk and goes to sign-in with where the person was going', async () => {

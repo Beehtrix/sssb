@@ -14,10 +14,13 @@ import type { SecondFactorState } from '@sssb/kit/core/second-factor'
 export function SecurityGlue({
     initial,
     returnTo,
+    continueTo,
     locale,
 }: {
     initial?: SecondFactorState | undefined
     returnTo?: string | undefined
+    /** For a person who is signed in: where they were going (a path on this origin), offered as Continue. */
+    continueTo?: string | undefined
     locale: string
 }) {
     const router = useRouter()
@@ -43,6 +46,7 @@ export function SecurityGlue({
             initial={initial}
             onChanged={() => router.refresh()}
             pending={pending}
+            continueTo={continueTo}
             homeHref={`/${locale}/dashboard`}
         />
     )

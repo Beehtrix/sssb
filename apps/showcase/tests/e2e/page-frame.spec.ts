@@ -6,6 +6,22 @@ import { expectHomeLink } from '../page-frame'
  * spec of the same name (`tests/demo-static/page-frame.spec.ts`) checks the same header link, through the same
  * `expectHomeLink`.
  */
+test('the security page, opened from the user menu, is inside the page frame', async ({ page }) => {
+    await page.goto('/en/signin')
+    await page.getByTestId('person-person-admin').click()
+    await page.waitForURL('**/dashboard')
+    await page.getByTestId('user-menu').click()
+    await page.getByTestId('menu-security').click()
+    await page.waitForURL('**/en/security')
+    await expect(page.getByTestId('security-screen')).toBeVisible()
+    // The app's header, its tenant and its user menu, and the sidebar layout's nav.
+    const header = page.locator('[data-sssb-app-header]')
+    await expect(header).toBeVisible()
+    await expect(header.getByTestId('active-tenant')).toBeVisible()
+    await expect(header.getByTestId('user-menu')).toBeVisible()
+    await expect(page.getByTestId('app-sidebar').getByTestId('nav-dashboard')).toBeVisible()
+})
+
 test("the header's product name links to the dashboard, and Tab reaches it", async ({ page }) => {
     await page.goto('/en/signin')
     await page.getByTestId('person-person-admin').click()

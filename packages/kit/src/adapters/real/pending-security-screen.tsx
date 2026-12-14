@@ -2,7 +2,11 @@
 
 import { useAuth, useClerk } from '@clerk/nextjs'
 import { useRouter } from 'next/navigation'
-import { SecurityScreenContext, type SecurityScreenExtras } from '../../components/auth/security-screen'
+import {
+    SecurityScreenContext,
+    type SecurityScreenExtras,
+    type SecurityScreenProps,
+} from '../../components/auth/security-screen'
 import type { SecondFactorState } from '../../core/second-factor'
 import { RealSecurityScreen } from './security-form'
 
@@ -17,8 +21,10 @@ const SIGN_OUT_ROUTE = '/api/auth/signout'
  * through Clerk's client, as `RealUserMenu` does (./user-menu.tsx), falling back to the sign-out route, and goes to
  * `signInHref` with `returnTo`.
  *
- * Render it for both kinds of person, so the screen keeps its state when the server's answer changes. Its props are
- * plain data, so a server page can render it.
+ * Render it for both kinds of person, so the server's answer changing is the page's props changing. When the page's
+ * layout frames it for a signed-in person only (the apps' `(account)` layout), the frame appearing around it mounts the
+ * screen again and drops its state, so pass `continueTo` for the way on a pending person's `returnTo` carried. Its props
+ * are plain data, so a server page can render it.
  *
  * AUTHORED — CUTOVER (`auth-second-factor`): run once against a Clerk development instance, on an app's sandbox on
  * 2026-12-06, where a pending person set up an app, gave a code and went on with no new sign-in; the row stays open for
@@ -30,6 +36,8 @@ export function RealPendingSecurityScreen({
     returnTo,
     signInHref,
     homeHref,
+    continueTo,
+    ...screen
 }: {
     /** The person's `secondFactor`, a user's or a pending person's. */
     initial?: SecondFactorState | undefined
@@ -39,7 +47,13 @@ export function RealPendingSecurityScreen({
     signInHref: string
     /** Where a signed-in person goes back to the app. */
     homeHref?: string | undefined
-}) {
+    /**
+     * For a person who is signed in: where they were going, a path on this origin (check it with `sameOriginPath`). The
+     * screen offers Continue to it, which it must do after the page is framed once the session counts, since the
+     * screen then mounts again and no longer holds `returnTo`.
+     */
+    continueTo?: string | undefined
+} & Pick<SecurityScreenProps, 'headingId' | 'embedded' | 'bare' | 'classNames' | 'styles'>) {
     const router = useRouter()
     const { signOut } = useClerk()
     const { isLoaded, sessionId } = useAuth()
@@ -66,11 +80,12 @@ export function RealPendingSecurityScreen({
     const extras: SecurityScreenExtras = {
         pending: returnTo === undefined ? undefined : { returnTo, signInAgain: () => signInAgain(returnTo) },
         homeHref,
+        continueTo,
     }
 
     return (
         <SecurityScreenContext.Provider value={extras}>
-            <RealSecurityScreen initial={initial} onChanged={() => router.refresh()} />
+            <RealSecurityScreen initial={initial} onChanged={() => router.refresh()} {...screen} />
         </SecurityScreenContext.Provider>
     )
 }
