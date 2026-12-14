@@ -8,6 +8,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { AppFrameProps } from '../components/app-frame'
 import enFramework from '../i18n/messages/en.json'
 import { mergeMessages } from '../i18n/messages'
+import { totpCode } from '../core/totp'
 import type { DemoWorldOptions } from './contracts'
 import { matchHashRoute } from './hash-route'
 import { DemoShell, type DemoShellAppRouteContext, type DemoShellProps } from './shell'
@@ -289,5 +290,35 @@ describe('routes', () => {
         expect(window.location.hash).toBe('#/security')
         expect(there('security-pending-lead')).toBe(true)
         expect(there('app-security')).toBe(false)
+    })
+
+    it('take an address with a leading #/ and a query, and still know the security page by its path', async () => {
+        const given = { security: '#/account/security?tab=factors' }
+        const { world, press, there, byId } = await mount({
+            appRoute: (asked, _person, { kit }) =>
+                matchHashRoute('account/security', asked) ? (
+                    <section data-testid="app-security">{kit.security()}</section>
+                ) : null,
+            routes: given,
+            options: { secondFactor: 'all' },
+        })
+        await run(() => world.current.signIn(CREW))
+        expect(there('security-pending-lead')).toBe(true)
+        // An app set up, then the Simulator stands in for the sign-in's code: the session counts, still on the page.
+        await run(async () => {
+            const started = await world.current.secondFactorClient.startAuthenticator()
+            if (started.status !== 'done') throw new Error('could not start')
+            await world.current.secondFactorClient.confirmAuthenticator(totpCode(started.value.secret, Date.now()))
+        })
+        await run(() => world.current.selectPerson(`person:${CREW}`))
+        expect(world.current.pendingSecondFactor).toBe(false)
+        await route('#/security')
+        expect(there('security-continue')).toBe(true)
+        // The app's own address for the page, query and all, is the security page too: the way on stays.
+        await press('user-menu')
+        await press('menu-security')
+        expect(window.location.hash).toBe('#/account/security?tab=factors')
+        expect(byId('app-security')?.querySelector('[data-testid="security-continue"]')).not.toBeNull()
+        expect(there('app-security')).toBe(true)
     })
 })

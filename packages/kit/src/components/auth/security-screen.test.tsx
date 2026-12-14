@@ -1146,6 +1146,28 @@ describe('continueTo', () => {
         expect(id(framed.container, 'security-continue')?.getAttribute('href')).toBe('/en/tickets')
     })
 
+    it('takes the focus to its heading when it mounts with the way on, as the screen it replaces held it', async () => {
+        const own = await render(APP, { extras: { continueTo: '/en/tickets' } })
+        expect(document.activeElement?.tagName).toBe('H1')
+        expect(own.container.contains(document.activeElement)).toBe(true)
+        own.unmount()
+        unmounts.pop()
+        await render(APP, { appPage: true, extras: { continueTo: '/en/tickets', headingId: 'app-heading' } })
+        expect(document.activeElement).toBe(document.getElementById('app-heading'))
+    })
+
+    it('takes no focus on mount without the way on, or while the person is pending', async () => {
+        ;(document.activeElement as HTMLElement | null)?.blur()
+        const plain = await render(APP, { extras: { homeHref: '/en/dashboard' } })
+        expect(document.activeElement).toBe(document.body)
+        plain.unmount()
+        unmounts.pop()
+        await render(APP, {
+            extras: { continueTo: '/en/tickets', pending: { returnTo: '/en/tickets', signInAgain: () => {} } },
+        })
+        expect(document.activeElement).toBe(document.body)
+    })
+
     it("prefers where the pending person was going, held from this screen's own pending state", async () => {
         const screen = await render(APP, {
             extras: { pending: { returnTo: '/en/was-going', signInAgain: () => {} } },

@@ -238,6 +238,9 @@ describe('the static demo with a required second factor', () => {
         expect(there('frame')).toBe(true)
         expect(byId('frame')!.querySelector('[data-testid="security-screen"]')).not.toBeNull()
         expect(byId('security-continue')?.getAttribute('href')).toBe('#/profile')
+        // The keyboard's place is the new screen's heading, not the page's body, which the old screen's field left.
+        expect(document.activeElement?.tagName).toBe('H1')
+        expect(byId('frame')!.contains(document.activeElement)).toBe(true)
         // Once the person leaves the page, it is forgotten: a later visit offers no Continue.
         await run(() => void (window.location.hash = '#/dashboard'))
         await run(() => void (window.location.hash = '#/security'))

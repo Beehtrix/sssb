@@ -193,6 +193,9 @@ export interface DemoShellProps {
  */
 const KIT_ROUTES = ['dashboard', 'profile', 'security', 'org', 'personal-data', AUDIT_ROUTE, 'personal-data/held/:id']
 
+/** A route as `routes` gives it, without a leading `#/` or `/` (anchored, so it removes one prefix at most). */
+const routeOf = (given: string | undefined, fallback: string) => given?.replace(/^#?\/?/, '') || fallback
+
 /** The twin of the age the showcase's endpoint and invitation routes ask for. */
 const GRANT_STEP_UP_MINUTES = 10
 
@@ -241,8 +244,8 @@ export function DemoShell({
     // a route they ask for meanwhile is where they are going once they have signed in again.
     const pending = person !== null && world.pendingSecondFactor
     const personId = person?.id ?? ''
-    const profileRoute = routes?.profile ?? 'profile'
-    const securityRoute = routes?.security ?? 'security'
+    const profileRoute = routeOf(routes?.profile, 'profile')
+    const securityRoute = routeOf(routes?.security, 'security')
     // The demo has no server to answer a step-up, so the sensitive action's call answers it here.
     const stepUp = useSecondFactorStepUp(world.secondFactorClient, { securityHref: `#/${securityRoute}` })
     /** The twin of a route that asks for a recent second factor before it grants something: refused rejects. */
@@ -285,7 +288,8 @@ export function DemoShell({
     }, [pending, personId])
     // Where a person this session saw pending was going, kept for the security page they pass their factor on. A frame
     // appears around that page once the session counts, which mounts the screen again; this keeps its way on.
-    const onSecurityPage = path === 'security' || matchHashRoute(securityRoute, route) !== null
+    const onSecurityPage =
+        path === 'security' || matchHashRoute(securityRoute.split('?')[0] ?? securityRoute, route) !== null
     const [passed, setPassed] = useState<{ personId: string; route: string } | null>(null)
     if (pending && (passed?.personId !== personId || passed.route !== destination)) {
         setPassed({ personId, route: destination })

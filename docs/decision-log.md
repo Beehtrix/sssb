@@ -14468,6 +14468,20 @@ page. Decided here:
   return `null` for them. Rejected: `required`, since an app that follows the contract does nothing.
 - **Both apps' static `security.spec.ts` lose the step back to the app before signing out.** The page is inside the
   frame, so its user menu is there; the manager gave this slice that file for it.
+- **A security screen that mounts with `continueTo` and no `pending` takes the focus to its heading**, the app's
+  (`headingId`) or its own, once. The frame's arrival remounts the screen while its identity check's field holds the
+  focus, which then fell to the page's body; the review found it in the built demo. The manager gave this slice
+  `security-screen.tsx` for it. On the server the same holds for a reload with a `returnTo`, where focusing the page's
+  heading is harmless. Rejected: an effect in the shell that finds the heading in the page, which cannot see an app's
+  `headingId`.
+- **What the remount still drops is accepted.** The new screen does not say "This session has passed your second
+  factor": S1 kept that sentence to a screen that saw the person pending, and `continueTo` alone makes no such claim.
+  A person who removes their only factor where one is required goes from the framed page to the bare pending one, which
+  remounts the screen and drops its "removed" notice; the pending page then says what they must do. Rejected: holding
+  the screen at one place across the frame's arrival and departure, which would need the frame to wrap the pending page
+  as well, against the server's `(account)` layout.
+- **`routes` values are taken with or without a leading `#/` or `/`, and the security page is known by the route's
+  path**, so an address with a query still keeps the way on. Found by the review.
 - **`partProps` is exported now that `AppHeader` uses it**, with no change to what the header renders: its tests pass
   unchanged.
 - **Sizes.** Showcase's static demo 1,138,014 of 1,161,000 bytes (+451 over the base's 1,137,563), the starter's
