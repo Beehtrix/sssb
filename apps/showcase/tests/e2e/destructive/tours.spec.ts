@@ -45,20 +45,94 @@ function readMarker(page: Page) {
     return page.evaluate(() => window.sessionStorage.getItem('app-simulator-tour')).catch(() => null)
 }
 
-/** The bar is on `step` with nothing missed, once any replay's veil has cleared. */
+/** One line in CI's log, stamped with the time of day to the millisecond, so the lines of a run line up with each other. */
+const logTour = (line: string) => console.log(`[tour ${new Date().toISOString().slice(11, 23)}] ${line}`)
+
+/** The marker as logged: without its baselines, which say nothing about how far a replay got and fill the line. */
+function shownMarker(raw: string | null): string {
+    if (raw === null) return 'none (or between documents)'
+    return JSON.stringify(JSON.parse(raw) as Record<string, unknown>, (key, value: unknown) =>
+        key === 'baselines' ? undefined : value,
+    )
+}
+
+/**
+ * What the page does, in CI's log, so a Back replay that stalls shows where (safeinsights/sssb#723): each document the
+ * main frame loads, the page's warnings and errors, and each request that changes the world (anything but a GET to the
+ * app's API: a reset, a viewpoint switch, a flag), with its status and how long it took.
+ */
+function tracePage(page: Page) {
+    const worldChange = (method: string, url: string) => method !== 'GET' && new URL(url).pathname.startsWith('/api/')
+    const named = (method: string, url: string) => `${method} ${new URL(url).pathname}`
+    page.on('framenavigated', (frame) => {
+        if (frame === page.mainFrame()) logTour(`navigated ${frame.url()}`)
+    })
+    page.on('console', (message) => {
+        if (message.type() === 'warning' || message.type() === 'error') logTour(`console ${message.text()}`)
+    })
+    page.on('pageerror', (error) => logTour(`page error ${error.message}`))
+    page.on('request', (request) => {
+        if (worldChange(request.method(), request.url())) logTour(`request ${named(request.method(), request.url())}`)
+    })
+    page.on('requestfinished', (request) => {
+        if (!worldChange(request.method(), request.url())) return
+        void request
+            .response()
+            .then((response) =>
+                logTour(
+                    `finished ${named(request.method(), request.url())} ${response?.status() ?? '-'} in ${Math.round(request.timing().responseEnd)} ms`,
+                ),
+            )
+            .catch(() => undefined)
+    })
+    page.on('requestfailed', (request) => {
+        if (worldChange(request.method(), request.url()))
+            logTour(`failed ${named(request.method(), request.url())}: ${request.failure()?.errorText ?? 'unknown'}`)
+    })
+}
+
+/**
+ * The bar is on `step`, any Back replay to it has ended, and nothing was missed.
+ *
+ * A Back replay's bar shows its target step from the moment it starts, and between its reloads there is no veil, so the
+ * step alone passes mid-replay. Its end is the resume marker without its `replay` (`goto` writes the target's marker
+ * without one). That is waited for, up to `TOUR_REPLAY_BUDGET`, with the marker in the log every 2 s, so a replay that
+ * does not end names the step it stalls on and what it was doing there (safeinsights/sssb#723). The step is read first,
+ * and the press that starts a replay (Back, or Next on a derailed step) writes its first marker before it returns, so
+ * the wait never passes on the marker from before the press.
+ */
 async function onStep(page: Page, step: number) {
     await expect(page.getByTestId('tour-replay-veil')).toHaveCount(0, { timeout: TOUR_REPLAY_BUDGET })
     await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step), {
         timeout: coldRoute(90_000),
     })
+    const began = Date.now()
+    const waited = () => `${Math.round((Date.now() - began) / 1000)}s`
+    let logged = 0
+    let last: string | null = null
+    try {
+        await expect
+            .poll(
+                async () => {
+                    last = await readMarker(page)
+                    const ended = last !== null && !(JSON.parse(last) as { replay?: unknown }).replay
+                    if (!ended && (logged === 0 || Date.now() - logged >= 2_000)) {
+                        logged = Date.now()
+                        logTour(`step ${step}, replay waited ${waited()}: ${page.url()} marker ${shownMarker(last)}`)
+                    }
+                    return ended
+                },
+                { timeout: TOUR_REPLAY_BUDGET, intervals: [250] },
+            )
+            .toBe(true)
+    } catch {
+        throw new Error(
+            `step ${step}: the Back replay to it did not end within ${TOUR_REPLAY_BUDGET / 1000} s (safeinsights/sssb#723); last marker ${shownMarker(last)}`,
+        )
+    }
+    if (logged !== 0) logTour(`step ${step}: replay ended after ${waited()}`)
+    await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step))
     await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
-    // A Back replay's bar shows its target step from the moment it starts, and between its reloads there is no veil: the
-    // checks above can pass while it is still under way. Its end is the resume marker without its `replay`. Not yet
-    // asserted (safeinsights/sssb#723: a Back replay on this host has been seen not to end within a minute); said in the
-    // log, so a run shows how far it had got.
-    const raw = await readMarker(page)
-    if (raw !== null && (JSON.parse(raw) as { replay?: unknown }).replay)
-        console.log(`[tour] step ${step}: a replay is still under way, marker ${raw}`)
 }
 
 /**
@@ -119,7 +193,7 @@ for (const tour of tours.slice(0, 1)) {
         // People tab's own switch, which on this host is a viewpoint POST and a reload. The tour comes back on step 2 as
         // the person picked, with nothing missed on either side of the reload, and the switch is not made twice.
         if (tour.cast && tour.steps[0]?.switchTo) {
-            await expect(page.getByTestId('tour-scene-continue')).toBeVisible()
+            await expect(page.getByTestId('tour-stage-cast')).toBeVisible()
             await page.getByTestId('tour-next').click()
             await expect(page.getByTestId('signed-in-as')).toContainText('Dana Okoye', { timeout: coldRoute(60_000) })
             await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '2', {
@@ -185,6 +259,7 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
 for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-end')) {
     test('Back replays the tour across its reloads, and lands on the step it went back to', async ({ page }) => {
         test.setTimeout(420_000)
+        tracePage(page)
         await startTourAsStaff(page, tour.id)
         // Step 1's Next is the switch to Dana, step 3's files an email: both change the world.
         for (const step of [1, 2, 3]) {
@@ -225,6 +300,7 @@ for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-e
 for (const tour of tours.filter((candidate) => candidate.id === 'ticket-end-to-end')) {
     test("the browser's Back mid-tour ends with the page and the bar on the same step", async ({ page }) => {
         test.setTimeout(420_000)
+        tracePage(page)
         await startTourAsStaff(page, tour.id)
         for (const step of [1, 2, 3]) {
             await onStep(page, step)
