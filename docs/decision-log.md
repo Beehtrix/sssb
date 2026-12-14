@@ -14632,6 +14632,16 @@ what was decided:
   mousedown on a bar button is cancelled, so the click still fires and the keyboard is unchanged. A field of the bar's
   (its speed) still takes focus. Rejected: only making the spec wait for each script to end, which hides the viewer's
   bug; the spec keeps pressing Next mid-script, which is what it tests.
+- **Two more, found by this PR's own CI.**
+    - The mid-script derail on a resume never applies to a replay's own marker. A Back replay on the server reloads the
+      page as it builds the start world, and that load can land where the first step began: the earlier-step test took it
+      for the browser's Back and stopped the replay there, so the server spec's Back to step 8 never finished.
+    - A light-first step's target far below the fold was found "under the tour bar" on a slow machine. The reveal's wait
+      for a smooth scroll is capped (`scrollSettle`, 1.2 s), and a long smooth scroll was still under way at the cap,
+      so the light judged a frame of the scroll rather than where it ends. A smooth move still under way at the cap now
+      jumps to its end, as a hurried one did, and is judged there. Measured with Chromium's CPU throttled six times:
+      the base missed 3 times in 6, the fix none in 8. Rejected: a longer cap, which only moves the machine speed at which
+      it misses.
 - **The server's tour spec waits for what it means.**
     - A Back replay's veil gets a budget of its own, 60 s (`TOUR_REPLAY_BUDGET`). Resets, reloads and fixed graces can
       outrun the 10 s CI wait (#655 named 90 s, which is the local figure).
@@ -14656,15 +14666,15 @@ what was decided:
     - The focus ring clears the text in the log and timeline boxes.
     - Not changed: the guard's copy names Back and Forward but not the address bar it also holds. Accepted: the address
       bar is the rarer case, and the prompt's Continue and Leave read true for it.
-- **Size.** The showcase's demo is 1143621 bytes of 1161000 (17379 left, 1.5%). Its budget is not raised. Its rule is
+- **Size.** The showcase's demo is 1143653 bytes of 1161000 (17347 left, 1.5%). Its budget is not raised. Its rule is
   about 3% over what it measures, raised only when a feature crosses it (#659 asks for the rule to be written down),
   and nothing crossed it. With `int-demo-layout`'s growth, about 4.3 KB, the two branches together measure about
-  1147900, still under. The starter's is 1046653 of 1150000.
+  1148000, still under. The starter's is 1046685 of 1150000.
 - **Corrections to this branch's records above.**
     - The starter-budget entry's figures were measured before the light-first slice merged: at that head the showcase
       was 1142722, not 1142021; the starter 1045754, not 1045053; and the showcase had 18278 bytes left, not 18988.
-      `apps/starter/DEMO-SIZE.md` and its changeset now carry this head's figures: 1143621 and 1046653, 103347 left,
-      unpruned starter 1188234.
+      `apps/starter/DEMO-SIZE.md` and its changeset now carry this head's figures: 1143653 and 1046685, 103315 left,
+      unpruned starter 1188266.
     - `RevealResult.underBar`, which the reveal entry kept for callers that ask only about the bar, is gone: nothing
       read it.
 - **Filed, not fixed here:**

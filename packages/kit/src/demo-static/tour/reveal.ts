@@ -389,9 +389,10 @@ const SMOOTH_START_MS = 150
 /**
  * Wait for a scroll to come to rest: the target's rect still for two frames, or `scrollend`, or the real-time cap. A
  * smooth scroll may not move the page for its first frames, so until the rect has moved (or `SMOOTH_START_MS` has gone
- * by) neither stillness nor a `scrollend` (which may be another scroll's) counts.
+ * by) neither stillness nor a `scrollend` (which may be another scroll's) counts. Answers false when the cap ended the
+ * wait with the scroll still under way (a long smooth scroll on a slow machine), true otherwise.
  */
-async function settle(target: Element, smooth: boolean, hurry: () => boolean): Promise<void> {
+async function settle(target: Element, smooth: boolean, hurry: () => boolean): Promise<boolean> {
     const from = Date.now()
     const cap = from + tourPace().scrollSettle
     // Where it is, both ways: a reveal may move it only sideways.
@@ -414,14 +415,15 @@ async function settle(target: Element, smooth: boolean, hurry: () => boolean): P
         let still = 0
         while (!ended && Date.now() < cap) {
             // Hurried (Next fast-forwards the script) while a smooth scroll is under way: the caller jumps instead.
-            if (hurry()) return
+            if (hurry()) return true
             await nextFrame()
             const now = at()
             if (differs(now, first)) moved = true
             still = differs(now, last) ? 0 : still + 1
             last = now
-            if (still >= 2 && started()) return
+            if (still >= 2 && started()) return true
         }
+        return ended
     } finally {
         window.removeEventListener('scrollend', onEnd, { capture: true })
     }
@@ -482,9 +484,10 @@ async function moveInto(
                 behavior,
             })
         move(instant ? 'auto' : 'smooth')
-        await settle(el, !instant, hurry)
-        // Hurried mid-scroll: jump to where the scroll was going, and settle that.
-        if (!instant && hurry()) {
+        const rested = await settle(el, !instant, hurry)
+        // Hurried mid-scroll, or still under way when the wait's cap ran out (a long smooth scroll on a slow machine):
+        // jump to where the scroll was going, and settle that, so what is judged is where the move ends, not a frame of it.
+        if (!instant && (hurry() || !rested)) {
             move('auto')
             await settle(el, false, () => false)
         }

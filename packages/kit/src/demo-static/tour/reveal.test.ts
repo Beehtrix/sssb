@@ -335,6 +335,29 @@ describe('reveal', () => {
         expect(Date.now() - started).toBeLessThan(1_000)
     })
 
+    it('jumps to the end of a smooth scroll still under way when its wait runs out, and judges it there', async () => {
+        setDriverSpeed(1)
+        withBar(76)
+        let top = 1200
+        let creeping = false
+        // A long smooth scroll on a slow machine: it creeps on every frame, and is nowhere near its end at the cap.
+        const target = placed(() => {
+            if (creeping) top -= 1
+            return rectOf(top, 40)
+        })
+        const behaviors: Array<ScrollBehavior | undefined> = []
+        target.scrollIntoView = ((options: ScrollIntoViewOptions) => {
+            behaviors.push(options.behavior)
+            if (options.behavior === 'auto') {
+                creeping = false
+                top = 400
+            } else creeping = true
+        }) as typeof target.scrollIntoView
+        // Where the scroll was going is in view: judged there, nothing covers it.
+        expect(await reveal(target)).toEqual({ scrolled: true, coveredBy: null })
+        expect(behaviors).toEqual(['smooth', 'auto'])
+    }, 10_000)
+
     it('scrolls a target off to the side of its scroll box', () => {
         const box = placed(() => rectOf(100, 300, 0, 400))
         box.style.overflowX = 'auto'

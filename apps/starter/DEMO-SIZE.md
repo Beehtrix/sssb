@@ -27,9 +27,9 @@ None yet: this app's own changes go here.
 ## How it started (SSSB's history for the starter)
 
 Raised 2026-12-13, 1130000 → 1150000, for the guided tour's fixes (its light, cards, reveal, navigation guard and press
-ring). The showcase's demo grew to 1143621 bytes, past the old number, so the number no longer kept its rule, room to
-grow to the size of SSSB's showcase rounded up; the starter's demo is 1046653 (it was 1031755). 1150000 keeps the rule
-and leaves 103347 bytes (9.0%). Built with the Mantine pruning taken out, the starter's demo is 1188234 bytes, over the
+ring). The showcase's demo grew to 1143653 bytes, past the old number, so the number no longer kept its rule, room to
+grow to the size of SSSB's showcase rounded up; the starter's demo is 1046685 (it was 1031755). 1150000 keeps the rule
+and leaves 103315 bytes (9.0%). Built with the Mantine pruning taken out, the starter's demo is 1188266 bytes, over the
 number, so it still sits below the unpruned starter.
 
 Raised 2026-12-12, 1120000 → 1130000, for the guided tour's actor card and pace. The showcase's demo grew to 1128795

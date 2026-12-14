@@ -24,6 +24,10 @@
   loaded, a page where an earlier step began counts.
 - The app's own `history.back()`, made within a moment of the tour moving the page, is no longer taken for the viewer's
   browser Back.
+- A step that lights a target far below the fold no longer records it as under the tour bar on a slow machine: a smooth
+  scroll still under way when the reveal's wait runs out now jumps to its end, and is judged there.
+- A Back replay on a host whose pages reload is no longer stopped part-way, as derailed, when its rebuild of the start
+  world lands on the first step's page.
 - The prompt a browser Back raises gives the focus back to where it was when it closes. A derail is announced to screen
   readers, and when it takes the focus away the focus goes to "Back to the tour"; once recovered, to Next. The prompt's
   body is read with its title.
