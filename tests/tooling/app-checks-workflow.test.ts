@@ -39,16 +39,47 @@ const FAST = ['contract', 'e2e', 'demo-static', 'synth']
 const SKIPPED = 'Skipped (docs-only change)'
 const isSkipStep = (step: Step) => step.name === SKIPPED
 
+type Inputs = { synth: string; split: boolean; shards: number }
+// Every job that runs the unit tests, or merges them, is told the same: `--no-coverage` exactly when `coverage` is false.
+const NO_COVERAGE_ENV = "${{ !inputs.coverage && 'true' || '' }}"
+/**
+ * Every job of the reusable workflow that runs only for some inputs: its `if`, exactly, and the same condition in
+ * JavaScript, which the all-checks cases below run the verdict against. A job not listed always runs (all-checks
+ * aside). The two are held together by hand, here, and the cases fail when either side moves alone.
+ */
+const CONDITIONS: Record<string, { if: string; runs: (inputs: Inputs) => boolean }> = {
+    'all-checks': { if: 'always()', runs: () => true },
+    synth: { if: "inputs.synth != ''", runs: (i) => i.synth !== '' },
+    'lint-typecheck-unit': { if: 'inputs.unit-shards == 1', runs: (i) => i.shards === 1 },
+    'lint-typecheck': {
+        if: 'inputs.split-lint-typecheck || inputs.unit-shards > 1',
+        runs: (i) => i.split || i.shards > 1,
+    },
+    'unit-shard': { if: 'inputs.unit-shards > 1', runs: (i) => i.shards > 1 },
+    'unit-merge': { if: 'inputs.unit-shards > 1', runs: (i) => i.shards > 1 },
+}
+
 describe('app-checks.yml, the reusable workflow', () => {
     it('is called, never triggered, and takes no secrets', () => {
         expect(Object.keys(reusable.on)).toEqual(['workflow_call'])
         expect(reusable.on.workflow_call?.secrets).toBeUndefined()
         expect(Object.keys(reusable.on.workflow_call?.inputs ?? {}).sort()).toEqual([
             'apps',
+            'coverage',
             'docs-only',
             'node-version-file',
+            'split-lint-typecheck',
             'synth',
+            'unit-shards',
         ])
+    })
+
+    // Left out, the new inputs change nothing: one `lint-typecheck-unit` job, unsharded, runs everything it always ran.
+    it('runs the unit tests unsharded, beside nothing, for a caller that sets neither split input', () => {
+        const inputs = reusable.on.workflow_call?.inputs ?? {}
+        expect(inputs['split-lint-typecheck']).toMatchObject({ type: 'boolean', default: false })
+        expect(inputs['unit-shards']).toMatchObject({ type: 'number', default: 1 })
+        expect(inputs['coverage']).toMatchObject({ type: 'boolean', default: true })
     })
 
     it('reads the repository and nothing else, in every job', () => {
@@ -67,11 +98,8 @@ describe('app-checks.yml, the reusable workflow', () => {
         expect(allChecks.if).toBe('always()')
         expect([allChecks.needs].flat().sort()).toEqual([...others].sort())
         expect(
-            Object.entries(reusable.jobs)
-                .filter(([, job]) => job.if)
-                .map(([id]) => id)
-                .sort(),
-        ).toEqual(['all-checks', 'synth'])
+            Object.fromEntries(Object.entries(reusable.jobs).flatMap(([id, job]) => (job.if ? [[id, job.if]] : []))),
+        ).toEqual(Object.fromEntries(Object.entries(CONDITIONS).map(([id, c]) => [id, c.if])))
     })
 
     // Its script is RUN here, against every result a job can have, rather than read: a script edited to pass anything
@@ -79,35 +107,62 @@ describe('app-checks.yml, the reusable workflow', () => {
     describe("all-checks' verdict", () => {
         const step = reusable.jobs['all-checks']!.steps!.find((s) => s.run)!
         const others = Object.keys(reusable.jobs).filter((id) => id !== 'all-checks')
-        const verdict = (results: Record<string, string>, synth: string) => {
+        const DEFAULTS: Inputs = { synth: 'x', split: false, shards: 1 }
+        const verdict = (results: Record<string, string>, inputs: Inputs, shards = String(inputs.shards)) => {
             const needs = Object.fromEntries(
                 Object.entries(results).map(([job, result]) => [job, { result, outputs: {} }]),
             )
             return spawnSync('bash', ['-c', step.run!], {
-                env: { ...process.env, NEEDS: JSON.stringify(needs), SYNTH: synth },
+                env: {
+                    ...process.env,
+                    NEEDS: JSON.stringify(needs),
+                    SYNTH: inputs.synth,
+                    SPLIT: String(inputs.split),
+                    SHARDS: shards,
+                },
                 encoding: 'utf8',
             }).status
         }
-        const all = (result: string, synth: string) =>
-            Object.fromEntries(others.map((job) => [job, job === 'synth' && synth === '' ? 'skipped' : result]))
+        // What GitHub reports for each job when every job the inputs ask for ran and passed.
+        const all = (result: string, inputs: Inputs) =>
+            Object.fromEntries(others.map((job) => [job, (CONDITIONS[job]?.runs(inputs) ?? true) ? result : 'skipped']))
+        const GRID: Inputs[] = ['', './apps/*/infra'].flatMap((synth) =>
+            [false, true].flatMap((split) => [1, 2, 8].map((shards) => ({ synth, split, shards }))),
+        )
 
-        it('passes when every job succeeded, synth skipped when none was asked for', () => {
-            expect(verdict(all('success', ''), '')).toBe(0)
-            expect(verdict(all('success', './apps/*/infra'), './apps/*/infra')).toBe(0)
+        it('passes when every job succeeded, those the inputs leave out skipped, for every input', () => {
+            for (const inputs of GRID) expect(verdict(all('success', inputs), inputs), JSON.stringify(inputs)).toBe(0)
         })
 
-        it.each(others)('fails when %s did not succeed, whatever else did', (job) => {
-            for (const result of ['failure', 'cancelled', 'skipped']) {
-                expect(verdict({ ...all('success', 'x'), [job]: result }, 'x'), `${job} ${result}`).toBe(1)
-            }
-            const missing = all('success', 'x')
-            delete missing[job]
-            expect(verdict(missing, 'x'), `${job} missing`).toBe(1)
+        it.each(others)(
+            'fails when %s did not succeed, or did not skip, as the inputs say, whatever else did',
+            (job) => {
+                for (const inputs of GRID) {
+                    const runs = CONDITIONS[job]?.runs(inputs) ?? true
+                    for (const result of runs
+                        ? ['failure', 'cancelled', 'skipped']
+                        : ['success', 'failure', 'cancelled']) {
+                        expect(verdict({ ...all('success', inputs), [job]: result }, inputs), `${job} ${result}`).toBe(
+                            1,
+                        )
+                    }
+                    const missing = all('success', inputs)
+                    delete missing[job]
+                    expect(verdict(missing, inputs), `${job} missing`).toBe(1)
+                }
+            },
+        )
+
+        // A count the matrix has no shards for runs no unit tests at all: neither the unsharded job nor a shard.
+        it.each(['0', '9', '-1', '1.5', '', 'two'])('fails for unit-shards %j, whatever ran', (shards) => {
+            expect(verdict(all('success', DEFAULTS), DEFAULTS, shards)).toBe(1)
+            expect(verdict(all('success', { ...DEFAULTS, shards: 2 }), DEFAULTS, shards)).toBe(1)
         })
 
         it('fails when synth was skipped although asked for, or ran although not', () => {
-            expect(verdict({ ...all('success', 'x'), synth: 'skipped' }, 'x')).toBe(1)
-            expect(verdict({ ...all('success', ''), synth: 'success' }, '')).toBe(1)
+            expect(verdict({ ...all('success', DEFAULTS), synth: 'skipped' }, DEFAULTS)).toBe(1)
+            const none = { ...DEFAULTS, synth: '' }
+            expect(verdict({ ...all('success', none), synth: 'success' }, none)).toBe(1)
         })
     })
 
@@ -117,7 +172,12 @@ describe('app-checks.yml, the reusable workflow', () => {
     // environment variables. Setup steps are the only others, and inline Node only where named.
     it('runs each job’s work as exactly one `pnpm exec sssb ci` command, and nothing softens it', () => {
         const WORK: Record<string, string> = {
-            'lint-typecheck-unit': 'pnpm exec sssb ci lint-typecheck-unit --apps "$APPS"',
+            'lint-typecheck-unit':
+                'pnpm exec sssb ci lint-typecheck-unit --apps "$APPS" ${ONLY:+--only "$ONLY"} ${NO_COVERAGE:+--no-coverage}',
+            'lint-typecheck': 'pnpm exec sssb ci lint-typecheck-unit --apps "$APPS" --only lint-typecheck',
+            'unit-shard':
+                'pnpm exec sssb ci lint-typecheck-unit --apps "$APPS" --only unit --shard "$SHARD" ${NO_COVERAGE:+--no-coverage}',
+            'unit-merge': 'pnpm exec sssb ci merge-unit --shards "$SHARDS" ${NO_COVERAGE:+--no-coverage}',
             contract: 'pnpm exec sssb ci contract',
             discover: 'pnpm exec sssb ci matrix --apps "$APPS"',
             e2e: 'pnpm exec sssb ci e2e --app "$APP" ${PROJECT:+--project "$PROJECT"}',
@@ -128,8 +188,10 @@ describe('app-checks.yml, the reusable workflow', () => {
             /^pnpm install --frozen-lockfile( --ignore-scripts)?$/,
             /^pnpm exec playwright install(-deps| --with-deps) chromium$/,
         ]
+        const COVERAGE_SUMMARY = /^node -e "const s=require\('\.\/coverage\/coverage-summary\.json'\)/
         const INLINE_NODE: Record<string, RegExp> = {
-            'lint-typecheck-unit': /^node -e "const s=require\('\.\/coverage\/coverage-summary\.json'\)/,
+            'lint-typecheck-unit': COVERAGE_SUMMARY,
+            'unit-merge': COVERAGE_SUMMARY,
             'all-checks': /^node -e '/,
         }
         expect(Object.keys(WORK).sort()).toEqual(
@@ -169,7 +231,18 @@ describe('app-checks.yml, the reusable workflow', () => {
     // tests run in these jobs.
     it('pins each work step’s environment, all-checks’ step, and what every job checks out', () => {
         const ENV: Record<string, Record<string, string>> = {
-            'lint-typecheck-unit': { APPS: '${{ inputs.apps }}' },
+            'lint-typecheck-unit': {
+                APPS: '${{ inputs.apps }}',
+                ONLY: "${{ inputs.split-lint-typecheck && 'unit' || '' }}",
+                NO_COVERAGE: NO_COVERAGE_ENV,
+            },
+            'lint-typecheck': { APPS: '${{ inputs.apps }}' },
+            'unit-shard': {
+                APPS: '${{ inputs.apps }}',
+                SHARD: '${{ matrix.shard }}/${{ inputs.unit-shards }}',
+                NO_COVERAGE: NO_COVERAGE_ENV,
+            },
+            'unit-merge': { SHARDS: '${{ inputs.unit-shards }}', NO_COVERAGE: NO_COVERAGE_ENV },
             contract: { CONTRACT_DATABASE_URL: 'postgres://postgres:postgres@localhost:5432/postgres' },
             discover: { APPS: '${{ inputs.apps }}' },
             e2e: {
@@ -203,7 +276,48 @@ describe('app-checks.yml, the reusable workflow', () => {
         const judge = reusable.jobs['all-checks']!.steps!
         expect(judge.length).toBe(1)
         expect(Object.keys(judge[0]!).sort()).toEqual(['env', 'name', 'run'])
-        expect(judge[0]!.env).toEqual({ NEEDS: '${{ toJson(needs) }}', SYNTH: '${{ inputs.synth }}' })
+        expect(judge[0]!.env).toEqual({
+            NEEDS: '${{ toJson(needs) }}',
+            SYNTH: '${{ inputs.synth }}',
+            SPLIT: '${{ inputs.split-lint-typecheck }}',
+            SHARDS: '${{ inputs.unit-shards }}',
+        })
+    })
+
+    // The unit shards: for each count the input allows, 1 to 8, the shards 1 to n; for any other, none.
+    it('lists the unit shards for every count from 1 to 8, and none for any other', () => {
+        const strategy = reusable.jobs['unit-shard']!.strategy as { 'fail-fast': boolean; matrix: { shard: string } }
+        expect(strategy['fail-fast']).toBe(false)
+        const listed = /^\$\{\{ fromJson\('(.*)'\)\[inputs\.unit-shards\] \}\}$/.exec(strategy.matrix.shard)?.[1]
+        expect(listed).toBeDefined()
+        const table = JSON.parse(listed!) as number[][]
+        expect(table.length).toBe(9)
+        table.forEach((shards, n) => expect(shards).toEqual(Array.from({ length: n }, (_, i) => i + 1)))
+        // The merge waits for every shard and runs only when they all passed (an `if` with no status function).
+        expect(reusable.jobs['unit-merge']!.needs).toBe('unit-shard')
+    })
+
+    // Each shard keeps its blob report under a name of its own; the merge takes exactly this run's.
+    it('hands each shard’s blob report to the merge, and only this run’s', () => {
+        const upload = reusable.jobs['unit-shard']!.steps!.find((s) =>
+            s.uses?.startsWith('actions/upload-artifact@'),
+        ) as (Step & { with?: Record<string, unknown> }) | undefined
+        expect(upload?.if).toBeUndefined()
+        expect(upload?.with).toEqual({
+            name: 'unit-blob-${{ matrix.shard }}-of-${{ inputs.unit-shards }}',
+            path: '.vitest-reports/blob-${{ matrix.shard }}-${{ inputs.unit-shards }}.json',
+            'include-hidden-files': true,
+            'if-no-files-found': 'error',
+            'retention-days': 7,
+        })
+        const download = reusable.jobs['unit-merge']!.steps!.find((s) =>
+            s.uses?.startsWith('actions/download-artifact@'),
+        ) as (Step & { with?: Record<string, unknown> }) | undefined
+        expect(download?.with).toEqual({
+            pattern: 'unit-blob-*-of-${{ inputs.unit-shards }}',
+            path: '.vitest-reports',
+            'merge-multiple': true,
+        })
     })
 
     // The matrices come from `discover`, never a hand-written list that an added app would not be in.
@@ -235,7 +349,13 @@ describe("checks.yml's call to it", () => {
     // No `apps`: the workspace's apps are discovered, so adding, renaming or removing an app needs no edit here, and no
     // app can be left out by a list that went stale.
     it('covers every app, and synthesizes every app’s infra', () => {
-        expect(Object.keys(sssb.with ?? {}).sort()).toEqual(['docs-only', 'synth'])
+        expect(Object.keys(sssb.with ?? {}).sort()).toEqual(['coverage', 'docs-only', 'synth', 'unit-shards'])
+        expect(sssb.with!['unit-shards']).toBe(2)
+        // Coverage on a push to `main` only: a pull request's unit run goes without. That holds only while nothing gates
+        // on coverage: with thresholds in the root config, a pull request would merge green and the push to `main`
+        // that runs them would fail, holding the release. Thresholds and this setting change together.
+        expect(sssb.with!['coverage']).toBe("${{ github.event_name == 'push' }}")
+        expect(readFileSync(path.join(ROOT, 'vitest.config.ts'), 'utf8')).not.toMatch(/\bthresholds\s*:/)
         const infra = readdirSync(path.join(ROOT, 'apps'))
             .filter((app) => existsSync(path.join(ROOT, 'apps', app, 'infra', 'package.json')))
             .map((app) => `apps/${app}/infra`)
@@ -448,7 +568,10 @@ describe('the check names the rulesets require', () => {
         'sssb / all-checks',
         'sssb / contract',
         'sssb / discover',
+        // Skipped in SSSB's own run, which shards the unit tests, but still reported, as synth would be.
         'sssb / lint-typecheck-unit',
+        'sssb / lint-typecheck',
+        'sssb / unit-merge',
         'sssb / synth',
     ]
     // A job that is NOT in the rulesets' required list (making it one is a settings change, and JP's): it is red or
@@ -463,6 +586,9 @@ describe('the check names the rulesets require', () => {
     // `sssb / e2e (showcase)`, `sssb / e2e (showcase-destructive)`, `sssb / e2e (starter)`,
     // `sssb / demo-static (showcase)` and `sssb / demo-static (starter)`.
     const PER_APP = ['sssb / e2e (<shard>)', 'sssb / demo-static (<app>)']
+    // One per unit shard, as many as checks.yml asks for: `sssb / unit (1/2)` and `sssb / unit (2/2)`.
+    const unitShards = Number(checks.jobs['sssb']!.with?.['unit-shards'] ?? 1)
+    const UNIT_SHARDS = Array.from({ length: unitShards }, (_, i) => `sssb / unit (${i + 1}/${unitShards})`)
 
     const matrix = execFileSync(process.execPath, [path.join(ROOT, 'packages/tools/bin/sssb.js'), 'ci', 'matrix'], {
         cwd: ROOT,
@@ -496,6 +622,8 @@ describe('the check names the rulesets require', () => {
                 } else if (inner === 'demo-static') {
                     generic.push('sssb / demo-static (<app>)')
                     names.push(...demos.map((d) => `sssb / demo-static (${d.name})`))
+                } else if (inner === 'unit-shard') {
+                    names.push(...UNIT_SHARDS)
                 } else names.push(`sssb / ${called.name ?? inner}`)
             }
         }
@@ -503,6 +631,7 @@ describe('the check names the rulesets require', () => {
         const expected = [
             ...FIXED,
             ...ADVISORY,
+            ...UNIT_SHARDS,
             ...shards.map((s) => `sssb / e2e (${s.name})`),
             ...demos.map((d) => `sssb / demo-static (${d.name})`),
         ]
@@ -536,5 +665,9 @@ describe('the check names the rulesets require', () => {
     it('name the matrix jobs by shard and by app', () => {
         expect(reusable.jobs['e2e']!.name).toBe('e2e (${{ matrix.shard.name }})')
         expect(reusable.jobs['demo-static']!.name).toBe('demo-static (${{ matrix.demo.name }})')
+        expect(reusable.jobs['unit-shard']!.name).toBe('unit (${{ matrix.shard }}/${{ inputs.unit-shards }})')
+        // A skipped job shows its `name:` expression unevaluated, and this one is skipped whenever the tests are
+        // sharded, so its name is its id, whatever it runs.
+        expect(reusable.jobs['lint-typecheck-unit']!.name).toBeUndefined()
     })
 })

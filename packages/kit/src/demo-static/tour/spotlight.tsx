@@ -4,8 +4,8 @@ import { Box } from '@mantine/core'
 import { useEffect, useRef, useState } from 'react'
 import type { TourMiss } from './contracts'
 import { cancellable } from './driver'
-import { driverSpeed } from './pace'
-import { isRevealed, isTourLayer, reveal } from './reveal'
+import { driverSpeed, prefersReducedMotion, tourPace } from './pace'
+import { coveredMiss, isRevealed, isTourLayer, type RevealCover, reveal } from './reveal'
 import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
 
 /**
@@ -28,8 +28,9 @@ import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
  * Once the hole is up on its target it checks that the viewer can see it: the first element at the target's middle,
  * past the tour's own layers, must be the target or inside it; one of its ancestors counts only for a target that takes
  * no pointer (`pointer-events: none`, or inert), which hit testing passes through. Anything else covers it (an ancestor's
- * own overlay, a `::after`, included), which is a miss (`… (covered)`), and so is a target the tour bar
- * still covers after its reveal (`… (under the tour bar)`).
+ * own overlay, a `::after`, included), which is a miss (`… (covered)`), and so is a target still covered after its
+ * reveal, named for what covers it (`… (under the tour bar)`, `… (under a fixed header)`, `… (under a fixed footer)`:
+ * ./reveal.ts, `coveredMiss`).
  */
 
 /** How long the spotlight effect waits for its target before calling it a miss. */
@@ -44,15 +45,6 @@ const GLIDE_REACH = 1 / 3
 /** The room between the target and the hole's edge, and the hole's corner radius. */
 const HOLE_PAD = 6
 const HOLE_RADIUS = 10
-
-/** Whether the viewer asked for less motion, read when it is needed. */
-function prefersReducedMotion(): boolean {
-    return (
-        typeof window !== 'undefined' &&
-        typeof window.matchMedia === 'function' &&
-        window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    )
-}
 
 /**
  * A duration at the current speed, or 0 where it would not be seen: reduced motion, or under one frame (Fast). The card
@@ -73,6 +65,8 @@ interface LightRequest {
     report: (why: string) => void
     /** Asked for because the app replaced the lit node: the light moves to the new one where it stands. */
     replaces?: boolean
+    /** The light has SETTLED on this request (`lightSettled`): revealed, faded in and checked, or found hidden. */
+    settled?: boolean
 }
 
 // ONE light per page, as there is one driver (safeinsights/sssb#516): the engine holding the driver lights, and the scrim
@@ -80,9 +74,30 @@ interface LightRequest {
 let request: LightRequest | null = null
 const listeners = new Set<() => void>()
 
+/** Who waits for the light to settle on what a selector matches (`lightSettled`). */
+const settleWaiters = new Set<{ selector: string; resolve: () => void }>()
+
+/**
+ * Whether `element` is what `selector` finds now: its first match, as the light's own poll lights (`useSpotlight`), not
+ * any match. A selector the browser refuses finds nothing.
+ */
+function found(element: Element, selector: string): boolean {
+    try {
+        return document.querySelector(selector) === element
+    } catch {
+        return false
+    }
+}
+
 function setRequest(next: LightRequest | null) {
     request = next
     for (const listener of listeners) listener()
+}
+
+/** The light is done with `asked`: it is revealed, in, and checked (or found hidden). Whoever waits on it goes on. */
+function settle(asked: LightRequest) {
+    asked.settled = true
+    for (const waiter of settleWaiters) if (found(asked.target, waiter.selector)) waiter.resolve()
 }
 
 /** Ask for `target` to be lit. Answers the request, so only its owner can put it out. */
@@ -90,6 +105,39 @@ export function lightTarget(target: HTMLElement, report: (why: string) => void, 
     const mine = { target, report, replaces }
     setRequest(mine)
     return mine
+}
+
+/**
+ * Resolves once the light has SETTLED on what `selector` finds (its first match, safeinsights/sssb#668): its reveal has
+ * scrolled the target into view and that scroll has come to rest (./reveal.ts), the light has faded in on it, and its
+ * check has run (or it found the target hidden). Resolves at once when the light has already settled on it, and after
+ * `capMs` whatever happens: a light that never settles (no scrim shows it, its target never comes) holds nobody up for longer,
+ * and the waiter is then forgotten. Keyed by selector, not element, so a target the app replaces before the light first
+ * finds it is still waited for. A step that lights before its script waits on this, so the script's first reveal never
+ * cancels the light's smooth scroll (`goto` in ./use-tours.tsx). Never rejects.
+ */
+export function lightSettled(selector: string, capMs: number): Promise<void> {
+    if (request?.settled && found(request.target, selector)) return Promise.resolve()
+    return new Promise((resolve) => {
+        const waiter = {
+            selector,
+            resolve: () => {
+                clearTimeout(timer)
+                settleWaiters.delete(waiter)
+                resolve()
+            },
+        }
+        const timer = setTimeout(waiter.resolve, capMs)
+        settleWaiters.add(waiter)
+    })
+}
+
+/**
+ * How long a caller waits for `lightSettled` at most: the light's own wait for its target, its fade out and in, and two
+ * reveals' scroll settles (a reveal may make a second move, ./reveal.ts), which are real time.
+ */
+export function lightSettleCapMs(): number {
+    return SPOTLIGHT_TIMEOUT_MS + 2 * motionMs(FADE_MS) + 2 * tourPace().scrollSettle
 }
 
 /** Put a light out, if it is still the one lit (a later request is not this one's to put out). */
@@ -290,6 +338,8 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
 
         const paint = () => {
             if (!holeTarget || opacity === 0) {
+                // Forget what was drawn: the next paint at the same path and opacity must still make the light visible again.
+                drawn = ''
                 if (scrim.style.visibility !== 'hidden') {
                     scrim.style.visibility = 'hidden'
                     halo.style.visibility = 'hidden'
@@ -362,10 +412,11 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
         }
 
         /** Once the hole is up on its target: can the viewer see it? */
-        const check = (asked: LightRequest, underBar: boolean) => {
+        const check = (asked: LightRequest, coveredBy: RevealCover | null) => {
             if (request !== asked) return
-            if (underBar) asked.report('under the tour bar')
+            if (coveredBy) asked.report(coveredMiss(coveredBy))
             else if (isCovered(asked.target)) asked.report('covered')
+            settle(asked)
         }
 
         const follow = async () => {
@@ -386,11 +437,14 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
                 if (opacity > 0 && !(await fadeTo(0, mine))) return
                 holeTarget = null
                 setHalo(null)
-                if (request === asked) asked.report('hidden')
+                if (request === asked) {
+                    asked.report('hidden')
+                    settle(asked)
+                }
                 return
             }
             if (holeTarget === target) {
-                if (await fadeTo(1, mine)) check(asked, false)
+                if (await fadeTo(1, mine)) check(asked, null)
                 return
             }
             // The app replaced the lit node (a keyed re-render): the hole moves to the new one where it stands, with no
@@ -399,7 +453,7 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
                 glide = null
                 holeTarget = target
                 setHalo(target)
-                if (await fadeTo(1, mine)) check(asked, false)
+                if (await fadeTo(1, mine)) check(asked, null)
                 return
             }
             // Still showing the last target (lit, or fading out) and close by: travel there.
@@ -409,19 +463,19 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
                 setHalo(target)
                 if (!(await fadeTo(1, mine))) return
                 while (glide && alive && mine === generation) await frame()
-                if (alive && mine === generation) check(asked, false)
+                if (alive && mine === generation) check(asked, null)
                 return
             }
             // Otherwise: out, reveal, in.
             if (opacity > 0 && !(await fadeTo(0, mine))) return
             holeTarget = null
             setHalo(null)
-            const { underBar } = await reveal(target)
+            const { coveredBy } = await reveal(target)
             if (!alive || mine !== generation) return
             glide = null
             holeTarget = target
             setHalo(target)
-            if (await fadeTo(1, mine)) check(asked, underBar)
+            if (await fadeTo(1, mine)) check(asked, coveredBy)
         }
 
         void follow()

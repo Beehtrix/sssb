@@ -118,13 +118,19 @@ for (const tour of tours.slice(0, 1)) {
 
         // The Team link would navigate; under the shield it must not. Step 2's spotlight scrolls its card to the middle
         // of the screen, so wait for it to light, then scroll back up to the header (the wheel and scrolling still work).
+        // The step lights first, and its script runs once the light has settled (safeinsights/sssb#668): it reveals the
+        // list it reads, which can scroll the page back down between a scroll up and the click. A click that then lands
+        // off the page does nothing, so scroll up and click again until the guard asks.
         await expect(page.getByTestId('tour-spotlight')).toBeVisible()
-        await page.evaluate(() => window.scrollTo(0, 0))
-        await expect(page.getByTestId('nav-org')).toBeInViewport()
         const before = page.url()
-        const teamLink = await page.getByTestId('nav-org').boundingBox()
-        expect(teamLink).not.toBeNull()
-        await page.mouse.click(teamLink!.x + teamLink!.width / 2, teamLink!.y + teamLink!.height / 2)
+        await expect(async () => {
+            await page.evaluate(() => window.scrollTo(0, 0))
+            await expect(page.getByTestId('nav-org')).toBeInViewport({ timeout: 500 })
+            const teamLink = await page.getByTestId('nav-org').boundingBox()
+            expect(teamLink).not.toBeNull()
+            await page.mouse.click(teamLink!.x + teamLink!.width / 2, teamLink!.y + teamLink!.height / 2)
+            await expect(page.getByTestId('tour-guard')).toBeVisible({ timeout: 1_000 })
+        }).toPass({ timeout: 20_000 })
 
         await expect(page.getByTestId('tour-guard')).toBeVisible()
         expect(page.url()).toBe(before)

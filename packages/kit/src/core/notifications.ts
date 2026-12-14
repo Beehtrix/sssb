@@ -99,15 +99,26 @@ function escapeHtml(value: string): string {
     return value.replace(/[&<>"']/g, (char) => HTML_ESCAPES[char] ?? char)
 }
 
-/** An absolute `http:` or `https:` URL, escaped; anything else (a relative path, `javascript:`) is no link. */
-function emailHref(href: string): string | undefined {
+/**
+ * The URL, when `href` is an absolute `http:` or `https:` one with no user name or password in it; anything else (a
+ * relative path, `javascript:`, `https://trusted.example@elsewhere.example`, which reads as one host and goes to
+ * another) is none.
+ */
+function absoluteHttpUrl(href: string): URL | undefined {
     let url: URL
     try {
         url = new URL(href)
     } catch {
         return undefined
     }
-    return url.protocol === 'https:' || url.protocol === 'http:' ? escapeHtml(url.href) : undefined
+    if (url.username !== '' || url.password !== '') return undefined
+    return url.protocol === 'https:' || url.protocol === 'http:' ? url : undefined
+}
+
+/** An absolute `http:` or `https:` URL, escaped; anything else (a relative path, `javascript:`) is no link. */
+function emailHref(href: string): string | undefined {
+    const url = absoluteHttpUrl(href)
+    return url ? escapeHtml(url.href) : undefined
 }
 
 /**
@@ -121,7 +132,7 @@ function emailHref(href: string): string | undefined {
  * This is the ONLY place that calls the app's function, and it hands it nothing but escaped copy: each label escaped,
  * the link dropped unless it is an absolute http(s) URL, the locale one of SSSB's, and the input frozen. The server's send
  * (`server-lib/notify.ts`) and the static demo's (`demo-static/world.ts`) both come through here, so the same copy gives
- * the same HTML on both; the demo's copy never carries a link (the server's `personal-data.export-ready` does).
+ * the same HTML on both; either carries a link only when its caller passes the URL (`notificationEmailAction`).
  */
 export function appNotificationEmailHtml(
     copy: NotificationEmailCopy,
@@ -296,6 +307,36 @@ export function notificationNamespace(kind: NotificationKind): string {
     return (FRAMEWORK_NOTIFICATION_KINDS as readonly string[]).includes(kind)
         ? FRAMEWORK_NOTIFICATION_NAMESPACE
         : APP_NOTIFICATION_NAMESPACE
+}
+
+/**
+ * The email's one link for a kind (safeinsights/sssb#671): the label the copy's `actionKey` names, in the namespace the
+ * kind's copy lives in, over the absolute URL the caller passes. Undefined, and no link, when the kind has no `actionKey`,
+ * the caller gave no URL, or the URL is not an absolute `http:` or `https:` one (or carries a user name or password);
+ * `onRefused` hears of that last case, so a sender can say why the link is gone. `t` is the ROOT translator, so a key
+ * is `namespace.key`, and the label is not asked for unless there is a link.
+ *
+ * The server's send (`server-lib/notify.ts`) and the static demo's (`demo-static/world.ts`) both build the link here,
+ * so the two cannot differ in which kinds have one or what labels it. `href` is the URL as the platform parses it
+ * (`URL.href`: a stray space or control character in the caller's string is gone), not yet escaped: the app's template is
+ * handed it escaped by `appNotificationEmailHtml`, SSSB's by its own.
+ */
+export function notificationEmailAction(
+    copy: Pick<NotificationCopy, 'actionKey' | 'namespace' | 'values'>,
+    actionUrl: string | undefined,
+    t: (key: string, values?: Record<string, string>) => string,
+    onRefused?: () => void,
+): { href: string; label: string } | undefined {
+    if (!copy.actionKey || !actionUrl) return undefined
+    const url = absoluteHttpUrl(actionUrl)
+    if (!url) {
+        onRefused?.()
+        return undefined
+    }
+    return {
+        href: url.href,
+        label: t(`${copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE}.${copy.actionKey}`, copy.values),
+    }
 }
 
 /** One preference row as the resolver sees it (the persisted `notification_prefs` shape, sans ids). */

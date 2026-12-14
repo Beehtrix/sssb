@@ -19,6 +19,7 @@ next-env.d.ts
 
 # test output
 coverage/
+.vitest-reports/
 playwright-report/
 test-results/
 

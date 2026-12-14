@@ -1,5 +1,19 @@
 # @sssb/tools
 
+## 0.26.2
+
+No changes in this release.
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.26.2/docs/releases/v0.26.2.md
+
+## 0.26.1
+
+### Patch Changes
+
+- The reusable workflow can shard the unit tests, run lint and typecheck beside them, and skip coverage
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.26.1/docs/releases/v0.26.1.md
+
 ## 0.26.0
 
 No changes in this release.

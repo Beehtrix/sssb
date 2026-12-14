@@ -41,6 +41,7 @@ let container: HTMLElement
 let assign: ReturnType<typeof vi.fn>
 
 beforeEach(() => {
+    ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     h.isLoaded = true
     h.signIn = flow()
     h.signUp = flow()

@@ -130,7 +130,10 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
    bar always carries `data-step-misses` (the current step's count) and the report `data-misses` (the run's), which is what
    the gate reads, and neither names a miss on screen until you turn on the Tours tab's **Show tour problems** (kept in
    the browser). Turn it on while you write a tour: the bar then names what the step did not find, in a strip above it,
-   and the report lists everything.
+   and the report lists everything. A target the step did find but could not bring into view says what covered it:
+   "(under the tour bar)", "(under a fixed header)" or "(under a fixed footer)", the app's own bars counted. While a
+   tour runs, the browser's Back and Forward ask the viewer first, so a spec that presses them sees the guard prompt
+   (`tour-guard`) rather than another page.
 9. **Make the bar look like the app** with the tour's theme tokens: custom properties you set in the app's own stylesheet
    (on `:root`, say), without `!important`. A property you leave unset takes the tour's own default:
     - the bar: `--sssb-tour-bar-bg`, `--sssb-tour-bar-fg`, `--sssb-tour-bar-muted`, `--sssb-tour-bar-border`, and
