@@ -25,6 +25,7 @@ import { NotificationPrefsSection } from '../components/notifications/notificati
 import { OrgScreen, type OrgMember } from '../components/org-screen'
 import { YourDataSection } from '../components/personal-data/your-data-section'
 import { ProfileScreen } from '../components/profile-screen'
+import type { ScreenLayoutOptions } from '../components/screen-layout'
 import { WebhookEndpointsCard } from '../components/webhook-endpoints-card'
 import { type Locale, LOCALES } from '../core/locale'
 import { NOTIFICATION_CHANNELS_IN_USE, unreadCount } from '../core/notifications'
@@ -69,6 +70,34 @@ async function runServerErrorScenario(): Promise<ScrubResult> {
     return { raw: structuredClone(base), scrubbed: scrubEvent(structuredClone(base)) }
 }
 
+/** What an app may ask of the shell's own account screens: the layout keys (`ScreenLayout`) and `headingId`. */
+export interface DemoShellScreenOptions extends ScreenLayoutOptions {
+    /** The id of the app's own heading for the page: the screen then renders no `h1`, and focuses that heading. */
+    headingId?: string | undefined
+}
+
+/**
+ * The shell's own account screens, bound to the simulated world, for an app's page to hold (`appRoute`'s third
+ * argument). Each returns a new element: render it where the page shows the screen.
+ */
+export interface DemoShellKit {
+    /** The person's security screen, as the shell's `security` route shows it. */
+    security: (options?: DemoShellScreenOptions) => ReactElement
+    /** The person's profile, as the shell's `profile` route shows it. */
+    profile: (options?: DemoShellScreenOptions) => ReactElement
+}
+
+/** What `appRoute` is told beside the route and the person. */
+export interface DemoShellAppRouteContext {
+    /**
+     * The team the person acts in: the active team while the shell renders; at sign-in, the team they will land in,
+     * their first, as the server's sign-in picks it. Scope what the page shows to it.
+     */
+    activeOrg: string
+    /** The shell's own account screens, for a page of the app's that holds one. */
+    kit: DemoShellKit
+}
+
 export interface DemoShellProps {
     world: DemoWorld
     locale: Locale
@@ -109,9 +138,10 @@ export interface DemoShellProps {
     signedOut?: (at: { route: string; signIn: (personId: string) => void }) => ReactNode
     /**
      * The app's page frame, the same component its server's protected layout renders (`AppFrameProps`). Given one, the
-     * shell renders it around every page of a signed-in person, SSSB's own screens included, but what the server serves
-     * outside its protected layout: the welcome screen (the welcome route, `signin`, and a route that is no page),
-     * `security` and `accept-invite/…`; and it adds nothing to
+     * shell renders it around every page of a signed-in person, SSSB's own screens included, the security page too, but
+     * what the server serves outside its protected layout: the welcome screen (the welcome route, `signin`, and a route
+     * that is no page) and `accept-invite/…`. A person whose session is pending a second factor gets the security page
+     * without it, as the server's `(account)` layout serves them. It adds nothing to
      * `nav`, which is the app's alone, as on the server (the operators' personal-data entry included). Without one, the
      * shell's own frame (`AppHeader`) is shown as it always was. Pass a component declared at module level: a new
      * function each render remounts the page.
@@ -120,13 +150,22 @@ export interface DemoShellProps {
     /**
      * The app's own pages: the screen for a route (the hash without its `#/`, query included; `matchHashRoute` reads
      * one), or `null` for a route that is not the app's, which shows the welcome screen. Asked for a signed-in person no
-     * gate holds, after SSSB's own routes, so an app cannot shadow them; its screen is inside `frame`. Answer a
-     * not-found screen, not `null`, for a page of yours whose record is missing. It is called while the shell renders,
-     * and at sign-in from an event handler, to learn whether the person signing in at a route can land on it, before
-     * the world has signed them in: use no hooks in it, decide from `route` and the `person` it is given alone, and
-     * return an element.
+     * gate holds, after SSSB's own routes, so an app cannot shadow them, but for `profile` and `security`, which it is
+     * asked for first: its page for either holds the shell's screen (`at.kit`), and `null` shows the shell's own. A
+     * person whose session is pending a second factor always gets the shell's bare security page. Its screen is inside
+     * `frame`. Answer a not-found screen, not `null`, for a page of yours whose record is missing. `at.activeOrg` is the
+     * team the person acts in. It is called while the shell renders, and at sign-in from an event handler, to learn
+     * whether the person signing in at a route can land on it, before the world has signed them in: use no hooks in it,
+     * decide from what it is given alone, and return an element (the kit's elements built then are thrown away).
      */
-    appRoute?: (route: string, person: SeedPerson) => ReactElement | null
+    appRoute?: (route: string, person: SeedPerson, at: DemoShellAppRouteContext) => ReactElement | null
+    /**
+     * Where the shell's own links to the account pages lead, as hash routes without their `#/`: the user menu's
+     * profile and security, the step-up's "set one up" link, the profile's link to security and the bell's link to a
+     * copy that is ready. Left out, they lead to SSSB's `profile` and `security`. Point one at a page of your own that
+     * `appRoute` answers. A session pending a second factor is still sent to `security`, the shell's bare page.
+     */
+    routes?: { profile?: string | undefined; security?: string | undefined }
     /**
      * Where the bell leads for a notification of the app's own kinds: a hash link, `null` for none, or `undefined` to
      * leave the kind to SSSB (a held erasure, a copy that is ready). The server's bell takes the same answer from the
@@ -182,6 +221,7 @@ export function DemoShell({
     signedOut,
     frame,
     appRoute,
+    routes,
     notificationHref,
     coachmark,
     mailFrom,
@@ -201,8 +241,10 @@ export function DemoShell({
     // a route they ask for meanwhile is where they are going once they have signed in again.
     const pending = person !== null && world.pendingSecondFactor
     const personId = person?.id ?? ''
+    const profileRoute = routes?.profile ?? 'profile'
+    const securityRoute = routes?.security ?? 'security'
     // The demo has no server to answer a step-up, so the sensitive action's call answers it here.
-    const stepUp = useSecondFactorStepUp(world.secondFactorClient, { securityHref: '#/security' })
+    const stepUp = useSecondFactorStepUp(world.secondFactorClient, { securityHref: `#/${securityRoute}` })
     /** The twin of a route that asks for a recent second factor before it grants something: refused rejects. */
     const granting = async (grant: () => unknown) => {
         const answered = await stepUp.run(async () => {
@@ -241,6 +283,17 @@ export function DemoShell({
         window.addEventListener('hashchange', keep)
         return () => window.removeEventListener('hashchange', keep)
     }, [pending, personId])
+    // Where a person this session saw pending was going, kept for the security page they pass their factor on. A frame
+    // appears around that page once the session counts, which mounts the screen again; this keeps its way on.
+    const onSecurityPage = path === 'security' || matchHashRoute(securityRoute, route) !== null
+    const [passed, setPassed] = useState<{ personId: string; route: string } | null>(null)
+    if (pending && (passed?.personId !== personId || passed.route !== destination)) {
+        setPassed({ personId, route: destination })
+    } else if (!pending && passed !== null && (passed.personId !== personId || !onSecurityPage)) {
+        setPassed(null)
+    }
+    const continueTo =
+        !pending && passed !== null && passed.personId === personId && onSecurityPage ? `#/${passed.route}` : undefined
     // A person who signed in again to finish is sent on to where they were going, wherever the sign-in landed them.
     const returning = useRef<{ personId: string; route: string } | null>(null)
     useEffect(() => {
@@ -294,6 +347,67 @@ export function DemoShell({
         },
     })
 
+    /** The shell's own account screens for this person, bound to the world: its routes' screens, and `appRoute`'s kit. */
+    const kitFor = (who: SeedPerson): DemoShellKit => ({
+        // Keyed by person: the screen starts from the state it is given, so another person gets a screen of their own.
+        security: (options = {}) => (
+            <SecurityScreen
+                key={who.id}
+                client={world.secondFactorClient}
+                initial={world.secondFactorState}
+                homeHref="#/dashboard"
+                {...(continueTo === undefined ? {} : { continueTo })}
+                {...options}
+            />
+        ),
+        profile: (options = {}) => (
+            <ProfileScreen
+                initial={{ name, locale }}
+                secondFactor={world.secondFactorState}
+                onSecurity={() => go(securityRoute)}
+                email={who.email}
+                locales={[...LOCALES]}
+                onSave={async (values) => {
+                    world.saveProfile({ name: values.name })
+                    onLocaleChange(values.locale as Locale)
+                }}
+                extraSection={
+                    <>
+                        <NotificationPrefsSection
+                            prefs={world.notifPrefs[`${who.id}:${activeOrgSlug}`] ?? []}
+                            onToggle={async (kind, channel, enabled) => world.toggleNotifPref(kind, channel, enabled)}
+                        />
+                        <AcceptancesSection
+                            acceptances={world.acceptances
+                                .filter((x) => x.userId === who.id)
+                                .map((x) => {
+                                    const a = world.agreements.find((ag) => ag.id === x.agreementId)
+                                    return {
+                                        agreementId: x.agreementId,
+                                        title: a?.title ?? x.agreementId,
+                                        kind: a?.kind ?? '',
+                                        version: x.version,
+                                        acceptedAt: x.acceptedAt,
+                                    }
+                                })
+                                .sort((a, b) => b.acceptedAt.localeCompare(a.acceptedAt))}
+                        />
+                        {pd.selfView ? (
+                            <YourDataSection
+                                view={pd.selfView}
+                                onRequestExport={pd.requestExport}
+                                onDownload={pd.downloadExport}
+                                onRequestErase={pd.requestErase}
+                                onCancelErase={pd.cancelErase}
+                            />
+                        ) : null}
+                    </>
+                }
+                {...options}
+            />
+        ),
+    })
+
     /**
      * The route a person signing in at this one lands on: the route itself when the shell renders it (one of SSSB's,
      * or one the app's `appRoute` answers), the twin of the server's `signin?returnTo=`; otherwise the dashboard.
@@ -304,7 +418,9 @@ export function DemoShell({
         const picked = world.allPeople.find((p) => p.id === personId)
         if (!picked || !appRoute) return undefined
         try {
-            return (appRoute(route, picked) ?? null) === null ? undefined : route
+            // The team the sign-in lands them in: their first, as the world's sign-in sets it.
+            const at = { activeOrg: picked.memberships[0]?.orgSlug ?? '', kit: kitFor(picked) }
+            return (appRoute(route, picked, at) ?? null) === null ? undefined : route
         } catch {
             // An app route that cannot answer for a person not yet signed in: the dashboard, as for any other route.
             return undefined
@@ -482,69 +598,18 @@ export function DemoShell({
                 />
             )
         }
+        const kit = kitFor(person)
+        const at = { activeOrg: activeOrgSlug, kit }
         switch (activity ? 'org' : path) {
             case 'signin':
                 return welcome
             case 'dashboard':
                 return dashboard(person)
+            // The app is asked first for the account pages, which its page may hold the shell's screen in.
             case 'security':
-                // Keyed by person: the screen starts from the state it is given, so another person gets a screen of their own.
-                return (
-                    <SecurityScreen
-                        key={person.id}
-                        client={world.secondFactorClient}
-                        initial={world.secondFactorState}
-                        homeHref="#/dashboard"
-                    />
-                )
+                return appRoute?.(route, person, at) ?? kit.security()
             case 'profile':
-                return (
-                    <ProfileScreen
-                        initial={{ name, locale }}
-                        secondFactor={world.secondFactorState}
-                        onSecurity={() => go('security')}
-                        email={person.email}
-                        locales={[...LOCALES]}
-                        onSave={async (values) => {
-                            world.saveProfile({ name: values.name })
-                            onLocaleChange(values.locale as Locale)
-                        }}
-                        extraSection={
-                            <>
-                                <NotificationPrefsSection
-                                    prefs={world.notifPrefs[`${person.id}:${activeOrgSlug}`] ?? []}
-                                    onToggle={async (kind, channel, enabled) =>
-                                        world.toggleNotifPref(kind, channel, enabled)
-                                    }
-                                />
-                                <AcceptancesSection
-                                    acceptances={world.acceptances
-                                        .filter((x) => x.userId === person.id)
-                                        .map((x) => {
-                                            const a = world.agreements.find((ag) => ag.id === x.agreementId)
-                                            return {
-                                                agreementId: x.agreementId,
-                                                title: a?.title ?? x.agreementId,
-                                                kind: a?.kind ?? '',
-                                                version: x.version,
-                                                acceptedAt: x.acceptedAt,
-                                            }
-                                        })
-                                        .sort((a, b) => b.acceptedAt.localeCompare(a.acceptedAt))}
-                                />
-                                {pd.selfView ? (
-                                    <YourDataSection
-                                        view={pd.selfView}
-                                        onRequestExport={pd.requestExport}
-                                        onDownload={pd.downloadExport}
-                                        onRequestErase={pd.requestErase}
-                                        onCancelErase={pd.cancelErase}
-                                    />
-                                ) : null}
-                            </>
-                        }
-                    />
-                )
+                return appRoute?.(route, person, at) ?? kit.profile()
             case 'personal-data':
                 // The operators' page; anyone else is sent to the dashboard, as the server's page does.
                 return pd.isOperator ? <PersonalDataOperatorsRoute data={pd} /> : dashboard(person)
@@ -621,7 +686,7 @@ export function DemoShell({
                 )
             }
             default:
-                return appRoute?.(route, person) ?? welcome
+                return appRoute?.(route, person, at) ?? welcome
         }
     })()
 
@@ -631,14 +696,13 @@ export function DemoShell({
             return `#/personal-data/held/${encodeURIComponent((item.payload as { requestId: string }).requestId)}`
         }
         // A copy that is ready is downloaded from the profile, as the app's own bell links it.
-        return item.kind === 'personal-data.export-ready' ? '#/profile' : null
+        return item.kind === 'personal-data.export-ready' ? `#/${profileRoute}` : null
     }
-    // The pages a frame wraps: a signed-in person's. The app's frame leaves out what the server serves outside its
-    // protected layout: the welcome screen (the welcome route, sign-in, and a route that is no page, as the server's
-    // not-found page is), accepting an invitation, and security, which a session pending a second factor must reach and
-    // which must not remount when that session passes one. The shell's own frame keeps the header it always showed there.
-    const outsideProtected =
-        screen === welcome || path === 'security' || matchHashRoute('accept-invite/:id', route) !== null
+    // The pages a frame wraps: a signed-in person's whose session counts. The app's frame leaves out what the server
+    // serves outside its protected layout: the welcome screen (the welcome route, sign-in, and a route that is no page, as
+    // the server's not-found page is) and accepting an invitation. The security page is framed once the session counts,
+    // as the server's `(account)` layout frames it; a pending session gets it bare, never remounted while pending.
+    const outsideProtected = screen === welcome || matchHashRoute('accept-invite/:id', route) !== null
     const framed = person !== null && !pending && (frame === undefined || !outsideProtected)
     const demoBanner = world.demoBannerOn ? <DemoBanner /> : null
     const advisory =
@@ -702,8 +766,8 @@ export function DemoShell({
                   userMenu: (
                       <UserMenu
                           user={{ name, email: person.email }}
-                          onProfile={() => go('profile')}
-                          onSecurity={() => go('security')}
+                          onProfile={() => go(profileRoute)}
+                          onSecurity={() => go(securityRoute)}
                           onSignOut={world.signOut}
                       />
                   ),
