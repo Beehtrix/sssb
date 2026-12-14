@@ -453,6 +453,31 @@ describe('reveal', () => {
         expect(behaviors).toEqual(['smooth'])
     })
 
+    it('counts the scrollend of a scroll that ran to its end between two slow frames', async () => {
+        setDriverSpeed(1)
+        withBar(76)
+        let top = 1200
+        const target = placed(() => rectOf(top, 40))
+        target.scrollIntoView = (() => {
+            // A short scroll on a loaded machine: it lands, and says so, before the next frame comes.
+            setTimeout(() => {
+                top = 400
+                window.dispatchEvent(new Event('scrollend'))
+            }, 20)
+        }) as typeof target.scrollIntoView
+        // Frames 100 ms apart: two still ones after the move would take until 300 ms.
+        const raf = window.requestAnimationFrame
+        window.requestAnimationFrame = ((callback: FrameRequestCallback) =>
+            setTimeout(() => callback(performance.now()), 100)) as unknown as typeof window.requestAnimationFrame
+        const started = Date.now()
+        try {
+            expect(await reveal(target)).toEqual({ scrolled: true, coveredBy: null })
+        } finally {
+            window.requestAnimationFrame = raf
+        }
+        expect(Date.now() - started).toBeLessThan(250)
+    })
+
     it("puts the app's own scroll-margin back when two reveals of one target overlap", async () => {
         setDriverSpeed(1)
         withBar(76)

@@ -437,6 +437,9 @@ async function settle(
     const started = () => moved || !smooth
     let ended = false
     const onEnd = () => {
+        // A short scroll can run to its end between two slow frames: the target has moved by its `scrollend`, though no
+        // frame saw it move.
+        if (!moved && differs(at(), first)) moved = true
         if (started()) ended = true
     }
     window.addEventListener('scrollend', onEnd, { capture: true })
@@ -515,10 +518,11 @@ async function moveInto(
                 inline: 'nearest',
                 behavior,
             })
-        // Where it was before the move: a scroll that has already moved it by the first frame has started.
+        // Where it was before a smooth move: one that has already moved it by the first frame has started. (A jump
+        // is settled from where it lands.)
         const before = spotOf(el)
         move(instant ? 'auto' : 'smooth')
-        const rested = await settle(el, !instant, hurry, before)
+        const rested = await settle(el, !instant, hurry, instant ? undefined : before)
         // Hurried mid-scroll, not yet moving by the start bound (a smooth scroll that starts late on a loaded machine), or
         // still under way when the wait's cap ran out (a long smooth scroll on a slow machine): jump to where the scroll
         // was going, and settle that, so what is judged is where the move ends, not a frame of it or of the page before it.
