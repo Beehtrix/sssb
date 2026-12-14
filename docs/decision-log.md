@@ -15442,3 +15442,50 @@ the footer into the spotlight's hole: the hole was the target's rect, padded, wh
   smooth reveal that cannot move its target now waits 500 ms before its jump, and the driver's `revealFor` makes up to
   five such reveals before it records the miss, about 1.75 s more on a path that ends in a miss anyway. Passing
   `instant` for its retries would bring the old timing back, but `driver.ts` is S3's.
+
+## The release rehearsal is four jobs, and only for pull requests into main (2026-12-14, `ci/release-rehearsal`)
+
+safeinsights/sssb#720: after the unit tests were sharded, `release-dry-run` was the longest job of a pull request that
+carries a changeset (10.8 to 19.2 minutes on the runs of 2026-12-14, against 4.4 to 7.8 for the unit shards), because it ran
+the whole of `sssb ci lint-typecheck-unit`, unsharded and with coverage, in the job that also cuts the release commit.
+Decisions made here (JP approved the plan on 2026-12-14, K1):
+
+- **Four jobs, with the release commit handed on as a git bundle.** `release-dry-run` plans, verifies and cuts the
+  commit as before and uploads `refs/tags/v<version>` with its history as the artifact `rehearsed-release` (19 MB, kept
+  7 days, as the shard reports are, so a failed job re-run days later still finds it); `release-dry-run-lint-typecheck` and two shards of `release-dry-run-unit` check it out and run the commands
+  `checks` runs (`--only lint-typecheck`, and `--only unit --shard i/2 --no-coverage`); `release-dry-run-pack` packs and
+  dry-runs the publish after them. A test holds those two command lines equal to the reusable workflow's (less `--apps`
+  and the coverage switch) and the shard count equal to `checks`' own. No job holds more than `contents: read`. This reverses the 2026-12-11 entry, "The release
+  commit's checks run before the tag is cut", which rejected a job of its own because it would repeat the checkout, the merge, the install and `prepare`, or take
+  the commit as an artifact; this takes the artifact route, because with the suite sharded elsewhere the rehearsal had
+  become the pull request's longest job. Rejected: a patch instead of a bundle (the jobs would re-apply and recommit
+  it, so the commit under test would not be the rehearsed one); narrowing the rehearsal to the tests that read versions (JP: a list nothing keeps current).
+- **The bundle holds the whole history, and a downstream job fetches it into an ordinary checkout.** A thin bundle
+  would need the merge commit and `origin/main`, which a depth-1 checkout lacks and a moved `main` changes; the full
+  bundle needs nothing from GitHub. The checkout step keeps an `origin` remote, as the release commit's own `checks`
+  run has, and the step fails unless `HEAD` is the rehearsed `sha`. Rejected: `git init` in an empty workspace (no `origin`).
+- **Pack waits for lint, typecheck and both shards**, as the plan says: a release red in its suite is not worth
+  packing. Rejected: packing beside them, which would save about a minute on a green run.
+- **`--no-coverage`**: nothing gates on coverage, and pull requests already run without it.
+- **A pull request whose base is not `main` is not rehearsed**, and its step summary says so. Only a merge to `main`
+  releases; the integration branch's pull request into `main` runs the rehearsal with every changeset of the branch in it
+  (a version-only failure shows there, not on the slice's pull request: it has happened once, at v0.9.0). The check is on
+  `github.base_ref`, so a push to `main` and a pull request into `main` rehearse as before. Rejected: a skip by head
+  branch name, which a rename defeats. Known gap, accepted: a pull request retargeted to `main` after it opened starts no
+  new run (`edited` is not among `pull_request`'s default types), so it keeps its earlier skip until it is pushed to;
+  the push to `main` runs the rehearsal and holds `plan` as before, so a release is still gated, a pull request later.
+- **No ruleset change.** None of the four is a required check, as `release-dry-run` never was. `release-dry-run` alone
+  no longer holds the suite's verdict. Do not make `release-dry-run-unit` required as it stands: a skipped matrix job
+  reports under the unexpanded name `release-dry-run-unit (${{ matrix.shard }}/2)`, so a required `(1/2)` would never
+  report on a pull request with nothing to rehearse.
+- **Measured** (run 49324153804, a pull request into `main` with a patch changeset pending): the rehearsal took 8.5
+  minutes from start to its last job (cut 0.7, unit shards 6.8 and 4.9, lint and typecheck 2.8, pack 1.0), against 10.7 to
+  19.1 before (12.3 to 14.4 typically), and its last job ended the run only about half a minute after `adoption-probe` (8.0) and `pack-and-consume` (7.9),
+  where the rehearsal's one job used to take 12.3 to 14.4 minutes. It costs about 3 more runner-minutes (16 against 12 to 14):
+  four more checkouts, two more installs and four downloads of the bundle. The timeouts along the chain add up to 95
+  minutes (20, 45, 30) against the old job's 75; both are over the 60 minutes `waitForChecks` gives, so a hung
+  rehearsal holds a release back as it did, and none of the realistic ones comes near it.
+- **Gate probes**, both reverted: a test that passes at 0.27.0 and fails at the rehearsed 0.27.1 was red only in
+  `release-dry-run-unit (2/2)` (run 49321400420), with `sssb / unit` green and the pack job skipped (`release-dry-run-lint-typecheck` was red in that run too, from two type errors in the
+  new tests that the next commit fixed); a pull request into
+  `int-tour-changes` ran `release-dry-run` for 8 seconds, every step after `is the base main?` skipped (run 49321420108).
