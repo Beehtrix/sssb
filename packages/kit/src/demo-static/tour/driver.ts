@@ -338,7 +338,7 @@ function startRipple() {
     cancellable(ring?.animate(frames, { duration: 700, easing: 'cubic-bezier(.15,.6,.25,1)' }))
 }
 
-/** The click halo, and the wait for it to play. */
+/** The click halo, and the pace's `rippleMs` after it starts. */
 async function ripple() {
     startRipple()
     await sleep(tourPace().rippleMs)

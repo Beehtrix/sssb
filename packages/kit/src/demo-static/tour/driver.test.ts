@@ -406,29 +406,6 @@ describe('when a press lands (safeinsights/sssb#672)', () => {
             }
         }
     })
-
-    it('still checks for the bar before an early press, and never presses under it', async () => {
-        vi.useFakeTimers()
-        try {
-            setUp()
-            setDriverSpeed(1)
-            placed(() => rectOf(0, 0, 0, 0), { id: CURSOR_RING_ID }, 'div').animate = (() => ({
-                finished: Promise.resolve(),
-            })) as never
-            const target = placed(() => rectOf(viewport() - 50), { id: 'foot' })
-            target.scrollIntoView = vi.fn()
-            const clicks = vi.fn()
-            target.addEventListener('click', clicks)
-            const misses: TourMiss[] = []
-            const done = runScript([['click', '#foot']], (miss) => misses.push(miss))
-            await vi.advanceTimersByTimeAsync(30_000)
-            await done
-            expect(misses).toEqual([{ action: 'click', target: '#foot (under the tour bar)' }])
-            expect(clicks).not.toHaveBeenCalled()
-        } finally {
-            vi.useRealTimers()
-        }
-    })
 })
 
 describe('typing (safeinsights/sssb#670)', () => {

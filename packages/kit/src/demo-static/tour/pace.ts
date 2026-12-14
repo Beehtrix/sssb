@@ -20,8 +20,8 @@ export interface TourPace {
     /** After the cursor lands on a target: the viewer sees where it is. */
     moveRestMs: number
     /**
-     * How long the click's ripple plays before a LATE press: the viewer sees the ring before anything changes. An early
-     * press (`pressEarlyMs`) does not wait for it.
+     * After the click's ring starts, before the pause (`clickBeforeMs`) of a LATE press: the viewer sees the ring begin
+     * before anything changes. An early press (`pressEarlyMs`) does not wait for it.
      */
     rippleMs: number
     /**
