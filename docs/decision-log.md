@@ -15054,3 +15054,37 @@ what was decided:
     - #716, shared helpers for the static tour specs, and miss texts in their failure messages.
     - #721, a page move only the location poll sees during Next's waits still running the step's advance (older than
       this branch), and the two light-wait paths no unit test can yet reach.
+
+## The actor-log bus's frame transport leaves the bus (2026-12-14, `demo-layout/s2b-actor-log-frames`)
+
+The rest of safeinsights/sssb#656 (S2b of the `int-demo-layout` plan). The parent's half of the bus's frame transport
+moved from `components/simulator/actor-log-bus.ts` to a new `components/simulator/actor-log-frames.ts`: hearing the
+entries a frame posts, answering a frame's ask for the tour's hold, and posting each hold the engine sets to every frame.
+The server's Simulator host installs it (`installActorLogFrames()` in an effect of `simulator-host.tsx`). Every static
+demo mounts its actors inline, never installs it, and ships none of it.
+
+- **The frame's half stays in the bus.** A framed actor's page is the app's own route (the showcase's
+  `simulator/actors/[actor]/actor-host.tsx`), so moving it would ask every app to install it there. The plan allowed
+  this: the child half leaves only without an app change.
+- **The bus hands the transport three hooks:** `deliverActorLog` (an entry heard from a frame reaches every subscriber, as
+  a published one does), `onTourHoldSet` (each hold the engine sets, changed or not, as the old `postHold` ran on every
+  `setTourHold`), and `tourHold()`. The message types and the validation helpers (`hasExactKeys`, `bounded`) are exported
+  from the bus for the transport rather than moved to a third module, so the protocol's checks stay in one place.
+    - Rejected: each subscriber adding its own window listener, as before. One listener per install delivers each entry
+      once to every subscriber, which is what the old per-subscriber listeners added up to.
+- **The install runs in an effect and counts.** Installing again only counts, and the transport runs until the last
+  uninstall, so React's double mount in development and a second host leave one listener. It posts the hold set so far
+  as it installs, for frames already in the page. It answers a frame's ask from the host's mount, where it used to start
+  with the engine's first hold; the answer before any tour is the empty hold, which is what an unanswered frame assumed.
+    - Rejected: installing at the host module's top level. It would run on import, on the server too, with no uninstall.
+- **Tests.** The cross-frame validation tests moved with the code to `actor-log-frames.test.ts`, which installs before
+  each. The bus's tests now hold that the bus alone hears no frame and answers no ask. One new test in
+  `simulator-host.test.tsx` holds that the mounted host answers a frame's ask and the unmounted one does not (seen red:
+  without the install line). The manager agreed to that file.
+- **Sizes.** Measured on `int-demo-layout` at 7189cee4: the showcase's demo 1151266 before and 1149882 after (1384 less);
+  the starter's 970100 both times (with `tours: false` it never reached the transport). Both budgets stay: the showcase's
+  1161000 and the starter's 1070000.
+- **`docs/adopting-reference.md`'s count** of the kit's internal modules is 174 with the new module
+  (`public-surface.test.ts` holds it).
+- **S2a's notes, rechecked on the merged base:** `use-tours.tsx` is still the engine's one entry from outside `tour/`
+  (`shell.tsx`, `simulator-host.tsx`), and `ToursHandle` keeps its four fields.
