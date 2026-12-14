@@ -79,6 +79,8 @@ export const tours: TourDefinition[] = [
                 // someone is a world change, so it happens on Next like every other one — and on the server host it is
                 // also a reload (the viewpoint POST redirects), which the scene's Next is the boundary for.
                 switchTo: { person: 'person-admin', reasonKey: 'tours.ticketSwitchAdmin' },
+                // The bar's Next says what it does here (safeinsights/sssb#664): it makes the switch.
+                nextKey: 'tours.ticketStep1Next',
             },
             {
                 textKey: 'tours.ticketStep2',
