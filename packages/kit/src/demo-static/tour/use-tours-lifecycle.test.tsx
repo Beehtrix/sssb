@@ -1441,7 +1441,19 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
             })
             return prevented
         }
-        return { navigation, back }
+        /** A move to another document the browser starts (a link, an assign, a form, a redirect), or its Back to one. */
+        const leave = (navigationType: 'push' | 'traverse') =>
+            act(() => {
+                for (const listener of listeners)
+                    listener({
+                        navigationType,
+                        userInitiated: navigationType === 'traverse',
+                        cancelable: false,
+                        destination: { url: 'https://elsewhere.example.test/next', key: null },
+                        preventDefault: () => undefined,
+                    })
+            })
+        return { navigation, back, leave }
     }
 
     it("holds the browser's Back mid-tour and asks, in words that name it, and Continue stays on the step", async () => {
@@ -1670,6 +1682,38 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         expect(byTestId('tour-report')).toBeNull()
     })
 
+    it('takes the tour up on a page the cache brings back from before the tour started (#714)', async () => {
+        await mount()
+        expect(byTestId('tour-bar')).toBeNull()
+        // The tour started on a later page and got to step 2 there, whose script left it at #/b; the browser's Back
+        // brings back this page, left idle before the tour began.
+        window.sessionStorage.setItem(
+            'app-simulator-tour',
+            JSON.stringify({
+                tourId: 'light',
+                idx: 1,
+                misses: [],
+                pageLoad: 'a-later-load',
+                place: `${window.location.origin}${window.location.pathname}#/b`,
+            }),
+        )
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        await until(() => step() === '2' && byTestId('tour-derailed') !== null)
+        expect(step()).toBe('2')
+    })
+
+    it('stays idle on a page the cache brings back when no tour is under way (#714)', async () => {
+        await mount()
+        await act(async () => {
+            window.dispatchEvent(Object.assign(new Event('pageshow'), { persisted: true }))
+        })
+        await act(() => sleep(200))
+        expect(byTestId('tour-bar')).toBeNull()
+        expect(byTestId('tour-report')).toBeNull()
+    })
+
     it("ends the tour with the reload notice when a static host's page comes back from the cache under another load's marker", async () => {
         const mounted = await mount({ worldSurvivesReload: false })
         await start(mounted, 'light')
@@ -1765,6 +1809,45 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         await act(() => sleep(1_000))
         window.location.hash = '#/elsewhere'
         await until(() => byTestId('tour-derailed') !== null)
+        expect(mounted.counts.go).toBe(0)
+    }, 30_000)
+
+    const place = () => (marker() as { place?: string } | null)?.place
+
+    it("lets the page a step's own late move loads carry on, rather than come up derailed (#714)", async () => {
+        const { leave } = installNavigation()
+        const mounted = await mount()
+        await start(mounted, 'light')
+        await until(() => place() !== undefined)
+        // The script's last press loads another document a moment after the script ended (a redirect, a late assign).
+        leave('push')
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        // The page that loads finds no place to be derailed from, and the step's script already run through to it.
+        expect(place()).toBeUndefined()
+        expect(marker()).toMatchObject({ idx: 0, ran: { idx: 0, done: 1, navigated: true } })
+        expect(mounted.counts.go).toBe(0)
+    }, 30_000)
+
+    it("keeps the step's place for the browser's Back to another document, and for a move long after the script (#714)", async () => {
+        const { leave } = installNavigation()
+        const mounted = await mount()
+        await start(mounted, 'light')
+        await until(() => place() !== undefined)
+        const settled = place()
+        leave('traverse')
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        expect(place()).toBe(settled)
+        // A move the viewer makes later (an address typed, a bookmark) is not the step's own.
+        await act(() => sleep(1_000))
+        leave('push')
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        expect(place()).toBe(settled)
         expect(mounted.counts.go).toBe(0)
     }, 30_000)
 
