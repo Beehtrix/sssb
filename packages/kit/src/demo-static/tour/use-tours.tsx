@@ -38,7 +38,13 @@ import {
     trackStart,
     withinDeadline,
 } from './driver'
-import { completeMove, type HeldMove, pageNavigation, watchNavigation } from './navigation-guard'
+import {
+    completeMove,
+    type HeldMove,
+    type NavigateEventLike,
+    pageNavigation,
+    watchNavigation,
+} from './navigation-guard'
 import { paceOverrides, readSpeed, setDriverSpeed, setTourPace, TOUR_SPEEDS, type TourSpeed } from './pace'
 import { registerTourStarter, type TourStarter } from './start-registry'
 import { lightSettleCapMs, lightSettled, useSpotlight } from './spotlight'
@@ -2305,6 +2311,20 @@ export function useTours(
     })
 
     useEffect(() => {
+        // A page the browser's Back or Forward brings back from its back-forward cache, left before the tour began here
+        // (safeinsights/sssb#714): the tour went on on later pages, and its marker says where. While a tour runs, the
+        // navigation guard's effect below hears this itself; an idle page takes it up here.
+        if (touring) return
+        const onIdlePageShow = (event: PageTransitionEvent) => {
+            if (!event.persisted) return
+            const stored = readResumeMarker()
+            if (stored && appTours.some((candidate) => candidate.id === stored.tourId)) navigationRef.current.restored()
+        }
+        window.addEventListener('pageshow', onIdlePageShow)
+        return () => window.removeEventListener('pageshow', onIdlePageShow)
+    }, [touring])
+
+    useEffect(() => {
         // The NAVIGATION GUARD (safeinsights/sssb#665, ./navigation-guard.ts): the browser's Back, Forward and address bar,
         // which the shield cannot reach. A move it can hold raises the prompt; one within the document that it cannot hold
         // stops the tour where it is; one to another document passes, and the page that loads takes the tour up.
@@ -2482,6 +2502,40 @@ export function useTours(
             window.removeEventListener('pagehide', stop)
         }
     }, [replayTo, worldSurvivesReload])
+
+    useEffect(() => {
+        // A step's own late move to another document (safeinsights/sssb#714): the script ended, and a moment later its
+        // last press loads another page (a redirect, an app's assign after a click). The marker's `place` is where the
+        // script ended, so that page would come up derailed. A move to another document that starts within the late-move
+        // window after the script (`justMoved`, #527, as the location poll does within the document) is the step's own:
+        // the marker drops `place`, and records the script as run through to a page it loaded, so the page that loads
+        // enters the step rather than press again. Never the browser's Back or Forward (a traverse), whose page comes up
+        // derailed as before; and only where the Navigation API says which kind of move it is.
+        const navigation = pageNavigation()
+        if (!touring || !navigation) return
+        let stepsOwn = false
+        const onNavigate = (event: NavigateEventLike) => {
+            stepsOwn = event.navigationType !== 'traverse' && event.destination.sameDocument !== true && justMoved()
+        }
+        const onPageHide = () => {
+            if (!stepsOwn) return
+            const current = readResumeMarker()
+            if (!current || current.replay || current.place === undefined) return
+            const step = appTours.find((candidate) => candidate.id === current.tourId)?.steps[current.idx]
+            if (!step) return
+            const { place, ...rest } = current
+            writeResumeMarker({
+                ...rest,
+                ran: { idx: current.idx, done: step.script?.length ?? 0, at: place, navigated: true },
+            })
+        }
+        navigation.addEventListener('navigate', onNavigate)
+        window.addEventListener('pagehide', onPageHide)
+        return () => {
+            navigation.removeEventListener('navigate', onNavigate)
+            window.removeEventListener('pagehide', onPageHide)
+        }
+    }, [touring])
 
     useEffect(() => {
         // On a host that reloads on a world change, a `beforeunload` marks the page as maybe on its way out: an advance's
