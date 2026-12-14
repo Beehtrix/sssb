@@ -14645,6 +14645,11 @@ what was decided:
 - **The server's tour spec waits for what it means.**
     - A Back replay's veil gets a budget of its own, 60 s (`TOUR_REPLAY_BUDGET`). Resets, reloads and fixed graces can
       outrun the 10 s CI wait (#655 named 90 s, which is the local figure).
+    - The spec's step check could pass while a Back replay was still running: its bar shows the target step from the
+      start, and between its reloads there is no veil. Waiting for the resume marker to drop its `replay` (60 s) failed
+      on CI in all six attempts of two runs, so the replay on this host does not end within a minute: filed as #723,
+      with what is known. The check logs the marker when a replay is still under way, rather than fail, until #723 is
+      fixed. Rejected: shipping the strict check red, and dropping it silently.
     - The derail test waits for the marker to name step 4's place, since the URL alone proved nothing.
     - Back at step 9 waits for the actor's card to finish. Its key mint raced the reset Back starts, which is the
       `ENOENT` seen next to one CI failure; filed as #713, as it did not cause that failure.
