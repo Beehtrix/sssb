@@ -618,7 +618,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `DemoShell` as `frame`. Change the layout there, never in one host. Each host wires the parts it hands over, so a part
   is written once and wired twice: a nav, say, is one router-agnostic component of links that takes a function from a
   page to its address, which the glue answers with a server path (`/${locale}/<page>`) and the static demo with a hash
-  route (`#/<page>`), passing it as `nav`. A frame that leaves `AppHeader` out keeps `data-testid="active-tenant"` on the tenant's name. A page of yours under
+  route (`#/<page>`), passing it as `nav`. The name goes home without loading the page when the glue passes its router's push as `onHome`. A frame that leaves `AppHeader` out keeps `data-testid="active-tenant"` on the tenant's name. A page of yours under
   `(protected)` gets its twin in the demo through `DemoShell`'s `appRoute` (read the route with `matchHashRoute`, from
   `@sssb/kit/demo-static/hash-route`).
 - SSSB's page screens (`SecurityScreen`, `ProfileScreen`, `OrgScreen`, `AuditListScreen`, `PersonalDataRequestsScreen`,

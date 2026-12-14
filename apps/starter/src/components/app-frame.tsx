@@ -15,13 +15,23 @@ import { AppHeader } from '@sssb/kit/components/app-header'
  *
  * No bell: this app's server shows no notifications yet. When it does, render `bell` here.
  */
-export function AppFrame({ appName, homeHref, tenantName, nav, orgSwitcher, userMenu, children }: AppFrameProps) {
+export function AppFrame({
+    appName,
+    homeHref,
+    onHome,
+    tenantName,
+    nav,
+    orgSwitcher,
+    userMenu,
+    children,
+}: AppFrameProps) {
     const t = useTranslations('nav')
     return (
         <>
             <AppHeader
                 appName={appName}
                 {...(homeHref === undefined ? {} : { homeHref })}
+                {...(onHome === undefined ? {} : { onHome })}
                 tenantName={tenantName}
                 nav={
                     <Group component="nav" aria-label={t('label')} gap={4}>
