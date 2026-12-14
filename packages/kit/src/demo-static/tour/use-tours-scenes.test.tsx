@@ -402,7 +402,7 @@ describe('useTours, the opening page (safeinsights/sssb#620)', () => {
         expect(byTestId('tour-intro-text')!.innerHTML).toContain('<b>probe</b>')
         expect(byTestId('tour-intro-cast-person-a')!.textContent).toContain('Ada')
         expect(byTestId('tour-intro-cast-person-a')!.textContent).toContain('Has a part')
-        expect(byTestId('tour-intro-how')!.textContent).toContain('Nothing changes in the app until you press Next')
+        expect(byTestId('tour-intro-how')!.textContent).toContain('Nothing changes in the app until you press it')
         // The first step has not begun: its script has not run, nothing is lit, and there is nowhere to go back to.
         await act(() => sleep(200))
         expect(ranPause(1)).toHaveLength(0)

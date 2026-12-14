@@ -410,7 +410,7 @@
         "tourCastNext": "Siguiente: {name}",
         "tourIntroStart": "Empezar",
         "tourIntroLength": "{count, plural, one {# paso} other {# pasos}}",
-        "tourIntroHow": "Pulsa Siguiente para avanzar y Atrás para volver, o Esc para salir del recorrido. Nada cambia en la aplicación hasta que pulses Siguiente.",
+        "tourIntroHow": "El botón al final de la barra hace avanzar el recorrido y dice lo que hace; Atrás vuelve, y Esc sale del recorrido. Nada cambia en la aplicación hasta que lo pulses.",
         "tourEmailTitle": "Sale un correo",
         "tourEmailBanner": "Correo simulado · solo demo",
         "tourEmailTo": "Para",

@@ -650,8 +650,8 @@ function tabStop(node: HTMLElement, candidates: readonly HTMLElement[]): boolean
 
 /**
  * Tab while a tour runs (safeinsights/sssb#581): the app is hidden from assistive technology, so focus must not walk into
- * it. Tab moves among the tour's own controls instead, wrapping at the ends: the bar's, and a stage card's scroll region
- * while it scrolls (safeinsights/sssb#664: a stage card is no modal), or the guard's prompt's alone while it is up.
+ * it. Tab moves among the tour's own controls instead, wrapping at the ends: the bar's, and a stage card's scroll regions
+ * (safeinsights/sssb#664: a stage card is no modal), or the guard's prompt's alone while it is up.
  * Inside the prompt its own focus trap already does this, so the guard leaves it be. Answers whether it moved the focus.
  */
 export function cycleTourFocus(backwards: boolean): boolean {

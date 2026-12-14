@@ -44,7 +44,7 @@ import {
  *
  * THE BAR ALONE MOVES A TOUR (safeinsights/sssb#664): no stage card has a button. The bar's Next says what comes next
  * (`nextLabel`), held at the width of the tour's longest label so Back never moves; it takes the focus when a card
- * comes up, and is described by that card's heading and text. A stray press on a card asks (./tour-stage.tsx,
+ * comes up (unless the focus is on another of the bar's controls), and is described by that card's heading and text. A stray press on a card asks (./tour-stage.tsx,
  * `StageCardContext`), and Esc on the bar asks while a card is up. The guard's prompt is the one modal.
  *
  * THE CARDS FADE (safeinsights/sssb#632): the cast switcher, the opening page, a stage card and the guard's prompt fade
@@ -72,8 +72,8 @@ export interface TourOverlayProps {
     /** An `advance` script is mid-flight — the buttons lock so a double Next cannot skip a beat. */
     advancing: boolean
     /**
-     * What Next says (safeinsights/sssb#664): the engine's Start, a step's own label, Finish, or Next. Without it, Next,
-     * or Finish on the last step.
+     * What Next says (safeinsights/sssb#664): the engine's Start, a step's own label, Finish, or Next (and Next while the
+     * tour is derailed). Without it, Next, or Finish on the last step.
      */
     nextLabel?: string | undefined
     /** Every label Next can say in this tour: Next is held at the width of the longest, so the buttons never move. */
@@ -225,9 +225,9 @@ export const CLEARANCE_PROPERTY = '--sssb-tour-clearance'
 
 /**
  * Keep what `value` shows on screen while it fades out, and fade it in when it comes: a card (or the prompt) is a
- * `TourDialog`, whose backdrop is the one element under this wrapper, so the fade is that backdrop's opacity; the card's
- * own entrance inside it is the dialog's. While it goes the copy is inert: no focus, no press, nothing for a reader.
- * A new value while one goes replaces it at once. Where the fade would not be seen (reduced motion, Fast), it goes at once.
+ * `TourDialog`, whose backdrop is the one element under this wrapper, so the fade is that backdrop's opacity; the
+ * dialog itself has no entrance of its own (safeinsights/sssb#749). While it goes the copy is inert: no focus, no
+ * press, nothing for a reader. A new value while one goes replaces it at once. Where the fade would not be seen (reduced motion, Fast), it goes at once.
  */
 export function Presence<T>({ value, children }: { value: T | null; children: (value: T) => ReactNode }) {
     // The last value shown, and whether it is on its way out.
@@ -464,7 +464,7 @@ export function TourOverlay({
         headingId: `${stageId}${kind}-heading`,
         bodyId: `${stageId}${kind}-body`,
         onAsk: onStageEscape,
-        // Enter on a card is Next, and moves nothing while an advance runs, as Next itself does not.
+        // Enter on a card is Next, and moves nothing while an advance runs or the prompt is up, as Next itself does not.
         onNext: () => {
             if (!advancing && !guardPrompt) pressNext()
         },
@@ -877,7 +877,8 @@ export function TourOverlay({
                                     size="xs"
                                     data-testid="tour-next"
                                     loading={advancing}
-                                    // Behind the prompt it moves nothing: the keyboard can still reach it there.
+                                    // Behind the prompt it moves nothing: the focus can be left on it there for a moment
+                                    // (a prompt raised again as it faded), and Enter would press it.
                                     onClick={() => {
                                         if (!guardPrompt) pressNext()
                                     }}

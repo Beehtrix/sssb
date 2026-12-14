@@ -141,9 +141,9 @@ export interface TourActorCard {
 
 /**
  * A step that is a SWITCH SCENE: becoming someone, told as a beat of its own. On entry the cast switcher comes up with
- * `person` marked as next and the tour's reason under it, and waits; nothing moves until the viewer presses Next (the
- * switcher's Continue, or the bar's). Then the cursor picks the tile and the switch runs, exactly as the
- * `['switchTo', person]` action does, as the step's first `advance` action; the step's own `advance`, if it has one,
+ * `person` marked as next and the tour's reason under it, and waits; nothing moves until the viewer presses the bar's
+ * Next (labelled by the step's `nextKey`, if it has one). Then the cursor picks the tile and the switch runs, exactly as
+ * the `['switchTo', person]` action does, as the step's first `advance` action; the step's own `advance`, if it has one,
  * follows. The person must be in the tour's `cast`. A switch step has no `spotlight`, and its `script` shows no card: either is a miss.
  */
 export interface TourSwitchScene {

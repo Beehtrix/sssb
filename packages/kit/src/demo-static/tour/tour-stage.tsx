@@ -252,10 +252,12 @@ export function TourShield({ onPoint }: { onPoint: (x: number, y: number) => voi
 /**
  * A STAGE card's part in the tour (safeinsights/sssb#664), which the overlay provides around the opening page, the cast
  * switcher and a show action's card, and never around the guard's prompt. A `TourDialog` inside it is no modal:
- * - it holds no focus (no trap, no `aria-modal`): the overlay puts the focus on the bar's Next when the card comes up,
- *   and Tab moves between the bar and the card's scroll region, which is a stop only while it scrolls;
- * - a press on the card or its backdrop raises the guard's prompt (`onAsk`), but for a drag (a selection, a touch
- *   scroll), a press that ends a text selection, and a press on a scrollbar;
+ * - it holds no focus (no trap, no `aria-modal`): the overlay puts the focus on the bar's Next when the card comes up
+ *   (unless it is on another of the bar's controls), and Tab moves between the bar and the card's scroll regions: the
+ *   card itself, a stop only while it scrolls, and a log or a timeline in it;
+ * - a press on the backdrop raises the guard's prompt (`onAsk`) at once, and a press on the card after
+ *   `DOUBLE_PRESS_MS`, but for a drag (a selection, a touch scroll), a press that ends a text selection (a second press
+ *   in that time among them), and a press on a scrollbar;
  * - Enter on the card is the bar's Next (`onNext`), and Esc is the prompt (the card's `onEscape`);
  * - its heading and its text carry `headingId` and `bodyId`, which the bar's Next is described by.
  */
@@ -403,7 +405,7 @@ export function TourDialog({
     // Whatever held the focus when the card was asked for, read as it first renders: a card opened from outside React's
     // own events (the browser's Back, a script) has its focus trap focus its button before an effect could read it.
     const [previous] = useState(() =>
-        // The page itself is nowhere to hand it back to: the overlay then gives it to the bar's Next.
+        // The page itself is nowhere to hand it back to (the overlay gives it to the bar's Next while a card is up).
         typeof document !== 'undefined' &&
         document.activeElement instanceof HTMLElement &&
         document.activeElement !== document.body
