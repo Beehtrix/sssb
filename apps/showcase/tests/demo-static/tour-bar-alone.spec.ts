@@ -4,6 +4,7 @@ import AxeBuilder from '@axe-core/playwright'
 import { expect, type Page, test } from '@playwright/test'
 import { appMessage } from '../catalog'
 import { tours } from '../../src/app-config/tours'
+import { expectNoMisses, onStep } from './support/tours'
 
 /**
  * The tour bar alone moves a tour (safeinsights/sssb#664), read back from a real browser at 1440 and 390 px, in both
@@ -50,13 +51,18 @@ function labels(locale: string): string[] {
     ]
 }
 
-/** Open the Simulator, choose the language and the speed, and start the ticket tour from its Tours tab. */
+/**
+ * Open the Simulator, choose the language and the speed, and start the ticket tour from its Tours tab, leaving its
+ * opening page up (the shared `startTour` presses through it, and this spec is about that page too).
+ */
 async function start(page: Page, locale: string, speed: 'normal' | 'fast') {
     await page.goto(indexUrl)
     await page.getByTestId('simulator-pill').click()
     if (locale !== 'en') await page.getByTestId('simulator-locale').getByText(locale, { exact: true }).click()
     await page.getByTestId('simulator-tab-tours').click()
     await page.getByTestId(speed === 'fast' ? 'tour-fast' : 'tour-speed-normal').click()
+    // A miss is named on the bar, so a failing check says what was missed (the shield keeps the panel out of reach later).
+    await page.getByTestId('tour-problems').setChecked(true)
     await page.getByTestId(`tour-start-${tour.id}`).click()
 }
 
@@ -147,7 +153,7 @@ for (const [width, height] of sizes)
 
             // The switch scene: the same, and its card keeps its height as Next takes it on.
             await page.getByTestId('tour-next').click()
-            await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '1')
+            await onStep(page, 1)
             await cardIsUp(page, 'tour-stage-cast')
             await expect(page.getByTestId('tour-scene-reason')).toHaveAttribute('data-waiting', 'true')
             await expect(page.getByTestId('tour-next')).toHaveText(said[1]!)
@@ -176,10 +182,9 @@ for (const [width, height] of sizes)
             expect(across.waiting, 'the scene took Next').toBeNull()
             expect(across.after, "the scene's card is as tall after Next as before").toBe(across.before)
 
-            await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '2', { timeout: 60_000 })
+            await onStep(page, 2)
             await expect(page.getByTestId('tour-next')).toHaveText(said[2]!)
             expect(await page.getByTestId('tour-back').boundingBox(), 'Back has not moved').toEqual(back)
-            await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
         })
 
 test("every step's Next says what comes next, and Back never moves, from the opening page to Finish", async ({
@@ -194,12 +199,11 @@ test("every step's Next says what comes next, and Back never moves, from the ope
     const back = await page.getByTestId('tour-back').boundingBox()
     for (let step = 1; step <= tour.steps.length; step += 1) {
         await page.getByTestId('tour-next').click()
-        await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step), {
-            timeout: 60_000,
-        })
+        await onStep(page, step)
         await expect(page.getByTestId('tour-next'), `step ${step}'s label`).toHaveText(said[step]!)
         expect(await page.getByTestId('tour-back').boundingBox(), `Back on step ${step}`).toEqual(back)
     }
     await page.getByTestId('tour-next').click()
-    await expect(page.getByTestId('tour-report')).toHaveAttribute('data-misses', '0', { timeout: 60_000 })
+    await expect(page.getByTestId('tour-report')).toBeVisible({ timeout: 60_000 })
+    await expectNoMisses(page.getByTestId('tour-report'))
 })

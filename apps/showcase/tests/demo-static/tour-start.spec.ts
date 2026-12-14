@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { tours } from '../../src/app-config/tours'
+import { expectNoMisses, onStep } from './support/tours'
 
 /**
  * A tour started from the APP's own page (safeinsights/sssb#620): the welcome screen's "Take the tour" button calls
@@ -33,7 +34,7 @@ test("the welcome screen's button starts the tour: its opening page, then a swit
     await expect(intro).toHaveCount(0)
 
     // Step 1 is the switch scene: the pick marked, the reason shown, and the switcher waiting on the bar's Next.
-    await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '1')
+    await onStep(page, 1)
     await expect(page.getByTestId('tour-scene-reason')).toBeVisible()
     await expect(page.getByTestId(`tour-cast-${scene.person}`)).toHaveAttribute('data-next', 'true')
     await expect(page.getByTestId('tour-scene-reason')).toHaveAttribute('data-waiting', 'true')
@@ -43,12 +44,10 @@ test("the welcome screen's button starts the tour: its opening page, then a swit
 
     // Next: the cursor picks the tile and the switch runs; the story moves on as the person picked, on its path.
     await page.getByTestId('tour-next').click()
-    await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', '2', { timeout: 60_000 })
+    await onStep(page, 2, { notDerailed: true })
     await expect(page.getByTestId('tour-stage-cast')).toHaveCount(0)
-    await expect(page.getByTestId('tour-bar')).toHaveAttribute('data-step-misses', '0')
-    await expect(page.getByTestId('tour-derailed')).toHaveCount(0)
 
     // While a tour runs, the welcome screen is not where the viewer is; leaving ends it cleanly.
     await page.getByTestId('tour-exit').click()
-    await expect(page.getByTestId('tour-report')).toHaveAttribute('data-misses', '0')
+    await expectNoMisses(page.getByTestId('tour-report'))
 })

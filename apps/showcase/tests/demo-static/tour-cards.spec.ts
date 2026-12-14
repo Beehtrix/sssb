@@ -1,7 +1,7 @@
 import path from 'node:path'
 import { expect, type Page, test } from '@playwright/test'
-import type { TourDefinition } from '@sssb/kit/demo-static/tour/contracts'
 import { tours } from '../../src/app-config/tours'
+import { onStep, runTo, startTour } from './support/tours'
 
 /**
  * The look of the cards that show something outside the product (safeinsights/sssb#622, #633), read back from a real
@@ -21,23 +21,19 @@ function stepShowing(action: 'showEmail' | 'showActor'): number {
     return index + 1
 }
 
-/** Start the tour from the Simulator's Tours tab at Fast speed, past its opening page. */
-async function startFromTab(page: Page, definition: TourDefinition) {
-    await page.getByTestId('simulator-pill').click()
-    await page.getByTestId('simulator-tab-tours').click()
-    await page.getByTestId('tour-fast').click()
-    await page.getByTestId(`tour-start-${definition.id}`).click()
-    if (definition.intro) {
-        await expect(page.getByTestId('tour-intro')).toBeVisible()
-        await page.getByTestId('tour-next').click()
-        await expect(page.getByTestId('tour-intro')).toHaveCount(0)
-    }
-}
-
-/** Press Next until the tour is on `step`, one press at a time, so each step's own scripts run as a viewer's would. */
+/**
+ * Press Next until the tour is on `step`, each step before it clean, as a viewer's run would leave it. Below 720 px the
+ * steps are not checked for misses: step 2's light misses there as covered (safeinsights/sssb#747), and this spec is
+ * about the cards' layout.
+ */
 async function walkTo(page: Page, step: number) {
+    if ((page.viewportSize()?.width ?? 1280) >= 720) {
+        await runTo(page, step)
+        await onStep(page, step)
+        return
+    }
     for (let at = 1; at < step; at += 1) {
-        await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(at))
+        await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(at), { timeout: 60_000 })
         await page.getByTestId('tour-next').click()
     }
     await expect(page.getByTestId('tour-progress')).toHaveAttribute('data-step', String(step), { timeout: 60_000 })
@@ -45,7 +41,7 @@ async function walkTo(page: Page, step: number) {
 
 test.beforeEach(async ({ page }) => {
     await page.goto(indexUrl)
-    await startFromTab(page, tour)
+    await startTour(page, { id: tour.id })
 })
 
 test('the email card says who it is from and to, with a taller body in a wider card, inside the outside frame', async ({

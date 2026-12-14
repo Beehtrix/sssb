@@ -15191,8 +15191,14 @@ adds word for word); `simulator.tourStageContinue` is gone.
   the keyboard scrolls.
 - **Sizes.** Measured on this branch over fd40226d: the showcase's demo 1149854 before and 1152412 after (2558 more,
   under the 1161000 budget); the starter's 970072 before and 970009 after (63 less: only the catalog key reaches it).
+- **On S1's spec helpers** (`support/tours.ts`). `tour-start.spec.ts` and `tour-cards.spec.ts` use them;
+  `tour-bar-alone.spec.ts` uses `onStep` and `expectNoMisses` but keeps its own start, because `startTour` presses
+  through the opening page that spec checks, and it turns "Show tour problems" on as it starts (the shield keeps the
+  panel out of `expectNoMisses`' reach later). `tour-cards.spec.ts` checks misses only at 720 px and wider: at 390 and
+  360 the ticket tour's step 2 light misses as covered, on fd40226d's engine too (safeinsights/sssb#747).
 - **Gate probe.** The new `tour-bar-alone.spec.ts` was run against the engine of fd40226d (its three files and the
   catalogs put back): all five tests failed (a button in the card, Next's label). Restored, they pass.
+
 ## The static tour specs share their start-up, and a failed miss check names the miss (2026-12-14, `tour-changes/s1-spec-helpers`)
 
 safeinsights/sssb#716. The showcase's static-demo tour specs copied the same start (the Simulator's pill, the Tours tab, the
