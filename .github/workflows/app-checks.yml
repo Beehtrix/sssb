@@ -67,8 +67,8 @@ on:
             split-lint-typecheck:
                 description: >-
                     True to run lint, typecheck, `sssb check-fences`, `sssb doctor` and `sssb check-e2e` in a job of
-                    their own, `lint-typecheck`, beside the unit tests, which then run alone in `lint-typecheck-unit`
-                    (named `unit`). A `unit-shards` over 1 does this too. False, the default, runs all of it in one job.
+                    their own, `lint-typecheck`, beside the unit tests, which then run alone in `lint-typecheck-unit`.
+                    A `unit-shards` over 1 does this too. False, the default, runs all of it in one job.
                 type: boolean
                 default: false
             coverage:
@@ -98,9 +98,9 @@ jobs:
     # app's installed SSSB, its seam, and the conformance checks its main Vitest run would list) and `sssb check-e2e`
     # in each app (no e2e spec reaching the kit other than through @sssb/kit/testing/e2e). Unsharded only: with
     # `unit-shards` over 1, `unit-shard` runs the tests and this job is skipped. Under `split-lint-typecheck` it runs
-    # the unit tests alone, named `unit`, and `lint-typecheck` the rest.
+    # the unit tests alone, under the same name (GitHub shows a skipped job's `name:` expression unevaluated, so it has
+    # none), and `lint-typecheck` the rest.
     lint-typecheck-unit:
-        name: ${{ inputs.split-lint-typecheck && 'unit' || 'lint-typecheck-unit' }}
         if: inputs.unit-shards == 1
         runs-on: ubuntu-latest
         timeout-minutes: 45

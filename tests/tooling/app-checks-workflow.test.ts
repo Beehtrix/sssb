@@ -624,10 +624,6 @@ describe('the check names the rulesets require', () => {
                     names.push(...demos.map((d) => `sssb / demo-static (${d.name})`))
                 } else if (inner === 'unit-shard') {
                     names.push(...UNIT_SHARDS)
-                } else if (inner === 'lint-typecheck-unit') {
-                    // `unit` only under split-lint-typecheck, which checks.yml does not set.
-                    expect(checks.jobs['sssb']!.with?.['split-lint-typecheck']).toBeUndefined()
-                    names.push('sssb / lint-typecheck-unit')
                 } else names.push(`sssb / ${called.name ?? inner}`)
             }
         }
@@ -670,8 +666,8 @@ describe('the check names the rulesets require', () => {
         expect(reusable.jobs['e2e']!.name).toBe('e2e (${{ matrix.shard.name }})')
         expect(reusable.jobs['demo-static']!.name).toBe('demo-static (${{ matrix.demo.name }})')
         expect(reusable.jobs['unit-shard']!.name).toBe('unit (${{ matrix.shard }}/${{ inputs.unit-shards }})')
-        expect(reusable.jobs['lint-typecheck-unit']!.name).toBe(
-            "${{ inputs.split-lint-typecheck && 'unit' || 'lint-typecheck-unit' }}",
-        )
+        // A skipped job shows its `name:` expression unevaluated, and this one is skipped whenever the tests are
+        // sharded, so its name is its id, whatever it runs.
+        expect(reusable.jobs['lint-typecheck-unit']!.name).toBeUndefined()
     })
 })
