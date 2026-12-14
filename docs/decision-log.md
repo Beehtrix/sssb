@@ -15654,3 +15654,56 @@ The branch's slices (S1 to S8) were reviewed as one change against `main`. Four 
 - **`/sssb:new-tour`'s gate step names the spec's helper** (`support/tours.ts`), which the spec now imports.
 - **Changesets whose change reached the plugin or the starter also name `@sssb/create`**, as `.changeset/README.md` asks. The fixed group makes the version the same either way.
 - **Filed:** safeinsights/sssb#760 (a move started by Next's `advance` to another document is not recorded as the step's own), #761 (an email body clipped by its frame), #762 (smaller accessibility follow-ups), #763 (a prompt drops the backdrop hold; reveal jumps).
+
+## A service route admits a token with no audience only by its own option, and may hold tokens younger (2026-12-14, `fix/service-route-audience-and-age`)
+
+safeinsights/sssb#735 and #736, approved by the maintainer. Since 0.26.0 a key an operator named for a caller that sends
+no audience (`no_audience_reason`) opened every route that calls `verifyServiceCaller` to that key's audience-less
+tokens: an app that adopted it saw another of its routes go from 401 to running. Both issues ask for an option on the
+verifier, so they share one options argument, `verifyServiceCaller(db, request, { allowNoAudience, maxTokenAge })`.
+Decisions:
+
+- **Refused by default; the route opts in.** Such a token is admitted only where the route passes
+  `allowNoAudience: true`, and only on a key with a reason: both the operator and the route. This reverses the
+  2026-12-12 entry's rejection of "asking each route to opt in, a second switch to forget": forgetting it now refuses
+  one caller loudly, where forgetting the old check (`identity.noAudience`) opened every route in silence, those added
+  later included. Rejected: keeping the default open and asking routes to refuse (the reported failure); the routes
+  named on the key, in the database, where nobody reviewing a route's code would see them.
+- **The refusal takes the path a key that is not named takes**: the key is skipped in the loop, after the same lookup,
+  with no signature check, and the same `AuthRequiredError`. So neither the 401 nor its path tells a caller whether the
+  route or the key refused it. Rejected: refusing before the lookup, which is quicker and so tells the two apart by
+  time.
+- **`maxTokenAge` only lowers SSSB's limit, and a value above it is ignored, never thrown** (the manager's decision).
+  The smaller applies. Rejected: throwing for a value above the limit, so a mistake is seen; a later release that lowers
+  SSSB's limit would then turn an app's once-legal value into an error on every request.
+- **A value that cannot be a limit throws a `TypeError`, on every request, before the token is read.** Not a finite
+  number above zero (`NaN`, `0`, a negative, `Infinity`, a string): a programming error, which must not read as the
+  caller's 401. `Math.min` with `NaN` is `NaN`, which is no limit; the JWT library (jose 6) happens to refuse it, inside
+  the verifier's `catch`, so every caller would get a 401, and the limit would rest on the library's own check. Before the token, so a request
+  that carries none shows it too. A test proves each. `allowNoAudience` that is not a boolean throws the same way.
+  Rejected: a 401, which hides the route's mistake as the caller's; truthiness, which would read `'false'` as yes.
+- **The limit keeps SSSB's half-minute clock allowance**, as SSSB's own does: a route's 120 seconds refuses a token
+  issued more than 150 seconds ago. The guide's limits are stated without it, as they always were.
+- **The wrapper takes the options as its second argument** (`withServiceCaller(handler, options)`), and the recipe shows
+  them there, not a wrapper of its own (the manager's decision on #735's open question). Rejected: options first, which
+  would change the shape of every service route's call; a second wrapper per legacy caller, a second thing to keep
+  verifying as the first does. The authorization scan reads only `withServiceCaller`'s first argument as the handler
+  (below); a scan test and the fixture's `service/jobs` POST show the gate holding with options beside it.
+- **The scan reads only `withServiceCaller`'s first argument.** It walked every argument a wrapper is handed, so a
+  function in the new options place, which type-checks as the options once it carries an `allowNoAudience` property,
+  counted as the handler: a route whose real handler never authorizes passed (the branch's review, both reviewers).
+  Now nothing in the second argument counts, a function or a call included. Rejected: refusing a route with a function
+  there, a new failure for a shape that already cannot authorize anything.
+- **Options are read once, and only as the object's own properties.** A getter read twice could pass the check and then
+  hand the verifier `NaN` (refused, but as the caller's 401); an `allowNoAudience` inherited from a polluted
+  `Object.prototype` would open every route again.
+- **Accepted: timing tells a route that admits from one that does not, for a named key.** A key is verified only where
+  both the reason and the option hold, so a caller sending a forged token with no audience can tell, by the missing
+  signature check, those routes from the rest. Before this change the same difference told a named key from an unnamed
+  one on every route. Rejected: a dummy verification on the skipped path, a cost on every refusal for a fact the docs
+  already say (which routes a named key reaches).
+- **The showcase admits no audience-less token on any route**: none of its callers sends one. Its wrapper's test, on
+  the real verifier, shows the option reaching it, and its key is registered by a helper under `apps/showcase/tests/`,
+  since a route's test may not name the raw database handle.
+- **Action `required`**: an app whose operator named a key since 0.26.0 passes the option on that caller's routes in the
+  same upgrade, or the caller gets a 401 from then on.

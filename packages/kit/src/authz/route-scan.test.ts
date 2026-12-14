@@ -5182,6 +5182,45 @@ describe('whose actor an authorize call is handed', () => {
         )
     })
 
+    it("passes a service route that hands withServiceCaller SSSB's options beside its function (safeinsights/sssb#735)", () => {
+        const job = "'update', { type: 'Job', orgId: 'depot' }"
+        const fn = `async ({ actor }) => { authorize(actor, ${job}); return new Response() }`
+        for (const options of [
+            '{ allowNoAudience: true }',
+            '{ maxTokenAge: 120 }',
+            '{ allowNoAudience: true, maxTokenAge: 120 }',
+            'OPTIONS',
+        ]) {
+            const source =
+                `${KIT}import { withServiceCaller } from '../respond'\nimport { OPTIONS } from '../options'\n` +
+                `export const POST = withServiceCaller<{ id: string }>(${fn}, ${options})\n`
+            expect(factsOf(source).wrappedBy).toBe('withServiceCaller')
+            expectVerdicts(verdicts({ 'route.ts': source }), { POST: 'authorized' })
+        }
+        // The options are not the handler: a function that does not authorize is open whatever they say, a function or
+        // a call in the options' place that authorizes included (`withServiceCaller` never runs it). The function with
+        // an `allowNoAudience` property type-checks as the options.
+        const open = 'async () => new Response()'
+        const authorizes = `async ({ actor }) => { authorize(actor, ${job}); return new Response() }`
+        for (const [before, options] of [
+            ['', '{ allowNoAudience: true }'],
+            ['', authorizes],
+            [`function opts({ actor }) { authorize(actor, ${job}) }\nopts.allowNoAudience = true\n`, 'opts'],
+            [`const opts = ${authorizes}\n`, 'opts'],
+            ['', `makeOptions(${authorizes})`],
+            ['', `makeOptions(withServiceCaller(${authorizes}))`],
+        ]) {
+            expectVerdicts(
+                verdicts({
+                    'route.ts':
+                        `${KIT}import { withServiceCaller, makeOptions } from '../respond'\n${before}` +
+                        `export const POST = withServiceCaller(${open}, ${options})\n`,
+                }),
+                { POST: 'open' },
+            )
+        }
+    })
+
     it("refuses a page's own parameter as the actor (Next fills it from the URL)", () => {
         const dir = path.join(SCRATCH, `case-${++caseNumber}`)
         mkdirSync(dir, { recursive: true })

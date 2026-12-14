@@ -1088,7 +1088,9 @@ register the public half for that team. A route for it lives under `apps/<app>/s
 the caller's team and an actor to authorize.
 
 - **The token** is a JWT signed with RS256: `iss` the team's slug, `aud` `<your app's slug>-service`, `iat` and `exp`.
-  It may be at most 15 minutes old. The caller sends it in `x-sssb-service-token`. Through your deployment's public host
+  It may be at most 15 minutes old, or less where the route says so: `withServiceCaller(handler, { maxTokenAge: 120 })`
+  hands `verifyServiceCaller` a limit in seconds, and the smaller of the two applies (a larger value changes nothing; one
+  that is not a finite number above zero throws). The caller sends it in `x-sssb-service-token`. Through your deployment's public host
   `Authorization: Bearer` does not arrive, because CloudFront's signature replaces it; a caller that can send only that
   needs `SssbApp`'s `serviceTokenFromBearer`.
 - **An existing caller you cannot change**, with its old address and its old header: the recipe
@@ -1160,10 +1162,28 @@ the caller's team and an actor to authorize.
 
     Write nothing confidential in the reason: the table has no row-level security, so code running for any tenant can
     read it. A token of that key's may then leave `aud` out, and may be at most 5 minutes old. One that names another audience is
-    still refused, and so is a token with no audience on any other key. Know what you accept: `aud` is what stops a token
-    the partner signed for another service from being used here. If the partner signs with the same key for someone else,
-    and also sends no `aud` there, that someone can call your app as this team for those 5 minutes. A route can refuse
-    such a caller with `identity.noAudience`. To end the exception, set the column back to NULL or revoke the key.
+    still refused, and so is a token with no audience on any other key.
+
+    Naming the key is half of it: such a token reaches only a route that admits it, by passing `allowNoAudience: true`
+    to `verifyServiceCaller` through its wrapper. Every other service route, one you add later included, answers it the
+    same 401 as any failure. Pass the option on the routes this partner calls, and no other:
+
+    ```ts
+    export const GET = withServiceCaller(
+        async ({ actor, identity }) => {
+            /* authorize, then answer, as on any service route */
+        },
+        { allowNoAudience: true },
+    )
+    ```
+
+    Your `withServiceCaller` takes `options` as its second argument and hands it to `verifyServiceCaller` as its third,
+    as the showcase's `apps/showcase/src/app/api/service/respond.ts` does. The identity then says `noAudience: true`.
+
+    Know what you accept: `aud` is what stops a token the partner signed for another service from being used here. If the
+    partner signs with the same key for someone else, and also sends no `aud` there, that someone can call the routes
+    that admit it as this team for those 5 minutes (less, with the route's `maxTokenAge`). To end the exception, set the
+    column back to NULL or revoke the key, and take the option off its routes.
 
 ## Cutover — from hermetic to real
 

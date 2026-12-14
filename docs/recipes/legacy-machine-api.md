@@ -9,12 +9,12 @@ service-token verifier, the key that may send no audience, and the header copy a
 
 ## What you need
 
-| The old caller                                  | What lets it in                               |
-| ----------------------------------------------- | --------------------------------------------- |
-| calls an old address                            | a rewrite in your proxy (step 1)              |
-| sends its token only as `Authorization: Bearer` | `SssbApp`'s `serviceTokenFromBearer` (step 2) |
-| signs tokens with no `aud`                      | a reason on its one key (step 3)              |
-| sends a body over 1 MB                          | nothing: it must change (below)               |
+| The old caller                                  | What lets it in                                        |
+| ----------------------------------------------- | ------------------------------------------------------ |
+| calls an old address                            | a rewrite in your proxy (step 1)                       |
+| sends its token only as `Authorization: Bearer` | `SssbApp`'s `serviceTokenFromBearer` (step 2)          |
+| signs tokens with no `aud`                      | a reason on its one key, and its routes' word (step 3) |
+| sends a body over 1 MB                          | nothing: it must change (below)                        |
 
 Its tokens must otherwise be what SSSB verifies: RS256, `iss` your team's slug, `iat` and `exp`.
 
@@ -72,8 +72,26 @@ both headers itself, and route nothing but the service paths to your server.
 Name its key, and only its key: "Machines that call your app: service keys" in
 [`docs/adopting-reference.md`](../adopting-reference.md) has the statement, and what you accept by running it.
 
+Then admit its tokens on the routes it calls, and only those, with `allowNoAudience` on `withServiceCaller` itself, not
+a wrapper of your own:
+
+```ts
+export const POST = withServiceCaller(
+    async ({ actor, identity }) => {
+        /* authorize, then act, as on any service route */
+    },
+    { allowNoAudience: true },
+)
+```
+
+A named key reaches no route that does not pass it: a token with no audience gets the same 401 there as any failure.
+The option is the route's, not the address's: where step 1 sends the old address to a route new callers also use, the
+named key's tokens are admitted at the new address too, which gives them nothing the old one does not.
+
 With an audience or without, a service token is not single-use: whoever captures one can use it until it
-expires, at most 15 minutes after it was issued, or 5 without an audience. Keep the old caller's tokens out of logs.
+expires, at most 15 minutes after it was issued, or 5 without an audience. A route can hold it to less, in seconds:
+`{ allowNoAudience: true, maxTokenAge: 120 }` for a caller whose tokens live a minute. Keep the old caller's tokens out
+of logs.
 
 ## What this cannot do
 

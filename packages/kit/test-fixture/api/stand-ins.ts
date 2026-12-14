@@ -4,7 +4,7 @@ import type { LlmPort } from '@sssb/kit/ports/llm'
 import type { StoragePort } from '@sssb/kit/ports/storage'
 import { refuseCrossSite } from '@sssb/kit/server-lib/cross-site'
 import type { PersonCredentialVerifier } from '@sssb/kit/server-lib/person-caller'
-import type { ServiceIdentity } from '@sssb/kit/service-auth/verify'
+import type { ServiceCallerOptions, ServiceIdentity } from '@sssb/kit/service-auth/verify'
 
 /**
  * STAND-INS for the fixture routes in this tree, which are scanned and never served (see ./dockets/route.ts).
@@ -90,11 +90,14 @@ const IDENTITY: ServiceIdentity = {
     orgSlug: 'wharf',
 }
 
-/** Verifies nothing; hands the handler the identity a verified service key would carry, as `ctx.identity`. */
-export const withServiceCaller =
-    (handler: (ctx: { identity: ServiceIdentity }) => Promise<Response>): ((request: Request) => Promise<Response>) =>
-    () =>
-        handler({ identity: IDENTITY })
+/**
+ * Verifies nothing; hands the handler the identity a verified service key would carry, as `ctx.identity`. Takes the
+ * options the real wrapper hands `verifyServiceCaller`, so a route can be scanned with them.
+ */
+export const withServiceCaller: (
+    handler: (ctx: { identity: ServiceIdentity }) => Promise<Response>,
+    options?: ServiceCallerOptions,
+) => (request: Request) => Promise<Response> = (handler) => () => handler({ identity: IDENTITY })
 
 /**
  * The app's error-mapping wrapper, reduced to what the scan reads in it: the cross-site guard first, its refusal

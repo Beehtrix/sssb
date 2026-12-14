@@ -2166,7 +2166,9 @@ class Reach {
      * per request, only the functions handed to it run (a nested wrapper's, too: `withA(withB(fn))`). The wrapper
      * is what Next calls, and is trusted to carry their failure to Next (see the header). A wrapper declared in
      * this file is not: the scan can read it, but does not follow a function through its parameter, so what it
-     * is handed counts for nothing, and so does what a wrapper inside it is handed.
+     * is handed counts for nothing, and so does what a wrapper inside it is handed. `withServiceCaller` runs only its
+     * first argument; the second is SSSB's options (`verifyServiceCaller`'s), so nothing there counts, a function or a
+     * call included (safeinsights/sssb#735).
      */
     wrapped(call: ts.CallExpression, outcome: Outcome = HANDLER_OUTCOME): void {
         const own = this.isSameFile(call.expression) ? NEVER : outcome
@@ -2176,7 +2178,7 @@ class Reach {
             if (service) this.serviceHanded.add(fn)
             this.invoke(fn, own)
         }
-        for (const argument of call.arguments) {
+        for (const argument of service ? call.arguments.slice(0, 1) : call.arguments) {
             const a = unwrap(argument)
             if (isFunctionLiteral(a)) handedTo(a)
             else if (ts.isCallExpression(a)) this.wrapped(a, own)
