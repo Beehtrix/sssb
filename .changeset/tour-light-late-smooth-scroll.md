@@ -17,7 +17,8 @@ target there, as it already did for a scroll still under way at its time limit.
 
 The light's hole also ends at the top of a footer the app pins above the tour bar. A lit target taller than the room
 above such a footer used to take the footer into the hole, lit at full brightness inside the halo as if it were part of
-the step; now the footer stays dimmed, and the halo rounds the hole's foot there.
+the step; now the footer stays dimmed, and the halo rounds the hole's foot there. A target painted over the footer
+(a menu that opens over it), or wholly under it, keeps its whole hole.
 
 **Now deletable.** Code that makes an app's sticky footer static while a tour runs, so the light's hole does not take
 it in.

@@ -205,7 +205,7 @@ export function bottomInset(target: Element): number {
 
 /**
  * The top of the highest footer an app pins over `target` just above the tour bar (as `bottomInset` finds them), or
- * Infinity when there is none. The light ends its hole there (safeinsights/sssb#745), so a tall target's hole does not
+ * Infinity when there is none, or when the target is painted over it where they meet (`paintedOverAt`). The light ends its hole there (safeinsights/sssb#745), so a tall target's hole does not
  * take the footer in.
  */
 export function footerTop(target: Element): number {

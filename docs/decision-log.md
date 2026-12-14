@@ -15150,8 +15150,8 @@ with a miss on a slow machine: `reveal.ts`'s `settle()` treated a smooth scroll 
 or not, so two still frames before a late start answered "rested", `moveInto` skipped its jump, and the target was judged
 below the fold (`(under the tour bar)`). Reproduced on the showcase's light-first step under a CDP CPU throttle: the
 light's smooth scroll showed its first movement after about 25 ms unthrottled, 50 ms at 6x, 100 ms at 10x, 260 ms at 20x
-and 410 ms at 30x (always the second or third frame), and the step missed the card at 20x and 30x every time, and in 12
-of 20 runs at 10x.
+and 410 ms at 30x (always the second or third frame). The step missed the card in every run at 20x (5 of 5) and at 30x
+(1 of 1), and in 12 of 20 runs at 10x.
 
 - **The settle rule, not a longer bound.** A smooth scroll counts as started only once the target has moved; before
   that, neither still frames nor a `scrollend` is rest. One that has not moved within `SMOOTH_START_MS` answers "not at
@@ -15174,7 +15174,8 @@ of 20 runs at 10x.
     - Rejected: committing 6x and 10x cases. 6x passed on the old rule, so it guards nothing, and 20x reproduces on
       every run.
 - **Sizes**, measured at fd40226d plus this change: the showcase's demo 1149854 before and 1149909 after (+55 bytes), the
-  starter's 970072 both times. Both budgets stay.
+  starter's 970072 both times. With #745 (next entry), at 329c7435: the showcase's 1150059 before and 1150482 after
+  (+423 bytes), the starter's 970072 both times. Both budgets stay.
 
 ## A tour's press lands early in a script; a replay types at once (2026-12-14, `tour-changes/s3-press-type`)
 
@@ -15253,17 +15254,25 @@ the footer into the spotlight's hole: the hole was the target's rect, padded, wh
     - Rejected: clipping at `bottomInset` as the issue proposed. That would also cut the hole at the bar's top, moving
       the halo's foot from under the bar to its edge, and at a scroll padding, dimming a part of the target in view.
 - **The issue's premise was half right.** It says the hole's top is already clipped to `topInset`; it is not. A sticky
-  header over a tall lit target is lit the same way. Left as a follow-up, so this change stays the footer.
+  header over a tall lit target is lit the same way. Left as safeinsights/sssb#751, so this change stays the footer.
 - **The halo rounds the clipped foot**, as it rounds every corner of the hole (the issue's open question). Running it flat
   to say the target goes on would need a second shape for the ring.
-- **The lookup is cached per target.** `footerTop` hit-tests the page (two rows of three points) and walks styles, and the
+- **The lookup is cached per target.** `footerTop` hit-tests the page (two rows of three points, and one point where a footer
+  meets the target) and walks styles, and the
   hole's frame loop runs every frame. The light looks again only when the target's rect changes, or every 250 ms while
   it stays put (a footer that appears while nothing moves).
 - **A target in the tour's own layers** (a card's content) keeps its full hole: those layers are painted over every
   app's footer.
 - **The spec** (`tour-footer-hole.spec.ts`, 390 by 844) checks the hole's geometry, not misses. At that width the
   Simulator's panel (360 by 844) stays over the page while a tour runs, so the light finds the lit card's middle covered:
-  filed as a follow-up.
+  filed as safeinsights/sssb#750.
+- **From the second review round:** a target painted over the footer where they meet (a menu portaled above it, ending
+  in the footer's band, short of the rows the footer is probed on) is not clipped, and nor is one wholly under the footer,
+  whose hole cut to nothing would leave the halo as a glowing line across it.
+    - Left: a footer is counted when it runs under at least half of what shows of the target (`bottomInset`'s rule), and
+      the hole is cut across the target's whole width. A footer under only the main column of a target that also spans a
+      side panel dims the side panel's foot too. Rejected: a stricter width rule for the hole alone, which would make
+      the light and the reveal disagree about the same footer.
 - **From the review of #734:** a `scrollend` now counts once the target has moved by then, though no frame saw it move (a
   short scroll between two slow frames), and a jump settles from where it lands, so it rests a frame sooner. Left: a
   smooth reveal that cannot move its target now waits 500 ms before its jump, and the driver's `revealFor` makes up to

@@ -11,9 +11,10 @@ import { expectNoMisses, onStep, runTo, startTour } from './support/tours'
  * for the light to settle instead, so the card ends in view and nothing is recorded as missed.
  *
  * On a loaded machine the light's smooth scroll can start late (safeinsights/sssb#734): the step runs once more under a
- * CPU throttle, where Chromium shows the scroll's first movement after 200 to 400 ms, and the reveal must neither take
- * the still frames before it for rest nor wait for it past its start bound. `TOUR_CPU_THROTTLE=<rate>` runs every case
- * under that throttle instead, to repeat the spec at another rate (`--repeat-each`).
+ * 20x CPU throttle, where Chromium showed the scroll's first movement after about 200 to 270 ms on a fast laptop, and
+ * the reveal must neither take the still frames before it for rest nor wait for it past its start bound.
+ * `TOUR_CPU_THROTTLE=<rate>` runs both paces under that throttle instead, to repeat the spec at another rate
+ * (`--repeat-each`).
  */
 
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`

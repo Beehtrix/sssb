@@ -14,9 +14,10 @@ import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
  * `useSpotlight` is the engine's effect: it finds the target and asks for it to be lit. `SpotlightScrim` is the light
  * itself, ONE element the overlay keeps mounted while a tour runs: a dim over the whole page with a hole cut where the
  * target is (`clip-path`), and a halo, the hole's own ring, around it. The hole follows the target's live rect every
- * frame, and ends at the top of a footer the app pins over it (safeinsights/sssb#745): a target taller than the room above
- * the footer is lit only where it shows, and the footer stays dimmed. Nothing about the app is restyled and nothing is lifted, so a target inside a stacking context of its own (a
- * modal, a sticky header, a transformed card) is never under the dim: the dim simply is not there.
+ * frame, and ends at the top of a footer the app pins over it (safeinsights/sssb#745): a target taller than the room
+ * above the footer is lit only where it shows, and the footer stays dimmed. A target painted over the footer, or wholly
+ * under it, keeps its whole hole. Nothing about the app is restyled and nothing is lifted, so a target inside a stacking
+ * context of its own (a modal, a sticky header, a transformed card) is never under the dim: the dim simply is not there.
  *
  * MOTION. Moving the light from one target to the next FADES: the hole fades out, the new target is revealed (./reveal.ts:
  * scrolled to only if it needs to be, and settled), and the hole fades in on it, so no frame shows a flash and none shows
@@ -221,9 +222,9 @@ const FOOTER_RECHECK_MS = 250
 const footers = new WeakMap<Element, { key: string; at: number; top: number }>()
 
 /**
- * The top of the footer an app pins over `el` (Infinity with none, and for the tour's own layers): looked up again when the target moves or resizes, and
- * every `FOOTER_RECHECK_MS` while it stays put. The lookup hit-tests the page, so the hole's frame loop does not run it
- * every frame.
+ * The top of the footer an app pins over `el` (`footerTop`; Infinity with none, and for the tour's own layers): looked
+ * up again when the target moves or resizes, and every `FOOTER_RECHECK_MS` while it stays put. The lookup hit-tests the
+ * page, so the hole's frame loop runs it only on those frames, not on every one.
  */
 function footerOver(el: Element, r: DOMRect): number {
     // The tour's own controls (a card's content, the bar) are painted over every app's footer.
