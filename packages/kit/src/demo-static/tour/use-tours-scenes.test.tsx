@@ -610,7 +610,7 @@ describe('startTour and useCanStartTour (safeinsights/sssb#620)', () => {
         expect(started).toBe(true)
         expect(byTestId('tour-intro')).not.toBeNull()
 
-        unmount()
+        act(unmount)
         expect(startTour('opening')).toBe(false)
     })
 })
