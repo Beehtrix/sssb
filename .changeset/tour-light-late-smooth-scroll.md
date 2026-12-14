@@ -14,3 +14,8 @@ scroll, judge the target where it still was, below the fold, and record it as mi
 the target came into view a moment later. A smooth scroll now counts as started only once the target has moved. One
 that shows no movement within half a second is not waited for: the tour jumps to where it was going and judges the
 target there, as it already did for a scroll still under way at its time limit.
+
+The light's hole also ends at the top of a footer the app pins above the tour bar. A lit target taller than the room
+above such a footer used to take the footer into the hole, lit at full brightness inside the halo as if it were part of
+the step; now the footer stays dimmed, and the halo rounds the hole's foot there. An app that made its footer static
+while a tour runs in small windows, to avoid this, no longer needs to.

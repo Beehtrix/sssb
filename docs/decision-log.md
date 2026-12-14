@@ -15212,3 +15212,32 @@ until the slices that own them move them onto it. Specs only: nothing ships, no 
 - **Gate probe.** With a bogus selector in the ticket tour's Dashboard click (a scratch commit, reverted by the next one),
   `tours.spec.ts` fails with `1 miss(es): Not found (click): [data-testid="nav-dashboard-bogus"]` in its message, with the
   problems off at the start; reverted, it passes. Both commits are in the PR.
+
+## The light's hole ends at an app's pinned footer (2026-12-14, `tour-changes/s4-light-settle`)
+
+safeinsights/sssb#745, added to S4 by the manager. A lit target taller than the room above an app's sticky footer took
+the footer into the spotlight's hole: the hole was the target's rect, padded, whatever lay over it.
+
+- **The hole's foot is the top of the footer `reveal.ts` already finds** (`footerTop`, split out of `bottomInset`, which
+  now takes the lowest of it, the bar and the root's scroll padding). Only a painted footer clips the hole: not the bar,
+  which is painted over the dim anyway, nor `scroll-padding-bottom`, which hides nothing, so a target under the bar
+  keeps the hole it had.
+    - Rejected: clipping at `bottomInset` as the issue proposed. That would also cut the hole at the bar's top, moving
+      the halo's foot from under the bar to its edge, and at a scroll padding, dimming a part of the target in view.
+- **The issue's premise was half right.** It says the hole's top is already clipped to `topInset`; it is not. A sticky
+  header over a tall lit target is lit the same way. Left as a follow-up, so this change stays the footer.
+- **The halo rounds the clipped foot**, as it rounds every corner of the hole (the issue's open question). Running it flat
+  to say the target goes on would need a second shape for the ring.
+- **The lookup is cached per target.** `footerTop` hit-tests the page (two rows of three points) and walks styles, and the
+  hole's frame loop runs every frame. The light looks again only when the target's rect changes, or every 250 ms while
+  it stays put (a footer that appears while nothing moves).
+- **A target in the tour's own layers** (a card's content) keeps its full hole: those layers are painted over every
+  app's footer.
+- **The spec** (`tour-footer-hole.spec.ts`, 390 by 844) checks the hole's geometry, not misses. At that width the
+  Simulator's panel (360 by 844) stays over the page while a tour runs, so the light finds the lit card's middle covered:
+  filed as a follow-up.
+- **From the review of #734:** a `scrollend` now counts once the target has moved by then, though no frame saw it move (a
+  short scroll between two slow frames), and a jump settles from where it lands, so it rests a frame sooner. Left: a
+  smooth reveal that cannot move its target now waits 500 ms before its jump, and the driver's `revealFor` makes up to
+  five such reveals before it records the miss, about 1.75 s more on a path that ends in a miss anyway. Passing
+  `instant` for its retries would bring the old timing back, but `driver.ts` is S3's.
