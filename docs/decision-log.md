@@ -14487,5 +14487,5 @@ page. Decided here:
   which a query of the app's own would break.
 - **`partProps` is exported now that `AppHeader` uses it**, with no change to what the header renders: its tests pass
   unchanged.
-- **Sizes.** Showcase's static demo 1,138,014 of 1,161,000 bytes (+451 over the base's 1,137,563), the starter's
-  1,040,971 of 1,130,000 (+448 over 1,040,523). No budget raised.
+- **Sizes.** Showcase's static demo 1,138,437 of 1,161,000 bytes (+874 over the base's 1,137,563), the starter's
+  1,041,379 of 1,130,000 (+856 over 1,040,523). No budget raised.
