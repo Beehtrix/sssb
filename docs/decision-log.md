@@ -14547,16 +14547,28 @@ the target into view. The issue had not been reproduced when the plan was writte
 Decisions:
 
 - **The script waits for the light to settle, rather than the engine revealing the target first** (the plan's decision
-  4). `spotlight.tsx` exposes `lightSettled(target)`. It resolves once the light's reveal has come to rest, it has faded
-  in and its check has run, or it found the target hidden. It also resolves at once when the light has already settled
-  on that element, and as soon as the light goes out or moves to another element before it settles. `goto` chains it
-  into the step's `ready` when the step lights first. One reveal then serves both: the control inside the target is in
-  view. Rejected: the engine revealing the target before the light and the script, which would be a third reveal of the
-  same element and would still race the light's own.
-- **The wait is capped** by `lightSettleCapMs()`: the light's own wait for its target, its fade out and in, and two
-  scroll settles (a reveal may make a second move). A light that never shows, with no scrim mounted, then holds the
-  script up only that long. The light is keyed by element, so a target the app replaced between `goto` and the light's
-  first poll also falls back to the cap. Rejected: keying the wait by selector, which `LightRequest` does not carry.
+  4). `spotlight.tsx` exposes `lightSettled(selector, capMs)`. It resolves once the light has settled on what the
+  selector finds now (its first match, as the light's own poll lights): the light's reveal has come to rest, it has faded
+  in and its check has run, or it found the target hidden. It resolves at once when the light has already settled there.
+  `goto` chains it into the step's `ready` when the step lights first and has a script to run. One reveal then serves
+  both: the control inside the target is in view. Rejected: the engine revealing the target before the light and the
+  script, which would be a third reveal of the same element and would still race the light's own.
+- **Keyed by selector, not by element.** Review found that keying by the element `goto` saw made the script sit out the
+  whole cap when the app replaced the node before the light's first poll, and left the waiter behind. Matching any
+  element the selector matches let a previous step's light, settled on another match, answer at once. So it compares
+  with `document.querySelector(selector)`, which is what the light lights.
+- **The wait has its own cap**, `lightSettleCapMs()`: the light's wait for its target, its fade out and in, and two
+  scroll settles (a reveal may make a second move). When it runs out, the waiter resolves and is forgotten. A light that
+  never shows (no scrim mounted, its target never there) then holds the script up only that long. Rejected: releasing
+  waiters when the light goes out or moves on, which let a selector change between two steps on the same element
+  release the wait before the new light had scrolled; `goto`'s run token already ignores a wait whose step has gone.
+- **Next cuts the wait short.** Review found that a Next pressed during the wait skipped the step's script: it was not
+  yet driving, so Next did not fast-forward it, and the step moved on. `goto` keeps the wait (`entryWaitRef`: its token,
+  a way to cut it short, and `ready`). Next cuts it short and awaits `ready`. By then `goto`'s `.then` has called
+  `runScript`, which counts itself driving before its first wait, so Next fast-forwards it, as it would a script under
+  way.
+- **A step with nothing left to run does not wait**: there is no script to race the light. Waiting there only delayed
+  the step's settling (its place in the resume marker) until the light was up.
 - **What changes for a viewer**: on a light-first step the script now starts after the light is up, never during its
   fade or scroll. At Fast both are near-instant, so nothing visible changes there.
 

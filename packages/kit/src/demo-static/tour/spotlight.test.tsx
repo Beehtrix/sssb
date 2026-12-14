@@ -433,7 +433,7 @@ describe('the light settles (safeinsights/sssb#668)', () => {
         expect(settled.done).toBe(true)
     })
 
-    it('gives up at its cap when the light never settles, and forgets the waiter', async () => {
+    it('gives up at its cap when the light never settles', async () => {
         setDriverSpeed(1)
         await mountScrim()
         const slow = placed(() => rectOf(1600, 60), { 'data-testid': 'slow' })
@@ -497,7 +497,7 @@ describe('the light settles (safeinsights/sssb#668)', () => {
         expect(report).toHaveBeenCalledWith('hidden')
     })
 
-    it('never settles with no scrim to show the light: the cap is what ends the wait', async () => {
+    it('never settles with no scrim to show the light, so the cap must end the wait', async () => {
         const target = placed(() => rectOf(120, 60), { 'data-testid': 'unshown' })
         const settled = tracked(lightSettled('[data-testid="unshown"]', 300))
         lightTarget(target, vi.fn())
