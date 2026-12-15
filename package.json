@@ -47,6 +47,7 @@
         "pack-and-consume": "node scripts/pack-and-consume.mjs"
     },
     "dependencies": {
+        "@electric-sql/pglite": "^0.6.3",
         "@mantine/core": "^9.8.2",
         "@mantine/hooks": "^9.8.2",
         "@sssb/kit": "workspace:*",
