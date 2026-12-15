@@ -16130,6 +16130,7 @@ recorded (<error name>)`, the id and the error's name only, since a handler's me
   `Message-Id` form field, if the form carries one; two, or none, is null. Which of them a live Mailgun route posts is
   unverified. The cutover row `email-inbound` now checks that a
   live route's form carries it and that a redelivery answers `duplicate: true`.
+
 ## A test that seeds hundreds of invitations writes the fake's store once (2026-12-15, `fix/unit-flake-752`)
 
 `account-methods.test.ts`'s "revokes every pending invitation ... past one page" timed out at 30 s once on CI
