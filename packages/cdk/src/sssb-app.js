@@ -81,7 +81,7 @@ export const SERVER_PLACEHOLDER_DIR = path.join(HERE, 'assets/placeholder-lambda
  * Since the key never changes, an account that already holds the object keeps it (CDK uploads an asset only when its
  * key is missing): the placeholder only has to let a first deploy create the function, which any of its versions does.
  */
-export const SERVER_PLACEHOLDER_ASSET_HASH = 'sssb-server-placeholder-v1'
+const SERVER_PLACEHOLDER_ASSET_HASH = 'sssb-server-placeholder-v1'
 
 /**
  * The placeholder as a Lambda `Code`, under its fixed hash.
