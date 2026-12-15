@@ -767,6 +767,10 @@ describe('the optional ports follow their switches, and a port switched off is a
             const { createRealPorts } = await import('./index')
             const ports = await createRealPorts(HOOKS)
             expect(codebuildArgs.last[3]).toBeUndefined()
+            // A blank secret, which the boot check reads as missing, is none either (round 2 of the review).
+            withStorage('s3', { WEBHOOK_SECRET: '', JOB_COMPLETION_TOKEN: 't.j.m' })
+            await (await createRealPorts(HOOKS)).db.getDb().destroy()
+            expect(codebuildArgs.last[3]).toBeUndefined()
             await expect(ports.erasureLogKey()).rejects.toThrow(/a CodeBuild job build holds no erasure log key/)
             await ports.db.getDb().destroy()
         })

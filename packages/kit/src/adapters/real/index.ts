@@ -322,8 +322,9 @@ export async function createRealPorts(hooks: RealPortsHooks = {}): Promise<RealP
                   need('JOBS_CODEBUILD_PROJECT'),
                   need('AWS_REGION'),
                   db,
-                  // Absent only in a job build, which starts no build (`JOB_BUILD_WAIVED`).
-                  env['WEBHOOK_SECRET'],
+                  // Absent (unset or blank, which `assertRealEnv` reads as missing) only in a job build, which starts no
+                  // build (`JOB_BUILD_WAIVED`).
+                  env['WEBHOOK_SECRET'] || undefined,
                   hooks.failLostJob,
               )
             : runner === 'in-process'
