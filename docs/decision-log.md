@@ -15837,6 +15837,7 @@ a deployment prints is unchanged unless it said nothing anyone acts on.
   warning in every CI job (safeinsights/sssb#777). **Left as intended:** the fake-adapter banner of an `E2E_BUILD`
   build (a safety warning, printed each time the build loads `@sssb/kit/adapters/index`, 24 times in the starter's),
   `sssb doctor`'s and `sssb check-e2e`'s labelled lines, and the coverage summary.
+
 ## A session's person is judged only in their session's active org (2026-12-14, `fix/authorize-session-org`)
 
 safeinsights/sssb#377. `authorize(user, orgId, …)` and `abilityActorFromUser(user, orgId)` took the org as an argument
