@@ -2527,3 +2527,13 @@ now say so in their `AUTHORED — CUTOVER` headers. Their rows stay open.
 - **Next time, measure before raising.** This raise was not bisected. If the next branch to merge (int-layout's frame
   and sidebar) pushes it past this budget again, bisect the merges as the 2026-11-16 entry describes before raising it
   further.
+
+## White text on the primary color is not enough at shade 8 (2026-12-15, `fix/theme-primary-contrast`)
+
+- The early note above that tenant hues "must be chosen to pass at shade 8" is superseded: `getTenantTheme` now turns on
+  Mantine's `autoContrast` with `luminanceThreshold` at 1.05 / 4.5 - 0.05, the luminance above which white text falls
+  under 4.5:1, so every color gets AA text on a fill (`docs/decision-log.md`, 2026-12-15). Mantine's default threshold,
+  0.3, does not align with 4.5:1, which is what `preview-row.tsx`'s comment saw.
+- **A hover is a second fill.** Mantine's filled hover is the next shade darker (shade 8 to 9, but 9 to 8), with the
+  same text color as at rest, so a color just above the threshold (cyan, teal) can pass at rest and fail on hover.
+  Check both.

@@ -16070,3 +16070,42 @@ safeinsights/sssb#591, #549 and #753.
 - **#753**: the comments in `release.yml`, `.changeset/README.md` and `scripts/release.mjs` say four jobs, on pull
   requests into `main`, and name `release-dry-run-pack` for the publish dry run; `docs/runbooks/release-app.md` says
   what a skipped rehearsal shows.
+
+## Text on a filled control clears WCAG AA in every theme color (2026-12-15, `fix/theme-primary-contrast`)
+
+safeinsights/sssb#458: `getTenantTheme` fixed `primaryShade: 8` and white text, which is below 4.5:1 on cyan (4.35),
+teal (3.95), orange (3.58), green (3.45), lime (2.93) and yellow (2.48), the generated app's first tenant (teal)
+among them.
+
+- **Mantine's `autoContrast`, with `luminanceThreshold` at the AA crossover for white text** (1.05 / 4.5 - 0.05, about
+  0.1833). A fill at or below it keeps white text, which clears 4.5:1 there; one above it gets black text, whose ratio
+  is above 4.6 there. So every fill gets AA text, and white wherever white passes: the eight colors that passed keep
+  their look, and green, lime, yellow and orange take black text on their shade 8. It reaches Button, Badge,
+  ActionIcon and ThemeIcon through the variant resolver and Checkbox, Radio, Stepper, Pagination and Chip through
+  Mantine's contrast color, primary or named: the static demo's orange badge, white at 3.58, is black at 5.87 now.
+    - Rejected: Mantine's own threshold (0.3), as `preview-row.tsx`'s comment warns. It keeps white on green (3.45) and
+      orange (3.58).
+- **Cyan's and teal's dark end moves one step**: shade 8 is Mantine's 9, with white text (5.59, 5.00), and shade 9,
+  the hover, is that darkened by 0.1, as Mantine darkens a hover of a color outside the palette. Both are just above the
+  threshold at shade 8, so take black text there (4.83, 5.32), and Mantine keeps the text color on hover, where shade
+  9 is too dark for black (3.76, 4.20). Moving the palette rather than the shade keeps
+  `primaryShade` 8 for every color, so a named color's fills do not change with the tenant's primary. As a side
+  effect, cyan and teal as link, outline, light and subtle text now clear 4.5:1 too (5.00 to 6.51).
+    - Rejected: `primaryShade` 7 for those two, with black text (6.12, 6.74; hover 4.83, 5.32). It changes every named
+      color's fill in a cyan or teal theme, fails a named blue's hover there (4.18), and makes cyan and teal links,
+      already failing, worse (3.43, 3.12).
+    - Rejected: `primaryShade` 9 for those two. Mantine's hover for shade 9 is shade 8, white at 4.35 and 3.95.
+    - Rejected: a `variantColorResolver` that picks the hover. It is a function, which a server layout cannot hand to
+      the client `MantineProvider`, so every app's layout would need a client wrapper.
+    - Rejected: limiting the accepted colors. A deployment or a seed that names one would stop building.
+- **The test computes what Mantine renders**: `theme-contrast.test.ts` merges each theme as `MantineProvider` does,
+  takes the variant resolver's filled text, background and hover and Mantine's contrast color, resolves them through
+  the CSS variables `defaultCssVariablesResolver` writes, and holds every pair to 4.5:1: the primary for each of the
+  fourteen colors, and every named color in each theme. Against `primaryShade: 8` alone it fails the six primaries
+  with the issue's ratios; without the palette move it fails cyan and teal on hover; with the threshold at 0.3, green
+  and orange.
+- **Left**: green, lime, yellow and orange as text (a link, an outline, light or subtle button) on white or their own
+  light fill are below 4.5:1 (2.48 to 4.37); no shade of Mantine's palette for them passes on white. SSSB's screens
+  use the primary as text in `Anchor` links and `light` and `subtle` buttons. Filed as a follow-up.
+- **Size**: both static demos grow by 174 bytes (the showcase 1,162,213 of 1,194,000; the starter 971,004 of
+  1,070,000). No budget moves.
