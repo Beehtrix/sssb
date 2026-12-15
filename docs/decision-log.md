@@ -16070,3 +16070,27 @@ safeinsights/sssb#591, #549 and #753.
 - **#753**: the comments in `release.yml`, `.changeset/README.md` and `scripts/release.mjs` say four jobs, on pull
   requests into `main`, and name `release-dry-run-pack` for the publish dry run; `docs/runbooks/release-app.md` says
   what a skipped rehearsal shows.
+
+## Each notification kind's label and copy are a conformance check (2026-12-15, `feat/conformance-notification-kind-copy`)
+
+safeinsights/sssb#717: an app that registered a notification kind without its preferences label, or without a key its
+`appNotificationCopy` names, passed every gate, while the grid showed the raw key and the bell, the email and the SMS a
+missing message. The new unit check `notification-copy` asks each locale's composed catalog for both.
+
+- **The copy's keys are read by calling the copy function with a stand-in payload** (`standInPayload` in
+  `packages/kit/src/testing/conformance/notification-copy.ts`): every field it is asked for is the stand-in again, which
+  reads as the text `sample`, is `NaN` as a number, can be called, and is no promise. The app declares nothing more.
+    - Rejected: a seam export of sample payloads per kind. It is sound for every branch, but it asks every adopter for a
+      new export to keep a check most copy functions do not need, since the keys rarely depend on the payload.
+    - The limit, said in the guide and the plugin: a copy that picks a key by a payload's value is checked for the
+      branch the stand-in takes (`p.status === 'failed'` is false), and the other branches are the app's own tests'. A
+      copy that throws for the stand-in fails the check by name, and can be opted out of with a reason.
+- **`kindLabelKey` and `kindLabelPath` moved from the grid to `@sssb/kit/core/notifications`**, exported, so the grid and
+  the check call one function. Rejected: a copy of the derivation in the check, which could drift from the screen.
+- **The framework's own kinds are held by the kit's test**, not by the check: their catalog is the kit's, so every app
+  would re-prove the same thing. `notification-copy.test.ts` asks the framework catalog (en and es) for each framework
+  kind's label and copy over every payload that names other keys (a failed job, one that retried, each stuck erasure's
+  cause), typed by kind, so a framework kind added without its payloads fails to compile.
+- **Probes, each seen red then restored:** the fixture's Spanish `kindDocketFlagged` removed (the kit's run of the suite
+  fails the label test); the showcase's English `smsTicketAssigned` removed (its suite fails the copy test); the kit's
+  Spanish `bodyJobFailedAfterAttempts` removed (the framework test fails).
