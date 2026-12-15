@@ -177,7 +177,7 @@ export function TourEmailCard({
     const timeZone = useDisplayTimeZone()
     const words = useMemo(() => emailText(email.html), [email.html])
     const frameDocument = useMemo(() => emailFrameDocument(email.html, newNonce()), [email.html])
-    const fit = useEmailFit(email.html)
+    const { frameRef, boxRef, layoutWidth, scale, height } = useEmailFit(email.html)
     return (
         <TourDialog
             testId="tour-stage-email"
@@ -213,7 +213,7 @@ export function TourEmailCard({
                 {words}
             </div>
             <div
-                ref={fit.boxRef}
+                ref={boxRef}
                 data-testid="tour-stage-email-box"
                 style={{
                     position: 'relative',
@@ -221,13 +221,13 @@ export function TourEmailCard({
                     // It fills the panel's room (the card takes the room above the bar, ./tour-stage.tsx `fill`), from a
                     // floor of 160 px, and grows to the whole body, so the panel's own scroll reaches its end: the frame
                     // takes no wheel or touch (safeinsights/sssb#677, #761).
-                    flex: `1 0 ${Math.max(160, fit.height ?? 0)}px`,
+                    flex: `1 0 ${Math.max(160, height ?? 0)}px`,
                     borderRadius: 8,
                     background: '#fff',
                 }}
             >
                 <iframe
-                    ref={fit.frameRef}
+                    ref={frameRef}
                     srcDoc={frameDocument}
                     // An opaque origin, as the Simulator's mail pane gives caught email: scripts are allowed only so the
                     // card's own can report the body's size, and the document's policy runs no other.
@@ -245,9 +245,9 @@ export function TourEmailCard({
                         left: 0,
                         // A body laid out wider than the panel keeps its layout, scaled down to the panel's width; its
                         // frame is then taller in its own pixels, so that it still reaches the box's foot once scaled.
-                        width: fit.layoutWidth === null ? '100%' : `${fit.layoutWidth}px`,
-                        height: `${100 / fit.scale}%`,
-                        transform: fit.scale < 1 ? `scale(${fit.scale})` : undefined,
+                        width: layoutWidth === null ? '100%' : `${layoutWidth}px`,
+                        height: `${100 / scale}%`,
+                        transform: scale < 1 ? `scale(${scale})` : undefined,
                         transformOrigin: '0 0',
                         border: 0,
                         background: '#fff',

@@ -2354,6 +2354,7 @@ export function useTours(
             carryMarker(marker)
             resumeAt(marker)
         }
+        const unloadWaits = unloadWaitsRef.current
         return () => {
             // Unmounted: nothing this engine started may drive again. The resume marker stays, so the engine that
             // mounts next (a remounted host) resumes the step.
@@ -2373,8 +2374,8 @@ export function useTours(
             // idled must not take the speed from the one driving now).
             if (held) restoreSpeed()
             // A wait for this page to unload sets state when it ends: it ends with the engine instead.
-            for (const wait of unloadWaitsRef.current) window.clearTimeout(wait)
-            unloadWaitsRef.current.clear()
+            for (const wait of unloadWaits) window.clearTimeout(wait)
+            unloadWaits.clear()
         }
         // Intentionally mount-only.
         // eslint-disable-next-line react-hooks/exhaustive-deps
