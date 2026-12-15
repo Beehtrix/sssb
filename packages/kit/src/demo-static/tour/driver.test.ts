@@ -1,6 +1,15 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TourAction, TourMiss } from './contracts'
-import { CARD_EXIT_CAP_MS, CURSOR_ID, CURSOR_RING_ID, holdCursorFor, requestFastForward, runScript } from './driver'
+import {
+    CARD_EXIT_CAP_MS,
+    CURSOR_ID,
+    CURSOR_RING_ID,
+    holdCursorFor,
+    nextLook,
+    requestFastForward,
+    runScript,
+    withinDeadline,
+} from './driver'
 import { setDriverSpeed } from './pace'
 
 /**
@@ -31,6 +40,7 @@ function placed(where: () => DOMRect, attrs: Record<string, string> = {}, tag = 
 }
 
 const viewport = () => window.innerHeight
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function setUp() {
     setDriverSpeed(0.02)
@@ -542,5 +552,57 @@ describe('the cursor and a card that is leaving (safeinsights/sssb#674)', () => 
     it('waits no longer than its cap, whatever a hold asks', async () => {
         // The script's first pause, then the move's wait, capped, then the rest and the press.
         expect(await pressedAfterHold(60_000)).toBe(350 + CARD_EXIT_CAP_MS + 650 + 120)
+    })
+})
+
+describe("a replay's looks (safeinsights/sssb#768)", () => {
+    /** Which settles first: the look, or a timer of `ms`. */
+    async function firstOf(look: Promise<void>, ms: number): Promise<'look' | 'timer'> {
+        return Promise.race([look.then(() => 'look' as const), sleep(ms).then(() => 'timer' as const)])
+    }
+
+    it('ends a look at the page’s next change during a replay, and waits the poll at a viewer’s speed', async () => {
+        setDriverSpeed(0.001)
+        const replayed = nextLook()
+        document.body.append(document.createElement('div'))
+        expect(await firstOf(replayed, 30)).toBe('look')
+
+        setDriverSpeed(0.02)
+        const watched = nextLook()
+        document.body.append(document.createElement('div'))
+        expect(await firstOf(watched, 30)).toBe('timer')
+        await watched
+    })
+
+    it('ends a look during a replay once the read it waits for settles, and answers a read at once', async () => {
+        setDriverSpeed(0.001)
+        let answer: (value: string) => void = () => undefined
+        const read = new Promise<string>((resolve) => {
+            answer = resolve
+        })
+        const look = nextLook(read)
+        answer('done')
+        expect(await firstOf(look, 30)).toBe('look')
+        // A read that has answered already costs no poll.
+        expect(
+            await firstOf(
+                withinDeadline(Promise.resolve(7)).then(() => undefined),
+                30,
+            ),
+        ).toBe('look')
+    })
+
+    it('still ends a replay look by the poll when nothing changes, and lets its observer go', async () => {
+        setDriverSpeed(0.001)
+        const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect')
+        try {
+            await nextLook()
+            expect(disconnect).toHaveBeenCalledTimes(1)
+            await nextLook(Promise.resolve())
+            document.body.append(document.createElement('div'))
+            expect(disconnect).toHaveBeenCalledTimes(2)
+        } finally {
+            disconnect.mockRestore()
+        }
     })
 })

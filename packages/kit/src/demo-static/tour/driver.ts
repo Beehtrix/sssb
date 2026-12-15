@@ -132,6 +132,36 @@ const CARD_POLL_MS = 250
 /** A real-time wait, immune to the speed control — used only for polling the DOM. */
 const realSleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/**
+ * One wait between two looks at something the tour waits for: a target, a text, a host's answer (safeinsights/sssb#768).
+ * At a viewer's speed it is the `POLL_MS` poll, as it always was. During a replay nothing is paced and a poll is only
+ * delay, which Back paid on every look, so the wait ends at the page's next change instead (a mutation anywhere in the
+ * document), or once `also` settles (the read being waited for), with `POLL_MS` as the backstop for what no mutation
+ * shows. Its observer is let go as it ends, and it always ends: by `POLL_MS` at the latest.
+ */
+export function nextLook(also?: Promise<unknown>): Promise<void> {
+    if (!replaying() || typeof MutationObserver !== 'function') return realSleep(POLL_MS).then(() => undefined)
+    return new Promise<void>((resolve) => {
+        let done = false
+        const finish = () => {
+            if (done) return
+            done = true
+            observer.disconnect()
+            clearTimeout(timer)
+            resolve()
+        }
+        const observer = new MutationObserver(finish)
+        observer.observe(document.documentElement, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            characterData: true,
+        })
+        const timer = setTimeout(finish, POLL_MS)
+        also?.then(finish, finish)
+    })
+}
+
 // The click guard's prompt is up ("You're in a guided tour"): the script holds where it is, so the ghost neither
 // clicks nor pulls focus out of the prompt while the viewer is being asked.
 let paused = false
@@ -195,7 +225,7 @@ export async function withinDeadline<T>(
     )
     let deadline = Date.now() + timeoutMs
     while (outcome === undefined && Date.now() <= deadline) {
-        await realSleep(POLL_MS)
+        await nextLook(read)
         deadline += await holdWhilePaused()
     }
     return outcome ?? null
@@ -267,7 +297,7 @@ async function waitFor(ctx: ScriptContext, selector: string, timeoutMs: number):
         const el = query(selector)
         if (el) return el
         if (!ctx.alive() || Date.now() > deadline) return null
-        await realSleep(POLL_MS)
+        await nextLook()
         deadline += await holdWhilePaused()
     }
 }
@@ -551,7 +581,9 @@ async function showCardAction(ctx: ScriptContext, action: string, target: string
  * a character at a time, so a viewer sees a field that loads as you type at work.
  */
 const REPLAY_BELOW = 0.01
-const typesAtOnce = () => fastForwarding || driverSpeed() < REPLAY_BELOW
+/** Whether the speed is a replay's (Back, safeinsights/sssb#614): nothing is paced, and nobody watches. */
+const replaying = () => driverSpeed() < REPLAY_BELOW
+const typesAtOnce = () => fastForwarding || replaying()
 
 async function typeAction(ctx: ScriptContext, selector: string, text: string) {
     const el = await moveTo(ctx, 'type', selector)
@@ -635,7 +667,7 @@ async function expectTextAction(ctx: ScriptContext, selector: string, needle: st
             ctx.miss('expectText', `${selector} — ${needle}`)
             return
         }
-        await realSleep(POLL_MS)
+        await nextLook()
         deadline += await holdWhilePaused()
     }
 }

@@ -28,6 +28,7 @@ import {
     hideCursor,
     holdCursorFor,
     isDriving,
+    nextLook,
     pendingStart,
     reclaimDriver,
     releaseDriver,
@@ -405,10 +406,10 @@ function documentOf(href: string): string {
 /** A real-time wait, whatever the driver's speed. */
 const sleepReal = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** Wait until `done` answers true, looking every 60 ms, for `ms` at most (real time). */
+/** Wait until `done` answers true, looking again at each of the driver's looks (`nextLook`), for `ms` at most (real time). */
 async function waitUntil(done: () => boolean, ms: number): Promise<void> {
     const until = Date.now() + ms
-    while (!done() && Date.now() < until) await sleepReal(60)
+    while (!done() && Date.now() < until) await nextLook()
 }
 
 function readResumeMarker(): ResumeMarker | null {
@@ -1827,7 +1828,7 @@ export function useTours(
         // cancelled script leaves a half-typed form on screen, which reads as a bug.
         if (isDriving()) {
             requestFastForward()
-            while (isDriving()) await new Promise((resolve) => setTimeout(resolve, 60))
+            while (isDriving()) await nextLook()
         }
         if (runTokenRef.current !== token) return
         // The step's card comes down on Next, before the advance changes the world under it. A switch scene stays up, no
