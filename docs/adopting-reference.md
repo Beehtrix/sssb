@@ -648,8 +648,8 @@ in your own catalog names your product in the badge. The frame never scrolls: wh
 the panel scrolls inside it. The email card also takes `show: { sent: false, banner: false }` to drop its Sent time and
 its "simulated email" banner, and prints To (and From) as `Name <address>`; its body fills its panel, grows to the
 whole of a longer email (the panel scrolls), and a layout wider than the panel is scaled down to fit it. A script the card
-adds to the email's frame reports the body's size, and the frame's own policy runs no other: a host page whose
-Content-Security-Policy refuses inline scripts, which the frame inherits, keeps the plain fill. The frames are
+adds to the email's frame reports the body's size, under a policy that runs none of the email's scripts: a host page
+whose Content-Security-Policy refuses inline scripts, which the frame inherits, keeps the plain fill. The frames are
 theme tokens, which you set in your own stylesheet on `:root` without `!important`: `--sssb-tour-frame-bg` (the plain
 frame) with `--sssb-tour-frame-label-fg` (its label), and `--sssb-tour-outside-frame-bg` (the outside frame, stripes by
 default) with `--sssb-tour-outside-badge-bg` and `--sssb-tour-outside-badge-fg` (its badge); the two frame backgrounds
