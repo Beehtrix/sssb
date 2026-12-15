@@ -30,6 +30,8 @@ function run({
     const sent = []
     /** @type {number[]} */
     const waits = []
+    /** @type {string[]} */
+    const logged = []
     const result = tick({
         readSecret: async () => secret,
         invoke: async (payload) => {
@@ -46,8 +48,9 @@ function run({
         sleep: async (ms) => {
             waits.push(ms)
         },
+        log: (line) => logged.push(line),
     })
-    return { result, sent, waits }
+    return { result, sent, waits, logged }
 }
 
 describe('the scheduled tick', () => {
@@ -106,6 +109,9 @@ describe('the scheduled tick', () => {
         await expect(retried.result).resolves.toBe('{"ok":true,"spawned":1}')
         expect(retried.sent).toHaveLength(2)
         expect(retried.waits).toEqual([5_000])
+        expect(retried.logged).toEqual([
+            'scheduled tick: the cron route answered 503, trying again in 5 s: {"ok":false,"error":"tick-incomplete"}',
+        ])
 
         const twice = run({ answers: [busy, busy] })
         await expect(twice.result).rejects.toThrow(/the cron route answered 503: .*tick-incomplete/)
@@ -159,10 +165,13 @@ describe('the scheduled tick', () => {
                 Payload: new TextEncoder().encode(JSON.stringify({ statusCode: 200, body: '{"ok":true}' })),
             })),
         }
+        /** @type {string[]} */
+        const logged = []
         await handler(
             {},
             { awsRequestId: 'req-9' },
             {
+                log: (line) => logged.push(line),
                 sdk: async (name) => modules[name],
                 env: {
                     [TICK_ENV.webhookSecretArn]: 'arn:secret',
@@ -177,5 +186,6 @@ describe('the scheduled tick', () => {
         const event = JSON.parse(sent[1]?.input.Payload)
         expect(event.headers).toMatchObject({ 'x-sssb-webhook-secret': 's3cret', host: HOST })
         expect(event.requestContext.requestId).toBe('req-9')
+        expect(logged).toEqual(['scheduled tick: {"ok":true}'])
     })
 })

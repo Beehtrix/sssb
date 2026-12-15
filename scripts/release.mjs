@@ -388,11 +388,12 @@ function latestStableTag(root) {
 
 /**
  * The `plan` job's preparation. Commits nothing: the `push` job applies what this leaves, after
- * `verifyRelease` has checked it.
+ * `verifyRelease` has checked it. `changesetOutput` is where `changeset version` writes what it says: this process's
+ * stderr, in a release; `'pipe'` keeps it (a test's), and a failure's error message still carries its stderr.
  * @param {string} root
- * @param {{ allowDirty?: boolean, fetchImpl?: typeof fetch }} [options]
+ * @param {{ allowDirty?: boolean, fetchImpl?: typeof fetch, changesetOutput?: 2 | 'pipe' }} [options]
  */
-export async function prepare(root, { allowDirty = false, fetchImpl = fetch } = {}) {
+export async function prepare(root, { allowDirty = false, fetchImpl = fetch, changesetOutput = 2 } = {}) {
     if (!allowDirty) {
         const dirty = git(root, ['status', '--porcelain']).trim()
         if (dirty) throw new Error(`the tree has uncommitted changes, which a release commit would carry:\n${dirty}`)
@@ -488,7 +489,7 @@ export async function prepare(root, { allowDirty = false, fetchImpl = fetch } = 
     const changeset = fileURLToPath(import.meta.resolve('@changesets/cli/bin.js'))
     execFileSync(process.execPath, [changeset, 'version'], {
         cwd: root,
-        stdio: ['ignore', 2, 2],
+        stdio: ['ignore', changesetOutput, changesetOutput],
         env: {
             ...process.env,
             pnpm_config_verify_deps_before_run: 'false',

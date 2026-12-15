@@ -4,6 +4,6 @@
     "minTokens": 70,
     "minLines": 8,
     "threshold": 2,
-    "reporters": ["consoleFull"],
+    "reporters": ["console"],
     "gitignore": true
 }

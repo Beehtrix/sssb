@@ -320,13 +320,14 @@ export function knipJson(c) {
     })
 }
 
+// `console` names each clone's two places; `consoleFull` also printed both copies' code, every run, passing or not.
 export const JSCPD = formatJson({
     pattern: '{apps/*/src,packages/*/src}/**/*.{ts,tsx}',
     ignore: ['**/*.test.{ts,tsx}', '**/*.stories.tsx'],
     minTokens: 70,
     minLines: 8,
     threshold: 2,
-    reporters: ['consoleFull'],
+    reporters: ['console'],
     gitignore: true,
 })
 

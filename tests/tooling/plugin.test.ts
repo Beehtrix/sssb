@@ -1051,6 +1051,26 @@ describe('the plugin: a generated app has the Simulator on `pnpm dev`', () => {
     })
 })
 
+/**
+ * The findings in `claude plugin validate`'s output: each `❯` line under a heading of its verdict (`⚠ Found N
+ * warnings:`, `✘ Found N errors:`), less the version warning the plugin earns on purpose. A `❯` line under the
+ * `ℹ Advice (does not change the verdict):` heading, which Claude Code 2.1.296 prints, is no finding: by its own words it
+ * does not change the verdict (safeinsights/sssb#368, #639, #729). A `❯` line counts at any indentation; any other line
+ * that starts at the margin is a heading, and only `ℹ Advice` opens the section left out.
+ */
+function validateFindings(output: string): string[] {
+    let advice = false
+    const findings: string[] = []
+    for (const line of output.split('\n')) {
+        const text = line.trim()
+        if (text === '') continue
+        if (text.startsWith('❯')) {
+            if (!advice && !/version: No version specified/.test(text)) findings.push(line)
+        } else if (!/^\s/.test(line)) advice = /^ℹ\s*Advice\b/.test(line)
+    }
+    return findings
+}
+
 describe('claude plugin validate --strict', () => {
     const claude = spawnSync('sh', ['-c', 'command -v claude'], { encoding: 'utf8' }).stdout.trim()
 
@@ -1062,11 +1082,40 @@ describe('claude plugin validate --strict', () => {
             const output = `${result.stdout}${result.stderr}`
             expect(result.status, output).not.toBe(2)
             expect(output).not.toMatch(/Found \d+ errors?/)
-            const findings = output
-                .split('\n')
-                .filter((line) => line.trim().startsWith('❯'))
-                .filter((line) => !/version: No version specified/.test(line))
-            expect(findings, output).toEqual([])
+            expect(validateFindings(output), output).toEqual([])
         },
     )
+
+    // What the case above reads, held where no binary is: the output of the CLI before and after its Advice block.
+    const VERSION = '  ❯ version: No version specified. Consider adding a version following semver (e.g., "1.0.0")'
+    const ADVICE = [
+        'ℹ Advice (does not change the verdict):',
+        '',
+        '  ❯ README.md: This README has no line that installs "sssb" from a marketplace. Add the install line.',
+        '      /plugin install sssb --marketplace <owner>/<repo>',
+    ]
+    const report = (...warnings: string[]) => [
+        'Validating plugin manifest: plugins/sssb/.claude-plugin/plugin.json',
+        '',
+        `⚠ Found ${warnings.length} warning${warnings.length === 1 ? '' : 's'}:`,
+        '',
+        ...warnings,
+        '',
+    ]
+    const FAILED = ['✘ Validation failed (--strict treats warnings as errors)', '']
+
+    it('counts no finding in the version warning, before the Advice block or after it', () => {
+        expect(validateFindings([...report(VERSION), ...FAILED].join('\n'))).toEqual([])
+        expect(validateFindings([...report(VERSION), ...ADVICE, '', ...FAILED].join('\n'))).toEqual([])
+    })
+
+    it('counts any other warning, an Advice block after it or not', () => {
+        const name = '  ❯ name: Plugin name contains spaces'
+        expect(validateFindings([...report(VERSION, name), ...FAILED].join('\n'))).toEqual([name])
+        expect(validateFindings([...report(VERSION, name), ...ADVICE, '', ...FAILED].join('\n'))).toEqual([name])
+        // and a warning after the Advice block, should a later CLI put its warnings there
+        expect(validateFindings([...ADVICE, '', ...report(name), ...FAILED].join('\n'))).toEqual([name])
+        // and a warning at the margin, should a later CLI stop indenting them
+        expect(validateFindings([...report(name.trim()), ...FAILED].join('\n'))).toEqual([name.trim()])
+    })
 })
