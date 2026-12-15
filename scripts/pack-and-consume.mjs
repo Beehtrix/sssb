@@ -40,6 +40,8 @@
 //                  must fail, naming the kit file.
 //                  Each app lints with its own eslint.config.mjs (the plugin's preset), from the workspace root
 //                  and from the app, and passes `sssb check-fences`; the console has a lint-exceptions.mjs entry.
+//                  The sibling packages below are linted by the generated root config (`configs.package`) and pass
+//                  `sssb check-fences --packages`, which fails a root config weakened for one of them.
 //   apps/ledger    a second app with a different seam (its own slug and an extra migration, imported
 //                  through `@/`): typecheck, unit + conformance, contract, and the migrator bundle, which must
 //                  hold its own migrations and not the console's.
@@ -1237,6 +1239,78 @@ function lint() {
     } finally {
         rmSync(probe, { force: true })
     }
+    packageFences()
+}
+
+/**
+ * The workspace's own packages (safeinsights/sssb#560): packages/gate and packages/seamless, which an app could import
+ * by name, are linted by the generated root config, which composes `configs.package`. `sssb check-fences --packages`
+ * must check both and pass; a package module that reads process.env, takes the raw db handle and imports a vendor SDK
+ * must fail the root's lint, under `src/adapters/real/` too (a package owns no real adapters); and a root config
+ * that switches a fence off for one package must fail the check, naming that package.
+ */
+function packageFences() {
+    const checked = run('pnpm', ['exec', 'sssb', 'check-fences', '--packages'], { cwd: WS, capture: true })
+    for (const pkg of ['gate', 'seamless']) {
+        if (!checked.stdout.includes(`every fence holds in ${pkg} `))
+            fail(`sssb check-fences --packages did not check packages/${pkg}:\n${checked.stdout}`)
+    }
+    console.log('sssb check-fences --packages checked packages/gate and packages/seamless')
+
+    const wanted = ['sssb/no-process-env', 'sssb/no-raw-db-handle', 'sssb/no-vendor-import']
+    for (const at of ['src/fence-probe.ts', 'src/adapters/real/fence-probe.ts']) {
+        const probe = path.join(WS, 'packages/gate', at)
+        write(
+            probe,
+            "import { S3Client } from '@aws-sdk/client-s3'\nexport const client = S3Client\n" +
+                'export const region = process.env.AWS_REGION\nexport const load = (db: { getDb(): unknown }) => db.getDb()\n',
+        )
+        try {
+            const linted = run('pnpm', ['exec', 'eslint', '--format', 'json', path.relative(WS, probe)], {
+                cwd: WS,
+                capture: true,
+                allowFailure: true,
+            })
+            if (linted.status === 0) fail(`linted from the workspace root, packages/gate/${at} passed`)
+            const [result] = JSON.parse(linted.stdout)
+            const rules = (result?.messages ?? []).map((/** @type {{ ruleId: string }} */ m) => m.ruleId)
+            const missed = wanted.filter((rule) => !rules.includes(rule))
+            if (missed.length > 0)
+                fail(`linted from the workspace root, packages/gate/${at} was not reported by ${missed.join(', ')}`)
+        } finally {
+            rmSync(probe, { force: true })
+        }
+    }
+    console.log(`the root's config reported a package module's ${wanted.join(', ')}, under src/adapters/real/ too`)
+
+    // A weakened root config: one later block that switches a fence off for packages/gate.
+    const config = path.join(WS, 'eslint.config.mjs')
+    const original = readFileSync(config, 'utf8')
+    const preset = "...(await sssb.configs.package({ root: join(import.meta.dirname, 'packages/*') })),"
+    replaceOnce(
+        config,
+        preset,
+        `${preset}\n    { files: ['packages/gate/**'], rules: { 'sssb/no-process-env': 'off' } },`,
+    )
+    try {
+        const weakened = run('pnpm', ['exec', 'sssb', 'check-fences', '--packages'], {
+            cwd: WS,
+            capture: true,
+            allowFailure: true,
+        })
+        if (weakened.status === 0) fail('sssb check-fences --packages passed a root config that switches a fence off')
+        const named =
+            /[\\/]packages[\\/]gate:$/m.test(weakened.stderr) &&
+            weakened.stderr.includes('sssb/no-process-env is switched off or down') &&
+            !/[\\/]packages[\\/]seamless:$/m.test(weakened.stderr)
+        if (!named)
+            fail(
+                `sssb check-fences --packages did not name packages/gate's switched-off fence alone:\n${weakened.stderr}`,
+            )
+    } finally {
+        writeFileSync(config, original)
+    }
+    console.log("a root config that switches a package's fence off fails sssb check-fences --packages, naming it")
 }
 
 function negativeFixture() {
