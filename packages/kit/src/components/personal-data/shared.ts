@@ -1,5 +1,5 @@
 import { formatInstant } from '../../core/time-zone'
-import { PERSONAL_DATA_PAUSE_REASONS } from '../../core/personal-data-view'
+import { PERSONAL_DATA_NO_ACCOUNT_REASONS, PERSONAL_DATA_PAUSE_REASONS } from '../../core/personal-data-view'
 
 /**
  * A date, without the time, for the personal-data screens, in the active locale: the display zone's day, with the
@@ -14,4 +14,9 @@ export function formatDay(value: string, locale: string, timeZone?: string): str
 /** The pause reasons as a Select takes them: the code, and its label from `personalDataRequests.pauseReasons`. */
 export function pauseReasonOptions(t: (key: string) => string) {
     return PERSONAL_DATA_PAUSE_REASONS.map((reason) => ({ value: reason, label: t(`pauseReasons.${reason}`) }))
+}
+
+/** Why an erased person has no account, as a Select takes them: the code, and its label from `personalDataRequests.noAccountReasons`. */
+export function noAccountReasonOptions(t: (key: string) => string) {
+    return PERSONAL_DATA_NO_ACCOUNT_REASONS.map((reason) => ({ value: reason, label: t(`noAccountReasons.${reason}`) }))
 }

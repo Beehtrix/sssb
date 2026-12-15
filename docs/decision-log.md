@@ -16357,6 +16357,68 @@ the most I/O, crossed its limit.
       exposure, not the limit.
     - Rejected: a batch method on the fake adapter. It ships, and nothing but this test needs one.
 
+## An operator erases a person the identity provider does not hold (2026-12-15, `feat/erase-person-without-account`)
+
+safeinsights/sssb#400, which the maintainer accepted on 2026-12-15. The open questions decided conservatively.
+
+- **`requestErasureWithoutAccount`, a function of its own**, beside `requestErasure`, rather than a flag on it: the
+  normal path keeps refusing a person the provider cannot find, so a mistyped id never silently becomes a stand-in. It
+  opens the erasure by the addresses given, held for `holdDays` like any operator's, its `-requested` event
+  (`account: 'none'` and the reason) committed with it. Refused (409) where the provider holds an account in the tenant
+  for any address: that person is erased by their account, which also takes every address the account has.
+- **By address only, never by an id** (the second Fable review). The issue asked for "by address (or by id)"; a given
+  id was built and then taken out. The erasers match an id against records as well as people (`audit_events.subject_id`,
+  an app column with `match: id`), so an id the provider does not vouch for could pseudonymise a ticket's trail; an id
+  with a colon is one the erasers refuse, so its request would fail at step 4 on every run, past where it can be
+  cancelled; a minted id would erase kept evidence again; and an account that comes into the tenant during the hold
+  would get the full run under `account: 'none'`. Each has a guard, but together they say an id needs evidence that it
+  was a person's, which is safeinsights/sssb#804 to design. The screen only ever sent an address.
+- **"Nobody holds this address" is decided by more than `findAccount`** (a sweep after the third Fable review, which
+  found the same gap three ways). `findAccount` places an account in the tenant by its claim and matches verified
+  addresses only, so an address is also taken where an active member of one of the tenant's teams goes by it in the
+  provider's member lists (`memberAddresses`, the lists `notifyHold` reads; a pending invitation is not a member), and,
+  in the run, where two accounts hold it (`AmbiguousAccountError`, which otherwise failed the run on every try).
+    - At the open, such an address is refused (409).
+    - In the run, if any address it was opened by is taken: before anything is erased (a run from `held` or
+      `blocked`), it is blocked (`account-exists`, not a failure code, so never reported stuck), its addresses kept,
+      for an operator to cancel and erase the person by their account; once it has started erasing, the step fails
+      (`subject`), backs off, and in time is reported stuck, since a started erasure cannot be blocked or cancelled.
+      Rejected: erasing the rest and finishing `done`, which tells the operator the person is gone (an invitee who
+      signed up during the hold). The settle pass, after the first pass erased every address, narrows and finishes as
+      any run does.
+    - Left, as check-then-act: an address taken between the run's check and its erasers in the same run, and two
+      operators opening the same address at the same instant (two stand-ins, both run; erasing twice is harmless).
+- **A stand-in id, `no-account-<uuid>`, where no id is given**, as the replay's `replay-<token>`. The run never asks the
+  provider about such an id: no team removal, no account lookup or deletion (`-erased` records `account: absent`). It
+  still revokes each address's invitations in every team, since a pending invitee's invitation is the provider's copy of
+  them. An id the operator gives goes through the run as usual, and the port answers for an id it does not hold (no
+  teams, `absent`).
+    - Rejected: skipping step 3 entirely, as the replay does. The invitee's invitation would stay at the provider.
+    - Rejected: a column marking the request. The prefix is enough (provider ids never take it: Clerk's start with
+      `user_`), and a migration for it would add a step to every adopter's upgrade.
+- **Converges** on an open erasure of the same id, or (without one) on another erasure without an account that holds
+  every address, so a second click or a second operator opens nothing more. An open erasure of anyone else that holds
+  one of the addresses (a person's own, still listing an address their account dropped) is refused (409), not taken for
+  this one: the operator would be told an erasure started that the person may cancel. Read from the tenant's open
+  erasures with no cap (`openErasures`), matched in TypeScript: an array overlap in SQL is engine SQL, which the
+  database family's fence keeps out. Two operators at once can still open two (no index covers a stand-in); both run,
+  and erasing twice is harmless.
+- **From the Fable reviews**, also: `requestErasure` refuses an account whose id has the reserved form. The route checks
+  an address in full (400, not the service's 403), and the screen names the address it erases, offers no earlier one
+  while a new search is unanswered, and asks for the reason again for each address.
+    - Left, filed as safeinsights/sssb#800: the same unclaimed account found by address only. The port has no lookup
+      of an account outside the tenant's claim by address, so the erasure goes ahead by address and the provider
+      membership stays.
+- **The reason is a code**, from `PERSONAL_DATA_NO_ACCOUNT_REASONS` on the route and the screen (`invitee`,
+  `inbound-sender`, `account-deleted`, `other`), any short code in the service, as a pause's reason is. Rejected: free
+  text, which an audit row's detail must never hold (it could name the person).
+- **Operators only.** The route authorizes `approve` on a request, which only `manageAll` holds. Rejected for now: a
+  team admin's path for their own team's inbound senders, which would need a scoping of whose address a team may erase.
+- **Whether the address is the requester's** is the operator's to establish, outside the app; the guide says so.
+- **The screen offers it only where the glue passes `onRequestEraseWithoutAccount`**, an optional prop, so an app (and
+  the static demo, which does not pass it) changes nothing until it mounts the route. The showcase mounts it; the
+  generated app does not mount the operators' handlers at all.
+
 ## Text in every theme color clears WCAG's minimums, and every app checks its own themes (2026-12-15, `fix/theme-text-contrast`)
 
 safeinsights/sssb#787, with the maintainer's decisions of 2026-12-15: SSSB's defaults meet 4.5:1 as text too, the
