@@ -2549,7 +2549,9 @@ now say so in their `AUTHORED — CUTOVER` headers. Their rows stay open.
   from it), so `sssb doctor` holds it to one copy of every kit peer like an app. A generated workspace's root takes no
   kit and needs none.
 - **A cold pglite costs seconds, so nothing asks one for its version on the way to opening a world.** `new PGlite()`
-  plus one query took 3.2-5.9 s (0.5.17 and 0.6.3 alike, 2026-12-15, a loaded laptop): pglite runs initdb. The engine
+  plus one query took 2-6 s (0.5.17 and 0.6.3 alike, 2026-12-15, a loaded laptop; 3.2-3.4 s at a lighter load): pglite
+  runs initdb. The engine
   check probes only after a world fails to open.
-- **Under a load average near 60, pglite suites time out at the 20 s default**, `migrate.test.ts` among them, on 0.5
-  as on 0.6. `--testTimeout=300000` passed them all: when a pglite suite times out locally, look at `uptime` first.
+- **Under a load average near 60, pglite suites time out at the 20 s default**, `migrate.test.ts` among them (seen on
+  0.6; a cold 0.5 costs the same). `--testTimeout=300000` passed them all: when a pglite suite times out locally, look at
+  `uptime` first.

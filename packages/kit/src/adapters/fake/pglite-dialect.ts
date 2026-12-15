@@ -43,7 +43,7 @@ export function openPglite(dataDir?: string, options: { loadDataDir?: Blob | Fil
  * world is opened through `pgliteReady`, which explains that failure: the directory's major (its `PG_VERSION`), the
  * installed engine's, and the fix. The failure is all it explains. Nothing is checked before the open, because the
  * installed engine says which major it runs only once it runs: pglite exposes no version, and asking a fresh one costs
- * an initdb, about 3 s on a laptop, which every dev server start would pay. A pglite of another major leaves the
+ * an initdb, 2-6 s measured on a laptop, which every dev server start would pay. A pglite of another major leaves the
  * directory as it was (measured 2026-12-15, 0.6.3 on a directory 0.5.17 wrote: byte for byte), so letting it try costs
  * nothing. A snapshot restore checks before it touches the world (`assertSnapshotEngine`), since a refusal there must
  * leave the live world alone.

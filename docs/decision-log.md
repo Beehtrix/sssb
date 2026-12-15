@@ -16376,13 +16376,14 @@ a later pglite major joins the range only once tested.
   majors and the fix, in place of pglite's "PGlite failed to initialize properly". A snapshot restore checks before it
   wipes anything (`assertSnapshotEngine`), since a refusal there must leave the live world alone.
     - Rejected: comparing the majors before every open. pglite exposes no version, and asking a throwaway in-memory
-      pglite costs an initdb: 3.2-3.4 s measured on a laptop (2026-12-15), on every dev server start. A failed open
+      pglite costs an initdb: 2-6 s measured on a loaded laptop (2026-12-15, `docs/build-notes.md`), on every dev
+      server start. A failed open
       costs nothing: pglite 0.6.3 on a directory 0.5.17 wrote fails and leaves it byte for byte as it was (measured),
       and 0.5.17 reopens it with its rows. So the probe runs only after a failure, and the first world that opens
       remembers its major for a later restore.
-    - Rejected: reading pglite's `package.json` and mapping its version to a PostgreSQL major. pglite does not export
-      the file, resolving it from bundled server code goes through the bundler, and the table would go stale with the
-      next major.
+    - Rejected: reading pglite's `package.json` and mapping its version to a PostgreSQL major. pglite's `exports` map
+      leaves the file out, so the kit would have to find it on disk from code a bundler compiles, and the table would
+      go stale with the next major.
 - **The range's floor is tested by a Vitest project of its own**, `kit-pglite-0.5`: the kit project with
   `@electric-sql/pglite` aliased to the root's `pglite-0.5` (`npm:@electric-sql/pglite@^0.5.11`), over the suites
   that drive pglite (the dialect's engine check, the fake db, every migration, RLS coverage, transactions). Each
