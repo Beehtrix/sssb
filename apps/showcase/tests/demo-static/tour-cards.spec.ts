@@ -338,3 +338,66 @@ for (const [width, height] of [[360, 640]] as const) {
         await expect.poll(() => panel.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
     })
 }
+
+/**
+ * A body taller and wider than the card (safeinsights/sssb#761): a 900 px layout four screens tall, in place of the email
+ * the world sent. It goes in behind the card's own policy and size report, which the frame's document keeps, as a longer
+ * email from an app's own template would arrive. Its first and last words must both come into view in the panel, the
+ * last by the panel's own scroll, and nothing of the layout may lie past the panel's sides.
+ */
+test('a tall, wide email is read to its end at 390 by 844, with nothing cut off at the sides', async ({ page }) => {
+    test.setTimeout(180_000)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await start(page, 'en')
+    await walkTo(page, stepShowing('showEmail'))
+    const panel = page.getByTestId('tour-stage-email-panel')
+    const body = panel.getByTestId('tour-stage-email-body')
+    await expect(body).toBeVisible()
+
+    const tallWide = [
+        '<!DOCTYPE html><html><body style="margin:0">',
+        '<table style="width:900px;border-collapse:collapse"><tr>',
+        '<td id="first" style="height:40px">First words</td>',
+        '<td id="far" style="width:120px;text-align:right">Far side</td></tr>',
+        '<tr><td colspan="2" style="height:3200px">A long body</td></tr>',
+        '<tr><td colspan="2" id="last" style="height:40px">Last words</td></tr></table>',
+        '</body></html>',
+    ].join('')
+    await body.evaluate((frame, html) => {
+        const document = frame.getAttribute('srcdoc') ?? ''
+        // Keep what the card wraps round the email: its policy (after any doctype) and its size report (the last script).
+        const policyEnd = document.indexOf('>', document.indexOf('<meta http-equiv="Content-Security-Policy"')) + 1
+        const report = document.lastIndexOf('<script nonce=')
+        const framed =
+            policyEnd > 0 && report > policyEnd
+                ? `<!DOCTYPE html>${document.slice(document.indexOf('<meta'), policyEnd)}${html.replace('<!DOCTYPE html>', '')}${document.slice(report)}`
+                : html
+        frame.setAttribute('srcdoc', framed)
+    }, tallWide)
+
+    const inner = page.frameLocator('[data-testid="tour-stage-email-body"]')
+    await expect(inner.locator('#last')).toHaveText('Last words')
+    // The box grows to the whole body, scaled to the panel's width: far taller than the panel's room.
+    await expect
+        .poll(async () => (await body.boundingBox())?.height ?? 0)
+        .toBeGreaterThan(1_000)
+
+    const panelBox = (await panel.boundingBox())!
+    const inside = async (selector: string) => {
+        const box = (await inner.locator(selector).boundingBox())!
+        return (
+            box.x >= panelBox.x - 1 &&
+            box.x + box.width <= panelBox.x + panelBox.width + 1 &&
+            box.y >= panelBox.y - 1 &&
+            box.y + box.height <= panelBox.y + panelBox.height + 1
+        )
+    }
+    expect(await inside('#first'), 'the first words are in view').toBe(true)
+    expect(await inside('#far'), 'the right-hand column is in view, not cut off at the side').toBe(true)
+    await panel.evaluate((element) => element.scrollTo({ top: element.scrollHeight }))
+    await expect.poll(() => inside('#last'), { message: "the panel's scroll reaches the last words" }).toBe(true)
+    expect(
+        await panel.evaluate((element) => element.scrollWidth <= element.clientWidth),
+        'the panel does not scroll sideways',
+    ).toBe(true)
+})

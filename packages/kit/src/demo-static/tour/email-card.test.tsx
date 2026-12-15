@@ -5,7 +5,7 @@ import { createRoot, type Root } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import type { MailItem } from '../../components/simulator/mail-app'
 import enFramework from '../../i18n/messages/en.json'
-import { emailText, TourEmailCard } from './email-card'
+import { emailFrameDocument, emailText, TourEmailCard } from './email-card'
 import type { OutsideView } from './tour-stage'
 
 /**
@@ -93,7 +93,8 @@ describe('TourEmailCard', () => {
     it('draws the body in a sandboxed frame that takes no pointer or focus', async () => {
         await render()
         const frame = byTestId('tour-stage-email-body') as HTMLIFrameElement
-        expect(frame.getAttribute('sandbox')).toBe('')
+        // An opaque origin: scripts only so the card's own can report the body's size (the frame's policy runs no other).
+        expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
         expect(frame.hasAttribute('inert')).toBe(true)
         expect(frame.style.pointerEvents).toBe('none')
         // Its height (a `clamp` of the screen's height less the tour bar's room) and the card's width (`min(720px, 100%)`) are lengths this DOM cannot parse: the
@@ -127,10 +128,43 @@ describe('TourEmailCard', () => {
 
     it('lets the body fill the panel, which scrolls when the screen leaves too little room', async () => {
         await render()
-        const body = byTestId('tour-stage-email-body')!
+        const box = byTestId('tour-stage-email-box')!
         // It grows into the panel's room, from a floor of 160 px; the panel, not the card, scrolls past that.
-        expect(body.style.flex).toBe('1 0 160px')
+        expect(box.style.flex).toBe('1 0 160px')
+        expect(box.contains(byTestId('tour-stage-email-body'))).toBe(true)
         expect(byTestId('tour-stage-email-panel')!.style.overflowY).toBe('auto')
+    })
+
+    it("grows to the body's height the frame reports, and takes no report from anything else (#761)", async () => {
+        await render()
+        const frame = byTestId('tour-stage-email-body') as HTMLIFrameElement
+        const box = byTestId('tour-stage-email-box')!
+        expect(frame.contentWindow).not.toBeNull()
+        const report = (source: MessageEventSource | null, data: unknown) =>
+            act(async () => {
+                window.dispatchEvent(new MessageEvent('message', { data, source }))
+            })
+        await report(window, { sssbTourEmailSize: { width: 300, client: 300, height: 2400 } })
+        expect(box.style.flex).toBe('1 0 160px')
+        await report(frame.contentWindow, { sssbTourEmailSize: { width: 300, client: 300, height: 'tall' } })
+        expect(box.style.flex).toBe('1 0 160px')
+        await report(frame.contentWindow, { sssbTourEmailSize: { width: 300, client: 300, height: 2400 } })
+        expect(box.style.flex).toBe('1 0 2400px')
+    })
+})
+
+describe("the email's frame document (#761)", () => {
+    it('runs only the script that carries the nonce, and keeps a doctype first', () => {
+        const html = '<!DOCTYPE html><html><body><p>Hi</p><script>window.x = 1</script></body></html>'
+        const framed = emailFrameDocument(html, 'abc123')
+        expect(framed.startsWith('<!DOCTYPE html><meta http-equiv="Content-Security-Policy"')).toBe(true)
+        expect(framed).toContain(`content="script-src 'nonce-abc123'"`)
+        // The email's own script is kept, as markup the policy refuses to run; the card's carries the nonce.
+        expect(framed).toContain('<script>window.x = 1</script>')
+        expect(framed.match(/<script nonce="abc123">/g)).toHaveLength(1)
+        expect(framed.endsWith('</script>')).toBe(true)
+        // No doctype: the policy leads.
+        expect(emailFrameDocument('<p>Hi</p>', 'n').startsWith('<meta http-equiv="Content-Security-Policy"')).toBe(true)
     })
 })
 
