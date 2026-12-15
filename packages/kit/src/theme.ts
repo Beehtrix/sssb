@@ -1,7 +1,15 @@
-import { createTheme, darken, DEFAULT_THEME, type MantineColorsTuple, type MantineThemeOverride } from '@mantine/core'
+import {
+    createTheme,
+    darken,
+    DEFAULT_THEME,
+    mergeThemeOverrides,
+    type MantineColorsTuple,
+    type MantineThemeOverride,
+} from '@mantine/core'
 import { findTenant, tenants } from '@sssb/app-config/seed'
 import { parseThemeTokens } from './core/theme-tokens'
-import { seamThemeTokens } from './seam-theme-tokens'
+import { seamThemeOverride, seamThemeTokens } from './seam-theme-tokens'
+import { deriveThemeText } from './theme-text'
 
 /**
  * Per-tenant theming seam (ADR-0005). A tenant's theme comes from its seed record, then the deployment's tokens
@@ -70,7 +78,7 @@ export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
     const deployment = parseThemeTokens(seamThemeTokens())
     const own = tenantSlug === undefined ? undefined : findTenant(tenantSlug)
     const standIn = own ? undefined : tenants[0]
-    return createTheme({
+    const sssb = createTheme({
         primaryColor: own?.themePrimaryColor ?? deployment.primaryColor ?? standIn?.themePrimaryColor ?? 'indigo',
         // White on Mantine's default shade 6 fails AA for all but dark and violet; at 8 it fails six (cyan, teal,
         // green, lime, yellow, orange), which the settings below fix.
@@ -89,4 +97,18 @@ export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
         // broken seam.
         defaultRadius: own?.themeRadius ?? deployment.radius ?? standIn?.themeRadius ?? 'md',
     })
+    const theme = mergeThemeOverrides(sssb, (seamThemeOverride() ?? {}) as MantineThemeOverride)
+    return mergeThemeOverrides(theme, { other: { sssbText: themeTextFor(theme) } })
+}
+
+/**
+ * The text colours the provider writes for `theme` (`./theme-text.ts`): the app's own, if its override sets
+ * `other.sssbText`, else those its palette, filled shade and white need for 4.5:1, and 7:1 for more contrast.
+ */
+function themeTextFor(theme: MantineThemeOverride): unknown {
+    const own = (theme.other as { sssbText?: unknown } | undefined)?.sssbText
+    if (own !== undefined) return own
+    const shade = typeof theme.primaryShade === 'object' ? (theme.primaryShade.light ?? 8) : (theme.primaryShade ?? 8)
+    const colors = { ...DEFAULT_THEME.colors, ...theme.colors } as Record<string, readonly string[]>
+    return deriveThemeText(colors, shade, theme.white ?? DEFAULT_THEME.white)
 }
