@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
+import { noteSessionOrg } from '@sssb/kit/testing/session-org'
 import { GET, POST } from './route'
 import { commits, TRX } from '../../../../tests/alongside'
 
@@ -74,6 +75,18 @@ beforeEach(() => {
     h.listMembers.mockResolvedValue([])
     h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
     h.orgIdForSlug.mockImplementation(async (_db: unknown, _tenantId: string, slug: string) => ORG_IDS[slug] ?? null)
+    noteSessionOrg({
+        tenantSlug: 'northwind',
+        tenantId: 'tenant-northwind',
+        orgSlug: 'frontline',
+        orgId: 'org-frontline',
+    })
+    noteSessionOrg({
+        tenantSlug: 'northwind',
+        tenantId: 'tenant-northwind',
+        orgSlug: 'platform',
+        orgId: 'org-platform',
+    })
     h.orgForId.mockResolvedValue({ slug: 'frontline', name: 'Frontline Desk' })
     h.createEscalation.mockImplementation(commits({ id: 'req-1' }))
     h.notifyAdmins.mockResolvedValue(0)

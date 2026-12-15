@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
+import { noteSessionOrg } from '@sssb/kit/testing/session-org'
 import { POST } from './route'
 
 // Real authorize (pure abilities) runs; the adapters, lookups and the invite seam are faked.
@@ -47,6 +48,12 @@ beforeEach(() => {
     h.listMembers.mockResolvedValue([])
     h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
     h.orgIdForSlug.mockResolvedValue('org-frontline')
+    noteSessionOrg({
+        tenantSlug: 'northwind',
+        tenantId: 'tenant-northwind',
+        orgSlug: 'frontline',
+        orgId: 'org-frontline',
+    })
     h.sendOrgInvite.mockResolvedValue({ id: 'invite-one' })
     h.covers.mockResolvedValue(false)
 })

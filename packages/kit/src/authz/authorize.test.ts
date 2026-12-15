@@ -3,8 +3,9 @@ import { describe, expect, test } from 'vitest'
 import type { AuthUser } from '../ports/auth'
 import { ForbiddenError } from '../ports/errors'
 import type { ServiceIdentity } from '../service-auth/verify'
-import type { AbilityActor } from '../core/abilities'
+import { type AbilityActor, defineAbilitiesFor } from '../core/abilities'
 import type { OrgIdentity } from '../db/org-lookup'
+import { noteOrgRow, noteTenantRow } from '../db/session-org'
 import type { MemberStanding } from '../ports/auth'
 import {
     abilityActorFromCredential,
@@ -23,6 +24,18 @@ import {
 // whatever the seam says the operator org is (`steward` under the fixture) and the two cannot drift.
 
 // Low-entropy, readable fixture ids/slugs only (gitleaks): no hex, no UUIDs, no token-like values.
+//
+// The rows a route's lookups would have read (`tenantIdForSlug`, `orgIdForSlug`), so an org id such as 'org-a' names
+// the session's active org exactly when the session's slug is that row's (safeinsights/sssb#377): 'org-a' is
+// 'team-a', 'org-b' is 'team-b' and 'org-staff' the operator org, all in 'tenant-a'; 'org-a-elsewhere' is a 'team-a'
+// of another tenant.
+noteTenantRow({ id: 'tenant-a-row', slug: 'tenant-a' })
+noteTenantRow({ id: 'tenant-b-row', slug: 'tenant-b' })
+noteOrgRow({ id: 'org-a', tenantId: 'tenant-a-row', slug: 'team-a' })
+noteOrgRow({ id: 'org-b', tenantId: 'tenant-a-row', slug: 'team-b' })
+noteOrgRow({ id: 'org-staff', tenantId: 'tenant-a-row', slug: staffOrgSlug })
+noteOrgRow({ id: 'org-a-elsewhere', tenantId: 'tenant-b-row', slug: 'team-a' })
+
 function user(overrides: Partial<AuthUser> = {}): AuthUser {
     return {
         id: 'user-1',
@@ -124,6 +137,85 @@ describe('authorize', () => {
         expect(() =>
             authorize(user({ role: 'staff' }), 'org-a', 'create', { type: 'Membership', orgId: 'org-a' }),
         ).not.toThrow()
+    })
+})
+
+describe("the org is the session's active org (safeinsights/sssb#377)", () => {
+    // An admin of team-a, whose role would let them create a Job and manage Memberships in whatever org they are judged.
+    const admin = user({ role: 'admin' })
+
+    test("accepts the session's slug and the id of its row in the session's tenant", () => {
+        expect(() => authorize(admin, 'team-a', 'create', { type: 'Job', orgId: 'team-a' })).not.toThrow()
+        expect(() => authorize(admin, 'org-a', 'create', { type: 'Job', orgId: 'org-a' })).not.toThrow()
+        expect(abilityActorFromUser(admin, 'org-a').activeOrgId).toBe('org-a')
+    })
+
+    test("refuses another org's id, with its own subject, as a request could name it", () => {
+        // The hole: judged with team-a's admin role in org-b, the person would pass org-b's sameOrg rules.
+        expect(() => authorize(admin, 'org-b', 'manage', { type: 'Membership', orgId: 'org-b' })).toThrow(
+            ForbiddenError,
+        )
+        expect(() => authorize(admin, 'org-b', 'create', { type: 'Job', orgId: 'org-b' })).toThrow(
+            "not the session's active org",
+        )
+    })
+
+    test("refuses another org's slug", () => {
+        expect(() => authorize(admin, 'team-b', 'create', { type: 'Job', orgId: 'team-b' })).toThrow(ForbiddenError)
+    })
+
+    test('refuses an id no kit lookup resolved, such as one an app read for itself', () => {
+        expect(() => authorize(admin, 'org-unread', 'create', { type: 'Job', orgId: 'org-unread' })).toThrow(
+            ForbiddenError,
+        )
+    })
+
+    test('refuses the id of an org of the same slug in another tenant, and any id for a tenant no lookup read', () => {
+        expect(() => authorize(admin, 'org-a-elsewhere', 'read', { type: 'Job', orgId: 'org-a-elsewhere' })).toThrow(
+            ForbiddenError,
+        )
+        const unreadTenant = user({ role: 'admin', tenantSlug: 'tenant-unread' })
+        expect(() => authorize(unreadTenant, 'org-a', 'read', { type: 'Job', orgId: 'org-a' })).toThrow(ForbiddenError)
+        // Its own slug still names its active org.
+        expect(() => authorize(unreadTenant, 'team-a', 'read', { type: 'Job', orgId: 'team-a' })).not.toThrow()
+    })
+
+    test('the operator org is reached only by acting in it: a session elsewhere cannot borrow its manage-all', () => {
+        const foreign = { type: 'Membership', orgId: 'org-c' } as const
+        expect(() => authorize(admin, 'org-staff', 'manage', foreign)).toThrow("not the session's active org")
+        expect(() => authorize(admin, staffOrgSlug, 'manage', foreign)).toThrow("not the session's active org")
+    })
+
+    test("refuses a slug that is also the id of another org's row (a slug is free text)", () => {
+        noteOrgRow({ id: 'team-z', tenantId: 'tenant-a-row', slug: 'team-y' })
+        const z = user({ role: 'admin', orgSlug: 'team-z' })
+        expect(() => authorize(z, 'team-z', 'manage', { type: 'Membership', orgId: 'team-z' })).toThrow(ForbiddenError)
+    })
+
+    test('a person without standing may be built in any org, where the org decides nothing', () => {
+        // The kit's personal-data routes judge a person in no org in the operator org, where their request is recorded.
+        const memberless = user({ role: 'none', restricted: true, orgSlug: '' })
+        const placedOnly = user({ role: 'none', restricted: true, orgSlug: 'team-a' })
+        for (const person of [memberless, placedOnly]) {
+            for (const org of ['org-staff', 'org-b', staffOrgSlug]) {
+                const actor = abilityActorFromUser(person, org)
+                expect(actor.manageAll).toBe(false)
+                const ability = defineAbilitiesFor(actor)
+                expect(ability.can('read', { type: 'Membership', orgId: org })).toBe(false)
+                expect(ability.can('manage', { type: 'Membership', orgId: 'org-c' })).toBe(false)
+                expect(ability.can('read', { type: 'Job', orgId: org })).toBe(false)
+                // Their own things stay theirs, in whatever org.
+                expect(ability.can('erase', { type: 'User', ownerId: person.id })).toBe(true)
+            }
+        }
+        // Standing is what the check binds: the same person as a member is refused outside their org.
+        expect(() => abilityActorFromUser({ ...placedOnly, role: 'member', restricted: false }, 'org-b')).toThrow(
+            ForbiddenError,
+        )
+    })
+
+    test('abilityActorFromUser refuses as authorize does, so an actor built from a session carries only its org', () => {
+        expect(() => abilityActorFromUser(admin, 'org-b')).toThrow(ForbiddenError)
     })
 })
 

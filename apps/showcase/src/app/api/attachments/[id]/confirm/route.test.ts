@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
+import { noteSessionOrg } from '@sssb/kit/testing/session-org'
 import { POST } from './route'
 import { commits, TRX } from '../../../../../../tests/alongside'
 
@@ -59,6 +60,12 @@ beforeEach(() => {
     h.requireUser.mockResolvedValue(user())
     h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
     h.orgIdForSlug.mockResolvedValue('org-frontline')
+    noteSessionOrg({
+        tenantSlug: 'northwind',
+        tenantId: 'tenant-northwind',
+        orgSlug: 'frontline',
+        orgId: 'org-frontline',
+    })
     h.attachmentForOrg.mockResolvedValue({
         id: 'a0000000-0000-4000-8000-000000000001',
         storageKey: 'attachments/tenant-northwind/uuid/a.txt',

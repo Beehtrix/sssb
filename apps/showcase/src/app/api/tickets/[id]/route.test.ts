@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { InvalidTransitionError } from '@sssb/kit/core/state-machine'
 import type { AuthUser } from '@sssb/kit/ports/auth'
+import { noteSessionOrg } from '@sssb/kit/testing/session-org'
 import { DELETE, PATCH } from './route'
 import { commits, TRX } from '../../../../../tests/alongside'
 
@@ -83,6 +84,18 @@ beforeEach(() => {
     h.getMember.mockResolvedValue({ role: 'member' })
     h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
     h.orgIdForSlug.mockImplementation(async (_db: unknown, _tenantId: string, slug: string) => ORG_IDS[slug] ?? null)
+    noteSessionOrg({
+        tenantSlug: 'northwind',
+        tenantId: 'tenant-northwind',
+        orgSlug: 'frontline',
+        orgId: 'org-frontline',
+    })
+    noteSessionOrg({
+        tenantSlug: 'northwind',
+        tenantId: 'tenant-northwind',
+        orgSlug: 'platform',
+        orgId: 'org-platform',
+    })
     h.ticketForOrg.mockResolvedValue(TICKET)
     h.updateTicket.mockImplementation(commits({ ...TICKET, status: 'pending' }))
     h.deleteTicket.mockImplementation(commits(1))
