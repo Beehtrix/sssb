@@ -11,42 +11,49 @@ import type { CheckImpl } from './types'
  * that renders `<MantineProvider` (a test or a story aside) fails, wherever it sits under `src`.
  */
 
-/** The `.tsx` and `.jsx` modules under `dir` that ship: not a test, a spec or a story. */
-function shippedComponentModules(dir: string): string[] {
+/** The script modules under `dir` that ship: not a test, a spec, a story or a declaration file. */
+function shippedModules(dir: string): string[] {
     if (!existsSync(dir)) return []
     const found: string[] = []
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const full = path.join(dir, entry.name)
         if (entry.isDirectory()) {
-            if (entry.name !== 'node_modules') found.push(...shippedComponentModules(full))
-        } else if (/\.[jt]sx$/.test(entry.name) && !/\.(test|spec|stories)\.[jt]sx$/.test(entry.name)) {
+            if (entry.name !== 'node_modules') found.push(...shippedModules(full))
+        } else if (
+            /\.[cm]?[jt]sx?$/.test(entry.name) &&
+            !/\.(test|spec|stories)\.[cm]?[jt]sx?$/.test(entry.name) &&
+            !entry.name.endsWith('.d.ts')
+        ) {
             found.push(full)
         }
     }
     return found
 }
 
-/** The modules of the app's `src` that render `tag`, relative to the app. */
-function modulesRendering(appDir: string, tag: 'ThemeProvider' | 'MantineProvider'): string[] {
-    const opening = new RegExp(`<${tag}[\\s>/]`)
-    return shippedComponentModules(path.join(appDir, 'src'))
-        .filter((file) => opening.test(readFileSync(file, 'utf8')))
+/** `source` without its comments, so a comment that mentions a provider counts for nothing. */
+const withoutComments = (source: string): string =>
+    source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/.*$/gm, '$1')
+
+/** The modules of the app's `src` whose code (comments aside) matches `pattern`, relative to the app. */
+function modulesMatching(appDir: string, pattern: RegExp): string[] {
+    return shippedModules(path.join(appDir, 'src'))
+        .filter((file) => pattern.test(withoutComments(readFileSync(file, 'utf8'))))
         .map((file) => path.relative(appDir, file))
 }
 
 export const themeProvider: CheckImpl = {
     tests: {
-        "the app's src renders SSSB's ThemeProvider": ({ appDir }) => {
+        "the app's src imports SSSB's ThemeProvider": ({ appDir }) => {
             expect(
-                modulesRendering(appDir, 'ThemeProvider'),
-                "no module of the app's src renders ThemeProvider from '@sssb/kit/components/theme-provider': render it " +
+                modulesMatching(appDir, /from\s*['"]@sssb\/kit\/components\/theme-provider['"]/),
+                "no module of the app's src imports '@sssb/kit/components/theme-provider': render its ThemeProvider " +
                     'where the locale layout and the static demo render their theme',
             ).not.toEqual([])
         },
-        "no module of the app's src renders Mantine's provider in its place": ({ appDir }) => {
+        "no module of the app's src names Mantine's provider": ({ appDir }) => {
             expect(
-                modulesRendering(appDir, 'MantineProvider'),
-                "these render Mantine's provider, which writes none of SSSB's text colours: render ThemeProvider " +
+                modulesMatching(appDir, /\bMantineProvider\b/),
+                "these name Mantine's provider, which writes none of SSSB's text colours: render ThemeProvider " +
                     "from '@sssb/kit/components/theme-provider' instead",
             ).toEqual([])
         },

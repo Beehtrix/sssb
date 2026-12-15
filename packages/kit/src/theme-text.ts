@@ -1,4 +1,4 @@
-import { darken, luminance, toRgba, type CSSVariablesResolver, type MantineTheme } from '@mantine/core'
+import { darken, isVirtualColor, luminance, toRgba, type CSSVariablesResolver, type MantineTheme } from '@mantine/core'
 
 /**
  * Text in a theme colour (a link, an outline, light or subtle button or badge, `Text c="green"`) at WCAG AA's 4.5:1,
@@ -77,7 +77,9 @@ function replacements(
     target: number,
 ): Record<string, Record<string, string>> {
     const out: Record<string, Record<string, string>> = {}
-    for (const [name, palette] of Object.entries(colors)) {
+    for (const [name, value] of Object.entries(colors)) {
+        // A virtual colour's variables take its light scheme's palette (Mantine's `virtualColor`).
+        const palette = isVirtualColor(value as never) ? colors[(value as unknown as { light: string }).light] : value
         if (!Array.isArray(palette) || palette.length < 10) continue
         for (const [variable, { shade, on }] of Object.entries(textVariables(palette, primaryShade, white))) {
             if (on.every((background) => contrastRatio(palette[shade]!, background) >= target)) continue
@@ -120,12 +122,18 @@ function asVariables(text: ThemeTextColors['light'], primaryColor: string): Reco
 }
 
 /**
+ * Mantine's error text (an input's error message) is red's shade 6 in the light scheme, 3.28:1 on white. SSSB's is red's
+ * text colour, which clears 4.5:1 here and 7:1 where more contrast is asked for.
+ */
+const ERROR_TEXT = { '--mantine-color-error': 'var(--mantine-color-red-text)' } as const
+
+/**
  * The provider's `cssVariablesResolver`: the light scheme's text variables a colour of the theme needs replaced.
  * Mantine merges it over its own (`defaultCssVariablesResolver`), so it returns only those.
  */
 export const themeTextVariables: CSSVariablesResolver = (theme) => ({
     variables: {},
-    light: asVariables(themeTextOf(theme).light, theme.primaryColor),
+    light: { ...ERROR_TEXT, ...asVariables(themeTextOf(theme).light, theme.primaryColor) },
     dark: {},
 })
 

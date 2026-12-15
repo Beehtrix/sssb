@@ -85,7 +85,7 @@ export function NotificationBell({
             <Menu.Dropdown>
                 <Menu.Label>{t('title')}</Menu.Label>
                 {items.length === 0 ? (
-                    <Text c="gray.6" size="sm" px="sm" py="xs" data-testid="notification-empty">
+                    <Text c="gray.7" size="sm" px="sm" py="xs" data-testid="notification-empty">
                         {t('empty')}
                     </Text>
                 ) : (

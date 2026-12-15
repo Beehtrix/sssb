@@ -53,8 +53,8 @@
             "runner": "unit",
             "title": "the app renders its theme through SSSB's provider",
             "tests": [
-                "the app's src renders SSSB's ThemeProvider",
-                "no module of the app's src renders Mantine's provider in its place"
+                "the app's src imports SSSB's ThemeProvider",
+                "no module of the app's src names Mantine's provider"
             ]
         },
         {

@@ -1,6 +1,6 @@
 'use client'
 
-import { DEFAULT_THEME, MantineProvider, type MantineProviderProps } from '@mantine/core'
+import { DEFAULT_THEME, MantineProvider, type CSSVariablesResolver, type MantineProviderProps } from '@mantine/core'
 import { useMemo } from 'react'
 import { themeContrastCss, themeTextVariables } from '../theme-text'
 
@@ -12,9 +12,10 @@ import { themeContrastCss, themeTextVariables } from '../theme-text'
  * AA on the page (`theme.other.sssbText`, plain data on the theme) can only replace Mantine's CSS variables, which a
  * `cssVariablesResolver` does, and a function cannot cross from a server layout to the client. It also adds the
  * stylesheet Mantine has no setting for: stronger text under `prefers-contrast: more`, and outlines where forced
- * colours would hide a state (`../theme-text.ts`). Every other prop is `MantineProvider`'s.
+ * colours would hide a state (`../theme-text.ts`). Every other prop is `MantineProvider`'s; a `cssVariablesResolver` of
+ * the app's own is merged over SSSB's.
  */
-export function ThemeProvider({ theme, children, ...props }: Omit<MantineProviderProps, 'cssVariablesResolver'>) {
+export function ThemeProvider({ theme, children, cssVariablesResolver, ...props }: MantineProviderProps) {
     const css = useMemo(
         () =>
             themeContrastCss({
@@ -23,8 +24,23 @@ export function ThemeProvider({ theme, children, ...props }: Omit<MantineProvide
             }),
         [theme],
     )
+    // An app's own resolver, if it passes one, is merged over SSSB's, group by group: the app's variables win.
+    const resolver = useMemo<CSSVariablesResolver>(
+        () =>
+            cssVariablesResolver === undefined
+                ? themeTextVariables
+                : (built) => {
+                      const [sssb, own] = [themeTextVariables(built), cssVariablesResolver(built)]
+                      return {
+                          variables: { ...sssb.variables, ...own.variables },
+                          light: { ...sssb.light, ...own.light },
+                          dark: { ...sssb.dark, ...own.dark },
+                      }
+                  },
+        [cssVariablesResolver],
+    )
     return (
-        <MantineProvider {...props} {...(theme ? { theme } : {})} cssVariablesResolver={themeTextVariables}>
+        <MantineProvider {...props} {...(theme ? { theme } : {})} cssVariablesResolver={resolver}>
             <style data-sssb-contrast nonce={props.getStyleNonce?.()} dangerouslySetInnerHTML={{ __html: css }} />
             {children}
         </MantineProvider>

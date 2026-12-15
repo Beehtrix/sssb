@@ -2,6 +2,8 @@ import {
     createTheme,
     darken,
     DEFAULT_THEME,
+    getPrimaryShade,
+    mergeMantineTheme,
     mergeThemeOverrides,
     type MantineColorsTuple,
     type MantineThemeOverride,
@@ -108,7 +110,11 @@ export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
 function themeTextFor(theme: MantineThemeOverride): unknown {
     const own = (theme.other as { sssbText?: unknown } | undefined)?.sssbText
     if (own !== undefined) return own
-    const shade = typeof theme.primaryShade === 'object' ? (theme.primaryShade.light ?? 8) : (theme.primaryShade ?? 8)
-    const colors = { ...DEFAULT_THEME.colors, ...theme.colors } as Record<string, readonly string[]>
-    return deriveThemeText(colors, shade, theme.white ?? DEFAULT_THEME.white)
+    // The theme Mantine builds from it, so an override's partial `primaryShade` or `white` reads as Mantine reads it.
+    const built = mergeMantineTheme(DEFAULT_THEME, theme)
+    return deriveThemeText(
+        built.colors as Record<string, readonly string[]>,
+        getPrimaryShade(built, 'light'),
+        built.white,
+    )
 }

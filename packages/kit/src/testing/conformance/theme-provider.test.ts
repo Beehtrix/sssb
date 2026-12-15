@@ -25,37 +25,52 @@ const MANTINE = "import { MantineProvider } from '@mantine/core'\n"
 const LAYOUT = 'app/[locale]/layout.tsx'
 
 describe('the theme-provider check', () => {
-    it("passes an app whose layout and static demo render SSSB's provider, and a test that renders Mantine's", () => {
+    it("passes an app that renders SSSB's provider, with Mantine's only in tests, stories and comments", () => {
         run(
             app({
                 [LAYOUT]: `${KIT}export default ({ children, theme }) => <ThemeProvider theme={theme}>{children}</ThemeProvider>\n`,
-                'demo-static/main.tsx': `${KIT}export const Root = () => <ThemeProvider>{null}</ThemeProvider>\n`,
+                'demo-static/main.tsx': `${KIT}// was <MantineProvider> before SSSB's\nexport const Root = () => <ThemeProvider>{null}</ThemeProvider>\n`,
+                'components/notes.ts':
+                    '/* MantineProvider is not rendered here */\nexport const url = "https://x.test//y"\n',
                 'components/x.test.tsx': `${MANTINE}export const T = () => <MantineProvider>{null}</MantineProvider>\n`,
                 'components/x.stories.tsx': `${MANTINE}export const S = () => <MantineProvider />\n`,
             }),
         )
     })
 
-    it("fails a module that renders Mantine's provider, naming it", () => {
-        const appDir = app({
-            [LAYOUT]: `${KIT}export default ({ children }) => <ThemeProvider>{children}</ThemeProvider>\n`,
+    it("fails a module that names Mantine's provider in any form, naming it", () => {
+        const cases: Record<string, string> = {
             'demo-static/main.tsx': `${MANTINE}export const Root = () => <MantineProvider theme={{}}>{null}</MantineProvider>\n`,
-        })
-        expect(() => run(appDir)).toThrow(/demo-static\/main\.tsx/)
+            'components/alias.tsx':
+                "import { MantineProvider as MP } from '@mantine/core'\nexport const A = () => <MP />\n",
+            'components/plain.ts':
+                "import { createElement } from 'react'\nimport * as M from '@mantine/core'\nexport const B = () => createElement(M.MantineProvider)\n",
+        }
+        for (const [rel, body] of Object.entries(cases)) {
+            const appDir = app({
+                [LAYOUT]: `${KIT}export default ({ children }) => <ThemeProvider>{children}</ThemeProvider>\n`,
+                [rel]: body,
+            })
+            expect(() => run(appDir), rel).toThrow(new RegExp(rel.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')))
+        }
     })
 
-    it("fails an app that renders SSSB's provider nowhere, and one with no src", () => {
+    it("fails an app that imports SSSB's provider nowhere, one that names it only in a comment, and one with no src", () => {
         expect(() => run(app({ [LAYOUT]: 'export default ({ children }) => children\n' }))).toThrow(
-            /renders ThemeProvider/,
+            /imports '@sssb\/kit\/components\/theme-provider'/,
         )
-        expect(() => run(makeTestTmpDir('theme-provider-'))).toThrow(/renders ThemeProvider/)
+        expect(() => run(app({ [LAYOUT]: `// ${KIT}export default ({ children }) => children\n` }))).toThrow(
+            /imports '@sssb\/kit\/components\/theme-provider'/,
+        )
+        expect(() => run(makeTestTmpDir('theme-provider-'))).toThrow(/imports '@sssb\/kit\/components\/theme-provider'/)
     })
 
-    it('reads only the opening tag, not a name that starts with it', () => {
-        const appDir = app({
-            [LAYOUT]: `${KIT}export default ({ children }) => <ThemeProvider>{children}</ThemeProvider>\n`,
-            'components/other.tsx': 'export const X = () => <MantineProviderish />\n',
-        })
-        run(appDir)
+    it('reads only the name, not a longer one that starts with it', () => {
+        run(
+            app({
+                [LAYOUT]: `${KIT}export default ({ children }) => <ThemeProvider>{children}</ThemeProvider>\n`,
+                'components/other.tsx': 'export const X = () => <MantineProviderish />\n',
+            }),
+        )
     })
 })

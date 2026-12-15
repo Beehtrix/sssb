@@ -51,7 +51,7 @@ function resolverOf(variables: Readonly<Record<string, string>>, under: string):
             return resolve(next)
         }
         // Mantine's `luminance` reads anything it cannot parse as black, which would score a pair it never saw.
-        if (!/^(#[\da-f]{3,8}|rgba?\([\d.,\s]+\))$/i.test(value)) throw new Error(`Not a colour: ${value}`)
+        if (!/^(#[\da-f]{3,8}|(rgba?|hsla?)\([\d.,%\s]+\))$/i.test(value)) throw new Error(`Not a colour: ${value}`)
         const { r, g, b, a } = toRgba(value)
         if (a >= 1) return value
         const base = toRgba(resolve(under))
@@ -106,7 +106,10 @@ export function filledPairs(theme: MantineTheme): ContrastPair[] {
 export function textPairs(theme: MantineTheme, more = false): ContrastPair[] {
     const resolve = resolverOf(providerVariables(theme, more), 'var(--mantine-color-body)')
     const page = resolve('var(--mantine-color-body)')
-    const pairs: ContrastPair[] = [{ control: 'link', text: resolve('var(--mantine-color-anchor)'), background: page }]
+    const pairs: ContrastPair[] = [
+        { control: 'link', text: resolve('var(--mantine-color-anchor)'), background: page },
+        { control: 'error text', text: resolve('var(--mantine-color-error)'), background: page },
+    ]
     for (const color of Object.keys(theme.colors)) {
         pairs.push({ control: `text ${color}`, text: resolve(`var(--mantine-color-${color}-text)`), background: page })
         for (const variant of ['outline', 'light', 'subtle'] as const) {
