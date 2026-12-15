@@ -2,7 +2,7 @@ import '@mantine/core/styles.css'
 import '../src/styles/index.css'
 
 import type { GlobalProvider } from '@ladle/react'
-import { MantineProvider } from '@mantine/core'
+import { ThemeProvider } from '@sssb/kit/components/theme-provider'
 import { NextIntlClientProvider } from 'next-intl'
 import { composeMessages } from '@sssb/kit/i18n/messages'
 import enFramework from '@sssb/kit/i18n/messages/en.json'
@@ -15,6 +15,6 @@ const messages = composeMessages({ framework: enFramework, app: enApp })
 
 export const Provider: GlobalProvider = ({ children }) => (
     <NextIntlClientProvider locale="en" messages={messages}>
-        <MantineProvider theme={getTenantTheme(DEFAULT_TENANT_SLUG)}>{children}</MantineProvider>
+        <ThemeProvider theme={getTenantTheme(DEFAULT_TENANT_SLUG)}>{children}</ThemeProvider>
     </NextIntlClientProvider>
 )

@@ -683,10 +683,17 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   value it is not (a date as plain text); the conformance
   suite's `i18n-partition` check holds it there, and names an override whose key an upgrade renamed or removed.
 - The deployment's theme tokens (primary color, radius) are `config/theme.ts`, held in `params.ui.theme` and exported
-  by the identity seam as `themeTokens`. A tenant whose seed record sets its own keeps them. Never fork `getTenantTheme`
-  to change either. The rest of its theme is SSSB's and keeps text on a filled control at WCAG AA's 4.5:1 in every
-  color: leave its `primaryShade`, `autoContrast`, `luminanceThreshold`, `colors` and option styles under
-  `components` as they are.
+  by the identity seam as `themeTokens`. A tenant whose seed record sets its own keeps them (`themePrimaryColor`,
+  `themeRadius`), and the conformance suite's `theme-tokens` check fails a seed token SSSB does not take. Never fork
+  `getTenantTheme` to change either. The rest of its theme is SSSB's: text on a filled control, a link and an outline,
+  light or subtle control clears WCAG AA's 4.5:1 in every color, and 7:1 as text where the reader's system asks for more
+  contrast. Render it through `ThemeProvider` (`@sssb/kit/components/theme-provider`), never Mantine's provider, which
+  writes none of SSSB's text colors (the `theme-provider` check). Anything else of your own (a palette, the text colors
+  in `other.sssbText`, Mantine's other settings) goes in the identity seam's optional `themeOverride` export, plain data
+  `getTenantTheme` merges over SSSB's, never in the layout (a `cssVariablesResolver` of your own is passed to
+  `ThemeProvider`, which merges it over SSSB's): the `theme-contrast` check holds every theme the app renders (the
+  deployment's and each seed tenant's, with your override, in the light scheme) to those minimums, and names the control
+  that falls short. Opt out of it only with a reason.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
 - The signed-in page frame (the header, a sidebar, whatever surrounds the page) is one component,

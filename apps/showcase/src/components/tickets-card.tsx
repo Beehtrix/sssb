@@ -112,7 +112,7 @@ export function TicketsCard({
                 </Text>
 
                 {slaHighlight && lateCount > 0 ? (
-                    <Text size="sm" c="red.7" fw={600} data-testid="tickets-sla-banner">
+                    <Text size="sm" c="red.8" fw={600} data-testid="tickets-sla-banner">
                         {t('slaBanner', { count: lateCount, hours: TICKET_SLA_HOURS })}
                     </Text>
                 ) : null}

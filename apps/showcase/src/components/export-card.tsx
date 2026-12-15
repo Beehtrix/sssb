@@ -66,7 +66,7 @@ export function ExportCard({
                             <Stack key={job.id} gap={4} data-testid="export-job">
                                 <JobTimeline timeline={job.timeline} />
                                 {job.error ? (
-                                    <Text size="xs" c="red.7" data-testid="export-error">
+                                    <Text size="xs" c="red.8" data-testid="export-error">
                                         {job.error}
                                     </Text>
                                 ) : null}
