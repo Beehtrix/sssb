@@ -11,14 +11,17 @@
 
 **What changed.** Three changes to the static demo's guided tour:
 
-- A step's light no longer counts its target as covered while something of the app's over it is on its way out, such as
-  the overlay of a dialog the Next before closed, still fading out. It looks again every frame, for 1.5 s at most, and
-  records the miss only if the target is still covered then. Before, a Back replay could reach such a light within the
-  dialog's exit and record `(covered)` for a target the viewer would see a moment later.
+- A step's light no longer counts its target as covered while the app's own motion is still running, such as the exit
+  of a dialog the Next before closed. While a CSS transition or animation of the app's that ends within half a second
+  runs, the light looks again every frame, and it judges the target once four looks in a row, a frame apart, find
+  nothing moving (half a second at most). A target that stays covered is still a miss, a few frames later than before.
+  Before, a Back replay could reach such a light within the dialog's exit and record `(covered)` for a target the viewer
+  would see a moment later.
 - A Back replay no longer waits on the engine's 60 ms polls. While it replays, a wait for a target, a text or a read of
-  the host's world ends at the page's next change, with the 60 ms poll as a backstop. A Back over the reference app's
-  fifteen-step tour went from about 7.4 s to 4.4 s; most of what is left is an actor's own job. At Slow, Normal and Fast
-  the tour is paced as before.
+  the host's world ends at the page's next change, with the 60 ms poll as a backstop. At each replayed step's start, and
+  before the step Back returns to, it waits for the app's own motion to end in the same way, so no step runs under a
+  dialog that is still closing. A Back over the reference app's fifteen-step tour went from about 7.4 s to 5.9 s; most
+  of what is left is an actor's own job. At Slow, Normal and Fast the tour is paced as before.
 - The tour bar and the run report carry `data-miss-list` beside their counts (`data-step-misses`, `data-misses`): every
   miss on a line of its own, with its step, `step 6: spotlight [data-testid="row"] (covered)`. It is there whether or
   not "Show tour problems" is on, and no viewer sees it.

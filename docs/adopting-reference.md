@@ -619,11 +619,11 @@ fading in. A
 spec of yours that clicks the page, or reads `data-step-misses` for a step's own script, waits for it to clear first
 (`await expect(page.getByTestId('tour-bar')).not.toHaveAttribute('data-driving', /.*/)`); a step whose light is judged
 after its script can still record a miss a moment later, so wait for `tour-spotlight` (or the miss) before reading the
-count. A light whose target something of the app's covers (a dialog the Next before closed, still fading out) looks again
-for 1.5 s before it is a miss. Beside each count, `data-miss-list` names every miss on a line of its own,
-`step 6: spotlight [data-testid="row"] (covered)`, whether or not the problems are shown: a check on it
-(`toHaveAttribute('data-miss-list', '')`) fails with what missed. Back replays the tour at the page's pace, without the
-engine's 60 ms polls, so a spec that goes Back runs faster.
+count. A light whose target something of the app's covers waits while the app's own transitions run (a dialog the Next
+before closed, still fading out), half a second at most, before it is a miss. Beside each count, `data-miss-list` names
+every miss on a line of its own, `step 6: spotlight [data-testid="row"] (covered)`, whether or not the problems are
+shown: a check on it (`toHaveAttribute('data-miss-list', '')`) fails with what missed. Back replays the tour at the
+page's pace, without the engine's 60 ms polls, so a spec that goes Back runs faster.
 
 One **backdrop** dims and blurs the page behind every card, held from one card to the next while the next thing on stage
 is a card too, so the page never comes back up between them, and coloured by the kind of card on top:

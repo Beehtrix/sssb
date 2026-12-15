@@ -1771,7 +1771,8 @@ export function useTours(
         setGuardPrompt(false)
         setReplayTo(null)
         setReplayStep(-1)
-        // The run before's light, still looking at a covered target, has its verdict there, never in this run's misses.
+        // The run before's light, still looking at a covered target, is judged now, into the misses about to be cleared:
+        // it never reports into this run's.
         judgeLooks()
         missesRef.current = []
         setMisses([])
@@ -2071,7 +2072,7 @@ export function useTours(
             const step = target.steps[at]
             if (!step) return
             // The world a host has just rebuilt or changed is the one read: a commit first, then the step's first look,
-            // once the app's own motion from the Next before (a dialog's exit) has ended.
+            // once the app's own motion from the Next before (a dialog's exit) has ended, or half a second has passed.
             await nextCommit()
             if (!alive()) return
             await pageAtRest()

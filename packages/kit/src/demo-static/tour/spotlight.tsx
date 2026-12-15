@@ -102,7 +102,7 @@ export function lightTarget(target: HTMLElement, report: (why: string) => void, 
 /**
  * Resolves once the light has SETTLED on what `selector` finds (its first match, safeinsights/sssb#668): its reveal has
  * scrolled the target into view and that scroll has come to rest (./reveal.ts), the light has faded in on it, and its
- * check has run (or it found the target hidden). Resolves at once when the light has already settled on it, and after
+ * check has run, with its looks at a target the app's motion covers (or it found the target hidden). Resolves at once when the light has already settled on it, and after
  * `capMs` whatever happens: a light that never settles (no scrim shows it, its target never comes) holds nobody up for longer,
  * and the waiter is then forgotten. Keyed by selector, not element, so a target the app replaces before the light first
  * finds it is still waited for. A step that lights before its script waits on this, so the script's first reveal never
@@ -126,8 +126,8 @@ export function lightSettled(selector: string, capMs: number): Promise<void> {
 
 /**
  * How long a caller waits for `lightSettled` at most: the light's own wait for its target, its fade out and in, two
- * reveals' scroll settles (a reveal may make a second move, ./reveal.ts), and its looks again at a covered target, which
- * are real time.
+ * reveals' scroll settles (a reveal may make a second move, ./reveal.ts), and its looks at a target the app's motion
+ * covers (`lookAgain`); all but the fades are real time.
  */
 export function lightSettleCapMs(): number {
     return SPOTLIGHT_TIMEOUT_MS + 2 * motionMs(FADE_MS) + 2 * tourPace().scrollSettle + PAGE_REST_CAP_MS

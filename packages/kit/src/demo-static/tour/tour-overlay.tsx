@@ -81,6 +81,7 @@ function missList(misses: readonly ListedMiss[]): string {
         .map((miss) => `${miss.step === undefined ? '' : `step ${miss.step + 1}: `}${miss.action} ${miss.target}`)
         .join('\n')
 }
+
 export interface TourOverlayProps {
     /** A tour is running: the bar and the cursor exist. */
     active: boolean

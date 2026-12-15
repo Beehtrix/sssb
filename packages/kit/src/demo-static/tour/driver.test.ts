@@ -606,7 +606,7 @@ describe("a replay's looks (safeinsights/sssb#768)", () => {
         ).toBe('look')
     })
 
-    it('still ends a replay look by the poll when nothing changes, and lets its observer go', async () => {
+    it('lets each replay look’s observer go as it ends, by the poll or by its read', async () => {
         setDriverSpeed(0.001)
         const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect')
         try {
