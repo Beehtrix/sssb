@@ -28,6 +28,8 @@ import {
     hideCursor,
     holdCursorFor,
     isDriving,
+    nextLook,
+    pageAtRest,
     pendingStart,
     reclaimDriver,
     releaseDriver,
@@ -57,7 +59,7 @@ import {
     tourPace,
 } from './pace'
 import { registerTourStarter, type TourStarter } from './start-registry'
-import { lightSettleCapMs, lightSettled, useSpotlight } from './spotlight'
+import { judgeLooks, lightSettleCapMs, lightSettled, useSpotlight } from './spotlight'
 import { barClearance } from './tokens'
 import { TourOverlay } from './tour-overlay'
 import {
@@ -405,10 +407,10 @@ function documentOf(href: string): string {
 /** A real-time wait, whatever the driver's speed. */
 const sleepReal = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
-/** Wait until `done` answers true, looking every 60 ms, for `ms` at most (real time). */
+/** Wait until `done` answers true, looking again at each of the driver's looks (`nextLook`), for `ms` at most (real time). */
 async function waitUntil(done: () => boolean, ms: number): Promise<void> {
     const until = Date.now() + ms
-    while (!done() && Date.now() < until) await sleepReal(60)
+    while (!done() && Date.now() < until) await nextLook()
 }
 
 function readResumeMarker(): ResumeMarker | null {
@@ -914,7 +916,7 @@ export function useTours(
     const [misses, setMisses] = useState<StepMiss[]>([])
     const [showProblems, setShowProblems] = useState(false)
     const [derailed, setDerailed] = useState(false)
-    const [report, setReport] = useState<{ steps: number; misses: TourMiss[] } | null>(null)
+    const [report, setReport] = useState<{ steps: number; misses: StepMiss[] } | null>(null)
     const [speed, setSpeed] = useState<TourSpeed>('normal')
     // The click guard's prompt (safeinsights/sssb#520): up after a stray click or Esc, until Continue or Leave.
     const [guardPrompt, setGuardPrompt] = useState(false)
@@ -1064,8 +1066,11 @@ export function useTours(
 
     // The vignette: dims the page and haloes the step's target, once it is on screen (./spotlight.tsx). A spotlight
     // that finds nothing is a miss of the step it was lit for.
-    const spotlightMiss = useCallback((miss: TourMiss) => addMiss(miss, idxRef.current), [addMiss])
-    const spotlit = useSpotlight({ spotlight, touring, addMiss: spotlightMiss })
+    const spotlightMissFor = useCallback(() => {
+        const step = idxRef.current
+        return (miss: TourMiss) => addMiss(miss, step)
+    }, [addMiss])
+    const spotlit = useSpotlight({ spotlight, touring, missFor: spotlightMissFor })
 
     /** Restore the misses and the baselines a reload or a remount carried over in the resume marker. */
     function carryMarker(marker: ResumeMarker) {
@@ -1617,6 +1622,8 @@ export function useTours(
 
     /** End the run: its report (unless it never began, as an Exit while its world was being built), and the marker cleared. */
     function end(stepsRun: number, withReport = true) {
+        // A light still looking at a covered target is judged now, so its miss is in the report the run ends with.
+        judgeLooks()
         runTokenRef.current += 1
         unloadingRef.current = false
         // The tour's actors work again: a start still building (Exit while preparing) never comes back to let them go.
@@ -1764,6 +1771,9 @@ export function useTours(
         setGuardPrompt(false)
         setReplayTo(null)
         setReplayStep(-1)
+        // The run before's light, still looking at a covered target, is judged now, into the misses about to be cleared:
+        // it never reports into this run's.
+        judgeLooks()
         missesRef.current = []
         setMisses([])
         setReport(null)
@@ -1827,7 +1837,7 @@ export function useTours(
         // cancelled script leaves a half-typed form on screen, which reads as a bug.
         if (isDriving()) {
             requestFastForward()
-            while (isDriving()) await new Promise((resolve) => setTimeout(resolve, 60))
+            while (isDriving()) await nextLook()
         }
         if (runTokenRef.current !== token) return
         // The step's card comes down on Next, before the advance changes the world under it. A switch scene stays up, no
@@ -2061,8 +2071,11 @@ export function useTours(
         for (let at = from; at < to; at += 1) {
             const step = target.steps[at]
             if (!step) return
-            // The world a host has just rebuilt or changed is the one read: a commit first, then the step's first look.
+            // The world a host has just rebuilt or changed is the one read: a commit first, then the step's first look,
+            // once the app's own motion from the Next before (a dialog's exit) has ended, or half a second has passed.
             await nextCommit()
+            if (!alive()) return
+            await pageAtRest()
             if (!alive()) return
             settleDerail()
             if (at === 0 && baselinesRef.current['0'] === undefined && keepsBaseline(target)) {
@@ -2127,6 +2140,10 @@ export function useTours(
             }
             settleDerail()
         }
+        // The step Back returns to is entered, and lit, once the motion of the last replayed Next has ended (or half a
+        // second has passed).
+        await pageAtRest()
+        if (!alive()) return
         goto(tourId, to)
     }
 

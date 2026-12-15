@@ -161,7 +161,8 @@ each tour is app content. A tour runs from the Tours tab on both of a generated 
    may still be scrolling into view and fading in. A spec that clicks the page, or reads `data-step-misses` for a step's own script,
    waits for it to clear first: `await expect(page.getByTestId('tour-bar')).not.toHaveAttribute('data-driving', /.*/)`.
    A step whose light is judged after its script can still record a miss a moment later, so wait for `tour-spotlight`
-   (or for the miss) before reading the count.
+   (or for the miss) before reading the count. Beside each count, `data-miss-list` names every miss on a line of its
+   own (`step 6: spotlight [data-testid="row"] (covered)`), shown or not: a check on it fails with what missed.
 9. **Make the bar look like the app** with the tour's theme tokens: custom properties you set in the app's own stylesheet
    (on `:root`, say), without `!important`. A property you leave unset takes the tour's own default:
     - the bar: `--sssb-tour-bar-bg`, `--sssb-tour-bar-fg`, `--sssb-tour-bar-muted`, `--sssb-tour-bar-border`, and

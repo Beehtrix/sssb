@@ -1,6 +1,16 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { TourAction, TourMiss } from './contracts'
-import { CARD_EXIT_CAP_MS, CURSOR_ID, CURSOR_RING_ID, holdCursorFor, requestFastForward, runScript } from './driver'
+import {
+    CARD_EXIT_CAP_MS,
+    CURSOR_ID,
+    CURSOR_RING_ID,
+    holdCursorFor,
+    nextLook,
+    pageAtRest,
+    requestFastForward,
+    runScript,
+    withinDeadline,
+} from './driver'
 import { setDriverSpeed } from './pace'
 
 /**
@@ -31,6 +41,7 @@ function placed(where: () => DOMRect, attrs: Record<string, string> = {}, tag = 
 }
 
 const viewport = () => window.innerHeight
+const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
 function setUp() {
     setDriverSpeed(0.02)
@@ -542,5 +553,157 @@ describe('the cursor and a card that is leaving (safeinsights/sssb#674)', () => 
     it('waits no longer than its cap, whatever a hold asks', async () => {
         // The script's first pause, then the move's wait, capped, then the rest and the press.
         expect(await pressedAfterHold(60_000)).toBe(350 + CARD_EXIT_CAP_MS + 650 + 120)
+    })
+})
+
+describe("a replay's looks (safeinsights/sssb#768)", () => {
+    /** Which settles first: the look, or a timer of `ms`. */
+    async function firstOf(look: Promise<void>, ms: number): Promise<'look' | 'timer'> {
+        return Promise.race([look.then(() => 'look' as const), sleep(ms).then(() => 'timer' as const)])
+    }
+
+    it('ends a look at the page’s next change during a replay, and waits the poll at a viewer’s speed', async () => {
+        setDriverSpeed(0.001)
+        const replayed = nextLook()
+        document.body.append(document.createElement('div'))
+        expect(await firstOf(replayed, 30)).toBe('look')
+
+        setDriverSpeed(0.02)
+        const watched = nextLook()
+        document.body.append(document.createElement('div'))
+        expect(await firstOf(watched, 30)).toBe('timer')
+        await watched
+    })
+
+    it('waits one task more after a change, so what the app scheduled with it has run', async () => {
+        setDriverSpeed(0.001)
+        let scheduled = false
+        const look = nextLook()
+        // The app's render: a change, and work it schedules for later in the same task (an effect, a listener).
+        document.body.append(document.createElement('div'))
+        setTimeout(() => {
+            scheduled = true
+        }, 0)
+        await look
+        expect(scheduled).toBe(true)
+    })
+
+    it('ends a look during a replay once the read it waits for settles, and answers a read at once', async () => {
+        setDriverSpeed(0.001)
+        let answer: (value: string) => void = () => undefined
+        const read = new Promise<string>((resolve) => {
+            answer = resolve
+        })
+        const look = nextLook(read)
+        answer('done')
+        expect(await firstOf(look, 30)).toBe('look')
+        // A read that has answered already costs no poll.
+        expect(
+            await firstOf(
+                withinDeadline(Promise.resolve(7)).then(() => undefined),
+                30,
+            ),
+        ).toBe('look')
+    })
+
+    it('lets each replay look’s observer go as it ends, by the poll or by its read', async () => {
+        setDriverSpeed(0.001)
+        const disconnect = vi.spyOn(MutationObserver.prototype, 'disconnect')
+        try {
+            await nextLook()
+            expect(disconnect).toHaveBeenCalledTimes(1)
+            await nextLook(Promise.resolve())
+            document.body.append(document.createElement('div'))
+            expect(disconnect).toHaveBeenCalledTimes(2)
+        } finally {
+            disconnect.mockRestore()
+        }
+    })
+})
+
+describe("a replay's step edges wait for the app's motion (safeinsights/sssb#768)", () => {
+    const originalGetAnimations = document.getAnimations
+
+    afterEach(() => {
+        document.getAnimations = originalGetAnimations
+    })
+
+    /** A running animation on `target` that ends when `end` is called (or never, `endTime` Infinity, a spinner's). */
+    function motion(target: Element, endTime = 230) {
+        let end: () => void = () => undefined
+        const animation = {
+            playState: 'running' as AnimationPlayState,
+            effect: { target, getComputedTiming: () => ({ endTime }) },
+            finished: new Promise<void>((resolve) => {
+                end = () => {
+                    animation.playState = 'finished'
+                    resolve()
+                }
+            }),
+        }
+        return { animation: animation as unknown as Animation, end: () => end() }
+    }
+
+    it("waits for a dialog's exit to end, and no longer", async () => {
+        setDriverSpeed(0.001)
+        const dialog = placed(() => rectOf(0), {}, 'div')
+        const exit = motion(dialog)
+        document.getAnimations = () => [exit.animation].filter((each) => each.playState === 'running')
+        let rested = false
+        const rest = pageAtRest(2_000).then(() => {
+            rested = true
+        })
+        await sleep(100)
+        expect(rested).toBe(false)
+        exit.end()
+        // Four still looks, a frame apart.
+        await sleep(150)
+        expect(rested).toBe(true)
+        await rest
+    })
+
+    it('does not take a page for at rest before a closing dialog has started to move', async () => {
+        // A Mantine exit starts its transition two frames after the close: the looks span them.
+        setDriverSpeed(0.001)
+        const dialog = placed(() => rectOf(0), {}, 'div')
+        const exit = motion(dialog)
+        let started = false
+        document.getAnimations = () => (started ? [exit.animation].filter((each) => each.playState === 'running') : [])
+        requestAnimationFrame(() => requestAnimationFrame(() => (started = true)))
+        let rested = false
+        void pageAtRest(2_000).then(() => {
+            rested = true
+        })
+        await sleep(150)
+        expect(started).toBe(true)
+        expect(rested).toBe(false)
+        exit.end()
+        await sleep(150)
+        expect(rested).toBe(true)
+    })
+
+    it("does not wait for the tour's own motion, one that never ends or has long to run, or past its cap", async () => {
+        setDriverSpeed(0.001)
+        const ring = placed(() => rectOf(0), { id: CURSOR_ID }, 'div')
+        const spinner = placed(() => rectOf(0), {}, 'div')
+        document.getAnimations = () => [motion(ring).animation, motion(spinner, Infinity).animation]
+        const started = Date.now()
+        await pageAtRest(2_000)
+        expect(Date.now() - started).toBeLessThan(150)
+
+        // A motion with longer to run than the cap (a progress bar's) is not waited for either.
+        const progress = placed(() => rectOf(0), {}, 'div')
+        document.getAnimations = () => [motion(progress, 10_000).animation]
+        const begun = Date.now()
+        await pageAtRest(2_000)
+        expect(Date.now() - begun).toBeLessThan(150)
+
+        // One the app starts again and again (each short) is waited for up to the cap.
+        const stuck = placed(() => rectOf(0), {}, 'div')
+        document.getAnimations = () => [motion(stuck, 200).animation]
+        const from = Date.now()
+        await pageAtRest(150)
+        expect(Date.now() - from).toBeGreaterThanOrEqual(140)
+        expect(Date.now() - from).toBeLessThan(400)
     })
 })

@@ -107,6 +107,13 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // One step, lit: its Next ends the run (safeinsights/sssb#767).
+            id: 'lit-last',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [{ textKey: 'probe.one', spotlight: '[data-testid="app-go"]' }],
+        },
+        {
             // Replay Back: each of the first two steps changes the world on Next.
             id: 'replay',
             titleKey: 'probe.title',
@@ -713,6 +720,92 @@ describe('useTours, Back (safeinsights/sssb#614)', () => {
         await until(() => step() === '1' && byTestId('tour-replay-veil') === null && !driver.isDriving())
         expect(stepMisses()).toBe('1')
         expect(missTargets()).toEqual([expect.stringContaining('reset')])
+    })
+})
+
+describe('useTours, the replay at the page’s pace (safeinsights/sssb#767, #768)', () => {
+    it("waits for the app's own motion at a replayed step's edge before it goes on", async () => {
+        // The app's motion: 300 ms of it from every press on `app-send` (a dialog's exit, say), never ending early.
+        let endsAt = 0
+        const original = document.getAnimations
+        document.getAnimations = () => {
+            const target = byTestId('app-send')
+            if (!target || Date.now() >= endsAt) return []
+            const exit = {
+                playState: 'running',
+                effect: { target, getComputedTiming: () => ({ endTime: 300 }) },
+                finished: new Promise(() => undefined),
+            }
+            return [exit as unknown as Animation]
+        }
+        cleanups.push(() => {
+            document.getAnimations = original
+        })
+        // A host whose world lives in the page, as the static demo's: no grace after a replayed Next for a reload.
+        const mounted = await mount({
+            worldSurvivesReload: false,
+            onSnapshot: () => true,
+            onSend: () => {
+                endsAt = Date.now() + 300
+            },
+        })
+        await start(mounted, 'replay')
+        await press('tour-next')
+        await until(() => step() === '2' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '3' && !driver.isDriving())
+
+        await press('tour-back')
+        // The replay presses `app-send` again in the first step's Next. It hands over to the step Back returns to (its
+        // marker no longer carries the replay) only once that press's motion has ended.
+        const pressedAt = endsAt
+        await until(() => endsAt !== pressedAt, 6_000)
+        await until(() => marker()?.replay === undefined, 6_000)
+        expect(marker()).toMatchObject({ idx: 1 })
+        expect(Date.now()).toBeGreaterThanOrEqual(endsAt)
+        await until(() => byTestId('tour-replay-veil') === null && step() === '2' && !driver.isDriving())
+        expect(missTargets()).toEqual([])
+    })
+
+    it("puts the last step's covered target in the report when Next ends the run during the light's looks", async () => {
+        const mounted = await mount()
+        const target = byTestId('app-go')!
+        target.getBoundingClientRect = () =>
+            ({ top: 120, left: 60, bottom: 160, right: 260, width: 200, height: 40, x: 60, y: 120 }) as DOMRect
+        const cover = document.createElement('div')
+        document.body.append(cover)
+        const original = document.elementsFromPoint
+        const originalAnimations = document.getAnimations
+        document.elementsFromPoint = () => [cover, target]
+        // The app moves the cover while the light comes up, so the light looks on rather than judging at once.
+        let moving = true
+        document.getAnimations = () =>
+            moving
+                ? [
+                      {
+                          playState: 'running',
+                          effect: { target: cover, getComputedTiming: () => ({ endTime: 230 }) },
+                          finished: new Promise(() => undefined),
+                      } as unknown as Animation,
+                  ]
+                : []
+        cleanups.push(() => {
+            document.elementsFromPoint = original
+            document.getAnimations = originalAnimations
+            cover.remove()
+        })
+        await start(mounted, 'lit-last')
+        await until(() => byTestId('tour-spotlight')?.getAttribute('data-shown') === 'true', 3_000)
+        expect(byTestId('tour-bar')?.getAttribute('data-step-misses')).toBe('0')
+        // The motion stops and the run ends in the same moment, before the light's next look: the report it ends with
+        // names the miss all the same.
+        await act(async () => {
+            moving = false
+            byTestId('tour-next')!.click()
+        })
+        expect(byTestId('tour-report')?.getAttribute('data-miss-list')).toBe(
+            'step 1: spotlight [data-testid="app-go"] (covered)',
+        )
     })
 })
 

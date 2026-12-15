@@ -1575,6 +1575,8 @@ describe('useTours, what a miss shows and what the bar is (safeinsights/sssb#615
         await until(() => step() === '2' && stepMisses() === '1')
         expect(stepMisses()).toBe('1')
         expect(all('tour-miss')).toHaveLength(0)
+        // Named, with its step, in an attribute no viewer sees (#767): a spec's failed count can say what missed.
+        expect(byTestId('tour-bar')!.getAttribute('data-miss-list')).toBe('step 2: click #nope-c')
 
         // An author who turns problems on sees the step's own, and the preference is kept.
         await act(async () => {
@@ -1594,6 +1596,9 @@ describe('useTours, what a miss shows and what the bar is (safeinsights/sssb#615
         })
         expect(byTestId('tour-report')!.getAttribute('data-misses')).toBe('3')
         expect(all('tour-report-miss')).toHaveLength(0)
+        expect(byTestId('tour-report')!.getAttribute('data-miss-list')).toBe(
+            ['step 1: click #nope-a', 'step 1: click #nope-b', 'step 2: click #nope-c'].join('\n'),
+        )
         expect(byTestId('tour-report')!.textContent).toContain('Tour finished: 2 steps.')
         expect(byTestId('tour-report')!.textContent).not.toContain('missing')
     }, 40_000)

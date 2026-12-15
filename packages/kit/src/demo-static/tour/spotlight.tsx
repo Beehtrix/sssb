@@ -3,7 +3,7 @@
 import { Box } from '@mantine/core'
 import { useEffect, useRef, useState } from 'react'
 import type { TourMiss } from './contracts'
-import { cancellable } from './driver'
+import { appMotions, cancellable, nextFrame, PAGE_REST_CAP_MS, STILL_LOOKS } from './driver'
 import { motionMs, prefersReducedMotion, tourPace } from './pace'
 import { coveredMiss, holeFoot, isRevealed, isTourLayer, type RevealCover, reveal } from './reveal'
 import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
@@ -79,6 +79,9 @@ function found(element: Element, selector: string): boolean {
 }
 
 function setRequest(next: LightRequest | null) {
+    // A light put out or moved on while it was still looking at a covered target is judged now, before whatever put it
+    // out (Next's advance) changes the page under it.
+    for (const look of [...looking]) if (look.asked !== next) look.judge()
     request = next
     for (const listener of listeners) listener()
 }
@@ -99,7 +102,7 @@ export function lightTarget(target: HTMLElement, report: (why: string) => void, 
 /**
  * Resolves once the light has SETTLED on what `selector` finds (its first match, safeinsights/sssb#668): its reveal has
  * scrolled the target into view and that scroll has come to rest (./reveal.ts), the light has faded in on it, and its
- * check has run (or it found the target hidden). Resolves at once when the light has already settled on it, and after
+ * check has run, with its looks at a target the app's motion covers (or it found the target hidden). Resolves at once when the light has already settled on it, and after
  * `capMs` whatever happens: a light that never settles (no scrim shows it, its target never comes) holds nobody up for longer,
  * and the waiter is then forgotten. Keyed by selector, not element, so a target the app replaces before the light first
  * finds it is still waited for. A step that lights before its script waits on this, so the script's first reveal never
@@ -122,11 +125,12 @@ export function lightSettled(selector: string, capMs: number): Promise<void> {
 }
 
 /**
- * How long a caller waits for `lightSettled` at most: the light's own wait for its target, its fade out and in, and two
- * reveals' scroll settles (a reveal may make a second move, ./reveal.ts), which are real time.
+ * How long a caller waits for `lightSettled` at most: the light's own wait for its target, its fade out and in, two
+ * reveals' scroll settles (a reveal may make a second move, ./reveal.ts), and its looks at a target the app's motion
+ * covers (`lookAgain`); all but the fades are real time.
  */
 export function lightSettleCapMs(): number {
-    return SPOTLIGHT_TIMEOUT_MS + 2 * motionMs(FADE_MS) + 2 * tourPace().scrollSettle
+    return SPOTLIGHT_TIMEOUT_MS + 2 * motionMs(FADE_MS) + 2 * tourPace().scrollSettle + PAGE_REST_CAP_MS
 }
 
 /** Put a light out, if it is still the one lit (a later request is not this one's to put out). */
@@ -143,11 +147,15 @@ export function releaseLight(mine: LightRequest) {
 export function useSpotlight({
     spotlight,
     touring,
-    addMiss,
+    missFor,
 }: {
     spotlight: string | null
     touring: boolean
-    addMiss: (miss: TourMiss) => void
+    /**
+     * A reporter bound to the step the engine is on now. The light takes one as it is asked for and keeps it, so what it
+     * reports after the story has moved on (a covered target's last look, safeinsights/sssb#767) is that step's miss.
+     */
+    missFor: () => (miss: TourMiss) => void
 }): boolean {
     const [spotlit, setSpotlit] = useState(false)
 
@@ -162,7 +170,10 @@ export function useSpotlight({
         let mine: LightRequest | null = null
         let found = false
         const deadline = Date.now() + SPOTLIGHT_TIMEOUT_MS
-        const report = (why: string) => addMiss({ action: 'spotlight', target: `${spotlight} (${why})` })
+        const reportFor = () => {
+            const addMiss = missFor()
+            return (why: string) => addMiss({ action: 'spotlight', target: `${spotlight} (${why})` })
+        }
         const poll = setInterval(() => {
             // Lit, the poll goes on watching: an app that replaces the lit node (a keyed re-render on a refetch) gets the
             // light on its new one, never a hole sized to a detached element.
@@ -176,12 +187,12 @@ export function useSpotlight({
                     setSpotlit(false)
                 } else if (!found && Date.now() > deadline) {
                     clearInterval(poll)
-                    addMiss({ action: 'spotlight', target: spotlight })
+                    missFor()({ action: 'spotlight', target: spotlight })
                 }
                 return
             }
             // A replaced node takes over the light where it stands (no fade, no scroll): the new request supersedes the old.
-            mine = lightTarget(el, report, found && mine !== null)
+            mine = lightTarget(el, reportFor(), found && mine !== null)
             found = true
             setSpotlit(true)
         }, SPOTLIGHT_POLL_MS)
@@ -190,7 +201,7 @@ export function useSpotlight({
             if (mine) releaseLight(mine)
             setSpotlit(false)
         }
-    }, [addMiss, spotlight, touring])
+    }, [missFor, spotlight, touring])
 
     return spotlit
 }
@@ -310,6 +321,57 @@ const frame = () =>
         else setTimeout(resolve, 16)
     })
 
+/** The looks still under way at covered targets (`lookAgain`), which `judgeLooks` ends at once. */
+const looking = new Set<{ asked: LightRequest; judge: () => void }>()
+
+/**
+ * End every look still under way at a covered target, now (safeinsights/sssb#767), by `lookAgain`'s rule. The engine
+ * calls it as a run ends, before it takes the report, and as another starts, before it clears the misses: the light goes
+ * with the tour, and a look cut short there would otherwise end with no verdict.
+ */
+export function judgeLooks() {
+    for (const look of [...looking]) look.judge()
+}
+
+/**
+ * A lit target that something of the app's covers: is the cover on its way out (safeinsights/sssb#767)? A dialog the
+ * Next before closed keeps its overlay over the page through its exit (a Mantine Modal's, about 230 ms), and a Back
+ * replay reaches the next step's light within it. So the light looks again every frame until `STILL_LOOKS` looks in a row
+ * find nothing of the app's moving (`appMotions`, what a replay's `pageAtRest` waits for), `PAGE_REST_CAP_MS` at most,
+ * and a target still covered then is the miss. A look cut short (the light put out or moved on, the run ending) is
+ * judged at that moment, and counts the target covered only if nothing of the app's moves then. One whose cover is
+ * still moving at the cap is reported: an exit that long is not waited for.
+ */
+async function lookAgain(asked: LightRequest, alive: () => boolean): Promise<void> {
+    let over = false
+    const look = {
+        asked,
+        judge: () => {
+            if (over) return
+            over = true
+            if (isCovered(asked.target) && appMotions().length === 0) asked.report('covered')
+        },
+    }
+    looking.add(look)
+    const until = performance.now() + PAGE_REST_CAP_MS
+    let still = 0
+    try {
+        for (;;) {
+            still = appMotions().length > 0 ? 0 : still + 1
+            if (still >= STILL_LOOKS || performance.now() >= until) {
+                over = true
+                asked.report('covered')
+                return
+            }
+            await nextFrame()
+            if (over || !alive() || !isCovered(asked.target)) return
+        }
+    } finally {
+        over = true
+        looking.delete(look)
+    }
+}
+
 /** Keyframes take literal values, never a `var()`: the halo token is read as the browser computes it on the target. */
 function haloKeyframes(target: Element): Keyframe[] {
     const color = resolvedTourToken('halo', target)
@@ -422,12 +484,17 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
             pulse = cancellable(halo.animate(haloKeyframes(target), { duration: 1500, iterations: Infinity }))
         }
 
-        /** Once the hole is up on its target: can the viewer see it? */
-        const check = (asked: LightRequest, coveredBy: RevealCover | null) => {
+        /**
+         * Once the hole is up on its target: can the viewer see it? Something of the app's over it may be on its way out
+         * (a dialog's exit): the check looks again (`lookAgain`), and the light settles once the target shows, or with the
+         * miss. A cover the reveal named (the bar, a fixed header or footer) is the layout's, and the reveal has judged it
+         * already.
+         */
+        const check = async (asked: LightRequest, coveredBy: RevealCover | null) => {
             if (request !== asked) return
             if (coveredBy) asked.report(coveredMiss(coveredBy))
-            else if (isCovered(asked.target)) asked.report('covered')
-            settle(asked)
+            else if (isCovered(asked.target)) await lookAgain(asked, () => alive)
+            if (alive && request === asked) settle(asked)
         }
 
         const follow = async () => {
@@ -455,7 +522,7 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
                 return
             }
             if (holeTarget === target) {
-                if (await fadeTo(1, mine)) check(asked, null)
+                if (await fadeTo(1, mine)) void check(asked, null)
                 return
             }
             // The app replaced the lit node (a keyed re-render): the hole moves to the new one where it stands, with no
@@ -464,7 +531,7 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
                 glide = null
                 holeTarget = target
                 setHalo(target)
-                if (await fadeTo(1, mine)) check(asked, null)
+                if (await fadeTo(1, mine)) void check(asked, null)
                 return
             }
             // Still showing the last target (lit, or fading out) and close by: travel there.
@@ -474,7 +541,7 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
                 setHalo(target)
                 if (!(await fadeTo(1, mine))) return
                 while (glide && alive && mine === generation) await frame()
-                if (alive && mine === generation) check(asked, null)
+                if (alive && mine === generation) void check(asked, null)
                 return
             }
             // Otherwise: out, reveal, in.
@@ -486,7 +553,7 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
             glide = null
             holeTarget = target
             setHalo(target)
-            if (await fadeTo(1, mine)) check(asked, coveredBy)
+            if (await fadeTo(1, mine)) void check(asked, coveredBy)
         }
 
         void follow()

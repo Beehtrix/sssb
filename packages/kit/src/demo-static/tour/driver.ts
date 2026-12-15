@@ -132,6 +132,92 @@ const CARD_POLL_MS = 250
 /** A real-time wait, immune to the speed control — used only for polling the DOM. */
 const realSleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
 
+/**
+ * One wait between two looks at something the tour waits for: a target, a text, a host's answer (safeinsights/sssb#768).
+ * At a viewer's speed it is the `POLL_MS` poll, as it always was. During a replay nothing is paced and a poll is only
+ * delay, which Back paid on every look, so the wait ends at the page's next change instead (a mutation anywhere in the
+ * document), or once `also` settles (the read being waited for), with `POLL_MS` as the backstop for what no mutation
+ * shows. Its observer is let go as it ends, and it always ends: by `POLL_MS` at the latest.
+ */
+export function nextLook(also?: Promise<unknown>): Promise<void> {
+    if (!replaying() || typeof MutationObserver !== 'function') return realSleep(POLL_MS).then(() => undefined)
+    return new Promise<void>((resolve) => {
+        let done = false
+        const finish = (changed = false) => {
+            if (done) return
+            done = true
+            observer.disconnect()
+            clearTimeout(timer)
+            // A change is seen at the end of the task that made it. Work that task queued for a later one (a render's
+            // effects: a listener, a form's registration) is not done yet, so the look ends one task later, after it.
+            if (changed) setTimeout(resolve, 0)
+            else resolve()
+        }
+        const observer = new MutationObserver(() => finish(true))
+        observer.observe(document.documentElement, {
+            subtree: true,
+            childList: true,
+            attributes: true,
+            characterData: true,
+        })
+        const timer = setTimeout(finish, POLL_MS)
+        also?.then(
+            () => finish(),
+            () => finish(),
+        )
+    })
+}
+
+/** How long, in real time, a replay waits for the app's own motion to end at a step's edge (`pageAtRest`). */
+export const PAGE_REST_CAP_MS = 500
+
+/**
+ * How many looks in a row, a frame apart, must find nothing of the app's moving before the page counts as at rest. A
+ * Mantine transition starts two frames after its change (one to set its start state, one to move off it), so a look
+ * made at once, or a frame later, can find a dialog that is closing and not yet moving.
+ */
+export const STILL_LOOKS = 4
+
+/**
+ * The app's own motions still running that can end within `PAGE_REST_CAP_MS`: CSS transitions and animations and Web
+ * Animations on the app's elements, never one that repeats for ever (a spinner's) or has longer to run (a progress
+ * bar's: nothing waits that long for it), and never the tour's own layers (the cursor's ring, the veil).
+ */
+export function appMotions(): Animation[] {
+    if (typeof document.getAnimations !== 'function') return []
+    return document.getAnimations().filter((animation) => {
+        if (animation.playState !== 'running') return false
+        const effect = animation.effect as KeyframeEffect | null
+        const target = effect?.target ?? null
+        if (!effect || !target || isTourLayer(target)) return false
+        const { endTime, localTime } = effect.getComputedTiming()
+        return Number(endTime) - Number(localTime ?? 0) <= PAGE_REST_CAP_MS
+    })
+}
+
+/** The next frame, or a frame's time where there are none. */
+export const nextFrame = () =>
+    new Promise<void>((resolve) => {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve())
+        else setTimeout(resolve, 16)
+    })
+
+/**
+ * Wait, `capMs` at most, until the app's own motions have ended (safeinsights/sssb#768): a Back replay runs a step's
+ * actions within a few ms of the Next before it, inside the app's own transitions, which the replay does not speed up (a
+ * dialog the Next closed stays in the page through its exit, a couple of hundred ms). At a viewer's pace the tour's own
+ * waits outlast them; a replay waits for them at each step's edge instead: `STILL_LOOKS` looks in a row, a frame apart,
+ * that find nothing moving, which is three frames when nothing does.
+ */
+export async function pageAtRest(capMs: number = PAGE_REST_CAP_MS): Promise<void> {
+    const until = Date.now() + capMs
+    for (let still = 0; ;) {
+        still = appMotions().length > 0 ? 0 : still + 1
+        if (still >= STILL_LOOKS || Date.now() >= until) return
+        await nextFrame()
+    }
+}
+
 // The click guard's prompt is up ("You're in a guided tour"): the script holds where it is, so the ghost neither
 // clicks nor pulls focus out of the prompt while the viewer is being asked.
 let paused = false
@@ -195,7 +281,7 @@ export async function withinDeadline<T>(
     )
     let deadline = Date.now() + timeoutMs
     while (outcome === undefined && Date.now() <= deadline) {
-        await realSleep(POLL_MS)
+        await nextLook(read)
         deadline += await holdWhilePaused()
     }
     return outcome ?? null
@@ -267,7 +353,7 @@ async function waitFor(ctx: ScriptContext, selector: string, timeoutMs: number):
         const el = query(selector)
         if (el) return el
         if (!ctx.alive() || Date.now() > deadline) return null
-        await realSleep(POLL_MS)
+        await nextLook()
         deadline += await holdWhilePaused()
     }
 }
@@ -551,7 +637,9 @@ async function showCardAction(ctx: ScriptContext, action: string, target: string
  * a character at a time, so a viewer sees a field that loads as you type at work.
  */
 const REPLAY_BELOW = 0.01
-const typesAtOnce = () => fastForwarding || driverSpeed() < REPLAY_BELOW
+/** Whether the speed is a replay's (Back, safeinsights/sssb#614): nothing is paced, and nobody watches. */
+const replaying = () => driverSpeed() < REPLAY_BELOW
+const typesAtOnce = () => fastForwarding || replaying()
 
 async function typeAction(ctx: ScriptContext, selector: string, text: string) {
     const el = await moveTo(ctx, 'type', selector)
@@ -635,7 +723,7 @@ async function expectTextAction(ctx: ScriptContext, selector: string, needle: st
             ctx.miss('expectText', `${selector} — ${needle}`)
             return
         }
-        await realSleep(POLL_MS)
+        await nextLook()
         deadline += await holdWhilePaused()
     }
 }

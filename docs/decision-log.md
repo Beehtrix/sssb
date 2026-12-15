@@ -15707,3 +15707,89 @@ Decisions:
   since a route's test may not name the raw database handle.
 - **Action `required`**: an app whose operator named a key since 0.26.0 passes the option on that caller's routes in the
   same upgrade, or the caller gets a 401 from then on.
+
+## A tour's light waits out a closing dialog, and a Back replay looks again at the page's next change (2026-12-14, `fix/tour-replay-polls`)
+
+safeinsights/sssb#767 and #768. An app reported a miss on Back with the engine's 60 ms polls shortened by a test shim
+(5 ms: 5 of 5 runs; 20 ms: 1 of 2; 60 ms: 0 of 2), and that Back's replay spent most of its time on those polls.
+
+- **#767's cause is the light's covered check, not an action.** With "Show tour problems" on, the miss read
+  `Not found (spotlight): [data-testid="…"] (covered)`, on the step Back returned to. That app's step before it closed a
+  Mantine Modal in its Next; the Modal's content left the page about 230 ms after the press, at every poll length. The
+  light judged the target once, as soon as its hole was up, and called it covered while the overlay was still on its
+  way out. At 60 ms, the engine's polls on the way made the replay slower than that exit; shorter, the light arrived
+  inside it. The showcase does not reproduce it end to end (its tours close no dialog): every `setTimeout(…, 60)`
+  shimmed to 5 ms and to 1 ms, Back from every step of both tours, three runs, found nothing. A unit test reproduces the
+  condition itself (a cover that lifts 250 ms later), red at bf6b8dde and green from the next commit.
+- **The fix: a covered light waits while the app's own motion runs.** `lookAgain` (`spotlight.tsx`) looks again every
+  frame until `STILL_LOOKS` (4) looks in a row, a frame apart, find nothing of the app's moving (`appMotions` in
+  `driver.ts`: `document.getAnimations()` on elements outside the tour's layers, running, and due to end within
+  `PAGE_REST_CAP_MS`, 500 ms), and judges then; at the cap it judges whatever moves. With nothing moving that is three
+  frames. A light put out or moved on mid-look (Next, Back, another light) is judged at that moment, before Next's
+  advance changes the page, and so is one a run's end or a new start cuts short (`judgeLooks`, called by `end()` before
+  it takes the report and by `start()` before it clears the misses); those count the target covered only if nothing of
+  the app's moves then. The miss is reported to the step the light was asked for (`useSpotlight`'s `missFor`), not the
+  step the engine is on when it reports. A cover the reveal named (the tour bar, an app's fixed header or footer) is the
+  layout's and stays a one-look judgement. `lightSettleCapMs` grows by the cap.
+    - Rejected: a blind grace of 1.5 s before `covered`, this branch's first fix. The reviews showed what it cost: a
+      verdict lost when Next or the run's end came inside it (the walkthrough reads the count as soon as the step shows
+      and presses Next), a late verdict filed under the next step or the next run, and a cover that a later step opened
+      blamed on the earlier one. Waiting on the app's motion keeps the window to what a cover on its way out needs.
+    - Four looks, not one: a Mantine transition starts two frames after its change (Mantine 9.8.3's
+      `components/Transition/use-transition.mjs:33-43`: one frame to set its start state, one to move off it), so a
+      look at once, or a frame later, finds a closing dialog not yet moving (the Fable review).
+    - A motion with more than the cap left to run (a progress bar) or one that never ends (a spinner) is not counted:
+      nothing waits that long for it, and every covered check would otherwise pay the cap.
+    - Accepted: an exit longer than half a second after the light comes up is a miss, as is a cover an app keeps
+      starting short motions on.
+- **A miss names its step and action in `data-miss-list`,** beside the bar's `data-step-misses` and the report's
+  `data-misses`: one line per miss, `step 6: spotlight [data-testid="row"] (covered)`, whatever the problems switch says.
+  The app had a count and nothing else until it turned the switch on.
+    - Rejected: the step in the shown miss text. That changes what an author sees in both catalogs for something only a
+      failing spec needs.
+    - Rejected: rendering the miss lines always, hidden. An attribute is inert by construction: no box, nothing for
+      assistive technology.
+- **No test-only setting of the poll intervals.** The poll's length was what exposed the miss, not its cause, so the test
+  sets up the cause directly; and since #768 a replay no longer waits on the polls at all, so every Back the showcase's
+  specs make runs at the speed that exposed it. Rejected: an exported setter in `driver.ts` for tests, which would be
+  one more thing in the shipped source for a condition no longer reachable.
+- **#768: during a replay, a wait ends at the page's next change** (`nextLook` in `driver.ts`): a `MutationObserver` on
+  the document, then one task more (so what the app's render scheduled for later, an effect, has run), or the read being
+  waited for settling, with the 60 ms poll as the backstop for what no mutation shows (a host's people, which live
+  outside the page). It serves the driver's waits for a target and a text, `withinDeadline` (so `nextCommit`, which paid
+  a whole poll for a commit already made, on every replayed step), `waitUntil` and Next's wait for a fast-forwarded
+  script. Each look's observer is let go as it ends, and every look ends by the poll at the latest, so nothing is left
+  observing after Exit or a derail.
+    - At a viewer's speed every wait is the 60 ms poll, as before. Rejected: waking on changes there too. A cursor that
+      sets off up to 60 ms sooner, and a card that arrives sooner, change what a viewer sees, and nothing asked for it.
+    - Left as they are: the light's own 60 ms search for its target (no light is lit during a replay), a stage card's
+      250 ms looks (each is a request on a server host), and the reveal's looks at a covered target (400 ms, a scroll
+      settling).
+    - A replay is told by the speed it sets (`driverSpeed()` below 0.01, the threshold #670 already types at once under).
+- **The replay waits for the app's own motion at each replayed step's start and before the step it returns to**
+  (`pageAtRest`, the same rule as the light's: four still looks, 500 ms at most). The polls had given the app 120 to
+  250 ms between steps; without them, a step's script ran inside the exit of a dialog the Next before closed, where a
+  selector both dialogs match finds the closing one first (the Fable review). Not before each replayed advance: the risk
+  is what the previous Next set moving, and each wait costs three frames even when nothing moves.
+    - Rejected: waiting for the page to be quiet of mutations for a while, a wait for time again.
+    - Left: a script's press that reloads the page on a server host, whose advance can now start sooner on the outgoing
+      document (the grace applies only after an advance), and a host that changes its world after its `produce`
+      resolves, which the engine's commit no longer outlasts. Neither is the static host's; both were narrow before.
+- **Measured** on a 10-core Mac, the showcase's static demo, the ticket tour (15 steps): Back from step 15, five times in
+  each of three runs. Before 7,364 to 7,385 ms (median 7,376); after 5,352 to 5,877 ms (median 5,866). About 3.5 s of
+  what is left is step 9 waiting for the bundle analyzer to finish its job, which the world runs in real time
+  (safeinsights/sssb#769). At 48d5d926, without the waits for the app's motion, the same Back took a median of
+  4,363 ms: the polls cost about 3 s, and the waits give back about 1.5 s of it. The static tour specs (`tours.spec.ts`
+  and every `tour-*.spec.ts`) passed 153 of 153 at `--repeat-each=3`, four workers, after each fix.
+- **#747 stays open.** With `tour-cards.spec.ts` checking misses at 390 by 844, it walked clean with and without this fix
+  (4 of 4 each), so the phone-width miss does not reproduce on this base and the fix proves nothing about it.
+- **Review.** Opus round 1 and a Fable reviewer briefed on timing and ordering found, in the original work, the lost
+  verdict (both) and steps running inside the app's transitions (Fable). Round 2 (Opus) and two reviews of each fix as a
+  diff (Opus, Fable) found only defects in the previous fix, fewer each time: the run's end dropping the last step's
+  verdict, a late verdict in the next run, a false miss when the run ended inside an exit, and the two frames before a
+  Mantine exit moves. All taken. Left, as low: a lit node the app re-keys while its cover moves restarts the looks, and
+  each look during a replay adds a reaction to a read that never settles (about one per mutating task, for the read's
+  5 s at most). Accepted from round 1: a light-first step's script waits up to the cap longer for a light whose target
+  the app's motion covers.
+- **Sizes.** The showcase's demo 1,161,552 of 1,194,000 (was 1,159,982, +1,570); the starter's 970,343 of 1,070,000,
+  unchanged (it has no tours). Both budgets stand.

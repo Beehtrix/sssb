@@ -6,6 +6,7 @@ import { setDriverSpeed } from './pace'
 import {
     holePath,
     isCovered,
+    judgeLooks,
     lightSettleCapMs,
     lightSettled,
     lightTarget,
@@ -53,6 +54,7 @@ const halo = () => document.querySelector<HTMLElement>('[data-testid="tour-spotl
 
 let root: Root | null = null
 const originalElementsFromPoint = document.elementsFromPoint
+const originalGetAnimations = document.getAnimations
 
 async function mountScrim() {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -83,6 +85,7 @@ afterEach(async () => {
     root = null
     document.body.replaceChildren()
     document.elementsFromPoint = originalElementsFromPoint
+    document.getAnimations = originalGetAnimations
     setDriverSpeed(1)
 })
 
@@ -436,6 +439,129 @@ describe('the covered check', () => {
         await until(() => report.mock.calls.length > 0)
         expect(report).toHaveBeenCalledWith('covered')
     })
+
+    /** The app's motion on `element` while `moving()` (an exit's transition): what `document.getAnimations()` lists. */
+    function moves(element: Element, moving: () => boolean) {
+        document.getAnimations = () =>
+            moving()
+                ? [
+                      {
+                          playState: 'running',
+                          effect: { target: element, getComputedTiming: () => ({ endTime: 230 }) },
+                          finished: new Promise(() => undefined),
+                      } as unknown as Animation,
+                  ]
+                : []
+    }
+
+    it("looks again while a dialog's exit still covers the target, and reports nothing once it lifts (safeinsights/sssb#767)", async () => {
+        // A Back replay reaches the step's light a few ms after the Next that closed a dialog: its overlay fades out over
+        // the target for a couple of hundred ms (a Mantine Modal's exit), then leaves the page.
+        setDriverSpeed(0.001)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60), { 'data-testid': 'lit' })
+        const overlay = placed(() => rectOf(0, 0, 768, 1024))
+        document.elementsFromPoint = () => (overlay.isConnected ? [overlay, target] : [target])
+        moves(overlay, () => overlay.isConnected)
+        setTimeout(() => overlay.remove(), 250)
+        const report = vi.fn()
+        lightTarget(target, report)
+        const settled = lightSettled('[data-testid="lit"]', lightSettleCapMs())
+        let done = false
+        void settled.then(() => {
+            done = true
+        })
+        await until(() => done || report.mock.calls.length > 0)
+        // It settled, and only once the dialog had gone: a light-first step's script goes on with the target in view.
+        expect(report).not.toHaveBeenCalled()
+        expect(done).toBe(true)
+        expect(overlay.isConnected).toBe(false)
+    })
+
+    it('reports a target the app keeps covered within a few frames when nothing moves, and within the cap when it does', async () => {
+        setDriverSpeed(0.001)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60))
+        const cover = placed(() => rectOf(0, 0, 768, 1024))
+        document.elementsFromPoint = () => [cover, target]
+        const report = vi.fn()
+        let startedAt = Date.now()
+        lightTarget(target, report)
+        await until(() => report.mock.calls.length > 0, 2_000)
+        expect(report).toHaveBeenCalledWith('covered')
+        expect(Date.now() - startedAt).toBeLessThan(300)
+
+        // A cover the app keeps moving (a motion that never seems to end) is judged at the cap.
+        moves(cover, () => true)
+        const again = vi.fn()
+        startedAt = Date.now()
+        lightTarget(target, again)
+        await until(() => again.mock.calls.length > 0, 2_000)
+        expect(again).toHaveBeenCalledWith('covered')
+        expect(again).toHaveBeenCalledTimes(1)
+        expect(Date.now() - startedAt).toBeGreaterThanOrEqual(450)
+    })
+
+    it("reports nothing for a light put out while the app's motion still covers its target", async () => {
+        setDriverSpeed(0.001)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60))
+        const overlay = placed(() => rectOf(0, 0, 768, 1024))
+        document.elementsFromPoint = () => [overlay, target]
+        moves(overlay, () => true)
+        const report = vi.fn()
+        const asked = lightTarget(target, report)
+        await act(() => sleep(100))
+        releaseLight(asked)
+        await act(() => sleep(700))
+        expect(report).not.toHaveBeenCalled()
+    })
+
+    it('judges a light put out mid-look at once, and reports a target still covered with nothing moving', async () => {
+        // Next pressed while the light still looks: its advance must not change the page before the verdict.
+        setDriverSpeed(0.001)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60))
+        const cover = placed(() => rectOf(0, 0, 768, 1024))
+        document.elementsFromPoint = () => [cover, target]
+        let moving = true
+        moves(cover, () => moving)
+        const report = vi.fn()
+        const asked = lightTarget(target, report)
+        await act(() => sleep(100))
+        expect(report).not.toHaveBeenCalled()
+        moving = false
+        releaseLight(asked)
+        expect(report).toHaveBeenCalledWith('covered')
+        await act(() => sleep(200))
+        expect(report).toHaveBeenCalledTimes(1)
+    })
+
+    it('judges a look under way when asked (a run ending), once, and never while the app still moves', async () => {
+        setDriverSpeed(0.001)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60))
+        const cover = placed(() => rectOf(0, 0, 768, 1024))
+        document.elementsFromPoint = () => [cover, target]
+        let moving = true
+        moves(cover, () => moving)
+        const report = vi.fn()
+        lightTarget(target, report)
+        await act(() => sleep(100))
+        // Still moving: the cover is on its way out, so no verdict.
+        judgeLooks()
+        expect(report).not.toHaveBeenCalled()
+
+        const again = vi.fn()
+        lightTarget(target, again)
+        await act(() => sleep(100))
+        moving = false
+        judgeLooks()
+        expect(again).toHaveBeenCalledWith('covered')
+        await act(() => sleep(700))
+        expect(again).toHaveBeenCalledTimes(1)
+        expect(report).not.toHaveBeenCalled()
+    })
 })
 
 describe('what keeps a lit target from view (safeinsights/sssb#667)', () => {
@@ -593,20 +719,63 @@ describe('the light settles (safeinsights/sssb#668)', () => {
         await act(() => sleep(100))
         expect(settled.done).toBe(false)
         setDriverSpeed(1)
-        // The light's wait for its target (1.5 s), its fade out and in (180 ms each), and two scroll settles (1.2 s each).
-        expect(lightSettleCapMs()).toBe(1_500 + 2 * 180 + 2 * 1_200)
+        // The light's wait for its target (1.5 s), its fade out and in (180 ms each), two scroll settles (1.2 s each), and
+        // its looks at a target the app's motion covers (0.5 s, #767).
+        expect(lightSettleCapMs()).toBe(1_500 + 2 * 180 + 2 * 1_200 + 500)
     })
 })
 
 describe('useSpotlight', () => {
+    it('reports a miss as the step the light was asked for, even once the story has moved on (safeinsights/sssb#767)', async () => {
+        setDriverSpeed(0.001)
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        // The engine's step, which moves on while the same light stays asked for (two steps that light one selector).
+        let step = 4
+        const misses: string[] = []
+        const missFor = () => {
+            const at = step
+            return (miss: { target: string }) => void misses.push(`${at}: ${miss.target}`)
+        }
+        function Lit() {
+            useSpotlight({ spotlight: '[data-testid="lit"]', touring: true, missFor })
+            return <SpotlightScrim lit />
+        }
+        const target = placed(() => rectOf(120, 60), { 'data-testid': 'lit' })
+        const cover = placed(() => rectOf(0, 0, 768, 1024))
+        document.elementsFromPoint = () => [cover, target]
+        // The app keeps the cover moving: the light judges it at its cap, after the step has moved on.
+        document.getAnimations = () => [
+            {
+                playState: 'running',
+                effect: { target: cover, getComputedTiming: () => ({ endTime: 230 }) },
+                finished: new Promise(() => undefined),
+            } as unknown as Animation,
+        ]
+        const container = document.createElement('div')
+        document.body.append(container)
+        root = createRoot(container)
+        await act(async () => {
+            root!.render(
+                <MantineProvider>
+                    <Lit />
+                </MantineProvider>,
+            )
+        })
+        await act(() => sleep(200))
+        step = 5
+        await until(() => misses.length > 0, 4_000)
+        expect(misses).toEqual(['4: [data-testid="lit"] (covered)'])
+    })
+
     it('finds its target again when the app replaces the lit node, without a second miss', async () => {
         setDriverSpeed(0.02)
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
         const misses: string[] = []
         // Stable, as the engine's is: the effect then runs once, and only its own poll can find the new node.
         const addMiss = (miss: { target: string }) => void misses.push(miss.target)
+        const missFor = () => addMiss
         function Lit() {
-            useSpotlight({ spotlight: '[data-testid="lit"]', touring: true, addMiss })
+            useSpotlight({ spotlight: '[data-testid="lit"]', touring: true, missFor })
             return <SpotlightScrim lit />
         }
         const container = document.createElement('div')
