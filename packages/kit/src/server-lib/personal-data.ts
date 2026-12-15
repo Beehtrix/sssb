@@ -1198,6 +1198,9 @@ async function dropExports(
                             ),
                     )
                 } catch (error) {
+                    // The database, not this export (safeinsights/sssb#394): stop the step now, as before the move
+                    // carried its event, rather than ask it again for every other export.
+                    if (error instanceof DatabaseUnavailableError) throw error
                     failure ??= error
                     continue
                 }
@@ -2599,6 +2602,9 @@ async function runExportRequest(
             )
         }
         if (erasing) {
+            // Done is no longer where this run leaves it: an expiry that fails (its event, say) is backed off below, and
+            // its next run expires it.
+            settled = false
             if (!(await end('expired', { lastError: null }, expiredEvent))) return skipped()
             await cleanup()
             return { outcome: 'expired' }

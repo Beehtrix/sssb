@@ -18,7 +18,7 @@ import type { DB } from '../db/schema'
 import type { Account, AuthPort, Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import type { EmailMessage } from '../ports/email'
-import { ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
+import { DatabaseUnavailableError, ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
 import {
     downloadExport,
@@ -2025,7 +2025,11 @@ describe('an export ends with its event, or not at all', () => {
             }
         }
         expect(await runPersonalDataRequest(port, harbor, request.id, deps(), T0)).toMatchObject({ outcome: 'failed' })
-        expect((await getPersonalDataRequest(port, harbor, request.id))?.state).toBe('done')
+        const left = await getPersonalDataRequest(port, harbor, request.id)
+        // Backed off as a failure, not left done until its 7 days are up (the Fable review).
+        expect(left).toMatchObject({ state: 'done' })
+        expect(left?.lastError).not.toBeNull()
+        expect(Date.parse(left!.nextRunAt!)).toBeLessThan(Date.parse(left!.expiresAt!))
         expect(await ended(request.id)).toEqual([])
         expect(
             await runPersonalDataRequest(port, harbor, request.id, deps(), await nextRunOf(request.id)),
@@ -2033,6 +2037,26 @@ describe('an export ends with its event, or not at all', () => {
         expect(copiesOf(request.id)).toEqual([])
         expect((await ended(request.id)).map((row) => row.action)).toEqual(['personal-data.export-expired'])
         expect(sent).toEqual([])
+    })
+
+    it("an erasure's drop stops at once when the database is unavailable, rather than ask it again for every export", async () => {
+        const first = await doneExport()
+        const d = deps({ inventory: zero })
+        const second = await ask(first.person)
+        const erasure = await eraseNow(first.person, d)
+        let moves = 0
+        auditHook.before = async (action) => {
+            if (action === 'personal-data.export-expired' || action === 'personal-data.export-cancelled') {
+                moves += 1
+                throw new DatabaseUnavailableError('timed-out', 'fixture: statement timed out')
+            }
+        }
+        await expect(runPersonalDataRequest(port, harbor, erasure, d, T0)).rejects.toBeInstanceOf(
+            DatabaseUnavailableError,
+        )
+        expect(moves).toBe(1)
+        expect((await getPersonalDataRequest(port, harbor, first.id))?.state).toBe('done')
+        expect((await getPersonalDataRequest(port, harbor, second.request.id))?.state).toBe('requested')
     })
 
     // The case the issue reproduced: the cleanup run used to write the missing event as the person who asked for the
