@@ -912,6 +912,14 @@ export function useTours(
      * `OWN_MOVE_UNLOAD_MS` to go, so the bar is not at rest on the page that is leaving.
      */
     const leavingRef = useRef<number | null>(null)
+    /**
+     * The Next whose `advance` is running, by its run token, and whether a press in it has started a move to another
+     * document (`moved`, set by the own-move record's `navigate`): the next step then waits for the page to go rather than
+     * enter on the document that is leaving (safeinsights/sssb#760).
+     */
+    const advanceMoveRef = useRef<{ token: number; moved: boolean } | null>(null)
+    /** The waits for a page to unload (`afterUnloadWait`): let go when the engine unmounts (safeinsights/sssb#785). */
+    const unloadWaitsRef = useRef(new Set<number>())
     const [spotlight, setSpotlight] = useState<string | null>(null)
     const [misses, setMisses] = useState<StepMiss[]>([])
     const [showProblems, setShowProblems] = useState(false)
@@ -1019,6 +1027,18 @@ export function useTours(
     const awaitingLight = () => entryWaitRef.current !== null && entryWaitRef.current.token === runTokenRef.current
     /** The tour moved the page itself within the last poll: a move that lands now is its own, late (#527). */
     const justMoved = () => Date.now() - quietSinceRef.current <= DERAIL_POLL_MS
+    /**
+     * Run `then` once a page that has started to leave has had `OWN_MOVE_UNLOAD_MS` to go: it is still here, so the move
+     * never unloaded it (a 204, a download, a declined `beforeunload`). Never after the engine unmounts, whose state is
+     * gone by then (safeinsights/sssb#785).
+     */
+    const afterUnloadWait = (then: () => void) => {
+        const wait = window.setTimeout(() => {
+            unloadWaitsRef.current.delete(wait)
+            then()
+        }, OWN_MOVE_UNLOAD_MS)
+        unloadWaitsRef.current.add(wait)
+    }
     // Bumped on every goto and end, so a script that finishes AFTER the viewer pressed Back cannot light that
     // abandoned step's spotlight on the screen they are now looking at, and a Next whose advance script was
     // running when the viewer pressed Exit cannot re-open the tour they just closed.
@@ -1615,7 +1635,7 @@ export function useTours(
                 const clear = () => setEntering((current) => (current === token ? null : current))
                 // A press's document that never comes (a declined `beforeunload`, a 204, a download) leaves this one
                 // in place: it is at rest after all, once the wait for an unload has run out.
-                if (leavingRef.current === token) window.setTimeout(clear, OWN_MOVE_UNLOAD_MS)
+                if (leavingRef.current === token) afterUnloadWait(clear)
                 else clear()
             })
     }
@@ -1880,12 +1900,20 @@ export function useTours(
             await peopleLoaded()
             if (runTokenRef.current !== token) return
         }
+        let moved = false
         if (advance) {
             setSpotlight(null) // the vignette lifts before the cursor clicks through it
-            await runScript(advance, (miss) => addMiss(miss, idx), {
-                phase: 'advance',
-                stage: bridgeFor(tour, idx, 'advance'),
-            })
+            const watch = { token, moved: false }
+            advanceMoveRef.current = watch
+            try {
+                await runScript(advance, (miss) => addMiss(miss, idx), {
+                    phase: 'advance',
+                    stage: bridgeFor(tour, idx, 'advance'),
+                })
+            } finally {
+                if (advanceMoveRef.current === watch) advanceMoveRef.current = null
+            }
+            moved = watch.moved
         }
         // Exit (or anything else that moved the tour) while this awaited: that already settled the tour.
         if (runTokenRef.current !== token) return
@@ -1908,6 +1936,14 @@ export function useTours(
         }
         // The advance may have moved the page (a switch's route lands a render later): that is the tour's doing.
         settleDerail()
+        // A press in the advance started loading another document (safeinsights/sssb#760): the next step is entered on that
+        // page (the marker already names it, with no place), not on this one as it leaves. Entered here, its script would
+        // press on a page that is going, and once it ended the marker's `place` would be this page, so the one that loads
+        // would come up derailed. Still driving meanwhile; a page that never goes enters the step once the wait is out.
+        if (moved) {
+            await new Promise<void>((resolve) => afterUnloadWait(resolve))
+            if (runTokenRef.current !== token) return
+        }
         setAdvancing(false)
         if (idx >= tour.steps.length - 1) end(tour.steps.length)
         else goto(tour.id, idx + 1)
@@ -2336,6 +2372,9 @@ export function useTours(
             // A replay this engine borrowed the speed for gives it back, if it still drives the page (an engine another mount
             // idled must not take the speed from the one driving now).
             if (held) restoreSpeed()
+            // A wait for this page to unload sets state when it ends: it ends with the engine instead.
+            for (const wait of unloadWaitsRef.current) window.clearTimeout(wait)
+            unloadWaitsRef.current.clear()
         }
         // Intentionally mount-only.
         // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -2643,8 +2682,9 @@ export function useTours(
         // A step's own move to another document (safeinsights/sssb#714): its script ended, and a moment later the page
         // that its press started loading arrives (a redirect after a form's submit, an app's assign after a click). The
         // marker's `place` is where the script ended, so that page would come up derailed. A move that a press in Next's
-        // `advance` starts is not covered: the marker is already the next step's, so the record never matches
-        // (safeinsights/sssb#760).
+        // `advance` starts is not the step's: the marker already names the next step, with no place, and that Next holds
+        // the next step back until the page has gone (`advanceMoveRef`, safeinsights/sssb#760), so the page that loads
+        // enters it.
         //
         // A move counts as the step's own when the page starts it (its `navigate` event) while the driver drives, or
         // within the late-move window after (`justMoved`, #527, as the location poll counts one within the document).
@@ -2661,14 +2701,20 @@ export function useTours(
         let own: OwnMove | null = null
         const onNavigate = (event: NavigateEventLike) => {
             const driving = isDriving() && !isDriverPaused()
-            const flagged: OwnMove | null =
+            const leaves =
                 !event.userInitiated &&
                 event.navigationType !== 'traverse' &&
                 event.navigationType !== 'reload' &&
                 event.destination.sameDocument !== true &&
                 (driving || justMoved())
-                    ? { idx: idxRef.current, at: Date.now() }
-                    : null
+            // A move an advance's press starts is that Next's to wait out, not the step's own: nothing to record here.
+            const advanceWatch = advanceMoveRef.current
+            if (leaves && advanceWatch && driving && advanceWatch.token === runTokenRef.current) {
+                advanceWatch.moved = true
+                own = null
+                return
+            }
+            const flagged: OwnMove | null = leaves ? { idx: idxRef.current, at: Date.now() } : null
             own = flagged
             // The press's own record lands right after the press returns, in the same task: read it after that.
             if (flagged && driving)
