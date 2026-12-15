@@ -16400,6 +16400,7 @@ then passes a step-up. No live instance was used. Decisions:
   Left, as low: a person with a phone and backup codes but no app whom Clerk checks at `multi_factor` before `createTOTP`
   spends a backup code there, since that step asks for the password and a code at once. Stopped after round 2, which
   found only defects in round 1's fixes.
+
 ## The server's placeholder has a fixed S3 key, and the cluster forces TLS in a group of its own (2026-12-15, `fix/cdk-placeholder-and-force-ssl`)
 
 safeinsights/sssb#334: a release that changed a byte of `SssbApp`'s server placeholder changed the template's `Server`
