@@ -639,7 +639,8 @@ describe('@sssb/create: the generated workspace', () => {
         )
         expect(rootScripts).toEqual(['lint', 'typecheck', 'test:coverage', 'test:contract'])
         const inApps = [...ci.matchAll(/checks\.push\(\['([\w-]+)'/g)].map((m) => m[1])
-        expect(inApps).toEqual(['check-fences', 'doctor', 'check-e2e'])
+        // check-fences in each app, then over the workspace's own packages (`--packages`).
+        expect(inApps).toEqual(['check-fences', 'check-fences', 'doctor', 'check-e2e'])
         const demoSteps = /for \(const step of (\[[^\]]+\])\)/.exec(ci)?.[1]
         expect(demoSteps).toBe("['build:demo-static', 'check:demo-size', 'e2e:demo-static']")
         const workspaceJob = [
@@ -648,7 +649,7 @@ describe('@sssb/create: the generated workspace', () => {
         expect(workspaceJob.map((m) => m[1])).toEqual(['knip', 'jscpd'])
         for (const name of [
             ...rootScripts,
-            'check:fences', // check-fences, in each app
+            'check:fences', // check-fences, in each app and over the workspace's own packages
             'sssb:doctor',
             'check:e2e',
             'test:e2e', // the e2e job
@@ -659,7 +660,9 @@ describe('@sssb/create: the generated workspace', () => {
             ...workspaceJob.map((m) => m[1]),
         ])
             expect([...ran], `verify runs ${name}`).toContain(name)
-        expect(scripts['check:fences']).toBe("pnpm --filter './apps/*' --fail-if-no-match exec sssb check-fences")
+        expect(scripts['check:fences']).toBe(
+            "pnpm --filter './apps/*' --fail-if-no-match exec sssb check-fences && sssb check-fences --packages",
+        )
         // Pack and consume's composition check, which also refuses a script that can pass with a gate not run.
         expect(verifyGateProblems(scripts).problems).toEqual([])
     })

@@ -18,3 +18,13 @@ export interface CheckFencesResult {
 
 /** Probe an app's composed lint config against `configs.app({ root: appDir })`. */
 export function checkFences(options: CheckFencesOptions): Promise<CheckFencesResult>
+
+export interface CheckPackageFencesOptions {
+    /** The workspace package's directory. */
+    packageDir: string
+    /** The ESLint class to probe with; by default, the `eslint` the package's directory resolves. */
+    ESLint?: typeof ESLint
+}
+
+/** Probe the config that lints a workspace package of the adopter's own against `configs.package({ root: packageDir })`. */
+export function checkPackageFences(options: CheckPackageFencesOptions): Promise<CheckFencesResult>

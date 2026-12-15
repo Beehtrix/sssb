@@ -69,8 +69,9 @@ export function rootPackageJson(c) {
             // One run checks every app of the workspace. The root takes no @sssb/kit, so with no `--app` doctor starts from
             // the workspace's first app (`sssb.apps` below): `pnpm exec sssb doctor` works from here, as the docs say.
             'sssb:doctor': 'sssb doctor',
-            // Each app's lint fences as its own config composes them (SSSB's reusable workflow runs this per app).
-            'check:fences': `pnpm ${apps} exec sssb check-fences`,
+            // Each app's lint fences as its own config composes them, then the workspace's own packages' as the root's
+            // config composes them (SSSB's reusable workflow runs both).
+            'check:fences': `pnpm ${apps} exec sssb check-fences && sssb check-fences --packages`,
             'check:e2e': `pnpm ${apps} check:e2e`,
             'build:demo-static': `pnpm ${apps} build:demo-static`,
             'check:demo-size': `pnpm ${apps} check:demo-size`,
@@ -79,9 +80,11 @@ export function rootPackageJson(c) {
             verify: VERIFY,
         },
         devDependencies: Object.fromEntries(
-            Object.entries({ ...c.meta.ranges, '@sssb/tools': c.sssbSpec('tools') }).sort(([a], [b]) =>
-                a.localeCompare(b),
-            ),
+            Object.entries({
+                ...c.meta.ranges,
+                '@sssb/eslint-plugin': c.sssbSpec('eslint-plugin'),
+                '@sssb/tools': c.sssbSpec('tools'),
+            }).sort(([a], [b]) => a.localeCompare(b)),
         ),
         sssb: { apps: [app(c)] },
     })
@@ -204,7 +207,9 @@ export const LINT_STAGED = `export default {
  * eslint.config.mjs (SSSB's preset) lints that app's files wherever ESLint starts, because ESLint 10 takes each file's
  * nearest config.
  */
-export const ROOT_ESLINT = `import js from '@eslint/js'
+export const ROOT_ESLINT = `import { join } from 'node:path'
+import js from '@eslint/js'
+import sssb from '@sssb/eslint-plugin'
 import tseslint from 'typescript-eslint'
 
 // The workspace root's lint config: the root's own files and packages/*. Each app's files are linted by the app's own
@@ -222,6 +227,13 @@ export default [
             globals: { process: 'readonly', console: 'readonly' },
         },
     },
+    // A package of your own under packages/ is on an app's module graph once the app imports it by its name, so it
+    // keeps the fences an app's src/ keeps (no raw db handle, no process.env, no vendor SDK, ...) in every file, its
+    // tests spared as an app's are and its root tool configs free to read process.env. Its own vendor SDKs go in its package.json (\`"sssb": { "vendors": [...] }\`).
+    // Add your own blocks after it; \`pnpm exec sssb check-fences --packages\` fails when one of them switches a fence
+    // off, and when a workspace member that is not an app is linted without the preset (name one no fence should
+    // hold, with its reason, in package.json's \`"sssb": { "unfencedPackages": { ... } }\`).
+    ...(await sssb.configs.package({ root: join(import.meta.dirname, 'packages/*') })),
 ]
 `
 
