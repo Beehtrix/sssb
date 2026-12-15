@@ -54,6 +54,7 @@ const halo = () => document.querySelector<HTMLElement>('[data-testid="tour-spotl
 
 let root: Root | null = null
 const originalElementsFromPoint = document.elementsFromPoint
+const originalGetAnimations = document.getAnimations
 
 async function mountScrim() {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
@@ -84,6 +85,7 @@ afterEach(async () => {
     root = null
     document.body.replaceChildren()
     document.elementsFromPoint = originalElementsFromPoint
+    document.getAnimations = originalGetAnimations
     setDriverSpeed(1)
 })
 
@@ -438,6 +440,20 @@ describe('the covered check', () => {
         expect(report).toHaveBeenCalledWith('covered')
     })
 
+    /** The app's motion on `element` while `moving()` (an exit's transition): what `document.getAnimations()` lists. */
+    function moves(element: Element, moving: () => boolean) {
+        document.getAnimations = () =>
+            moving()
+                ? [
+                      {
+                          playState: 'running',
+                          effect: { target: element, getComputedTiming: () => ({ endTime: 230 }) },
+                          finished: new Promise(() => undefined),
+                      } as unknown as Animation,
+                  ]
+                : []
+    }
+
     it("looks again while a dialog's exit still covers the target, and reports nothing once it lifts (safeinsights/sssb#767)", async () => {
         // A Back replay reaches the step's light a few ms after the Next that closed a dialog: its overlay fades out over
         // the target for a couple of hundred ms (a Mantine Modal's exit), then leaves the page.
@@ -446,6 +462,7 @@ describe('the covered check', () => {
         const target = placed(() => rectOf(120, 60), { 'data-testid': 'lit' })
         const overlay = placed(() => rectOf(0, 0, 768, 1024))
         document.elementsFromPoint = () => (overlay.isConnected ? [overlay, target] : [target])
+        moves(overlay, () => overlay.isConnected)
         setTimeout(() => overlay.remove(), 250)
         const report = vi.fn()
         lightTarget(target, report)
@@ -461,69 +478,69 @@ describe('the covered check', () => {
         expect(overlay.isConnected).toBe(false)
     })
 
-    it('still reports a target the app keeps covered, once its looks have run out', async () => {
+    it('reports a target the app keeps covered within a few frames when nothing moves, and within the cap when it does', async () => {
         setDriverSpeed(0.001)
         await mountScrim()
         const target = placed(() => rectOf(120, 60))
         const cover = placed(() => rectOf(0, 0, 768, 1024))
         document.elementsFromPoint = () => [cover, target]
         const report = vi.fn()
-        const startedAt = Date.now()
+        let startedAt = Date.now()
         lightTarget(target, report)
-        await until(() => report.mock.calls.length > 0, 5_000)
+        await until(() => report.mock.calls.length > 0, 2_000)
         expect(report).toHaveBeenCalledWith('covered')
-        expect(report).toHaveBeenCalledTimes(1)
-        // Not at once: the cover had its chance to lift.
-        expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1_000)
+        expect(Date.now() - startedAt).toBeLessThan(300)
+
+        // A cover the app keeps moving (a motion that never seems to end) is judged at the cap.
+        moves(cover, () => true)
+        const again = vi.fn()
+        startedAt = Date.now()
+        lightTarget(target, again)
+        await until(() => again.mock.calls.length > 0, 2_000)
+        expect(again).toHaveBeenCalledWith('covered')
+        expect(again).toHaveBeenCalledTimes(1)
+        expect(Date.now() - startedAt).toBeGreaterThanOrEqual(450)
     })
 
-    it('still reports a covered target when the light is put out before its looks run out', async () => {
-        // Next pressed while the light is still looking: the step's miss must not go with it.
-        setDriverSpeed(0.001)
-        await mountScrim()
-        const target = placed(() => rectOf(120, 60))
-        const cover = placed(() => rectOf(0, 0, 768, 1024))
-        document.elementsFromPoint = () => [cover, target]
-        const report = vi.fn()
-        const asked = lightTarget(target, report)
-        await act(() => sleep(200))
-        expect(report).not.toHaveBeenCalled()
-        releaseLight(asked)
-        await until(() => report.mock.calls.length > 0, 3_000)
-        expect(report).toHaveBeenCalledWith('covered')
-        expect(report).toHaveBeenCalledTimes(1)
-    })
-
-    it('reports nothing when the light is put out while a dialog’s exit still covers the target, and the exit ends', async () => {
+    it("reports nothing for a light put out while the app's motion still covers its target", async () => {
         setDriverSpeed(0.001)
         await mountScrim()
         const target = placed(() => rectOf(120, 60))
         const overlay = placed(() => rectOf(0, 0, 768, 1024))
-        document.elementsFromPoint = () => (overlay.isConnected ? [overlay, target] : [target])
+        document.elementsFromPoint = () => [overlay, target]
+        moves(overlay, () => true)
         const report = vi.fn()
         const asked = lightTarget(target, report)
         await act(() => sleep(100))
         releaseLight(asked)
-        await act(() => sleep(150))
-        overlay.remove()
-        await act(() => sleep(1_600))
+        await act(() => sleep(700))
         expect(report).not.toHaveBeenCalled()
     })
 
-    it('judges a look still under way at once when asked (a run ending), and only once', async () => {
+    it('judges a look under way when asked (a run ending), once, and never while the app still moves', async () => {
         setDriverSpeed(0.001)
         await mountScrim()
         const target = placed(() => rectOf(120, 60))
         const cover = placed(() => rectOf(0, 0, 768, 1024))
         document.elementsFromPoint = () => [cover, target]
+        let moving = true
+        moves(cover, () => moving)
         const report = vi.fn()
         lightTarget(target, report)
-        await act(() => sleep(200))
-        expect(report).not.toHaveBeenCalled()
+        await act(() => sleep(100))
+        // Still moving: the cover is on its way out, so no verdict.
         judgeLooks()
-        expect(report).toHaveBeenCalledWith('covered')
-        await act(() => sleep(1_600))
-        expect(report).toHaveBeenCalledTimes(1)
+        expect(report).not.toHaveBeenCalled()
+
+        const again = vi.fn()
+        lightTarget(target, again)
+        await act(() => sleep(100))
+        moving = false
+        judgeLooks()
+        expect(again).toHaveBeenCalledWith('covered')
+        await act(() => sleep(700))
+        expect(again).toHaveBeenCalledTimes(1)
+        expect(report).not.toHaveBeenCalled()
     })
 })
 
@@ -683,8 +700,8 @@ describe('the light settles (safeinsights/sssb#668)', () => {
         expect(settled.done).toBe(false)
         setDriverSpeed(1)
         // The light's wait for its target (1.5 s), its fade out and in (180 ms each), two scroll settles (1.2 s each), and
-        // its looks again at a covered target (1.5 s, #767).
-        expect(lightSettleCapMs()).toBe(1_500 + 2 * 180 + 2 * 1_200 + 1_500)
+        // its looks at a target the app's motion covers (0.5 s, #767).
+        expect(lightSettleCapMs()).toBe(1_500 + 2 * 180 + 2 * 1_200 + 500)
     })
 })
 
@@ -706,6 +723,14 @@ describe('useSpotlight', () => {
         const target = placed(() => rectOf(120, 60), { 'data-testid': 'lit' })
         const cover = placed(() => rectOf(0, 0, 768, 1024))
         document.elementsFromPoint = () => [cover, target]
+        // The app keeps the cover moving: the light judges it at its cap, after the step has moved on.
+        document.getAnimations = () => [
+            {
+                playState: 'running',
+                effect: { target: cover, getComputedTiming: () => ({ endTime: 230 }) },
+                finished: new Promise(() => undefined),
+            } as unknown as Animation,
+        ]
         const container = document.createElement('div')
         document.body.append(container)
         root = createRoot(container)

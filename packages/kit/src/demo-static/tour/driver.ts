@@ -177,7 +177,7 @@ export const PAGE_REST_CAP_MS = 500
  * The app's own motions still running: CSS transitions and animations and Web Animations on the app's elements that
  * end (never one that repeats for ever, a spinner's), and never the tour's own layers (the cursor's ring, the veil).
  */
-function appMotions(): Animation[] {
+export function appMotions(): Animation[] {
     if (typeof document.getAnimations !== 'function') return []
     return document.getAnimations().filter((animation) => {
         if (animation.playState !== 'running') return false

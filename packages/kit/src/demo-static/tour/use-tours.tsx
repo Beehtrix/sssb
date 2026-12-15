@@ -1771,6 +1771,8 @@ export function useTours(
         setGuardPrompt(false)
         setReplayTo(null)
         setReplayStep(-1)
+        // The run before's light, still looking at a covered target, has its verdict there, never in this run's misses.
+        judgeLooks()
         missesRef.current = []
         setMisses([])
         setReport(null)

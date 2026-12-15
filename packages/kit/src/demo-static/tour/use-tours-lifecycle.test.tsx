@@ -775,15 +775,34 @@ describe('useTours, the replay at the page’s pace (safeinsights/sssb#767, #768
         const cover = document.createElement('div')
         document.body.append(cover)
         const original = document.elementsFromPoint
+        const originalAnimations = document.getAnimations
         document.elementsFromPoint = () => [cover, target]
+        // The app moves the cover while the light comes up, so the light looks on rather than judging at once.
+        let moving = true
+        document.getAnimations = () =>
+            moving
+                ? [
+                      {
+                          playState: 'running',
+                          effect: { target: cover, getComputedTiming: () => ({ endTime: 230 }) },
+                          finished: new Promise(() => undefined),
+                      } as unknown as Animation,
+                  ]
+                : []
         cleanups.push(() => {
             document.elementsFromPoint = original
+            document.getAnimations = originalAnimations
             cover.remove()
         })
         await start(mounted, 'lit-last')
         await until(() => byTestId('tour-spotlight')?.getAttribute('data-shown') === 'true', 3_000)
-        // Within the light's looks: the run ends, and the report it ends with names the miss.
-        await press('tour-next')
+        expect(byTestId('tour-bar')?.getAttribute('data-step-misses')).toBe('0')
+        // The motion stops and the run ends in the same moment, before the light's next look: the report it ends with
+        // names the miss all the same.
+        await act(async () => {
+            moving = false
+            byTestId('tour-next')!.click()
+        })
         expect(byTestId('tour-report')?.getAttribute('data-miss-list')).toBe(
             'step 1: spotlight [data-testid="app-go"] (covered)',
         )

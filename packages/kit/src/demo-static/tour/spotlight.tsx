@@ -3,7 +3,7 @@
 import { Box } from '@mantine/core'
 import { useEffect, useRef, useState } from 'react'
 import type { TourMiss } from './contracts'
-import { cancellable } from './driver'
+import { appMotions, cancellable, PAGE_REST_CAP_MS } from './driver'
 import { motionMs, prefersReducedMotion, tourPace } from './pace'
 import { coveredMiss, holeFoot, isRevealed, isTourLayer, type RevealCover, reveal } from './reveal'
 import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
@@ -37,13 +37,6 @@ import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
 
 /** How long the spotlight effect waits for its target before calling it a miss. */
 const SPOTLIGHT_TIMEOUT_MS = 1_500
-/**
- * How long, in real time, a lit target that something of the app's covers is looked at again, every frame, before it
- * counts as covered (safeinsights/sssb#767). A cover can be on its way out: a dialog that the Next before closed keeps
- * its overlay over the page through its exit (a Mantine Modal's, about 230 ms), and a Back replay reaches the next
- * step's light well within it.
- */
-const COVERED_LOOKS_MS = SPOTLIGHT_TIMEOUT_MS
 const SPOTLIGHT_POLL_MS = 60
 
 /** The fade, out and in, and the glide, at presentation speed. */
@@ -134,7 +127,7 @@ export function lightSettled(selector: string, capMs: number): Promise<void> {
  * are real time.
  */
 export function lightSettleCapMs(): number {
-    return SPOTLIGHT_TIMEOUT_MS + 2 * motionMs(FADE_MS) + 2 * tourPace().scrollSettle + COVERED_LOOKS_MS
+    return SPOTLIGHT_TIMEOUT_MS + 2 * motionMs(FADE_MS) + 2 * tourPace().scrollSettle + PAGE_REST_CAP_MS
 }
 
 /** Put a light out, if it is still the one lit (a later request is not this one's to put out). */
@@ -325,46 +318,50 @@ const frame = () =>
         else setTimeout(resolve, 16)
     })
 
-/**
- * The looks still under way at targets something of the app's covers (`lookAgain`): `judgeLooks` ends each now, with its
- * verdict, before a run's report is taken.
- */
+/** The looks still under way at covered targets (`lookAgain`), which `judgeLooks` ends at once. */
 const looking = new Set<{ judge: () => void }>()
 
 /**
- * Judge every covered target still being looked at, now: a target still covered is its step's miss (safeinsights/sssb#767).
- * The engine calls it as a run ends, before it takes the report: the light goes with the tour, and a look cut short
- * there would leave the last step's covered target out of it.
+ * End every look still under way at a covered target, now (safeinsights/sssb#767): a target still covered, with nothing
+ * of the app's moving, is its step's miss. The engine calls it as a run ends or another starts, before it takes the
+ * report or clears the misses: the light goes with the tour, and a look cut short there would leave its miss out.
  */
 export function judgeLooks() {
     for (const look of [...looking]) look.judge()
 }
 
 /**
- * Look again, every frame, at a lit target that something of the app's covers, `COVERED_LOOKS_MS` at most, and report it
- * covered only if it still is then (safeinsights/sssb#767): a dialog the Next before closed keeps its overlay over the
- * page through its exit (a Mantine Modal's, about 230 ms), and a Back replay reaches the next step's light within it.
- * The looks go on when the light is put out or moved on (Next, Back, another light): the target is still the step's
- * miss if it stays covered, reported to the step it was lit for (`useSpotlight`'s `missFor`). They stop, with no verdict,
- * when the target shows or leaves the page, or when the scrim goes (`present`): the run is over, and `judgeLooks` has
- * had its say.
+ * A lit target that something of the app's covers: is the cover on its way out (safeinsights/sssb#767)? A dialog the
+ * Next before closed keeps its overlay over the page through its exit (a Mantine Modal's, about 230 ms), and a Back
+ * replay reaches the next step's light within it. So while the app's own motion runs (`appMotions`, what a replay's
+ * `pageAtRest` waits for), `PAGE_REST_CAP_MS` at most, and for two frames after it stops (a dialog leaves the page once
+ * its exit has run), the light looks again every frame; a target still covered then is the miss. With nothing moving,
+ * that is three frames. A light put out or moved on meanwhile (Next, Back, another light) has no verdict, as one put out
+ * before its check never had; one the run's end cuts short is judged then (`judgeLooks`).
  */
-async function lookAgain(asked: LightRequest, present: () => boolean): Promise<void> {
+async function lookAgain(asked: LightRequest, alive: () => boolean): Promise<void> {
     let over = false
     const look = {
         judge: () => {
             if (over) return
             over = true
-            if (isCovered(asked.target)) asked.report('covered')
+            // A cover the app is still moving is on its way out: no verdict.
+            if (isCovered(asked.target) && appMotions().length === 0) asked.report('covered')
         },
     }
     looking.add(look)
-    const until = performance.now() + COVERED_LOOKS_MS
+    const until = performance.now() + PAGE_REST_CAP_MS
+    let still = 0
     try {
-        while (!over) {
+        for (;;) {
+            still = appMotions().length > 0 ? 0 : still + 1
+            if (still > 2 || performance.now() >= until) {
+                over = true
+                asked.report('covered')
+                return
+            }
             await frame()
-            if (over || !present() || !isCovered(asked.target)) return
-            if (performance.now() >= until) look.judge()
+            if (over || !alive() || request !== asked || !isCovered(asked.target)) return
         }
     } finally {
         over = true
