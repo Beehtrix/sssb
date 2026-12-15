@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { authSettings } from '../adapters/auth-tenancy'
 import type { Credential } from '../core/abilities'
 import {
     type InboundReceivedDetail,
@@ -55,11 +56,12 @@ import { type InboundHandlerResult, inboundHandlers } from './handlers'
  *
  * UNRESOLVED TENANT. The address names its tenant (`<tenant>.<org>+<handler>@`, @sssb/kit/core/inbound-email), and
  * the org is looked up in that tenant alone (`resolveInboundOrg`), so mail never reaches, nor is refused because of,
- * another tenant's team (safeinsights/sssb#211). The single-tenant shape (`<org>+<handler>@`) names the deployment's
- * only tenant, and nothing once it has two. If the recipient doesn't parse, or names no tenant or team that exists,
- * intake returns an unstored 'unmatched' outcome (the caller still 200s): it files no row, even for a tenant that
- * exists, since an unknown team's mail belongs to no one there. `org_id` is NULLable for an event that belongs to a
- * tenant but no team (a deliverability event, when one is built).
+ * another tenant's team (safeinsights/sssb#211). The single-tenant shape (`<org>+<handler>@`) names the tenant a fixed
+ * tenancy configures, else the deployment's only tenant, and nothing once it has two (with a warning in the log). If
+ * the recipient doesn't parse, or names no tenant or team that exists, intake returns an unstored 'unmatched' outcome
+ * (the caller still 200s): it files no row, even for a tenant that exists, since an unknown team's mail belongs to no
+ * one there. `org_id` is NULLable for an event that belongs to a tenant but no team (a deliverability event, when one
+ * is built).
  *
  * SENDER AUTHENTICATION. The provider's webhook signature proves only that the provider posted the message. Who wrote
  * it rests on the provider's DKIM verdict (`IntakeInput.senderVerdict`): the handler's `ctx.fromEmail`, the one address
@@ -225,11 +227,22 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
     if (!parsed) {
         return { stored: false, id: null, status: 'unmatched', handler: null, reason: 'unparseable recipient' }
     }
-    const org = await resolveInboundOrg(db, parsed)
+    const { tenancy } = authSettings()
+    const org = await resolveInboundOrg(db, parsed, {
+        fixedTenantSlug: tenancy.kind === 'single' ? tenancy.tenantSlug : null,
+    })
     // The handler's `ctx.org` comes from orgIdentityForSlug, the one producer of an OrgIdentity, inside the
     // tenant just resolved: a second indexed read, so no code here pairs an id with a slug by hand.
     const identity = org ? await orgIdentityForSlug(db, org.tenantId, org.orgSlug) : null
     if (!org || !identity) {
+        if (parsed.tenantSlug === null) {
+            // Said once per message, without the address: an operator who handed out the single-tenant shape learns that
+            // its mail is reaching no one (a second tenant, or a team that does not exist).
+            console.warn(
+                'SSSB inbound email: an address with no tenant part (<org>+<handler>@) named no team; ' +
+                    'hand out <tenant>.<org>+<handler>@ addresses (formatInboundRecipient)',
+            )
+        }
         return {
             stored: false,
             id: null,

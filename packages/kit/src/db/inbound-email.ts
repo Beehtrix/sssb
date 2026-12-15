@@ -26,16 +26,18 @@ export interface ResolvedInboundOrg {
  * by taking a slug a deleted team gave up: a slug freed in one tenant and taken in another is a different address.
  *
  * `tenantSlug` null is the single-tenant shape (`<org-slug>+<handler>@…`, @sssb/kit/core/inbound-email): it names
- * the deployment's only tenant, and resolves to nothing while the deployment has two or more, since nothing in it
- * says which. Null for an unknown tenant or team. Reads the `organizations`/`tenants` infra tables, readable across
+ * `fixedTenantSlug`, the tenant a fixed tenancy configures (`AUTH_TENANCY=single`), whatever else the table holds;
+ * without one, the deployment's only tenant, and nothing while it has two or more, since nothing in the address says
+ * which. Null for an unknown tenant or team. Reads the `organizations`/`tenants` infra tables, readable across
  * tenants (the org-lookup precedent): there is no tenant context yet, since this is what finds it.
  */
 export async function resolveInboundOrg(
     db: DbPort,
     recipient: { tenantSlug: string | null; orgSlug: string },
+    deployment: { fixedTenantSlug: string | null } = { fixedTenantSlug: null },
 ): Promise<ResolvedInboundOrg | null> {
     await db.ready()
-    let tenantSlug = recipient.tenantSlug
+    let tenantSlug = recipient.tenantSlug ?? deployment.fixedTenantSlug
     if (tenantSlug === null) {
         const tenants = await db.getDb().selectFrom('tenants').select('slug').limit(2).execute()
         if (tenants.length !== 1) return null

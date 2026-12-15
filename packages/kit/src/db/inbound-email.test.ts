@@ -1,5 +1,5 @@
 import { Kysely } from 'kysely'
-import { afterAll, beforeAll, describe, expect, it } from 'vitest'
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest'
 import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
 import { DEMO_INBOUND_DOMAIN, formatInboundRecipient, parseInboundRecipient } from '../core/inbound-email'
 import { intakeInboundEmail } from '../inbound-email/intake'
@@ -77,7 +77,8 @@ beforeAll(async () => {
         ready: () => Promise.resolve(),
         migrateToLatest: () => Promise.resolve(),
     }
-})
+    // Migrating a fresh pglite takes seconds, more on a loaded machine.
+}, 60_000)
 
 afterAll(async () => {
     await db.destroy()
@@ -148,5 +149,28 @@ describe('resolveInboundOrg and intake, by tenant', () => {
         expect(await resolve(address('nowhere', 'depot'))).toBeNull()
         expect(await resolve(address('harbor', 'mill'))).toBeNull()
         expect(await send(address('harbor', 'mill'))).toMatchObject({ stored: false, status: 'unmatched' })
+    })
+
+    it('under a fixed tenancy, the single-tenant shape names the configured tenant, however many the table holds', async () => {
+        const lakeside = ids['lakeside']!
+        expect(
+            await resolveInboundOrg(port, { tenantSlug: null, orgSlug: 'depot' }, { fixedTenantSlug: 'lakeside' }),
+        ).toMatchObject({
+            tenantId: lakeside,
+            orgId: ids['lakeside.depot'],
+        })
+        vi.stubEnv('AUTH_TENANCY', 'single')
+        vi.stubEnv('AUTH_TENANT_SLUG', 'lakeside')
+        try {
+            const outcome = await send(address(null, 'depot'))
+            expect(await filedAt(outcome.id!)).toEqual({ tenant_id: lakeside, org_id: ids['lakeside.depot'] })
+            // A team only another tenant holds is not the configured tenant's.
+            expect(await send(address(null, 'ferry'))).toMatchObject({ stored: true })
+            expect(await send(address(null, 'nowhere-team'))).toMatchObject({ stored: false, status: 'unmatched' })
+            await team(ids['harbor']!, 'harbor-only')
+            expect(await send(address(null, 'harbor-only'))).toMatchObject({ stored: false, status: 'unmatched' })
+        } finally {
+            vi.unstubAllEnvs()
+        }
     })
 })

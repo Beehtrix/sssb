@@ -503,6 +503,28 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
                 .executeTakeFirst(),
         )
         expect(Number(twinZoned.numUpdatedRows)).toBe(1)
+        // one statement over several teams, the twin among them: each row's slug is checked against its own old one
+        const bothRenamed = await runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx
+                .updateTable('organizations')
+                .set({ name: 'Renamed Together' })
+                .where('id', 'in', [ownOrg!.id, twin!.id])
+                .executeTakeFirst(),
+        )
+        expect(Number(bothRenamed.numUpdatedRows)).toBe(2)
+        // and a twin that gives its slug up cannot take it back, since another tenant holds it
+        const backAgain = await orgWriteFails(alphaTenantId, async (trx) => {
+            await sql`RESET ROLE`.execute(trx)
+            await sql`GRANT UPDATE (slug) ON organizations TO app_user`.execute(trx)
+            await sql`SET LOCAL ROLE app_user`.execute(trx)
+            await trx
+                .updateTable('organizations')
+                .set({ slug: `twin-away-${orgStamp}` })
+                .where('id', '=', twin!.id)
+                .execute()
+            await trx.updateTable('organizations').set({ slug: demoOrgSlug }).where('id', '=', twin!.id).execute()
+        })
+        expect(/row-level security/.test(backAgain)).toBe(true)
     } finally {
         await db.deleteFrom('organizations').where('id', '=', twin!.id).execute()
     }
