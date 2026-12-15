@@ -16123,6 +16123,7 @@ among them.
   hover.
 - **Size**: both static demos grow by 598 bytes (the showcase 1,162,637 of 1,194,000; the starter 971,428 of
   1,070,000). No budget moves.
+
 ## A test that seeds hundreds of invitations writes the fake's store once (2026-12-15, `fix/unit-flake-752`)
 
 `account-methods.test.ts`'s "revokes every pending invitation ... past one page" timed out at 30 s once on CI
