@@ -148,8 +148,8 @@ export function nextLook(also?: Promise<unknown>): Promise<void> {
             done = true
             observer.disconnect()
             clearTimeout(timer)
-            // A change is seen at the end of the task that made it, before the effects of a render the app scheduled
-            // for later (a listener, a form's registration): the look waits for one task more, so they have run.
+            // A change is seen at the end of the task that made it. Work that task queued for a later one (a render's
+            // effects: a listener, a form's registration) is not done yet, so the look ends one task later, after it.
             if (changed) setTimeout(resolve, 0)
             else resolve()
         }

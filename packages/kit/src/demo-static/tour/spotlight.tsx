@@ -152,8 +152,8 @@ export function useSpotlight({
     spotlight: string | null
     touring: boolean
     /**
-     * A reporter for the light asked now: what it reports, even after the story has moved on (a covered target's last
-     * look, safeinsights/sssb#767), is a miss of the step it was asked for.
+     * A reporter bound to the step the engine is on now. The light takes one as it is asked for and keeps it, so what it
+     * reports after the story has moved on (a covered target's last look, safeinsights/sssb#767) is that step's miss.
      */
     missFor: () => (miss: TourMiss) => void
 }): boolean {

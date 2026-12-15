@@ -2140,7 +2140,8 @@ export function useTours(
             }
             settleDerail()
         }
-        // The step Back returns to is entered, and lit, on a page whose motion from the last replayed Next has ended.
+        // The step Back returns to is entered, and lit, once the motion of the last replayed Next has ended (or half a
+        // second has passed).
         await pageAtRest()
         if (!alive()) return
         goto(tourId, to)

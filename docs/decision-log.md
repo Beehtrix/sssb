@@ -15735,9 +15735,9 @@ safeinsights/sssb#767 and #768. An app reported a miss on Back with the engine's
       verdict lost when Next or the run's end came inside it (the walkthrough reads the count as soon as the step shows
       and presses Next), a late verdict filed under the next step or the next run, and a cover that a later step opened
       blamed on the earlier one. Waiting on the app's motion keeps the window to what a cover on its way out needs.
-    - Four looks, not one: a Mantine transition starts two frames after its change (Mantine 9's `use-transition`: one
-      frame to set its start state, one to move off it), so a look at once, or a frame later, finds a closing dialog not
-      yet moving (the Fable review).
+    - Four looks, not one: a Mantine transition starts two frames after its change (Mantine 9.8.3's
+      `components/Transition/use-transition.mjs:33-43`: one frame to set its start state, one to move off it), so a
+      look at once, or a frame later, finds a closing dialog not yet moving (the Fable review).
     - A motion with more than the cap left to run (a progress bar) or one that never ends (a spinner) is not counted:
       nothing waits that long for it, and every covered check would otherwise pay the cap.
     - Accepted: an exit longer than half a second after the light comes up is a miss, as is a cover an app keeps
@@ -15778,15 +15778,18 @@ safeinsights/sssb#767 and #768. An app reported a miss on Back with the engine's
 - **Measured** on a 10-core Mac, the showcase's static demo, the ticket tour (15 steps): Back from step 15, five times in
   each of three runs. Before 7,364 to 7,385 ms (median 7,376); after 5,352 to 5,877 ms (median 5,866). About 3.5 s of
   what is left is step 9 waiting for the bundle analyzer to finish its job, which the world runs in real time
-  (safeinsights/sssb#769); the waits for the app's motion cost about 1 s of the polls' 2.5 s. The static tour specs
-  (`tours.spec.ts` and every `tour-*.spec.ts`) passed 153 of 153 at `--repeat-each=3`, four workers, after each fix.
+  (safeinsights/sssb#769). At 48d5d926, without the waits for the app's motion, the same Back took a median of
+  4,363 ms: the polls cost about 3 s, and the waits give back about 1.5 s of it. The static tour specs (`tours.spec.ts`
+  and every `tour-*.spec.ts`) passed 153 of 153 at `--repeat-each=3`, four workers, after each fix.
 - **#747 stays open.** With `tour-cards.spec.ts` checking misses at 390 by 844, it walked clean with and without this fix
   (4 of 4 each), so the phone-width miss does not reproduce on this base and the fix proves nothing about it.
 - **Review.** Opus round 1 and a Fable reviewer briefed on timing and ordering found, in the original work, the lost
   verdict (both) and steps running inside the app's transitions (Fable). Round 2 (Opus) and two reviews of each fix as a
   diff (Opus, Fable) found only defects in the previous fix, fewer each time: the run's end dropping the last step's
   verdict, a late verdict in the next run, a false miss when the run ended inside an exit, and the two frames before a
-  Mantine exit moves. Taken, and left: a re-keyed light whose cover outlives it, and the reaction each look adds to a
-  read that never settles, both low.
+  Mantine exit moves. All taken. Left, as low: a lit node the app re-keys while its cover moves restarts the looks, and
+  each look during a replay adds a reaction to a read that never settles (about one per mutating task, for the read's
+  5 s at most). Accepted from round 1: a light-first step's script waits up to the cap longer for a light whose target
+  the app's motion covers.
 - **Sizes.** The showcase's demo 1,161,552 of 1,194,000 (was 1,159,982, +1,570); the starter's 970,343 of 1,070,000,
   unchanged (it has no tours). Both budgets stand.
