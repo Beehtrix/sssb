@@ -735,6 +735,19 @@ describe('the RLS coverage check, on SECURITY DEFINER functions', () => {
             expect((await read()).failures).toContain(
                 'public.probe_cmp(integer, integer) is a SECURITY DEFINER function that Postgres calls as the support of the operator family probe_ops',
             )
+
+            // An operator's own function is checked when a query names the operator, but not when an exclusion
+            // constraint runs it through the family: a member operator's function is read the same way.
+            await sql`CREATE FUNCTION probe_eq(integer, integer) RETURNS boolean LANGUAGE sql SECURITY DEFINER AS 'SELECT $1 = $2'`.execute(
+                db,
+            )
+            await sql`REVOKE EXECUTE ON FUNCTION probe_eq(integer, integer) FROM PUBLIC`.execute(db)
+            await sql`CREATE OPERATOR === (LEFTARG = integer, RIGHTARG = integer, FUNCTION = probe_eq)`.execute(db)
+            expect((await read()).failures).not.toContain('probe_eq')
+            await sql`ALTER OPERATOR FAMILY probe_ops USING btree ADD OPERATOR 3 === (integer, integer)`.execute(db)
+            expect((await read()).failures).toContain(
+                'public.probe_eq(integer, integer) is a SECURITY DEFINER function that Postgres calls as the operator ===(integer,integer) of the operator family probe_ops',
+            )
         })
     }, 60_000)
 

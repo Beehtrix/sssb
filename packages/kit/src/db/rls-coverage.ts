@@ -600,6 +600,11 @@ async function exposedDefiners(
             SELECT ap.amproc::oid, 'the support of the operator family ' || f.opfname::text
             FROM pg_catalog.pg_amproc ap
             JOIN pg_catalog.pg_opfamily f ON f.oid = ap.amprocfamily
+            UNION ALL
+            SELECT o.oprcode::oid, 'the operator ' || o.oid::regoperator::text || ' of the operator family ' || f.opfname::text
+            FROM pg_catalog.pg_amop am
+            JOIN pg_catalog.pg_operator o ON o.oid = am.amopopr
+            JOIN pg_catalog.pg_opfamily f ON f.oid = am.amopfamily
         ),
         definers AS (
             SELECT p.oid, n.nspname, p.proname, p.prokind, p.prosecdef AS definer,
