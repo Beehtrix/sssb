@@ -15837,6 +15837,7 @@ a deployment prints is unchanged unless it said nothing anyone acts on.
   warning in every CI job (safeinsights/sssb#777). **Left as intended:** the fake-adapter banner of an `E2E_BUILD`
   build (a safety warning, printed each time the build loads `@sssb/kit/adapters/index`, 24 times in the starter's),
   `sssb doctor`'s and `sssb check-e2e`'s labelled lines, and the coverage summary.
+
 ## A release rehearsal that did not run is never green, and a release page publishes only the tag's text (2026-12-14, `ci/release-honesty`)
 
 safeinsights/sssb#591, #549 and #753.
