@@ -96,9 +96,9 @@ interface Fanned {
  *
  * Answers the channels due (`enabled`: the recipient's, less `email` when they have no address) and those it wrote
  * (`in_app`, once its row is inserted) or handed off (`email` and `sms`, deferred: a failure after the hand-off is the
- * defer seam's to record). An in-app insert that fails is THROWN, after the deferred channels have been handed off, so a producer
- * never counts as told someone whose bell got nothing (safeinsights/sssb#568); `notifyAdmins` and `notifyMember` turn
- * the throw into "not reached".
+ * defer seam's to record). An in-app insert that fails is THROWN, after the deferred channels have been handed off,
+ * so a producer never counts as told someone whose bell got nothing (safeinsights/sssb#568); `notifyAdmins` and
+ * `notifyMember` turn the throw into "not reached".
  */
 async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
     const prefs = await readPrefRows(deps.db, input.tenantId, input.orgId, input.recipientUserId)
@@ -239,7 +239,10 @@ export async function notifyAdmins(
     return results.filter((result) => result.status === 'fulfilled' && reached(result.value)).length
 }
 
-/** Whether a fan-out reached its recipient: a channel took it, or none was due (their own preferences turned it off). */
+/**
+ * Whether a fan-out reached its recipient: a channel took it, or none was due (their own preferences turned the kind off,
+ * or left only email and they have no address).
+ */
 const reached = ({ enabled, written }: Fanned): boolean => written.length > 0 || enabled.length === 0
 
 /**

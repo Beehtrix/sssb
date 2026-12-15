@@ -223,7 +223,8 @@ const MANDATORY_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>
 
 /**
  * Whether nobody may turn `kind` off (`personal-data.erasure-stuck`): the preferences grid never offers it, and a route
- * that stores a person's preferences refuses one for it (a 400), since the resolver would ignore the row anyway.
+ * that stores a person's preferences answers 400 for it (as the showcase's does), since the resolver would ignore the
+ * row anyway.
  */
 export function isMandatoryNotificationKind(kind: NotificationKind): boolean {
     return MANDATORY_KINDS.has(kind)
@@ -232,9 +233,10 @@ export function isMandatoryNotificationKind(kind: NotificationKind): boolean {
 /**
  * The framework's kinds that must reach someone, delivered in-app whatever the app's `notificationChannels` says
  * (safeinsights/sssb#568): the held-erasure notice, from whose bell entry a team admin pauses the erasure, and the
- * operators' stuck-erasure alarm. Each producer counts the notice as sent only once its in-app row is written: the
- * fan-out throws when that write fails (`notifyMember` then answers false). A person's own preferences still turn the
- * held notice off for themselves; nobody's turn off the alarm (`MANDATORY_KINDS`).
+ * operators' stuck-erasure alarm. A notice due in-app counts as sent only once its row is written: the fan-out throws
+ * when that write fails (`notifyMember` then answers false). A person's own preferences still turn the held notice off
+ * for themselves, though the preferences grid offers its in-app box only where the app declares `in_app`; nobody's
+ * turn off the alarm (`MANDATORY_KINDS`).
  */
 const IN_APP_ALWAYS_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>([
     'personal-data.erasure-held',

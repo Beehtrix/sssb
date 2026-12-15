@@ -11,9 +11,9 @@
 **What changed.** The held-erasure notice (`personal-data.erasure-held`) and the operators' stuck-erasure alarm
 (`personal-data.erasure-stuck`) are delivered in-app whatever the notifications seam's `notificationChannels` says, so
 one seam line can no longer stop a held erasure being announced or a stuck one reaching an operator. The fan-out no
-longer swallows a failed in-app write: `notifyMember` answers `false` when no channel took a notice that was due (the
-in-app row could not be written, or the only channel due was email and the member has no address), and `notifyAdmins`
-counts only the admins reached. A held erasure is then not marked announced, and the run announces it later. A stuck
+longer swallows a failed in-app write: `notifyMember` answers `false` when a notice due to the member could not be
+delivered (its in-app row could not be written), and `notifyAdmins` counts only the admins reached. Email to a member
+with no address is not due, so it never makes either answer `false`. A held erasure is then not marked announced, and the run announces it later. A stuck
 report that reached some operators before another's notice failed tells only the rest on the next run. An operator's
 approval of a person's own erasure request, or start of one the person asked for, now records
 `personal-data.erasure-approved`, naming the operator, in the transaction that moves the request to `held`.

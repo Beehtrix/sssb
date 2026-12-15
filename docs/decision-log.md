@@ -15807,14 +15807,18 @@ decide, record, prefer the reversible choice.
       `notifyDuringHold` is not `none`. It would fail an app that delivers its own kinds by email only, and would not
       cover the alarm, which no policy turns off. Not added beside the fan-out rule either: with the rule, nothing is
       left for it to catch.
-    - A person's own preferences still turn the held notice off for themselves (as before: the grid offers it); nobody's
-      turn off the alarm.
-- **"Reached" is what a channel took.** The fan-out (`notify`) reports the channels it wrote or handed off, and throws an
-  in-app write that failed, after handing off email and SMS. `notifyMember` answers `false` for a notice no channel
-  took where one was due (the in-app write failed, or email was the only channel due and the member has no address),
-  and `true` for a member whose own preferences turned the kind off on every channel: nothing was due. `notifyAdmins`
-  counts the same way. For every kind, not only the two: a producer counting a notice nobody got is wrong for an app's
-  kinds too, and both callers already isolate the throw.
+    - A person's own preferences still turn the held notice off for themselves; nobody's turn off the alarm. Where the
+      app does not declare `in_app`, the grid offers no in-app box, so the held notice's in-app row is then not one a
+      person can turn off from the screen (the second Fable review; left, with safeinsights/sssb#771).
+- **"Reached" is what a channel took.** The fan-out (`notify`) reports the channels due and those it wrote or handed
+  off, and throws an in-app write that failed, after handing off email and SMS. `notifyMember` answers `false` when a
+  notice due to the member could not be delivered (the in-app write or the preferences read failed), and `true` for a
+  member due nothing: their own preferences turned the kind off, or left only email and they have no address.
+  `notifyAdmins` counts the same way.
+    - Email to no address is not due (the Fable review): counted as undelivered, an admin who turned the held notice's
+      in-app box off and has no address (an account known by a phone or a username) would fail every run's
+      announcement, so the erasure would never run. For every kind, not only the two: a producer counting a notice nobody got is wrong for an app's
+      kinds too, and both callers already isolate the throw.
     - Rejected: changing `notifyMember`'s return to the list of channels. An array is truthy even when empty, so every
       `if (await notifyMember(...))` in an app would silently read "notified". The channels stay internal.
     - Email and SMS hand-offs count as taken: in real mode they run after the response, where nothing can report back.
@@ -15824,6 +15828,8 @@ decide, record, prefer the reversible choice.
   is still written only once every operator holds it. The notifications table is the record of who was reached, since
   the alarm's in-app row is now always written.
     - Rejected: writing `-stuck` once anyone was reached. The operators whose notice failed would never be told.
+    - Matched by the payload's `requestId` in TypeScript, not with `payload ->> 'requestId'`: that is engine SQL, which
+      the database family's fence (`tests/lint/db-family-fence.test.ts`) keeps out of a module like this one.
     - Rejected: recipient ids in the event's `detail`. That puts operators' ids in an audit row's detail, which their
       own erasure would then have to find.
     - Left as it was: the held notice's repair by the run still tells again a recipient told before a failure (the

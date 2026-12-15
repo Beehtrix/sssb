@@ -697,8 +697,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   whose entry in the bell a team admin pauses it, and the operators' alarm that one keeps failing
   (`personal-data.erasure-stuck`). They arrive in the bell, `NotificationBell` as your frame's `bell`: an app that
   announces held erasures, or whose operators read the alarm in the app, renders it. `notifyMember`
-  answers `true` only when a channel took the notice, or when the member's own preferences turned the kind off on every
-  channel. A channel you add (SMS through a provider, say) is
+  answers `true` only when a channel took the notice, or when none was due (the member's own preferences turned the kind
+  off, or left only email and they have no address). A channel you add (SMS through a provider, say) is
   delivered on only once it is listed. The Simulator shows its SMS tab only to an app that delivers on SMS. The grid
   offers every registered kind, less the held-erasure notice under `notifyDuringHold: 'none'`; pass `kinds` to offer
   fewer (`job.completed`, say, in an app with no job kinds) and `channels` to offer fewer channels, and `title` and
