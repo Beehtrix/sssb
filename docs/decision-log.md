@@ -15850,3 +15850,9 @@ an org from the request judged a team's admin as an admin of any team they named
       been read. The scan now reads a callback in the org's data flow (`orgs.find((o) => …)`, a `withTenant`
       callback) with its parameters bound to nothing of the request, judges the org before a later spread
       (`authorize(user, org, ...rest)`), and stops after ACTOR_STEPS functions read for one org.
+    - **The map above missed one path.** The kit's personal-data routes judge a person in no org (`orgSlug` '') in the
+      tenant's operator org, where their own request is recorded (`requireScope`), which the starter's route test
+      caught. A person without standing (role `none`) is in no org for any rule, the framework's or the app's
+      (`placed` in `@sssb/kit/core/abilities` hands them an org no id equals) and never wields `manageAll`, so the org
+      decides nothing for them: the check binds only a person with standing. Rejected: authorizing that path in ''
+      instead, which changes a kit handler and breaks an app's own route built on `requireScope` the same way.
