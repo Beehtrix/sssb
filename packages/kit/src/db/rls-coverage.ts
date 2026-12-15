@@ -299,8 +299,8 @@ interface PrivilegeRow {
  * the catalog query has stopped seeing the schema, if an exempt relation has grown a write grant
  * at table OR column level that its entry does not declare, if a declared write is not held or not
  * confined to the request's tenant by row-level security, if `app_user` holds a privilege beyond a
- * row's anywhere, if a policy exception is stale, if `app_user` may execute a SECURITY DEFINER function that is not
- * SSSB's, a generated eraser or a named exception, or if a definer exception is stale.
+ * row's anywhere, if a policy exception is stale, if `app_user` can reach a function that runs as another role and is
+ * not SSSB's, a generated eraser or a named exception (`exposedDefiners`), or if a definer exception is stale.
  *
  * Returns the generated person erasers it let through on their name alone (`erasersToProve`, function names): the
  * caller holds each to a `provePersonEraser` in the same run (`unprovedErasers`), as `runRlsProofs` does.
@@ -570,8 +570,8 @@ export async function proveRlsCoverage(
  * functions of its member operators, which an exclusion constraint calls (each shown on pglite), and type, range and
  * operator estimator support and a function's planner support, are read the same way. A cast, a column default, a
  * CHECK constraint, a policy, an index expression, a view and an operator named in a query check the caller's EXECUTE
- * (each refused on pglite once revoked). A trigger fires whoever may EXECUTE its function (shown on pglite), and so, by
- * Postgres's design, does an event trigger: a definer one passes once its EXECUTE is revoked, its body fixed by the
+ * (each refused on pglite once revoked). A trigger fires whoever may EXECUTE its function and so does an event trigger (each
+ * shown on pglite, the event trigger by `app_user`'s `CREATE TEMP TABLE`): a definer one passes once its EXECUTE is revoked, its body fixed by the
  * migration that attached it.
  *
  * What the catalog cannot show is a function whose BODY switches role (`SET LOCAL ROLE`, `set_config('role', ...)`).

@@ -753,6 +753,20 @@ describe('the RLS coverage check, on SECURITY DEFINER functions', () => {
         })
     }, 60_000)
 
+    it("fails a revoked definer function a range type calls, as its subtype's difference", async () => {
+        await withMigrated(async (read, db) => {
+            await sql`CREATE FUNCTION probe_diff(float8, float8) RETURNS float8 LANGUAGE sql IMMUTABLE SECURITY DEFINER AS 'SELECT $1 - $2'`.execute(
+                db,
+            )
+            await sql`REVOKE EXECUTE ON FUNCTION probe_diff(float8, float8) FROM PUBLIC`.execute(db)
+            expect((await read()).failures).toBe('')
+            await sql`CREATE TYPE probe_span AS RANGE (subtype = float8, subtype_diff = probe_diff)`.execute(db)
+            expect((await read()).failures).toContain(
+                'public.probe_diff(double precision, double precision) is a SECURITY DEFINER function that Postgres calls as the support of the range type probe_span',
+            )
+        })
+    }, 60_000)
+
     it('follows a membership granted WITH INHERIT FALSE, which SET ROLE still opens', async () => {
         await withMigrated(async (read, db) => {
             await sql`CREATE FUNCTION probe_peek() RETURNS integer LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'`.execute(

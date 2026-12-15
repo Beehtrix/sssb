@@ -16378,7 +16378,8 @@ revoked, passed the old check and fails the new one, and passes once the migrati
   EXECUTE (each refused on pglite).
 - **A trigger's definer function passes once its EXECUTE is revoked**: a trigger fires whoever may execute its
   function (the new test inserts as `app_user` after the revoke and sees it run), and its body is fixed by the
-  migration that attached it. An event trigger the same. The due hints' trigger function (migration 0022, on
+  migration that attached it. An event trigger the same (shown on pglite: `app_user`'s
+  `CREATE TEMP TABLE` fired a revoked definer event-trigger function, which ran as its owner). The due hints' trigger function (migration 0022, on
   `int-due-hints`, not in this tree) already revokes its EXECUTE, so it would pass.
     - Rejected: passing every function that returns `trigger` without the revoke. It would put a category of definer
       functions outside the check on an argument about how Postgres calls them, where a REVOKE costs nothing.
