@@ -14,8 +14,11 @@
 // What differs from an app, and why:
 //  - EVERY file of the package is fenced, not a src/ and a config/: an app is reached through Next's routes, under
 //    src/, but a package is reached through its `main` or `exports`, which may name any of its files. Its tests
-//    (`*.test.{ts,tsx}`, what Vitest picks up) and stories are spared what an app's are spared, and a module of the
-//    package that loads one is refused (`sssb/no-unfenced-import`, `{ scope: 'package' }`), as is a path beside it.
+//    (`*.test.{ts,tsx}`, what Vitest picks up) and stories are spared what an app's are spared, and so are its root's
+//    tool configs (`vitest.config.ts`) the process.env fence. A module of the package that loads one of those is
+//    refused (`sssb/no-unfenced-import`, `{ scope: 'package' }`), as is a path beside the package or into its root's
+//    `dist/` or `coverage/`, which are ignored, and a name or alias that lands where no fence holds (an app's code, the
+//    workspace root's files, a member the root names in `sssb.unfencedPackages`).
 //  - NO real adapters: the vendor ban holds in every file, `src/adapters/real/` included. A vendor SDK is wrapped by
 //    an app's own adapter, behind the app's registry, which picks the fake in simulated mode; a package has no run
 //    mode of its own to pick with. A shared package holds the port (the interface) and the fakes, never the SDK.
@@ -91,9 +94,11 @@ export async function packageConfig(plugin, options = /** @type {any} */ ({})) {
             plugins: sssb,
             rules: { 'sssb/no-raw-db-handle': 'error' },
         }),
+        // A tool config at the package's root (`vitest.config.ts`) may read it, as an app's root tool configs may; no
+        // module of the package loads one (sssb/no-unfenced-import), so it reaches no request.
         at('process-env', {
             files: all,
-            ignores: [TEST_FILES],
+            ignores: [TEST_FILES, `${P}*.config.{ts,mts,cts,js,mjs,cjs}`],
             plugins: sssb,
             rules: { 'sssb/no-process-env': 'error' },
         }),

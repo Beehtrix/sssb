@@ -107,6 +107,77 @@ describe('configs.package: what the fences hold in a workspace package', () => {
         expect(await firedAt(root, 'packages/shared/src/d.ts', "export { other } from '@acme/other'\n")).toEqual([])
     })
 
+    it("refuses a path into the package's own dist/ or coverage/, which the preset ignores", async () => {
+        const root = scratchWorkspace('', { 'packages/shared/dist/raw.ts': READS_ENV })
+        for (const dir of ['dist', 'coverage']) {
+            expect(
+                await firedAt(root, 'packages/shared/src/a.ts', `export { region } from '../${dir}/raw'\n`),
+                dir,
+            ).toContain('sssb/no-unfenced-import')
+        }
+    })
+
+    it('spares a tool config at the package root process.env, and refuses a module that loads one', async () => {
+        const root = scratchWorkspace('', { 'packages/shared/vitest.config.ts': 'export default {}\n' })
+        expect(await firedAt(root, 'packages/shared/vitest.config.ts', READS_ENV)).toEqual([])
+        expect(await firedAt(root, 'packages/shared/src/config/vitest.config.ts', READS_ENV)).toContain(
+            'sssb/no-process-env',
+        )
+        expect(
+            await firedAt(root, 'packages/shared/src/a.ts', "export { default } from '../vitest.config'\n"),
+        ).toContain('sssb/no-unfenced-import')
+    })
+
+    // A name or an alias lands where it lands: in another package the preset fences, or where no fence holds.
+    it('refuses an alias into an app, its infra or the workspace root, and passes one into a sibling package', async () => {
+        const root = scratchWorkspace('', {
+            'package.json': JSON.stringify({
+                name: 'ws',
+                private: true,
+                sssb: { unfencedPackages: { 'apps/docs': 'docs' } },
+            }),
+            'pnpm-workspace.yaml': 'packages:\n    - apps/*\n    - apps/*/infra\n    - packages/*\n',
+            'packages/shared/tsconfig.json': JSON.stringify({
+                compilerOptions: {
+                    paths: {
+                        '~infra/*': ['../../apps/web/infra/*'],
+                        '~web/*': ['../../apps/web/src/*'],
+                        '~tools/*': ['../../tools/*'],
+                        '~docs/*': ['../../apps/docs/*'],
+                        '~other/*': ['../other/src/*'],
+                    },
+                },
+            }),
+            'apps/web/package.json': JSON.stringify({ name: 'web' }),
+            'apps/web/src/app-config/index.ts': 'export {}\n',
+            'apps/web/src/domain/x.ts': 'export const x = 1\n',
+            'apps/web/infra/package.json': JSON.stringify({ name: 'web-infra' }),
+            'apps/web/infra/env.ts': READS_ENV,
+            'apps/docs/package.json': JSON.stringify({ name: 'docs' }),
+            'apps/docs/env.ts': READS_ENV,
+            'tools/raw.ts': READS_ENV,
+            'packages/other/package.json': JSON.stringify({ name: '@acme/other' }),
+            'packages/other/src/money.ts': 'export const cents = 1\n',
+        })
+        for (const alias of ['~infra/env', '~web/domain/x', '~tools/raw', '~docs/env']) {
+            expect(await firedAt(root, 'packages/shared/src/a.ts', `export * from '${alias}'\n`), alias).toContain(
+                'sssb/no-unfenced-import',
+            )
+        }
+        expect(await firedAt(root, 'packages/shared/src/a.ts', "export * from '~other/money'\n")).toEqual([])
+    })
+
+    it("reads a package's own src/instrumentation.ts as a module, and a nested type marker as part of the package", async () => {
+        const root = scratchWorkspace('', {
+            'packages/shared/src/instrumentation.ts': 'export const register = () => undefined\n',
+            'packages/shared/src/esm/package.json': JSON.stringify({ type: 'module' }),
+        })
+        expect(
+            await firedAt(root, 'packages/shared/src/a.ts', "export { register } from './instrumentation'\n"),
+        ).toEqual([])
+        expect(await firedAt(root, 'packages/shared/src/esm/a.ts', "export { shared } from '../index'\n")).toEqual([])
+    })
+
     it("refuses a package's lint-exceptions.mjs by name rather than ignoring it", async () => {
         const root = scratchWorkspace('', { 'packages/shared/lint-exceptions.mjs': 'export default {}\n' })
         await expect(sssb.configs.package({ root: path.join(root, 'packages/*') })).rejects.toThrow(
@@ -171,18 +242,43 @@ describe('the packages `sssb check-fences --packages` checks', () => {
             'apps/web/infra/package.json': JSON.stringify({ name: 'web-infra' }),
             'apps/web/src/app-config/package.json': JSON.stringify({ name: 'web-app-config' }),
             // An app the root's list leaves out, known by its seam: an app, never fenced as a package.
-            'apps/admin/package.json': JSON.stringify({ name: 'admin' }),
+            'apps/admin/package.json': JSON.stringify({ name: 'admin', dependencies: { '@sssb/kit': '0.29.1' } }),
             'apps/admin/src/app-config/index.ts': 'export {}\n',
+            'apps/admin/infra/package.json': JSON.stringify({ name: 'admin-infra' }),
             'libs/money/package.json': JSON.stringify({ name: '@acme/money' }),
+            // A `src/app-config` directory alone does not make a package an app: it takes no @sssb/kit.
+            'libs/odd/package.json': JSON.stringify({ name: '@acme/odd' }),
+            'libs/odd/src/app-config/.keep': '',
         })
         expect(ownWorkspacePackages(root)).toEqual({
             inRepo: false,
-            packages: [path.join(root, 'libs/money'), path.join(root, 'packages/shared')],
+            packages: [path.join(root, 'libs/money'), path.join(root, 'libs/odd'), path.join(root, 'packages/shared')],
+            unfenced: [],
         })
     })
 
+    it('leave out a member the root names unfenced, with its reason, and refuse an entry without one', () => {
+        const files = (unfencedPackages: unknown) => ({
+            'package.json': JSON.stringify({ name: 'ws', private: true, sssb: { apps: [], unfencedPackages } }),
+            'pnpm-workspace.yaml': 'packages:\n    - apps/*\n    - packages/*\n',
+            'apps/docs/package.json': JSON.stringify({ name: 'docs' }),
+        })
+        const root = scratchWorkspace('', files({ 'apps/docs': 'a documentation site no app imports' }))
+        expect(ownWorkspacePackages(root)).toEqual({
+            inRepo: false,
+            packages: [path.join(root, 'packages/shared')],
+            unfenced: [path.join(root, 'apps/docs')],
+        })
+        expect(() => ownWorkspacePackages(scratchWorkspace('', files({ 'apps/docs': ' ' })))).toThrow(
+            /names apps\/docs with no reason/,
+        )
+        expect(() => ownWorkspacePackages(scratchWorkspace('', files({ 'apps/nowhere': 'gone' })))).toThrow(
+            /names apps\/nowhere, which is not a package of the workspace/,
+        )
+    })
+
     it("are none in SSSB's own repository, whose packages are SSSB's and fenced by its own config", () => {
-        expect(ownWorkspacePackages(repoRoot)).toEqual({ inRepo: true, packages: [] })
+        expect(ownWorkspacePackages(repoRoot)).toEqual({ inRepo: true, packages: [], unfenced: [] })
         const run = spawnSync(
             process.execPath,
             [path.join(repoRoot, 'packages/tools/bin/sssb.js'), 'check-fences', '--packages'],

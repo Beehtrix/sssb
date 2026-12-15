@@ -250,6 +250,11 @@ export const PACKAGE_PROBES = [
         fires: ['sssb/no-direct-mkdtemp', 'sssb/no-vendor-import', 'sssb/no-kit-real-adapter-import'],
     },
     singleForm(`src/${PROBE}relay.ts`, `export { helper } from './${PROBE}.test'\n`, 'sssb/no-unfenced-import'),
+    // The package's root output, which the preset ignores, and a root tool config, which it spares process.env.
+    singleForm(`src/${PROBE}dist.ts`, `export { raw } from '../dist/${PROBE}'\n`, 'sssb/no-unfenced-import'),
+    singleForm(`src/${PROBE}config.ts`, `export { raw } from '../${PROBE}.config'\n`, 'sssb/no-unfenced-import'),
+    // ...which may read process.env, and nothing else the preset fences.
+    { path: `${PROBE}.config.ts`, code: TAKES_RAW_DB, fires: ['sssb/no-raw-db-handle'] },
     singleForm(
         `src/${PROBE}require.ts`,
         `${CREATE_REQUIRE}export const raw = load(${BESIDE_PACKAGE})\n`,

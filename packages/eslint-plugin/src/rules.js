@@ -867,6 +867,45 @@ const NOT_CODE =
 const RELAY = /\.(?:test(?:\.tsx?)?|stories(?:\.[jt]sx?)?)$/i
 const INSTRUMENTATION = /^instrumentation(?:-client)?(?:\.(?:ts|tsx|js|jsx))?$/
 const DATA_CONTEXT_LIMIT = 2000
+// A WORKSPACE PACKAGE'S EDGES (`{ scope: 'package' }`, safeinsights/sssb#560). The package preset ignores its root's
+// build and test output, and spares its root's tool configs (`vitest.config.ts`) the process.env fence, so a module of the
+// package loads neither: the one is beside the package's fences, the other relays what they spare.
+const PACKAGE_OUTPUT_DIRS = ['dist', 'coverage']
+const PACKAGE_TOOL_CONFIG = /^[^/\\]+\.config(?:\.[cm]?[jt]s)?$/
+/** The directory above `dir` holding pnpm-workspace.yaml, or undefined. */
+const workspaceRootAbove = (dir) => {
+    for (let at = dir; ; at = dirname(at)) {
+        if (existsSync(join(at, 'pnpm-workspace.yaml'))) return at
+        if (dirname(at) === at) return undefined
+    }
+}
+/**
+ * The workspace members the root's package.json names as unfenced (`"sssb": { "unfencedPackages": { "<dir>": "<reason>" } }`):
+ * real directories. `sssb check-fences --packages` leaves them out and refuses an entry with no reason or no package.
+ */
+const unfencedPackagesOf = (root) => {
+    const manifest = join(root, 'package.json')
+    if (!existsSync(manifest)) return []
+    const listed = readJson(manifest)?.sssb?.unfencedPackages
+    if (!listed || typeof listed !== 'object') return []
+    return Object.keys(listed).flatMap((dir) => {
+        try {
+            return [realpathSync.native(resolve(root, dir))]
+        } catch {
+            return []
+        }
+    })
+}
+const namedPackageAt = (dir) => {
+    const manifest = join(dir, 'package.json')
+    if (!existsSync(manifest)) return false
+    try {
+        return typeof readJson(manifest)?.name === 'string'
+    } catch {
+        return false
+    }
+}
+const isAppDirectory = (dir) => isDirectoryAt(join(dir, 'src', 'app-config'))
 /** The app's TypeScript and compiler options, by app directory and tsconfig mtime; null where either is missing. */
 const appResolutionCache = new Map()
 const mtimeOf = (file) => {
@@ -885,7 +924,14 @@ const appResolution = (appDir) => {
     if (cached && cached.stamp === stamp) return cached.value
     let value
     try {
-        const ts = createRequire(join(appDir, 'package.json'))('typescript')
+        // The importer's own TypeScript, else the one beside this plugin: a workspace package need not install one, and
+        // without any every bare specifier would go unjudged.
+        let ts
+        try {
+            ts = createRequire(join(appDir, 'package.json'))('typescript')
+        } catch {
+            ts = createRequire(import.meta.url)('typescript')
+        }
         const options =
             mtimeMs < 0
                 ? { moduleResolution: ts.ModuleResolutionKind.Bundler, module: ts.ModuleKind.ESNext }
@@ -920,6 +966,9 @@ const unfencedImport = {
             },
         ],
         messages: {
+            unfencedMember:
+                '`{{specifier}}` loads {{landing}}, which no fence holds: {{why}}. A workspace package loads, by a ' +
+                'name or an alias, only another package of the workspace that the package preset fences.',
             outsidePackage:
                 '`{{specifier}}` loads {{landing}}, code beside this workspace package. The fences hold in the ' +
                 "package and in each app's src/ and config/, not beside them, so what it does reaches this module " +
@@ -958,7 +1007,10 @@ const unfencedImport = {
         }
         const isUnderDir = (file, dir) => file === dir || file.startsWith(`${dir}/`) || file.startsWith(`${dir}\\`)
         const inPackage = context.options[0]?.scope === 'package'
-        const isApp = (dir) => existsSync(join(dir, 'package.json')) && (inPackage || isDirectoryAt(join(dir, 'src')))
+        // A package is the nearest directory with a package.json that names one: a `{ "type": "module" }` marker deeper in
+        // it does not split it.
+        const isApp = (dir) =>
+            inPackage ? namedPackageAt(dir) : existsSync(join(dir, 'package.json')) && isDirectoryAt(join(dir, 'src'))
         // The nearest one: a nested package with a src/ of its own inside an app's src/ is an app here, and the app's
         // own code around it is then beside it, which a path is refused as.
         const app = (() => {
@@ -971,9 +1023,42 @@ const unfencedImport = {
         // In a workspace package the whole package is fenced (its tests and stories aside), so only a landing beside
         // it, or a relay, is a finding.
         const fenced = inPackage ? [app.real] : FENCED_APP_DIRS.map((dir) => join(app.real, dir))
-        const importerIsRelay =
-            RELAY.test(filename) ||
-            (dirname(native(filename)) === join(app.real, 'src') && INSTRUMENTATION.test(basename(filename)))
+        // ...but for its root's build and test output, which the preset ignores.
+        const packageOutputs = inPackage ? PACKAGE_OUTPUT_DIRS.map((dir) => join(app.real, dir)) : []
+        // Next's instrumentation hooks are an app's; in a package `src/instrumentation.ts` is a module like any other.
+        const isHook = (file) =>
+            !inPackage && dirname(file) === join(app.real, 'src') && INSTRUMENTATION.test(basename(file))
+        const isToolConfig = (file) =>
+            inPackage && dirname(file) === app.real && PACKAGE_TOOL_CONFIG.test(basename(file))
+        const importerIsRelay = RELAY.test(filename) || isHook(native(filename))
+        const workspace = workspaceRootAbove(app.real)
+        const workspaceReal = workspace === undefined ? undefined : native(workspace)
+        /**
+         * Why a module loaded by a name or an alias, outside the importer's own package or app, is held by no fence, or
+         * undefined. From an app, only a member the workspace root names unfenced (`sssb.unfencedPackages`). From a
+         * package, also anything else the package preset does not fence: an app's code (its infra/ included, which the
+         * app's fences spare) and the workspace root's own files. A landing outside the workspace is an installed
+         * package's (node_modules never reaches here).
+         */
+        const unfencedMember = (at) => {
+            if (workspaceReal === undefined || !isUnderDir(at, workspaceReal)) return undefined
+            const unfenced = unfencedPackagesOf(workspaceReal)
+            let owner
+            let inAnApp = false
+            for (let dir = dirname(at); dir !== workspaceReal && isUnderDir(dir, workspaceReal); dir = dirname(dir)) {
+                if (unfenced.includes(dir))
+                    return 'the workspace root names its package unfenced (sssb.unfencedPackages)'
+                if (owner === undefined && namedPackageAt(dir)) owner = dir
+                inAnApp ||= isAppDirectory(dir)
+            }
+            if (inPackage && inAnApp) return 'it is in an app, whose fences hold only in its src/ and config/'
+            if (inPackage && owner === undefined) return "it is the workspace root's own code"
+            // A tool config at a package's root, which the package preset spares the process.env fence.
+            if (owner && !inAnApp && dirname(at) === owner && PACKAGE_TOOL_CONFIG.test(basename(cutQueryOrHash(at)))) {
+                return "it is a tool config at its package's root, which the process.env fence spares"
+            }
+            return undefined
+        }
         // A landing that is not code: a data file no code file shadows. A landing a probed extension was taken off
         // (`lib/raw` for `lib/raw.ts`), a directory, and a data name a code file answers to (`raw.json.ts`) are code.
         const isCode = (landing) => {
@@ -987,12 +1072,19 @@ const unfencedImport = {
             const rel = relative(inApp ? app.real : dirname(app.real), at).replaceAll('\\', '/') || '.'
             if (NODE_MODULES_SEGMENT.test(rel)) return undefined
             const bare = cutQueryOrHash(at)
-            // Next's instrumentation hooks may read process.env, so they relay it as a test or a story would.
-            const hook = dirname(bare) === join(app.real, 'src') && INSTRUMENTATION.test(basename(bare))
-            if ((RELAY.test(bare) || hook) && !importerIsRelay) return { messageId: 'relay', landing: rel }
-            if (inApp && fenced.some((dir) => isUnderDir(at, dir))) return undefined
-            if (!inApp && !outOfApp) return undefined
+            // Next's instrumentation hooks may read process.env, so they relay it as a test or a story would; so does a
+            // package's root tool config.
+            if ((RELAY.test(bare) || isHook(bare) || isToolConfig(bare)) && !importerIsRelay) {
+                return { messageId: 'relay', landing: rel }
+            }
+            const output = packageOutputs.some((dir) => isUnderDir(at, dir))
+            if (inApp && !output && fenced.some((dir) => isUnderDir(at, dir))) return undefined
+            if (!inApp && !outOfApp) {
+                const why = isCode(at) ? unfencedMember(at) : undefined
+                return why ? { messageId: 'unfencedMember', landing: rel, why } : undefined
+            }
             if (!isCode(at)) return undefined
+            if (output) return { messageId: 'outsidePackage', landing: `${rel} (the package's build output)` }
             if (inPackage) return { messageId: 'outsidePackage', landing: `${rel} (beside the package)` }
             return { messageId: 'outside', landing: inApp ? rel : `${rel} (beside the app)` }
         }

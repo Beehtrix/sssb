@@ -11,11 +11,12 @@
 //   sssb check-fences [--app <dir>]   one app (the working directory by default), against `configs.app`
 //   sssb check-fences --package <dir> one workspace package of the adopter's own, against `configs.package`
 //   sssb check-fences --packages      every workspace package of the adopter's own (safeinsights/sssb#560): each
-//                                     package pnpm-workspace.yaml names that is not an app (the root's `sssb.apps`, or
-//                                     a package with a `src/app-config`) or inside one (an app's infra/, its seam). An
-//                                     app imports one by its name, so it is fenced as an app's src/ is. In SSSB's own
-//                                     repository (a workspace that holds @sssb/kit) the packages are SSSB's, which its
-//                                     own config fences, and none is checked.
+//                                     package pnpm-workspace.yaml names that is not an app (ownWorkspacePackages says
+//                                     which are), inside one (an app's infra/, its seam), or named unfenced, with a
+//                                     reason, in the root's `sssb.unfencedPackages`. An app imports one by its name, so
+//                                     it is fenced as an app's src/ is. In SSSB's own repository (a workspace that holds
+//                                     @sssb/kit) the packages are SSSB's, which its own config fences, and none is
+//                                     checked.
 import { existsSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import path from 'node:path'
@@ -59,24 +60,68 @@ async function checksFor(dir, hint) {
 
 /**
  * The workspace packages of the adopter's own, as absolute directories: every package pnpm-workspace.yaml names but the
- * root, the apps (the root's `sssb.apps`, or `apps/<name>`, and any package with a `src/app-config`, an app by its
- * seam) and what is inside an app (its infra/, its seam). `inRepo` when the workspace holds @sssb/kit itself (SSSB's
- * own repository), whose packages are SSSB's: then none.
+ * root, the apps (the root's `sssb.apps`, or `apps/<name>`, and any package that takes @sssb/kit and has a
+ * `src/app-config`, an app by its seam, as `sssb doctor` finds apps), what is inside an app (its infra/, its seam), and
+ * the members the root's package.json names unfenced, each with its reason (`"sssb": { "unfencedPackages": { "apps/docs":
+ * "a documentation site no app imports" } }`), which `sssb/no-unfenced-import` then refuses to load. `inRepo` when the
+ * workspace holds @sssb/kit itself (SSSB's own repository), whose packages are SSSB's: then none.
  * @param {string} root the workspace root
- * @returns {{ inRepo: boolean, packages: string[] }}
+ * @returns {{ inRepo: boolean, packages: string[], unfenced: string[] }}
  */
 export function ownWorkspacePackages(root) {
     const all = workspacePackages(root)
-    if (all.some((dir) => readJson(path.join(dir, 'package.json')).name === '@sssb/kit')) {
-        return { inRepo: true, packages: [] }
-    }
+    const manifestOf = (/** @type {string} */ dir) => readJson(path.join(dir, 'package.json'))
+    if (all.some((dir) => manifestOf(dir).name === '@sssb/kit')) return { inRepo: true, packages: [], unfenced: [] }
+    const unfenced = unfencedPackages(root, all)
     const apps = workspaceApps(root).map((app) => path.resolve(root, app))
     const inApp = (/** @type {string} */ dir) => apps.some((app) => dir === app || dir.startsWith(`${app}${path.sep}`))
-    const isApp = (/** @type {string} */ dir) => existsSync(path.join(dir, 'src', 'app-config'))
+    const isApp = (/** @type {string} */ dir) => {
+        const { dependencies = {}, devDependencies = {} } = manifestOf(dir)
+        return (
+            existsSync(path.join(dir, 'src', 'app-config')) &&
+            ('@sssb/kit' in dependencies || '@sssb/kit' in devDependencies)
+        )
+    }
+    const inAnApp = (/** @type {string} */ dir) => {
+        for (let at = path.dirname(dir); at.startsWith(`${path.resolve(root)}${path.sep}`); at = path.dirname(at)) {
+            if (all.includes(at) && isApp(at)) return true
+        }
+        return false
+    }
     return {
         inRepo: false,
-        packages: all.filter((dir) => dir !== path.resolve(root) && !inApp(dir) && !isApp(dir)),
+        packages: all.filter(
+            (dir) =>
+                dir !== path.resolve(root) && !inApp(dir) && !isApp(dir) && !inAnApp(dir) && !unfenced.includes(dir),
+        ),
+        unfenced,
     }
+}
+
+/**
+ * The root's `sssb.unfencedPackages`, as absolute directories; each entry must be a workspace package that is not the
+ * root, with a reason.
+ * @param {string} root
+ * @param {string[]} all the workspace's packages
+ * @returns {string[]}
+ */
+function unfencedPackages(root, all) {
+    const manifest = path.join(root, 'package.json')
+    const listed = readJson(manifest).sssb?.unfencedPackages
+    if (listed === undefined) return []
+    const fail = (/** @type {string} */ why) => {
+        throw new UsageError(`sssb check-fences: ${manifest}: sssb.unfencedPackages ${why}`)
+    }
+    if (!listed || typeof listed !== 'object' || Array.isArray(listed)) {
+        fail('must map a package directory, relative to the root, to the reason no fence holds in it')
+    }
+    return Object.entries(listed).map(([dir, reason]) => {
+        if (typeof reason !== 'string' || reason.trim() === '') fail(`names ${dir} with no reason`)
+        const at = path.resolve(root, dir)
+        if (at === path.resolve(root) || !all.includes(at))
+            fail(`names ${dir}, which is not a package of the workspace`)
+        return at
+    })
 }
 
 /**
@@ -126,13 +171,26 @@ export async function run(args) {
             console.log("sssb check-fences: the workspace holds @sssb/kit, so its packages are SSSB's: none checked")
             return 0
         }
-        if (found.packages.length === 0) {
+        if (found.packages.length === 0 && found.unfenced.length === 0) {
             console.log('sssb check-fences: the workspace has no packages of its own beside its apps')
             return 0
         }
-        // Every package is checked, so one red package does not hide another.
+        for (const dir of found.unfenced) {
+            console.log(
+                `sssb check-fences: ${path.relative(root, dir)} is unfenced (sssb.unfencedPackages): not checked`,
+            )
+        }
+        // Every package is checked, so one red package, or one that cannot be checked, does not hide another.
         let status = 0
-        for (const dir of found.packages) status = (await checkPackage(dir)) || status
+        for (const dir of found.packages) {
+            try {
+                status = (await checkPackage(dir)) || status
+            } catch (error) {
+                if (!(error instanceof UsageError)) throw error
+                console.error(error.message)
+                status = 1
+            }
+        }
         return status
     }
     if (one !== undefined) {
