@@ -16071,6 +16071,91 @@ safeinsights/sssb#591, #549 and #753.
   requests into `main`, and name `release-dry-run-pack` for the publish dry run; `docs/runbooks/release-app.md` says
   what a skipped rehearsal shows.
 
+## A Next whose advance loads another document waits for it; an email card shows the whole body (2026-12-15, `fix/tour-advance-move-and-email-card`)
+
+safeinsights/sssb#760, #761 and #785, worked overnight on `int-p2-noise`.
+
+- **#760: a press in a step's `advance` that starts loading another document holds the next step until the page has
+  gone.** The own-move record's `navigate` (`use-tours.tsx`) sees the advance under way (`advanceMoveRef`, by the
+  Next's run token) and marks it moved. Next then waits `OWN_MOVE_UNLOAD_MS` (15 s) before it enters the next step, with
+  the bar still driving, and waits out the guard's prompt if one went up meanwhile. The page that loads enters the step,
+  because the marker Next wrote before the advance names it with no `place`. A page that is still there once the wait
+  is out (a 204, a declined `beforeunload`, an app that intercepts the move) enters the step itself, as before. A
+  download (`downloadRequest`) is no move. A switch that fails after such a press leaves the marker with no `place`.
+    - The issue's open question is answered yes: the outgoing page does not run `goto(idx + 1)` once the advance's own
+      `navigate` is seen. Entered there, the step's script pressed on a page that was leaving (on a server host, a press
+      that changes the world, made again by the page that loads), and once it ended it wrote the leaving page as the
+      marker's `place`. The page that loaded then came up derailed. The lifecycle test shows both: before the fix, the
+      next step's script pressed on the outgoing page, the marker held its URL, and the remount on another URL came up
+      derailed.
+    - **A late move.** A `navigate` the advance's press starts after the advance's script has returned (a handler
+      that awaits a request, then assigns) finds the next step already entered. Until that step's script first
+      presses something, and for 15 s at most (`lateAdvanceRef`), such a move is the advance's: at `pagehide` the
+      marker drops `place` and `ran`, so the page that loads enters the step afresh. A press of the step's own that
+      starts a move is told apart once the press has recorded itself (a microtask later, as #714's record reads it),
+      and stays the step's own move. After the step's first press a late move cannot be told from the step's, and is
+      the step's, as before.
+    - Rejected: the issue's proposed fix alone (flag the move with the marker's step, then drop `place` at `pagehide`).
+      With the hold, no `place` is written on the outgoing page, so there is nothing to drop; for the late move, which
+      the hold cannot see, the drop is what this does.
+    - Accepted: an advance whose move never unloads the page keeps the bar driving, with Next disabled, for 15 s. That is
+      the same wait a script's press on a link already makes.
+- **#785: nothing the engine started sets state once it has unmounted.** The issue's stack is the entry's own end, the
+  `clear` in `goto`'s `finally`, which an entry the unmount cut short runs after teardown: it now does nothing once the
+  engine is gone (`engineMountedRef`). The waits for an unload (the `entering` flag's 15 s clear, #760's wait) are
+  timers the unmount clears, and none is set up after it. The late update was reachable in a browser too, as a silent
+  no-op: React ignores a state update on an unmounted component. After a test file's environment was torn down, the
+  same update read a `window` that was gone. Two tests show it, each red before: an unmount during an entry, and one
+  during the wait for a link's document, each with `window` hidden.
+    - Rejected: flushing timers in the test's teardown. That would fix the test and leave the cause.
+- **#761: the email card's frame grows to the whole body, and a wider layout is scaled to the panel's width.**
+    - The issue asked whether `srcdoc` is same-origin on `file://`. It is not the question: the frame is sandboxed, and
+      a sandbox without `allow-same-origin` gives it an opaque origin on every host, so the card cannot read its
+      document anywhere. That sandbox is deliberate: caught email is untrusted, as the Simulator's mail pane treats it.
+    - So the frame reports its own size, with `sandbox="allow-scripts"`. The frame's document opens with a head of its
+      own, which holds a policy (`default-src 'none'`, scripts only by a nonce, styles, images, fonts and media
+      allowed, no base, no form) and the card's one script. That script posts the body's size, with the nonce, on load
+      and whenever it changes. The email follows. The card takes a report only from its own frame's window and only
+      with the current nonce, a size above 20,000 px taken as 20,000.
+    - The box round the frame grows to the body's height, from the 160 px floor and filling the panel as before, so
+      the panel's own scroll reaches the end. A body laid out wider than its frame keeps that layout, scaled down to the
+      panel's width by a transform. The frame widens to a body that grows wider still at most three times per email:
+      a body that overflows at every width (`width: 100%` and a padding) would otherwise widen it for ever.
+    - `postMessage` works on `file://`: the static demo spec runs there.
+    - **What a frame that runs scripts would do otherwise, and how the card stops it.** The three Fable reviews each
+      found a way for the email's own script to run, by a parse the card did not expect:
+        - A `<meta http-equiv="refresh">`, which the sandbox ignores only while scripts are off, loads a document
+          that carries none of the policy.
+        - A `<noscript>` is read as markup with scripts off (the card's own parse) and as text with them on (the
+          frame), so a refresh can hide in it.
+        - A doctype after a character that is JavaScript's whitespace but HTML's text (a no-break space) is no doctype
+          to the parser, which put the policy in the body, where it does not apply.
+
+        The card now unwraps every `<noscript>` (its content stays, as the frame that ran no script showed it), drops
+        every refresh, and writes the email out again only when it held either. It matches a doctype by HTML's
+        whitespace alone, and gives the policy a head of its own. It then parses the exact document it will frame and
+        frames it with scripts only if that head opens with the policy and the card's script, and the document holds
+        neither a refresh nor a `<noscript>`. Otherwise the email is framed as it came, with no script at all, as before.
+        The scripting flag changes how a parser reads `<noscript>` alone, so a document with none reads the same in the
+        card's parse and the frame's. In Chromium, through the real module, 27 hostile payloads (nested frames, objects,
+        speculation rules, declarative shadow roots, a second policy, MathML and SVG re-parses) loaded no remote document
+        and ran no script of the email's.
+
+    - Accepted: a `<link rel="prefetch">` or `preload` in the email fetches once and runs nothing, as the images and
+      styles the policy allows do. An email's `<noscript>` content shows, as before; an element written out again may
+      lose what a re-parse normalises.
+    - Rejected: `sandbox="allow-same-origin"` without scripts, which would let the card read the height. It puts
+      untrusted email in the app's origin, so its requests to the app carry the session's same-site cookies.
+    - Rejected: CSS `zoom` inside the frame. Its effect on the measured sizes differs between engines; the transform is
+      measured from outside.
+    - Specs, all at the static demo on `file://`:
+        - A 900 px wide, four-screen body is swapped into the frame behind the card's own head, at 390 by 844. Before
+          the fix the frame stayed under 1,000 px tall, and the first row was cut off at the side.
+        - A body that overflows at every width keeps the width it widened to.
+        - The email's own scripts (inline, an attribute, a nested frame, an object), each forging a report with the
+          card's nonce, do not run. That one is red with the policy loosened to `'unsafe-inline'`.
+- **Sizes.** The showcase's demo 1,166,938 of 1,194,000 (was 1,162,039 at 3e34d504, +4,899). The budget stands.
+
 ## A redelivered inbound email runs its handler at most once (2026-12-15, `fix/inbound-intake-idempotent`)
 
 safeinsights/sssb#324. A provider redelivers what it thinks failed, and each delivery filed a new row and ran the

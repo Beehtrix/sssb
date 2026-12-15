@@ -2,10 +2,10 @@ import { MantineProvider } from '@mantine/core'
 import { NextIntlClientProvider } from 'next-intl'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MailItem } from '../../components/simulator/mail-app'
 import enFramework from '../../i18n/messages/en.json'
-import { emailText, TourEmailCard } from './email-card'
+import { emailFrameDocument, emailText, TourEmailCard } from './email-card'
 import type { OutsideView } from './tour-stage'
 
 /**
@@ -93,7 +93,8 @@ describe('TourEmailCard', () => {
     it('draws the body in a sandboxed frame that takes no pointer or focus', async () => {
         await render()
         const frame = byTestId('tour-stage-email-body') as HTMLIFrameElement
-        expect(frame.getAttribute('sandbox')).toBe('')
+        // An opaque origin: scripts only so the card's own can report the body's size (the frame's policy runs no other).
+        expect(frame.getAttribute('sandbox')).toBe('allow-scripts')
         expect(frame.hasAttribute('inert')).toBe(true)
         expect(frame.style.pointerEvents).toBe('none')
         // Its height (a `clamp` of the screen's height less the tour bar's room) and the card's width (`min(720px, 100%)`) are lengths this DOM cannot parse: the
@@ -127,10 +128,103 @@ describe('TourEmailCard', () => {
 
     it('lets the body fill the panel, which scrolls when the screen leaves too little room', async () => {
         await render()
-        const body = byTestId('tour-stage-email-body')!
+        const box = byTestId('tour-stage-email-box')!
         // It grows into the panel's room, from a floor of 160 px; the panel, not the card, scrolls past that.
-        expect(body.style.flex).toBe('1 0 160px')
+        expect(box.style.flex).toBe('1 0 160px')
+        expect(box.contains(byTestId('tour-stage-email-body'))).toBe(true)
         expect(byTestId('tour-stage-email-panel')!.style.overflowY).toBe('auto')
+    })
+
+    it("grows to the body's height its own frame reports, and takes no report from anything else (#761)", async () => {
+        await render()
+        const frame = byTestId('tour-stage-email-body') as HTMLIFrameElement
+        const box = byTestId('tour-stage-email-box')!
+        expect(frame.contentWindow).not.toBeNull()
+        const nonce = /nonce="([0-9a-f]+)"/.exec(frame.getAttribute('srcdoc') ?? '')?.[1]
+        expect(nonce).toMatch(/^[0-9a-f]{32}$/)
+        const report = (source: MessageEventSource | null, size: Record<string, unknown>) =>
+            act(async () => {
+                window.dispatchEvent(new MessageEvent('message', { data: { sssbTourEmailSize: size }, source }))
+            })
+        await report(window, { nonce, width: 300, client: 300, height: 2400 })
+        expect(box.style.flex).toBe('1 0 160px')
+        await report(frame.contentWindow, { nonce, width: 300, client: 300, height: 'tall' })
+        // Another document in the frame (one it navigated to, or the email before) does not know this one's nonce.
+        await report(frame.contentWindow, { nonce: 'f'.repeat(32), width: 300, client: 300, height: 2400 })
+        await report(frame.contentWindow, { width: 300, client: 300, height: 2400 })
+        expect(box.style.flex).toBe('1 0 160px')
+        await report(frame.contentWindow, { nonce, width: 300, client: 300, height: 2400 })
+        expect(box.style.flex).toBe('1 0 2400px')
+        // A body past the largest size is taken at it.
+        await report(frame.contentWindow, { nonce, width: 300, client: 300, height: 30_000 })
+        expect(box.style.flex).toBe('1 0 20000px')
+    })
+
+    it('frames an email it cannot check as it came, with no script at all (#761)', async () => {
+        // The check reads the frame's document with a parse of its own; where that parse fails or still finds a refresh or
+        // a `<noscript>`, nothing of the card's runs in the frame, and the email's own scripts stay off, as before.
+        const parse = vi.spyOn(DOMParser.prototype, 'parseFromString').mockImplementation(() => {
+            throw new Error('no parse')
+        })
+        try {
+            await render({ email: { ...EMAIL, html: '<p>Hi there</p>' } })
+            const frame = byTestId('tour-stage-email-body') as HTMLIFrameElement
+            expect(frame.getAttribute('sandbox')).toBe('')
+            expect(frame.getAttribute('srcdoc')).toBe('<p>Hi there</p>')
+        } finally {
+            parse.mockRestore()
+        }
+    })
+})
+
+describe("the email's frame document (#761)", () => {
+    it("leads with its policy and the card's script, after a doctype, before any of the email", () => {
+        const html = '<!DOCTYPE html><html><body><p>Hi</p><script>window.x = 1</script></body></html>'
+        const framed = emailFrameDocument(html, 'abc123')!
+        expect(framed.startsWith('<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy"')).toBe(true)
+        expect(framed).toContain(`default-src 'none'; script-src 'nonce-abc123'`)
+        expect(framed).toContain(`form-action 'none'`)
+        // The card's script carries the nonce and comes before the email, which no unclosed tag of the email can swallow.
+        expect(framed.match(/<script nonce="abc123">/g)).toHaveLength(1)
+        expect(framed.indexOf('<script nonce="abc123">')).toBeLessThan(framed.indexOf('<body>'))
+        // The email's own script is kept, as markup the policy refuses to run.
+        expect(framed).toContain('<script>window.x = 1</script>')
+        // No doctype: the policy leads.
+        expect(emailFrameDocument('<p>Hi</p>', 'n')!.startsWith('<html><head><meta http-equiv=')).toBe(true)
+    })
+
+    it('drops a refresh, which a frame that runs scripts would follow, and frames anything else as it came', () => {
+        const refreshing =
+            '<!DOCTYPE html><html><head><META HTTP-EQUIV=" Refresh " content="0;url=https://elsewhere.example.test/"></head><body><p>Hi</p></body></html>'
+        const framed = emailFrameDocument(refreshing, 'n')!
+        expect(framed.toLowerCase()).not.toContain('refresh')
+        expect(framed.startsWith('<!DOCTYPE html><html><head><meta')).toBe(true)
+        expect(framed).toContain('<p>Hi</p>')
+        const plain = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><p>Hi</p></body></html>'
+        expect(emailFrameDocument(plain, 'n')!.endsWith(plain.slice('<!DOCTYPE html>'.length))).toBe(true)
+    })
+
+    it('keeps its policy at the head of the document whatever leads the email (#761)', () => {
+        // A no-break space is whitespace to JavaScript and text to HTML: the doctype after it is no doctype to the parser.
+        for (const lead of ['\u00a0', '\u000b', '\u2028', ' \n']) {
+            const framed = emailFrameDocument(`${lead}<!doctype html><p>Hi</p>`, 'n')
+            expect(framed).not.toBeNull()
+            const parsed = new DOMParser().parseFromString(framed!, 'text/html')
+            expect(parsed.head.firstElementChild?.getAttribute('http-equiv')).toBe('Content-Security-Policy')
+        }
+    })
+
+    it("keeps a `<noscript>`'s content and drops the element, so no refresh can hide inside it", () => {
+        // Read with scripts off, the refresh is in a comment; read with them on (the frame), `<noscript>` would be text
+        // up to its first end tag, and the refresh after it live.
+        const hiding =
+            '<p>Hi</p><noscript><!--</noscript><meta http-equiv="refresh" content="0;url=https://elsewhere.example.test/">--></noscript><noscript><p>Shown</p></noscript>'
+        const framed = emailFrameDocument(hiding, 'n')
+        expect(framed).not.toBeNull()
+        expect(framed!.toLowerCase()).not.toContain('<noscript')
+        expect(framed).toContain('<p>Shown</p>')
+        const parsed = new DOMParser().parseFromString(framed!, 'text/html')
+        expect(parsed.querySelectorAll('meta[http-equiv="refresh"], noscript')).toHaveLength(0)
     })
 })
 

@@ -338,3 +338,125 @@ for (const [width, height] of [[360, 640]] as const) {
         await expect.poll(() => panel.evaluate((element) => element.scrollTop)).toBeGreaterThan(0)
     })
 }
+
+/**
+ * A body taller and wider than the card (safeinsights/sssb#761): a 900 px layout four screens tall, in place of the email
+ * the world sent. It goes in behind the card's own policy and size report, which the frame's document keeps, as a longer
+ * email from an app's own template would arrive. Its first and last words must both come into view in the panel, the
+ * last by the panel's own scroll, and nothing of the layout may lie past the panel's sides.
+ */
+test('a tall, wide email is read to its end at 390 by 844, with nothing cut off at the sides', async ({ page }) => {
+    test.setTimeout(180_000)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await start(page, 'en')
+    await walkTo(page, stepShowing('showEmail'))
+    const panel = page.getByTestId('tour-stage-email-panel')
+    const body = panel.getByTestId('tour-stage-email-body')
+    await expect(body).toBeVisible()
+
+    const tallWide = [
+        '<!DOCTYPE html><html><body style="margin:0">',
+        '<table style="width:900px;border-collapse:collapse"><tr>',
+        '<td id="first" style="height:40px">First words</td>',
+        '<td id="far" style="width:120px;text-align:right">Far side</td></tr>',
+        '<tr><td colspan="2" style="height:3200px">A long body</td></tr>',
+        '<tr><td colspan="2" id="last" style="height:40px">Last words</td></tr></table>',
+        '</body></html>',
+    ].join('')
+    await body.evaluate((frame, html) => {
+        const document = frame.getAttribute('srcdoc') ?? ''
+        // Keep what leads the card's frame: its policy and its size report (the script that carries the nonce). A frame
+        // without them (the card before safeinsights/sssb#761) takes the email as it is.
+        const at = document.indexOf('<meta http-equiv="Content-Security-Policy"')
+        const end = document.indexOf('</script>')
+        const lead = at >= 0 && end > at ? document.slice(at, end + '</script>'.length) : ''
+        frame.setAttribute('srcdoc', `<!DOCTYPE html>${lead}${html.replace('<!DOCTYPE html>', '')}`)
+    }, tallWide)
+
+    const inner = page.frameLocator('[data-testid="tour-stage-email-body"]')
+    await expect(inner.locator('#last')).toHaveText('Last words')
+    // The box grows to the whole body, scaled to the panel's width: far taller than the panel's room.
+    await expect.poll(async () => (await body.boundingBox())?.height ?? 0).toBeGreaterThan(1_000)
+
+    const panelBox = (await panel.boundingBox())!
+    const inside = async (selector: string) => {
+        const box = (await inner.locator(selector).boundingBox())!
+        return (
+            box.x >= panelBox.x - 1 &&
+            box.x + box.width <= panelBox.x + panelBox.width + 1 &&
+            box.y >= panelBox.y - 1 &&
+            box.y + box.height <= panelBox.y + panelBox.height + 1
+        )
+    }
+    expect(await inside('#first'), 'the first words are in view').toBe(true)
+    expect(await inside('#far'), 'the right-hand column is in view, not cut off at the side').toBe(true)
+    await panel.evaluate((element) => element.scrollTo({ top: element.scrollHeight }))
+    await expect.poll(() => inside('#last'), { message: "the panel's scroll reaches the last words" }).toBe(true)
+    expect(
+        await panel.evaluate((element) => element.scrollWidth <= element.clientWidth),
+        'the panel does not scroll sideways',
+    ).toBe(true)
+})
+
+/**
+ * A body that overflows its frame at every width (`width: 100%` and a padding, a common email pattern) widens the frame
+ * once and settles there (safeinsights/sssb#761), rather than widening it for ever until the email is a speck.
+ */
+test('a body that overflows at every width widens the frame once, then holds', async ({ page }) => {
+    test.setTimeout(180_000)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await start(page, 'en')
+    await walkTo(page, stepShowing('showEmail'))
+    const body = page.getByTestId('tour-stage-email-panel').getByTestId('tour-stage-email-body')
+    await expect(body).toBeVisible()
+    const fluid =
+        '<!DOCTYPE html><html><body style="margin:0"><div id="wide" style="width:100%;padding:0 20px">Always a little wider</div></body></html>'
+    await body.evaluate((frame, html) => {
+        const document = frame.getAttribute('srcdoc') ?? ''
+        // Keep the card's policy and size report (the script that carries the nonce), which lead the frame's document.
+        const lead = document.slice(document.indexOf('<meta'), document.indexOf('</script>') + '</script>'.length)
+        frame.setAttribute('srcdoc', `<!DOCTYPE html>${lead}${html.replace('<!DOCTYPE html>', '')}`)
+    }, fluid)
+    await expect(page.frameLocator('[data-testid="tour-stage-email-body"]').locator('#wide')).toBeVisible()
+    const width = () => body.evaluate((frame) => (frame as HTMLIFrameElement).offsetWidth)
+    await page.waitForTimeout(500)
+    const settled = await width()
+    await page.waitForTimeout(2_000)
+    expect(await width(), 'the frame keeps the width it widened to').toBe(settled)
+    expect(settled, 'one widening, not many').toBeLessThan(800)
+})
+
+/**
+ * The email's own script runs nowhere in the frame (safeinsights/sssb#761), though the frame runs the card's: not inline,
+ * not from an attribute, not in a frame or an object it nests. Each would report a body 5,000 px wide, with the card's
+ * nonce written into it here so a report that ran would be taken, and the card would widen its frame to it for good (it
+ * widens once per email); the frame stays as wide as the panel.
+ */
+test("the email's own scripts (inline, in an attribute, in a frame or an object it nests) do not run in its frame", async ({
+    page,
+}) => {
+    test.setTimeout(180_000)
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await start(page, 'en')
+    await walkTo(page, stepShowing('showEmail'))
+    const body = page.getByTestId('tour-stage-email-panel').getByTestId('tour-stage-email-body')
+    await expect(body).toBeVisible()
+    await body.evaluate((frame) => {
+        const document = frame.getAttribute('srcdoc') ?? ''
+        const nonce = /nonce="([0-9a-f]+)"/.exec(document)?.[1] ?? ''
+        const forge = `parent.postMessage({ sssbTourEmailSize: { nonce: '${nonce}', width: 5000, client: 10, height: 100 } }, '*')`
+        const lead = document.slice(document.indexOf('<meta'), document.indexOf('</script>') + '</script>'.length)
+        const email = [
+            '<p id="said">A short email</p>',
+            `<script>${forge}</script>`,
+            `<img src="data:," onerror="${forge.replace(/"/g, '&quot;')}">`,
+            `<iframe srcdoc="<script>${forge.replace('parent.', 'top.').replace(/"/g, '&quot;')}</script>"></iframe>`,
+            `<object data="data:text/html,<script>${encodeURIComponent(forge.replace('parent.', 'top.'))}</script>"></object>`,
+        ].join('')
+        frame.setAttribute('srcdoc', `<!DOCTYPE html>${lead}<html><body>${email}</body></html>`)
+    })
+    await expect(page.frameLocator('[data-testid="tour-stage-email-body"]').locator('#said')).toBeVisible()
+    await page.waitForTimeout(1_500)
+    const width = await body.evaluate((frame) => (frame as HTMLIFrameElement).offsetWidth)
+    expect(width, 'no report of the email’s own was taken').toBeLessThan(2_000)
+})
