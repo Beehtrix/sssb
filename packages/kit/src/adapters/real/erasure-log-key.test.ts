@@ -57,6 +57,16 @@ describe('realErasureLogKey', () => {
         await expect(realErasureLogKey(env({}))()).rejects.toThrow(/neither ERASURE_LOG_KEY nor .*erasure-log-key/)
     })
 
+    it('rejects in a CodeBuild job build, which holds none, saying the log is the server’s (safeinsights/sssb#405)', async () => {
+        await expect(realErasureLogKey(env({ JOB_COMPLETION_TOKEN: 't.j.m' }))()).rejects.toThrow(
+            /a CodeBuild job build holds no erasure log key: the log is the server’s tick’s and routes’ alone/,
+        )
+        // A build that is handed a key anyway reads it as the server would.
+        await expect(realErasureLogKey(env({ JOB_COMPLETION_TOKEN: 't.j.m', ERASURE_LOG_KEY: KEY }))()).resolves.toBe(
+            KEY,
+        )
+    })
+
     it('refuses a short key from the secret, and a short direct one', async () => {
         sent.results.push({ SecretString: 'short' })
         await expect(realErasureLogKey(env({ ERASURE_LOG_KEY_SECRET_ARN: ARN }))()).rejects.toThrow(/at least 32/)

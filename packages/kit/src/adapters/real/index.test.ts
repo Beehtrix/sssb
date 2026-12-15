@@ -122,7 +122,7 @@ beforeEach(() => {
     stubEnv({ DATABASE_SSL_MODE: undefined, DATABASE_SSL_ROOT_CERT: undefined, NODE_PG_FORCE_NATIVE: undefined })
     stubEnv(Object.fromEntries(Object.keys(DATA_API_ENV).map((name) => [name, undefined])))
     stubEnv(Object.fromEntries(Object.values(OPTIONAL_PORTS).map(({ variable }) => [variable, undefined])))
-    stubEnv({ ERASURE_LOG_KEY_SECRET_ARN: undefined })
+    stubEnv({ ERASURE_LOG_KEY_SECRET_ARN: undefined, JOB_COMPLETION_TOKEN: undefined })
     stubEnv({
         AUTH_TENANCY: undefined,
         AUTH_TENANT_SLUG: undefined,
@@ -744,6 +744,28 @@ describe('the optional ports follow their switches, and a port switched off is a
             withStorage('s3', { ERASURE_LOG_KEY: 'short' })
             expect(() => assertRealEnv()).toThrow(CutoverPendingError)
             expect(() => assertRealEnv()).toThrow(/erasure-log-key.*at least 32 characters/s)
+        })
+
+        // safeinsights/sssb#405: a CodeBuild job build (one the runner handed a JOB_COMPLETION_TOKEN) boots without the
+        // server's own secrets, the key and WEBHOOK_SECRET; the server, which never holds a token, still needs both.
+        it('is not required of a CodeBuild job build, nor is WEBHOOK_SECRET', async () => {
+            const { assertRealEnv } = await import('./index')
+            withStorage('s3', { WEBHOOK_SECRET: undefined })
+            expect(() => assertRealEnv()).toThrow(/Missing env: WEBHOOK_SECRET, ERASURE_LOG_KEY\. /)
+            withStorage('s3', { WEBHOOK_SECRET: undefined, JOB_COMPLETION_TOKEN: 't.j.m' })
+            expect(() => assertRealEnv()).not.toThrow()
+            // A weak key handed to a build anyway is still refused.
+            withStorage('s3', { JOB_COMPLETION_TOKEN: 't.j.m', ERASURE_LOG_KEY: 'short' })
+            expect(() => assertRealEnv()).toThrow(/erasure-log-key.*at least 32 characters/s)
+        })
+
+        it('a job build gets a CodeBuild port with no secret, and a key reader that says why it has none', async () => {
+            withStorage('s3', { WEBHOOK_SECRET: undefined, JOB_COMPLETION_TOKEN: 't.j.m' })
+            const { createRealPorts } = await import('./index')
+            const ports = await createRealPorts(HOOKS)
+            expect(codebuildArgs.last[3]).toBeUndefined()
+            await expect(ports.erasureLogKey()).rejects.toThrow(/a CodeBuild job build holds no erasure log key/)
+            await ports.db.getDb().destroy()
         })
 
         it('is not required without storage', async () => {

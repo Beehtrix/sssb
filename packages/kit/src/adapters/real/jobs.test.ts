@@ -228,6 +228,22 @@ describe('the CodeBuild jobs runner: starting a build', () => {
         expect(token?.startsWith(`${tenantId}.00000000-0000-4000-8000-000000000004.`)).toBe(true)
     })
 
+    test('a job build, which holds no WEBHOOK_SECRET, starts no build, and says why (safeinsights/sssb#405)', async () => {
+        const { createRealJobs } = await import('./jobs')
+        const { fakeDb, tenantId } = await world()
+        const start = createRealJobs('proj', 'us-east-1', fakeDb, undefined).start({
+            id: '00000000-0000-4000-8000-000000000005',
+            kind: 'export-dockets',
+            tenantId,
+            orgId: null,
+            payload: {},
+        })
+        await expect(start).rejects.toThrow(
+            /a CodeBuild job build starts no build: WEBHOOK_SECRET is the server’s alone/,
+        )
+        expect(codebuild.started).toEqual([])
+    })
+
     test('a runner built without failLost (a caller building the real ports itself) has no sweep', async () => {
         const { createRealJobs } = await import('./jobs')
         const { fakeDb } = await world()
