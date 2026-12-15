@@ -560,12 +560,12 @@ from the workspace root, holds every workspace package that is not an app or ins
 to the preset, through the config that lints it: a package elsewhere (`libs/*`) needs a `configs.package` entry of
 its own in the root config. SSSB's reusable workflow runs it in `lint-typecheck-unit`.
 
-What a package loads is judged where it lands. A name or an alias that lands in an app (its `infra/` too), in the
+What a package loads is judged where it lands. A name or an alias that lands in an app (its `apps/<app>/infra/` too), in the
 workspace root's own files, or in its own root's `dist/` or `coverage/` is refused; one that lands in another workspace
 package passes, since that package is held to the preset in its turn. A tool config at a package's root
 (`vitest.config.ts`) may read `process.env`, and no module of the package may load it. A workspace member that no fence
 should hold, a documentation site or a scripts package that no app imports, is named in the root `package.json` with
-its reason, `"sssb": { "unfencedPackages": { "apps/docs": "a documentation site no app imports" } }`: `--packages`
+its reason, `"sssb": { "unfencedPackages": { "<dir>": "a documentation site no app imports" } }`: `--packages`
 leaves it out, and `sssb/no-unfenced-import` refuses to load it from an app or a package.
 
 ## Building your product — everything registers through `apps/<app>/src/app-config/`
