@@ -73,3 +73,32 @@ describe('the kinds a person can receive', () => {
         expect(narrow.resolveEnabledChannels([], 'personal-data.erasure-stuck')).toEqual(['in_app', 'email'])
     })
 })
+
+// One seam line must not stop a held erasure being announced, or a stuck one reaching an operator (safeinsights/sssb#568):
+// the bell is where a team admin pauses a held erasure, and email or SMS may reach nobody.
+describe('the framework notices that must reach someone', () => {
+    it.each([[['email']], [['sms']], [['email', 'sms']]])(
+        'go out in-app as well under a declaration without it (%j); every other kind keeps to the declaration',
+        async (declared) => {
+            const core = await load(declared)
+            expect(core.NOTIFICATION_CHANNELS_IN_USE).toEqual(declared)
+            for (const kind of ['personal-data.erasure-held', 'personal-data.erasure-stuck'] as const) {
+                expect(core.resolveEnabledChannels([], kind), kind).toEqual(['in_app', ...declared])
+            }
+            for (const kind of ['org.invited', 'job.completed', 'personal-data.export-ready'] as const) {
+                expect(core.resolveEnabledChannels([], kind), kind).toEqual(declared)
+            }
+        },
+    )
+
+    it("leave the held notice to a person's own preferences, and the alarm to nobody's", async () => {
+        const core = await load(['email'])
+        const off = (kind: 'personal-data.erasure-held' | 'personal-data.erasure-stuck') =>
+            (['in_app', 'email'] as const).map((channel) => ({ kind, channel, enabled: false }))
+        expect(core.resolveEnabledChannels(off('personal-data.erasure-held'), 'personal-data.erasure-held')).toEqual([])
+        expect(core.resolveEnabledChannels(off('personal-data.erasure-stuck'), 'personal-data.erasure-stuck')).toEqual([
+            'in_app',
+            'email',
+        ])
+    })
+})
