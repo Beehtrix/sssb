@@ -63,7 +63,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   in the proxy Next keeps on the visitor's host.
 - SSSB delivers an outbound webhook only to a public address: a host that is, or resolves to, a loopback, private,
   shared (`100.64.0.0/10`), link-local (the cloud metadata service's `169.254.169.254`), unique-local, multicast or
-  reserved address, or an IPv6 form of one, is refused at every delivery, which connects to the address it checked and
+  reserved address, or an IPv6 form of one, is refused at every delivery, which connects only to the addresses it checked and
   follows no redirect. A route that registers an endpoint calls `checkWebhookTarget(url)` from
   `@sssb/kit/server-lib/webhook-dispatch` after it authorizes, and answers its refusal (`'invalid-url'`,
   `'no-public-address'`, which a name that does not resolve gets too) with a 400. Nothing allows a private target: a

@@ -16376,8 +16376,8 @@ back as a map of what it reaches.
       kit's guard holds wherever the server runs; a deployment can still add one.
     - Rejected: judging by an allow-list of public ranges kept by hand. The special-purpose ranges are the stable,
       short list; anything that is not an IP address is refused.
-- **The delivery connects to the address it judged.** `node:http`/`node:https` with a `lookup` that answers with that
-  address, so the name is resolved once and DNS that rebinds between check and connect changes nothing, while the Host
+- **The delivery connects to the addresses it judged.** `node:http`/`node:https` with a `lookup` that answers with those
+  addresses, so the name is resolved once and DNS that rebinds between check and connect changes nothing, while the Host
   header and TLS's server name stay the URL's host and the certificate is verified as before. Each delivery opens a
   connection of its own (`agent: false`), never a pooled one.
     - Rejected: `fetch` with an undici `Agent` whose `connect.lookup` pins the address. It needs `undici` as a

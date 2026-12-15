@@ -8,7 +8,7 @@ import { isIP } from 'node:net'
  * link-local (the cloud metadata service, 169.254.169.254, among them), a unique-local IPv6 network, an unspecified,
  * multicast, reserved or documentation address, nor an IPv6 form that embeds one of those IPv4 addresses (mapped,
  * NAT64, 6to4). The address is judged after DNS resolution, at registration and again at every delivery, and the
- * delivery connects to the address judged here (`webhook-dispatch.ts`), so a name that rebinds between the two cannot
+ * delivery connects only to the addresses judged here (`webhook-dispatch.ts`), so a name that rebinds between the two cannot
  * move it inward. Internal; the published entry point is `checkWebhookTarget` in `webhook-dispatch.ts`.
  */
 
