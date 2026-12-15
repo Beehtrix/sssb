@@ -62,6 +62,8 @@ export async function packageConfig(plugin, options = /** @type {any} */ ({})) {
         }
     }
     const all = [`${P}**/*.${SRC_EXT}`]
+    // A tool config at a package's root: `vitest.config.ts`, and any other `<name>.config.<ext>` there.
+    const TOOL_CONFIGS = `${P}*.config.{ts,mts,cts,js,mjs,cjs}`
     const sssb = { sssb: plugin }
     /** @type {(name: string, block: import('eslint').Linter.Config) => import('eslint').Linter.Config} */
     const at = (name, block) => ({ ...block, name: `sssb/package/${name}`, basePath })
@@ -98,7 +100,7 @@ export async function packageConfig(plugin, options = /** @type {any} */ ({})) {
         // module of the package loads one (sssb/no-unfenced-import), so it reaches no request.
         at('process-env', {
             files: all,
-            ignores: [TEST_FILES, `${P}*.config.{ts,mts,cts,js,mjs,cjs}`],
+            ignores: [TEST_FILES, TOOL_CONFIGS],
             plugins: sssb,
             rules: { 'sssb/no-process-env': 'error' },
         }),
@@ -112,7 +114,7 @@ export async function packageConfig(plugin, options = /** @type {any} */ ({})) {
         // A workspace package it imports by name is fenced in its own right.
         at('unfenced-import', {
             files: all,
-            ignores: [TEST_FILES, STORY_FILES],
+            ignores: [TEST_FILES, STORY_FILES, TOOL_CONFIGS],
             plugins: sssb,
             rules: { 'sssb/no-unfenced-import': ['error', { scope: 'package' }] },
         }),

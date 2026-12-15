@@ -871,7 +871,7 @@ const DATA_CONTEXT_LIMIT = 2000
 // build and test output, and spares its root's tool configs (`vitest.config.ts`) the process.env fence, so a module of the
 // package loads neither: the one is beside the package's fences, the other relays what they spare.
 const PACKAGE_OUTPUT_DIRS = ['dist', 'coverage']
-const PACKAGE_TOOL_CONFIG = /^[^/\\]+\.config(?:\.[cm]?[jt]s)?$/
+const PACKAGE_TOOL_CONFIG = /^[^/\\]*\.config(?:\.[cm]?[jt]s)?$/
 /** The directory above `dir` holding pnpm-workspace.yaml, or undefined. */
 const workspaceRootAbove = (dir) => {
     for (let at = dir; ; at = dirname(at)) {
@@ -896,16 +896,46 @@ const unfencedPackagesOf = (root) => {
         }
     })
 }
-const namedPackageAt = (dir) => {
+const manifestAt = (dir) => {
     const manifest = join(dir, 'package.json')
-    if (!existsSync(manifest)) return false
+    if (!existsSync(manifest)) return undefined
     try {
-        return typeof readJson(manifest)?.name === 'string'
+        return readJson(manifest) ?? {}
     } catch {
-        return false
+        return {}
     }
 }
-const isAppDirectory = (dir) => isDirectoryAt(join(dir, 'src', 'app-config'))
+/**
+ * The workspace member `at` is in: the OUTERMOST directory with a package.json above it and below the workspace root,
+ * so a nested manifest (a `{ "type": "module" }` marker, a fixture's) does not split a package, and a member with no
+ * `name` is still one. Undefined for the workspace root's own files.
+ */
+const memberOf = (at, root) => {
+    let member
+    for (let dir = dirname(at); dir !== root && dirname(dir) !== dir; dir = dirname(dir)) {
+        if (existsSync(join(dir, 'package.json'))) member = dir
+    }
+    return member
+}
+/**
+ * Whether `dir` is an app of the workspace at `root`, as `sssb check-fences --packages` reads it: one the root's
+ * `sssb.apps` lists (or, with no list, an `apps/<name>` package), or one that takes @sssb/kit and has a
+ * `src/app-config`, as `sssb doctor` finds apps.
+ */
+const isAppAt = (dir, root) => {
+    const manifest = manifestAt(dir)
+    if (manifest === undefined) return false
+    const listed = manifestAt(root)?.sssb?.apps
+    if (Array.isArray(listed)) {
+        if (listed.some((app) => typeof app === 'string' && resolve(root, app) === dir)) return true
+    } else if (dirname(dir) === join(root, 'apps')) {
+        return true
+    }
+    const takesKit = ['dependencies', 'devDependencies'].some((field) =>
+        Object.hasOwn(manifest[field] ?? {}, '@sssb/kit'),
+    )
+    return takesKit && isDirectoryAt(join(dir, 'src', 'app-config'))
+}
 /** The app's TypeScript and compiler options, by app directory and tsconfig mtime; null where either is missing. */
 const appResolutionCache = new Map()
 const mtimeOf = (file) => {
@@ -915,12 +945,13 @@ const mtimeOf = (file) => {
         return -1
     }
 }
-const appResolution = (appDir) => {
-    const tsconfig = join(appDir, 'tsconfig.json')
+const appResolution = (appDir, configDir = appDir) => {
+    const tsconfig = join(configDir, 'tsconfig.json')
     const mtimeMs = mtimeOf(tsconfig)
     // The manifest too: its `imports` are aliases. (A changed `extends` base is read again only by a new process.)
     const stamp = `${mtimeMs}:${mtimeOf(join(appDir, 'package.json'))}`
-    const cached = appResolutionCache.get(appDir)
+    const key = `${appDir}\0${configDir}`
+    const cached = appResolutionCache.get(key)
     if (cached && cached.stamp === stamp) return cached.value
     let value
     try {
@@ -938,13 +969,13 @@ const appResolution = (appDir) => {
                 : ts.parseJsonConfigFileContent(
                       ts.readConfigFile(tsconfig, ts.sys.readFile).config ?? {},
                       ts.sys,
-                      appDir,
+                      configDir,
                   ).options
         value = { ts, options: { ...options, allowJs: true } }
     } catch {
         value = null
     }
-    appResolutionCache.set(appDir, { stamp, value })
+    appResolutionCache.set(key, { stamp, value })
     return value
 }
 /** @type {import('eslint').Rule.RuleModule} */
@@ -969,6 +1000,10 @@ const unfencedImport = {
             unfencedMember:
                 '`{{specifier}}` loads {{landing}}, which no fence holds: {{why}}. A workspace package loads, by a ' +
                 'name or an alias, only another package of the workspace that the package preset fences.',
+            unresolvedAlias:
+                "`{{specifier}}` does not resolve from this package's tsconfig, and a workspace package has no `@/` of " +
+                "its own: a bundler would read it through an app's `paths`, landing where no fence can see. Give the " +
+                'package a tsconfig whose `paths` name it, or import by a relative path.',
             outsidePackage:
                 '`{{specifier}}` loads {{landing}}, code beside this workspace package. The fences hold in the ' +
                 "package and in each app's src/ and config/, not beside them, so what it does reaches this module " +
@@ -1007,14 +1042,17 @@ const unfencedImport = {
         }
         const isUnderDir = (file, dir) => file === dir || file.startsWith(`${dir}/`) || file.startsWith(`${dir}\\`)
         const inPackage = context.options[0]?.scope === 'package'
-        // A package is the nearest directory with a package.json that names one: a `{ "type": "module" }` marker deeper in
-        // it does not split it.
-        const isApp = (dir) =>
-            inPackage ? namedPackageAt(dir) : existsSync(join(dir, 'package.json')) && isDirectoryAt(join(dir, 'src'))
-        // The nearest one: a nested package with a src/ of its own inside an app's src/ is an app here, and the app's
-        // own code around it is then beside it, which a path is refused as.
+        const isApp = (dir) => existsSync(join(dir, 'package.json')) && isDirectoryAt(join(dir, 'src'))
+        const workspace = workspaceRootAbove(dirname(filename))
+        const workspaceReal = workspace === undefined ? undefined : native(workspace)
+        // In a package, the workspace member the file is in (memberOf), or the nearest package.json outside a
+        // workspace. In an app, the nearest one: a nested package with a src/ of its own inside an app's src/ is an app
+        // here, and the app's own code around it is then beside it, which a path is refused as.
+        const member = inPackage && workspace !== undefined ? memberOf(filename, workspace) : undefined
         const app = (() => {
+            if (member !== undefined) return { dir: member, real: native(member) }
             for (let dir = dirname(filename); ; dir = dirname(dir)) {
+                if (inPackage ? existsSync(join(dir, 'package.json')) : isApp(dir)) return { dir, real: native(dir) }
                 if (isApp(dir)) return { dir, real: native(dir) }
                 if (dirname(dir) === dir) return undefined
             }
@@ -1030,9 +1068,18 @@ const unfencedImport = {
             !inPackage && dirname(file) === join(app.real, 'src') && INSTRUMENTATION.test(basename(file))
         const isToolConfig = (file) =>
             inPackage && dirname(file) === app.real && PACKAGE_TOOL_CONFIG.test(basename(file))
-        const importerIsRelay = RELAY.test(filename) || isHook(native(filename))
-        const workspace = workspaceRootAbove(app.real)
-        const workspaceReal = workspace === undefined ? undefined : native(workspace)
+        // A tool config is never loaded by a module (below), so what it loads is the tool's business, as a test's is.
+        const importerIsRelay = RELAY.test(filename) || isHook(native(filename)) || isToolConfig(native(filename))
+        // What resolves a name or an alias: the package's own tsconfig, else the nearest one above it in the workspace
+        // (a root tsconfig whose `paths` the package's files would be bundled under).
+        const tsconfigDir = (() => {
+            if (!inPackage || workspace === undefined) return app.dir
+            for (let dir = app.dir; isUnderDir(dir, workspace); dir = dirname(dir)) {
+                if (existsSync(join(dir, 'tsconfig.json'))) return dir
+                if (dir === workspace) break
+            }
+            return app.dir
+        })()
         /**
          * Why a module loaded by a name or an alias, outside the importer's own package or app, is held by no fence, or
          * undefined. From an app, only a member the workspace root names unfenced (`sssb.unfencedPackages`). From a
@@ -1043,18 +1090,24 @@ const unfencedImport = {
         const unfencedMember = (at) => {
             if (workspaceReal === undefined || !isUnderDir(at, workspaceReal)) return undefined
             const unfenced = unfencedPackagesOf(workspaceReal)
-            let owner
-            let inAnApp = false
+            let appDir
             for (let dir = dirname(at); dir !== workspaceReal && isUnderDir(dir, workspaceReal); dir = dirname(dir)) {
-                if (unfenced.includes(dir))
+                if (unfenced.includes(dir)) {
                     return 'the workspace root names its package unfenced (sssb.unfencedPackages)'
-                if (owner === undefined && namedPackageAt(dir)) owner = dir
-                inAnApp ||= isAppDirectory(dir)
+                }
+                if (appDir === undefined && isAppAt(dir, workspaceReal)) appDir = dir
             }
-            if (inPackage && inAnApp) return 'it is in an app, whose fences hold only in its src/ and config/'
-            if (inPackage && owner === undefined) return "it is the workspace root's own code"
+            if (appDir !== undefined) {
+                const inFences = FENCED_APP_DIRS.some((dir) => isUnderDir(at, join(appDir, dir)))
+                return inPackage && !inFences
+                    ? 'it is in an app, outside the src/ and config/ its fences hold in'
+                    : undefined
+            }
+            const owner = memberOf(at, workspaceReal)
+            if (owner === undefined) return inPackage ? "it is the workspace root's own code" : undefined
+            if (isUnderDir(at, join(owner, 'coverage'))) return "it is in its package's coverage/, which no fence lints"
             // A tool config at a package's root, which the package preset spares the process.env fence.
-            if (owner && !inAnApp && dirname(at) === owner && PACKAGE_TOOL_CONFIG.test(basename(cutQueryOrHash(at)))) {
+            if (dirname(at) === owner && PACKAGE_TOOL_CONFIG.test(basename(cutQueryOrHash(at)))) {
                 return "it is a tool config at its package's root, which the process.env fence spares"
             }
             return undefined
@@ -1094,7 +1147,7 @@ const unfencedImport = {
          */
         const resolutions = new Map()
         const resolved = (specifier) => {
-            const resolution = appResolution(app.dir)
+            const resolution = appResolution(app.dir, tsconfigDir)
             if (!resolution) return undefined
             const key = specifier
             if (!resolutions.has(key)) {
@@ -1124,6 +1177,7 @@ const unfencedImport = {
                     const found = judge(file, false)
                     if (found) return found
                 } else if (reading.startsWith('@/')) {
+                    if (inPackage) return { messageId: 'unresolvedAlias', landing: '' }
                     for (const landing of landingsOf(resolve(app.dir, 'src', reading.slice(2)))) {
                         const found = judge(landing, false)
                         if (found) return found
@@ -1134,7 +1188,10 @@ const unfencedImport = {
         }
         const report = (node, specifier) => {
             const found = finding(specifier)
-            if (found) context.report({ node, messageId: found.messageId, data: { specifier, landing: found.landing } })
+            if (found) {
+                const data = { specifier, landing: found.landing, why: found.why ?? '' }
+                context.report({ node, messageId: found.messageId, data })
+            }
         }
         /**
          * What a specifier expression is made of, folded as a bundler would: `{ text, whole }` where `text` is its static
@@ -1233,7 +1290,7 @@ const unfencedImport = {
         }
         // Every specifier `type` is erased whole, unless the app compiles with verbatimModuleSyntax, which keeps the
         // import (`import {} from …`) and so runs the module.
-        const verbatim = appResolution(app.dir)?.options.verbatimModuleSyntax === true
+        const verbatim = appResolution(app.dir, tsconfigDir)?.options.verbatimModuleSyntax === true
         const typeOnly = (node) =>
             node.importKind === 'type' ||
             node.exportKind === 'type' ||
