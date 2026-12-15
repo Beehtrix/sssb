@@ -214,12 +214,18 @@ describe('dispatchWebhook (real mode, safeinsights/sssb#330)', () => {
         await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve))
     })
 
-    test('a URL that is not http(s) is refused without a lookup', async () => {
-        expect(await dispatchWebhook(input('ftp://hooks.example.test/in'))).toEqual({
-            delivered: false,
-            error: 'invalid url',
-        })
+    test('a URL that is not http(s), carries credentials or names a bad port is refused without a lookup', async () => {
+        for (const url of [
+            'ftp://hooks.example.test/in',
+            `http://user:secret@hooks.example.test:${port}/in`,
+            `http://user@hooks.example.test:${port}/in`,
+            'http://hooks.example.test:25/in',
+            'https://hooks.example.test:22/in',
+        ]) {
+            expect(await dispatchWebhook(input(url)), url).toEqual({ delivered: false, error: 'invalid url' })
+        }
         expect(h.resolve).not.toHaveBeenCalled()
+        expect(received).toEqual([])
     })
 })
 
@@ -227,6 +233,8 @@ describe('checkWebhookTarget (registration)', () => {
     test('refuses what is not http(s), and a host that resolves to a private address', async () => {
         expect(await checkWebhookTarget('not a url')).toBe('invalid-url')
         expect(await checkWebhookTarget('ftp://hooks.example.com/x')).toBe('invalid-url')
+        expect(await checkWebhookTarget('https://user:secret@hooks.example.com/x')).toBe('invalid-url')
+        expect(await checkWebhookTarget('http://hooks.example.com:25/x')).toBe('invalid-url')
         h.resolve.mockResolvedValue({ ok: false, reason: 'private-address' })
         expect(await checkWebhookTarget('https://inward.example.com/x')).toBe('no-public-address')
         h.resolve.mockResolvedValue({ ok: true, addresses: [{ address: '93.184.216.34', family: 4 }] })

@@ -111,10 +111,28 @@ export async function checkWebhookTarget(value: string): Promise<'invalid-url' |
     return target !== 'aborted' && target.ok ? null : 'no-public-address'
 }
 
+/**
+ * The ports `fetch` refuses (the WHATWG Fetch standard's "bad ports": mail, shell, DNS, IRC and other protocols an
+ * HTTP request must not reach), refused here too now that a delivery goes through `node:http`, which connects to any.
+ */
+const BAD_PORTS = new Set([
+    1, 7, 9, 11, 13, 15, 17, 19, 20, 21, 22, 23, 25, 37, 42, 43, 53, 69, 77, 79, 87, 95, 101, 102, 103, 104, 109, 110,
+    111, 113, 115, 117, 119, 123, 135, 137, 139, 143, 161, 179, 389, 427, 465, 512, 513, 514, 515, 526, 530, 531, 532,
+    540, 548, 554, 556, 563, 587, 601, 636, 989, 990, 993, 995, 1719, 1720, 1723, 2049, 3659, 4045, 4190, 5060, 5061,
+    6000, 6566, 6665, 6666, 6667, 6668, 6669, 6679, 6697, 10080,
+])
+
+/**
+ * An http(s) URL a delivery may be sent to, or null: as `fetch` did, never one with a user name or password in it
+ * (`node:http` would send them as `Authorization`) nor one on a bad port.
+ */
 function httpUrl(value: string): URL | null {
     try {
         const url = new URL(value)
-        return url.protocol === 'http:' || url.protocol === 'https:' ? url : null
+        if (url.protocol !== 'http:' && url.protocol !== 'https:') return null
+        if (url.username !== '' || url.password !== '') return null
+        if (url.port !== '' && BAD_PORTS.has(Number(url.port))) return null
+        return url
     } catch {
         return null
     }
@@ -140,7 +158,7 @@ async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promis
 
 /**
  * A `lookup` that answers every query with the addresses already judged, so the connection goes nowhere else: all of
- * them where the socket asks for all (it then tries each family in turn), else the first.
+ * them where the socket asks for all (it then tries each address in turn, alternating families), else the first.
  */
 function pinnedLookup(addresses: readonly [WebhookAddress, ...WebhookAddress[]]): LookupFunction {
     return (_hostname, options, callback) => {
@@ -181,7 +199,7 @@ function post(
             resolve(failed(signal.aborted ? WEBHOOK_DELIVERY_ERRORS.timeout : WEBHOOK_DELIVERY_ERRORS.connection))
         request.on('error', settleFailed)
         // A request can end with neither a response nor an error (a `101 Switching Protocols` answer, which Node meets
-        // by closing the socket): settling on `close` too means a delivery always ends. After a response it is a no-op.
+        // by closing the socket): settling on `close` too means a delivery always ends. After a response or an error it is a no-op.
         request.on('close', settleFailed)
         request.end(input.body)
     })
