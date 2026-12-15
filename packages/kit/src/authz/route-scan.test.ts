@@ -6322,3 +6322,115 @@ describe('a tsconfig paths substitution (substitutePathsStar)', () => {
         expect(substitutePathsStar('./a/*/b/*.ts', 'x')).toBeUndefined()
     })
 })
+
+/**
+ * safeinsights/sssb#377: a session's person is judged with their active org's role, so the org a session form of
+ * `authorize` (four arguments) or `abilityActorFromUser` is handed must not come from the request (the header's "WHOSE
+ * ORG"). The kit refuses any org but the session's when it runs; the scan names a request-derived one where it is written.
+ */
+describe('whose org a session authorize call is handed', () => {
+    const KIT =
+        "import { authorize, abilityActorFromUser } from '@sssb/kit/authz/authorize'\n" +
+        "import { auth, db } from '@sssb/kit/adapters/index'\n" +
+        "import { orgIdForSlug } from '@sssb/kit/db/org-lookup'\n" +
+        "import { tenantIdForSlug } from '@sssb/kit/db/tenant-lookup'\n"
+    const USER =
+        'const user = await auth.requireUser(); const tenantId = (await tenantIdForSlug(db, user.tenantSlug))!;'
+    const ITEM = (org: string) => `authorize(user, ${org}, 'delete', { type: 'Item', orgId: ${org} })`
+
+    type Case = { name: string; body: string; prelude?: string; expect: Outcome }
+    const cases: Case[] = [
+        { name: "the session's slug", body: `${USER} ${ITEM('user.orgSlug')}`, expect: 'authorized' },
+        {
+            name: "the id the kit's lookup resolves for the session's slug",
+            body: `${USER} const orgId = (await orgIdForSlug(db, tenantId, user.orgSlug))!; ${ITEM('orgId')}`,
+            expect: 'authorized',
+        },
+        {
+            name: "a scope a helper of this file resolves from the session's user",
+            prelude:
+                'async function scopeOf(u: { tenantSlug: string; orgSlug: string }) {\n' +
+                '    const tenantId = (await tenantIdForSlug(db, u.tenantSlug))!\n' +
+                '    return { tenantId, orgId: (await orgIdForSlug(db, tenantId, u.orgSlug))! }\n}\n',
+            body: `const user = await auth.requireUser(); const scope = await scopeOf(user); ${ITEM('scope.orgId')}`,
+            expect: 'authorized',
+        },
+        {
+            name: "a scope an app's imported helper resolves from the session's user",
+            prelude: "import { resolveOrgContext } from '@/app/api/org-context'\n",
+            body: `const user = await auth.requireUser(); const { orgId } = await resolveOrgContext(user); ${ITEM('orgId')}`,
+            expect: 'authorized',
+        },
+        {
+            name: 'a literal (the fixture shape)',
+            body: `const user = await auth.requireUser(); ${ITEM("'depot'")}`,
+            expect: 'authorized',
+        },
+        // Refused: the org comes from the request, however it gets there.
+        {
+            name: "the request body's org id",
+            body: `${USER} const body = await request.json(); ${ITEM('body.orgId')}`,
+            expect: 'open',
+        },
+        {
+            name: "the query string's org",
+            body: `${USER} const org = new URL(request.url).searchParams.get('org')!; ${ITEM('org')}`,
+            expect: 'open',
+        },
+        {
+            name: "the id the kit's lookup resolves for a slug the body names",
+            body: `${USER} const { orgSlug } = await request.json(); const orgId = (await orgIdForSlug(db, tenantId, orgSlug))!; ${ITEM('orgId')}`,
+            expect: 'open',
+        },
+        {
+            name: 'a helper of this file handed the request',
+            prelude: 'async function orgOf(r: Request) { return String((await r.json()).orgId) }\n',
+            body: `${USER} const orgId = await orgOf(request); ${ITEM('orgId')}`,
+            expect: 'open',
+        },
+        {
+            name: 'a helper of this file that reads the request it captured, handed only the user',
+            prelude: '',
+            body:
+                `${USER} const orgOf = async (u: { orgSlug: string }) => String((await request.json()).orgId ?? u.orgSlug); ` +
+                `const orgId = await orgOf(user); ${ITEM('orgId')}`,
+            expect: 'open',
+        },
+        {
+            name: "abilityActorFromUser of the session's user, in the body's org",
+            body:
+                `${USER} const body = await request.json(); ` +
+                "authorize(abilityActorFromUser(user, body.orgId), 'delete', { type: 'Item', orgId: body.orgId })",
+            expect: 'open',
+        },
+        {
+            name: "abilityActorFromUser of the session's user, in its own org",
+            body: `${USER} authorize(abilityActorFromUser(user, user.orgSlug), 'delete', { type: 'Item', orgId: user.orgSlug })`,
+            expect: 'authorized',
+        },
+        {
+            name: 'a spread org',
+            body: `${USER} const args = ['depot'] as const; authorize(user, ...args, 'delete', { type: 'Item', orgId: 'depot' })`,
+            expect: 'open',
+        },
+    ]
+
+    it.each(cases)('$name: $expect', ({ body, prelude = '', expect: want }) => {
+        expectVerdicts(
+            verdicts({ 'route.ts': `${KIT}${prelude}export async function POST(request: Request) {\n${body}\n}\n` }),
+            { POST: want },
+        )
+    })
+
+    it('names the org and where it came from', () => {
+        const facts = factsOf(
+            `${KIT}export async function POST(request: Request) {\n${USER} const body = await request.json(); ${ITEM('body.orgId')}\n}\n`,
+        )
+        expect(facts.reachesAuthorize).toBe(false)
+        expect(facts.actorRefusals).toEqual([
+            expect.stringMatching(
+                /its org `body\.orgId` is taken from `body`, which the request.*session's active org/,
+            ),
+        ])
+    })
+})
