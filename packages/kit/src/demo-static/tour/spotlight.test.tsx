@@ -632,8 +632,9 @@ describe('the light settles (safeinsights/sssb#668)', () => {
         await act(() => sleep(100))
         expect(settled.done).toBe(false)
         setDriverSpeed(1)
-        // The light's wait for its target (1.5 s), its fade out and in (180 ms each), and two scroll settles (1.2 s each).
-        expect(lightSettleCapMs()).toBe(1_500 + 2 * 180 + 2 * 1_200)
+        // The light's wait for its target (1.5 s), its fade out and in (180 ms each), two scroll settles (1.2 s each), and
+        // its looks again at a covered target (1.5 s, #767).
+        expect(lightSettleCapMs()).toBe(1_500 + 2 * 180 + 2 * 1_200 + 1_500)
     })
 })
 

@@ -37,6 +37,13 @@ import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
 
 /** How long the spotlight effect waits for its target before calling it a miss. */
 const SPOTLIGHT_TIMEOUT_MS = 1_500
+/**
+ * How long, in real time, a lit target that something of the app's covers is looked at again, every frame, before it
+ * counts as covered (safeinsights/sssb#767). A cover can be on its way out: a dialog that the Next before closed keeps
+ * its overlay over the page through its exit (a Mantine Modal's, about 230 ms), and a Back replay reaches the next
+ * step's light well within it.
+ */
+const COVERED_LOOKS_MS = SPOTLIGHT_TIMEOUT_MS
 const SPOTLIGHT_POLL_MS = 60
 
 /** The fade, out and in, and the glide, at presentation speed. */
@@ -122,11 +129,12 @@ export function lightSettled(selector: string, capMs: number): Promise<void> {
 }
 
 /**
- * How long a caller waits for `lightSettled` at most: the light's own wait for its target, its fade out and in, and two
- * reveals' scroll settles (a reveal may make a second move, ./reveal.ts), which are real time.
+ * How long a caller waits for `lightSettled` at most: the light's own wait for its target, its fade out and in, two
+ * reveals' scroll settles (a reveal may make a second move, ./reveal.ts), and its looks again at a covered target, which
+ * are real time.
  */
 export function lightSettleCapMs(): number {
-    return SPOTLIGHT_TIMEOUT_MS + 2 * motionMs(FADE_MS) + 2 * tourPace().scrollSettle
+    return SPOTLIGHT_TIMEOUT_MS + 2 * motionMs(FADE_MS) + 2 * tourPace().scrollSettle + COVERED_LOOKS_MS
 }
 
 /** Put a light out, if it is still the one lit (a later request is not this one's to put out). */
@@ -422,11 +430,27 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
             pulse = cancellable(halo.animate(haloKeyframes(target), { duration: 1500, iterations: Infinity }))
         }
 
-        /** Once the hole is up on its target: can the viewer see it? */
-        const check = (asked: LightRequest, coveredBy: RevealCover | null) => {
+        /**
+         * Once the hole is up on its target: can the viewer see it? Something of the app's over it may be on its way out
+         * (a dialog's exit): the check looks again every frame, `COVERED_LOOKS_MS` at most, and the light settles once the
+         * target shows, or with the miss. A cover the reveal named (the bar, a fixed header or footer) is the layout's,
+         * and the reveal has judged it already.
+         */
+        const check = async (asked: LightRequest, coveredBy: RevealCover | null) => {
             if (request !== asked) return
             if (coveredBy) asked.report(coveredMiss(coveredBy))
-            else if (isCovered(asked.target)) asked.report('covered')
+            else {
+                const until = performance.now() + COVERED_LOOKS_MS
+                while (isCovered(asked.target)) {
+                    if (performance.now() >= until) {
+                        asked.report('covered')
+                        break
+                    }
+                    await frame()
+                    // Put out, moved on, or the scrim gone: nobody is waiting on this light any more.
+                    if (!alive || request !== asked) return
+                }
+            }
             settle(asked)
         }
 
@@ -455,7 +479,7 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
                 return
             }
             if (holeTarget === target) {
-                if (await fadeTo(1, mine)) check(asked, null)
+                if (await fadeTo(1, mine)) void check(asked, null)
                 return
             }
             // The app replaced the lit node (a keyed re-render): the hole moves to the new one where it stands, with no
@@ -464,7 +488,7 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
                 glide = null
                 holeTarget = target
                 setHalo(target)
-                if (await fadeTo(1, mine)) check(asked, null)
+                if (await fadeTo(1, mine)) void check(asked, null)
                 return
             }
             // Still showing the last target (lit, or fading out) and close by: travel there.
@@ -474,7 +498,7 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
                 setHalo(target)
                 if (!(await fadeTo(1, mine))) return
                 while (glide && alive && mine === generation) await frame()
-                if (alive && mine === generation) check(asked, null)
+                if (alive && mine === generation) void check(asked, null)
                 return
             }
             // Otherwise: out, reveal, in.
@@ -486,7 +510,7 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
             glide = null
             holeTarget = target
             setHalo(target)
-            if (await fadeTo(1, mine)) check(asked, coveredBy)
+            if (await fadeTo(1, mine)) void check(asked, coveredBy)
         }
 
         void follow()
