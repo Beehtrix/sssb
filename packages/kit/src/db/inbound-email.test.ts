@@ -115,11 +115,14 @@ describe('resolveInboundOrg and intake, by tenant', () => {
         expect(await filedAt(toLakeside.id!)).toEqual({ tenant_id: lakeside, org_id: ids['lakeside.depot'] })
     })
 
-    it('with two tenants, the single-tenant shape names no tenant and files nothing', async () => {
+    it('with two tenants, the single-tenant shape names no tenant and files nothing, even for a slug one holds', async () => {
+        await team(ids['lakeside']!, 'only-here')
         const before = await db.selectFrom('inbound_emails').select('id').execute()
-        const outcome = await send(address(null, 'depot'))
-        expect(outcome).toMatchObject({ stored: false, id: null, status: 'unmatched' })
-        expect(await resolve(address(null, 'depot'))).toBeNull()
+        for (const slug of ['depot', 'only-here']) {
+            const outcome = await send(address(null, slug))
+            expect(outcome).toMatchObject({ stored: false, id: null, status: 'unmatched' })
+            expect(await resolve(address(null, slug))).toBeNull()
+        }
         expect(await db.selectFrom('inbound_emails').select('id').execute()).toHaveLength(before.length)
     })
 
