@@ -33,7 +33,8 @@ House shape for a slice:
    primitive consts, `NextResponse`, Next's `redirect` and `notFound`, SSSB's `appMode` and `isSimulated`, and its
    request, such as a liveness probe, reads nothing and passes). A session route judges the person in the session's
    active org, `authorize(user, orgId, …)` with `orgId` from `orgIdForSlug(db, tenantId, user.orgSlug)`
-   (`@sssb/kit/db/org-lookup`) or `user.orgSlug` itself, never an org the request names: anything else is a 403.
+   (`@sssb/kit/db/org-lookup`) or `user.orgSlug` itself, never an org the request names: for a person with standing,
+   anything else is a 403.
 3. **Authorization**: register your subject types and rules on the seam: `AppSubjectType`, `appAbilityRules` (and
    any two-sided fields in `AppSubjectFields`) in `src/app-config/abilities.ts`, following the `Item` case.
    Deny-by-default is the framework's; you only add rules. A route a MACHINE calls passes its machine actor

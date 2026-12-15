@@ -15806,7 +15806,8 @@ an org from the request judged a team's admin as an admin of any team they named
   `orgIdForSlug`, `orgIdentityForSlug`, `orgIdentityForId`) note each row they read in an internal module
   (`packages/kit/src/db/session-org.ts`, no `exports` entry), and an id is accepted only when its noted row has the
   session's slug and the session's tenant. Anything else is a `ForbiddenError` (403): fail-closed, so an id an app
-  read with its own query is refused too. Every call in both apps and in the kit already passes one of the two.
+  read with its own query is refused too. Every call in both apps and in the kit passes one of the two, but for a
+  person without standing (below).
   Rejected:
     - **`abilityActorFromUser` resolving the org itself and taking none** (the issue's first option): the subjects carry
       rows' ids, so a slug-anchored actor would deny every row; resolving the id needs a lookup, so `authorize` would
@@ -15819,9 +15820,10 @@ an org from the request judged a team's admin as an admin of any team they named
   read it, and checked against the session in hand; a row read again overwrites its note. A slug reused for another
   org after its row is deleted could leave a stale note that accepts the deleted row's id for the new org's members,
   which no row then names. Nothing in SSSB renames an org's slug.
-- **No framework path judges a person outside their active org.** Mapped: every route and page of both apps, the
-  kit's handlers (team, personal data and its operators', audit list, people names, person caller) and the fixture
-  pass `user.orgSlug` or the id the kit's lookups resolve for it. Operators act from the staff org, their active org,
+- **No framework path judges a person with standing outside their active org.** Mapped: every route and page of
+  both apps, the kit's handlers (team, personal data and its operators', audit list, people names, person caller) and
+  the fixture pass `user.orgSlug` or the id the kit's lookups resolve for it, but for the personal-data routes' person
+  in no org (round 1, below). Operators act from the staff org, their active org,
   and reach other orgs through `manageAll`; escalations are answered by the responder's members acting in the
   responder org; presets ask `defineAbilitiesFor` with an explicit actor at build time and authorize nothing when they
   run; the Simulator's routes are exempt by the simulated-mode 404; machines and token callers are built from their
@@ -15836,8 +15838,9 @@ an org from the request judged a team's admin as an admin of any team they named
 - **A minor, Action required,** though no signature changed: an adopter whose route resolves the org id with its own
   query, or whose tests call `authorize` with an org that is not the test user's `orgSlug` (as the showcase's did), is
   refused after upgrading.
-- **After review (Fable, round 1).** Both apps' route tests mock the kit's lookups, so no row was noted and every
-  route answered 403: an adopter's route tests, which the generated app's teach, would do the same. A new published
+- **After review (Fable, round 1).** Route tests that mock the kit's lookups note no row, so their routes answered
+  403: 92 tests in 16 of the apps' files, and 38 in the kit's personal-data handler tests. An adopter's route tests,
+  which the generated app's teach, would do the same. A new published
   subpath, `@sssb/kit/testing/session-org` (`noteSessionOrg`), notes the row a mocked lookup stands for. Rejected:
   accepting an id no lookup has read (the attack's id is often one this process never read, so that would refuse only
   by luck), and detecting a test runner in the kit. App code could call the helper; doing so states a row no database
@@ -15857,7 +15860,7 @@ an org from the request judged a team's admin as an admin of any team they named
       decides nothing for them: the check binds only a person with standing. Rejected: authorizing that path in ''
       instead, which changes a kit handler and breaks an app's own route built on `requireScope` the same way.
 - **After review (Fable, round 2).** The no-standing exemption held: `defineAbilitiesFor` reads a person's org only
-  through `placed`, which is false without standing. One defect in round 1's scan fix was taken (a parameter's
+  where `placed` is true, and it is false without standing. One defect in round 1's scan fix was taken (a parameter's
   destructuring defaults and computed keys went unread), and the role is read once in `abilityActorFromUser`. Left,
   as low: `noteSessionOrg` is not fenced to tests (filed as safeinsights/sssb#782), and a slug that is another org's
   id is refused only once that org's row has been read in the process. Refusing every uuid-shaped slug instead would

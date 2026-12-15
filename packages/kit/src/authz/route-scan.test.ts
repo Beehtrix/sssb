@@ -6373,6 +6373,11 @@ describe('whose org a session authorize call is handed', () => {
             expect: 'open',
         },
         {
+            name: 'a path segment',
+            body: `${USER} const { org } = await (context as { params: Promise<{ org: string }> }).params; ${ITEM('org')}`,
+            expect: 'open',
+        },
+        {
             name: "the query string's org",
             body: `${USER} const org = new URL(request.url).searchParams.get('org')!; ${ITEM('org')}`,
             expect: 'open',
@@ -6479,7 +6484,9 @@ describe('whose org a session authorize call is handed', () => {
 
     it.each(cases)('$name: $expect', ({ body, prelude = '', expect: want }) => {
         expectVerdicts(
-            verdicts({ 'route.ts': `${KIT}${prelude}export async function POST(request: Request) {\n${body}\n}\n` }),
+            verdicts({
+                'route.ts': `${KIT}${prelude}export async function POST(request: Request, context: unknown) {\n${body}\n}\n`,
+            }),
             { POST: want },
         )
     })

@@ -187,7 +187,8 @@ import { parentDomainProblem } from '../server-lib/cross-site'
  * its parameters bound to nothing of the request, since the call it is handed is read where it stands. The org is
  * judged before a spread that follows it (`authorize(user, org, ...rest)`), and a spread in its place is refused; one
  * that hides it among a wrapper's arguments (`authorize(user, ...rest)`) is out of sight. The
- * kit itself refuses any org but the session's when it runs (`isSessionOrg`, ../db/session-org.ts), which is the
+ * kit itself refuses any org but the session's for a person with standing when it runs (`isSessionOrg`,
+ * ../db/session-org.ts, from `abilityActorFromUser`), which is the
  * enforcement: this check names a request-derived org where it is written, and does not prove that an org the request
  * did not supply is the session's (a module-level value, an imported helper's result taken on trust, or a spread an
  * app's own wrapper of `authorize` hands on is not judged for its org).
