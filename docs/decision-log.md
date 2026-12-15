@@ -16400,3 +16400,55 @@ a later pglite major joins the range only once tested.
   and RLS proofs run on real Postgres in `pnpm test:contract` (16 on CI) for every app, which is the gate on anything
   version-specific, and a feature newer than 16 that a migration used would fail there. An app that wants its dev
   engine nearer production stays on 0.5.
+## Outbound webhooks reach only public addresses (2026-12-15, `fix/webhook-ssrf-private-addresses`)
+
+safeinsights/sssb#330. Corrects "SSRF posture: accept-with-note at template level" (2026-07-23), whose reason was false
+for the deployment SSSB ships: on the default `pg` transport both Lambdas run inside the VPC (`SssbApp` puts them in
+`PRIVATE_WITH_EGRESS` subnets), so an org admin, who is a tenant's customer and not the platform's staff, could make
+the server POST to the VPC's hosts, to loopback and to the metadata service, and read each delivery's connect error
+back as a map of what it reaches.
+
+- **The kit enforces it, after DNS resolution, at registration and at every delivery.** `webhook-target.ts` judges an
+  address public only outside IANA's special-purpose ranges: loopback, RFC 1918, `100.64.0.0/10`, link-local, `0/8`,
+  documentation, benchmarking, multicast and reserved IPv4, and for IPv6 only global unicast (`2000::/3`) less
+  `2001::/23` and the documentation prefixes, with the IPv4 inside a mapped, NAT64 (`64:ff9b::/96`) or 6to4 address
+  judged as IPv4. A name with one non-public answer among public ones is refused. Registration
+  (`checkWebhookTarget`, which the showcase's route calls after `authorize`) answers 400 `no-public-address`.
+    - Rejected: an egress proxy or security-group egress rules from `SssbApp`. Either needs infrastructure an adopter
+      may not deploy (a security group cannot tell the metadata service or loopback from the internet), and the
+      kit's guard holds wherever the server runs; a deployment can still add one.
+    - Rejected: judging by an allow-list of public ranges kept by hand. The special-purpose ranges are the stable,
+      short list; anything that is not an IP address is refused.
+- **The delivery connects to the addresses it judged.** `node:http`/`node:https` with a `lookup` that answers with those
+  addresses, so the name is resolved once and DNS that rebinds between check and connect changes nothing, while the Host
+  header and TLS's server name stay the URL's host and the certificate is verified as before. Each delivery opens a
+  connection of its own (`agent: false`), never a pooled one.
+    - Rejected: `fetch` with an undici `Agent` whose `connect.lookup` pins the address. It needs `undici` as a
+      dependency of the kit for one call; `node:http` does the same with nothing added.
+    - Rejected: connecting to the IP with the Host header and `servername` set by hand. Equivalent, with more to get
+      wrong (IPv6 brackets, a `servername` for an IP literal).
+- **No redirect is followed.** `node:http` follows none, as `fetch` would with `redirect: 'manual'`: a 3xx is a failed
+  delivery, recorded as `redirect not followed (HTTP <status>)`, and retried on the backoff like any failure.
+- **No allow-list for private targets, not even off by default.** A receiver inside the deployment's network is
+  reached through a public address of its own. A switch can be added when an adopter needs one; without one there is
+  no setting to get wrong. Simulated mode is unchanged: the fake dispatcher records deliveries and makes no
+  connection, so the Simulator and the e2e suite deliver as before. Registration in simulated mode judges only an IP
+  literal and a `localhost` name, so `pnpm dev` stays off the network.
+- **A delivery's `last_error` is one of a fixed set**: `refused: no public address`, `invalid url`,
+  `connection failed`, `timed out`, `HTTP <status>`, `redirect not followed (HTTP <status>)`. Never a socket's or the
+  resolver's message, which named the address and port and told `ECONNREFUSED` from a timeout.
+- **A host that resolves to a private address and one that does not resolve get one answer**, at registration
+  (`no-public-address`, also for a lookup that takes over 3 s) and at delivery. The lookup uses the deployment's own
+  resolver, so two answers would let an admin find which internal names exist (a private hosted zone, a database
+  endpoint).
+    - Rejected: accepting a name that does not resolve yet at registration. It is the same oracle, read a step later
+      from the delivery's error.
+- **Every judged answer is handed to the socket**, in the resolver's order, so a dual-stack receiver is still reached
+  from a server with no IPv6 egress, as `fetch` reached it. Every answer is public or the host is refused.
+- **A delivery always settles**: on `close` as well as on a response or an error, since a `101 Switching Protocols`
+  answer ends the request with neither, which would have held the scheduled tick until the function's limit.
+- **A URL with a user name or password, or on one of the Fetch standard's bad ports, is refused** (`invalid url`, and
+  `invalid-url` at registration), as `fetch` refused them: `node:http` would send the credentials as `Authorization`
+  and connect to any port (mail, shell, IRC).
+- **A cutover row, `webhook-egress`,** holds the proof that the deployed server refuses an internal address, a
+  rebinding name and a redirect, and still reaches a public receiver over verified TLS.
