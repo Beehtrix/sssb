@@ -159,7 +159,7 @@ describe('configs.package: what the fences hold in a workspace package', () => {
             'packages/other/package.json': JSON.stringify({ name: '@acme/other' }),
             'packages/other/src/money.ts': 'export const cents = 1\n',
         })
-        for (const alias of ['~infra/env', '~tools/raw', '~docs/env']) {
+        for (const alias of ['~infra/env', '~web/domain/x', '~tools/raw', '~docs/env']) {
             expect(await firedAt(root, 'packages/shared/src/a.ts', `export * from '${alias}'\n`), alias).toContain(
                 'sssb/no-unfenced-import',
             )
@@ -206,10 +206,10 @@ describe('configs.package: what the fences hold in a workspace package', () => {
         const fired = (code: string) => firedAt(root, 'packages/shared/src/a.ts', code)
         expect(await fired("export * from '~cov/raw'\n")).toContain('sssb/no-unfenced-import')
         expect(await fired("export * from '~webcfg/x'\n")).toContain('sssb/no-unfenced-import')
-        // In a package the preset fences (outside a src/, which only an app would care about), or in an app's own
-        // fenced src/: passed.
+        // In a package the preset fences (outside a src/, which only an app would care about): passed. In an app, its
+        // src/ included, whose carve-outs the package preset does not know: refused.
         expect(await fired("export * from '~cfg/index'\n")).toEqual([])
-        expect(await fired("export * from '~web/domain/x'\n")).toEqual([])
+        expect(await fired("export * from '~web/domain/x'\n")).toContain('sssb/no-unfenced-import')
         // An `@/` the package's tsconfig does not resolve is not guessed at.
         expect(await fired("export * from '@/../infra/secret'\n")).toContain('sssb/no-unfenced-import')
     })
@@ -227,7 +227,7 @@ describe('configs.package: what the fences hold in a workspace package', () => {
             filePath: path.join(root, 'packages/shared/src/a.ts'),
         })
         const message = result!.messages.find((m) => m.ruleId === 'sssb/no-unfenced-import')?.message
-        expect(message).toMatch(/it is in an app, outside the src\/ and config\/ its fences hold in/)
+        expect(message).toMatch(/it is in an app, whose fences are not the package preset/)
         expect(message).not.toContain('{{')
     })
 
@@ -254,6 +254,38 @@ describe('configs.package: what the fences hold in a workspace package', () => {
         expect(
             await firedAt(root, 'packages/shared/fixtures/demo/b.ts', "export { shared } from '../../src/index'\n"),
         ).toEqual([])
+    })
+
+    it('keeps the output and tool-config edges of a member nested in another', async () => {
+        const root = scratchWorkspace('', {
+            'pnpm-workspace.yaml': 'packages:\n    - packages/*\n    - packages/*/*\n',
+            'packages/a/package.json': JSON.stringify({ name: '@acme/a' }),
+            'packages/a/b/package.json': JSON.stringify({ name: '@acme/b' }),
+            'packages/a/b/coverage/raw.ts': READS_ENV,
+            'packages/a/b/vitest.config.ts': READS_ENV,
+            'packages/shared/tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '~b/*': ['../a/b/*'] } } }),
+        })
+        expect(await firedAt(root, 'packages/a/b/src/x.ts', "export * from '../coverage/raw'\n")).toContain(
+            'sssb/no-unfenced-import',
+        )
+        for (const alias of ['~b/coverage/raw', '~b/vitest.config']) {
+            expect(await firedAt(root, 'packages/shared/src/x.ts', `export * from '${alias}'\n`), alias).toContain(
+                'sssb/no-unfenced-import',
+            )
+        }
+    })
+
+    it("reads `@/` as the package's tsconfig maps it, data files included", async () => {
+        const root = scratchWorkspace('', {
+            'packages/shared/tsconfig.json': JSON.stringify({ compilerOptions: { paths: { '@/*': ['./src/*'] } } }),
+            'packages/shared/src/a.css': '.a {}\n',
+        })
+        expect(await firedAt(root, 'packages/shared/src/x.ts', "import '@/a.css'\nexport * from '@/money'\n")).toEqual(
+            [],
+        )
+        expect(await firedAt(root, 'packages/shared/src/x.ts', "export * from '@/../../../tools/raw'\n")).toContain(
+            'sssb/no-unfenced-import',
+        )
     })
 
     it("refuses a package's lint-exceptions.mjs by name rather than ignoring it", async () => {

@@ -918,6 +918,25 @@ const memberOf = (at, root) => {
     return member
 }
 /**
+ * What `at` is at the edge of the workspace member `member`, judged against every directory with a package.json
+ * between them (a member nested in another keeps its own edges): `'toolConfig'` for a `<name>.config.<ext>` beside a
+ * package.json, `'dist'` or `'coverage'` inside one's output directory, else undefined.
+ */
+const packageEdgeOf = (at, member) => {
+    const bare = cutQueryOrHash(at)
+    for (let dir = dirname(bare); ; dir = dirname(dir)) {
+        if (existsSync(join(dir, 'package.json'))) {
+            if (dirname(bare) === dir && PACKAGE_TOOL_CONFIG.test(basename(bare))) return 'toolConfig'
+            const output = PACKAGE_OUTPUT_DIRS.find((out) => {
+                const outDir = join(dir, out)
+                return bare === outDir || bare.startsWith(`${outDir}/`) || bare.startsWith(`${outDir}\\`)
+            })
+            if (output) return output
+        }
+        if (dir === member || dirname(dir) === dir) return undefined
+    }
+}
+/**
  * Whether `dir` is an app of the workspace at `root`, as `sssb check-fences --packages` reads it: one the root's
  * `sssb.apps` lists (or, with no list, an `apps/<name>` package), or one that takes @sssb/kit and has a
  * `src/app-config`, as `sssb doctor` finds apps.
@@ -1061,13 +1080,12 @@ const unfencedImport = {
         // In a workspace package the whole package is fenced (its tests and stories aside), so only a landing beside
         // it, or a relay, is a finding.
         const fenced = inPackage ? [app.real] : FENCED_APP_DIRS.map((dir) => join(app.real, dir))
-        // ...but for its root's build and test output, which the preset ignores.
-        const packageOutputs = inPackage ? PACKAGE_OUTPUT_DIRS.map((dir) => join(app.real, dir)) : []
+        // ...but for its build and test output, which the preset ignores, and its tool configs (packageEdgeOf).
         // Next's instrumentation hooks are an app's; in a package `src/instrumentation.ts` is a module like any other.
         const isHook = (file) =>
             !inPackage && dirname(file) === join(app.real, 'src') && INSTRUMENTATION.test(basename(file))
         const isToolConfig = (file) =>
-            inPackage && dirname(file) === app.real && PACKAGE_TOOL_CONFIG.test(basename(file))
+            inPackage && isUnderDir(file, app.real) && packageEdgeOf(file, app.real) === 'toolConfig'
         // A tool config is never loaded by a module (below), so what it loads is the tool's business, as a test's is.
         const importerIsRelay = RELAY.test(filename) || isHook(native(filename)) || isToolConfig(native(filename))
         // What resolves a name or an alias: the package's own tsconfig, else the nearest one above it in the workspace
@@ -1097,19 +1115,16 @@ const unfencedImport = {
                 }
                 if (appDir === undefined && isAppAt(dir, workspaceReal)) appDir = dir
             }
-            if (appDir !== undefined) {
-                const inFences = FENCED_APP_DIRS.some((dir) => isUnderDir(at, join(appDir, dir)))
-                return inPackage && !inFences
-                    ? 'it is in an app, outside the src/ and config/ its fences hold in'
-                    : undefined
-            }
+            // Any of an app's code: its src/ too, whose carve-outs (instrumentation hooks, real adapters, the files its
+            // lint-exceptions.mjs names) the package preset does not know.
+            if (appDir !== undefined)
+                return inPackage ? 'it is in an app, whose fences are not the package preset' : undefined
             const owner = memberOf(at, workspaceReal)
             if (owner === undefined) return inPackage ? "it is the workspace root's own code" : undefined
-            if (isUnderDir(at, join(owner, 'coverage'))) return "it is in its package's coverage/, which no fence lints"
-            // A tool config at a package's root, which the package preset spares the process.env fence.
-            if (dirname(at) === owner && PACKAGE_TOOL_CONFIG.test(basename(cutQueryOrHash(at)))) {
-                return "it is a tool config at its package's root, which the process.env fence spares"
-            }
+            const edge = packageEdgeOf(at, owner)
+            if (edge === 'coverage') return "it is in a package's coverage/, which no fence lints"
+            // A tool config beside a package.json, which the package preset spares the process.env fence.
+            if (edge === 'toolConfig') return "it is a package's tool config, which the process.env fence spares"
             return undefined
         }
         // A landing that is not code: a data file no code file shadows. A landing a probed extension was taken off
@@ -1130,7 +1145,8 @@ const unfencedImport = {
             if ((RELAY.test(bare) || isHook(bare) || isToolConfig(bare)) && !importerIsRelay) {
                 return { messageId: 'relay', landing: rel }
             }
-            const output = packageOutputs.some((dir) => isUnderDir(at, dir))
+            const edge = inPackage && isUnderDir(at, app.real) ? packageEdgeOf(at, app.real) : undefined
+            const output = edge === 'dist' || edge === 'coverage'
             if (inApp && !output && fenced.some((dir) => isUnderDir(at, dir))) return undefined
             if (!inApp && !outOfApp) {
                 const why = isCode(at) ? unfencedMember(at) : undefined
@@ -1161,6 +1177,13 @@ const unfencedImport = {
             }
             return resolutions.get(key)
         }
+        /** The directory a package's tsconfig maps `@/*` to (its first target ending in `/*`), or undefined. */
+        const packageAtAlias = () => {
+            const options = appResolution(app.dir, tsconfigDir)?.options
+            const target = options?.paths?.['@/*']?.find((entry) => typeof entry === 'string' && entry.endsWith('/*'))
+            if (target === undefined) return undefined
+            return resolve(options.pathsBasePath ?? options.baseUrl ?? tsconfigDir, target.slice(0, -2))
+        }
         const finding = (specifier) => {
             if (NODE_MODULES_SEGMENT.test(specifier)) return undefined
             for (const reading of readingsOf(specifier)) {
@@ -1177,8 +1200,11 @@ const unfencedImport = {
                     const found = judge(file, false)
                     if (found) return found
                 } else if (reading.startsWith('@/')) {
-                    if (inPackage) return { messageId: 'unresolvedAlias', landing: '' }
-                    for (const landing of landingsOf(resolve(app.dir, 'src', reading.slice(2)))) {
+                    // In a package, `@/` is what its tsconfig's `paths` make it (a data file TypeScript does not
+                    // resolve, `@/a.css`, included), and nothing where they do not name it.
+                    const base = inPackage ? packageAtAlias() : join(app.dir, 'src')
+                    if (base === undefined) return { messageId: 'unresolvedAlias', landing: '' }
+                    for (const landing of landingsOf(resolve(base, reading.slice(2)))) {
                         const found = judge(landing, false)
                         if (found) return found
                     }
