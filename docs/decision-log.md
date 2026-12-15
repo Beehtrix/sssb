@@ -15803,19 +15803,19 @@ a deployment prints is unchanged unless it said nothing anyone acts on.
 - **`claude plugin validate`'s Advice block is no finding** (safeinsights/sssb#368, #639, #729): `plugin.test.ts` counts
   a `❯` line only under a heading that is not `Advice`, and its rule is held by cases on fixed output, which run where
   no `claude` binary is (CI).
-    - **The README does not take the install line the advice asks for** (`/plugin install sssb --marketplace
-safeinsights/sssb`). That line installs the plugin at the marketplace's default branch, unpinned, while
-      `docs/adopting.md` installs it at the commit the workspace's `.claude/settings.json` pins, which `sssb pin` moves
-      with each release and `sssb doctor` compares with the kit's stamp. Rejected: adding it, which would hand a reader
-      a plugin out of step with their kit.
+    - **The README does not take the install line the advice asks for**, which is
+      `/plugin install sssb --marketplace safeinsights/sssb`. That line installs the plugin at the marketplace's default
+      branch, unpinned, while `docs/adopting.md` installs it at the commit the workspace's `.claude/settings.json` pins,
+      which `sssb pin` moves with each release and `sssb doctor` compares with the kit's stamp. Rejected: adding it,
+      which would hand a reader a plugin out of step with their kit.
 - **`scripts/release.mjs`'s `prepare` takes `changesetOutput`**: fd 2 in a release, as before; the tests pass `'pipe'`,
-  so Changesets' banner and pre mode's notice stay in the test, and a failure's error still carries them. Rejected:
-  quieting `changeset version` everywhere, which would change what a release's log says.
-- **`SssbApp` bundles the migrator with esbuild's `logLevel` at `warning`.** Its default printed the bundle's path, size
-  and time on every synth, three lines per stack that no check reads; warnings and errors still print. CDK's own
-  "Bundling asset" line, which it writes itself and offers no switch for, is kept by `sssb-app.test.js`'s hooks, which
-  take that one line and pass any other through, and one test asserts it. Rejected: a construct prop or environment
-  variable to quiet the bundling for tests alone.
+  so Changesets' banner and pre mode's notice stay in the test, and a failure's error message still carries their
+  stderr. Rejected: quieting `changeset version` everywhere, which would change what a release's log says.
+- **`SssbApp` bundles the migrator with esbuild's `logLevel` at `warning`.** Its default printed the bundle's path and
+  size and its time for each bundling, which nothing reads; warnings and errors still print. CDK's own "Bundling asset"
+  line, which it writes itself and offers no switch for, is kept by `sssb-app.test.js`'s hooks, which take that one line
+  and pass any other through, and one test asserts it. Rejected: a construct prop or environment variable to quiet the
+  bundling for tests alone.
 - **The scheduled tick's Lambda logs through a `log` it is handed**, `console.log` by default: it imports `console` from
   `node:console`, which Vitest's capture does not see, so its retry lines reached the unit log unlabelled.
 - **Tests that wrote to the process directly now capture and assert it**: `runNpm`'s pass-through (`release.test.ts`),
@@ -15829,11 +15829,11 @@ safeinsights/sssb`). That line installs the plugin at the marketplace's default 
   that `vitest.config.ts` was ESM loaded as CommonJS. Nothing at the root is CommonJS.
 - **jscpd reports with `console`, not `consoleFull`**, here and in the workspace `@sssb/create` writes: the clone's two
   places and the summary, without both copies' code on every run, passing or not (1,960 lines to 192 here).
-    - Rejected: `threshold` alone (the `silent` reporter), which would hide where a duplication is until it fails.
+    - Rejected: the `silent` reporter, which would hide where a duplication is.
 - **Left, and filed:** the apps' `vite.demo.config.ts` warning (the apps are CommonJS-typed packages, and their configs
   use `__dirname`; safeinsights/sssb#775), Rolldown's `IMPORT_IS_UNDEFINED` for the seam's optional exports the kit
   reads through a namespace (safeinsights/sssb#774), Turbopack's whole-project trace from `adapters/fake/data-dir.ts`,
   which the build notes of 2026-11-27 already name (safeinsights/sssb#776), and pnpm's "v10 installation layout"
   warning in every CI job (safeinsights/sssb#777). **Left as intended:** the fake-adapter banner of an `E2E_BUILD`
-  build (a safety warning, once per build worker), `sssb doctor`'s and `sssb check-e2e`'s labelled lines, and the
-  coverage summary.
+  build (a safety warning, printed by each build process that loads the adapters), `sssb doctor`'s and
+  `sssb check-e2e`'s labelled lines, and the coverage summary.

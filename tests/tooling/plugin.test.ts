@@ -1054,7 +1054,7 @@ describe('the plugin: a generated app has the Simulator on `pnpm dev`', () => {
 /**
  * The findings in `claude plugin validate`'s output: each `❯` line under a heading of its verdict (`⚠ Found N
  * warnings:`, `✘ Found N errors:`), less the version warning the plugin earns on purpose. A `❯` line under the
- * `ℹ Advice (does not change the verdict):` heading, which Claude Code 2.1.296 added, is no finding: by its own words it
+ * `ℹ Advice (does not change the verdict):` heading, which Claude Code 2.1.296 prints, is no finding: by its own words it
  * does not change the verdict (safeinsights/sssb#368, #639, #729). A `❯` line counts at any indentation; any other line
  * that starts at the margin is a heading, and only `ℹ Advice` opens the section left out.
  */

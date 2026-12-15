@@ -275,8 +275,9 @@ describe('the driver and a press that loads another document', () => {
         const after = vi.fn()
         placed(() => rectOf(360), { id: 'after' }).addEventListener('click', after)
         const presses: Array<[number, boolean]> = []
-        // The test DOM follows a link the page does not take over, and loads a `target="_blank"` one's page in a new
-        // one, over the network (http://localhost:3000/elsewhere). The driver only judges whether this page is left.
+        // The test DOM follows a link the page does not take over: in this page it only changes the address, but a
+        // `target="_blank"` one's page it loads in a new one, over the network (http://localhost:3000/elsewhere), which
+        // this setting stops. The driver only judges whether this page is left.
         const { navigation } = (globalThis as unknown as HappyDomGlobal).happyDOM.settings
         navigation.disableChildPageNavigation = true
         try {

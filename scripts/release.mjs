@@ -388,7 +388,7 @@ function latestStableTag(root) {
 /**
  * The `plan` job's preparation. Commits nothing: the `push` job applies what this leaves, after
  * `verifyRelease` has checked it. `changesetOutput` is where `changeset version` writes what it says: this process's
- * stderr, in a release; `'pipe'` keeps it (a test's), and a failure's error still carries it.
+ * stderr, in a release; `'pipe'` keeps it (a test's), and a failure's error message still carries its stderr.
  * @param {string} root
  * @param {{ allowDirty?: boolean, fetchImpl?: typeof fetch, changesetOutput?: 2 | 'pipe' }} [options]
  */

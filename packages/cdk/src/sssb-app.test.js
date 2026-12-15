@@ -43,8 +43,8 @@ const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../.
 
 /**
  * CDK writes `Bundling asset <path>...` to this process's stderr itself, once for each function it bundles (here, the
- * migrator of each construct built with bundling on), where Vitest cannot label it. Each test's are kept here instead;
- * anything else written to stderr passes through.
+ * migrator of each construct built with bundling on), where Vitest cannot label it. Those written during a test (every
+ * synth here runs in one) are kept here instead; anything else written to stderr passes through.
  * @type {string[]}
  */
 const bundled = []

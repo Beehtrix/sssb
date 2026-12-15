@@ -36,7 +36,7 @@ import {
 } from '../../scripts/release.mjs'
 
 // `changeset version`'s own output (its banner, and pre mode's notice) goes to a release's stderr, which Vitest cannot
-// label: here it is kept, and a failure's error still shows it.
+// label: here it is kept, and a failure's error message still shows its stderr.
 const prepare: typeof prepareRelease = (root, options) => prepareRelease(root, { changesetOutput: 'pipe', ...options })
 
 /**
