@@ -77,11 +77,11 @@ const ENV_ALTERNATIVES: Readonly<Record<string, readonly string[]>> = {
 }
 
 /**
- * The server's own secrets, which a CodeBuild job build boots without (`isJobBuild`, safeinsights/sssb#405): the erasure
- * log's key, which only the server's tick and routes use (a job handler is handed no erasure log), and `WEBHOOK_SECRET`,
- * which the cron route verifies and the runner mints each build's token from (a build starts no build). Each is still
- * required of the server, at boot; in a build each fails where it would be used: the key's reader rejects, and the
- * CodeBuild port's `start` throws.
+ * The server's own secrets, which a CodeBuild job build boots without (`isJobBuild`, under the `codebuild` jobs runner
+ * alone: safeinsights/sssb#405): the erasure log's key, which only the server's tick and routes use (a job handler is
+ * handed no erasure log), and `WEBHOOK_SECRET`, which the cron route verifies and the runner mints each build's token
+ * from (a build starts no build). Each is still required of the server, at boot; in a build each fails where it would be
+ * used: the key's reader rejects, and the CodeBuild port's `start` marks the job's row `refused` and throws.
  */
 const JOB_BUILD_WAIVED: readonly string[] = ['ERASURE_LOG_KEY', 'WEBHOOK_SECRET']
 

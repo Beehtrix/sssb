@@ -6,10 +6,11 @@ import type { JobHandler } from '../ports/jobs'
  * A job handler never reads or writes the erasure log (safeinsights/sssb#405), which is why a CodeBuild job build boots
  * without its key (`isJobBuild`, ../service-auth/job-completion.ts): the log is the server's alone, written by an
  * erasure's first pass and read by the tick's replay and the operators' lookup, all in the scheduled tick or a route.
- * Pinned two ways: a handler's context holds no erasure log, and nothing a job runs through (the runner that claims and
- * runs a job, SSSB's own job kinds, the real runners' modules, and the fixture's handlers as the seam registers them)
+ * Pinned two ways: a handler's context holds no erasure log, and nothing SSSB runs a job through (the runner that claims
+ * and runs a job, SSSB's own job kinds, the real runners' modules, and the fixture's handlers as the seam registers them)
  * reaches the log, the personal-data service that writes it, the tick that replays it, or the adapter registry that
- * exports it. Read from esbuild's own account of what it bundled, as ../adapters/real/index.test.ts reads the preflight's.
+ * exports it. An app's own handler could still import the registry's `erasureLog`; in a build, its key's reader rejects.
+ * Read from esbuild's own account of what it bundled, as ../adapters/real/index.test.ts reads the preflight's.
  */
 describe('no job path reaches the erasure log', () => {
     it("a handler's context holds none", () => {

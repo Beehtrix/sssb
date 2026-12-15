@@ -25,9 +25,10 @@ export const JOB_COMPLETION_TOKEN_ENV = 'JOB_COMPLETION_TOKEN'
 
 /**
  * Whether `env` is a CodeBuild job build's: one the runner handed a `JOB_COMPLETION_TOKEN`, as it hands every build it
- * starts, and the server never holds. A job build boots the real registry without the server's own secrets, the erasure
- * log's key and `WEBHOOK_SECRET` (safeinsights/sssb#405): its handlers never read or write the erasure log, and it
- * starts no build, so each fails where it would be used instead (`assertRealEnv`, ../adapters/real/index.ts).
+ * starts, and the server never holds. Where the deployment's jobs run on CodeBuild, a job build boots the real registry
+ * without the server's own secrets, the erasure log's key and `WEBHOOK_SECRET` (safeinsights/sssb#405): its handlers
+ * never read or write the erasure log, and it starts no build, so each fails where it would be used instead
+ * (`assertRealEnv`, ../adapters/real/index.ts).
  */
 export function isJobBuild(env: Readonly<Record<string, string | undefined>>): boolean {
     return Boolean(env[JOB_COMPLETION_TOKEN_ENV])

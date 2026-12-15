@@ -108,7 +108,8 @@ export function createRealJobs(
     failLost?: FailLostJob,
 ): JobsPort {
     const client = new CodeBuildClient({ region })
-    // No secret only in a CodeBuild job build (../../service-auth/job-completion.ts, `isJobBuild`), which starts no build.
+    // No secret (the registry passes a blank one as none) only in a CodeBuild job build
+    // (../../service-auth/job-completion.ts, `isJobBuild`), which starts no build.
     const startBuild = webhookSecret === undefined ? null : startBuildFor(project, webhookSecret)
 
     const setRef = (tenantId: string, jobId: string, ref: string) =>

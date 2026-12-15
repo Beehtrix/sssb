@@ -217,7 +217,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   replayed. With storage `none` no log is kept, so a restore brings erased people back for good. Erased data also
   stays in database backups until they age out: the app's privacy notice says how long backups are kept. The key is
   the server's alone: a job handler never reads or writes the log, so a CodeBuild job build (one the runner handed a
-  `JOB_COMPLETION_TOKEN`) boots SSSB's registry without it, and without `WEBHOOK_SECRET`. Grant the build neither.
+  `JOB_COMPLETION_TOKEN`, under the `codebuild` jobs runner) boots SSSB's registry without it, and without
+  `WEBHOOK_SECRET`. Grant the build neither.
 - To show a person a disputed agreement acceptance after their erasure, an operator's route (authorized with
   `manageAll`) passes the address they give to `findErasedPseudonyms` from `@sssb/kit/server-lib/personal-data`, with
   `erasureLog` from `@sssb/kit/adapters/index`; the acceptances kept under each pseudonym it returns are theirs. SSSB's

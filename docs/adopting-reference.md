@@ -1016,8 +1016,8 @@ runs.
   (`jobId`, `tenantId`), and answers anything else with the opaque 401, `WEBHOOK_SECRET` itself included; SSSB's
   showcase route is `apps/showcase/src/app/api/webhooks/jobs/route.ts`. Remove `WEBHOOK_SECRET` from the build
   project's environment: the build needs only its token. Its token is also what tells SSSB's registry that it is a job
-  build, which boots without `WEBHOOK_SECRET` and without the erasure log's key, the server's alone
-  (safeinsights/sssb#405).
+  build, which, with `JOBS_RUNNER` unset or `codebuild` (and so `JOBS_CODEBUILD_PROJECT` set) as on the server, boots
+  without `WEBHOOK_SECRET` and without the erasure log's key, the server's alone (safeinsights/sssb#405).
 - **A signed sender** that follows [Standard Webhooks](https://www.standardwebhooks.com) (Svix and the services that
   send through it sign this way): `withStandardWebhookSignature(handler, { secretEnv: 'PARTNER_WEBHOOK_SECRET' })`
   (`@sssb/kit/service-auth/standard-webhooks`). The variable holds the `whsec_…` secret the sender gives you (a key
