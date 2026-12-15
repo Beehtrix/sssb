@@ -16406,4 +16406,5 @@ import it, with lint and `sssb check-fences` green.
 - An app is a member the root's `sssb.apps` names, or one that takes `@sssb/kit` and has a `src/app-config` (as
   `sssb doctor` finds apps), not any directory holding a `src/app-config`, which would let a package skip the check.
 - Residual: an APP that imports another app's unfenced code (its `infra/`, its `lib/`) by that app's package name
-  passes `sssb/no-unfenced-import`, which judges an app's names only against `sssb.unfencedPackages`.
+  passes `sssb/no-unfenced-import`, which judges an app's names only against `sssb.unfencedPackages`
+  (safeinsights/sssb#813).
