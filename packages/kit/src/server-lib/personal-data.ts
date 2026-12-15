@@ -534,7 +534,7 @@ async function notifyHold(
     const until = holdUntil.toISOString().slice(0, 10)
     for (const { orgId, member, email } of recipients.values()) {
         // `notifyMember` swallows its own failure and answers false; the member is the active one it was handed, so
-        // false means a notice due to them was not delivered (one due nothing, by their own preferences, answers true).
+        // false means a notice due to them was not delivered (one due nothing answers true).
         const reached = await notifyMember(notifyDeps, {
             members: [member],
             tenantId,

@@ -15814,15 +15814,16 @@ decide, record, prefer the reversible choice.
   off, and throws an in-app write that failed, after handing off email and SMS. `notifyMember` answers `false` when a
   notice due to the member could not be delivered (the in-app write or the preferences read failed), and `true` for a
   member due nothing: their own preferences turned the kind off, or left only email and they have no address.
-  `notifyAdmins` counts the same way.
+  `notifyAdmins` counts the same way. For every kind, not only the two: a producer counting a notice nobody got is wrong
+  for an app's kinds too, and both callers already isolate the throw.
     - Email to no address is not due (the Fable review): counted as undelivered, an admin who turned the held notice's
       in-app box off and has no address (an account known by a phone or a username) would fail every run's
-      announcement, so the erasure would never run. For every kind, not only the two: a producer counting a notice nobody got is wrong for an app's
-      kinds too, and both callers already isolate the throw.
+      announcement, so the erasure would never run.
     - Rejected: changing `notifyMember`'s return to the list of channels. An array is truthy even when empty, so every
       `if (await notifyMember(...))` in an app would silently read "notified". The channels stay internal.
     - Email and SMS hand-offs count as taken: in real mode they run after the response, where nothing can report back.
-      The two notices that must reach someone do not depend on them, since their in-app row is required.
+      The two notices that must reach someone do not depend on them, since their in-app row is due whatever the
+      declaration says, unless a person turned the held notice's in-app off for themselves.
 - **A partial stuck report tells only the rest.** Before notifying, `reportStuckErasure` reads which operators already
   hold the request's in-app alarm (`notifiedOfRequest`, by the payload's `requestId`) and skips them; the `-stuck` event
   is still written only once every operator holds it. The notifications table is the record of who was reached, since
