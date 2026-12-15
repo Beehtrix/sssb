@@ -16404,5 +16404,8 @@ back as a map of what it reaches.
   from a server with no IPv6 egress, as `fetch` reached it. Every answer is public or the host is refused.
 - **A delivery always settles**: on `close` as well as on a response or an error, since a `101 Switching Protocols`
   answer ends the request with neither, which would have held the scheduled tick until the function's limit.
+- **A URL with a user name or password, or on one of the Fetch standard's bad ports, is refused** (`invalid url`, and
+  `invalid-url` at registration), as `fetch` refused them: `node:http` would send the credentials as `Authorization`
+  and connect to any port (mail, shell, IRC).
 - **A cutover row, `webhook-egress`,** holds the proof that the deployed server refuses an internal address, a
   rebinding name and a redirect, and still reaches a public receiver over verified TLS.
