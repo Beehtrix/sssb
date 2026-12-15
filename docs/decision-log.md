@@ -16130,6 +16130,7 @@ recorded (<error name>)`, the id and the error's name only, since a handler's me
   `Message-Id` form field, if the form carries one; two, or none, is null. Which of them a live Mailgun route posts is
   unverified. The cutover row `email-inbound` now checks that a
   live route's form carries it and that a redelivery answers `duplicate: true`.
+
 ## Text on a filled control clears WCAG AA in every theme color (2026-12-15, `fix/theme-primary-contrast`)
 
 safeinsights/sssb#458: `getTenantTheme` fixed `primaryShade: 8` and white text, which is below 4.5:1 on cyan (4.35),
