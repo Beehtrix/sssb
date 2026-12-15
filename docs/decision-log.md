@@ -16475,6 +16475,7 @@ back as a map of what it reaches.
   and connect to any port (mail, shell, IRC).
 - **A cutover row, `webhook-egress`,** holds the proof that the deployed server refuses an internal address, a
   rebinding name and a redirect, and still reaches a public receiver over verified TLS.
+
 ## The whole-branch review of `int-p2-noise` (2026-12-15, `fix/p2-noise-branch-review`)
 
 Four Fable reviewers read the whole branch against `main` (security; correctness across slices; the adopter surface;
