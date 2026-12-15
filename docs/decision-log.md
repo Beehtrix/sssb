@@ -16423,6 +16423,7 @@ fix; the shape is decided here under the standing rule. Reversible in code; the 
 - **The Simulator's compose call takes `tenantSlug`**, and its form reads the tenant from the team it offers (the
   world's slugs are unique across its tenants, the seed's). Presets keep naming a team by slug; their server half
   takes the tenant from the seed.
+
 ## Outbound webhooks reach only public addresses (2026-12-15, `fix/webhook-ssrf-private-addresses`)
 
 safeinsights/sssb#330. Corrects "SSRF posture: accept-with-note at template level" (2026-07-23), whose reason was false
