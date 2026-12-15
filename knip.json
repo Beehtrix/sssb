@@ -3,7 +3,8 @@
     "workspaces": {
         ".": {
             "entry": ["scripts/*.{ts,mjs}"],
-            "project": ["scripts/**", "tests/**"]
+            "project": ["scripts/**", "tests/**"],
+            "ignoreDependencies": ["pglite-0.5"]
         },
         "apps/showcase": {
             "entry": ["src/demo-static/**/*.{ts,tsx}", "src/app-config/**/*.ts", "scripts/*.ts"],

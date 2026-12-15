@@ -1,7 +1,13 @@
 import * as appProofs from '@sssb/app-config/db/rls-proofs'
 import type { Kysely } from 'kysely'
 import type { DbPort } from '../ports/db'
-import { policyExceptionsOf, proveRlsCoverage } from './rls-coverage'
+import {
+    definerExceptionsOf,
+    policyExceptionsOf,
+    proveRlsCoverage,
+    recordingProvedErasers,
+    unprovedErasers,
+} from './rls-coverage'
 import { frameworkRlsProofs, type ProofExpectation } from './rls-proofs'
 import type { DB } from './schema'
 import { family } from './family'
@@ -71,7 +77,8 @@ export async function runRlsProofs(
         migrateToLatest: () => Promise.resolve(),
     }
 
-    const context = {
+    // Recording: each `provePersonEraser` notes the eraser it proved, which the check after the proofs reads.
+    const context = recordingProvedErasers({
         db,
         appDb,
         dbPort,
@@ -80,17 +87,26 @@ export async function runRlsProofs(
         demoTenantId: demo!.id,
         alphaOrgId: alphaOrg!.id,
         demoOrgId: demoOrg!.id,
-    }
+    })
 
     // Coverage BEFORE behaviour, and deliberately not part of either half: it asks whether every
     // tenant_id table the registered migrations created is protected at all, which is a question
     // neither half can answer about the other. Reading the catalog rather than a list is what makes
     // an adopter's own new table covered without them registering anything — see ./rls-coverage.
-    // The app's named policy exceptions, an optional export beside `appRlsProofs`, are read from the same seam module.
-    await proveRlsCoverage(db, expect, { policyExceptions: policyExceptionsOf(appProofs) })
+    // The app's named policy and definer exceptions, optional exports beside `appRlsProofs`, are read from the same seam
+    // module.
+    const { erasersToProve } = await proveRlsCoverage(db, expect, {
+        policyExceptions: policyExceptionsOf(appProofs),
+        definerExceptions: definerExceptionsOf(appProofs),
+    })
 
     // Sequential, not concurrent: several proofs assert exact row COUNTS under RLS, so the two halves
     // must not be interleaving inserts into the same tenants.
     await frameworkRlsProofs(context)
     await appProofs.appRlsProofs(context)
+
+    // A SECURITY DEFINER function coverage passed for being named as `createPersonEraser` names one is passed on its
+    // proof: a hand-written function under that name, or a generated one nobody proved, fails here
+    // (safeinsights/sssb#538).
+    expect(unprovedErasers(context, erasersToProve).join('\n')).toBe('')
 }

@@ -22,12 +22,17 @@ updates:
           minor-and-patch:
               update-types: ['minor', 'patch']
               # React never arrives in this group: it has the group above, and nothing minor or major of it is
-              # taken here either.
+              # taken here either. Nor does pglite: a 0.x minor of it is a new PostgreSQL major, whose engine cannot
+              # open the data directories of the last (0.5 runs 18, 0.6 runs 19), and `@sssb/kit` takes it as a peer
+              # over a range of majors (`^0.5.11 || ^0.6.0`). So each pglite update arrives in a PR of its own, and a
+              # new minor joins that range only once tested: a Vitest project of its own, the guide's pglite rule, a
+              # changeset (safeinsights/sssb#328).
               exclude-patterns:
                   - react
                   - react-dom
                   - '@types/react'
                   - '@types/react-dom'
+                  - '@electric-sql/pglite'
       open-pull-requests-limit: 5
       ignore:
           # React: no minor or major update from Dependabot. The apps, the root and `@sssb/kit`'s `react` peer

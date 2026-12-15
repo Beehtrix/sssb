@@ -3,7 +3,7 @@ import { supportHandler } from '../domain/inbound-handlers'
 
 /**
  * The app's inbound-email handler registrations (ADR-0012 seam). The recipient address
- * `<org-slug>+<slug>@domain` names the slug; the framework intake looks it up in the composed registry,
+ * `<tenant-slug>.<org-slug>+<slug>@domain` names the slug; the framework intake looks it up in the composed registry,
  * and a slug with no entry files the message 'unmatched'.
  *
  * ONE handler, under `support`. `inbound-email/intake.test.ts` addresses that exact slug for its

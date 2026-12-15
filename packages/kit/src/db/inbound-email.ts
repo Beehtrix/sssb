@@ -3,7 +3,7 @@ import { family } from './family'
 
 /**
  * DB access for inbound email: the row writes intake performs (insert 'received', update the
- * final status) all go through withTenant, and the global org resolution + the Simulator world list are
+ * final status) all go through withTenant, and the recipient's org resolution + the Simulator world list are
  * raw reads of the infra tables, readable across tenants (the org-lookup / listSchedulesForWorld precedents).
  */
 
@@ -20,19 +20,33 @@ export interface ResolvedInboundOrg {
 }
 
 /**
- * Resolve an org slug to its (tenant, org) GLOBALLY — the recipient address (`<org-slug>+<handler>@…`)
- * names only the org, not the tenant. Org slugs are unique across the seed, and a request cannot create one another
- * tenant holds (0018_organizations_write), so a single match yields the tenant too; the gaps are
- * safeinsights/sssb#211. ZERO matches (unknown slug) OR more than one (the same slug reused in two tenants — no
- * constraint forbids it, and the table owner, a concurrent insert or a later grant can still make one; the seed never
- * does) both return null: an address alone can't disambiguate
- * a collision, so it's treated as unresolved rather than filed under an arbitrary tenant. A real
- * MULTI-domain instance resolves the tenant from the recipient DOMAIN first (see the decision log).
- * Reads the `organizations`/`tenants` infra tables, readable across tenants — the orgIdForSlug precedent.
+ * Resolve a recipient's tenant and team, the tenant FIRST: a team's slug is unique only within its tenant
+ * (`organizations_tenant_slug_unique`), so the slug is looked up in the tenant the address names and nowhere else
+ * (safeinsights/sssb#211). Another tenant's teams then cannot receive the mail, make it ambiguous, or take it over
+ * by taking a slug a deleted team gave up: a slug freed in one tenant and taken in another is a different address.
+ *
+ * `tenantSlug` null is the single-tenant shape (`<org-slug>+<handler>@…`, @sssb/kit/core/inbound-email): it names
+ * `fixedTenantSlug`, the tenant a fixed tenancy configures (`AUTH_TENANCY=single`), whatever else the table holds;
+ * without one, the deployment's only tenant, and nothing while it has two or more, since nothing in the address says
+ * which. Under a fixed tenancy an address naming any other tenant reaches nothing: the deployment serves that tenant
+ * alone, so no session could see what such mail filed. Null for an unknown tenant or team. Reads the `organizations`/`tenants` infra tables, readable across
+ * tenants (the org-lookup precedent): there is no tenant context yet, since this is what finds it.
  */
-export async function resolveOrgBySlugGlobally(db: DbPort, orgSlug: string): Promise<ResolvedInboundOrg | null> {
+export async function resolveInboundOrg(
+    db: DbPort,
+    recipient: { tenantSlug: string | null; orgSlug: string },
+    deployment: { fixedTenantSlug: string | null } = { fixedTenantSlug: null },
+): Promise<ResolvedInboundOrg | null> {
     await db.ready()
-    const rows = await db
+    const fixed = deployment.fixedTenantSlug
+    if (fixed !== null && recipient.tenantSlug !== null && recipient.tenantSlug !== fixed) return null
+    let tenantSlug = recipient.tenantSlug ?? fixed
+    if (tenantSlug === null) {
+        const tenants = await db.getDb().selectFrom('tenants').select('slug').limit(2).execute()
+        if (tenants.length !== 1) return null
+        tenantSlug = tenants[0]!.slug
+    }
+    const row = await db
         .getDb()
         .selectFrom('organizations')
         .innerJoin('tenants', 'tenants.id', 'organizations.tenant_id')
@@ -42,10 +56,10 @@ export async function resolveOrgBySlugGlobally(db: DbPort, orgSlug: string): Pro
             'organizations.tenant_id as tenant_id',
             'tenants.slug as tenant_slug',
         ])
-        .where('organizations.slug', '=', orgSlug)
-        .execute()
-    if (rows.length !== 1) return null
-    const row = rows[0]!
+        .where('tenants.slug', '=', tenantSlug)
+        .where('organizations.slug', '=', recipient.orgSlug)
+        .executeTakeFirst()
+    if (!row) return null
     return { tenantId: row.tenant_id, tenantSlug: row.tenant_slug, orgId: row.org_id, orgSlug: row.org_slug }
 }
 

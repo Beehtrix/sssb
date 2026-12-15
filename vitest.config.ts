@@ -91,8 +91,39 @@ const kitProject = {
         // The fake LLM adapter resolves fixtures from the working directory, which for `next dev` is
         // the app — but this suite runs from the REPO ROOT, so it points the adapter at the fixture's
         // own fixtures (same override shape as APP_DATA_DIR).
-        env: { APP_FIXTURES_DIR: at('./packages/kit/test-fixture/fixtures') },
+        // The PostgreSQL major the installed pglite runs, which pglite-engine.test.ts holds the engine to: 19 is pglite 0.6.
+        env: { APP_FIXTURES_DIR: at('./packages/kit/test-fixture/fixtures'), PGLITE_POSTGRES_MAJOR: '19' },
         testTimeout: TEST_TIMEOUT_MS,
+    },
+}
+
+/**
+ * PGLITE 0.5, THE FLOOR OF THE PEER RANGE. `@sssb/kit` takes `@electric-sql/pglite` `^0.5.11 || ^0.6.0` as a peer
+ * (safeinsights/sssb#328), and this repository runs 0.6. This project runs the suites that drive pglite itself again
+ * with the package resolved to 0.5, the root's `pglite-0.5` alias: the dialect and its engine check, the fake db, every
+ * framework migration, RLS coverage and transactions. Only the exact specifier is aliased; the kit imports no subpath
+ * of pglite. A pglite major leaves the range when this project goes; one joins it with a project of its own.
+ */
+const kitPglite05Project = {
+    ...kitProject,
+    resolve: {
+        alias: [
+            { find: /^@electric-sql\/pglite$/, replacement: 'pglite-0.5' },
+            ...Object.entries(kitProject.resolve.alias).map(([find, replacement]) => ({ find, replacement })),
+        ],
+    },
+    test: {
+        ...kitProject.test,
+        name: 'kit-pglite-0.5',
+        // pglite 0.5 runs PostgreSQL 18: held by pglite-engine.test.ts, so an alias that stopped applying fails it.
+        env: { ...kitProject.test.env, PGLITE_POSTGRES_MAJOR: '18' },
+        include: [
+            'packages/kit/src/adapters/fake/pglite-engine.test.ts',
+            'packages/kit/src/adapters/fake/fake-adapters.test.ts',
+            'packages/kit/src/db/migrate.test.ts',
+            'packages/kit/src/db/rls-coverage.test.ts',
+            'packages/kit/src/db/audit-in-transaction.test.ts',
+        ],
     },
 }
 
@@ -103,6 +134,7 @@ export default defineConfig(async (): Promise<ViteUserConfig> => ({
         projects: [
             ...(await workspaceAppProjects({ root: at('.'), options: appOptions })),
             kitProject,
+            kitPglite05Project,
             {
                 // @sssb/cdk's own suite: plain JavaScript, alias-free (the construct resolves @sssb/kit from
                 // each app's directory, never through an alias of this file's), and slow, because it

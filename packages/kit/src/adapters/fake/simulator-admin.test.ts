@@ -130,6 +130,23 @@ describe('simulator-admin snapshots', () => {
         await expect(restoreSnapshot('never-saved-snapshot')).rejects.toThrow(/unknown snapshot/)
     })
 
+    test('a snapshot whose database another PostgreSQL major wrote is refused, and the live world is left as it was', async () => {
+        const { dataDir } = await import('./data-dir')
+        const { installedPostgresMajor, PgliteEngineMismatchError } = await import('./pglite-dialect')
+        const { restoreSnapshot, saveSnapshot } = await import('./simulator-admin')
+        await saveSnapshot('other-engine')
+        // What a snapshot taken under another pglite major holds: a database whose PG_VERSION names that major.
+        const other = (await installedPostgresMajor()) - 1
+        const snapshotDb = path.join(dataDir('snapshots', 'other-engine'), 'pglite')
+        mkdirSync(snapshotDb, { recursive: true })
+        writeFileSync(path.join(snapshotDb, 'PG_VERSION'), `${other}\n`)
+        const live = path.join(dataDir('emails'), 'email-after-snapshot.json')
+        writeFileSync(live, JSON.stringify({ to: 'c@example.test' }))
+
+        await expect(restoreSnapshot('other-engine')).rejects.toBeInstanceOf(PgliteEngineMismatchError)
+        expect(existsSync(live)).toBe(true)
+    })
+
     test('a rewrite requested from inside another is refused, not deadlocked, and the queue keeps working', async () => {
         const { resetWorld, resetWorldThen, saveSnapshot } = await import('./simulator-admin')
 

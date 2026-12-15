@@ -204,6 +204,17 @@ describe("the email's frame document (#761)", () => {
         expect(emailFrameDocument(plain, 'n')!.endsWith(plain.slice('<!DOCTYPE html>'.length))).toBe(true)
     })
 
+    it('writes back no text of the doctype the email wrote, only the plain one, when it rewrites the email', () => {
+        // A doctype with identifiers of the email's own and a refresh, so the card parses and writes the email out again.
+        const odd =
+            '<!DOCTYPE html PUBLIC \'-//x" onload="y\' "about:legacy"><meta http-equiv="refresh" content="0"><p>Hi</p>'
+        const framed = emailFrameDocument(odd, 'n')!
+        expect(framed.startsWith('<!DOCTYPE html><html><head><meta')).toBe(true)
+        expect(framed).not.toContain('onload')
+        expect(framed).not.toContain('legacy')
+        expect(framed).toContain('<p>Hi</p>')
+    })
+
     it('keeps its policy at the head of the document whatever leads the email (#761)', () => {
         // A no-break space is whitespace to JavaScript and text to HTML: the doctype after it is no doctype to the parser.
         for (const lead of ['\u00a0', '\u000b', '\u2028', ' \n']) {
@@ -212,6 +223,17 @@ describe("the email's frame document (#761)", () => {
             const parsed = new DOMParser().parseFromString(framed!, 'text/html')
             expect(parsed.head.firstElementChild?.getAttribute('http-equiv')).toBe('Content-Security-Policy')
         }
+    })
+
+    it('frames an email holding a declarative shadow root with no script, since its content is out of the check', () => {
+        for (const html of [
+            '<p>hi</p><div><template shadowrootmode="open"><meta http-equiv="refresh" content="0;url=https://example.test"></template></div>',
+            '<div><template shadowroot="open"><p>x</p></template></div>',
+        ]) {
+            expect(emailFrameDocument(html, 'n'), html).toBeNull()
+        }
+        // an ordinary template stays inert in the frame too, and is framed as it came
+        expect(emailFrameDocument('<template><p>x</p></template><p>hi</p>', 'n')).not.toBeNull()
     })
 
     it("keeps a `<noscript>`'s content and drops the element, so no refresh can hide inside it", () => {
