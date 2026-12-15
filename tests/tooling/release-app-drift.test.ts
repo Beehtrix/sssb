@@ -117,7 +117,11 @@ const REDIRECT_TARGETS = new Set(['$GITHUB_STEP_SUMMARY', '/dev/null', '&1', '&2
 // scripts/release-notes.mjs beside the checker, from the same checkout and before the patch is applied, so that
 // verify-release can regenerate the notes and changelogs. The copy is the commit's own code, as the checker is, and runs
 // before the token exists. Every use of the token, and the push, are as they were.
-const PUSH_JOB_SHA256 = '1bec5ae4a112f47f89de201885af277860bd4229ca6cfa240d90ef7c8edce68b'
+// Re-reviewed 2026-12-14 (safeinsights/sssb#549): the one change is again in the step before the mint. Once
+// verify-release has reported a pass, it appends the staged notes it checked (docs/releases/v$VERSION.md, a file of the
+// checked patch) to the step summary, which `plan` no longer does. A read of a file into the summary, before the token
+// exists. Every use of the token, and the push, are as they were.
+const PUSH_JOB_SHA256 = '364613bb2ce8f3f42b3d4832d71927256235a6d90606a709f93aee1aee931d9e'
 
 /** Variables the token step may assign, as release.yml does: the commit, the scratch repository, the header. */
 const ALLOWED_ASSIGNMENTS = new Set(['sha', 'pusher', 'auth'])

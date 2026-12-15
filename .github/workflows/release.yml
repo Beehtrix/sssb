@@ -20,9 +20,9 @@
 # decision). The fixed group is public and Changesets is out of pre mode (.changeset/pre.json is gone), so a push to
 # main with pending changesets versions the group to `0.x.y` and `push` tags it `v0.x.y`; that tag's `pack` and
 # `publish` put it on npm. The first such release, 0.2.0, also carries every changeset the candidates consumed
-# (.changeset/pre/), which Changesets releases and deletes once pre mode is left. CI's `release-dry-run` job (checks.yml)
-# rehearses these jobs' commands on every PR, publishing nothing; tests/tooling/release-reach.test.ts holds this file to
-# the one path onto npm.
+# (.changeset/pre/), which Changesets releases and deletes once pre mode is left. CI's `release-dry-run` jobs (checks.yml)
+# rehearse these jobs' commands on pull requests into `main` and pushes to it (`release-dry-run-pack` runs the publish as
+# a dry run), publishing nothing; tests/tooling/release-reach.test.ts holds this file to the one path onto npm.
 #
 # Until P14 every package was `"private": true` and Changesets was in pre mode with the tag `rc`, so each release was
 # a candidate, `0.x.y-rc.N` (ADR-0014 P7): its tag runs `candidate`, which waits for `checks` on the release commit
@@ -111,7 +111,8 @@ jobs:
             # release commit) and `changeset version` in the working tree. A changeset that cannot be read as a
             # release-note entry stops it before anything is changed.
             # From P14 the release it prepares is a plain `0.x.y` (until then, a candidate `0.x.y-rc.N` in pre mode); with
-            # nothing pending the run ends here.
+            # nothing pending the run ends here. Its summary names the version only: the notes it wrote are a dependency's
+            # output until `push`'s verify-release has checked them, and `push` shows them then (safeinsights/sssb#549).
             - name: prepare the release
               id: prepare
               run: |
@@ -126,7 +127,7 @@ jobs:
                       echo "version=$version" >> "$GITHUB_OUTPUT"
                       git add -A
                       git diff --cached --binary HEAD > "$RUNNER_TEMP/release.patch"
-                      cat "$(jq -r '.notes' <<<"$result")" >> "$GITHUB_STEP_SUMMARY"
+                      echo "Planned v$version. The push job's summary shows its notes once verify-release has checked them." >> "$GITHUB_STEP_SUMMARY"
                   else
                       echo "Nothing to release: $(jq -r '.reason' <<<"$result")" >> "$GITHUB_STEP_SUMMARY"
                   fi
@@ -170,7 +171,7 @@ jobs:
             # changelogs with, so a patch that rewrote either would not be the code that judges it. verify-release works
             # out from HEAD alone which changesets must go, what version they imply and what notes and changelogs they
             # give, and anything else in the patch fails here, before a token exists. Its `verified <version>` line
-            # is required, not just its exit code.
+            # is required, not just its exit code. Only then are the staged notes, now checked, the run's summary.
             - name: apply, check, commit and tag the release
               env:
                   VERSION: ${{ needs.plan.outputs.version }}
@@ -182,6 +183,7 @@ jobs:
                   git apply --index "$RUNNER_TEMP/release/release.patch"
                   out=$(node "$RUNNER_TEMP/release.mjs" verify-release "$VERSION")
                   [ "$out" = "verified $VERSION" ] || { echo "::error::verify-release did not report a pass"; exit 1; }
+                  cat "docs/releases/v$VERSION.md" >> "$GITHUB_STEP_SUMMARY"
                   git config user.name "github-actions[bot]"
                   git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
                   git -c core.hooksPath=/dev/null commit --no-verify -m "chore: release v$VERSION"
@@ -376,6 +378,9 @@ jobs:
             actions: read
         outputs:
             version: ${{ steps.tag.outputs.version }}
+            # Each tarball's file and sha256, as this job checked them. A job's output does not travel in its artifact, so
+            # `prerelease` holds the tarballs it downloads to this.
+            checked: ${{ steps.check.outputs.checked }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -412,6 +417,7 @@ jobs:
                   gh run download "${BASH_REMATCH[1]}" --repo "$GITHUB_REPOSITORY" --name sssb-tarballs --dir "$RUNNER_TEMP/candidate/tarballs"
 
             - name: check the tarballs and write the prerelease notes
+              id: check
               env:
                   VERSION: ${{ steps.tag.outputs.version }}
               run: |
@@ -419,6 +425,8 @@ jobs:
                   dir="$RUNNER_TEMP/candidate"
                   node scripts/release.mjs candidate "$VERSION" "$dir"/tarballs/*.tgz > "$dir/assets.json"
                   node scripts/release.mjs candidate-notes "$VERSION" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$dir/assets.json" > "$dir/notes.md"
+                  checked=$(jq -c '[.[] | {file, sha256}] | sort_by(.file)' "$dir/assets.json")
+                  echo "checked=$checked" >> "$GITHUB_OUTPUT"
                   cat "$dir/notes.md" >> "$GITHUB_STEP_SUMMARY"
 
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -452,11 +460,14 @@ jobs:
                   subject-path: ${{ runner.temp }}/candidate/tarballs/*.tgz
 
     # The GitHub prerelease, the only job that writes to the repository on a candidate's tag, with the run's own token
-    # (no app: a release is not a push, and starts no workflow). It checks out nothing, installs nothing and runs only
-    # gh, jq and sha256sum. The release is created as a DRAFT holding every tarball, checked byte for byte against what
-    # `candidate` checked, and only then made visible, as a prerelease that is never `latest`. A re-run finishes a draft
-    # a failed run left, and confirms a published one rather than changing it; a published candidate whose tarballs
-    # differ fails here, never replaced.
+    # (no app: a release is not a push, and starts no workflow). It installs no dependency, and runs only the tag's own
+    # release.mjs, gh, jq and shell tools. It takes nothing but the tarballs from `candidate`'s artifact, which another job
+    # of this run could have replaced (safeinsights/sssb#549): it checks them again, holds them to the hashes `candidate`
+    # checked (its job output, which does not travel in the artifact), and writes their assets.json and the notes itself,
+    # from the tag's own scripts and docs/releases/, so the text it publishes is the tag's alone. The release is created
+    # as a DRAFT holding every tarball, checked byte for byte against those hashes, and only then made visible, as a
+    # prerelease that is never `latest`. A re-run finishes a draft a failed run left, and confirms a
+    # published one rather than changing it; a published candidate whose tarballs differ fails here, never replaced.
     prerelease:
         name: prerelease
         needs: [candidate, attest]
@@ -464,10 +475,42 @@ jobs:
         permissions:
             contents: write
         steps:
+            # What `release.mjs candidate` and `candidate-notes` read on the tag: the fixed group's manifests and config,
+            # the notes, and the module that writes their upgrade section.
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+                  sparse-checkout: |
+                      .nvmrc
+                      .changeset/config.json
+                      packages/*/package.json
+                      docs/releases/
+                      scripts/release.mjs
+                      scripts/release-notes.mjs
+                  sparse-checkout-cone-mode: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: .nvmrc
             - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
                   name: candidate
-                  path: ${{ runner.temp }}/candidate
+                  path: ${{ runner.temp }}/artifact
+            # Only the tarballs are taken from the artifact, and held to the hashes `candidate` checked, which reach this job
+            # as its output, not in the artifact; the artifact's assets.json and notes.md are never read.
+            - name: check the tarballs and write the prerelease notes from the tag
+              env:
+                  VERSION: ${{ needs.candidate.outputs.version }}
+                  CHECKED: ${{ needs.candidate.outputs.checked }}
+              run: |
+                  set -euo pipefail
+                  dir="$RUNNER_TEMP/candidate"
+                  rm -rf "$dir"
+                  mkdir -p "$dir/tarballs"
+                  cp -- "$RUNNER_TEMP"/artifact/tarballs/*.tgz "$dir/tarballs/"
+                  node scripts/release.mjs candidate "$VERSION" "$dir"/tarballs/*.tgz > "$dir/assets.json"
+                  derived=$(jq -c '[.[] | {file, sha256}] | sort_by(.file)' "$dir/assets.json")
+                  [ "$derived" != '[]' ] && [ "$derived" = "$CHECKED" ] || { echo "::error::the tarballs are not the ones candidate checked"; exit 1; }
+                  node scripts/release.mjs candidate-notes "$VERSION" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$dir/assets.json" > "$dir/notes.md"
             - name: publish the prerelease
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -478,10 +521,10 @@ jobs:
                   dir="$RUNNER_TEMP/candidate"
                   tag="v$VERSION"
                   repo="$GITHUB_REPOSITORY"
-                  # What `candidate` checked: each tarball's name and sha256, sorted.
+                  # What the step before checked: each tarball's name and sha256, sorted.
                   jq -r '.[] | "\(.sha256)  \(.file)"' "$dir/assets.json" | sort > "$RUNNER_TEMP/expected"
                   [ "$(wc -l < "$RUNNER_TEMP/expected")" -gt 0 ] || { echo "::error::no tarballs to attach"; exit 1; }
-                  (cd "$dir/tarballs" && sha256sum -- *.tgz | sort) | diff "$RUNNER_TEMP/expected" - || { echo "::error::the tarballs are not the ones candidate checked"; exit 1; }
+                  (cd "$dir/tarballs" && sha256sum -- *.tgz | sort) | diff "$RUNNER_TEMP/expected" - || { echo "::error::the tarballs are not the ones checked"; exit 1; }
 
                   # Only "not found" means no release yet; any other error (the API, the network) stops here, rather
                   # than create a second draft beside one a lookup failed to see.
@@ -534,6 +577,10 @@ jobs:
         if: needs.pack.outputs.count != '0'
         runs-on: ubuntu-latest
         timeout-minutes: 90
+        outputs:
+            # The demo's sha256, as this job checked it. A job's output does not travel in its artifact, so
+            # `github-release` holds the demo it downloads to this.
+            sha256: ${{ steps.check.outputs.sha256 }}
         permissions:
             contents: read
             # The CI gate lists this commit's `checks` runs, and the demo is that run's artifact.
@@ -559,6 +606,7 @@ jobs:
                   gh run download "${BASH_REMATCH[1]}" --repo "$GITHUB_REPOSITORY" --name static-demo-showcase --dir "$RUNNER_TEMP/built"
 
             - name: check the demo and write the release notes
+              id: check
               env:
                   VERSION: ${{ needs.pack.outputs.version }}
               run: |
@@ -568,6 +616,8 @@ jobs:
                   cp "$RUNNER_TEMP/built/index.html" "$dir/sssb-showcase.html"
                   node scripts/release.mjs demo "$VERSION" "$dir/sssb-showcase.html" > "$dir/demo.json"
                   node scripts/release.mjs release-notes "$VERSION" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$dir/demo.json" > "$dir/notes.md"
+                  checked=$(jq -r .sha256 "$dir/demo.json")
+                  echo "sha256=$checked" >> "$GITHUB_OUTPUT"
                   cat "$dir/notes.md" >> "$GITHUB_STEP_SUMMARY"
 
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -580,12 +630,16 @@ jobs:
                   overwrite: true
 
     # The GitHub release, the only job that writes to the repository on a plain tag, with the run's own token (no app:
-    # a release is not a push, and starts no workflow). It checks out nothing, installs nothing and runs only gh, jq
-    # and shell tools. As `prerelease` does, it creates a DRAFT holding the demo, checks it byte for byte against what
-    # `demo` checked, and only then makes it visible, as a plain release marked Latest while its tag is the highest
-    # plain release tag, so the README's `releases/latest/download/sssb-showcase.html` names the newest release's
-    # demo. A re-run finishes a draft a failed run left, and confirms a published release rather than changing it; a
-    # published release whose demo differs fails here.
+    # a release is not a push, and starts no workflow). It installs no dependency, and runs only the tag's own
+    # release.mjs, gh, jq and shell tools. It takes nothing but the demo from `demo`'s artifact, which another job of this
+    # run could have replaced (safeinsights/sssb#549): it checks the demo again, holds it to the sha256 `demo` checked
+    # (its job output, which does not travel in the artifact), and writes its demo.json and the release notes itself, from
+    # the tag's own scripts and docs/releases/, so the text it publishes is the tag's alone. As `prerelease` does, it
+    # creates a DRAFT holding the demo, checks it byte for byte against that sha256, and only then makes it visible,
+    # as a plain release marked Latest while its tag is the highest plain release tag, so the README's
+    # `releases/latest/download/sssb-showcase.html` names the newest release's demo. A re-run finishes a draft a failed
+    # run left, and confirms a published release rather than changing it; a published release whose demo differs fails
+    # here.
     github-release:
         name: github-release
         needs: [pack, demo]
@@ -593,10 +647,41 @@ jobs:
         permissions:
             contents: write
         steps:
+            # What `release.mjs demo` and `release-notes` read on the tag: the showcase's size budget, the notes, and the
+            # module that writes their upgrade section.
+            - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+              with:
+                  persist-credentials: false
+                  sparse-checkout: |
+                      .nvmrc
+                      apps/showcase/package.json
+                      docs/releases/
+                      scripts/release.mjs
+                      scripts/release-notes.mjs
+                  sparse-checkout-cone-mode: false
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: .nvmrc
             - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
               with:
                   name: release-page
-                  path: ${{ runner.temp }}/release-page
+                  path: ${{ runner.temp }}/artifact
+            # Only the demo is taken from the artifact, and held to the sha256 `demo` checked, which reaches this job as its
+            # output, not in the artifact; the artifact's demo.json and notes.md are never read.
+            - name: check the demo and write the release notes from the tag
+              env:
+                  VERSION: ${{ needs.pack.outputs.version }}
+                  CHECKED: ${{ needs.demo.outputs.sha256 }}
+              run: |
+                  set -euo pipefail
+                  dir="$RUNNER_TEMP/release-page"
+                  rm -rf "$dir"
+                  mkdir -p "$dir"
+                  cp -- "$RUNNER_TEMP/artifact/sssb-showcase.html" "$dir/sssb-showcase.html"
+                  node scripts/release.mjs demo "$VERSION" "$dir/sssb-showcase.html" > "$dir/demo.json"
+                  derived=$(jq -r .sha256 "$dir/demo.json")
+                  [[ "$derived" =~ ^[0-9a-f]{64}$ ]] && [ "$derived" = "$CHECKED" ] || { echo "::error::the demo is not the one demo checked"; exit 1; }
+                  node scripts/release.mjs release-notes "$VERSION" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$dir/demo.json" > "$dir/notes.md"
             - name: publish the release page
               env:
                   GH_TOKEN: ${{ github.token }}
@@ -607,10 +692,10 @@ jobs:
                   dir="$RUNNER_TEMP/release-page"
                   tag="v$VERSION"
                   repo="$GITHUB_REPOSITORY"
-                  # What `demo` checked: the asset's sha256 and name, which must be the README's.
+                  # What the step before checked: the asset's sha256 and name, which must be the README's.
                   [ "$(jq -r .file "$dir/demo.json")" = sssb-showcase.html ] || { echo "::error::demo.json does not name sssb-showcase.html"; exit 1; }
                   jq -r '"\(.sha256)  \(.file)"' "$dir/demo.json" > "$RUNNER_TEMP/expected"
-                  (cd "$dir" && sha256sum -- sssb-showcase.html) | diff "$RUNNER_TEMP/expected" - || { echo "::error::the demo is not the one demo checked"; exit 1; }
+                  (cd "$dir" && sha256sum -- sssb-showcase.html) | diff "$RUNNER_TEMP/expected" - || { echo "::error::the demo is not the one checked"; exit 1; }
 
                   # Only "not found" means no release yet; any other error (the API, the network) stops here, rather
                   # than create a second draft beside one a lookup failed to see.

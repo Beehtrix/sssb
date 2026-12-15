@@ -40,8 +40,9 @@ fails, nothing later runs: a failed `push` leaves no tag (the push is atomic) an
 failed tag run is re-run from the Actions tab ("Re-run failed jobs"). `publish` retries a publish that fails on its own
 (Sigstore's transparency log, the registry's 5xx or 429, the network) after 30, 90 and 270 s before it fails the job,
 so a re-run is left for what is not transient (safeinsights/sssb#537). CI's `release-dry-run` jobs run the same
-commands on every PR into `main` that changes more than documentation and merges cleanly with `main` (a PR into an
-integration branch releases nothing, so its run says it was not rehearsed), with nothing that can write: `release-dry-run`
+commands on every push to `main` and every PR into `main` that changes more than documentation (a PR into an integration branch releases
+nothing, so its four jobs show as skipped, and the `changes` job's summary says why; a PR that conflicts with `main`
+fails `release-dry-run`, safeinsights/sssb#591), with nothing that can write: `release-dry-run`
 cuts the release commit and hands it on as a git bundle (its summary says when there is nothing to rehearse). Between `push`
 and `pack` the same commit gets lint and typecheck (`release-dry-run-lint-typecheck`) and the unit tests in two shards
 (`release-dry-run-unit`), the commands `checks` runs, the one run of the suite at the bumped version before the tag
