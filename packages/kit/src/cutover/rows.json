@@ -117,6 +117,10 @@
             "what": "A scheduler POSTing `/api/webhooks/cron` (the app's route, over SSSB's `runScheduledTick`) on a fixed cadence with the same shared secret"
         },
         {
+            "id": "webhook-egress",
+            "what": "Outbound webhook deliveries from the deployed server reach only public addresses"
+        },
+        {
             "id": "personal-data-export-size",
             "what": "The size bound on a copy of a person's data (`PERSONAL_DATA_EXPORT_MAX_BYTES`, 25 MiB by default): the copy is built in the server's memory"
         },
