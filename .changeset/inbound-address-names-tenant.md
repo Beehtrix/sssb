@@ -15,7 +15,7 @@ at the address because another tenant holds the same slug, or took one a deleted
 a handler that matches senders through `ctx.auth.listMembers` still sees no members for a team whose slug another
 tenant also holds: that is the auth port's limit, safeinsights/sssb#802.) The old shape,
 `<org-slug>+<handler>@<domain>`, names the tenant a fixed tenancy configures (`AUTH_TENANCY=single`), and otherwise
-the deployment's one row of `tenants`; it reaches nothing once there are two, and the server logs a warning once.
+the deployment's one row of `tenants`; it reaches nothing once there are two, and the server logs a warning, once per process.
 Before, it was filed wherever one tenant alone held the slug. Under a fixed tenancy an address naming any other tenant
 reaches nothing. `formatInboundRecipient` takes one
 object, `{ tenantSlug, orgSlug, handler, domain }` (`tenantSlug` null builds the old shape), `parseInboundRecipient`

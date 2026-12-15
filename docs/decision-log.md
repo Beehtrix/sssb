@@ -16367,8 +16367,8 @@ fix; the shape is decided here under the standing rule. Reversible in code; the 
 
 - **The tenant is in the local part: `<tenant-slug>.<org-slug>+<handler>@<domain>`.** Intake resolves the tenant from
   the address first and then the slug inside it (`resolveInboundOrg`, `packages/kit/src/db/inbound-email.ts`), so a
-  slug only has to be unique within its tenant, which the schema already enforces. A dot is in no slug's alphabet, so
-  the parse is unambiguous, and `a.b.c+h` is refused rather than guessed. One mail domain and one catch-all route still
+  slug only has to be unique within its tenant, which the schema already enforces. A dot is in no part the parser accepts
+  (each is a slug: lowercase letters, digits, inner hyphens), so the parse is unambiguous, and `a.b.c+h` is refused rather than guessed. One mail domain and one catch-all route still
   serve every tenant; Mailgun's `match_recipient(".*\+.*@<domain>")`, the form the parser's header gives
   (`packages/kit/src/core/inbound-email.ts`), matches it unchanged.
     - Rejected: a domain per tenant (`<org>+<handler>@<tenant>.<domain>`, or a domain→tenant map). Each tenant then

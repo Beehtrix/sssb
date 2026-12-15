@@ -14,5 +14,5 @@ not (0018). `app_user` holds no `UPDATE (slug)`, so no request changes a slug to
 it. An update that leaves the slug as it was is unaffected, so a team whose slug another tenant also holds is still
 renamed and still has its time zone set.
 
-**To adopt.** Run the migrator with the release, as usual. It changes no row, takes no lock beyond the policy's own
-statement, and needs nothing before the new server.
+**To adopt.** Run the migrator with the release, as usual. It changes no row and needs nothing before the new
+server.
