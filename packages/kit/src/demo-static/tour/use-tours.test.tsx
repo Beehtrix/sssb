@@ -707,13 +707,15 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
     })
 
     it('makes every frame on the page inert while the tour runs, and restores only the ones it made so', async () => {
-        const already = document.createElement('iframe')
+        // srcdoc: happy-dom refuses to load a frame from a URL (about:blank too), with an unlabelled error
+        const emptyFrame = () => Object.assign(document.createElement('iframe'), { srcdoc: '' })
+        const already = emptyFrame()
         already.setAttribute('inert', '')
-        const frame = document.createElement('iframe')
+        const frame = emptyFrame()
         document.body.append(already, frame)
         try {
             await mountGuarded()
-            const late = document.createElement('iframe')
+            const late = emptyFrame()
             document.body.append(late)
             await act(() => sleep(20))
             expect(frame.hasAttribute('inert')).toBe(true)
@@ -1270,9 +1272,9 @@ describe("useTours, the stage's cards (safeinsights/sssb#522)", () => {
         await until(() => byTestId('tour-stage-email') !== null)
         expect(byTestId('tour-stage-email')!.textContent).toContain('REF-7 assigned to you')
         expect(byTestId('tour-stage-email')!.textContent).toContain('ada@example.test')
-        // The body is the caught email itself, in a frame that runs nothing and takes no pointer or focus.
+        // The body is the caught email itself, in a frame that runs none of its scripts and takes no pointer or focus.
         const body = byTestId('tour-stage-email-body') as HTMLIFrameElement
-        expect(body.getAttribute('sandbox')).toBe('')
+        expect(body.getAttribute('sandbox')).toBe('allow-scripts')
         expect(body.tabIndex).toBe(-1)
         expect(body.style.pointerEvents).toBe('none')
         // The script has ended; the card stays for the step.

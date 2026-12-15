@@ -177,6 +177,40 @@ describe('the fake database refuses a transaction inside a transaction', () => {
         const ran = await Promise.all([1, 2, 3].map((n) => db.withTenant(tenantId, async () => n)))
         expect(ran).toEqual([1, 2, 3])
     })
+
+    // Asked for while another, unrelated, transaction is open (safeinsights/sssb#684): the test above starts all three
+    // before any is open, so a driver that refused every concurrent request, not only a nested one, would pass it.
+    test('a transaction asked for while an unrelated one is open waits for it, and is not refused', async () => {
+        const { db, tenantId } = await world()
+        let release = (): void => {}
+        const held = new Promise<void>((resolve) => (release = resolve))
+        let entered = (): void => {}
+        const open = new Promise<void>((resolve) => (entered = resolve))
+        const order: string[] = []
+        let firstDone = false
+        let firstDoneWhenSecondRan: boolean | undefined
+        const first = db.withTenant(tenantId, async () => {
+            entered()
+            await held
+            order.push('first')
+            firstDone = true
+            return 'first'
+        })
+        await open
+        // From the test's own code, not the first's callback: unrelated to it, asked for while it is open.
+        const second = db.withTenant(tenantId, async () => {
+            firstDoneWhenSecondRan = firstDone
+            order.push('second')
+            return 'second'
+        })
+        await setTimeout(20)
+        expect(order).toEqual([])
+        release()
+        expect(await Promise.all([first, second])).toEqual(['first', 'second'])
+        expect(order).toEqual(['first', 'second'])
+        // Proved by state: the second's callback ran only once the first's had finished.
+        expect(firstDoneWhenSecondRan).toBe(true)
+    })
 })
 
 describe("SSSB's own writes record their event in the same transaction", () => {

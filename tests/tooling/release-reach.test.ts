@@ -211,6 +211,142 @@ describe('the one way onto npm', () => {
         expect(upload?.with?.['path']).toBe('${{ matrix.demo.app }}/dist-demo/index.html')
     })
 
+    // safeinsights/sssb#549: a GitHub release's body is text this run's other jobs could reach (an artifact can be
+    // replaced between one job's upload and another's download), so the two jobs that write a release take from their
+    // artifact only the bytes they attach, check them again, hold them to the hashes the checking job hands on as its
+    // output (which does not travel in the artifact), and write every word they publish from the tag's own scripts and
+    // docs/releases/. release-demo.test.ts and release.test.ts run the steps.
+    it.each([
+        {
+            job: 'github-release',
+            artifact: 'release-page',
+            sparse: [
+                '.nvmrc',
+                'apps/showcase/package.json',
+                'docs/releases/',
+                'scripts/release.mjs',
+                'scripts/release-notes.mjs',
+            ],
+            derive: 'check the demo and write the release notes from the tag',
+            env: { VERSION: '${{ needs.pack.outputs.version }}', CHECKED: '${{ needs.demo.outputs.sha256 }}' },
+            hands: { job: 'demo', output: 'sha256', value: '${{ steps.check.outputs.sha256 }}' },
+            // the same filter on both sides, each assigned first, so a failed jq stops the step under `set -e`
+            writer: ['checked=$(jq -r .sha256 "$dir/demo.json")', 'echo "sha256=$checked" >> "$GITHUB_OUTPUT"'],
+            holds: [
+                'derived=$(jq -r .sha256 "$dir/demo.json")',
+                '[[ "$derived" =~ ^[0-9a-f]{64}$ ]] && [ "$derived" = "$CHECKED" ] || {',
+            ],
+            takes: ['cp -- "$RUNNER_TEMP/artifact/sssb-showcase.html" "$dir/sssb-showcase.html"'],
+            writes: [
+                'node scripts/release.mjs demo "$VERSION" "$dir/sssb-showcase.html" > "$dir/demo.json"',
+                'node scripts/release.mjs release-notes "$VERSION" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$dir/demo.json" > "$dir/notes.md"',
+            ],
+            publish: 'publish the release page',
+        },
+        {
+            job: 'prerelease',
+            artifact: 'candidate',
+            sparse: [
+                '.nvmrc',
+                '.changeset/config.json',
+                'packages/*/package.json',
+                'docs/releases/',
+                'scripts/release.mjs',
+                'scripts/release-notes.mjs',
+            ],
+            derive: 'check the tarballs and write the prerelease notes from the tag',
+            env: {
+                VERSION: '${{ needs.candidate.outputs.version }}',
+                CHECKED: '${{ needs.candidate.outputs.checked }}',
+            },
+            hands: { job: 'candidate', output: 'checked', value: '${{ steps.check.outputs.checked }}' },
+            writer: [
+                `checked=$(jq -c '[.[] | {file, sha256}] | sort_by(.file)' "$dir/assets.json")`,
+                'echo "checked=$checked" >> "$GITHUB_OUTPUT"',
+            ],
+            holds: [
+                `derived=$(jq -c '[.[] | {file, sha256}] | sort_by(.file)' "$dir/assets.json")`,
+                `[ "$derived" != '[]' ] && [ "$derived" = "$CHECKED" ] || {`,
+            ],
+            takes: ['cp -- "$RUNNER_TEMP"/artifact/tarballs/*.tgz "$dir/tarballs/"'],
+            writes: [
+                'node scripts/release.mjs candidate "$VERSION" "$dir"/tarballs/*.tgz > "$dir/assets.json"',
+                'node scripts/release.mjs candidate-notes "$VERSION" "$GITHUB_REPOSITORY" "$GITHUB_SHA" "$dir/assets.json" > "$dir/notes.md"',
+            ],
+            publish: 'publish the prerelease',
+        },
+    ])(
+        '$job publishes no text it did not write from the tag',
+        ({ job, artifact, sparse, derive, env, hands, writer, holds, takes, writes, publish }) => {
+            const steps = (release.jobs[job]!.steps ?? []) as Step[]
+            const shape = (step: Step) => (step.uses ? step.uses.split('@')[0] : step.name)
+            expect(steps.map(shape)).toEqual([
+                'actions/checkout',
+                'actions/setup-node',
+                'actions/download-artifact',
+                derive,
+                publish,
+            ])
+            const [checkout, , download, own, last] = steps
+            // the tag's own files, nothing that runs a dependency, and no credentials left behind
+            expect(checkout?.with).toEqual({
+                'persist-credentials': false,
+                'sparse-checkout': `${sparse.join('\n')}\n`,
+                'sparse-checkout-cone-mode': false,
+            })
+            expect(steps.some((step) => /\b(pnpm|npm|npx|yarn)\b/.test(step.run ?? ''))).toBe(false)
+            // the artifact lands where nothing publishes from it
+            expect(download?.with).toEqual({ name: artifact, path: '${{ runner.temp }}/artifact' })
+            const script = own?.run ?? ''
+            expect(script).toMatch(/^set -euo pipefail\n/)
+            expect(own?.if).toBeUndefined()
+            // the bytes are held to the hashes the job that checked them hands on as its output, never in the artifact
+            expect(own?.env).toEqual(env)
+            const giver = release.jobs[hands.job] as Job & { outputs?: Record<string, string> }
+            expect(giver.outputs?.[hands.output]).toBe(hands.value)
+            const lines = (text: string | undefined) => (text ?? '').split('\n').map((line) => line.trim())
+            const written = lines((giver.steps ?? []).find((step) => step.id === 'check')?.run)
+            for (const line of writer) expect(written, line).toContain(line)
+            const mine = lines(script)
+            for (const line of holds)
+                expect(
+                    mine.some((each) => each.startsWith(line)),
+                    line,
+                ).toBe(true)
+            // after the bytes are taken and checked, before any notes are written
+            const at = mine.findIndex((each) => each.startsWith(holds[1]!))
+            expect(at).toBeGreaterThan(mine.indexOf(takes[0]!))
+            expect(at).toBeGreaterThan(mine.indexOf(writes[0]!))
+            expect(at).toBeLessThan(mine.indexOf(writes[1]!))
+            expect(last?.if).toBeUndefined()
+            // what it takes from the artifact, and only that: every line naming the artifact is one of these
+            const named = script.split('\n').filter((line) => line.includes('artifact'))
+            expect(named.map((line) => line.trim())).toEqual(takes)
+            // the directory the publish step reads is emptied first, then written by the tag's own scripts
+            expect(script.indexOf('rm -rf "$dir"')).toBeGreaterThanOrEqual(0)
+            expect(script.indexOf('rm -rf "$dir"')).toBeLessThan(script.indexOf(takes[0]!))
+            for (const line of writes) {
+                expect(script).toContain(line)
+                expect(script.indexOf(line)).toBeGreaterThan(script.indexOf(takes[0]!))
+            }
+            expect(last?.run).not.toContain('artifact')
+            expect(JSON.stringify(steps)).not.toMatch(/\bsecrets\b/)
+        },
+    )
+
+    // safeinsights/sssb#549's smaller point: `plan` wrote its notes into the run's page after dependency code had run.
+    // The notes reach the summary from `push` instead, once verify-release has checked the staged patch they are part of.
+    it('shows the release notes on the run page only once verify-release has checked them', () => {
+        expect(runs(release.jobs.plan)).not.toMatch(/\bcat\b|\.notes'/)
+        const push = runs(release.jobs.push)
+        const show = 'cat "docs/releases/v$VERSION.md" >> "$GITHUB_STEP_SUMMARY"'
+        expect(push.indexOf(show)).toBeGreaterThan(
+            push.indexOf(
+                '[ "$out" = "verified $VERSION" ] || { echo "::error::verify-release did not report a pass"; exit 1; }',
+            ),
+        )
+    })
+
     it('runs no publish anywhere else, but as a dry run, and nothing else holds an id-token, environment or secret', () => {
         const others = files.filter((f) => f !== 'release.yml')
         // close-issues-on-integration-merge.yml closes the issues a merged PR names; it holds `issues: write` alone
@@ -253,7 +389,7 @@ describe('the one way onto npm', () => {
     const stepsOf = (name: (typeof REHEARSAL)[number]) => (jobOf(name).steps ?? []) as Step[]
     const rehearsalScript = () => REHEARSAL.map((name) => runs(jobOf(name))).join('\n')
 
-    it("rehearses the release on every PR into main with release.yml's commands, holding nothing that writes", () => {
+    it("rehearses the release on pull requests into main and pushes to it with release.yml's commands, holding nothing that writes", () => {
         const checks = read('checks.yml')
         expect(Object.keys(checks.on).sort()).toEqual(['pull_request', 'push'])
         const job = checks.jobs['release-dry-run']!
@@ -306,66 +442,130 @@ describe('the one way onto npm', () => {
     })
 
     // safeinsights/sssb#720: only a merge to `main` releases anything, so a pull request into another branch (an
-    // integration branch) is not rehearsed; the pull request from that branch into `main` is, with every changeset of
-    // the branch in it. The step's script is run here as the runner runs it.
-    describe('the rehearsal on a pull request whose base is not main', () => {
-        const step = () => stepsOf('release-dry-run').find((s) => s.id === 'base')
-        const run = (env: Record<string, string>) => {
+    // integration branch) is not rehearsed; the pull request from that branch into `main` is, with every changeset of the
+    // branch in it. safeinsights/sssb#591: a rehearsal that did not run never reads as one that did. `changes` decides,
+    // and `release-dry-run` is then skipped whole, which GitHub shows as skipped, never as a pass; once it runs, it
+    // rehearses or fails. The scripts are run here as the runner runs them.
+    describe('a rehearsal that does not run is never green', () => {
+        const decide = () => (read('checks.yml').jobs['changes']!.steps ?? []).find((s) => s.id === 'rehearse')
+        const run = (script: string, env: Record<string, string>, cwd?: string) => {
             const dir = makeTestTmpDir('rehearsal-base-')
             const out = path.join(dir, 'output')
             const summary = path.join(dir, 'summary')
             writeFileSync(out, '')
             writeFileSync(summary, '')
-            const result = spawnSync('bash', ['-c', step()?.run ?? 'exit 99'], {
+            const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', script], {
+                cwd,
                 env: { ...process.env, GITHUB_OUTPUT: out, GITHUB_STEP_SUMMARY: summary, ...env },
                 encoding: 'utf8',
             })
             return {
                 status: result.status,
-                stderr: result.stderr,
+                stdout: result.stdout,
                 output: readFileSync(out, 'utf8'),
                 summary: readFileSync(summary, 'utf8'),
             }
         }
+        const answer = (env: Record<string, string>) => run(decide()?.run ?? 'exit 99', env)
 
-        it('is decided by a step after the docs-only one, from the event and the base branch alone', () => {
-            const steps = stepsOf('release-dry-run')
-            const at = (id: string) => steps.findIndex((s) => s.id === id)
-            expect(at('base')).toBeGreaterThan(at('docs'))
-            expect(at('base')).toBeLessThan(at('main'))
-            expect(step()?.if).toBe("steps.docs.outputs.docs-only != 'true'")
-            expect(step()?.env).toEqual({
+        it("skips release-dry-run, the rehearsal's first job, whole unless `changes` says to rehearse", () => {
+            const job = jobOf('release-dry-run')
+            expect(job.needs).toBe('changes')
+            // an empty answer (a `changes` that failed) rehearses; only its literal `false` skips
+            expect(job.if).toBe("${{ !cancelled() && needs.changes.outputs.rehearse != 'false' }}")
+            const changes = read('checks.yml').jobs['changes'] as Job & { outputs?: Record<string, string> }
+            expect(changes.outputs?.['rehearse']).toBe('${{ steps.rehearse.outputs.rehearse }}')
+            const steps = changes.steps ?? []
+            expect(steps.findIndex((s) => s.id === 'rehearse')).toBe(steps.findIndex((s) => s.id === 'docs') + 1)
+            expect(decide()?.env).toEqual({
                 EVENT_NAME: '${{ github.event_name }}',
                 BASE_REF: '${{ github.base_ref }}',
+                DOCS_ONLY: '${{ steps.docs.outputs.docs-only }}',
             })
-            // everything that rehearses runs behind the step that takes in `main`, so the answer reaches all of it
-            expect(steps[at('main')]?.if).toBe(
-                "${{ steps.docs.outputs.docs-only != 'true' && steps.base.outputs.rehearse == 'true' }}",
-            )
-            for (const later of steps.slice(at('main') + 1, at('release') + 1)) {
-                expect(later.if, later.name ?? later.run).toContain('steps.main.outputs.rehearse')
+            // once the job runs, every step up to the cut runs: none can skip the rehearsal and leave the job green
+            const own = stepsOf('release-dry-run')
+            const cut = own.findIndex((s) => s.id === 'release')
+            expect(cut).toBeGreaterThan(0)
+            for (const step of own.slice(0, cut + 1)) {
+                expect(step.if, step.name ?? step.uses ?? step.run).toBeUndefined()
             }
+            expect(JSON.stringify(own)).not.toMatch(/docs-only|rehearse=false/)
         })
 
         it.each([
-            ['a pull request into main', { EVENT_NAME: 'pull_request', BASE_REF: 'main' }],
-            ['a push to main', { EVENT_NAME: 'push', BASE_REF: '' }],
+            ['a pull request into main', { EVENT_NAME: 'pull_request', BASE_REF: 'main', DOCS_ONLY: 'false' }],
+            ['a push to main', { EVENT_NAME: 'push', BASE_REF: '', DOCS_ONLY: 'false' }],
+            // docs-only.sh failed: no answer, so everything runs
+            [
+                'a pull request into main whose docs-only answer is empty',
+                { EVENT_NAME: 'pull_request', BASE_REF: 'main', DOCS_ONLY: '' },
+            ],
         ])('rehearses %s', (_, env) => {
-            const result = run(env)
+            const result = answer(env)
             expect(result.status).toBe(0)
             expect(result.output).toBe('rehearse=true\n')
             expect(result.summary).toBe('')
         })
 
         it.each(['int-tour-changes', 'integration', 'feature/main', 'main-2'])(
-            'skips a pull request into %s, and says so in the step summary',
+            'skips a pull request into %s, and says why in the summary',
             (base) => {
-                const result = run({ EVENT_NAME: 'pull_request', BASE_REF: base })
+                const result = answer({ EVENT_NAME: 'pull_request', BASE_REF: base, DOCS_ONLY: 'false' })
                 expect(result.status).toBe(0)
                 expect(result.output).toBe('rehearse=false\n')
-                expect(result.summary).toContain(`Not rehearsed: this pull request's base is ${base}, not main`)
+                expect(result.summary).toContain(`this pull request's base is ${base}, not main`)
             },
         )
+
+        it('skips a pull request into main that changes only documentation, and says why', () => {
+            const result = answer({ EVENT_NAME: 'pull_request', BASE_REF: 'main', DOCS_ONLY: 'true' })
+            expect(result.output).toBe('rehearse=false\n')
+            expect(result.summary).toContain('changes only documentation')
+        })
+
+        // A commit that conflicts with `main` cannot be rehearsed: the job fails, saying so, rather than go green with
+        // nothing rehearsed (the int-hardening runs of safeinsights/sssb#528 and #559: 8 to 10 seconds, green).
+        describe('the step that takes in main', () => {
+            const take = () =>
+                stepsOf('release-dry-run').find((s) => s.name === 'take in main, as a merge to main would')
+            function clone(conflict: boolean) {
+                const dir = makeTestTmpDir('rehearsal-main-')
+                const git = (...args: string[]) =>
+                    spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@example.invalid', ...args], {
+                        cwd: dir,
+                        encoding: 'utf8',
+                    })
+                git('init', '-q', '-b', 'main')
+                writeFileSync(path.join(dir, 'file'), 'base\n')
+                git('add', '-A')
+                git('commit', '-q', '--no-verify', '-m', 'base')
+                git('checkout', '-q', '-b', 'pr')
+                writeFileSync(path.join(dir, 'file'), 'pr\n')
+                git('commit', '-q', '--no-verify', '-am', 'pr')
+                git('checkout', '-q', 'main')
+                writeFileSync(path.join(dir, conflict ? 'file' : 'other'), 'main\n')
+                git('add', '-A')
+                git('commit', '-q', '--no-verify', '-m', 'main moved')
+                git('update-ref', 'refs/remotes/origin/main', 'main')
+                git('checkout', '-q', 'pr')
+                return dir
+            }
+
+            it('merges main in when it can', () => {
+                const dir = clone(false)
+                const result = run(take()?.run ?? 'exit 99', {}, dir)
+                expect(result.status).toBe(0)
+                expect(readFileSync(path.join(dir, 'other'), 'utf8')).toBe('main\n')
+            })
+
+            it('fails, and says so, when the commit conflicts with main', () => {
+                const result = run(take()?.run ?? 'exit 99', {}, clone(true))
+                expect(result.status).toBe(1)
+                expect(result.stdout).toContain('::error::this commit conflicts with main')
+                expect(result.summary).toContain('Not rehearsed: this commit conflicts with main')
+                expect(take()?.if).toBeUndefined()
+            })
+        })
     })
 
     // safeinsights/sssb#253: v0.9.0's release commit failed `lint-typecheck-unit` after its tag was pushed, because no
@@ -397,7 +597,7 @@ describe('the one way onto npm', () => {
         expect(runs(jobOf('release-dry-run'))).not.toMatch(
             /sssb ci lint-typecheck-unit|release\.mjs publishable|pnpm pack/,
         )
-        const gate = "${{ steps.docs.outputs.docs-only != 'true' && steps.release.outputs.version != '' }}"
+        const gate = "${{ steps.release.outputs.version != '' }}"
         expect(bundle).toBeGreaterThan(commit)
         expect(steps[bundle]?.if).toBe(gate)
         expect(steps[bundle]?.env).toEqual({ VERSION: '${{ steps.release.outputs.version }}' })
@@ -418,15 +618,22 @@ describe('the one way onto npm', () => {
             sha: '${{ steps.release.outputs.sha }}',
         })
 
-        // the other three wait on it, and run when it cut a release commit (never on a pull request that has nothing to
-        // rehearse, the docs-only fast path, or a base that is not main)
-        const checkout = [
-            "needs.release-dry-run.outputs.version != ''",
-            "${{ needs.release-dry-run.outputs.version != '' }}",
-        ]
+        // The other three wait on it, and run only when it cut a release commit and every job before them passed: never
+        // on a pull request that has nothing to rehearse, nor when it was skipped (a docs-only pull request, or a base
+        // that is not main). `release-dry-run` runs through a failed `changes`, so a bare `if`, whose implicit `success()`
+        // reads every job upstream (actions/runner#491), would skip them with the cut job green (safeinsights/sssb#591).
+        const cut =
+            "!cancelled() && needs.release-dry-run.result == 'success' && needs.release-dry-run.outputs.version != ''"
+        const gates: Record<string, string> = {
+            'release-dry-run-lint-typecheck': `\${{ ${cut} }}`,
+            'release-dry-run-unit': `\${{ ${cut} }}`,
+            'release-dry-run-pack':
+                `\${{ ${cut} && needs.release-dry-run-lint-typecheck.result == 'success'` +
+                " && needs.release-dry-run-unit.result == 'success' }}",
+        }
         for (const name of REHEARSAL.slice(1)) {
             const job = jobOf(name) as RehearsalJob
-            expect(checkout, name).toContain(job.if)
+            expect(job.if, name).toBe(gates[name])
             const needs = [job.needs].flat().sort()
             expect(needs, name).toEqual(
                 name === 'release-dry-run-pack'

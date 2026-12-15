@@ -14,7 +14,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import vm from 'node:vm'
 import * as cdk from 'aws-cdk-lib'
 import { Template } from 'aws-cdk-lib/assertions'
-import { afterAll, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeTestTmpDir } from '../../../tests/support/tmp-dir'
 import { dataApiShapeProblems, lambdaBundles, lambdaFunction, secretGrantProblems } from '@sssb/tools/assembly-checks'
 import { kitDirOf } from '@sssb/tools/kit'
@@ -40,6 +40,29 @@ import { HSTS_MAX_AGE_SECONDS, MANAGED_SECURITY_HEADERS_POLICY_ID, toolsVersionP
 /** @typedef {'pg' | 'data-api'} Transport */
 
 const REPO = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../../..')
+
+/**
+ * CDK writes `Bundling asset <path>...` to this process's stderr itself, once for each function it bundles (here, the
+ * migrator of each construct built with bundling on), where Vitest cannot label it. Those written during a test (every
+ * synth here runs in one) are kept here instead; anything else written to stderr passes through.
+ * @type {string[]}
+ */
+const bundled = []
+beforeEach(() => {
+    bundled.length = 0
+    const write = process.stderr.write.bind(process.stderr)
+    vi.spyOn(process.stderr, 'write').mockImplementation((/** @type {any[]} */ ...args) => {
+        const [chunk] = args
+        if (typeof chunk === 'string' && /^Bundling asset [^\n]*\.\.\.\n$/.test(chunk)) {
+            bundled.push(chunk)
+            return true
+        }
+        return /** @type {(...a: any[]) => boolean} */ (write)(...args)
+    })
+})
+afterEach(() => {
+    vi.mocked(process.stderr.write).mockRestore()
+})
 const OWN_VERSION = JSON.parse(readFileSync(path.join(REPO, 'packages/cdk/package.json'), 'utf8')).version
 
 /** Every app here with a deployment of its own: discovered, so an app added or ejected is covered. */
@@ -1285,6 +1308,8 @@ describe('a stack whose synthesizer prefixes its asset keys', () => {
             'Migrator',
         )
         expect(migrator.id).toMatch(/^Migrator/)
+        // and CDK's notice of the bundling it did, which the hooks at the top of this file keep
+        expect(bundled).toEqual(['Bundling asset Prefixed/Default/Migrator/Code/Stage...\n'])
     })
 })
 

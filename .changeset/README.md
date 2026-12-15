@@ -105,7 +105,8 @@ adopter's tree.
   (`pnpm release:check`). ADR-0014 part 10 lists what counts as breaking.
 - **A release is a plain version on npm** (ADR-0014 P14): the packages are public and Changesets is out of pre mode.
   Before P14 every release was a candidate `0.x.y-rc.N`, shipped as tarballs on a GitHub prerelease ("Release
-  candidates, until P14", below). CI's `release-dry-run` job rehearses, on every PR, what a merge would publish.
+  candidates, until P14", below). CI's `release-dry-run` jobs rehearse, on pull requests into `main` and pushes to it,
+  what a merge would publish.
 - **Changesets writes no changelog** (`changelog` is `false` in `config.json`; safeinsights/sssb#337). The release's
   `prepare` writes each package's `CHANGELOG.md` entry: the titles of the changesets that name it, under their bump,
   and a link to the release's notes, which hold the entries in full. The release's `push` job regenerates the notes and

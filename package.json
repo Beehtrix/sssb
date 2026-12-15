@@ -2,6 +2,7 @@
     "name": "sssb-workspace",
     "version": "0.1.0",
     "private": true,
+    "type": "module",
     "description": "SSSB — a multi-tenant web application template: ports/adapters, RLS tenancy, hermetic dev.",
     "license": "MIT",
     "packageManager": "pnpm@11.14.0",

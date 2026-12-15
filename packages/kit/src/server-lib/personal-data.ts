@@ -33,6 +33,7 @@ import {
     auditedRequestOrg,
     auditedRequestOrgIn,
     exportsOfPerson,
+    notifiedOfRequest,
     tenantOrgs,
     tenantOrgsIn,
     tenantSlugForId,
@@ -210,12 +211,19 @@ export interface PersonalDataActor {
 /** The audit verbs of an erasure's life (`@sssb/kit/db/audit`). */
 const VERB = {
     requested: 'personal-data.erasure-requested',
+    approved: 'personal-data.erasure-approved',
     held: 'personal-data.erasure-held',
     paused: 'personal-data.erasure-paused',
     resumed: 'personal-data.erasure-resumed',
     erased: 'personal-data.erased',
     cancelled: 'personal-data.erasure-cancelled',
     replayed: 'personal-data.erasure-replayed',
+    stuck: 'personal-data.erasure-stuck',
+} as const
+
+/** The framework's notices of an erasure's life (`@sssb/kit/core/notifications`). */
+const NOTICE = {
+    held: 'personal-data.erasure-held',
     stuck: 'personal-data.erasure-stuck',
 } as const
 
@@ -526,13 +534,13 @@ async function notifyHold(
     const until = holdUntil.toISOString().slice(0, 10)
     for (const { orgId, member, email } of recipients.values()) {
         // `notifyMember` swallows its own failure and answers false; the member is the active one it was handed, so
-        // false means the notice was not sent.
+        // false means a notice due to them was not delivered (one due nothing answers true).
         const reached = await notifyMember(notifyDeps, {
             members: [member],
             tenantId,
             orgId,
             recipientUserId: member.id,
-            kind: 'personal-data.erasure-held',
+            kind: NOTICE.held,
             payload: { requestId: request.id, email, holdUntil: until },
         })
         if (!reached) throw new Error('SSSB personal data: a notice of the hold could not be sent')
@@ -550,14 +558,15 @@ async function notifyHold(
  *
  * A warning is logged on every run that starts after a stuck request's failure, this one and each after it (the
  * caller logs one where the tick has no time left to report), so an alarm on the server's log sees the request for as
- * long as it stays stuck: the notice goes out once, and can go where nobody reads it (a deployment whose channels reach
- * nobody, safeinsights/sssb#568). The warning says how many operators were told; the event records it (`told`), and
- * is the mark that the request was reported, told to anyone or not. The notice's kind is not opt-out: an operator's
- * preferences never turn it off (`resolveEnabledChannels`), and no preferences grid offers it.
+ * long as it stays stuck: the notice goes out once to each operator. The warning says how many operators were told;
+ * the event records it (`told`), and is the mark that the request was reported, told to anyone or not. The notice's
+ * kind is not opt-out: an operator's preferences never turn it off (`resolveEnabledChannels`), no preferences grid
+ * offers it, and it is delivered in-app whatever the app's `notificationChannels` says.
  *
  * Best-effort, and never thrown: a failure here (listing the operators, a notice not delivered, the event) is logged
- * and leaves the event unwritten, so the next run of the request tries again; a notice that fails after others went out
- * tells those others again then (safeinsights/sssb#568). Under a fixed org source there are no operators and under
+ * and leaves the event unwritten, so the next run of the request tries again, telling only the operators who do not hold
+ * the notice yet: it is delivered in-app whatever the app's channels say, and an operator counts as told once its row
+ * is written (safeinsights/sssb#568). Under a fixed org source there are no operators and under
  * `notify: null` no notice is sent: the event is written with `told: 0`, and the warning says nobody was told, and
  * why.
  */
@@ -585,15 +594,17 @@ async function reportStuckErasure(
             (m) => m.status === 'active' && hasStanding(m.role) && m.id !== request.subjectUserId,
         )
         if (operators && deps.notify && chosen.length > 0) {
+            // An operator an earlier run reached before another's notice failed holds its in-app row: told once, never again.
+            const already = await notifiedOfRequest(db, tenantId, operators.id, NOTICE.stuck, request.id)
             const notifyDeps = typeof deps.notify === 'function' ? await deps.notify() : deps.notify
             const { notifyMember } = await import('./notify')
-            for (const member of chosen) {
+            for (const member of chosen.filter((m) => !already.has(m.id))) {
                 const reached = await notifyMember(notifyDeps, {
                     members: [member],
                     tenantId,
                     orgId: operators.id,
                     recipientUserId: member.id,
-                    kind: 'personal-data.erasure-stuck',
+                    kind: NOTICE.stuck,
                     payload: { requestId: request.id, code: stuck.code, attempts: stuck.attempts },
                 })
                 if (!reached) throw new Error('a notice could not be sent')
@@ -683,19 +694,22 @@ async function recordMissingStart(
 }
 
 /**
- * The work of the call whose guarded `requested → held` move won (`approveRequest`, or an operator's start of the
- * person's own request), and of no other: a `-requested` event that is missing, the hold's notices, then
- * `-held` as `actor`. A failure throws to the caller; what is left undone, the run repairs.
+ * What an operator's approval records in the transaction of its guarded `requested → held` move (`approveRequest`, or
+ * an operator's start of the person's own request), so both commit or neither does: a `-requested` event that is
+ * missing (in `orgId`, else where `requestOrg` falls back to), then `-approved`, naming the operator
+ * (safeinsights/sssb#644). The hold's notices and `-held` follow the move (`announceHold`); when they fail, the run
+ * announces the hold as whoever started the request, and `-approved` is the record of who approved it.
  */
-async function announceApproval(
+function recordApproval(
     deps: PersonalDataDeps,
     tenantId: string,
-    moved: PersonalDataRequest,
     actor: PersonalDataActor,
     orgId?: string,
-): Promise<void> {
-    await recordMissingStart(deps.db, tenantId, moved, orgId)
-    await announceHold(deps, tenantId, moved, actor)
+): Alongside<PersonalDataRequest> {
+    return async (trx, moved) => {
+        await recordMissingStartIn(deps.db, trx, tenantId, moved, orgId)
+        await auditIn(deps.db, trx, tenantId, moved, VERB.approved, actor)
+    }
 }
 
 /** The input of {@link requestErasure}. */
@@ -730,7 +744,8 @@ export interface RequestErasureInput {
  *
  * Converging returns the open request unchanged, and records and sends nothing, with one exception: an operator's start
  * of the person's own `requested` request approves it, as `approveRequest` does (held from `now`; a missing
- * `-requested` event, as theirs; the notices; `-held` as the operator), when its move to `held` wins. One
+ * `-requested` event, as theirs, and `-approved` as the operator, committed with the move; the notices; `-held` as the
+ * operator), when its move to `held` wins. One
  * whose move lost (another operator came first) returns the request as it now is, if it is still open, and throws
  * PreconditionFailedError if it is not (the person cancelled it meanwhile).
  *
@@ -791,11 +806,13 @@ export async function requestErasure(
     // An operator's start of the person's own request approves it. A converged request's events are recorded in the org
     // of its `-requested` one (this caller's, if it has none).
     const until = holdEnd(inventory, now)
-    const moved = await transitionPersonalDataRequest(deps.db, input.tenantId, request.id, {
-        from: ['requested'],
-        to: 'held',
-        fields: { holdUntil: until, nextRunAt: until },
-    })
+    const moved = await transitionPersonalDataRequest(
+        deps.db,
+        input.tenantId,
+        request.id,
+        { from: ['requested'], to: 'held', fields: { holdUntil: until, nextRunAt: until } },
+        recordApproval(deps, input.tenantId, input.actor, input.orgId),
+    )
     if (!moved) {
         // Another move came first (another operator's start or approval, a pause): converge on where it is now, and leave
         // its announcement to the call that made it. A request that is no longer open (the person cancelled it) is not
@@ -808,7 +825,7 @@ export async function requestErasure(
         }
         return { request: after, created: false }
     }
-    await announceApproval(deps, input.tenantId, moved, input.actor, input.orgId)
+    await announceHold(deps, input.tenantId, moved, input.actor)
     return { request: moved, created: false }
 }
 
@@ -820,9 +837,10 @@ export interface PersonalDataMoveInput {
 }
 
 /**
- * An operator approves a person's own request: `requested` → `held` for `holdDays` days from now, then (only the
- * approval whose move won) a `-requested` event that is missing, the hold's notices, and the `-held`
- * event; a failure throws, and the run announces the hold once the grace is over. A request already `held` is returned
+ * An operator approves a person's own request: `requested` → `held` for `holdDays` days from now, committed with a
+ * `-requested` event that is missing and `-approved`, naming the operator; then (only the approval whose move won) the
+ * hold's notices and the `-held` event. A failure there throws, and the run announces the hold once the grace is over;
+ * `-approved` still names who approved it (safeinsights/sssb#644). A request already `held` is returned
  * unchanged, announced or not (another approval came first, or this one's retry). PreconditionFailedError in any other
  * state.
  */
@@ -833,13 +851,15 @@ export async function approveRequest(
     const current = await eraseRequest(deps.db, input.tenantId, input.requestId)
     if (current.state === 'requested') {
         const holdUntil = holdEnd(inventoryOf(deps), input.now ?? new Date())
-        const moved = await transitionPersonalDataRequest(deps.db, input.tenantId, input.requestId, {
-            from: ['requested'],
-            to: 'held',
-            fields: { holdUntil, nextRunAt: holdUntil },
-        })
+        const moved = await transitionPersonalDataRequest(
+            deps.db,
+            input.tenantId,
+            input.requestId,
+            { from: ['requested'], to: 'held', fields: { holdUntil, nextRunAt: holdUntil } },
+            recordApproval(deps, input.tenantId, input.actor),
+        )
         if (moved) {
-            await announceApproval(deps, input.tenantId, moved, input.actor)
+            await announceHold(deps, input.tenantId, moved, input.actor)
             return moved
         }
     }
@@ -1128,9 +1148,11 @@ const DROP_ROUNDS = 5
  * is listed again.
  *
  * A move that misses (a run moved the export meanwhile: made it done, say), or a prefix that is not empty (a put that
- * landed after the delete), reads them all again, at most `DROP_ROUNDS` times, then the step fails. A delete or an event
- * that fails fails the step once every export has been handled. A put that lands after the step passed is the export's
- * cleanup run's to delete (`runExportRequest`).
+ * landed after the delete), reads them all again, at most `DROP_ROUNDS` times, then the step fails. Each move commits
+ * with its event (safeinsights/sssb#683): a move whose event fails is not made, and that export's copies wait for the
+ * step's retry. A delete or a move that fails fails the step once every export has been handled, but for the database
+ * being unavailable, which stops it at once. A put that lands after the step passed is the export's cleanup run's to
+ * delete (`runExportRequest`).
  */
 async function dropExports(
     db: DbPort,
@@ -1148,30 +1170,46 @@ async function dropExports(
             let key = each.artifactKey
             if (DROPPABLE_EXPORT_STATES.includes(each.state)) {
                 const to = each.state === 'done' ? 'expired' : 'cancelled'
-                const moved = await transitionPersonalDataRequest(db, tenantId, each.id, {
-                    from: each.state,
-                    to,
-                    fields: { nextRunAt: cleanupAt(now), lastError: null },
-                    completedAt: now,
-                })
+                let moved: PersonalDataRequest | null
+                try {
+                    // The move and its event commit together (safeinsights/sssb#683): one that fails leaves the export
+                    // where it was, its copies too, for the step's retry.
+                    moved = await transitionPersonalDataRequest(
+                        db,
+                        tenantId,
+                        each.id,
+                        {
+                            from: each.state,
+                            to,
+                            fields: { nextRunAt: cleanupAt(now), lastError: null },
+                            completedAt: now,
+                        },
+                        (trx, ended) =>
+                            auditIn(
+                                db,
+                                trx,
+                                tenantId,
+                                ended,
+                                to === 'expired' ? EXPORT_VERB.expired : EXPORT_VERB.cancelled,
+                                null,
+                                {
+                                    movedBy: erasure,
+                                    ...(to === 'cancelled' && { detail: { reason: 'erasure' } }),
+                                },
+                            ),
+                    )
+                } catch (error) {
+                    // The database, not this export (safeinsights/sssb#394): stop the step now, as before the move
+                    // carried its event, rather than ask it again for every other export.
+                    if (error instanceof DatabaseUnavailableError) throw error
+                    failure ??= error
+                    continue
+                }
                 if (!moved) {
                     again = true
                     continue
                 }
                 key = moved.artifactKey
-                try {
-                    await audit(
-                        db,
-                        tenantId,
-                        moved,
-                        to === 'expired' ? EXPORT_VERB.expired : EXPORT_VERB.cancelled,
-                        null,
-                        { movedBy: erasure, ...(to === 'cancelled' && { detail: { reason: 'erasure' } }) },
-                    )
-                } catch (error) {
-                    // The export's cleanup run records the event it is missing.
-                    failure ??= error
-                }
             }
             try {
                 await deleteCopies(deps.storage, tenantId, each.id, key)
@@ -2167,7 +2205,9 @@ function exportBudgetOf(deps: PersonalDataRunDeps, started: number): number {
  * ENDING IT. Moving to `cancelled` or `expired` deletes the export's copies: the object its row names and every object
  * under its prefix. Moving to `blocked` deletes only the copies this run knows of (the row's key and its own), since
  * asking again lets a new run store one under the prefix meanwhile. The export is moved first, fenced on this run's
- * claim, so only the run that holds it deletes anything; then the copies. A delete that fails leaves a cancelled or
+ * claim, so only the run that holds it deletes anything; then the copies. The move to `cancelled` or `expired` commits
+ * with its event (safeinsights/sssb#683): one whose event fails is not made, and the export stays where it was, backed
+ * off as a failure, for its next run to end it. A delete that fails leaves a cancelled or
  * expired export moved, `last_error` `export.delete`, due at the claim's backoff (its cleanup run, below, deletes it); a
  * blocked one keeps its reason and its next run, and its copy goes with its cancel, a re-armed run, or an erasure.
  *
@@ -2253,16 +2293,27 @@ async function runExportRequest(
     // Set once the export is where this run leaves it (blocked, done, its copies deleted): a failure after it writes
     // nothing more.
     let settled = false
-    const update = async (to: PersonalDataRequestState, fields: PersonalDataRequestFields, forgetSubject = false) => {
-        const moved = await transitionPersonalDataRequest(db, tenantId, request.id, {
-            from: request.state,
-            to,
-            fields,
-            ifNextRunAt: fence,
-            // An end is counted from the run's own time: the cleanup's settle window runs from it.
-            completedAt: now,
-            forgetSubject,
-        })
+    const update = async (
+        to: PersonalDataRequestState,
+        fields: PersonalDataRequestFields,
+        forgetSubject = false,
+        alongside?: Alongside<PersonalDataRequest>,
+    ) => {
+        const moved = await transitionPersonalDataRequest(
+            db,
+            tenantId,
+            request.id,
+            {
+                from: request.state,
+                to,
+                fields,
+                ifNextRunAt: fence,
+                // An end is counted from the run's own time: the cleanup's settle window runs from it.
+                completedAt: now,
+                forgetSubject,
+            },
+            alongside,
+        )
         if (moved) {
             fence = moved.nextRunAt === null ? null : new Date(moved.nextRunAt)
             request = moved
@@ -2287,12 +2338,20 @@ async function runExportRequest(
      * Moves the export to an end (`cancelled`, `expired`) or to `blocked`, its copies still to delete: its key kept, a
      * cancelled or expired one due for its cleanup run a minute on (`cleanupAt`; a run cut off here leaves it to that
      * run). Null when the move misses: another run or an erasure moved it first, and this run deletes only its own copy.
+     * An end's event (`alongside`) commits with the move (safeinsights/sssb#683): one that fails throws, and the export
+     * stays where it was.
      */
     const end = async (
         to: 'cancelled' | 'expired' | 'blocked',
         fields: PersonalDataRequestFields,
+        alongside?: Alongside<PersonalDataRequest>,
     ): Promise<PersonalDataRequest | null> => {
-        const moved = await update(to, { nextRunAt: to === 'blocked' ? retry : cleanupAt(now), ...fields })
+        const moved = await update(
+            to,
+            { nextRunAt: to === 'blocked' ? retry : cleanupAt(now), ...fields },
+            false,
+            alongside,
+        )
         if (!moved) {
             await dropStored()
             return null
@@ -2313,9 +2372,9 @@ async function runExportRequest(
     }
     /**
      * The cleanup of an ended (`cancelled`, `expired`) export this run holds: the object its row names and everything
-     * under its prefix deleted; the end's event recorded if it is missing (a write that failed after the move); then, if
-     * the prefix lists empty and `PERSONAL_DATA_EXPORT_SETTLE_MS` has passed since it ended, the final write: no key, no
-     * next run, no subject (`final`). Otherwise it stays due (`due`): at the end's `cleanupAt`, or the claim's lease. A
+     * under its prefix deleted; the end's event recorded if it is missing (an end made before safeinsights/sssb#683,
+     * whose event failed after the move); then, if the prefix lists empty and `PERSONAL_DATA_EXPORT_SETTLE_MS` has passed
+     * since it ended, the final write: no key, no next run, no subject (`final`). Otherwise it stays due (`due`): at the end's `cleanupAt`, or the claim's lease. A
      * failed delete throws, and the run backs off as a failure. `missed`: the final write lost the claim.
      */
     const cleanup = async (): Promise<'final' | 'due' | 'missed'> => {
@@ -2341,12 +2400,15 @@ async function runExportRequest(
         return 'due'
     }
     const cancel = async (reason: string): Promise<PersonalDataRunOutcome> => {
-        const cancelled = await end('cancelled', { lastError: null })
+        const cancelled = await end('cancelled', { lastError: null }, (trx, moved) =>
+            auditIn(db, trx, tenantId, moved, EXPORT_VERB.cancelled, null, { detail: { reason } }),
+        )
         if (!cancelled) return skipped()
-        await audit(db, tenantId, cancelled, EXPORT_VERB.cancelled, null, { detail: { reason } })
         await cleanup()
         return { outcome: 'cancelled', reason }
     }
+    const expiredEvent: Alongside<PersonalDataRequest> = (trx, moved) =>
+        auditIn(db, trx, tenantId, moved, EXPORT_VERB.expired, null)
     const block = async (reason: string): Promise<PersonalDataRunOutcome> => {
         const blocked = await end('blocked', {
             lastError: reason,
@@ -2384,8 +2446,7 @@ async function runExportRequest(
 
         if (request.state === 'done') {
             step = 'export.expire'
-            if (!(await end('expired', { lastError: null }))) return skipped()
-            await audit(db, tenantId, claimed, EXPORT_VERB.expired, null)
+            if (!(await end('expired', { lastError: null }, expiredEvent))) return skipped()
             await cleanup()
             return { outcome: 'expired' }
         }
@@ -2534,6 +2595,7 @@ async function runExportRequest(
         // And once more after the move: an erasure that started running between the check and the move may have read
         // the person's exports before this one was done; the copy goes, and the export expires. A check that throws is
         // logged and the export stays done: its expiry, or the erasure's step 2, deals with the copy; the person is told.
+        // An expiry that fails (its event, say) leaves it done too, backed off as a failure: its next run expires it.
         let erasing = false
         try {
             erasing = (await openRequestOf(db, tenantId, 'erase', userId, ERASING_STATES)) !== null
@@ -2544,8 +2606,10 @@ async function runExportRequest(
             )
         }
         if (erasing) {
-            if (!(await end('expired', { lastError: null }))) return skipped()
-            await audit(db, tenantId, done, EXPORT_VERB.expired, null)
+            // Done is no longer where this run leaves it: an expiry that fails (its event, say) is backed off below, and
+            // its next run expires it.
+            settled = false
+            if (!(await end('expired', { lastError: null }, expiredEvent))) return skipped()
             await cleanup()
             return { outcome: 'expired' }
         }
@@ -2595,7 +2659,8 @@ async function runExportRequest(
 
 /**
  * Records an event of the replay after a backup restore (./personal-data-replay.ts) on a request it opened or moved on:
- * `-requested` for one it opened, `-replayed` for one it found already there in a state before its erasure finished. The
+ * `-requested` for one it opened, `-replayed` for one it found already there in a state before its erasure finished,
+ * each through a port over the transaction that opens or moves it, so both commit or neither does. The
  * actor is the request's starter, as for the tick's events (`auditActor`); the org that of its `-requested` event, else
  * the operator org or the tenant's first.
  */

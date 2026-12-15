@@ -25,6 +25,56 @@ const IMPORTS_KIT_REAL =
 const SCREEN =
     'export const Card = () => <p>Saved to the edge</p>\nexport const Save = () => <button aria-label="Save">x</button>\n'
 
+// One form to a file, each a form the fences once missed, so each is seen to report on its own: a request's `url` or
+// `nextUrl` destructured (safeinsights/sssb#588), and a require held under another name (safeinsights/sssb#589).
+const UNFENCED_AT = `'../../lib/${PROBE}'`
+const VENDOR_AT = "'@aws-sdk/client-s3'"
+const CREATE_REQUIRE = "import { createRequire } from 'node:module'\nconst load = createRequire(import.meta.url)\n"
+const singleForm = (path, code, rule) => ({ path, code, fires: [rule] })
+/** @type {Probe[]} */
+const SINGLE_FORM_PROBES = [
+    singleForm(
+        `src/domain/${PROBE}url.ts`,
+        'export const origin = (request) => { const { url } = request; return new URL(url).origin }\n',
+        'sssb/no-raw-request-origin',
+    ),
+    singleForm(
+        `src/domain/${PROBE}nexturl.ts`,
+        'export const origin = (request) => { const { nextUrl: { origin } } = request; return origin }\n',
+        'sssb/no-raw-request-origin',
+    ),
+    singleForm(
+        `src/app/api/${PROBE}/url/route.ts`,
+        'export function GET({ url }) { return new URL(url).origin }\n',
+        'sssb/no-raw-request-origin',
+    ),
+    singleForm(
+        `src/app/api/${PROBE}/next-url/route.ts`,
+        'export function GET({ nextUrl }) { return nextUrl.origin }\n',
+        'sssb/no-raw-request-origin',
+    ),
+    singleForm(
+        `src/domain/${PROBE}require.ts`,
+        `${CREATE_REQUIRE}export const raw = load(${UNFENCED_AT})\n`,
+        'sssb/no-unfenced-import',
+    ),
+    singleForm(
+        `src/domain/${PROBE}bare-require.ts`,
+        `const r = require\nexport const raw = r(${UNFENCED_AT})\n`,
+        'sssb/no-unfenced-import',
+    ),
+    singleForm(
+        `src/domain/${PROBE}module-require.ts`,
+        `export const raw = module.require(${UNFENCED_AT})\n`,
+        'sssb/no-unfenced-import',
+    ),
+    singleForm(
+        `src/domain/${PROBE}require-vendor.ts`,
+        `${CREATE_REQUIRE}export const sdk = () => load(${VENDOR_AT})\n`,
+        'sssb/no-dynamic-vendor-import',
+    ),
+]
+
 /**
  * @typedef {{ path: string, code: string, fires: string[] }} Probe
  * `fires` lists the sssb/* rules that must each report at least once.
@@ -146,6 +196,7 @@ export const PROBES = [
             'sssb/no-jsx-literals',
         ],
     },
+    ...SINGLE_FORM_PROBES,
 ]
 
 /**

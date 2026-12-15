@@ -410,7 +410,7 @@ SSSB's own tests run against a seam of the framework's own in SSSB's repository 
 against your app's world.
 
 What does run against your app is the conformance suite, `@sssb/kit/testing` — the authorization scan of
-your route tree, the i18n partition/parity checks, the pglite RLS suite, migration order, the app's named roles, the
+your route tree, the i18n partition/parity checks, each notification kind's label and copy, the pglite RLS suite, migration order, the app's named roles, the
 demo-presets check, the seam map and the stream-failure check — which your app runs from its own tree: `apps/<app>/src/sssb.conformance.test.ts` calls
 `conformanceSuite({ appDir, optOut })`, against your catalog, your tables, your routes and your presets. Leaving a
 check out takes a named opt-out with a reason (the check ids are in `@sssb/kit/testing/checks.json`); a typo in one
@@ -488,9 +488,9 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 196 subpaths your app may
+lists the 197 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 174 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 177 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -578,7 +578,7 @@ An app with no extra subject fields writes `export type AppSubjectFields = Recor
 `apps/starter` does: the framework's `AbilitySubject` intersects it, so it may be an interface, a type alias or a mapped type.
 `audit.ts` may also export the audit list's `auditVerbGroups` and, under a fixed org source, `auditListSubject`
 ("Showing the audit trail"). `notifications.ts` may also export `notificationChannels`, the channels the app delivers
-on, and `notificationEmailHtml`, the app's own HTML for every notification email (SSSB's kinds included), which it is
+on (SSSB's held-erasure notice and stuck-erasure alarm go out in-app as well, whatever it says), and `notificationEmailHtml`, the app's own HTML for every notification email (SSSB's kinds included), which it is
 handed already translated and escaped and which serves the server and the static demo alike (the app guide, "UI").
 
 **Tours** (`tours.ts`, `/sssb:new-tour`) drive your real screens with a ghost cursor; the actions are
@@ -646,7 +646,10 @@ playedByKey }` rewords the place or the line from your catalog (an actor card's 
 `titleKey` is not shown), and overriding the kit's `simulator.tourOutsideBadge`
 in your own catalog names your product in the badge. The frame never scrolls: where the screen leaves too little room,
 the panel scrolls inside it. The email card also takes `show: { sent: false, banner: false }` to drop its Sent time and
-its "simulated email" banner, and prints To (and From) as `Name <address>`; its body fills its panel. The frames are
+its "simulated email" banner, and prints To (and From) as `Name <address>`; its body fills its panel, grows to the
+whole of a longer email (the panel scrolls), and a layout wider than the panel is scaled down to fit it. A script the card
+adds to the email's frame reports the body's size, under a policy that runs none of the email's scripts: a host page
+whose Content-Security-Policy refuses inline scripts, which the frame inherits, keeps the plain fill. The frames are
 theme tokens, which you set in your own stylesheet on `:root` without `!important`: `--sssb-tour-frame-bg` (the plain
 frame) with `--sssb-tour-frame-label-fg` (its label), and `--sssb-tour-outside-frame-bg` (the outside frame, stripes by
 default) with `--sssb-tour-outside-badge-bg` and `--sssb-tour-outside-badge-fg` (its badge); the two frame backgrounds
@@ -1410,6 +1413,13 @@ the session's org alone (`orgIdForSlug(db, tenantId, user.orgSlug)` and a query)
 org-scoped read, as the starter's `apps/starter/src/app/api/items/route.ts` GET does (`authorize(user, orgId, 'read', …)`),
 and check yours before you switch to a fixed org source.
 
+**The org a route authorizes in is the session's, resolved by the kit on each request.** `authorize` accepts the
+session's org slug, or the id `orgIdForSlug` read for it after `tenantIdForSlug` read the session's tenant, both on
+the request in hand: an id from a query of your own, or from a lookup cached across requests, is refused once the
+process holds no such read, which on a fresh server instance means every person (the guide's "Authorization" section).
+A route test that mocks the two lookups says which row they stand for with `noteSessionOrg` from
+`@sssb/kit/testing/session-org`.
+
 **An identity-provider instance shared with another product admits all its users.** Everyone who can sign in to the
 instance is a signed-in person of your app. With a fixed org source, each of them is placed in your home org with the
 configured role, and sees whatever your app shows any signed-in person there; with the provider's organizations, they
@@ -1465,7 +1475,9 @@ multi-factor requirement complements `all`; it cannot scope, and on a shared ins
 
 A deployment sets its look in `apps/<app>/config/theme.ts`, which `apps/<app>/config/params.ts` holds as
 `params.ui.theme`: `primaryColor`, one of Mantine's own color names, and `radius`, `xs`, `sm`, `md`, `lg` or `xl`.
-These are the tokens `getTenantTheme` reads from a tenant; the shade stays SSSB's. The app renders them through the
+These are the tokens `getTenantTheme` reads from a tenant; the shade and the text on a filled control stay SSSB's,
+which keep that text at WCAG AA's 4.5:1 in every color (white where white passes, black on green, lime, yellow and
+orange; cyan and teal fill one shade darker). The app renders them through the
 identity seam's `themeTokens`, an export of that same object (`apps/<app>/src/app-config/identity.ts`), in `pnpm
 dev` as in a deployment; `SssbApp` fails synth on a token or choice the app would throw on. They are built into the
 app: a change needs a new build. The conformance suite's `theme-tokens` check fails an app where the parameter and

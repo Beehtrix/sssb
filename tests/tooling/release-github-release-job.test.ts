@@ -8,7 +8,7 @@ import { makeTestTmpDir } from '../support/tmp-dir'
 /**
  * release.yml's `github-release` job (adoption follow-up 4), the one step that writes on a plain release's tag, run as
  * GitHub runs it against a fake `gh` that keeps the release's state in a file. What it must never do is report success
- * without a published, non-prerelease release holding exactly the demo `demo` checked under the README's asset name,
+ * without a published, non-prerelease release holding exactly the demo the job checked under the README's asset name,
  * or change a release already published. The script is read from the workflow, so an edit there is what is tested.
  */
 const VERSION = '0.3.0'
@@ -20,7 +20,10 @@ const script = () => workflowStep('github-release', 'publish the release page')
 const run = (temp: string, state: State, version = VERSION) => runStep(temp, script(), state, version)
 const sha256 = (body: string) => createHash('sha256').update(body).digest('hex')
 
-/** A runner's temp directory holding what `demo` uploads: the demo, its demo.json and the notes. */
+/**
+ * A runner's temp directory holding what the job's step before this one writes there: the demo it took from the
+ * artifact, and the demo.json and notes it derived from the tag (release-demo.test.ts runs that step).
+ */
 function runner(body = BODY, named = DEMO) {
     const temp = makeTestTmpDir('sssb-github-release-')
     const dir = path.join(temp, 'release-page')
@@ -115,12 +118,12 @@ describe("release.yml's github-release job", () => {
         expect(state.calls.filter((c) => !c.startsWith('release view'))).toEqual([])
     })
 
-    it('stops before touching any release when the demo is not the one demo checked, or not the README’s name', () => {
+    it('stops before touching any release when the demo is not the one checked, or not the README’s name', () => {
         const tampered = runner()
         writeFileSync(path.join(tampered.dir, DEMO), 'tampered')
         const a = run(tampered.temp, fresh())
         expect(a.status).toBe(1)
-        expect(a.stdout).toMatch(/the demo is not the one demo checked/)
+        expect(a.stdout).toMatch(/the demo is not the one checked/)
         expect(a.state.calls).toEqual([])
 
         const renamed = runner(BODY, 'index.html')

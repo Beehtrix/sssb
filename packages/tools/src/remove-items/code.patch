@@ -358,12 +358,13 @@ index 1794523d..9fba9ebb 100644
  }
 diff --git a/src/app/api/items/route.test.ts b/src/app/api/items/route.test.ts
 deleted file mode 100644
-index b1901e12..00000000
+index c347a41a..00000000
 --- a/src/app/api/items/route.test.ts
 +++ /dev/null
-@@ -1,100 +0,0 @@
+@@ -1,108 +0,0 @@
 -import { beforeEach, describe, expect, test, vi } from 'vitest'
 -import type { AuthUser } from '@sssb/kit/ports/auth'
+-import { noteSessionOrg } from '@sssb/kit/testing/session-org'
 -import { GET, POST } from './route'
 -
 -// Real authorize (pure abilities) runs — only the adapters and data modules are faked. Low-entropy
@@ -412,6 +413,13 @@ index b1901e12..00000000
 -    h.requireUser.mockResolvedValue(user())
 -    h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
 -    h.orgIdForSlug.mockResolvedValue('org-frontline')
+-    // The mocked lookups read no row, so the test tells the kit which row the session's org is.
+-    noteSessionOrg({
+-        tenantSlug: 'northwind',
+-        tenantId: 'tenant-northwind',
+-        orgSlug: 'frontline',
+-        orgId: 'org-frontline',
+-    })
 -    h.listItems.mockResolvedValue({ items: [], nextCursor: null })
 -})
 -

@@ -33,7 +33,8 @@ export function isNotificationChannel(value: string): value is NotificationChann
 /**
  * The channels this app delivers notifications on (safeinsights/sssb#515): the seam's optional `notificationChannels`
  * export (`@sssb/app-config/notifications`), in `NOTIFICATION_CHANNELS`' order, else every channel, as before the
- * setting existed. The fan-out sends on no other channel, and the preferences grid offers no other. Read through the
+ * setting existed. The fan-out sends on no other channel, but for `in_app` on the framework's notices that must reach
+ * someone (`resolveEnabledChannels`, safeinsights/sssb#568), and the preferences grid offers no other. Read through the
  * namespace, as `jobNotify` is, so an app without the export still builds; a value that is not a non-empty list of channels (an
  * untyped seam, or `[]`) counts as absent, so a typo never silences a channel the app delivers on.
  */
@@ -220,9 +221,36 @@ export function isNotificationKind(value: string): value is NotificationKind {
  */
 const MANDATORY_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(['personal-data.erasure-stuck'])
 
-/** Whether nobody may turn `kind` off (`personal-data.erasure-stuck`): the preferences grid never offers it. */
+/**
+ * Whether nobody may turn `kind` off (`personal-data.erasure-stuck`): the preferences grid never offers it, and a route
+ * that stores a person's preferences answers 400 for it (as the showcase's does), since the resolver would ignore the
+ * row anyway.
+ */
 export function isMandatoryNotificationKind(kind: NotificationKind): boolean {
     return MANDATORY_KINDS.has(kind)
+}
+
+/**
+ * The framework's kinds that must reach someone, delivered in-app whatever the app's `notificationChannels` says
+ * (safeinsights/sssb#568): the held-erasure notice, from whose bell entry a team admin pauses the erasure, and the
+ * operators' stuck-erasure alarm. A notice due in-app counts as sent only once its row is written: the fan-out throws
+ * when that write fails (`notifyMember` then answers false). A person's own preferences still turn the held notice off
+ * for themselves, though the preferences grid offers its in-app box only where the app declares `in_app`; nobody's
+ * turn off the alarm (`MANDATORY_KINDS`).
+ */
+const IN_APP_ALWAYS_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>([
+    'personal-data.erasure-held',
+    'personal-data.erasure-stuck',
+])
+
+/** The channels `kind` may go out on: the app's, plus `in_app` for a kind that must reach someone. */
+function channelsFor(kind: NotificationKind): readonly NotificationChannel[] {
+    if (!IN_APP_ALWAYS_KINDS.has(kind) || NOTIFICATION_CHANNELS_IN_USE.includes('in_app')) {
+        return NOTIFICATION_CHANNELS_IN_USE
+    }
+    return NOTIFICATION_CHANNELS.filter(
+        (channel) => channel === 'in_app' || NOTIFICATION_CHANNELS_IN_USE.includes(channel),
+    )
 }
 
 /**
@@ -310,6 +338,22 @@ export function notificationNamespace(kind: NotificationKind): string {
 }
 
 /**
+ * The preferences label's key for a kind, in its copy's namespace (`notificationNamespace`): DERIVED, not enumerated,
+ * because `NotificationKind` includes whatever kinds the app registers through the seam, which no literal in the
+ * framework could list. The kind in PascalCase after `kind`: `org.invited` is `kindOrgInvited`, an app's
+ * `ticket.assigned` is `kindTicketAssigned`. The preferences grid labels its rows with it, and the conformance suite's
+ * `notification-copy` check asks every locale of the app's composed catalog for it, so the two cannot differ.
+ */
+export function kindLabelKey(kind: NotificationKind): string {
+    return kind.split(/[._-]/).reduce((key, part) => key + part.charAt(0).toUpperCase() + part.slice(1), 'kind')
+}
+
+/** The label's full path, `<namespace>.<key>`, in the catalog that owns the kind's copy. */
+export function kindLabelPath(kind: NotificationKind): string {
+    return `${notificationNamespace(kind)}.${kindLabelKey(kind)}`
+}
+
+/**
  * The email's one link for a kind (safeinsights/sssb#671): the label the copy's `actionKey` names, in the namespace the
  * kind's copy lives in, over the absolute URL the caller passes. Undefined, and no link, when the kind has no `actionKey`,
  * the caller gave no URL, or the URL is not an absolute `http:` or `https:` one (or carries a user name or password);
@@ -354,13 +398,15 @@ export interface NotificationPrefRow {
  * "on", so a brand-new user (no rows) receives on every channel — the least-surprising default for a
  * template, and the cheapest to persist (rows exist only to record deviations). A stray row with a
  * kind/channel outside the registry is ignored defensively. A channel the app does not deliver on
- * (`NOTIFICATION_CHANNELS_IN_USE`) is never enabled. A kind nobody may turn off (`personal-data.erasure-stuck`) goes
- * out on every channel the app delivers on, whatever the rows say.
+ * (`NOTIFICATION_CHANNELS_IN_USE`) is never enabled, but for `in_app` on a framework kind that must reach someone
+ * (`personal-data.erasure-held` and `personal-data.erasure-stuck`, safeinsights/sssb#568). A kind nobody may turn off
+ * (`personal-data.erasure-stuck`) goes out on all of its channels, whatever the rows say.
  */
 export function resolveEnabledChannels(prefs: NotificationPrefRow[], kind: NotificationKind): NotificationChannel[] {
-    if (MANDATORY_KINDS.has(kind)) return [...NOTIFICATION_CHANNELS_IN_USE]
+    const channels = channelsFor(kind)
+    if (MANDATORY_KINDS.has(kind)) return [...channels]
     const disabled = new Set(prefs.filter((p) => p.kind === kind && p.enabled === false).map((p) => p.channel))
-    return NOTIFICATION_CHANNELS_IN_USE.filter((channel) => !disabled.has(channel))
+    return channels.filter((channel) => !disabled.has(channel))
 }
 
 /** True iff the user's prefs leave `channel` enabled for `kind` (the single-channel form of the above). */

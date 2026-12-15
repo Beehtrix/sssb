@@ -1,7 +1,8 @@
 #!/usr/bin/env node
-// SSSB's release logic (ADR-0014 part 10). `.github/workflows/release.yml` and CI's `release-plan` and
-// `release-dry-run` jobs run it; pack and consume imports `candidateNotes`, and the tests import it. Every command reads Changesets' own config and planner, so the plan judged here is
-// the plan `changeset version` applies.
+// SSSB's release logic (ADR-0014 part 10). `.github/workflows/release.yml`, CI's `release-plan` job and two of its
+// `release-dry-run` jobs (`release-dry-run` and `release-dry-run-pack`, on pull requests into `main` and pushes to it)
+// run it; pack and consume imports `candidateNotes`, and the tests import it. Every command reads Changesets' own config
+// and planner, so the plan judged here is the plan `changeset version` applies.
 //
 //   check                         Every PR. Fails on a `major` changeset for a package on 0.x, and on any plan
 //                                 that reaches 1.0.0, because npm versions cannot be withdrawn. It also fails on what
@@ -39,9 +40,9 @@
 //                                 no installed dependencies.
 //   publish <version> <sha> <tarball> [--dry-run]
 //                                 The publish job, once for each tarball `preflight` listed, and CI's
-//                                 `release-dry-run` with `--dry-run`. Runs the pinned npm publish with provenance and
-//                                 retries a failure whose every npm error code is transient (four attempts, 30, 90 and
-//                                 270 s apart), asking npm's provenance first which commit the version on npm comes
+//                                 `release-dry-run-pack` with `--dry-run`. Runs the pinned npm publish with provenance
+//                                 and retries a failure whose every npm error code is transient (four attempts, 30, 90
+//                                 and 270 s apart), asking npm's provenance first which commit the version on npm comes
 //                                 from: this commit's is done, another's fails. Prints `published`, `already` or
 //                                 `dry-run`, then the package@version. Needs no installed dependencies.
 //   wait-for-checks <sha>         Both halves of a release. Waits for the `checks` workflow's push run on that
@@ -387,11 +388,12 @@ function latestStableTag(root) {
 
 /**
  * The `plan` job's preparation. Commits nothing: the `push` job applies what this leaves, after
- * `verifyRelease` has checked it.
+ * `verifyRelease` has checked it. `changesetOutput` is where `changeset version` writes what it says: this process's
+ * stderr, in a release; `'pipe'` keeps it (a test's), and a failure's error message still carries its stderr.
  * @param {string} root
- * @param {{ allowDirty?: boolean, fetchImpl?: typeof fetch }} [options]
+ * @param {{ allowDirty?: boolean, fetchImpl?: typeof fetch, changesetOutput?: 2 | 'pipe' }} [options]
  */
-export async function prepare(root, { allowDirty = false, fetchImpl = fetch } = {}) {
+export async function prepare(root, { allowDirty = false, fetchImpl = fetch, changesetOutput = 2 } = {}) {
     if (!allowDirty) {
         const dirty = git(root, ['status', '--porcelain']).trim()
         if (dirty) throw new Error(`the tree has uncommitted changes, which a release commit would carry:\n${dirty}`)
@@ -487,7 +489,7 @@ export async function prepare(root, { allowDirty = false, fetchImpl = fetch } = 
     const changeset = fileURLToPath(import.meta.resolve('@changesets/cli/bin.js'))
     execFileSync(process.execPath, [changeset, 'version'], {
         cwd: root,
-        stdio: ['ignore', 2, 2],
+        stdio: ['ignore', changesetOutput, changesetOutput],
         env: {
             ...process.env,
             pnpm_config_verify_deps_before_run: 'false',
@@ -643,8 +645,8 @@ export async function preflight(root, version, sha, files, fetchImpl = fetch) {
 }
 
 /**
- * The one npm publish command (`publish` runs it, `release-dry-run` rehearses it with `--dry-run`): npm 11.5.1 or later,
- * for trusted publishing, pinned exactly, with provenance always. There is no fallback without `--provenance`.
+ * The one npm publish command (`publish` runs it, `release-dry-run-pack` rehearses it with `--dry-run`): npm 11.5.1 or
+ * later, for trusted publishing, pinned exactly, with provenance always. There is no fallback without `--provenance`.
  */
 export const NPM_PUBLISH = ['npx', '--yes', 'npm@11.21.2', 'publish']
 export const NPM_PUBLISH_FLAGS = ['--access', 'public', '--provenance']

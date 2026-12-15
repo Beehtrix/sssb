@@ -7,13 +7,18 @@ import type { AppPersonalData, PersonalDataPolicy } from '../core/personal-data'
 import { family } from '../db/family'
 import { migrateRegistryToLatest } from '../db/migrate'
 import { migrations } from '../db/migrations'
-import { getPersonalDataRequest, newErasureToken, openPersonalDataRequest } from '../db/personal-data'
+import {
+    getPersonalDataRequest,
+    newErasureToken,
+    openPersonalDataRequest,
+    transitionPersonalDataRequest,
+} from '../db/personal-data'
 import { runDuePersonalDataRequests } from '../db/personal-data-drain'
 import type { DB } from '../db/schema'
 import type { Account, AuthPort, Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import type { EmailMessage } from '../ports/email'
-import { ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
+import { DatabaseUnavailableError, ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
 import {
     downloadExport,
@@ -1657,18 +1662,13 @@ describe("an export's copies are confirmed gone before its row forgets the perso
         const { request } = await ask(person)
         const prefix = `personal-data/${harbor}/${request.id}/`
         await openErasure(person, 'running')
-        // The run cancels the export, and its event fails to be written.
-        let auditDown = true
-        auditHook.before = async (action) => {
-            if (action === 'personal-data.export-cancelled' && auditDown) {
-                auditDown = false
-                throw new Error('audit down')
-            }
-        }
-        expect(await runPersonalDataRequest(port, harbor, request.id, deps(), T0)).toEqual({
-            outcome: 'failed',
-            state: 'cancelled',
-            code: 'export.erasure',
+        // An end made before safeinsights/sssb#683, whose event failed after the move: cancelled, with no event. No run
+        // makes one now (the next test), so the row is written as such a version left it.
+        await transitionPersonalDataRequest(port, harbor, request.id, {
+            from: 'requested',
+            to: 'cancelled',
+            fields: { nextRunAt: T0 },
+            completedAt: T0,
         })
         expect(await actions(request.id)).not.toContain('personal-data.export-cancelled')
         expect(await getPersonalDataRequest(port, harbor, request.id)).toMatchObject({
@@ -1954,5 +1954,132 @@ describe("an export run's time to make its copy is bounded by the tick's deadlin
         for (const bad of [Number.NaN, -1, Number.POSITIVE_INFINITY]) {
             await expect(runStartingAt(1_000, 0, bad)).rejects.toThrow(/exportMinBudgetMs/)
         }
+    })
+})
+
+// Each end of an export commits with its event (safeinsights/sssb#683): an event that fails once leaves neither the move
+// nor the event, and a later run makes both, recorded as the one that made the move.
+describe('an export ends with its event, or not at all', () => {
+    const zero = withPolicy({ holdDays: 0 })
+    const ended = async (requestId: string) =>
+        (await auditRows(requestId)).filter(
+            (row) => row.action === 'personal-data.export-cancelled' || row.action === 'personal-data.export-expired',
+        )
+    const failOnce = (action: string) => {
+        let down = true
+        auditHook.before = async (written) => {
+            if (written === action && down) {
+                down = false
+                throw new Error('audit down')
+            }
+        }
+    }
+    const nextRunOf = async (requestId: string) =>
+        new Date(Date.parse((await getPersonalDataRequest(port, harbor, requestId))!.nextRunAt!))
+
+    it("the run's cancel", async () => {
+        const person = newPerson()
+        const { request } = await ask(person)
+        await openErasure(person, 'running')
+        failOnce('personal-data.export-cancelled')
+        expect(await runPersonalDataRequest(port, harbor, request.id, deps(), T0)).toMatchObject({ outcome: 'failed' })
+        expect((await getPersonalDataRequest(port, harbor, request.id))?.state).toBe('requested')
+        expect(await ended(request.id)).toEqual([])
+        expect(await runPersonalDataRequest(port, harbor, request.id, deps(), await nextRunOf(request.id))).toEqual({
+            outcome: 'cancelled',
+            reason: 'erasure',
+        })
+        expect(await ended(request.id)).toMatchObject([
+            { action: 'personal-data.export-cancelled', detail: { reason: 'erasure' } },
+        ])
+    })
+
+    it("the run's expiry of a copy whose 7 days are up", async () => {
+        const { id, key } = await doneExport()
+        failOnce('personal-data.export-expired')
+        const due = at(PERSONAL_DATA_EXPORT_TTL_MS)
+        expect(await runPersonalDataRequest(port, harbor, id, deps(), due)).toMatchObject({ outcome: 'failed' })
+        expect((await getPersonalDataRequest(port, harbor, id))?.state).toBe('done')
+        expect(store.objects.has(key)).toBe(true)
+        expect(await ended(id)).toEqual([])
+        expect(await runPersonalDataRequest(port, harbor, id, deps(), await nextRunOf(id))).toEqual({
+            outcome: 'expired',
+        })
+        expect(store.objects.has(key)).toBe(false)
+        expect((await ended(id)).map((row) => row.action)).toEqual(['personal-data.export-expired'])
+    })
+
+    it("the run's expiry of a copy made done just as an erasure started running", async () => {
+        const person = newPerson()
+        const { request } = await ask(person)
+        auditHook.before = async (action) => {
+            if (action === 'personal-data.exported') await openErasure(person, 'running')
+        }
+        const hook = auditHook.before
+        let down = true
+        auditHook.before = async (action) => {
+            await hook(action)
+            if (action === 'personal-data.export-expired' && down) {
+                down = false
+                throw new Error('audit down')
+            }
+        }
+        expect(await runPersonalDataRequest(port, harbor, request.id, deps(), T0)).toMatchObject({ outcome: 'failed' })
+        const left = await getPersonalDataRequest(port, harbor, request.id)
+        // Backed off as a failure, not left done until its 7 days are up (the Fable review).
+        expect(left).toMatchObject({ state: 'done' })
+        expect(left?.lastError).not.toBeNull()
+        expect(Date.parse(left!.nextRunAt!)).toBeLessThan(Date.parse(left!.expiresAt!))
+        expect(await ended(request.id)).toEqual([])
+        expect(
+            await runPersonalDataRequest(port, harbor, request.id, deps(), await nextRunOf(request.id)),
+        ).toMatchObject({ outcome: 'expired' })
+        expect(copiesOf(request.id)).toEqual([])
+        expect((await ended(request.id)).map((row) => row.action)).toEqual(['personal-data.export-expired'])
+        expect(sent).toEqual([])
+    })
+
+    it("an erasure's drop stops at once when the database is unavailable, rather than ask it again for every export", async () => {
+        const first = await doneExport()
+        const d = deps({ inventory: zero })
+        const second = await ask(first.person)
+        const erasure = await eraseNow(first.person, d)
+        let moves = 0
+        auditHook.before = async (action) => {
+            if (action === 'personal-data.export-expired' || action === 'personal-data.export-cancelled') {
+                moves += 1
+                throw new DatabaseUnavailableError('timed-out', 'fixture: statement timed out')
+            }
+        }
+        await expect(runPersonalDataRequest(port, harbor, erasure, d, T0)).rejects.toBeInstanceOf(
+            DatabaseUnavailableError,
+        )
+        expect(moves).toBe(1)
+        expect((await getPersonalDataRequest(port, harbor, first.id))?.state).toBe('done')
+        expect((await getPersonalDataRequest(port, harbor, second.request.id))?.state).toBe('requested')
+    })
+
+    // The case the issue reproduced: the cleanup run used to write the missing event as the person who asked for the
+    // copy, so an operator's erasure read as the person cancelling their own export.
+    it("an erasure's drop of the person's exports, recorded as the erasure's", async () => {
+        const { person, id, key } = await doneExport()
+        const d = deps({ inventory: zero })
+        const erasure = await eraseNow(person, d)
+        failOnce('personal-data.export-expired')
+        expect(await runPersonalDataRequest(port, harbor, erasure, d, T0)).toEqual({
+            outcome: 'failed',
+            state: 'running',
+            code: 'step-2.exports',
+        })
+        expect((await getPersonalDataRequest(port, harbor, id))?.state).toBe('done')
+        expect(store.objects.has(key)).toBe(true)
+        expect(await ended(id)).toEqual([])
+        expect(await runPersonalDataRequest(port, harbor, erasure, d, at(60 * 60_000))).toEqual({
+            outcome: 'settling',
+        })
+        expect(await ended(id)).toMatchObject([
+            { action: 'personal-data.export-expired', actor_user_id: OPERATOR.userId },
+        ])
+        expect(store.objects.has(key)).toBe(false)
     })
 })

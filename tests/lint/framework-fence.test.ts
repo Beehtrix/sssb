@@ -46,6 +46,12 @@ describe('the framework/app fence holds outside declarations', () => {
         ['import()', "export const load = () => import('@app/seed')\n"],
         ['import() with a template literal', 'export const load = () => import(`@/domain/tickets`)\n'],
         ['require()', "export const seed = require('@app/seed/world')\n"],
+        // safeinsights/sssb#589: a require under another name.
+        [
+            'a const bound to createRequire()',
+            "import { createRequire } from 'node:module'\nconst load = createRequire(import.meta.url)\nexport const seed = load('@app/seed/world')\n",
+        ],
+        ['module.require()', "export const seed = module.require('@app/seed/world')\n"],
         ['a type-position import()', "export type Ticket = import('@/domain/tickets').Ticket\n"],
         ['typeof import()', "export type Seed = typeof import('@app/seed')\n"],
     ]

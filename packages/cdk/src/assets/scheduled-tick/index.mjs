@@ -104,9 +104,10 @@ export function retryAfterMs(headers) {
  *   requestId: string,
  *   now: Date,
  *   sleep?: (ms: number) => Promise<void>,
+ *   log?: (line: string) => void,
  * }} deps
  */
-export async function tick({ readSecret, invoke, host, requestId, now, sleep = defaultSleep }) {
+export async function tick({ readSecret, invoke, host, requestId, now, sleep = defaultSleep, log = defaultLog }) {
     const secret = await readSecret()
     if (!secret) throw new Error('the webhook secret has no string value')
     const payload = JSON.stringify(cronEvent({ secret, host, requestId, now }))
@@ -123,7 +124,7 @@ export async function tick({ readSecret, invoke, host, requestId, now, sleep = d
         // `runScheduledTick` itself, whose failure reaches Next as a 500), or a fault a second attempt may not meet.
         if ((response.statusCode === 503 || response.statusCode === 500) && attempt < TICK_ATTEMPTS) {
             const wait = retryAfterMs(response.headers)
-            console.log(
+            log(
                 `scheduled tick: the cron route answered ${response.statusCode}, trying again in ${wait / 1000} s: ${body}`,
             )
             await sleep(wait)
@@ -135,6 +136,12 @@ export async function tick({ readSecret, invoke, host, requestId, now, sleep = d
         return body
     }
 }
+
+/**
+ * The function's log, which the Lambda runtime sends to its CloudWatch log group; a test passes its own.
+ * @param {string} line
+ */
+const defaultLog = (line) => console.log(line)
 
 /** @param {number} ms */
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
@@ -149,12 +156,16 @@ const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms))
 const runtimeSdk = async (name) => createRequire(import.meta.url)(name)
 
 /**
- * The Lambda entry. `sdk` and `env` are the runtime's unless a test passes stand-ins.
+ * The Lambda entry. `sdk`, `env` and `log` are the runtime's unless a test passes stand-ins.
  * @param {unknown} _event
  * @param {{ awsRequestId: string }} context
- * @param {{ sdk?: (name: string) => Promise<any>, env?: Record<string, string | undefined> }} [overrides]
+ * @param {{
+ *   sdk?: (name: string) => Promise<any>,
+ *   env?: Record<string, string | undefined>,
+ *   log?: (line: string) => void,
+ * }} [overrides]
  */
-export async function handler(_event, context, { sdk = runtimeSdk, env = process.env } = {}) {
+export async function handler(_event, context, { sdk = runtimeSdk, env = process.env, log = defaultLog } = {}) {
     const { SecretsManagerClient, GetSecretValueCommand } = await sdk('@aws-sdk/client-secrets-manager')
     const { LambdaClient, InvokeCommand } = await sdk('@aws-sdk/client-lambda')
     const secrets = new SecretsManagerClient({})
@@ -167,6 +178,7 @@ export async function handler(_event, context, { sdk = runtimeSdk, env = process
         host: env[TICK_ENV.serverHost] ?? '',
         requestId: context.awsRequestId,
         now: new Date(),
+        log,
     })
-    console.log(`scheduled tick: ${body}`)
+    log(`scheduled tick: ${body}`)
 }

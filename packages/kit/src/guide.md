@@ -200,8 +200,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   backup restore, is still retried, and its next run tells the tenant's operators once (`personal-data.erasure-stuck`, naming the
   request and the failing step's code), records `personal-data.erasure-stuck` (with how many were told), and logs a warning
   on every run after one of its failures while it stays stuck: alert on that line (`SSSB personal data: erasure <id> keeps failing`) to be paged. Nobody can turn
-  the notice off, and the preferences grid does not offer it. Under a fixed org source there are no operators, so only
-  the event and the warning say it.
+  the notice off: the preferences grid does not offer it, and a route of yours that stores a person's preferences
+  answers 400 for it (`isMandatoryNotificationKind`, `@sssb/kit/core/notifications`). Under a fixed org source there
+  are no operators, so only the event and the warning say it. An operator's approval of a person's own request, or start
+  of one the person asked for, records `personal-data.erasure-approved`, naming them, with the move to `held`, whether
+  or not the hold's notices then go out: SSSB owns that verb, so an app's audit verbs do not use it.
 - Copies of people's data are stored under `personal-data/` in the app's bucket. `SssbApp` gives its bucket a lifecycle
   rule that expires them after 8 days, which removes a copy a database restore left without its row; a bucket you bring
   yourself needs the same rule on that prefix, and none on `personal-data-log/`, the erasure log.
@@ -312,6 +315,22 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   body, `headers()` or `cookies()`), or a module-level value. Never `auth.pendingSecondFactor()`, whose person has not
   passed a required second factor. Never a parameter of the handler or of another wrapper's
   function, a value read from the request (`(await request.json()).user`), or one captured from an enclosing function.
+- The org of `authorize(user, orgId, action, subject)` and `abilityActorFromUser(user, orgId)` is the session's
+  active org, since the person is judged with the role they hold there: `user.orgSlug`, or the id the kit's lookups
+  resolve for it (`orgIdForSlug(db, tenantId, user.orgSlug)` from `@sssb/kit/db/org-lookup`, after
+  `tenantIdForSlug(db, user.tenantSlug)` from `@sssb/kit/db/tenant-lookup`; `orgIdentityForSlug` too). Both lookups
+  are the kit's, on each request, before `authorize`: they note in the process which row the session's slugs name, and
+  the id is checked against that. For a person with standing anything else is refused with a 403 when it runs: another
+  org's slug or id, and an id, or a tenant id, read with a query of your own or taken from a lookup cached across
+  requests (`unstable_cache`, `'use cache'`). Such an id passes while another request has read the same rows in that
+  process, so it can work in development and fail on a fresh server instance: the server's log then says that a row
+  was never read (`SSSB authorize: refused an org…`). (A person without standing, role `none`, is in no org for any rule,
+  so their org decides nothing.) The check
+  fails an org taken from the request (a body, a path segment, the query string, an id looked up for a slug the body
+  names). To act in another org a person switches to it, and a person who must be judged in an org their session is
+  not in (a token bound to it) is built with `abilityActorFromCredential`, which reads their standing there. A unit
+  test that mocks those lookups tells the kit which row the session's org is with `noteSessionOrg` from
+  `@sssb/kit/testing/session-org`, passing the ids the mocks answer; never call it outside a test.
 - A route a person may call with a token of your own in a header (a command-line tool's personal API token) as well as
   with the session resolves the caller with `requirePersonCaller(request, verifier)` from
   `@sssb/kit/server-lib/person-caller`, inside `withPortErrors`, and authorizes its `actor`:
@@ -529,7 +548,15 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   actor of your own, never to a person found by `ctx.claimedFrom`, which anyone can write. A provider's webhook
   signature proves only that the provider posted the message. A route that feeds intake passes the `From` header as
   `from` and the provider's verdict as `senderVerdict` (for Mailgun, `mailgunSenderVerdict(form)` from
-  `@sssb/kit/service-auth/mailgun`), never the envelope sender, which no signature covers.
+  `@sssb/kit/service-auth/mailgun`), never the envelope sender, which no signature covers. It passes the message's
+  `Message-Id` as `messageId` (for Mailgun, `mailgunMessageId(form)`), so a provider's redelivery is answered from the
+  first delivery's row and runs no handler; without one, every delivery runs the handler again. A handler runs at most
+  once per message, so `ctx.emailId` is the key for any side effect it must not repeat. Answer
+  `InboundRunInFlightError` (`@sssb/kit/inbound-email/intake`), a delivery that arrived while another runs the
+  handler, with a 503, so the provider comes back later. A handler whose run was never recorded is filed `failed`, with
+  a line in the server's log (`SSSB inbound email: <id> ran its handler, and its outcome was never recorded`) to alert
+  on, and a person decides whether its work happened. Keep a handler's run inside `INBOUND_RUN_IN_FLIGHT_MS` (two minutes):
+  past it, a redelivery takes the run for lost.
 - Anything granted by email address, such as a role an admin pre-authorized for an address and a person takes up when
   they sign in, is granted only when `user.emailVerified` is `true` (`AuthUser`, from `auth.getCurrentUser()` or
   `requireUser()`): an unverified address is whatever the person who signed up typed, and a provider that lets one sign
@@ -616,7 +643,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   suite's `i18n-partition` check holds it there, and names an override whose key an upgrade renamed or removed.
 - The deployment's theme tokens (primary color, radius) are `config/theme.ts`, held in `params.ui.theme` and exported
   by the identity seam as `themeTokens`. A tenant whose seed record sets its own keeps them. Never fork `getTenantTheme`
-  to change either.
+  to change either. The rest of its theme is SSSB's and keeps text on a filled control at WCAG AA's 4.5:1 in every
+  color: leave its `primaryShade`, `autoContrast`, `luminanceThreshold`, `colors` and option styles under
+  `components` as they are.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
 - The signed-in page frame (the header, a sidebar, whatever surrounds the page) is one component,
@@ -685,13 +714,27 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   clears it); an org admin sets the team's through a route of yours that authorizes `update` on the `Org` and calls
   `setOrgTimeZone` (`@sssb/kit/db/org-time-zone`), as `OrgTimeZoneCard` expects. Under a fixed org source the ordinary
   rule admits no one to update the `Org`: authorize on a subject of your own.
+- Each notification kind the app registers has, in every locale, its preferences label and every key its
+  `appNotificationCopy` returns that the channels the app delivers on use (the title and body for the bell and email,
+  the subject and the link's label for email, `smsKey` for SMS), in the catalog's `appNotifications` namespace. The label is `kind<Name>`, the kind in
+  PascalCase (`ticket.assigned` is `kindTicketAssigned`; `kindLabelKey`, `@sssb/kit/core/notifications`, derives it as
+  the grid does). The conformance suite's `notification-copy` check reads the copy's keys by calling it with a stand-in
+  payload, whose every field reads as the text `sample` and is strictly equal to no string or number (a method called on it returns it
+  again, which is truthy), so name the keys without reading the payload: a copy that picks a key by a value
+  (`p.status === 'failed'`) is checked for the branch the stand-in takes, the other branches are your own tests', and a
+  key built from a value (`` `title${p.status}` ``) is asked for as `titlesample`. A copy that throws for it fails the
+  check.
 - SSSB's screens offer only what the app uses. The notification preferences grid (`NotificationPrefsSection`) offers
   the channels the app delivers on, which the notifications seam's optional `notificationChannels` export declares
   (`export const notificationChannels: readonly NotificationChannel[] = ['in_app', 'email']`; every channel without
   it), and the fan-out sends on no other: the declaration governs the delivery of every kind, SSSB's own included (a
-  held erasure's notice, a job's end, a copy of a person's data being ready), not only what the grid offers. Keep
-  `in_app` in it while `personalData.policy.notifyDuringHold` is not `'none'`: a team admin pauses a held erasure from
-  the notice in the bell, which an email of it does not link to. A channel you add (SMS through a provider, say) is
+  job's end, a copy of a person's data being ready), not only what the grid offers. The two notices of an erasure that
+  must reach someone go out in-app as well, whatever it says: a held erasure's (`personal-data.erasure-held`), from
+  whose entry in the bell a team admin pauses it, and the operators' alarm that one keeps failing
+  (`personal-data.erasure-stuck`). They arrive in the bell, `NotificationBell` as your frame's `bell`: an app that
+  announces held erasures, or whose operators read the alarm in the app, renders it. `notifyMember`
+  answers `true` only when a channel took the notice, or when none was due (the member's own preferences turned the kind
+  off, or left only email and they have no address). A channel you add (SMS through a provider, say) is
   delivered on only once it is listed. The Simulator shows its SMS tab only to an app that delivers on SMS. The grid
   offers every registered kind, less the held-erasure notice under `notifyDuringHold: 'none'`; pass `kinds` to offer
   fewer (`job.completed`, say, in an app with no job kinds) and `channels` to offer fewer channels, and `title` and

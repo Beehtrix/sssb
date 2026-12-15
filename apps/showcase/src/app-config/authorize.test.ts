@@ -17,7 +17,9 @@ function user(overrides: Partial<AuthUser> = {}): AuthUser {
         role: 'member',
         locale: 'en',
         tenantSlug: 'tenant-a',
-        orgSlug: 'team-a',
+        // The org each case judges the person in is the session's active org, named by its slug: `authorize` refuses
+        // any other (safeinsights/sssb#377), so a case acting on the responder side sets `orgSlug: 'org-b'`.
+        orgSlug: 'org-a',
         restricted: false,
         ...overrides,
     }
@@ -54,11 +56,13 @@ describe('authorize (app subjects)', () => {
 
     test('a non-manager on the responder side is denied respond (update)', () => {
         // Sam acts in org-b (the responder) as a plain member — reads yes, responds no.
-        expect(() => authorize(user({ role: 'member' }), 'org-b', 'update', request)).toThrow(ForbiddenError)
+        expect(() => authorize(user({ role: 'member', orgSlug: 'org-b' }), 'org-b', 'update', request)).toThrow(
+            ForbiddenError,
+        )
     })
 
     test('a manager on the responder side may respond (update)', () => {
-        expect(() => authorize(user({ role: 'staff' }), 'org-b', 'update', request)).not.toThrow()
+        expect(() => authorize(user({ role: 'staff', orgSlug: 'org-b' }), 'org-b', 'update', request)).not.toThrow()
     })
 
     test('the requester side is denied respond even as a manager', () => {
@@ -66,7 +70,9 @@ describe('authorize (app subjects)', () => {
     })
 
     test('a bystander org (neither side) is denied read', () => {
-        expect(() => authorize(user({ role: 'admin' }), 'org-c', 'read', request)).toThrow(ForbiddenError)
+        expect(() => authorize(user({ role: 'admin', orgSlug: 'org-c' }), 'org-c', 'read', request)).toThrow(
+            ForbiddenError,
+        )
     })
 })
 

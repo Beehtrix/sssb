@@ -140,6 +140,62 @@ describe(RULE, () => {
         expect(await fired(ROUTE, "export const all = import.meta.glob('../../../../messages/*.json')\n")).toEqual([])
     })
 
+    // safeinsights/sssb#589: a require held under another name is the same load.
+    it.each([
+        [
+            'a const bound to createRequire(…)',
+            "import { createRequire } from 'node:module'\nconst load = createRequire(import.meta.url)\nexport const raw = load('../../../../lib/raw')\n",
+        ],
+        [
+            'createRequire imported under another name',
+            "import { createRequire as makeRequire } from 'module'\nexport const raw = makeRequire(import.meta.url)('../../../../lib/raw')\n",
+        ],
+        [
+            'a chain of consts',
+            "import { createRequire } from 'node:module'\nconst load = createRequire(import.meta.url)\nconst again = load\nexport const raw = again('../../../../lib/raw')\n",
+        ],
+        ['a const bound to require', "const r = require\nexport const raw = r('../../../../lib/raw')\n"],
+        ['module.require()', "export const raw = module.require('../../../../lib/raw')\n"],
+        [
+            'createRequire held by a const',
+            "import { createRequire } from 'node:module'\nconst mk = createRequire\nconst load = mk(import.meta.url)\nexport const raw = load('../../../../lib/raw')\n",
+        ],
+        [
+            'createRequire destructured from require()',
+            "const { createRequire: mk } = require('node:module')\nexport const raw = mk(__filename)('../../../../lib/raw')\n",
+        ],
+        [
+            'a const bound to module.createRequire(…), through as',
+            "import module from 'node:module'\nconst load = module.createRequire(import.meta.url) as NodeJS.Require\nexport const raw = load!('../../../../lib/raw')\n",
+        ],
+    ])('refuses a require under another name: %s', async (_, code) => {
+        const findings = await fired(ROUTE, code)
+        expect(findings, code).toHaveLength(1)
+        expect(findings[0]!.message).toContain('loads lib/raw')
+    })
+
+    it('refuses a module chosen when it runs through a require under another name', async () => {
+        const code =
+            "import { createRequire } from 'node:module'\nconst load = createRequire(import.meta.url)\nexport const any = (n: string) => load(n)\n"
+        const findings = await fired(ROUTE, code)
+        expect(findings).toHaveLength(1)
+        expect(findings[0]!.message).toContain('loads a module chosen when it runs')
+    })
+
+    it('leaves a const bound to anything else, and a let, alone', async () => {
+        for (const code of [
+            "const load = (p: string) => fetch(p)\nexport const raw = load('../../../../lib/raw')\n",
+            "const load = makeLoader(import.meta.url)\nexport const raw = load('../../../../lib/raw')\n",
+            "const load = other.require\nexport const raw = load('../../../../lib/raw')\n",
+            // Not followed: a let, which could be written again.
+            "let r = require\nexport const raw = r('../../../../lib/raw')\n",
+            // A cycle between a require and the createRequire it is made by (dead code: a TDZ error) ends.
+            "const r = mk(import.meta.url)\nconst { createRequire: mk } = r('node:module')\nexport const raw = r('../../../../lib/raw')\n",
+        ]) {
+            expect(await fired(ROUTE, code), code).toEqual([])
+        }
+    })
+
     it('leaves tests and stories, and modules outside src/ and config/, free to import their helpers', async () => {
         for (const file of [
             `${APP}/src/domain/zz.test.ts`,

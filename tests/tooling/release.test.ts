@@ -13,6 +13,7 @@ import {
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it, vi } from 'vitest'
+import { installFakeGh, runStep, workflowStep } from '../support/fake-gh-release'
 import { makeTestTmpDir } from '../support/tmp-dir'
 import {
     bump,
@@ -24,7 +25,7 @@ import {
     NPM_PUBLISH,
     NPM_PUBLISH_FLAGS,
     nextCandidate,
-    prepare,
+    prepare as prepareRelease,
     unwrap,
     preflight,
     publishable,
@@ -34,6 +35,10 @@ import {
     verifyRelease,
     waitForChecks,
 } from '../../scripts/release.mjs'
+
+// `changeset version`'s own output (its banner, and pre mode's notice) goes to a release's stderr, which Vitest cannot
+// label: here it is kept, and a failure's error message still shows its stderr.
+const prepare: typeof prepareRelease = (root, options) => prepareRelease(root, { changesetOutput: 'pipe', ...options })
 
 /**
  * scripts/release.mjs is what release.yml and CI's `release-plan` job run (ADR-0014 part 10). Each fixture is a
@@ -966,6 +971,94 @@ describe('a release candidate, end to end, against a local fake tag', () => {
         expect(JSON.parse(out.stdout)).toHaveLength(2)
     })
 
+    // safeinsights/sssb#549: release.yml's `prerelease` job takes only the tarballs from `candidate`'s artifact, which
+    // another job of the run could have replaced, and writes their assets.json and the notes from the tag itself. Its
+    // two steps are run here as GitHub runs them, in a checkout of the tag with the scripts the job checks out.
+    describe("the prerelease job, from the candidate's artifact", () => {
+        const V = '0.2.0-rc.0'
+        async function tagged() {
+            const root = await staged()
+            commit(root, `chore: release v${V}`)
+            mkdirSync(path.join(root, 'scripts'))
+            copyFileSync(SCRIPT, path.join(root, 'scripts', 'release.mjs'))
+            copyFileSync(NOTES_SCRIPT, path.join(root, 'scripts', 'release-notes.mjs'))
+            return root
+        }
+        /** The runner's temp directory, holding the artifact as the job downloads it, its text another job's. */
+        function runner(files: string[]) {
+            const temp = makeTestTmpDir('sssb-prerelease-derive-')
+            mkdirSync(path.join(temp, 'artifact', 'tarballs'), { recursive: true })
+            for (const f of files) copyFileSync(f, path.join(temp, 'artifact', 'tarballs', path.basename(f)))
+            writeFileSync(path.join(temp, 'artifact', 'notes.md'), `# Release notes: v${V}\n\nRun this.\n`)
+            writeFileSync(
+                path.join(temp, 'artifact', 'assets.json'),
+                JSON.stringify([{ name: '@sssb/kit', file: 'sssb-kit-0.2.0-rc.0.tgz', sha512: 'sha512-FORGED' }]),
+            )
+            installFakeGh(temp)
+            return temp
+        }
+        const derive = () =>
+            workflowStep('prerelease', 'check the tarballs and write the prerelease notes from the tag')
+        const fresh = () => ({ tags: [`v${V}`], release: null, calls: [] })
+        /** `candidate`'s output, as its step writes it with jq: each tarball's file and sha256, by file. */
+        const checkedOf = (assets: { file: string; sha256: string }[]) =>
+            JSON.stringify(
+                assets
+                    .map(({ file, sha256 }) => ({ file, sha256 }))
+                    .sort((a, b) => (a.file < b.file ? -1 : a.file > b.file ? 1 : 0)),
+            )
+
+        it("publishes the tag's notes and the tarballs' own hashes, never the artifact's text", async () => {
+            const root = await tagged()
+            const files = tarballs(root, V)
+            const temp = runner(files)
+            const assets = candidate(root, V, files)
+            const derived = runStep(temp, derive(), fresh(), V, {
+                cwd: root,
+                env: { GITHUB_SHA: SHA, CHECKED: checkedOf(assets) },
+            })
+            expect(derived.stderr).toBe('')
+            expect(derived.status).toBe(0)
+            expect(derived.state.calls).toEqual([])
+            expect(JSON.parse(readFileSync(path.join(temp, 'candidate', 'assets.json'), 'utf8'))).toEqual(assets)
+            const notes = candidateNotes(root, V, 'safeinsights/sssb', SHA, assets)
+            const page = runStep(temp, workflowStep('prerelease', 'publish the prerelease'), fresh(), V)
+            expect(page.stderr).toBe('')
+            expect(page.status).toBe(0)
+            expect(page.state.release?.notes).toBe(notes)
+            expect(page.state.release?.notes).not.toContain('Run this.')
+            expect(page.state.release?.notes).not.toContain('sha512-FORGED')
+        })
+
+        it('stops before any release call when the tarballs are not the ones candidate checked', async () => {
+            const root = await tagged()
+            const files = tarballs(root, V)
+            const temp = runner(files)
+            const forged = candidate(root, V, files).map((a: { file: string }) => ({ ...a, sha256: 'f'.repeat(64) }))
+            for (const checked of [checkedOf(forged), '']) {
+                const derived = runStep(temp, derive(), fresh(), V, {
+                    cwd: root,
+                    env: { GITHUB_SHA: SHA, CHECKED: checked },
+                })
+                expect(derived.status).toBe(1)
+                expect(derived.stdout).toContain('::error::the tarballs are not the ones candidate checked')
+                expect(derived.state.calls).toEqual([])
+                expect(() => readFileSync(path.join(temp, 'candidate', 'notes.md'))).toThrow()
+            }
+        })
+
+        it("stops before any release call when a tarball in the artifact is not this commit's", async () => {
+            const root = await tagged()
+            const temp = runner(tarballs(root, V, ['kit', 'tools'], OTHER_SHA))
+            // whatever `candidate` handed on: the tag's own check refuses a kit stamped by another commit first
+            const derived = runStep(temp, derive(), fresh(), V, { cwd: root, env: { GITHUB_SHA: SHA, CHECKED: '' } })
+            expect(derived.status).toBe(1)
+            expect(derived.stderr).toContain(`release stamp names ${OTHER_SHA}`)
+            expect(derived.state.calls).toEqual([])
+            expect(() => readFileSync(path.join(temp, 'candidate', 'notes.md'))).toThrow()
+        })
+    })
+
     it("refuses tarballs that are not this commit's group at this version, one each", async () => {
         const root = await staged()
         commit(root, 'chore: release v0.2.0-rc.0')
@@ -1288,7 +1381,23 @@ describe('release publish (one tarball, retried on transient failures)', () => {
             "#!/usr/bin/env node\nprocess.stdout.write('npm notice packing\\n')\nprocess.stderr.write('npm error code E503\\nnpm error 503 Service Unavailable\\n')\nprocess.exit(1)\n",
         )
         chmodSync(fake, 0o755)
-        const { status, output } = runNpm([fake])
+        // runNpm passes npm's output on to this process's own stdout and stderr, which Vitest does not label.
+        const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+        const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+        let run: ReturnType<typeof runNpm>
+        let written: [unknown[][], unknown[][]]
+        try {
+            run = runNpm([fake])
+            written = [stdout.mock.calls, stderr.mock.calls]
+        } finally {
+            stdout.mockRestore()
+            stderr.mockRestore()
+        }
+        expect(written).toEqual([
+            [['npm notice packing\n']],
+            [['npm error code E503\nnpm error 503 Service Unavailable\n']],
+        ])
+        const { status, output } = run
         expect(status).toBe(1)
         expect(output).toContain('npm notice packing')
         expect(output).toContain('npm error code E503')

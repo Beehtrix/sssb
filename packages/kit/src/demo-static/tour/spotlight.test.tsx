@@ -384,6 +384,7 @@ describe('the covered check', () => {
     it('does not count a frame beside the target (its sibling controls stay lit), and does count one over it', () => {
         const row = placed(() => rectOf(100, 0, 300, 1000))
         const frame = document.createElement('iframe')
+        frame.srcdoc = '' // srcdoc: happy-dom refuses to load a frame from a URL (about:blank too), with an unlabelled error
         frame.setAttribute('inert', '')
         frame.getBoundingClientRect = () => rectOf(100, 0, 300, 600)
         row.append(frame)

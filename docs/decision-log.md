@@ -15793,3 +15793,632 @@ safeinsights/sssb#767 and #768. An app reported a miss on Back with the engine's
   the app's motion covers.
 - **Sizes.** The showcase's demo 1,161,552 of 1,194,000 (was 1,159,982, +1,570); the starter's 970,343 of 1,070,000,
   unchanged (it has no tours). Both budgets stand.
+
+## The fences follow a destructured request URL and a require under another name (2026-12-14, `fix/fence-destructured-url-and-require`)
+
+safeinsights/sssb#588 and #589, two holes the int-hardening release review's security reviewer found in
+`@sssb/eslint-plugin`.
+
+- **`sssb/no-raw-request-origin` takes a `url` or `nextUrl` destructured from the request as a source**: from a `const`
+  (or a `let` never written again) whose value is the request, under its own name or another (`{ url: u }`), past a
+  default (`{ url = '' }`), and from a route handler's first parameter (`export function GET({ nextUrl }: NextRequest)`),
+  on the same terms as a named first parameter (a verb the route file exports; not a wrapper's function, not outside a
+  route file). The binding is followed as `const u = request.nextUrl` is: every reference's sinks judged together, so a
+  host written over on one clears them all, and an `href` read off it is followed as a string, not read as its origin.
+  Its clones and copies are judged with it, never as sources of their own (round 1 of the review found
+  `const { nextUrl: n } = request; n.host = publicHost; return NextResponse.redirect(n.clone())` reported). A `nextUrl`
+  destructured in place (`{ nextUrl: { origin } }`) is read for its parts.
+- **A copy, `new URL(it)`, is followed as the same URL, for every source**, as a `clone()` already was, so
+  `const u = request.nextUrl; new URL(u).origin` is now reported. **A clone or a copy is an object of its own**: a host
+  written over on it clears its own sinks, never those of what it was made from (round 2 found
+  `const t = new URL(url); t.host = upstream; …; return NextResponse.redirect(new URL('/done', url))` silenced). That
+  changes a clone's old behaviour too: `const t = u.clone(); t.host = h; return NextResponse.redirect(u)` was silent and
+  is now reported in a route.
+    - Rejected: keeping a copy unfollowed, as the rule's header had it uncaught. A destructured `url` reaches its origin
+      only through `new URL(url)`, so the destructure needed the copy followed, and following it for one source and not
+      for another would leave aliases and destructures disagreeing.
+    - Accepted from round 1: a `let` destructure written again is not followed (base's shorthand `nextUrl` was, since
+      it ignored writes), as no reassigned alias is.
+    - Rejected: treating `nextUrl.href` off a destructured binding as its origin, as `request.nextUrl.href` is. That
+      reading exists for compatibility with the first cut of the rule; a destructure is an alias, and an alias's `href`
+      is followed.
+    - Left uncaught, and named in the rule's header: the rest of a destructure (`{ ...rest } = request; rest.url`), a
+      computed key, a destructuring assignment, and a helper's `({ url }: Request) => …` outside a route handler's
+      parameters.
+- **Every import fence that reads `require(…)` follows a require held under another name**, not only
+  `sssb/no-unfenced-import`: the shared
+  `declarationlessVisitors` (`packages/eslint-plugin/src/import-ban.js`, `isRequireLike`) reads `require`,
+  `module.require(…)`, `createRequire(…)` called in place (also `module.createRequire`, and `createRequire` imported from
+  `module` under another name) and a `const` bound to any of those, through a chain of them. So the vendor ban, the
+  framework/app fence, core's framework ban, the package-edge and path rules, `sssb/public-surface` and
+  `sssb/no-bare-kit-import` see `const load = createRequire(import.meta.url); load('pg')` too, and
+  `sssb/no-path-into-kit`'s module resolvers include `load.resolve(…)`. `sssb/no-dynamic-real-adapter-import` reads
+  `import()` alone, no `require()` at all, and is left as it was (safeinsights/sssb#779).
+    - Left uncaught, and named in `import-ban.js`'s header: a require reached through another object
+      (`require.main.require`, `globalThis.require`, `(0, require)`), and one held by a `let`, a parameter or a property.
+    - Rejected: following the alias in `sssb/no-unfenced-import` alone. A vendor SDK loaded through it is the same slip,
+      and the fences reading one shared notion of "a require" is what keeps them from drifting apart again.
+- **A bare `const r = require` is followed too.** The issue asked whether it is worth it, since it is an evasion and
+  ADR-0012's fences guard against slips, not a hostile author. It costs nothing (the `createRequire` alias needs the
+  same `const` walk) and reports nothing that is not a load. A `let`, a parameter or a property holding a require is not
+  followed: the `const` walk is what the folds in `sssb/no-unfenced-import` already trust.
+    - Rejected: leaving `const r = require` out as outside the threat model. It would make the fence's reach depend on
+      which of two equally short spellings an author picked.
+- **Probes**: eight single-form probes in `packages/eslint-plugin/src/probes.js`, one form to a virtual file, so a rule
+  that stops catching one form fails `sssb check-fences` on its own. Each was seen red with its rule half broken
+  (`isRequestPattern` returning false: the four #588 probes and 21 rule tests; `isRequireLike` knowing only `require`:
+  the four #589 probes and the alias tests in four suites), on the branch's final code, and green again restored.
+- **Review**: two Fable rounds, code only. Round 1 (original work) found the destructured clone false positive (MEDIUM),
+  a `const` holding `createRequire` unfollowed (LOW, fixed), the reassigned `let` and `require.main.require` (LOW,
+  accepted above). Round 2 found only defects in round 1's fixes: the rebased copy (MEDIUM) and a stack overflow on a
+  require/createRequire cycle in dead code (LOW), both fixed; the rounds stopped there.
+
+## Test and build output: each source fixed where it is made (2026-12-14, `chore/quiet-test-output`)
+
+A green CI unit run printed about 480 lines no test labels, and `pnpm jscpd` about 1,960 (safeinsights/sssb#718). Each
+source is fixed where it is made, never by a blanket filter: the test that causes output keeps it, and what a release or
+a deployment prints is unchanged unless it said nothing anyone acts on.
+
+- **`claude plugin validate`'s Advice block is no finding** (safeinsights/sssb#368, #639, #729): `plugin.test.ts` counts
+  a `❯` line only under a heading that is not `Advice`, and its rule is held by cases on fixed output, which run where
+  no `claude` binary is (CI).
+    - **The README does not take the install line the advice asks for**, which is
+      `/plugin install sssb --marketplace safeinsights/sssb`. That line installs the plugin at the marketplace's default
+      branch, unpinned, while `docs/adopting.md` installs it at the commit the workspace's `.claude/settings.json` pins,
+      which `sssb pin` moves with each release and `sssb doctor` compares with the kit's stamp. Rejected: adding it,
+      which would hand a reader a plugin out of step with their kit.
+- **`scripts/release.mjs`'s `prepare` takes `changesetOutput`**: fd 2 in a release, as before; the tests pass `'pipe'`,
+  so Changesets' banner and pre mode's notice stay in the test, and a failure's error message still carries their
+  stderr. Rejected: quieting `changeset version` everywhere, which would change what a release's log says.
+- **`SssbApp` bundles the migrator with esbuild's `logLevel` at `warning`.** Its default printed the bundle's path and
+  size and its time for each bundling, which nothing reads; warnings and errors still print. CDK's own "Bundling asset"
+  line, which it writes itself and offers no switch for, is kept by `sssb-app.test.js`'s hooks, which take that one line
+  and pass any other through, and one test asserts it. Rejected: a construct prop or environment variable to quiet the
+  bundling for tests alone.
+- **The scheduled tick's Lambda logs through a `log` it is handed**, `console.log` by default: it imports `console` from
+  `node:console`, which Vitest's capture does not see, so its retry lines reached the unit log unlabelled.
+- **Tests that wrote to the process directly now capture and assert it**: `runNpm`'s pass-through (`release.test.ts`),
+  ESLint's empty-config process warning (`check-fences.test.ts`, which now reads it as the proof that ESLint met the
+  empty config).
+- **The DOM tests load no frame and no page from a URL.** happy-dom refuses to load a frame with no `src` (about:blank)
+  and logs the refusal outside any test, so the test frames carry `srcdoc=""`; and a `target="_blank"` link the tour
+  driver presses opened a page that fetched `http://localhost:3000/elsewhere`, a request to whatever a developer runs
+  there, which `driver.test.ts` stops with happy-dom's `disableChildPageNavigation` around the press.
+- **The root `package.json` is `"type": "module"`**, as the generated workspace's is: Vite warned, on every Vitest run,
+  that `vitest.config.ts` was ESM loaded as CommonJS. Nothing at the root is CommonJS.
+- **jscpd reports with `console`, not `consoleFull`**, here and in the workspace `@sssb/create` writes: the clone's two
+  places and the summary, without both copies' code on every run, passing or not (1,960 lines to 192 here).
+    - Rejected: the `silent` reporter, which would hide where a duplication is.
+- **Left, and filed:** the apps' `vite.demo.config.ts` warning (the apps are CommonJS-typed packages, and their configs
+  use `__dirname`; safeinsights/sssb#775), Rolldown's `IMPORT_IS_UNDEFINED` for the seam's optional exports the kit
+  reads through a namespace (safeinsights/sssb#774), Turbopack's whole-project trace from `adapters/fake/data-dir.ts`,
+  which the build notes of 2026-11-27 already name (safeinsights/sssb#776), and pnpm's "v10 installation layout"
+  warning in every CI job (safeinsights/sssb#777). **Left as intended:** the fake-adapter banner of an `E2E_BUILD`
+  build (a safety warning, printed each time the build loads `@sssb/kit/adapters/index`, 24 times in the starter's),
+  `sssb doctor`'s and `sssb check-e2e`'s labelled lines, and the coverage summary.
+
+## A session's person is judged only in their session's active org (2026-12-14, `fix/authorize-session-org`)
+
+safeinsights/sssb#377. `authorize(user, orgId, …)` and `abilityActorFromUser(user, orgId)` took the org as an argument
+and the role from the session's active org (`user.orgSlug`), with nothing tying the two together: a route that passed
+an org from the request judged a team's admin as an admin of any team they named. Decisions:
+
+- **Enforced when it runs, by `abilityActorFromUser`** (so both forms, and every builder of a session actor, are
+  covered). The org must be `user.orgSlug` or the id of that org's row in the session's tenant. `authorize` is
+  synchronous and the session carries the org's slug, not its id, so the kit's own lookups (`tenantIdForSlug`,
+  `orgIdForSlug`, `orgIdentityForSlug`, `orgIdentityForId`) note each row they read in an internal module
+  (`packages/kit/src/db/session-org.ts`, no `exports` entry), and an id is accepted only when its noted row has the
+  session's slug and the session's tenant. Anything else is a `ForbiddenError` (403): fail-closed, so an id an app
+  read with its own query is refused too. Every call in both apps and in the kit passes one of the two, but for a
+  person without standing (below).
+  Rejected:
+    - **`abilityActorFromUser` resolving the org itself and taking none** (the issue's first option): the subjects carry
+      rows' ids, so a slug-anchored actor would deny every row; resolving the id needs a lookup, so `authorize` would
+      become async, a change to every call site, and an un-awaited `authorize` is a check that never stops the handler.
+    - **The org's id on `AuthUser`, set by the auth port:** a change to the port's contract, which an app-supplied auth
+      adapter must meet (ADR-0015), and an org read on every request where only routes that authorize need one.
+    - **The scan alone:** the issue asks for a refusal when it runs, and the scan proves the kind of an argument, not
+      its value.
+- **A fact, not a grant.** What the lookups note is "this id is the org with this slug in this tenant", true whoever
+  read it, and checked against the session in hand; a row read again overwrites its note. A slug reused for another
+  org after its row is deleted could leave a stale note that accepts the deleted row's id for the new org's members,
+  which no row then names. Nothing in SSSB renames an org's slug.
+- **No framework path judges a person with standing outside their active org.** Mapped: every route and page of
+  both apps, the kit's handlers (team, personal data and its operators', audit list, people names, person caller) and
+  the fixture pass `user.orgSlug` or the id the kit's lookups resolve for it, but for the personal-data routes' person
+  in no org (round 1, below). Operators act from the staff org, their active org,
+  and reach other orgs through `manageAll`; escalations are answered by the responder's members acting in the
+  responder org; presets ask `defineAbilitiesFor` with an explicit actor at build time and authorize nothing when they
+  run; the Simulator's routes are exempt by the simulated-mode 404; machines and token callers are built from their
+  credential's org (`abilityActorFromService`, `machineActor`, `abilityActorFromCredential`, which reads the person's
+  standing in that org through the auth port: the issue's "separate, named function"). So no new function was needed.
+- **The scan names a request-derived org** ("WHOSE ORG" in `route-scan.ts`): the four-argument `authorize` and
+  `abilityActorFromUser` count only when the org brings in nothing of the request (`clientInput`), reading a call to a
+  function of the route's file by what the call hands it, so a local `scopeOf(user)` passes and `orgOf(request)` does
+  not. Rejected: requiring the org to be spelled `user.orgSlug` or a kit lookup's result, which would refuse the
+  apps' imported scope helpers (`resolveOrgContext`, `requireScope`) and every adopter's like them, while the runtime
+  check already refuses any org that is not the session's.
+- **A minor, Action required,** though no signature changed: an adopter whose route resolves the org id with its own
+  query, or whose tests call `authorize` with an org that is not the test user's `orgSlug` (as the showcase's did), is
+  refused after upgrading.
+- **After review (Fable, round 1).** Route tests that mock the kit's lookups note no row, so their routes answered
+  403: 92 tests in 16 of the apps' files, and 38 in the kit's personal-data handler tests. An adopter's route tests,
+  which the generated app's teach, would do the same. A new published
+  subpath, `@sssb/kit/testing/session-org` (`noteSessionOrg`), notes the row a mocked lookup stands for. Rejected:
+  accepting an id no lookup has read (the attack's id is often one this process never read, so that would refuse only
+  by luck), and detecting a test runner in the kit. App code could call the helper; doing so states a row no database
+  checked, as a cast to `OrgIdentity` would, which is outside ADR-0012's threat model.
+    - **Accepted as a limit:** a route that writes the request into the session's own user
+      (`user.orgSlug = body.orgId`, `Object.assign(user, body)`) is judged by what it wrote, as the scan already says of
+      a write through a property for the actor (#364). Freezing the `AuthUser` the auth port hands out would close it;
+      filed as safeinsights/sssb#773, since it changes the port's output for every adapter.
+    - A slug that is also another org's row id (a slug is free text) no longer passes as the slug when that row has
+      been read. The scan now reads a callback in the org's data flow (`orgs.find((o) => …)`, a `withTenant`
+      callback) with its parameters bound to nothing of the request, judges the org before a later spread
+      (`authorize(user, org, ...rest)`), and stops after ACTOR_STEPS functions read for one org.
+    - **The map above missed one path.** The kit's personal-data routes judge a person in no org (`orgSlug` '') in the
+      tenant's operator org, where their own request is recorded (`requireScope`), which the starter's route test
+      caught. A person without standing (role `none`) is in no org for any rule, the framework's or the app's
+      (`placed` in `@sssb/kit/core/abilities` hands them an org no id equals) and never wields `manageAll`, so the org
+      decides nothing for them: the check binds only a person with standing. Rejected: authorizing that path in ''
+      instead, which changes a kit handler and breaks an app's own route built on `requireScope` the same way.
+- **After review (Fable, round 2).** The no-standing exemption held: `defineAbilitiesFor` reads a person's org only
+  where `placed` is true, and it is false without standing. One defect in round 1's scan fix was taken (a parameter's
+  destructuring defaults and computed keys went unread), and the role is read once in `abilityActorFromUser`. Left,
+  as low: `noteSessionOrg` is not fenced to tests (filed as safeinsights/sssb#782), and a slug that is another org's
+  id is refused only once that org's row has been read in the process. Refusing every uuid-shaped slug instead would
+  throw in `canInActiveOrg` for an org whose slug is one, a page's 500 for its members.
+
+## The framework's erasure notices go out in-app whatever the declaration, and an approval is recorded with its move (2026-12-14, `fix/framework-notices-delivery`)
+
+safeinsights/sssb#568 (with its two comments) and safeinsights/sssb#644. The maintainer's standing word for overnight work:
+decide, record, prefer the reversible choice.
+
+- **Enforced by the fan-out, not a check.** `resolveEnabledChannels` adds `in_app` to the app's channels for the two
+  notices of an erasure that must reach someone, `personal-data.erasure-held` and `personal-data.erasure-stuck`. A
+  `notificationChannels` of `['email']` or `['sms']` can then no longer stop a held erasure being announced (the bell is
+  where a team admin pauses it; the email has no link) or the alarm reaching an operator.
+    - Rejected: a conformance check or `sssb doctor` failure for a declaration without `in_app` while
+      `notifyDuringHold` is not `none`. It would fail an app that delivers its own kinds by email only, and would not
+      cover the alarm, which no policy turns off. Not added beside the fan-out rule either: with the rule, nothing is
+      left for it to catch.
+    - A person's own preferences still turn the held notice off for themselves; nobody's turn off the alarm. Where the
+      app does not declare `in_app`, the grid offers no in-app box, so the held notice's in-app row is then not one a
+      person can turn off from the screen (the second Fable review; left, with safeinsights/sssb#771).
+- **"Reached" is what a channel took.** The fan-out (`notify`) reports the channels due and those it wrote or handed
+  off, and throws an in-app write that failed, after handing off email and SMS. `notifyMember` answers `false` when a
+  notice due to the member could not be delivered (the in-app write or the preferences read failed), and `true` for a
+  member due nothing: their own preferences turned the kind off, or left only email and they have no address.
+  `notifyAdmins` counts the same way. For every kind, not only the two: a producer counting a notice nobody got is wrong
+  for an app's kinds too, and both callers already isolate the throw.
+    - Email to no address is not due (the Fable review): counted as undelivered, an admin who turned the held notice's
+      in-app box off and has no address (an account known by a phone or a username) would fail every run's
+      announcement, so the erasure would never run.
+    - Rejected: changing `notifyMember`'s return to the list of channels. An array is truthy even when empty, so every
+      `if (await notifyMember(...))` in an app would silently read "notified". The channels stay internal.
+    - Email and SMS hand-offs count as taken: in real mode they run after the response, where nothing can report back.
+      The two notices that must reach someone do not depend on them, since their in-app row is due whatever the
+      declaration says, unless a person turned the held notice's in-app off for themselves.
+- **A partial stuck report tells only the rest.** Before notifying, `reportStuckErasure` reads which operators already
+  hold the request's in-app alarm (`notifiedOfRequest`, by the payload's `requestId`) and skips them; the `-stuck` event
+  is still written only once every operator holds it. The notifications table is the record of who was reached, since
+  the alarm's in-app row is now always written.
+    - Rejected: writing `-stuck` once anyone was reached. The operators whose notice failed would never be told.
+    - Matched by the payload's `requestId` in TypeScript, not with `payload ->> 'requestId'`: that is engine SQL, which
+      the database family's fence (`tests/lint/db-family-fence.test.ts`) keeps out of a module like this one.
+    - Rejected: recipient ids in the event's `detail`. That puts operators' ids in an audit row's detail, which their
+      own erasure would then have to find.
+    - Left as it was: the held notice's repair by the run still tells again a recipient told before a failure (the
+      notice carries the restarted hold's end, so a second one is not a plain repeat).
+- **The showcase's preferences route refuses a mandatory kind** with its existing 400 (`invalid-pref`), through
+  `isMandatoryNotificationKind`; the static demo's toggle ignores one. The starter has no such route.
+- **`personal-data.erasure-approved`** is recorded, naming the operator, by the `alongside` of the `requested → held`
+  move in `approveRequest` and in `requestErasure`'s converging branch, together with a missing `-requested` event (which
+  used to be written after the move, in a transaction of its own). `-held` is unchanged: it is still the mark that the
+  hold's notices went out. No app or the fixture used the name; the changeset says SSSB owns it now. The static demo's
+  twin records it too, and the audit list's personal-data group offers it.
+
+## A release rehearsal that did not run is never green, and a release page publishes only the tag's text (2026-12-14, `ci/release-honesty`)
+
+safeinsights/sssb#591, #549 and #753.
+
+- **#591, what was still live.** Since safeinsights/sssb#720 a pull request into an `int-*` branch is not rehearsed,
+  so its base's conflict with `main` no longer reaches it; but the job still went green with nothing rehearsed in three
+  cases: a base that is not `main` (by design since #720, with a summary line), a docs-only pull request, and a commit
+  that conflicts with `main` (a pull request into `main` whose merge commit is older than `main`, or a re-run after
+  `main` moved).
+- **The decision moved to `changes`, and `release-dry-run` is skipped whole.** A new step in `changes` answers
+  `rehearse`, writing its reason to that job's summary; `release-dry-run` needs `changes` and runs unless the answer is
+  the literal `false` (`!cancelled()`, so a failed `changes` rehearses). GitHub shows a job skipped by its `if` as
+  skipped, never as a pass, and the three jobs after it are skipped with it, as before. Once it runs, no step before the
+  cut can skip: it rehearses, says there is nothing to release, or fails.
+    - Rejected: a neutral check run with the reason, which needs `checks: write` on a workflow whose jobs hold only
+      `contents: read` (a write is a decision for review, at the top of `checks.yml`).
+    - Rejected: failing the job on a base that is not `main`, which would put a red check on every pull request into an
+      integration branch for a rehearsal it has no reason to run.
+    - Rejected: a job-level `if` reading `github.base_ref` and `changes`' docs-only answer directly, which skips the
+      same way but leaves no reason anywhere on the run.
+    - Cost: `release-dry-run` starts only once `changes` (a shallow checkout and two scripts) has finished, and it is
+      no longer one of `checks.yml`'s jobs with the docs-only fast path's own step. It is no required check, so its skip blocks nothing; nothing here changes the
+      rulesets.
+- **The three jobs after it require it to have passed** (`needs.release-dry-run.result == 'success'`, and the pack
+  job the lint and unit jobs' results too, under `!cancelled()`). Since `release-dry-run` runs through a failed
+  `changes`, a bare `if`, whose implicit `success()` reads every job upstream (actions/runner#491), would skip them
+  with the cut job green (found in review).
+- **A conflict with `main` fails the job**, with an `::error::` and the reason in the summary. On a pull request into
+  `main` the conflict is the pull request's own (its base is `main`), so the issue's open question, failing a feature
+  pull request for its base's conflict, no longer arises.
+- **#549: `github-release` and `prerelease` take only the bytes they attach from their artifact.** Each checks out the
+  tag's `scripts/release.mjs`, `scripts/release-notes.mjs`, `docs/releases/` and what the checks read
+  (`apps/showcase/package.json`; the fixed group's manifests and `.changeset/config.json`), runs `release.mjs demo` and
+  `release-notes` (or `candidate` and `candidate-notes`) on the downloaded demo (or tarballs), and publishes what those
+  write. The artifact's `notes.md`, `demo.json` and `assets.json` are never read.
+    - Rejected: requiring the artifact's notes to equal the derived ones. An artifact replaced wholesale carries notes
+      as consistent as the attacker likes; equality adds a failure mode and no protection.
+    - Rejected: narrowing what `demo` and `candidate` upload to the bytes alone. It would change `attest`'s download
+      of the candidate's artifact for no gain once the text is never read.
+- **The attached bytes are held to the hashes their checking job hands on** (found in review). `demo` outputs the
+  demo's sha256, and `candidate` each tarball's file and sha256 (`jq -c`, sorted by file), as job outputs, which do not
+  travel in the artifact. The derive step fails on anything else, an empty answer included, before any release call.
+  Before this, the publish step compared the bytes only with hashes its own job had just computed from them.
+    - Left (the issue's open question): what `demo` and `candidate` checked are the files `checks`' run uploaded, so the
+      bytes are only as trusted as that run's artifacts, and the demo is checked only by shape (the showcase's size
+      budget and doctype).
+- **`plan`'s summary names the version only**, and `push` appends the staged notes to its summary once verify-release
+  has reported a pass. This changes the pinned `push` job: `PUSH_JOB_SHA256` is re-reviewed (one `cat` into the step
+  summary, before the token exists).
+- **#753**: the comments in `release.yml`, `.changeset/README.md` and `scripts/release.mjs` say four jobs, on pull
+  requests into `main`, and name `release-dry-run-pack` for the publish dry run; `docs/runbooks/release-app.md` says
+  what a skipped rehearsal shows.
+
+## A Next whose advance loads another document waits for it; an email card shows the whole body (2026-12-15, `fix/tour-advance-move-and-email-card`)
+
+safeinsights/sssb#760, #761 and #785, worked overnight on `int-p2-noise`.
+
+- **#760: a press in a step's `advance` that starts loading another document holds the next step until the page has
+  gone.** The own-move record's `navigate` (`use-tours.tsx`) sees the advance under way (`advanceMoveRef`, by the
+  Next's run token) and marks it moved. Next then waits `OWN_MOVE_UNLOAD_MS` (15 s) before it enters the next step, with
+  the bar still driving, and waits out the guard's prompt if one went up meanwhile. The page that loads enters the step,
+  because the marker Next wrote before the advance names it with no `place`. A page that is still there once the wait
+  is out (a 204, a declined `beforeunload`, an app that intercepts the move) enters the step itself, as before. A
+  download (`downloadRequest`) is no move. A switch that fails after such a press leaves the marker with no `place`.
+    - The issue's open question is answered yes: the outgoing page does not run `goto(idx + 1)` once the advance's own
+      `navigate` is seen. Entered there, the step's script pressed on a page that was leaving (on a server host, a press
+      that changes the world, made again by the page that loads), and once it ended it wrote the leaving page as the
+      marker's `place`. The page that loaded then came up derailed. The lifecycle test shows both: before the fix, the
+      next step's script pressed on the outgoing page, the marker held its URL, and the remount on another URL came up
+      derailed.
+    - **A late move.** A `navigate` the advance's press starts after the advance's script has returned (a handler
+      that awaits a request, then assigns) finds the next step already entered. Until that step's script first
+      presses something, and for 15 s at most (`lateAdvanceRef`), such a move is the advance's: at `pagehide` the
+      marker drops `place` and `ran`, so the page that loads enters the step afresh. A press of the step's own that
+      starts a move is told apart once the press has recorded itself (a microtask later, as #714's record reads it),
+      and stays the step's own move. After the step's first press a late move cannot be told from the step's, and is
+      the step's, as before.
+    - Rejected: the issue's proposed fix alone (flag the move with the marker's step, then drop `place` at `pagehide`).
+      With the hold, no `place` is written on the outgoing page, so there is nothing to drop; for the late move, which
+      the hold cannot see, the drop is what this does.
+    - Accepted: an advance whose move never unloads the page keeps the bar driving, with Next disabled, for 15 s. That is
+      the same wait a script's press on a link already makes.
+- **#785: nothing the engine started sets state once it has unmounted.** The issue's stack is the entry's own end, the
+  `clear` in `goto`'s `finally`, which an entry the unmount cut short runs after teardown: it now does nothing once the
+  engine is gone (`engineMountedRef`). The waits for an unload (the `entering` flag's 15 s clear, #760's wait) are
+  timers the unmount clears, and none is set up after it. The late update was reachable in a browser too, as a silent
+  no-op: React ignores a state update on an unmounted component. After a test file's environment was torn down, the
+  same update read a `window` that was gone. Two tests show it, each red before: an unmount during an entry, and one
+  during the wait for a link's document, each with `window` hidden.
+    - Rejected: flushing timers in the test's teardown. That would fix the test and leave the cause.
+- **#761: the email card's frame grows to the whole body, and a wider layout is scaled to the panel's width.**
+    - The issue asked whether `srcdoc` is same-origin on `file://`. It is not the question: the frame is sandboxed, and
+      a sandbox without `allow-same-origin` gives it an opaque origin on every host, so the card cannot read its
+      document anywhere. That sandbox is deliberate: caught email is untrusted, as the Simulator's mail pane treats it.
+    - So the frame reports its own size, with `sandbox="allow-scripts"`. The frame's document opens with a head of its
+      own, which holds a policy (`default-src 'none'`, scripts only by a nonce, styles, images, fonts and media
+      allowed, no base, no form) and the card's one script. That script posts the body's size, with the nonce, on load
+      and whenever it changes. The email follows. The card takes a report only from its own frame's window and only
+      with the current nonce, a size above 20,000 px taken as 20,000.
+    - The box round the frame grows to the body's height, from the 160 px floor and filling the panel as before, so
+      the panel's own scroll reaches the end. A body laid out wider than its frame keeps that layout, scaled down to the
+      panel's width by a transform. The frame widens to a body that grows wider still at most three times per email:
+      a body that overflows at every width (`width: 100%` and a padding) would otherwise widen it for ever.
+    - `postMessage` works on `file://`: the static demo spec runs there.
+    - **What a frame that runs scripts would do otherwise, and how the card stops it.** The three Fable reviews each
+      found a way for the email's own script to run, by a parse the card did not expect:
+        - A `<meta http-equiv="refresh">`, which the sandbox ignores only while scripts are off, loads a document
+          that carries none of the policy.
+        - A `<noscript>` is read as markup with scripts off (the card's own parse) and as text with them on (the
+          frame), so a refresh can hide in it.
+        - A doctype after a character that is JavaScript's whitespace but HTML's text (a no-break space) is no doctype
+          to the parser, which put the policy in the body, where it does not apply.
+
+        The card now unwraps every `<noscript>` (its content stays, as the frame that ran no script showed it), drops
+        every refresh, and writes the email out again only when it held either. It matches a doctype by HTML's
+        whitespace alone, and gives the policy a head of its own. It then parses the exact document it will frame and
+        frames it with scripts only if that head opens with the policy and the card's script, and the document holds
+        neither a refresh nor a `<noscript>`. Otherwise the email is framed as it came, with no script at all, as before.
+        The scripting flag changes how a parser reads `<noscript>` alone, so a document with none reads the same in the
+        card's parse and the frame's. In Chromium, through the real module, 27 hostile payloads (nested frames, objects,
+        speculation rules, declarative shadow roots, a second policy, MathML and SVG re-parses) loaded no remote document
+        and ran no script of the email's.
+
+    - Accepted: a `<link rel="prefetch">` or `preload` in the email fetches once and runs nothing, as the images and
+      styles the policy allows do. An email's `<noscript>` content shows, as before; an element written out again may
+      lose what a re-parse normalises.
+    - Rejected: `sandbox="allow-same-origin"` without scripts, which would let the card read the height. It puts
+      untrusted email in the app's origin, so its requests to the app carry the session's same-site cookies.
+    - Rejected: CSS `zoom` inside the frame. Its effect on the measured sizes differs between engines; the transform is
+      measured from outside.
+    - Specs, all at the static demo on `file://`:
+        - A 900 px wide, four-screen body is swapped into the frame behind the card's own head, at 390 by 844. Before
+          the fix the frame stayed under 1,000 px tall, and the first row was cut off at the side.
+        - A body that overflows at every width keeps the width it widened to.
+        - The email's own scripts (inline, an attribute, a nested frame, an object), each forging a report with the
+          card's nonce, do not run. That one is red with the policy loosened to `'unsafe-inline'`.
+- **Sizes.** The showcase's demo 1,166,938 of 1,194,000 (was 1,162,039 at 3e34d504, +4,899). The budget stands.
+
+## A redelivered inbound email runs its handler at most once (2026-12-15, `fix/inbound-intake-idempotent`)
+
+safeinsights/sssb#324. A provider redelivers what it thinks failed, and each delivery filed a new row and ran the
+handler again: when intake's recording failed after the handler returned, the rejection became a 503, the route forgot
+the replay token, and Mailgun's retry opened a second ticket. Decided overnight under the maintainer's standing rule;
+reversible (two nullable columns and an index). Three review rounds (Fable) shaped the claim and the in-flight answer.
+
+- **Once this delivery has called the handler, intake never rejects.** A failure to record the outcome is recorded as
+  `intake-threw` when it can be, and logged (`SSSB inbound email: <id> ran its handler, and its outcome could not be
+recorded (<error name>)`, the id and the error's name only, since a handler's message may name the sender) when it
+  cannot; the route answers 200. Failures before the call still reject, so the route's token forgetting (forget on a
+  throw or a 5xx) stays right: the retry is answered from the row whenever a handler was called.
+- **The key is the provider's `Message-Id`, per recipient, as a digest.** `message_key` (migration 0032) is the
+  SHA-256 of the recipient intake files the message under and the trimmed `Message-Id`, unique per tenant.
+    - The recipient is in it because one email addressed to two of a team's intake addresses can reach intake as two
+      deliveries carrying the same `Message-Id`: they are two messages to two handlers, each run once.
+    - Rejected: storing the header itself as `message_id`, as the issue proposed. It is text the sender wrote, which may
+      name their mailbox, so it would be personal data the erasure function (`sssb_erase_person`, replaced whole in
+      0024 and 0028) must unlink. A digest names no one, fits the index whatever its length, and survives the erasure,
+      so a redelivery after one is still known.
+    - Rejected: a key without the recipient. It would take the second recipient's delivery for a redelivery and never
+      run its handler.
+    - The limit: the `Message-Id` is the sender's to write, so a sender who reuses one, or someone who learns one
+      before the message arrives, has the later message to the same address answered as a redelivery and not run. It
+      is a dedupe key, not an identity; the handler's `fromEmail` still rests on DKIM alone.
+- **The handler is called only by the delivery that claims the run.** `handler_started_at` (0032) is stamped by a
+  compare-and-set (`received` and unclaimed) just before the call (`claimInboundRun`). So a `received` row with no
+  claim is one whose handler was never called (its delivery died, or lost the insert's answer, after filing it), and a
+  redelivery runs it; review round 1 found that, without the claim, such a message was failed for a person and never
+  processed. The window left is a claim that commits and is then lost (its answer lost, or the process ended before
+  the call): the handler was not called, and the row ends `outcome-unknown`.
+- **A redelivery that finds a claimed, unrecorded run** answers by the claim's age, against `INBOUND_RUN_IN_FLIGHT_MS`
+  (two minutes: past the 30-second function, with room for clock skew):
+    - younger: `InboundRunInFlightError`, nothing run or recorded, which the route answers 503, so the provider comes
+      back minutes later and finds the outcome recorded or the claim old;
+    - older: the row is failed `outcome-unknown`, with that audit cause, for a person, through a write conditional on
+      the row still being `received`.
+    - Rejected: failing it at once, whatever its age (the first version). A run still going then records its outcome
+      over the mark, leaving two contradictory audit rows and a false failure in between.
+    - Rejected: answering a young claim 200 without a mark. If the run then died, the provider, satisfied, would never
+      come back, and the row would stay `received` with nobody told.
+    - Rejected: running the handler again on any unrecorded row. Safe only for an idempotent handler, and SSSB cannot
+      know which handlers are; a ticket opened twice is worse than one a person reopens by hand.
+    - Left: a 503 that answers the provider's last retry, followed by the claimant dying, leaves the row `received` for
+      good, and a run past two minutes can still be marked while it runs. safeinsights/sssb#791 proposes a tick sweep.
+- **Outcomes decided without the handler are recorded conditionally** (`setInboundStatusIfReceived`): no handler for
+  the address, and `outcome-unknown`. Two deliveries never both record those, so neither writes a second audit row.
+  The handler's own outcome is written unconditionally, over such a mark.
+- **No new idempotency field for handlers.** With a `Message-Id`, a message is one row and at most one run, so
+  `ctx.emailId` is already the per-message key a handler can key a side effect on (documented on `InboundContext`),
+  as a job's `ctx.firstJobId` is.
+    - Rejected: a `ctx.messageId`. It would hand handlers sender-written text to key on, the same for every recipient.
+- **A delivery with no `Message-Id` keeps today's behaviour**: filed, and its handler run, every time. Nothing can
+  tell its redelivery from a new message. The Simulator's compose and the demo presets pass none, so each composed
+  message is new.
+- **`mailgunMessageId(form)`** reads the one `Message-Id` in `message-headers` (name in any case), else a lone
+  `Message-Id` form field, if the form carries one; two, or none, is null. Which of them a live Mailgun route posts is
+  unverified. The cutover row `email-inbound` now checks that a
+  live route's form carries it and that a redelivery answers `duplicate: true`.
+
+## Text on a filled control clears WCAG AA in every theme color (2026-12-15, `fix/theme-primary-contrast`)
+
+safeinsights/sssb#458: `getTenantTheme` fixed `primaryShade: 8` and white text, which is below 4.5:1 on cyan (4.35),
+teal (3.95), orange (3.58), green (3.45), lime (2.93) and yellow (2.48), the generated app's first tenant (teal)
+among them.
+
+- **Mantine's `autoContrast`, with `luminanceThreshold` at the AA crossover for white text** (1.05 / 4.5 - 0.05, about
+  0.1833). A fill at or below it keeps white text, which clears 4.5:1 there; one above it gets black text, whose ratio
+  is above 4.6 there. So every fill gets AA text, and white wherever white passes: the eight colors that passed keep
+  their look, and green, lime, yellow and orange take black text on their shade 8. It reaches Button, Badge,
+  ActionIcon and ThemeIcon through the variant resolver and Checkbox, Radio, Stepper, Pagination, SegmentedControl and
+  Tabs through Mantine's contrast color (`getContrastColor`), primary or named: the static demo's orange badge, white
+  at 3.58, is black at 5.87 now.
+    - Rejected: Mantine's own threshold (0.3), as `preview-row.tsx`'s comment warns. It keeps white on green (3.45) and
+      orange (3.58).
+- **Cyan's and teal's dark end moves one step**: shade 8 is Mantine's 9, with white text (5.59, 5.00), and shade 9,
+  the hover, is that darkened by 0.1, as Mantine darkens a hover of a color outside the palette. Both are just above the
+  threshold at shade 8, so take black text there (4.83, 5.32), and Mantine keeps the text color on hover, where shade
+  9 is too dark for black (3.76, 4.20). Moving the palette rather than the shade keeps
+  `primaryShade` 8 for every color, so a named color's fills do not change with the tenant's primary. As a side
+  effect, cyan and teal as link, outline, light and subtle text now clear 4.5:1 too (5.00 to 6.51).
+    - Rejected: `primaryShade` 7 for those two, with black text (6.12, 6.74; hover 4.83, 5.32). It changes every named
+      color's fill in a cyan or teal theme, fails a named blue's hover there (4.18), and makes cyan and teal links,
+      already failing, worse (3.43, 3.12).
+    - Rejected: `primaryShade` 9 for those two. Mantine's hover for shade 9 is shade 8, white at 4.35 and 3.95.
+    - Rejected: a `variantColorResolver` that picks the hover. It is a function, which a server layout cannot hand to
+      the client `MantineProvider`, so every app's layout would need a client wrapper.
+    - Rejected: limiting the accepted colors. A deployment or a seed that names one would stop building.
+- **Two options Mantine's stylesheet paints white whatever `autoContrast` says** (found in review): a combobox's
+  highlighted option (`Combobox.css`, the primary fill and `color: var(--mantine-color-white)`), which a `Select` shows on
+  its value as it opens and any of SSSB's selects shows under the keyboard, and a cascader's active column option. The theme gives those
+  elements, by each component's theme name and style name, an inline `--mantine-color-white` of
+  `var(--mantine-primary-color-contrast)`, so "white" there is the contrast color `autoContrast` picks. A test reads
+  Mantine's stylesheets for every rule that pairs the primary fill with white text and fails when the theme does not
+  cover each one's class, or misses a Mantine component that renders it.
+    - Rejected: a rule in a stylesheet of SSSB's. The kit ships none, so every app would have to import one.
+- **The test computes what Mantine renders**: `theme-contrast.test.ts` merges each theme as `MantineProvider` does,
+  takes the variant resolver's filled text, background and hover and Mantine's contrast color, resolves them through
+  the CSS variables `defaultCssVariablesResolver` writes, and holds every pair to 4.5:1: the primary for each of the
+  fourteen colors, and every named color in each theme; it also renders a `Select`, `MultiSelect`, `Autocomplete` and
+  `TagsInput` and checks each option carries the remap. Against `primaryShade: 8` alone it fails the six primaries
+  with the issue's ratios; without the palette move it fails cyan and teal on hover; with the threshold at 0.3, green
+  and orange.
+- **Left**: green, lime, yellow and orange as text (a link, an outline, light or subtle button) on white or their own
+  light fill are below 4.5:1 (2.48 to 4.37); no shade of Mantine's palette for them passes on white. SSSB's screens
+  use the primary as text in `Anchor` links and `light` and `subtle` buttons. Filed as safeinsights/sssb#787.
+- **Left**: a color named with its shade (`color="blue.7"`) or as a hex value picks its text from the fill at rest and
+  keeps it on the hover, the next shade or the fill darkened by 0.1, so one just above the threshold can fall under
+  4.5:1 on hover (blue.7 4.18, cyan.7 3.76). SSSB's own screens name only `red.8` that way, 4.51 at rest and 5.46 on
+  hover.
+- **Size**: both static demos grow by 598 bytes (the showcase 1,162,637 of 1,194,000; the starter 971,428 of
+  1,070,000). No budget moves.
+
+## Each notification kind's label and copy are a conformance check (2026-12-15, `feat/conformance-notification-kind-copy`)
+
+safeinsights/sssb#717: an app that registered a notification kind without its preferences label, or without a key its
+`appNotificationCopy` names, passed every gate, while the grid showed the raw key and the bell, the email and the SMS a
+missing message. The new unit check `notification-copy` asks each locale's composed catalog for both.
+
+- **The copy's keys are read by calling the copy function with a stand-in payload** (`standInPayload` in
+  `packages/kit/src/testing/conformance/notification-copy.ts`): every field it is asked for is the stand-in again, which
+  reads as the text `sample`, is `NaN` as a number, can be called, and is no promise. The app declares nothing more.
+    - Rejected: a seam export of sample payloads per kind. It is sound for every branch, but it asks every adopter for a
+      new export to keep a check most copy functions do not need, since the keys rarely depend on the payload.
+    - The limit, said in the guide and the plugin: a copy that picks a key by a payload's value is checked for the
+      branch the stand-in takes (`p.status === 'failed'` is false), and the other branches are the app's own tests'. A
+      copy that throws for the stand-in fails the check by name, and can be opted out of with a reason.
+- **`kindLabelKey` and `kindLabelPath` moved from the grid to `@sssb/kit/core/notifications`**, exported, so the grid and
+  the check call one function. Rejected: a copy of the derivation in the check, which could drift from the screen.
+- **The framework's own kinds are held by the kit's test**, not by the check: their catalog is the kit's, so every app
+  would re-prove the same thing. `notification-copy.test.ts` asks the framework catalog (en and es) for each framework
+  kind's label and copy over every payload that names other keys (a failed job, one that retried, each stuck erasure's
+  cause), typed by kind, so a framework kind added without its payloads fails to compile.
+- **A key is asked for only on the channels the app delivers on** (`copyFieldsFor` over `NOTIFICATION_CHANNELS_IN_USE`),
+  as the fan-out and the static demo ask: the title and body for the bell and email, the subject and the link's label
+  for email, `smsKey` for SMS. Rejected: always all four, which failed an app with no SMS for an `smsKey` nothing ever
+  resolves, with only an opt-out of the whole check, label test included, as its way out (the Fable review).
+- **The stand-in throws after 10,000 reads** (`STAND_IN_READS`): every method on it returns it again, so a copy that
+  loops on one (`while (n.parent) n = n.parent`) would spin synchronously where Vitest's timeout cannot stop it. Now it
+  fails as a copy that threw. An empty string is no message, as the grid would show a blank label for it.
+- **Left, as limits** (the review's LOWs): a key built from a value is asked for as `…sample`, and a copy that
+  destructures an iterable or builds a `Date` from the stand-in throws; the guide says so, and the opt-out with a reason
+  stays the way out. The framework test pins its payloads by kind, so a new branch inside an existing framework kind
+  needs a payload added by hand.
+- **Probes, each seen red then restored:** the fixture's Spanish `kindDocketFlagged` removed (the kit's run of the suite
+  fails the label test); the showcase's English `smsTicketAssigned` removed (its suite fails the copy test); the kit's
+  Spanish `bodyJobFailedAfterAttempts` removed (the framework test fails).
+
+## The remaining personal-data moves commit with their events; the suite's database refuses a nested transaction (2026-12-15, `fix/personal-data-moves-alongside`)
+
+safeinsights/sssb#683, #684, #685 and #547.
+
+- **An export's end commits with its event.** The export run's `cancel` and both its expiries pass the event to the move
+  as `alongside` (through the run's `end` and `update`), and so does an erasure's step 2 (`dropExports`), with the event
+  still recorded as the erasure's (`movedBy`). A move whose event fails is not made: the run fails its step and backs off,
+  and in step 2 that export's copies are left for the step's retry (deleting a still-`done` export's copy would leave it
+  downloadable with nothing behind it). The cleanup run still records an end's missing event, for an end made before this
+  change.
+    - Rejected: keeping the move and having the cleanup run write the missing event. That is what named the person who
+      asked for the copy as having cancelled it, when an operator's erasure had.
+    - From the Fable review: the expiry after `done`, when an erasure started running meanwhile, resets the run's
+      `settled` first, so one whose event fails is backed off rather than left `done` until its 7 days are up; and step 2
+      stops at once on the database being unavailable (#394), rather than asking it again for every other export.
+- **The replay's reopening commits with its `-requested` event**, through `openPersonalDataRequest`'s `alongside`, on a
+  port over that transaction (`portIn`, which `inOneTransaction` now uses too). The issue counts two moves in the replay;
+  read as the reopening, which serves both of its outcomes (`reopened`, and `reconciled`, closed at once), each tested.
+  The close itself records no event, so it has nothing to commit with. The other replay moves already used `withEvent`.
+- **#684's test** starts the second transaction from the test's own code once the first's callback is running. Probed
+  with a driver that refused any request while a connection was held: the new test went red, the existing "concurrent
+  transactions still queue" test stayed green, which is the gap the issue named.
+- **The conformance suite's database** marks each `withTenant` body with the simulated dialect's `insideTransaction`, so
+  a nested one is refused with the same message. The run keeps only a step's code, so the check also records what the
+  app's `precheck` or `erase` hook last threw and adds it to its failure line. Without that, the refusal's text never
+  reached the adopter.
+- **#547** uses `vi.spyOn(Date, 'now')`, not a clock dependency on the run: the tick's drains take no clock, and the
+  deadline checks read `Date.now()` in several places. The test's provider moves the stubbed clock 20 ms per step-3 call
+  and gives each run 100 ms of it, so where the deadline passes no longer depends on the machine's speed.
+    - Measured 2026-12-15 on an 18-core Mac, the test alone 20 times beside 40 CPU-bound processes (load 23 to 91): this
+      version 20 passed; the previous one 14 passed and 6 failed, each with the issue's `expected undefined to be +0`.
+      With 10 such processes (load 20 to 23) both passed 20 of 20. A real 150 ms delay added to the provider's first
+      call fails the previous version every time and leaves this one passing.
+
+## A test that seeds hundreds of invitations writes the fake's store once (2026-12-15, `fix/unit-flake-752`)
+
+`account-methods.test.ts`'s "revokes every pending invitation ... past one page" timed out at 30 s once on CI
+(safeinsights/sssb#752). Its fake half seeded 250 invitations through `fakeAuth.createInvite`, which reads and rewrites
+the whole `invites.json` per invitation: 253 read-modify-write cycles of a growing file, about 6 MB read and 6 MB
+written for one test. On the failing runner the file took 44 s, where it takes 0.29-0.65 s on twelve recent green
+runs, and two other tests that write the fake's files a few times took 3.2 s and 9.8 s; that test, the one with by far
+the most I/O, crossed its limit.
+
+- **The table's world gains `inviteMany`, which writes the fake's store in one write** (as `simulator-admin.test.ts`
+  already writes `invites.json`), and Clerk's world pushes into its in-memory store as `invite` already did. The other
+  invitations in the table still go through `createInvite`. The count stays 250, three of the real adapter's pages of
+  100, which costs the in-memory Clerk nothing. The test's own 30 s timeout is dropped: it now runs under the default.
+    - Rejected: cutting the count to 101, the fewest that cross one page boundary. It would leave 104 seeding writes
+      where 4 do, and lose the full middle page.
+    - Rejected: keeping a longer per-test timeout. The test was not near its limit on any green run; the I/O was the
+      exposure, not the limit.
+    - Rejected: a batch method on the fake adapter. It ships, and nothing but this test needs one.
+
+## The whole-branch review of `int-p2-noise` (2026-12-15, `fix/p2-noise-branch-review`)
+
+Four Fable reviewers read the whole branch against `main` (security; correctness across slices; the adopter surface;
+tests and noise). None found a HIGH. What was fixed, and the calls made:
+
+- **A session's org id is checked against the latest read of its slug** (`packages/kit/src/db/session-org.ts`). The
+  noted facts were keyed by org id and never dropped, so after `app_user` deleted an org and created another under its
+  slug (it holds INSERT and DELETE on `organizations`, migration 0018), or an operator renamed one, the dead org's id
+  still counted for the slug for as long as the process lived. Now the id each slug was last read as is kept by tenant
+  and slug, overwritten on every read and dropped when a lookup by slug finds no row; the session's own route reads its
+  slug before it authorizes, so a stale id stops counting there. A row read under a new slug (renamed) also drops its
+  old slug's entry, so an org that later takes the old slug cannot reach it before that slug is read.
+    - Rejected: dropping the process-wide facts for a per-request record (AsyncLocalStorage). It would make the check
+      deterministic (an id read another way fails every time, not only on a fresh instance), but it changes how every
+      route and test supplies the fact, on the night of the release.
+- **The refusal says why in the server's log when the cause is a row the process never read** (`SSSB authorize:
+refused an org…`, once per tenant or id, at most 100 of each per process; only a value shaped as an org id is
+  written, since anything else a route hands `authorize` may be text a request sent). An app that resolves its org with a query of its
+  own, or caches the kit's lookup across requests (`unstable_cache`, `'use cache'`), passes wherever another request
+  has read the same rows and refuses every person on a fresh instance: an outage that a bare 403 does not explain. The
+  403's body is unchanged. The guide, the changeset and `docs/adopting-reference.md` now say that the tenant id must
+  come from `tenantIdForSlug` too, that the failure can come only on a fresh instance, and to search for such code
+  rather than wait for it.
+    - Checked first, and disproved: that Next's per-layer bundling could give the lookups and `authorize` separate
+      copies of the module. CI's e2e runs a production build served standalone, and it reaches `authorize` with a
+      looked-up id from a route handler (the starter's items, read and write; the showcase's tickets) and from a page
+      (the showcase's ticket page). Neither app has a Server Action.
+- **The inbound redelivery key also takes the claimed sender and the DKIM verdict**
+  (`inboundMessageKey`, `packages/kit/src/inbound-email/intake.ts`). With the recipient and `Message-Id` alone, anyone
+  copied on a message could send a forged copy that reached intake first, and the authenticated message would be
+  answered as its redelivery and never run. A delivery from another sender was likewise answered with the first's
+  outcome. A provider's retry posts the same message, so it keeps its key. Migration 0032 is not released, so no stored
+  key changes.
+    - Rejected: comparing the stored `from_email` on a conflict and treating a mismatch as a new message. It needs a
+      second row under a key the unique index forbids.
+- **The email card writes back no text of the email's doctype** (CodeQL `js/xss-through-dom`, alerts 100 to 102 on the
+  pull request into `main`). When the card rewrote an email (to drop a refresh or unwrap a `<noscript>`), it wrote the
+  parsed doctype's name and identifiers back into the markup it then parsed and framed. Those values cannot close the
+  doctype, so no markup was injected, but the flow was real. A `srcdoc` document is never laid out in quirks mode, so
+  the doctype changes nothing in the frame, and the card now writes `<!DOCTYPE html>` for any doctype. The alerts are
+  fixed at their source, not dismissed.
+- **A lost inbound run is logged** (`SSSB inbound email: <id> ran its handler, and its outcome was never recorded`),
+  once, by the delivery that marks the row `outcome-unknown`. Before, the changeset's "alert on the log line" covered
+  only a recording failure, and the commonest lost run (a function killed mid-handler) left only an audit row.
+- **The email card frames an email holding a declarative shadow root with no script.** The card's own parse keeps
+  `<template shadowrootmode>` inert while the frame attaches it, so the checks never saw its content.
+    - Kept, after weighing it: `sandbox="allow-scripts"` with the policy by nonce, over `sandbox="allow-same-origin"`
+      with no scripts. The security reviewer drove both in Chromium with 30 hostile payloads. The shipped frame ran
+      none of the email's scripts and sent no cookies. The same-origin frame sent every image, stylesheet and nested
+      frame to the app's host with the session's cookies, Strict ones included, and would be one attribute from a
+      full escape.
+- **Changesets:** the fence change is Action `required` (lint that newly fails an app breaks one that does nothing, as
+  the copy check is filed); the inbound one names `insertInboundEmail`'s new argument and answer. The theme change
+  stays Kind and Action `none`, since `.changeset/README.md` pairs them, and its text already says whom it affects.
+- **Tests:** the #760 lifecycle test that jumped fake time once now advances until the wait it needs has registered;
+  the #785 tests assert the state they waited for; the nested-transaction test proves the wait by state.
+- **Left, with issues:**
+    - a slug shaped like another org's id, on a fresh instance (#797);
+    - two tour-card e2e assertions weaker than their titles (#798);
+    - setup hooks timing out on a cold fake database under local load (#796);
+    - `@sssb/kit/testing/session-org` importable outside tests (#782, already filed);
+    - the refusal of preferences for a mandatory kind living in each app's route rather than in `setPref`.
+- **For the release PR into `main`:** no PR on the branch ran the release rehearsal, since each one's base was
+  `int-p2-noise`. The `release-dry-run` jobs on that PR are its first rehearsal of 0.30.0. They are not required
+  checks, so read them before approving.

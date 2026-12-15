@@ -12,6 +12,7 @@ import {
 } from '../core/abilities'
 import { hasStanding } from '../core/roles'
 import type { OrgIdentity } from '../db/org-lookup'
+import { isSessionOrg, unreadSessionOrg } from '../db/session-org'
 import type { AuthPort, AuthUser } from '../ports/auth'
 import { ForbiddenError } from '../ports/errors'
 import type { ServiceIdentity } from '../service-auth/verify'
@@ -31,6 +32,44 @@ import type { ServiceIdentity } from '../service-auth/verify'
  */
 
 /**
+ * What {@link warnUnread} has said, so each is said once per process. Bounded, each cause on its own, since the value a
+ * route hands `authorize` may come from anywhere: junk ids cannot use up what a tenant never read has left.
+ */
+const warned = { 'unread-tenant': new Set<string>(), 'unread-org': new Set<string>() }
+const WARNED_MAX = 100
+/** An org row's id. Only a value of this shape is written to the log: any other may be text a request sent. */
+const ORG_ID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+/**
+ * Says in the server's log why a refusal happened when the cause is that this process never read the session's tenant
+ * or the org id through the kit's lookups: an app that resolves either with a query of its own, or caches a lookup
+ * across requests (`unstable_cache`, `'use cache'`), passes while some other request has read the row and refuses every
+ * person on an instance where none has, which a 403 alone does not explain. The 403's body is the same either way.
+ */
+function warnUnread(user: AuthUser, org: string): void {
+    const cause = unreadSessionOrg(user, org)
+    if (cause === null) return
+    const named = ORG_ID.test(org) ? org.toLowerCase() : null
+    // The tenant is the session's own slug; an org value that is no org id is said once, unnamed.
+    const key = cause === 'unread-tenant' ? user.tenantSlug : (named ?? '')
+    const said = warned[cause]
+    if (said.has(key) || said.size >= WARNED_MAX) return
+    said.add(key)
+    const what =
+        cause === 'unread-tenant'
+            ? `the session's tenant (${user.tenantSlug}) has not been read by tenantIdForSlug in this process`
+            : named === null
+              ? 'it is no org id, and no kit lookup in this process has read it as one'
+              : `no kit lookup in this process has read the org id ${named}`
+    console.warn(
+        `SSSB authorize: refused an org as the session's active org because ${what}. Resolve the tenant and the org on ` +
+            'each request with tenantIdForSlug and orgIdForSlug (@sssb/kit/db/tenant-lookup, @sssb/kit/db/org-lookup): an ' +
+            "id from a query of the app's own, or from a lookup cached across requests (unstable_cache, 'use cache'), " +
+            'is not counted, and passes only where another request has read the same row.',
+    )
+}
+
+/**
  * Lift an AuthUser into the pure ability actor. `manageAll` is derived from the ACTIVE org:
  * acting AS the staff org (`user.orgSlug === staffOrgSlug`) is what wields the cross-org manage-all
  * power — a clean, explicit activation with no per-request membership-list lookup, mirroring how every
@@ -40,18 +79,41 @@ import type { ServiceIdentity } from '../service-auth/verify'
  * passes a uuid activeOrgId (routes) or the slug anchor (canInActiveOrg). NEVER crosses tenants:
  * manageAll only short-circuits the per-subject rules, which are already tenant-bounded, and every
  * product query still runs inside withTenant — see the decision log.
+ *
+ * `activeOrgId` is the session's ACTIVE org, bound to the session (safeinsights/sssb#377): `user.orgSlug` itself, or
+ * the id of that org's row in the session's tenant as the kit's lookups resolve it (`orgIdForSlug`,
+ * `orgIdentityForSlug`, `tenantIdForSlug`, from `@sssb/kit/db/*`, or a helper of the kit's built on them). The role is
+ * the one the person holds in that org, so judging them in any other would carry it there. A person who must be judged
+ * in another org has no session role there: read their standing in it through the auth port
+ * ({@link abilityActorFromCredential} does, for a credential bound to that org).
+ *
+ * @throws ForbiddenError (a 403 through withPortErrors) when `activeOrgId` is anything else: another org's slug or id
+ *   (one the request named, say), or an id no kit lookup resolved, such as one an app read with a query of its own.
+ *   Not for a person without standing (role `none`), whom no rule judges by org: the ability layer places them in no
+ *   org, and they never wield `manageAll`.
  */
 export function abilityActorFromUser(user: AuthUser, activeOrgId: string): AbilityActor {
+    // A person without standing (role `none`, a person in no org among them) is in no org for any rule, whatever org
+    // they are built in (@sssb/kit/core/abilities: `placed`), so for them the org decides nothing. The kit's own
+    // personal-data routes judge a person in no org in the tenant's operator org, where their request is recorded.
+    // Read once, so the role checked is the role the actor carries.
+    const role = user.role
+    if (hasStanding(role) && !isSessionOrg(user, activeOrgId)) {
+        warnUnread(user, activeOrgId)
+        throw new ForbiddenError(
+            `not the session's active org: a person is judged only in the org their session acts in`,
+        )
+    }
     return {
         kind: 'person',
         credential: { kind: 'session', id: null },
         userId: user.id,
-        role: user.role,
+        role,
         restricted: user.restricted,
         activeOrgId,
         // Not for a person without standing (role `none`): a fixed org source places every user of the identity
         // provider in the home org, which may be the staff org. The ability layer refuses it again (defineAbilitiesFor).
-        manageAll: user.orgSlug === staffOrgSlug && hasStanding(user.role),
+        manageAll: user.orgSlug === staffOrgSlug && hasStanding(role),
     }
 }
 
@@ -178,7 +240,8 @@ export function abilityActorFromService(identity: ServiceIdentity): MachineActor
  *   another credential (from {@link abilityActorFromCredential}).
  * - `authorize(user, activeOrgId, action, subject)` — a signed-in person; shorthand for
  *   `authorize(abilityActorFromUser(user, activeOrgId), action, subject)`, and what every session route
- *   calls.
+ *   calls. `activeOrgId` is the session's active org, `user.orgSlug` or the id the kit's lookups resolve for it, and
+ *   any other is refused with the same ForbiddenError (see {@link abilityActorFromUser}).
  */
 export function authorize(actor: Actor, action: AbilityAction, subject: AbilitySubject): void
 export function authorize(user: AuthUser, activeOrgId: string, action: AbilityAction, subject: AbilitySubject): void
