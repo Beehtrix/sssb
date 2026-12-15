@@ -61,7 +61,7 @@ export interface InviteArgs {
     role: Role
 }
 
-/** The world emails `<org>+<handler>@…` — the Simulator's compose-inbound, through the same intake and
+/** The world emails `<tenant>.<org>+<handler>@…` (the org's seed tenant) — the Simulator's compose-inbound, through the same intake and
  *  the same registered handler a real message would reach. With `as`, names the row the handler opened. */
 export interface InboundArgs {
     org: string

@@ -1,4 +1,5 @@
 import { createHash } from 'node:crypto'
+import { authSettings } from '../adapters/auth-tenancy'
 import type { Credential } from '../core/abilities'
 import {
     type InboundReceivedDetail,
@@ -14,7 +15,7 @@ import {
     claimInboundRun,
     type FiledInboundEmail,
     insertInboundEmail,
-    resolveOrgBySlugGlobally,
+    resolveInboundOrg,
     setInboundStatus,
     setInboundStatusIfReceived,
     type ResolvedInboundOrg,
@@ -28,7 +29,7 @@ import { type InboundHandlerResult, inboundHandlers } from './handlers'
  * webhook route (after signature verification) and the fake Simulator "compose inbound" route (simulated-mode
  * gated, no signature — the honest mechanism; it calls this directly rather than spoofing a signature).
  *
- * Pipeline: parse the recipient → resolve the org (and thus tenant) globally → file a 'received' row →
+ * Pipeline: parse the recipient → resolve its tenant, then its org within that tenant → file a 'received' row →
  * run the address's handler inside its tenant → record the final status. The FILE-then-run order keeps
  * the message durable even if the handler throws.
  *
@@ -53,11 +54,15 @@ import { type InboundHandlerResult, inboundHandlers } from './handlers'
  *  - for one claimed longer ago and never recorded, `failed` (`outcome-unknown`), for a person: the handler may have run.
  * A delivery with no `Message-Id` is filed, and its handler run, every time, as before.
  *
- * UNRESOLVED TENANT. If the recipient doesn't parse, or its org slug resolves to zero/multiple orgs,
- * there is no tenant to anchor an RLS row under — the single-domain template has no domain→tenant map —
- * so intake returns an unstored 'unmatched' outcome (the caller still 200s). A real MULTI-domain instance
- * resolves the tenant from the domain and CAN file such a row with org_id NULL (why the column is
- * NULLable). Recorded honestly in the decision log.
+ * UNRESOLVED TENANT. The address names its tenant (`<tenant>.<org>+<handler>@`, @sssb/kit/core/inbound-email), and
+ * the org is looked up in that tenant alone (`resolveInboundOrg`), so mail is never filed with another tenant's team,
+ * nor left unresolved because another tenant holds the slug (safeinsights/sssb#211; a handler's member lookup by slug
+ * is the auth port's own limit, safeinsights/sssb#802). The single-tenant shape (`<org>+<handler>@`) names the tenant a fixed
+ * tenancy configures, else the deployment's only tenant, and nothing once it has two (with a warning in the log). If
+ * the recipient doesn't parse, or names no tenant or team that exists, intake returns an unstored 'unmatched' outcome
+ * (the caller still 200s): it files no row, even for a tenant that exists, since an unknown team's mail belongs to no
+ * one there. `org_id` is NULLable for an event that belongs to a tenant but no team (a deliverability event, when one
+ * is built).
  *
  * SENDER AUTHENTICATION. The provider's webhook signature proves only that the provider posted the message. Who wrote
  * it rests on the provider's DKIM verdict (`IntakeInput.senderVerdict`): the handler's `ctx.fromEmail`, the one address
@@ -76,6 +81,9 @@ import { type InboundHandlerResult, inboundHandlers } from './handlers'
  */
 
 const SYSTEM_ACTOR = 'system:inbound-email'
+
+/** Whether this process has logged an address with no tenant part that named no team (once is enough to act on). */
+let warnedTenantless = false
 
 export interface IntakeInput {
     to: string
@@ -119,17 +127,28 @@ export interface IntakeOutcome {
 
 /**
  * What names one message to one address across deliveries (`inbound_emails.message_key`, migration 0032): the SHA-256,
- * in hex, of the recipient as intake files it and the `Message-Id` trimmed. Null when there is no `Message-Id`. A
- * digest, so the column names no one and fits the index whatever the sender wrote; the recipient is in it because a
- * delivery to each of two intake addresses an email was sent to can carry the same `Message-Id`.
+ * in hex, of the recipient as intake files it, the `Message-Id` trimmed, the sender's address as the message claims it
+ * (normalized, as intake files it) and whether the provider authenticated that sender. Null when there is no
+ * `Message-Id`. A provider's redelivery posts the same message, so it carries the same four. The recipient is in it
+ * because a delivery to each of two intake addresses an email was sent to can carry the same `Message-Id`; the sender
+ * and the verdict because anyone can write a `Message-Id`: a forged copy (unauthenticated) never takes the key of the
+ * authenticated message it copies, so it cannot have that message taken for its redelivery and not run, and a message
+ * from another sender is never answered with a first delivery's outcome.
  *
- * The `Message-Id` is the sender's to write: a sender who reuses one (or someone who learns one before the message
- * arrives) has the later message to the same address taken for a redelivery and not run. Unique per tenant only.
+ * A digest, so the column holds no address and fits the index whatever the sender wrote; it is not salted, so whoever
+ * holds the original email can compute it. A sender who reuses a `Message-Id` (or someone who can send as them) still
+ * has the later message to the same address taken for a redelivery and not run. Unique per tenant only.
  */
-export function inboundMessageKey(toEmail: string, messageId: string | null | undefined): string | null {
+export function inboundMessageKey(
+    toEmail: string,
+    messageId: string | null | undefined,
+    sender: { from: string; authenticated: boolean },
+): string | null {
     const id = messageId?.trim()
     if (!id) return null
-    return createHash('sha256').update(`${toEmail}\n${id}`).digest('hex')
+    return createHash('sha256')
+        .update(`${toEmail}\n${id}\n${sender.from}\n${sender.authenticated ? 'authenticated' : 'unauthenticated'}`)
+        .digest('hex')
 }
 
 /** A redelivery's answer: what its first delivery recorded, the handler not run. */
@@ -223,21 +242,34 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
     if (!parsed) {
         return { stored: false, id: null, status: 'unmatched', handler: null, reason: 'unparseable recipient' }
     }
-    const org = await resolveOrgBySlugGlobally(db, parsed.orgSlug)
+    const { tenancy } = authSettings()
+    const org = await resolveInboundOrg(db, parsed, {
+        fixedTenantSlug: tenancy.kind === 'single' ? tenancy.tenantSlug : null,
+    })
     // The handler's `ctx.org` comes from orgIdentityForSlug, the one producer of an OrgIdentity, inside the
     // tenant just resolved: a second indexed read, so no code here pairs an id with a slug by hand.
     const identity = org ? await orgIdentityForSlug(db, org.tenantId, org.orgSlug) : null
     if (!org || !identity) {
+        if (parsed.tenantSlug === null && !warnedTenantless) {
+            // Said once per process, without the address, since anyone can mail one: an operator who handed out the
+            // single-tenant shape learns that such mail can reach no one (a second tenant, or a team that does not exist).
+            warnedTenantless = true
+            console.warn(
+                'SSSB inbound email: an address with no tenant part (<org>+<handler>@) named no team, because the ' +
+                    'deployment has two or more tenants or the team does not exist; addresses that name the tenant ' +
+                    '(<tenant>.<org>+<handler>@, formatInboundRecipient) reach their team however many tenants there are',
+            )
+        }
         return {
             stored: false,
             id: null,
             status: 'unmatched',
             handler: null,
-            reason: `org not resolved: ${parsed.orgSlug}`,
+            reason: `org not resolved: ${[parsed.tenantSlug, parsed.orgSlug].filter(Boolean).join('.')}`,
         }
     }
 
-    // An own entry only: `<org>+constructor@…` must not find Object.prototype's `constructor`.
+    // An own entry only: `<tenant>.<org>+constructor@…` must not find Object.prototype's `constructor`.
     const handler = Object.hasOwn(inboundHandlers, parsed.handler) ? (inboundHandlers[parsed.handler] ?? null) : null
     const noHandler = {
         update: { status: 'unmatched', handler: null, error: `no handler: ${parsed.handler}` },
@@ -254,7 +286,10 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
         subject,
         bodyText,
         bodyHtml: input.bodyHtml ?? null,
-        messageKey: inboundMessageKey(toEmail, input.messageId),
+        messageKey: inboundMessageKey(toEmail, input.messageId, {
+            from: claimedFrom,
+            authenticated: senderAuthenticated,
+        }),
     })
 
     // Another delivery holds the run (it claimed it) and this one runs nothing. Recorded: answer that. Claimed moments
@@ -272,6 +307,13 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
             { status: 'failed', handler: handlerSlug, error: OUTCOME_UNKNOWN },
             auditReceived(db, org, SYSTEM_ACTOR, { outcome: 'failed', cause: 'outcome-unknown' }),
         )
+        // The run that was lost may have done its work or none of it, and nothing tells a person but the row: say so
+        // where an operator alerts, once (only the delivery that marked it).
+        if (marked.changed) {
+            console.error(
+                `SSSB inbound email: ${row.id} ran its handler, and its outcome was never recorded (outcome-unknown)`,
+            )
+        }
         return redelivered(marked.row, outcomeStatus(marked.row.status))
     }
 

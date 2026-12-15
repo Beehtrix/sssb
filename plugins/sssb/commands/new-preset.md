@@ -56,7 +56,7 @@ are in `@sssb/kit/core/presets`; the reference app's presets are the worked exam
       audit row and the admins' notification. The role must be one an invite may grant (not `admin`), and an
       address can be invited once across the expanded script and must not already be a person.
     - `{ op: 'inbound', as: '<name>', org: '<org slug>', handler: '<handler>', from: '<seed person email>', subject: '…', body: '…' }`:
-      an email to `<org>+<handler>@…` through the real intake and the handler the app registers in
+      an email to `<tenant>.<org>+<handler>@…` (the org's seed tenant) through the real intake and the handler the app registers in
       `src/app-config/inbound-email.ts`. `from` must be a seed person; whether that person may author into the team
       stays the handler's call, so an email the handler refuses is a legitimate thing to show.
     - `{ op: 'flag', flag: '<flag id>', enabled: true }`: a Snapshots feature flag, SSSB's (`demo-banner`,

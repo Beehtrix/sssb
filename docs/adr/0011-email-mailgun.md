@@ -73,3 +73,12 @@ not built: a real instance routes those events to the same webhook seam. It is r
   registry — which is the general rule for any integration that runs both ways.
 - No new vendor SDK was added for inbound; the HMAC is implemented here and cross-checked against
   `node:crypto`.
+
+## Addendum (2026-12-15): the address names its tenant
+
+The address scheme above named a team by its slug alone and resolved the tenant from the team, which let one tenant's
+teams receive or block another's mail, since a slug is unique only within its tenant (safeinsights/sssb#211). The
+address is now `<tenant-slug>.<org-slug>+<handler>@<domain>`: still one domain and one catch-all route, with the
+tenant resolved from the address before the slug is looked up in it. The shape without a tenant part reaches a team
+only while the deployment has one tenant. The "multi-domain instance" this ADR anticipated is not needed for tenant
+isolation. The decision log has the alternatives (a domain per tenant, a global unique slug, tombstones).

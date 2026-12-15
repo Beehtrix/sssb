@@ -1,5 +1,5 @@
 import type { DbPort } from '../ports/db'
-import { noteOrgRow } from './session-org'
+import { noteNoOrgForSlug, noteOrgRow } from './session-org'
 
 /**
  * Resolves an org slug (what sessions carry) to its uuid, scoped to the tenant it belongs to. Reads
@@ -18,6 +18,7 @@ export async function orgIdForSlug(db: DbPort, tenantId: string, orgSlug: string
         .where('slug', '=', orgSlug)
         .executeTakeFirst()
     if (row) noteOrgRow({ id: row.id, tenantId, slug: orgSlug })
+    else noteNoOrgForSlug(tenantId, orgSlug)
     return row?.id ?? null
 }
 
@@ -83,6 +84,7 @@ export async function orgIdentityForSlug(db: DbPort, tenantId: string, orgSlug: 
         .where('slug', '=', orgSlug)
         .executeTakeFirst()
     if (row) noteOrgRow({ id: row.id, tenantId, slug: row.slug })
+    else noteNoOrgForSlug(tenantId, orgSlug)
     return row ? ({ id: row.id, slug: row.slug } as OrgIdentity) : null
 }
 

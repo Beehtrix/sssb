@@ -6,7 +6,7 @@ import { createTicket } from '@/domain/db/tickets'
 import type { TicketStatus } from '@/domain/tickets'
 
 /**
- * The desk's front door: email that becomes work. `<org>+support@domain` opens a ticket in the queue;
+ * The desk's front door: email that becomes work. `<tenant>.<org>+support@domain` opens a ticket in the queue;
  * `<org>+feedback@domain` files one that is already resolved. This is the canonical real feature of the
  * domain — a support desk that cannot be emailed is not a support desk — and it is the same framework
  * intake (@sssb/kit/inbound-email/intake.ts) resolving a handler slug in the registry
@@ -94,11 +94,11 @@ function ticketFromEmail(status: TicketStatus, auditAction: 'ticket.created') {
     }
 }
 
-/** `<org>+support@…` — the queue's front door. The ticket lands OPEN and unassigned. */
+/** `<tenant>.<org>+support@…` — the queue's front door. The ticket lands OPEN and unassigned. */
 export const supportHandler = ticketFromEmail('open', 'ticket.created')
 
 /**
- * `<org>+feedback@…` — the second address, and the reason the registry is a registry. Feedback is worth
+ * `<tenant>.<org>+feedback@…` — the second address, and the reason the registry is a registry. Feedback is worth
  * recording but nobody is waiting on a reply, so the ticket is created already RESOLVED: it never
  * enters the queue, never ages toward the SLA, and never shows up in the digest (which counts only
  * unresolved rows). Same intake, same handler contract, materially different outcome.

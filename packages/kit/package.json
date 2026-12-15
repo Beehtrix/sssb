@@ -1,6 +1,6 @@
 {
     "name": "@sssb/kit",
-    "version": "0.29.1",
+    "version": "0.30.0",
     "license": "MIT",
     "repository": {
         "type": "git",
@@ -227,7 +227,6 @@
         "@aws-sdk/s3-presigned-post": "^3.1179.0",
         "@aws-sdk/s3-request-presigner": "^3.1179.0",
         "@clerk/nextjs": "^7.10.10",
-        "@electric-sql/pglite": "^0.5.11",
         "@formatjs/icu-messageformat-parser": "^3.5.23",
         "@mantine/form": "^9.8.2",
         "@react-email/components": "^1.0.12",
@@ -244,6 +243,7 @@
         "valibot": "^1.5.0"
     },
     "peerDependencies": {
+        "@electric-sql/pglite": "^0.5.11 || ^0.6.0",
         "@mantine/core": "^9.7.3",
         "@types/node": "^26.6.5",
         "@types/react": "~19.3.0",
@@ -267,6 +267,7 @@
         }
     },
     "devDependencies": {
+        "@electric-sql/pglite": "^0.6.3",
         "embedded-postgres": "18.4.0-beta.17",
         "esbuild": "^0.28.2",
         "typescript": "~6.0.3",

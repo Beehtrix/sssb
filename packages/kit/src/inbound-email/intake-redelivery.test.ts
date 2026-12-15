@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest'
+import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 import { DEMO_INBOUND_DOMAIN, formatInboundRecipient, normalizeEmailAddress } from '../core/inbound-email'
 import { DatabaseUnavailableError } from '../ports/errors'
 import type { DbPort } from '../ports/db'
@@ -13,7 +13,12 @@ import type { InboundHandler } from './handlers'
 const SIGNED = { dkimPass: ['example.test'] }
 const ADA = 'ada.keeper@example.test' // seed admin of the `depot` org (tenant `harbor`)
 const SLUG = 'counted'
-const TO = formatInboundRecipient('depot', SLUG, DEMO_INBOUND_DOMAIN)
+const TO = formatInboundRecipient({
+    tenantSlug: 'harbor',
+    orgSlug: 'depot',
+    handler: SLUG,
+    domain: DEMO_INBOUND_DOMAIN,
+})
 
 const tmp = makeTestTmpDir('app-inbound-redelivery-')
 beforeAll(() => {
@@ -115,7 +120,8 @@ async function fileUnclaimed(tenantId: string, to: string, id: string): Promise<
         subject: 's',
         bodyText: 'b',
         bodyHtml: null,
-        messageKey: inboundMessageKey(toEmail, id),
+        // as intake keys a delivery from ADA that the provider authenticated (`SIGNED`)
+        messageKey: inboundMessageKey(toEmail, id, { from: ADA, authenticated: true }),
     })
     if (!filed.filed) throw new Error('the message was already filed')
     return filed.id
@@ -164,7 +170,19 @@ describe('intakeInboundEmail: a redelivered message', () => {
         expect(await trailFor(tenantId, first.id!)).toEqual([])
         // Minutes later, as the provider's retry comes: the run is lost, and a person decides.
         await ageClaim(tenantId, first.id!)
-        const second = await intakeInboundEmail(db, fakeAuth, input)
+        const logged = vi.spyOn(console, 'error').mockImplementation(() => {})
+        let second: Awaited<ReturnType<typeof intakeInboundEmail>>
+        try {
+            second = await intakeInboundEmail(db, fakeAuth, input)
+            // said where an operator alerts, once: only the delivery that marked the row
+            expect(logged.mock.calls.map((call) => String(call[0]))).toEqual([
+                `SSSB inbound email: ${first.id} ran its handler, and its outcome was never recorded (outcome-unknown)`,
+            ])
+            await intakeInboundEmail(db, fakeAuth, input)
+            expect(logged).toHaveBeenCalledTimes(1)
+        } finally {
+            logged.mockRestore()
+        }
         expect(runs).toBe(1)
         expect(second).toMatchObject({ stored: true, id: first.id, status: 'failed', duplicate: true })
 
@@ -228,7 +246,12 @@ describe('intakeInboundEmail: a redelivered message', () => {
         }
         const poison = {
             ...declined,
-            to: formatInboundRecipient('depot', 'counted-too', DEMO_INBOUND_DOMAIN),
+            to: formatInboundRecipient({
+                tenantSlug: 'harbor',
+                orgSlug: 'depot',
+                handler: 'counted-too',
+                domain: DEMO_INBOUND_DOMAIN,
+            }),
             messageId: messageId(),
         }
 
@@ -263,7 +286,12 @@ describe('intakeInboundEmail: a redelivered message', () => {
         const a = await intakeInboundEmail(fakeDb, fakeAuth, { ...base, to: TO })
         const b = await intakeInboundEmail(fakeDb, fakeAuth, {
             ...base,
-            to: formatInboundRecipient('depot', 'counted-too', DEMO_INBOUND_DOMAIN),
+            to: formatInboundRecipient({
+                tenantSlug: 'harbor',
+                orgSlug: 'depot',
+                handler: 'counted-too',
+                domain: DEMO_INBOUND_DOMAIN,
+            }),
         })
         expect(seen).toEqual([SLUG, 'counted-too'])
         expect(a.id).not.toBe(b.id)
@@ -299,17 +327,55 @@ describe('intakeInboundEmail: a redelivered message', () => {
         expect(rows.map((row) => row.message_key)).toEqual([null, null, null, null])
     })
 
-    test('the key is a digest that names no one: the recipient and the Message-Id, trimmed', async () => {
+    test('the key is a digest that holds no address: the recipient, the Message-Id trimmed, the sender and its verdict', async () => {
         const { inboundMessageKey } = await import('./intake')
-        const key = inboundMessageKey(TO, '  <abc@mail.example.test> ')
+        const ada = { from: ADA, authenticated: true }
+        const key = inboundMessageKey(TO, '  <abc@mail.example.test> ', ada)
         expect(key).toMatch(/^[0-9a-f]{64}$/)
-        expect(key).toBe(inboundMessageKey(TO, '<abc@mail.example.test>'))
-        expect(key).not.toBe(inboundMessageKey(TO, '<abd@mail.example.test>'))
+        expect(key).toBe(inboundMessageKey(TO, '<abc@mail.example.test>', ada))
+        expect(key).not.toBe(inboundMessageKey(TO, '<abd@mail.example.test>', ada))
         expect(key).not.toBe(
-            inboundMessageKey(formatInboundRecipient('depot', 'x', DEMO_INBOUND_DOMAIN), '<abc@mail.example.test>'),
+            inboundMessageKey(
+                formatInboundRecipient({
+                    tenantSlug: 'harbor',
+                    orgSlug: 'depot',
+                    handler: 'x',
+                    domain: DEMO_INBOUND_DOMAIN,
+                }),
+                '<abc@mail.example.test>',
+                ada,
+            ),
         )
-        expect(inboundMessageKey(TO, ' ')).toBeNull()
-        expect(inboundMessageKey(TO, null)).toBeNull()
+        // anyone can write a Message-Id: a copy claiming another sender, or one the provider did not authenticate, is
+        // another message
+        expect(key).not.toBe(
+            inboundMessageKey(TO, '<abc@mail.example.test>', { from: 'mallory@example.test', authenticated: true }),
+        )
+        expect(key).not.toBe(inboundMessageKey(TO, '<abc@mail.example.test>', { from: ADA, authenticated: false }))
+        expect(inboundMessageKey(TO, ' ', ada)).toBeNull()
+        expect(inboundMessageKey(TO, null, ada)).toBeNull()
+    })
+
+    // safeinsights/sssb#324's key, reviewed on the integration branch: a recipient copied on a message knows its
+    // Message-Id, and could send a forged copy that reaches intake before the provider delivers the real one.
+    test('a forged copy of a message, filed first, does not keep the authenticated message from running', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { fakeAuth } = await import('../adapters/fake/auth')
+        const { intakeInboundEmail } = await import('./intake')
+        await harbor()
+        const ran: string[] = []
+        await register(SLUG, async (message) => {
+            ran.push(message.bodyText)
+            return { status: 'handled', actorUserId: 'fixture-lead', subjectId: 'docket-1' }
+        })
+        const id = messageId()
+        const forged = { to: TO, from: ADA, senderVerdict: null, subject: 'hi', bodyText: 'forged', messageId: id }
+        const real = { ...forged, senderVerdict: SIGNED, bodyText: 'real' }
+        const first = await intakeInboundEmail(fakeDb, fakeAuth, forged)
+        const second = await intakeInboundEmail(fakeDb, fakeAuth, real)
+        expect(second.duplicate).toBeUndefined()
+        expect(second.id).not.toBe(first.id)
+        expect(ran).toEqual(['forged', 'real'])
     })
 
     test('a redelivery while the first delivery still runs is told to come back, and records nothing', async () => {
@@ -378,7 +444,12 @@ describe('intakeInboundEmail: a redelivered message', () => {
         const { intakeInboundEmail } = await import('./intake')
         const tenantId = await harbor()
 
-        const to = formatInboundRecipient('depot', 'nobody-here', DEMO_INBOUND_DOMAIN)
+        const to = formatInboundRecipient({
+            tenantSlug: 'harbor',
+            orgSlug: 'depot',
+            handler: 'nobody-here',
+            domain: DEMO_INBOUND_DOMAIN,
+        })
         const id = messageId()
         const rowId = await fileUnclaimed(tenantId, to, id)
         const input = { to, from: ADA, senderVerdict: SIGNED, subject: 's', bodyText: 'b', messageId: id }
