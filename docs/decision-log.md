@@ -16356,3 +16356,41 @@ the most I/O, crossed its limit.
     - Rejected: keeping a longer per-test timeout. The test was not near its limit on any green run; the I/O was the
       exposure, not the limit.
     - Rejected: a batch method on the fake adapter. It ships, and nothing but this test needs one.
+
+## A workspace's own packages are fenced by a package preset, whole, with no real adapters (2026-12-15, `feat/fence-workspace-packages`)
+
+safeinsights/sssb#560: `sssb/no-unfenced-import` lets an app's `src/` import a workspace package of the adopter's own by
+its name, and the generated root config gave `packages/*` only the JavaScript and TypeScript recommended rules. A
+package shared by two apps could read `process.env`, take the raw db handle or import a vendor SDK, and a route could
+import it, with lint and `sssb check-fences` green.
+
+- **`configs.package({ root })` in `@sssb/eslint-plugin`, composed by the generated root `eslint.config.mjs` over
+  `packages/*`.** It fences EVERY file of the package but its tests (`*.test.{ts,tsx}`) and stories, not a `src/` and a
+  `config/`: an app is reached through Next's routes, under `src/`, but a package through its `main` or `exports`,
+  which may name any file. `sssb/no-unfenced-import` takes `{ scope: 'package' }` there: the package is the nearest
+  directory with a package.json, all of it fenced, so a path beside it and a module that loads its own test are the
+  findings. The copy rules and Next's are left out: the issue is what reaches a request.
+    - Rejected: the app preset's blocks over `packages/*/src` (the issue's alternative). A package whose entry is
+      `index.ts` at its root, or a `lib/` it exports, would be unfenced where an app imports it.
+- **A package owns no real adapters** (the issue's first open question): the vendor ban holds under its
+  `src/adapters/real/` too. A vendor SDK is wrapped by an app's adapter, behind the app's registry, which picks the fake
+  in simulated mode; a package has no run mode of its own to pick with, and holds the port and the fakes. Conservative:
+  a carve-out added later loosens nothing anyone relies on, and one taken away would break them.
+    - Rejected: a `src/adapters/real/` carve-out as in an app. It would need a registry rule for packages and a
+      `no-run-mode-env` story of its own, for a case no adopter has asked for.
+- **A package takes no lint exceptions**, and its `lint-exceptions.mjs` is refused by name, so it is never silently
+  ignored. What needs the raw db handle stays in an app, named in the app's own file.
+- **`sssb check-fences --packages`, run by `sssb ci lint-typecheck-unit` and the generated `check:fences`** (the
+  issue's second question: check-fences, not doctor). It checks every package pnpm-workspace.yaml names that is not an
+  app (the root's `sssb.apps`, or a package with a `src/app-config`) or inside one (an app's `infra/`, its seam),
+  against `configs.package({ root: <package> })`, through the config that lints it: the same four questions as for an
+  app, with the package's probes. So a package outside `packages/` (a `libs/*`) fails until the root config fences it.
+  In SSSB's own repository (a workspace that holds `@sssb/kit`) the packages are SSSB's, fenced by its own blocks, and
+  none is checked.
+    - Rejected: `sssb doctor` checking that the root config names the preset. Doctor reads files; only ESLint's own
+      effective config shows a later block that switches a fence off for one package.
+    - Rejected: only the packages an app depends on. pnpm links a root dependency where every app resolves it, and a
+      package an app reaches through another package would need the whole graph; every package is simpler and stricter.
+- The generated root takes `@sssb/eslint-plugin` as a devDependency, since its config imports the plugin.
+- Residual, unchanged: a package that imports an APP's unfenced module (its `lib/`) by the app's package name passes
+  `sssb/no-unfenced-import`, which passes every bare specifier that resolves out of the importer.
