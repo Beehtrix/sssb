@@ -16356,3 +16356,32 @@ the most I/O, crossed its limit.
     - Rejected: keeping a longer per-test timeout. The test was not near its limit on any green run; the I/O was the
       exposure, not the limit.
     - Rejected: a batch method on the fake adapter. It ships, and nothing but this test needs one.
+
+## Setting up an app asks a phone holder for a texted code first; only Clerk can stop a stolen session's API call (2026-12-15, `fix/second-factor-enrol-proof`)
+
+safeinsights/sssb#448. A step-up sends a person whose only second factor is a phone to set up an authenticator app.
+Whether Clerk asks them for anything before `createTOTP` was never observed: if it asks for a check, the real adapter
+could answer only with an app or backup code (a dead end); if it asks for nothing, a session alone adds an app that
+then passes a step-up. No live instance was used. Decisions:
+
+- **SSSB's page asks first, every time.** `startAuthenticator` in the real adapter reloads the user, and a person who
+  holds a second factor (a read that fails counts as holding one) passes a fresh `second_factor` check before any
+  secret is created: a code Clerk texts to their phone (`prepareSecondFactorVerification` with `phone_code`, which
+  `@clerk/shared` 4.50.0 types for a session verification), or an app or backup code. Every time, whatever the session's
+  age, as a removal is. Rejected: accepting a second factor passed in the last 10 minutes, as a step-up does. A set-up
+  outlives the session as a removal does, and one text message is the whole cost.
+- **Clerk's own request to reverify `createTOTP` may be answered by text too**, so a phone-only person is never left
+  without a way to set up an app, whatever Clerk asks. Removals, code replacements and step-ups stay app or backup code
+  only: a step-up checks what `requireRecentSecondFactor` reads, and those flows were run live with that rule.
+- **A person with no second factor is asked for nothing new.** They have no factor to prove, and SSSB's step-up guard
+  (`secondFactorCoversPerson`) skips a person it does not cover. A covered person with none is pending, and must enrol
+  from the session they have. Rejected: asking for the password again (a first-factor check), which strands a
+  passwordless account and a pending session that has just signed in.
+- **The limit, and why this is BLOCKED-PARTIAL.** The check runs in SSSB's page. Someone holding the stolen session
+  can call Clerk's Frontend API (`createTOTP`) without the page, and only Clerk can refuse that. Whether it does is the
+  live observation the cutover row `auth-second-factor` now spells out. Rejected: a server-side guard in SSSB, which
+  cannot see Clerk's enrolments as they happen and would need Clerk's webhooks or the authenticator's creation time
+  (`@clerk/backend` 3.33.1's `User` says only `totpEnabled`, with no time).
+- **Simulated mode and the static demo** have no phone factor (safeinsights/sssb#102), and already refuse a set-up to a
+  person who holds an authenticator, the only factor they have, so they need no change. A `phone` proof sent to the
+  Simulator's routes is refused as a malformed body.

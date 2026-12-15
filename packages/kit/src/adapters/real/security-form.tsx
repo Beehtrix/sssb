@@ -23,6 +23,12 @@ import type {
  * - **State** is the Clerk user's `totpEnabled`, a phone number reserved for second factor, and `backupCodeEnabled`,
  *   each only when exactly `true`, through `secondFactorState`.
  * - **Setting up** is `user.createTOTP()` (the secret and its `otpauth://` URI) and then `user.verifyTOTP({ code })`.
+ *   A person who already holds a second factor (a phone, read from the user reloaded; a read that fails counts as one)
+ *   is first asked for a fresh check at `second_factor`, whatever the session's age, as a removal is: a code Clerk texts
+ *   to their phone (`prepareSecondFactorVerification`, `phone_code`), or an authenticator or backup code. So SSSB's page
+ *   never adds an app on a session alone that a later step-up would take (safeinsights/sssb#448). It holds only in this
+ *   page: someone holding the session who calls Clerk's API directly is stopped by Clerk's own reverification of
+ *   `createTOTP`, if Clerk makes one (cutover row `auth-second-factor`).
  *   Clerk is expected to hand back backup codes from `verifyTOTP` only to a person who holds none, so whether the
  *   person holds codes is read from the user, reloaded, before the code is checked (a read that fails counts as
  *   holding them), and again after it when Clerk issued none. A person who holds codes (a set Clerk kept through an
@@ -50,8 +56,11 @@ import type {
  * browser to be offline, as ./sign-in-form.tsx records), so each change is checked on what Clerk answered and, for a
  * removal, on the user read again (`user.reload()`). Nothing here logs a code, a password or a secret.
  *
- * Limits: a check is answered with a password or a code from the app or a backup code. An account Clerk would check
- * only another way (an emailed code, a passkey) is refused (`failed`), never shown Clerk's own modal. Codes owed from a
+ * Limits: a check is answered with a password or a code from the app or a backup code, and a set-up's (its own, and
+ * Clerk's reverification of `createTOTP`) with a texted code too. An account Clerk would check only another way (an
+ * emailed code, a passkey) is refused (`failed`), never shown Clerk's own modal. A removal, a replacement of the codes
+ * and a step-up take no texted code: the step-up's server check reads the session's second factor, which a phone gives
+ * too, but SSSB's step-up asks only for an app's code or a backup code (`requireRecentSecondFactor`'s `enrol`). Codes owed from a
  * set-up live in this screen's memory: a person who leaves the page before they are replaced keeps the old set, unless
  * the removal before already replaced it (above) or Clerk dropped it (cutover row `auth-dev` checks).
  *
