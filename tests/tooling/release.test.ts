@@ -24,7 +24,7 @@ import {
     NPM_PUBLISH,
     NPM_PUBLISH_FLAGS,
     nextCandidate,
-    prepare,
+    prepare as prepareRelease,
     unwrap,
     preflight,
     publishable,
@@ -34,6 +34,10 @@ import {
     verifyRelease,
     waitForChecks,
 } from '../../scripts/release.mjs'
+
+// `changeset version`'s own output (its banner, and pre mode's notice) goes to a release's stderr, which Vitest cannot
+// label: here it is kept, and a failure's error still shows it.
+const prepare: typeof prepareRelease = (root, options) => prepareRelease(root, { changesetOutput: 'pipe', ...options })
 
 /**
  * scripts/release.mjs is what release.yml and CI's `release-plan` job run (ADR-0014 part 10). Each fixture is a
@@ -1288,7 +1292,23 @@ describe('release publish (one tarball, retried on transient failures)', () => {
             "#!/usr/bin/env node\nprocess.stdout.write('npm notice packing\\n')\nprocess.stderr.write('npm error code E503\\nnpm error 503 Service Unavailable\\n')\nprocess.exit(1)\n",
         )
         chmodSync(fake, 0o755)
-        const { status, output } = runNpm([fake])
+        // runNpm passes npm's output on to this process's own stdout and stderr, which Vitest does not label.
+        const stdout = vi.spyOn(process.stdout, 'write').mockReturnValue(true)
+        const stderr = vi.spyOn(process.stderr, 'write').mockReturnValue(true)
+        let run: ReturnType<typeof runNpm>
+        let written: [unknown[][], unknown[][]]
+        try {
+            run = runNpm([fake])
+            written = [stdout.mock.calls, stderr.mock.calls]
+        } finally {
+            stdout.mockRestore()
+            stderr.mockRestore()
+        }
+        expect(written).toEqual([
+            [['npm notice packing\n']],
+            [['npm error code E503\nnpm error 503 Service Unavailable\n']],
+        ])
+        const { status, output } = run
         expect(status).toBe(1)
         expect(output).toContain('npm notice packing')
         expect(output).toContain('npm error code E503')

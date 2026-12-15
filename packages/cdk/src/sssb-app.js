@@ -707,6 +707,9 @@ export class SssbApp extends Construct {
                 // pg's optional native/cloudflare shims must stay external or esbuild chokes
                 externalModules: ['@aws-sdk/*', 'pg-native', 'cloudflare:sockets'],
                 esbuildArgs: { '--alias:@sssb/app-config': migratorSource.seamDir },
+                // Warnings and errors only: at esbuild's default level every synth printed the bundle's path, size and
+                // time, three lines per stack that checked nothing (safeinsights/sssb#718).
+                logLevel: aws_lambda_nodejs.LogLevel.WARNING,
             },
         })
         grantDatabase(migrator)

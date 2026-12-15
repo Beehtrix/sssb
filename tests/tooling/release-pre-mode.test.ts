@@ -3,10 +3,14 @@ import { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync,
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
-import { candidateNotes, check, prepare, publishable, verifyRelease } from '../../scripts/release.mjs'
+import { candidateNotes, check, prepare as prepareRelease, publishable, verifyRelease } from '../../scripts/release.mjs'
 import { lintChangesets, readChangesets, releaseNotes } from '../../scripts/release-notes.mjs'
 import { changesetDir } from '../support/changeset-files'
 import { makeTestTmpDir } from '../support/tmp-dir'
+
+// `changeset version`'s own output (its banner, and pre mode's notice) goes to a release's stderr, which Vitest cannot
+// label: here it is kept, and a failure's error still shows it.
+const prepare: typeof prepareRelease = (root, options) => prepareRelease(root, { changesetOutput: 'pipe', ...options })
 
 /**
  * THE TOOLS THAT READ `.changeset/`, over a tree that has been through a release in pre mode.
