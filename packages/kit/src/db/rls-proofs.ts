@@ -1193,15 +1193,16 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
                 .execute(),
         )
     const sharedKey = 'f'.repeat(64)
-    expect(await fileKeyed(alphaTenantId, hookOrgAlpha!.id, sharedKey)).toHaveLength(1)
-    expect(await fileKeyed(demoTenantId, hookOrgDemo!.id, sharedKey)).toHaveLength(1)
-    expect(await fileKeyed(alphaTenantId, hookOrgAlpha!.id, sharedKey)).toHaveLength(0)
-    expect(await fileKeyed(alphaTenantId, hookOrgAlpha!.id, null)).toHaveLength(1)
-    expect(await fileKeyed(alphaTenantId, hookOrgAlpha!.id, null)).toHaveLength(1)
+    expect((await fileKeyed(alphaTenantId, hookOrgAlpha!.id, sharedKey)).length).toBe(1)
+    expect((await fileKeyed(demoTenantId, hookOrgDemo!.id, sharedKey)).length).toBe(1)
+    expect((await fileKeyed(alphaTenantId, hookOrgAlpha!.id, sharedKey)).length).toBe(0)
+    expect((await fileKeyed(alphaTenantId, hookOrgAlpha!.id, null)).length).toBe(1)
+    expect((await fileKeyed(alphaTenantId, hookOrgAlpha!.id, null)).length).toBe(1)
     const keyedInDemo = await runWithTenant(appDb, demoTenantId, (trx) =>
         trx.selectFrom('inbound_emails').select('tenant_id').where('message_key', '=', sharedKey).execute(),
     )
-    expect(keyedInDemo).toEqual([{ tenant_id: demoTenantId }])
+    expect(keyedInDemo.length).toBe(1)
+    expect(keyedInDemo[0]?.tenant_id).toBe(demoTenantId)
 
     // ---- agreements + agreement_acceptances: TENANT-scoped RLS ----
     //
