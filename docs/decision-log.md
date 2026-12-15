@@ -15865,3 +15865,55 @@ an org from the request judged a team's admin as an admin of any team they named
   as low: `noteSessionOrg` is not fenced to tests (filed as safeinsights/sssb#782), and a slug that is another org's
   id is refused only once that org's row has been read in the process. Refusing every uuid-shaped slug instead would
   throw in `canInActiveOrg` for an org whose slug is one, a page's 500 for its members.
+## A release rehearsal that did not run is never green, and a release page publishes only the tag's text (2026-12-14, `ci/release-honesty`)
+
+safeinsights/sssb#591, #549 and #753.
+
+- **#591, what was still live.** Since safeinsights/sssb#720 a pull request into an `int-*` branch is not rehearsed,
+  so its base's conflict with `main` no longer reaches it; but the job still went green with nothing rehearsed in three
+  cases: a base that is not `main` (by design since #720, with a summary line), a docs-only pull request, and a commit
+  that conflicts with `main` (a pull request into `main` whose merge commit is older than `main`, or a re-run after
+  `main` moved).
+- **The decision moved to `changes`, and `release-dry-run` is skipped whole.** A new step in `changes` answers
+  `rehearse`, writing its reason to that job's summary; `release-dry-run` needs `changes` and runs unless the answer is
+  the literal `false` (`!cancelled()`, so a failed `changes` rehearses). GitHub shows a job skipped by its `if` as
+  skipped, never as a pass, and the three jobs after it are skipped with it, as before. Once it runs, no step before the
+  cut can skip: it rehearses, says there is nothing to release, or fails.
+    - Rejected: a neutral check run with the reason, which needs `checks: write` on a workflow whose jobs hold only
+      `contents: read` (a write is a decision for review, at the top of `checks.yml`).
+    - Rejected: failing the job on a base that is not `main`, which would put a red check on every pull request into an
+      integration branch for a rehearsal it has no reason to run.
+    - Rejected: a job-level `if` reading `github.base_ref` and `changes`' docs-only answer directly, which skips the
+      same way but leaves no reason anywhere on the run.
+    - Cost: `release-dry-run` starts only once `changes` (a shallow checkout and two scripts) has finished, and it is
+      no longer one of `checks.yml`'s jobs with the docs-only fast path's own step. It is no required check, so its skip blocks nothing; nothing here changes the
+      rulesets.
+- **The three jobs after it require it to have passed** (`needs.release-dry-run.result == 'success'`, and the pack
+  job the lint and unit jobs' results too, under `!cancelled()`). Since `release-dry-run` runs through a failed
+  `changes`, a bare `if`, whose implicit `success()` reads every job upstream (actions/runner#491), would skip them
+  with the cut job green (found in review).
+- **A conflict with `main` fails the job**, with an `::error::` and the reason in the summary. On a pull request into
+  `main` the conflict is the pull request's own (its base is `main`), so the issue's open question, failing a feature
+  pull request for its base's conflict, no longer arises.
+- **#549: `github-release` and `prerelease` take only the bytes they attach from their artifact.** Each checks out the
+  tag's `scripts/release.mjs`, `scripts/release-notes.mjs`, `docs/releases/` and what the checks read
+  (`apps/showcase/package.json`; the fixed group's manifests and `.changeset/config.json`), runs `release.mjs demo` and
+  `release-notes` (or `candidate` and `candidate-notes`) on the downloaded demo (or tarballs), and publishes what those
+  write. The artifact's `notes.md`, `demo.json` and `assets.json` are never read.
+    - Rejected: requiring the artifact's notes to equal the derived ones. An artifact replaced wholesale carries notes
+      as consistent as the attacker likes; equality adds a failure mode and no protection.
+    - Rejected: narrowing what `demo` and `candidate` upload to the bytes alone. It would change `attest`'s download
+      of the candidate's artifact for no gain once the text is never read.
+- **The attached bytes are held to the hashes their checking job hands on** (found in review). `demo` outputs the
+  demo's sha256, and `candidate` each tarball's file and sha256 (`jq -c`, sorted by file), as job outputs, which do not
+  travel in the artifact. The derive step fails on anything else, an empty answer included, before any release call.
+  Before this, the publish step compared the bytes only with hashes its own job had just computed from them.
+    - Left (the issue's open question): what `demo` and `candidate` checked are the files `checks`' run uploaded, so the
+      bytes are only as trusted as that run's artifacts, and the demo is checked only by shape (the showcase's size
+      budget and doctype).
+- **`plan`'s summary names the version only**, and `push` appends the staged notes to its summary once verify-release
+  has reported a pass. This changes the pinned `push` job: `PUSH_JOB_SHA256` is re-reviewed (one `cat` into the step
+  summary, before the token exists).
+- **#753**: the comments in `release.yml`, `.changeset/README.md` and `scripts/release.mjs` say four jobs, on pull
+  requests into `main`, and name `release-dry-run-pack` for the publish dry run; `docs/runbooks/release-app.md` says
+  what a skipped rehearsal shows.
