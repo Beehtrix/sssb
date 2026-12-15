@@ -16357,6 +16357,45 @@ the most I/O, crossed its limit.
       exposure, not the limit.
     - Rejected: a batch method on the fake adapter. It ships, and nothing but this test needs one.
 
+## A CodeBuild job build boots without the server's secrets (2026-12-15, `fix/job-runner-no-erasure-key`)
+
+safeinsights/sssb#405. The owner decided on 2026-12-15 that the job runner boots without `ERASURE_LOG_KEY`, and the key
+stays readable by the server's role alone.
+
+- **A job build is told by its `JOB_COMPLETION_TOKEN`** (`isJobBuild`, `packages/kit/src/service-auth/job-completion.ts`):
+  the CodeBuild runner hands every build it starts that override, and the server never holds one. In a job build, and
+  only where the jobs runner is `codebuild` (round 1 of the review: a token under another runner waives nothing),
+  `assertRealEnv` does not require the erasure log's key, and the server keeps its boot check: a misconfigured server
+  still refuses to start, rather than failing on its first erasure.
+    - Rejected: making the key lazy everywhere, with no boot check. A server missing its key would start quietly and
+      fail an erasure days later.
+    - Rejected: a switch of its own (`SSSB_JOB_BUILD=1`) on the build project. Every build already carries the token,
+      and a switch could be forgotten, which leaves the build unable to boot, the bug this closes.
+- **`WEBHOOK_SECRET` is waived in a job build too.** The issue named only the key, but #329 had already taken
+  `WEBHOOK_SECRET` out of the build project's environment (`docs/adopting-reference.md`, "Remove `WEBHOOK_SECRET` from
+  the build project's environment"), while the registry still required it at boot: waiving the key alone would have left
+  a build that boots the registry failing on the secret. The CodeBuild port is built without it in a build (a blank
+  one counts as none, as the boot check reads it), and its `start` marks the job's row `refused` and throws, saying a
+  build starts no build: the sweep then fails the job after five minutes, as one CodeBuild refused, never the hour a
+  `starting` row waits (round 1 of the review).
+    - Rejected: leaving `WEBHOOK_SECRET` required, which keeps #405's own "Done when" (a runner that boots) false.
+- **What a build that reaches either anyway gets**: the key's reader rejects with a message naming the job build and
+  this issue, and the CodeBuild port's `start` marks the row and throws before calling CodeBuild. A key handed to a
+  build is still read, and a weak one still refused at boot.
+- **No job path reaches the log**, pinned by `packages/kit/src/jobs/no-erasure-log.test.ts`: a handler's context has no
+  erasure log, and esbuild's bundle of the runner, SSSB's job kinds, the real runners and the fixture's handlers reaches
+  neither `server-lib/erasure-log`, the personal-data service, the scheduled tick nor the adapter registry. Seen red with
+  a re-export of `erasureLog` added to `jobs/digest-email.ts`.
+- **The deployment check is unchanged**: it already accepts a read of the key on the server's role alone. A test now
+  holds the runner's shape: a CodeBuild project on a role of its own that reads only the cluster's secret passes, and
+  the same project granted the key is refused.
+- **Left, filed**: a job's `ctx.storage` is the whole bucket, so a build can delete an erasure log entry without the key
+  (safeinsights/sssb#808).
+- **Review**: two Fable rounds, code only. Round 1 (original work): a submit from inside a build left its row `starting`
+  for an hour (fixed: marked `refused`); the token waived the secrets under any jobs runner (fixed: `codebuild` only);
+  the bucket reach above (filed). Round 2 (round 1's fixes only): a blank `WEBHOOK_SECRET` still started a build
+  (fixed). The rounds stopped there.
+
 ## The server's placeholder has a fixed S3 key, and the cluster forces TLS in a group of its own (2026-12-15, `fix/cdk-placeholder-and-force-ssl`)
 
 safeinsights/sssb#334: a release that changed a byte of `SssbApp`'s server placeholder changed the template's `Server`
