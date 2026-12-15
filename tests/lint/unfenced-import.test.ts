@@ -157,6 +157,14 @@ describe(RULE, () => {
         ['a const bound to require', "const r = require\nexport const raw = r('../../../../lib/raw')\n"],
         ['module.require()', "export const raw = module.require('../../../../lib/raw')\n"],
         [
+            'createRequire held by a const',
+            "import { createRequire } from 'node:module'\nconst mk = createRequire\nconst load = mk(import.meta.url)\nexport const raw = load('../../../../lib/raw')\n",
+        ],
+        [
+            'createRequire destructured from require()',
+            "const { createRequire: mk } = require('node:module')\nexport const raw = mk(__filename)('../../../../lib/raw')\n",
+        ],
+        [
             'a const bound to module.createRequire(…), through as',
             "import module from 'node:module'\nconst load = module.createRequire(import.meta.url) as NodeJS.Require\nexport const raw = load!('../../../../lib/raw')\n",
         ],

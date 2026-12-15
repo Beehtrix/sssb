@@ -331,6 +331,11 @@ tsRuleTester.run('sssb/no-raw-request-origin, followed', sssb.rules['no-raw-requ
             'const { nextUrl } = request; const u = nextUrl.clone(); u.host = publicHost; return NextResponse.redirect(u)',
             "const { nextUrl: n } = request; n.host = publicHost; n.pathname = '/x'; return NextResponse.redirect(n)",
             'let { url } = request; url = publicOrigin(request); return new URL(url).origin',
+            // Round 1's review: a clone or a copy of a destructured binding is judged with the binding, as an alias's is.
+            'const { nextUrl: n } = request; n.host = publicHost; return NextResponse.redirect(n.clone())',
+            'const { nextUrl: n } = request; n.host = publicHost; return NextResponse.redirect(new URL(n))',
+            'const { nextUrl } = request; nextUrl.host = publicHost; return NextResponse.redirect(nextUrl.clone())',
+            'const { nextUrl: n } = request; const key = n.clone().href; return cache.get(key)',
             'console.log(((({ url }) => url) as any)(request))',
         ].map((code) => ({ code: inFunction(code), filename: ROUTE })),
         { code: 'export function helper({ url }: Request) { return new URL(url).origin }', filename: ROUTE },
@@ -443,6 +448,10 @@ tsRuleTester.run('sssb/no-raw-request-origin, followed', sssb.rules['no-raw-requ
             'const { nextUrl: { origin } } = request; return origin',
             'const { nextUrl: { host: h } = fallback } = request; return h',
             'const { nextUrl } = request; const { hostname } = nextUrl; return hostname',
+            'const { nextUrl: n } = request; return NextResponse.redirect(new URL(n))',
+            'const { url } = request; const copy = new URL(url); return copy.host',
+            // A copy of an alias is the same URL again.
+            'const u = request.nextUrl; return new URL(u).origin',
         ].map((code) => ({ code: inFunction(code), filename: ROUTE, errors: [{ messageId: 'origin' as const }] })),
         // ... and a route handler's first parameter destructured the same way.
         ...[
