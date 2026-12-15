@@ -235,7 +235,7 @@ export async function askForErasure(
 export async function askForErasureWithoutAccount(
     user: AuthUser,
     scope: { tenantId: string; orgId: string },
-    input: { emails: readonly string[]; subjectUserId?: string | undefined; reason: string },
+    input: { emails: readonly string[]; reason: string },
 ): Promise<Response> {
     await stepUpForPersonalData(user)
     try {

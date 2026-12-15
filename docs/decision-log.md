@@ -16363,10 +16363,20 @@ safeinsights/sssb#400, which the maintainer accepted on 2026-12-15. The open que
 
 - **`requestErasureWithoutAccount`, a function of its own**, beside `requestErasure`, rather than a flag on it: the
   normal path keeps refusing a person the provider cannot find, so a mistyped id never silently becomes a stand-in. It
-  opens the erasure by the addresses given (and an id, where the operator knows the one the app's rows hold, for an
-  account deleted at the provider), held for `holdDays` like any operator's, its `-requested` event (`account: 'none'`
-  and the reason) committed with it. Refused (409) where the provider holds an account in the tenant for the id or any
-  address: that person is erased by their account, which also takes every address the account has.
+  opens the erasure by the addresses given, held for `holdDays` like any operator's, its `-requested` event
+  (`account: 'none'` and the reason) committed with it. Refused (409) where the provider holds an account in the tenant
+  for any address: that person is erased by their account, which also takes every address the account has.
+- **By address only, never by an id** (the second Fable review). The issue asked for "by address (or by id)"; a given
+  id was built and then taken out. The erasers match an id against records as well as people (`audit_events.subject_id`,
+  an app column with `match: id`), so an id the provider does not vouch for could pseudonymise a ticket's trail; an id
+  with a colon is one the erasers refuse, so its request would fail at step 4 on every run, past where it can be
+  cancelled; a minted id would erase kept evidence again; and an account that comes into the tenant during the hold
+  would get the full run under `account: 'none'`. Each has a guard, but together they say an id needs evidence that it
+  was a person's, which is safeinsights/sssb#804 to design. The screen only ever sent an address.
+- **A stand-in erasure whose addresses all went to an account before it ran is blocked** (`account-exists`, not a
+  failure code, so never reported stuck), its addresses kept and nothing erased, rather than finishing `done` having
+  erased nothing (an invitee who signed up during the hold). An operator cancels it and erases the person by their
+  account.
 - **A stand-in id, `no-account-<uuid>`, where no id is given**, as the replay's `replay-<token>`. The run never asks the
   provider about such an id: no team removal, no account lookup or deletion (`-erased` records `account: absent`). It
   still revokes each address's invitations in every team, since a pending invitee's invitation is the provider's copy of
@@ -16382,12 +16392,9 @@ safeinsights/sssb#400, which the maintainer accepted on 2026-12-15. The open que
   erasures with no cap (`openErasures`), matched in TypeScript: an array overlap in SQL is engine SQL, which the
   database family's fence keeps out. Two operators at once can still open two (no index covers a stand-in); both run,
   and erasing twice is harmless.
-- **From the Fable review**, also: a given id is refused when SSSB minted it (`erased:`, `replay-`, `no-account-`),
-  which would erase an erased person's kept evidence again under a new pseudonym, and when the person is still in one of
-  the tenant's teams at the provider (an account whose tenant claim was never written: `findAccount` does not place it
-  in the tenant, but the run's team removal would reach it). `requestErasure` refuses an account whose id has the
-  reserved form. The route checks an address in full (400, not the service's 403), and the screen names the address it
-  erases and offers no earlier one while a new search is unanswered.
+- **From the Fable reviews**, also: `requestErasure` refuses an account whose id has the reserved form. The route checks
+  an address in full (400, not the service's 403), and the screen names the address it erases, offers no earlier one
+  while a new search is unanswered, and asks for the reason again for each address.
     - Left, filed as safeinsights/sssb#800: the same unclaimed account found by address only. The port has no lookup
       of an account outside the tenant's claim by address, so the erasure goes ahead by address and the provider
       membership stays.

@@ -549,7 +549,7 @@ describe('a handler mounted under another verb refuses with 405', () => {
 
 // An operator erases a person the identity provider does not hold (safeinsights/sssb#400).
 describe('eraseWithoutAccountPOST', () => {
-    it('opens it for an operator, by address or by id, with the reason', async () => {
+    it('opens it for an operator, by address, with the reason', async () => {
         expect((await eraseWithout()).status).toBe(200)
         expect(h.requestErasureWithoutAccount).toHaveBeenLastCalledWith(
             expect.anything(),
@@ -560,20 +560,15 @@ describe('eraseWithoutAccountPOST', () => {
                 orgId: 'org-steward',
             }),
         )
-        expect((await eraseWithout({ userId: ' fixture-gone ', reason: 'account-deleted' })).status).toBe(200)
-        expect(h.requestErasureWithoutAccount).toHaveBeenLastCalledWith(
-            expect.anything(),
-            expect.objectContaining({ emails: [], subjectUserId: 'fixture-gone', reason: 'account-deleted' }),
-        )
     })
 
     it.each([
         ['no reason', { email: 'outside@example.test' }],
         ['a reason not on the list', { email: 'outside@example.test', reason: 'because' }],
         ['nothing to erase by', { reason: 'other' }],
+        ['an id instead of an address', { userId: 'fixture-gone', reason: 'account-deleted' }],
         ['an address that is not one', { email: 'outside', reason: 'other' }],
         ['an address with a space in it', { email: 'a@b c', reason: 'other' }],
-        ['an id that is not text', { userId: 7, reason: 'other' }],
     ])('answers 400 to %s, and opens nothing', async (_n, body) => {
         expect((await eraseWithout(body)).status).toBe(400)
         expect(h.requestErasureWithoutAccount).not.toHaveBeenCalled()

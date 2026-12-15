@@ -2555,7 +2555,7 @@ describe("the person's addresses at run time", () => {
 // id, the run asking the provider nothing about that id and still revoking the address's invitations.
 describe('an erasure of a person the identity provider does not hold', () => {
     const zero = withPolicy({ holdDays: 0 })
-    const eraseWithout = (emails: string[], reason = 'invitee', extra: { subjectUserId?: string } = {}) =>
+    const eraseWithout = (emails: string[], reason = 'invitee') =>
         requestErasureWithoutAccount(deps(zero), {
             tenantId: harbor,
             orgId: orgs['steward']!,
@@ -2563,7 +2563,6 @@ describe('an erasure of a person the identity provider does not hold', () => {
             emails,
             reason,
             now: T0,
-            ...extra,
         })
     const runToDone = async (requestId: string) => {
         expect((await runPersonalDataRequest(port, harbor, requestId, deps(zero), T0)).outcome).toBe('settling')
@@ -2635,42 +2634,14 @@ describe('an erasure of a person the identity provider does not hold', () => {
         expect(left).toEqual([])
     })
 
-    it('is refused where the provider holds the person, by an address or by the id: they are erased by their account', async () => {
+    it('is refused where the provider holds the person by any of the addresses: they are erased by their account', async () => {
         const held = `p${counter}@example.test`
         await expect(eraseWithout([held])).rejects.toBeInstanceOf(PreconditionFailedError)
-        await expect(
-            eraseWithout(['nobody-400@example.test'], 'other', { subjectUserId: person }),
-        ).rejects.toBeInstanceOf(PreconditionFailedError)
+        await expect(eraseWithout(['nobody-400@example.test', held])).rejects.toBeInstanceOf(PreconditionFailedError)
         const opened = (
             await db.selectFrom('personal_data_requests').select(['subject_emails', 'requested_by']).execute()
         ).filter((row) => row.requested_by === OPERATOR.userId && (row.subject_emails ?? []).includes(held))
         expect(opened).toEqual([])
-    })
-
-    it('takes the id the app holds a deleted account by, and converges on an open erasure of the same address', async () => {
-        const gone = 'gone-400@example.test'
-        const { request } = await eraseWithout([gone], 'account-deleted', { subjectUserId: 'fixture-deleted-400' })
-        expect(request.subjectUserId).toBe('fixture-deleted-400')
-        // The same id again converges on it (the open index); the address alone is not taken for it.
-        const again = await eraseWithout([gone], 'account-deleted', { subjectUserId: 'fixture-deleted-400' })
-        expect(again).toEqual({ request, created: false })
-        await expect(eraseWithout([gone], 'account-deleted')).rejects.toBeInstanceOf(PreconditionFailedError)
-        expect(
-            (await auditRows(request.id)).filter((row) => row.action === 'personal-data.erasure-requested'),
-        ).toHaveLength(1)
-    })
-
-    it('refuses an id SSSB minted (a pseudonym, a stand-in), and one still in a team of the tenant', async () => {
-        for (const minted of ['erased:00000000-0000-4000-8000-000000000000', 'replay-x', 'no-account-x']) {
-            await expect(eraseWithout([], 'other', { subjectUserId: minted }), minted).rejects.toBeInstanceOf(
-                ForbiddenError,
-            )
-        }
-        // The provider finds no account for it in the tenant, but it is in depot: the run's team removal would reach it.
-        expect(auth.accounts.has('fixture-crew')).toBe(false)
-        await expect(
-            eraseWithout(['crew-400@example.test'], 'account-deleted', { subjectUserId: 'fixture-crew' }),
-        ).rejects.toBeInstanceOf(PreconditionFailedError)
     })
 
     it("refuses an address someone else's open erasure holds, and converges only on one without an account holding them all", async () => {
@@ -2704,8 +2675,27 @@ describe('an erasure of a person the identity provider does not hold', () => {
         await expect(eraseWithout(['not an address'])).rejects.toBeInstanceOf(ForbiddenError)
         await expect(eraseWithout(['a@b c'])).rejects.toBeInstanceOf(ForbiddenError)
         await expect(eraseWithout([])).rejects.toBeInstanceOf(ForbiddenError)
-        await expect(eraseWithout([], 'other', { subjectUserId: 'no-account-x' })).rejects.toBeInstanceOf(
-            ForbiddenError,
-        )
+    })
+
+    // An invitee who signed up during the hold: their address is now an account's, so the stand-in would erase nothing
+    // and finish, telling the operator the person is gone (the second Fable review).
+    it('is blocked, nothing erased, when an account comes to hold every address before it runs', async () => {
+        const late = 'late-400@example.test'
+        await db
+            .insertInto('inbound_emails')
+            .values({ tenant_id: harbor, org_id: orgs['depot']!, from_email: late, to_email: 'desk@example.test' })
+            .execute()
+        const { request } = await eraseWithout([late], 'invitee')
+        auth.accounts.set('fixture-signed-up-400', { id: 'fixture-signed-up-400', name: 'Late', emails: [late] })
+        expect(await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)).toEqual({
+            outcome: 'blocked',
+            reason: 'account-exists',
+        })
+        expect(await reread(request.id)).toMatchObject({ state: 'blocked', subjectEmails: [late] })
+        const kept = await db.selectFrom('inbound_emails').select('from_email').where('from_email', '=', late).execute()
+        expect(kept).toEqual([{ from_email: late }])
+        // An operator cancels it, and erases the person by their account.
+        await cancelRequest(deps(), { tenantId: harbor, requestId: request.id, actor: OPERATOR })
+        expect((await reread(request.id)).state).toBe('cancelled')
     })
 })

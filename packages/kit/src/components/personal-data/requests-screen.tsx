@@ -162,6 +162,7 @@ function FindPerson({
                     const address = email.trim()
                     // Until this search answers, no earlier one's address is offered for erasure.
                     setSearched('')
+                    setNoAccountReason(null)
                     setConfirmingNoAccount(false)
                     void run(
                         () => onFind(address),

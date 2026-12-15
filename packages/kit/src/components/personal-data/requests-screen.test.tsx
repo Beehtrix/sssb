@@ -154,6 +154,23 @@ describe('PersonalDataRequestsScreen: find a person', () => {
         expect(screen.get('personal-data-find-no-account')).toBeNull()
     })
 
+    it("asks for the reason again for each address searched: one address's reason is never another's", async () => {
+        const onRequestEraseWithoutAccount = vi.fn<(email: string, reason: string) => Promise<void>>(() =>
+            Promise.resolve(),
+        )
+        const screen = await mount({ found: 'not-found', onRequestEraseWithoutAccount })
+        await screen.type('personal-data-find-input', 'first@example.test')
+        await screen.click('personal-data-find-submit')
+        await screen.choose(
+            enFramework.personalDataRequests.noAccountReasons.invitee,
+            'personal-data-find-no-account-reason',
+        )
+        expect(screen.get<HTMLButtonElement>('personal-data-find-no-account-erase')!.disabled).toBe(false)
+        await screen.type('personal-data-find-input', 'second@example.test')
+        await screen.click('personal-data-find-submit')
+        expect(screen.get<HTMLButtonElement>('personal-data-find-no-account-erase')!.disabled).toBe(true)
+    })
+
     it('offers nothing for an address nobody has where the glue does not pass the call', async () => {
         const screen = await mount({ found: 'not-found' })
         await screen.type('personal-data-find-input', 'outside@example.test')
