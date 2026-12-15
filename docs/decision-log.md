@@ -16372,16 +16372,17 @@ then passes a step-up. No live instance was used. Decisions:
   outlives the session as a removal does, and one text message is the whole cost.
 - **Clerk's own request to reverify `createTOTP` may be answered by text too**, so a phone-only person is never left
   without a way to set up an app, whatever Clerk asks. Removals, code replacements and step-ups stay app or backup code
-  only: a step-up checks what `requireRecentSecondFactor` reads, and those flows were run live with that rule.
+  only: a step-up checks what `requireRecentSecondFactor` reads, and removals and step-ups were run live with that rule
+  (cutover row `auth-second-factor`).
 - **A person with no second factor is asked for nothing new.** They have no factor to prove, and SSSB's step-up guard
-  (`secondFactorCoversPerson`) skips a person it does not cover. A covered person with none is pending, and must enrol
+  (`secondFactorCoversPerson`, as the guide writes it) skips a person it does not cover. A covered person with none is pending, and must enrol
   from the session they have. Rejected: asking for the password again (a first-factor check), which strands a
   passwordless account and a pending session that has just signed in.
 - **The limit, and why this is BLOCKED-PARTIAL.** The check runs in SSSB's page. Someone holding the stolen session
   can call Clerk's Frontend API (`createTOTP`) without the page, and only Clerk can refuse that. Whether it does is the
-  live observation the cutover row `auth-second-factor` now spells out. Rejected: a server-side guard in SSSB, which
-  cannot see Clerk's enrolments as they happen and would need Clerk's webhooks or the authenticator's creation time
-  (`@clerk/backend` 3.33.1's `User` says only `totpEnabled`, with no time).
+  live observation the cutover row `auth-second-factor` now spells out. Not built here: a server-side guard in SSSB.
+  Clerk does not say when an app was set up (`@clerk/backend` 3.33.1's `User` says only `totpEnabled`), so SSSB would
+  have to record it itself (round 1, below: safeinsights/sssb#806).
 - **Simulated mode and the static demo** have no phone factor (safeinsights/sssb#102), and already refuse a set-up to a
   person who holds an authenticator, the only factor they have, so they need no change. A `phone` proof sent to the
   Simulator's routes is refused as a malformed body.
