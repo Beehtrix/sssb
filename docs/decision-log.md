@@ -16408,6 +16408,7 @@ import it, with lint and `sssb check-fences` green.
 - Residual: an APP that imports another app's unfenced code (its `infra/`, its `lib/`) by that app's package name
   passes `sssb/no-unfenced-import`, which judges an app's names only against `sssb.unfencedPackages`
   (safeinsights/sssb#813).
+
 ## The server's placeholder has a fixed S3 key, and the cluster forces TLS in a group of its own (2026-12-15, `fix/cdk-placeholder-and-force-ssl`)
 
 safeinsights/sssb#334: a release that changed a byte of `SssbApp`'s server placeholder changed the template's `Server`
