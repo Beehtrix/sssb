@@ -436,15 +436,19 @@ describe('the docs-only fast path', () => {
 
     // checks.yml's own jobs decide with the script themselves, straight after their checkout, and never wait on
     // `changes`: a job that needs a failed job is skipped, and a skipped job reports as a passing check.
-    const OWN_FAST = ['adoption-probe', 'licence-scan', 'pack-and-consume', 'release-dry-run', 'repo-checks']
-    // The rest of the release rehearsal (tests/tooling/release-reach.test.ts): jobs that wait for `release-dry-run`.
+    const OWN_FAST = ['adoption-probe', 'licence-scan', 'pack-and-consume', 'repo-checks']
+    // The release rehearsal (tests/tooling/release-reach.test.ts) has no fast path: `release-dry-run` waits on `changes`
+    // and is skipped whole when that job says not to rehearse (safeinsights/sssb#591), and the others wait for it.
     const REHEARSAL_JOBS = ['release-dry-run-lint-typecheck', 'release-dry-run-unit', 'release-dry-run-pack']
     const ALWAYS_RUN_STEPS = ['bash .github/scripts/check-bidi.sh']
 
     it("sends the reusable workflow the answer, true only when `changes` said exactly 'true'", () => {
         expect(checks.jobs['sssb']!.with?.['docs-only']).toBe("${{ needs.changes.outputs.docs-only == 'true' }}")
         const changes = checks.jobs['changes'] as Job & { outputs?: Record<string, string> }
-        expect(changes.outputs).toEqual({ 'docs-only': '${{ steps.docs.outputs.docs-only }}' })
+        expect(changes.outputs).toEqual({
+            'docs-only': '${{ steps.docs.outputs.docs-only }}',
+            rehearse: '${{ steps.rehearse.outputs.rehearse }}',
+        })
         expect(changes.if).toBeUndefined()
         const decide = changes.steps?.find((step) => step.run?.includes('docs-only.sh'))
         // A script that fails leaves the job green with an empty answer, the full run, rather than failing the job.
@@ -488,6 +492,12 @@ describe('the docs-only fast path', () => {
     it('leaves every other job of checks.yml without a fast path', () => {
         for (const [id, job] of Object.entries(checks.jobs)) {
             if (OWN_FAST.includes(id) || id === 'sssb' || id === 'changes') continue
+            // The rehearsal's first job runs on `changes`' answer (release-reach.test.ts holds its `if`).
+            if (id === 'release-dry-run') {
+                expect(JSON.stringify(job), id).not.toContain('docs-only')
+                expect(job.needs, id).toBe('changes')
+                continue
+            }
             // The rehearsal's other jobs run on the answer its first job gave (`needs`), which already holds the fast path's.
             if (REHEARSAL_JOBS.includes(id)) {
                 expect(JSON.stringify(job), id).not.toContain('docs-only')

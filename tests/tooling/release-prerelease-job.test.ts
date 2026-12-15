@@ -8,7 +8,7 @@ import { makeTestTmpDir } from '../support/tmp-dir'
 /**
  * release.yml's `prerelease` job (ADR-0014 P7), the one step that writes on a release candidate's tag, run as GitHub runs
  * it (`bash --noprofile --norc -eo pipefail`) against a fake `gh` that keeps the release's state in a file. What it must
- * never do is report success without a published prerelease holding exactly the tarballs `candidate` checked, or change
+ * never do is report success without a published prerelease holding exactly the tarballs the job checked, or change
  * a candidate already published. The script is read from the workflow, so an edit there is what is tested.
  */
 const VERSION = '0.2.0-rc.0'
@@ -16,7 +16,10 @@ const TAG = `v${VERSION}`
 
 const script = () => workflowStep('prerelease', 'publish the prerelease')
 
-/** A runner's temp directory holding what `candidate` uploads: the tarballs, their assets.json and the notes. */
+/**
+ * A runner's temp directory holding what the job's step before this one writes there: the tarballs it took from the
+ * artifact, and the assets.json and notes it derived from the tag (release.test.ts runs that step).
+ */
 function runner(
     files: Record<string, string> = { 'sssb-kit-0.2.0-rc.0.tgz': 'kit', 'sssb-tools-0.2.0-rc.0.tgz': 'tools' },
 ) {
@@ -127,12 +130,12 @@ describe("release.yml's prerelease job", () => {
         expect(state.release!.draft).toBe(true)
     })
 
-    it('stops before touching any release when the tarballs are not the ones candidate checked', () => {
+    it('stops before touching any release when the tarballs are not the ones checked', () => {
         const { temp, tarballs } = runner()
         writeFileSync(path.join(tarballs, 'sssb-kit-0.2.0-rc.0.tgz'), 'tampered')
         const { status, stdout, state } = run(temp, fresh())
         expect(status).toBe(1)
-        expect(stdout).toMatch(/the tarballs are not the ones candidate checked/)
+        expect(stdout).toMatch(/the tarballs are not the ones checked/)
         expect(state.calls).toEqual([])
     })
 
