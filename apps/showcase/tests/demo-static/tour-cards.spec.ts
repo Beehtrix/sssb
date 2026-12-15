@@ -425,3 +425,36 @@ test('a body that overflows at every width widens the frame once, then holds', a
     expect(await width(), 'the frame keeps the width it widened to').toBe(settled)
     expect(settled, 'one widening, not many').toBeLessThan(800)
 })
+
+/**
+ * The email's own script runs nowhere in the frame (safeinsights/sssb#761), though the frame runs the card's: not inline,
+ * not from an attribute, not in a frame or an object it nests. Each would report a body 5,000 px wide, with the card's
+ * nonce written into it here so a report that ran would be taken, and the card would widen its frame to it for good (it
+ * widens once per email); the frame stays as wide as the panel.
+ */
+test("the email's own scripts do not run in the card's frame", async ({ page }) => {
+    test.setTimeout(180_000)
+    await page.setViewportSize({ width: 1280, height: 900 })
+    await start(page, 'en')
+    await walkTo(page, stepShowing('showEmail'))
+    const body = page.getByTestId('tour-stage-email-panel').getByTestId('tour-stage-email-body')
+    await expect(body).toBeVisible()
+    await body.evaluate((frame) => {
+        const document = frame.getAttribute('srcdoc') ?? ''
+        const nonce = /nonce="([0-9a-f]+)"/.exec(document)?.[1] ?? ''
+        const forge = `parent.postMessage({ sssbTourEmailSize: { nonce: '${nonce}', width: 5000, client: 10, height: 100 } }, '*')`
+        const lead = document.slice(document.indexOf('<meta'), document.indexOf('</script>') + '</script>'.length)
+        const email = [
+            '<p id="said">A short email</p>',
+            `<script>${forge}</script>`,
+            `<img src="data:," onerror="${forge.replace(/"/g, '&quot;')}">`,
+            `<iframe srcdoc="<script>${forge.replace('parent.', 'top.').replace(/"/g, '&quot;')}</script>"></iframe>`,
+            `<object data="data:text/html,<script>${encodeURIComponent(forge.replace('parent.', 'top.'))}</script>"></object>`,
+        ].join('')
+        frame.setAttribute('srcdoc', `<!DOCTYPE html>${lead}<html><body>${email}</body></html>`)
+    })
+    await expect(page.frameLocator('[data-testid="tour-stage-email-body"]').locator('#said')).toBeVisible()
+    await page.waitForTimeout(1_500)
+    const width = await body.evaluate((frame) => frame.offsetWidth)
+    expect(width, 'no report of the email’s own was taken').toBeLessThan(2_000)
+})
