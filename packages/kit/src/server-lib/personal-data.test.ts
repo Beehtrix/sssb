@@ -2159,6 +2159,32 @@ describe('the start of an erasure is announced and recorded', () => {
         expect((await runPersonalDataRequest(port, harbor, id, deps(), at(6 * DAY_MS))).outcome).toBe('settling')
     })
 
+    // An admin due nothing (in-app turned off for themselves, and no address for the email) never holds the hold's
+    // announcement back: were they counted unreached, every run would fail to announce it (the Fable review of #568).
+    it('a start is announced when a recipient is due nothing: in-app turned off, and no address', async () => {
+        const { setPref } = await import('../db/notifications')
+        for (const channel of ['in_app', 'sms'] as const) {
+            await setPref(
+                port,
+                {
+                    tenantId: harbor,
+                    orgId: orgs['depot']!,
+                    userId: 'fixture-lead',
+                    kind: 'personal-data.erasure-held',
+                    channel,
+                    enabled: false,
+                },
+                T0,
+            )
+        }
+        auth.roster['depot'] = auth.roster['depot']!.map((m) => (m.id === 'fixture-lead' ? { ...m, email: '' } : m))
+        auth.roster['annex'] = auth.roster['annex']!.map((m) => (m.id === 'fixture-lead' ? { ...m, email: '' } : m))
+        const { request } = await operatorRequest(person)
+        expect(await actions(request.id)).toEqual(REQUESTED_HELD)
+        expect((await heldNotices(request.id)).map((row) => row.recipient_user_id)).not.toContain('fixture-lead')
+        await db.deleteFrom('notification_prefs').where('user_id', '=', 'fixture-lead').execute()
+    })
+
     // A notice whose in-app row could not be written was not sent: the hold is not marked announced (#568).
     it('a start whose in-app notice cannot be written is not marked announced, and the run announces it', async () => {
         insertFault.set('fixture-lead', 1)

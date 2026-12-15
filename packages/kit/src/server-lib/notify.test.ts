@@ -232,7 +232,9 @@ describe('notifyMember answers what was delivered', () => {
         expect(await rowsOfKind('personal-data.erasure-stuck', recipient.id)).toEqual([])
     })
 
-    test('false when the only channel due is email and the member has no address', async () => {
+    // Email to no address cannot be tried, so it is not due: a held erasure's admin who turned in-app off and has no
+    // address must not hold the hold's announcement back on every run (the Fable review of #568).
+    test('true when the only channel left is email and the member has no address: nothing could be due', async () => {
         const { notifyMember } = await import('./notify')
         const { setPref } = await import('../db/notifications')
         const deps = await makeTestDeps()
@@ -253,7 +255,7 @@ describe('notifyMember answers what was delivered', () => {
             kind: 'org.invited' as const,
             payload: { email: 'new@example.test', role: 'member', orgName: 'depot' },
         }
-        expect(await notifyMember(deps, input)).toBe(false)
+        expect(await notifyMember(deps, input)).toBe(true)
         // With an address, the email is handed off: reached.
         expect(await notifyMember(deps, { ...input, members: [member('admin-no-address', 'admin', 'active')] })).toBe(
             true,

@@ -94,15 +94,20 @@ interface Fanned {
  * Fan ONE notification out to one recipient across their enabled channels (per-channel isolated).
  * INTERNAL — producers call the higher-level `notifyAdmins` / `notifyMember` / `notifyJobTerminal` below.
  *
- * Answers the channels it wrote (`in_app`, once its row is inserted) or handed off (`email` and `sms`, deferred: a
- * failure after the hand-off is the defer seam's to record), never one it skipped (`email` for a recipient with no
- * address). An in-app insert that fails is THROWN, after the deferred channels have been handed off, so a producer
+ * Answers the channels due (`enabled`: the recipient's, less `email` when they have no address) and those it wrote
+ * (`in_app`, once its row is inserted) or handed off (`email` and `sms`, deferred: a failure after the hand-off is the
+ * defer seam's to record). An in-app insert that fails is THROWN, after the deferred channels have been handed off, so a producer
  * never counts as told someone whose bell got nothing (safeinsights/sssb#568); `notifyAdmins` and `notifyMember` turn
  * the throw into "not reached".
  */
 async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
     const prefs = await readPrefRows(deps.db, input.tenantId, input.orgId, input.recipientUserId)
-    const channels = resolveEnabledChannels(prefs, input.kind)
+    // Email to a recipient with no address (a member list's account known by a phone or a username) cannot be tried, so
+    // it is not due: a member whose own preferences leave only that channel counts as reached, as one who turned the
+    // kind off does, and never holds back a producer's "sent" mark on every run.
+    const channels = resolveEnabledChannels(prefs, input.kind).filter(
+        (channel) => channel !== 'email' || Boolean(input.recipientEmail),
+    )
     const written: NotificationChannel[] = []
     let inAppFailure: unknown = undefined
 
@@ -244,9 +249,9 @@ const reached = ({ enabled, written }: Fanned): boolean => written.length > 0 ||
  * listMembers result; the recipient must be ACTIVE, and
  * `excludeUserId` drops the actor so assigning something to yourself does not notify you about it.
  *
- * Returns whether the member was reached: false for "no such member", and for a notice no channel took, where one was
- * due (the in-app row could not be written, or the only channel due was email and the member has no address). A member
- * whose own preferences turn the kind off on every channel is due nothing, and counts as reached.
+ * Returns whether the member was reached: false for "no such member", and for a notice that could not be delivered
+ * (its in-app row could not be written, or their preferences could not be read). A member due nothing (their own
+ * preferences turn the kind off, or leave only email and they have no address) counts as reached.
  */
 export async function notifyMember(
     deps: NotifyDeps,

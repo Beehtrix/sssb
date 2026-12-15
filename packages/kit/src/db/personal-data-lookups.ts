@@ -1,4 +1,4 @@
-import { sql, type Transaction } from 'kysely'
+import type { Transaction } from 'kysely'
 import type { DbPort } from '../ports/db'
 import type { PersonalDataRequestState } from './personal-data'
 import type { DB } from './schema'
@@ -111,14 +111,19 @@ export async function notifiedOfRequest(
     const rows = await db.withTenant(tenantId, (trx) =>
         trx
             .selectFrom('notifications')
-            .select('recipient_user_id')
+            .select(['recipient_user_id', 'payload'])
             .where('tenant_id', '=', tenantId)
             .where('org_id', '=', orgId)
             .where('kind', '=', kind)
-            .where(sql<string>`payload ->> 'requestId'`, '=', requestId)
             .execute(),
     )
-    return new Set(rows.map((row) => row.recipient_user_id))
+    // Matched here rather than in SQL, which would be engine SQL (the database family's fence): an org holds few
+    // notices of one such kind.
+    return new Set(
+        rows
+            .filter((row) => (row.payload as { requestId?: unknown } | null)?.requestId === requestId)
+            .map((row) => row.recipient_user_id),
+    )
 }
 
 /** The details of a request's `<event>` audit rows, oldest first (each a parsed object; one with none is `{}`). */
