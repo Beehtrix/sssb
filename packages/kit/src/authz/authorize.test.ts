@@ -1,11 +1,11 @@
 import { staffOrgSlug } from '@sssb/app-config/abilities'
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '../ports/auth'
 import { ForbiddenError } from '../ports/errors'
 import type { ServiceIdentity } from '../service-auth/verify'
 import { type AbilityActor, defineAbilitiesFor } from '../core/abilities'
 import type { OrgIdentity } from '../db/org-lookup'
-import { noteOrgRow, noteTenantRow } from '../db/session-org'
+import { noteNoOrgForSlug, noteOrgRow, noteTenantRow } from '../db/session-org'
 import type { MemberStanding } from '../ports/auth'
 import {
     abilityActorFromCredential,
@@ -190,6 +190,81 @@ describe("the org is the session's active org (safeinsights/sssb#377)", () => {
         noteOrgRow({ id: 'team-z', tenantId: 'tenant-a-row', slug: 'team-y' })
         const z = user({ role: 'admin', orgSlug: 'team-z' })
         expect(() => authorize(z, 'team-z', 'manage', { type: 'Membership', orgId: 'team-z' })).toThrow(ForbiddenError)
+    })
+
+    // A slug can name another org over time: app_user may delete an org and create another under its slug, and an
+    // operator may rename one. The id a slug counts for is the latest a lookup read for it, never an earlier one.
+    test("counts only the id the latest lookup of the session's slug read, so a reused slug drops the old org", () => {
+        noteTenantRow({ id: 'tenant-r-row', slug: 'tenant-r' })
+        noteOrgRow({ id: 'org-old', tenantId: 'tenant-r-row', slug: 'team-r' })
+        const r = user({ role: 'admin', tenantSlug: 'tenant-r', orgSlug: 'team-r' })
+        expect(() => authorize(r, 'org-old', 'manage', { type: 'Membership', orgId: 'org-old' })).not.toThrow()
+        // the old org deleted, and a new one made under its slug: the session's own lookup reads the new row
+        noteOrgRow({ id: 'org-new', tenantId: 'tenant-r-row', slug: 'team-r' })
+        expect(() => authorize(r, 'org-old', 'manage', { type: 'Membership', orgId: 'org-old' })).toThrow(
+            ForbiddenError,
+        )
+        expect(() => authorize(r, 'org-new', 'manage', { type: 'Membership', orgId: 'org-new' })).not.toThrow()
+        // the slug read and found missing: no id counts for it until a lookup reads one again
+        noteNoOrgForSlug('tenant-r-row', 'team-r')
+        expect(() => authorize(r, 'org-new', 'manage', { type: 'Membership', orgId: 'org-new' })).toThrow(
+            ForbiddenError,
+        )
+    })
+
+    // The refusal's body is the same whatever the cause; the server's log says when the cause is a row this process
+    // never read, which is what an app's own query or a lookup cached across requests looks like.
+    test("says in the log, once per id, when the org or the session's tenant was never read in this process", () => {
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const said = () => warn.mock.calls.map((call) => String(call[0]))
+        try {
+            // An org id, shaped as one (a low-entropy one), that no lookup read: named in the log, once.
+            const id = '11111111-2222-3333-4444-555555555555'
+            const unreadOrg = () => authorize(admin, id, 'read', { type: 'Job', orgId: id })
+            expect(unreadOrg).toThrow("not the session's active org")
+            expect(unreadOrg).toThrow("not the session's active org")
+            expect(said()).toHaveLength(1)
+            expect(said()[0]).toContain(`no kit lookup in this process has read the org id ${id}`)
+            expect(said()[0]).toContain("'use cache'")
+
+            // Anything else a route hands it may be text a request sent: never written to the log, and said at most
+            // once per process however many there are (an earlier test may already have said it).
+            const before = said().length
+            for (const junk of ['org-never-read', 'forged\nSSSB line', 'x'.repeat(5_000)]) {
+                expect(() => authorize(admin, junk, 'read', { type: 'Job', orgId: junk })).toThrow(ForbiddenError)
+            }
+            expect(said().length - before).toBeLessThanOrEqual(1)
+            for (const line of said()) expect(line).not.toMatch(/org-never-read|forged|xxxx/)
+
+            const unreadTenant = user({ role: 'admin', tenantSlug: 'tenant-never-read' })
+            expect(() => authorize(unreadTenant, 'org-a', 'read', { type: 'Job', orgId: 'org-a' })).toThrow(
+                ForbiddenError,
+            )
+            expect(said().at(-1)).toContain("the session's tenant (tenant-never-read) has not been read")
+            const after = said().length
+
+            // another org's id, which a lookup did read: an ordinary refusal, nothing to explain
+            expect(() => authorize(admin, 'org-b', 'read', { type: 'Job', orgId: 'org-b' })).toThrow(ForbiddenError)
+            expect(said()).toHaveLength(after)
+        } finally {
+            warn.mockRestore()
+        }
+    })
+
+    test("drops an org's old slug once it is read under a new one, so a later org of that slug cannot reach it", () => {
+        noteTenantRow({ id: 'tenant-n-row', slug: 'tenant-n' })
+        noteOrgRow({ id: 'org-renamed', tenantId: 'tenant-n-row', slug: 'team-old' })
+        // renamed, and read under its new slug (by id, as a credential's lookup reads it)
+        noteOrgRow({ id: 'org-renamed', tenantId: 'tenant-n-row', slug: 'team-new' })
+        // a session in another org that has since taken the old slug, before any lookup has read that slug
+        const later = user({ role: 'admin', tenantSlug: 'tenant-n', orgSlug: 'team-old' })
+        expect(() => authorize(later, 'org-renamed', 'manage', { type: 'Membership', orgId: 'org-renamed' })).toThrow(
+            ForbiddenError,
+        )
+        const renamed = user({ role: 'admin', tenantSlug: 'tenant-n', orgSlug: 'team-new' })
+        expect(() =>
+            authorize(renamed, 'org-renamed', 'manage', { type: 'Membership', orgId: 'org-renamed' }),
+        ).not.toThrow()
     })
 
     test('a person without standing may be built in any org, where the org decides nothing', () => {

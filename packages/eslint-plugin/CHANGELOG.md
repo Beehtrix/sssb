@@ -1,5 +1,13 @@
 # @sssb/eslint-plugin
 
+## 0.30.0
+
+### Minor Changes
+
+- `sssb/no-raw-request-origin` reads a destructured request URL, and the import fences a require under another name
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.30.0/docs/releases/v0.30.0.md
+
 ## 0.29.1
 
 No changes in this release.

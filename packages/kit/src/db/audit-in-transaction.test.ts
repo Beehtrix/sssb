@@ -187,15 +187,19 @@ describe('the fake database refuses a transaction inside a transaction', () => {
         let entered = (): void => {}
         const open = new Promise<void>((resolve) => (entered = resolve))
         const order: string[] = []
+        let firstDone = false
+        let firstDoneWhenSecondRan: boolean | undefined
         const first = db.withTenant(tenantId, async () => {
             entered()
             await held
             order.push('first')
+            firstDone = true
             return 'first'
         })
         await open
         // From the test's own code, not the first's callback: unrelated to it, asked for while it is open.
         const second = db.withTenant(tenantId, async () => {
+            firstDoneWhenSecondRan = firstDone
             order.push('second')
             return 'second'
         })
@@ -204,6 +208,8 @@ describe('the fake database refuses a transaction inside a transaction', () => {
         release()
         expect(await Promise.all([first, second])).toEqual(['first', 'second'])
         expect(order).toEqual(['first', 'second'])
+        // Proved by state: the second's callback ran only once the first's had finished.
+        expect(firstDoneWhenSecondRan).toBe(true)
     })
 })
 

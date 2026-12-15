@@ -1,5 +1,23 @@
 # @sssb/kit
 
+## 0.30.0
+
+### Minor Changes
+
+- `authorize` judges a signed-in person only in their session's active org
+- Erasure notices that must reach someone go out in-app, and an approval names its operator
+- A framework migration lets inbound email tell a redelivery from a new message
+- A redelivered inbound email runs its handler at most once
+- The conformance suite checks each notification kind's label and copy in every locale
+- Text on filled buttons and badges clears 4.5:1 in every theme color
+
+### Patch Changes
+
+- An export's end and the replay's reopening commit with their events; the conformance suite refuses a nested transaction
+- A Next whose advance loads another document enters the next step there; an email card shows the whole body
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.30.0/docs/releases/v0.30.0.md
+
 ## 0.29.1
 
 ### Patch Changes
