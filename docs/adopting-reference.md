@@ -822,7 +822,10 @@ the tenant for the transaction; each tenant table's policy compares the row's `t
       applies its own policies. A table of yours is held to that once a migration grants `app_user` access to it,
       whether or not you wrote proofs for it. A policy that isolates another way is named, with its reason, in
       `rlsPolicyExceptions` beside `appRlsProofs` (`RlsPolicyExceptions` from `@sssb/kit/db/rls-proofs`), and is then
-      held only to reading the setting: its proof is yours.
+      held only to reading the setting: its proof is yours. Every `SECURITY DEFINER` function or procedure `app_user`
+      may execute fails too, since it runs as its owner, past all of that: revoke its EXECUTE from PUBLIC, or name it,
+      with its reason, in `rlsDefinerExceptions` (`RlsDefinerExceptions`) and prove it. SSSB's own eraser passes, and
+      one `createPersonEraser` writes passes once `provePersonEraser` proves it.
     - **SSSB's proofs** show its own tables isolate, by reading and writing across two tenants.
     - **Your proofs** (`apps/<app>/src/app-config/db/rls-proofs.ts`, a section per table) are the only thing that shows
       your tables isolate. A table without one is covered, not proven.

@@ -145,6 +145,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   that isolates another way (through a join) is named with its reason in `rlsPolicyExceptions`, exported from
   `src/app-config/db/rls-proofs.ts` (`RlsPolicyExceptions`, `@sssb/kit/db/rls-proofs`), and proved there. Never grant
   a partition to `app_user`: query its parent, whose policies apply.
+- A `SECURITY DEFINER` function runs as its owner, past row-level security, and EXECUTE on a new function goes to
+  PUBLIC. So a migration that defines one revokes it (`REVOKE EXECUTE ON FUNCTION public.note_change() FROM PUBLIC`;
+  a trigger still fires), or the RLS coverage check fails it, whatever schema it is in and whatever role passes
+  `app_user` the EXECUTE. Where a route must call one, grant EXECUTE to `app_user` alone, name the function by its
+  signature, with its reason, in `rlsDefinerExceptions` beside `rlsPolicyExceptions` (`RlsDefinerExceptions`,
+  `@sssb/kit/db/rls-proofs`), and prove there that it keeps to the request's tenant. An eraser `createPersonEraser`
+  writes needs no entry: `provePersonEraser` proves it, and the check fails one nothing proves. A `SECURITY INVOKER`
+  function runs as `app_user`, and the check does not read it.
 - A role is cluster-wide, so a migration that creates one of the app's own creates it only where it does not exist
   yet: a `DO` block that runs `CREATE ROLE reviewer NOLOGIN` only when
   `NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'reviewer')`. Keep it an ordinary role, before and after every

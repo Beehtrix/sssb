@@ -16356,3 +16356,50 @@ the most I/O, crossed its limit.
     - Rejected: keeping a longer per-test timeout. The test was not near its limit on any green run; the I/O was the
       exposure, not the limit.
     - Rejected: a batch method on the fake adapter. It ships, and nothing but this test needs one.
+
+## The RLS coverage check reads SECURITY DEFINER functions (2026-12-15, `fix/rls-coverage-security-definer`)
+
+safeinsights/sssb#538: a `SECURITY DEFINER` function `app_user` may execute runs as its owner, past every policy and
+grant the coverage check reads, and EXECUTE goes to PUBLIC by default. Shown on pglite on 2026-12-11 (the issue), and
+again here: the fixture with a migration adding `docket_peek()`, a definer `SELECT` over `dockets` with nothing
+revoked, passed the old check and fails the new one, and passes once the migration revokes EXECUTE from PUBLIC.
+
+- **Every definer function or procedure `app_user` may execute fails, by `has_function_privilege`**, which follows
+  PUBLIC's grant and role membership, as the relation half's `pg_has_role` does. Every schema but `information_schema`
+  and the `pg_` ones is read, as relations are.
+    - Rejected: reading only `public`. The relation half was once shown to leak through another schema.
+- **A `SECURITY INVOKER` function is not read** (the issue's first open question). It runs as `app_user`, with
+  `app_user`'s grants, under the policies the rest of the check holds; anything it reaches, a direct query reaches.
+  An invoker function that calls a definer one is covered by the definer one's own line.
+    - Rejected: holding invoker functions too. Nothing they do escapes the relation half, and an app's ordinary helper
+      functions would each need an entry.
+- **Procedures are held the same** (the second open question): a definer procedure runs as its owner just as a
+  function does; the failure line says PROCEDURE in its REVOKE.
+- **A definer trigger function is held too, and revoking is the fix**: a trigger fires whoever may execute its
+  function (the new test inserts as `app_user` after the revoke and sees the trigger run). The due hints' trigger
+  function, on the unmerged `int-due-hints`, already revokes its EXECUTE, so it would pass.
+    - Rejected: passing every function that returns `trigger`, since one cannot be called directly. It would put a
+      category of definer functions outside the check on an argument about how Postgres calls them, where a REVOKE costs
+      nothing.
+- **An eraser `createPersonEraser` writes passes by its name and arguments (`public.sssb_erase_from_<table>(text,
+text[], text, text)`), and then on its proof**: coverage returns those it let through, each `provePersonEraser`
+  records the eraser it proved on the proof context (a `Symbol.for` key, so a spread of the context or a second copy of
+  the module records into the same set), and `runRlsProofs` fails, after the app's proofs, any it let through that
+  nothing proved. Probed: with the fixture's `provePersonEraser` for `docket_watches` removed, the suite fails naming
+  `sssb_erase_from_docket_watches`.
+    - Rejected: comparing the function's body with what the generator writes. A database migrated under an earlier
+      SSSB keeps the body that release wrote (`person-eraser.ts` says so), and a contract database may be reused, so an
+      upgrade that changes the generator would fail a correct eraser. The proof reads its definition from the catalog
+      and its behaviour across two tenants, which is the property that matters.
+    - Rejected: a fixed list of the fixture's erasers. An app's own would each need an exception, which is the work
+      the generator exists to spare.
+- **SSSB's own definer functions are a fixed list, `FRAMEWORK_DEFINERS`, today `sssb_erase_person`**, proved by
+  SSSB's proofs. Each must be found, which is the definer half's shape floor (the relation half's `MUST_APPEAR`).
+- **An app names its own in `rlsDefinerExceptions`, keyed by signature** (`public.audit_digest(uuid, integer)`, the
+  argument types as `oidvectortypes` renders them, which is what the failure line prints), beside
+  `rlsPolicyExceptions` in the same seam module, read the same way (`in` on the namespace, checked when read). An entry
+  that excuses nothing, SSSB's eraser or a generated one included, fails as stale.
+    - Rejected: keying by name alone. Overloads are separate functions with separate privileges.
+- **No migrate-time check.** `refuseUnordinaryAppUser` reads ownership, not the coverage check's catalog reading, and
+  a REVOKE belongs in the migration that defines the function; the conformance suite and the contract runner are where
+  coverage fails an app already.
