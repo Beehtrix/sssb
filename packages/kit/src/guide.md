@@ -66,9 +66,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   reserved address, or an IPv6 form of one, is refused at every delivery, which connects to the address it checked and
   follows no redirect. A route that registers an endpoint calls `checkWebhookTarget(url)` from
   `@sssb/kit/server-lib/webhook-dispatch` after it authorizes, and answers its refusal (`'invalid-url'`,
-  `'private-address'`) with a 400. Nothing allows a private target: a receiver inside your network is reached through
-  a public address of its own. A delivery's recorded error, which the endpoint's admins read, names no address or
-  socket error: `refused: private address`, `dns lookup failed`, `connection failed`, `timed out`, an HTTP status.
+  `'no-public-address'`, which a name that does not resolve gets too) with a 400. Nothing allows a private target: a
+  receiver inside your network is reached through a public address of its own. A delivery's recorded error, which the
+  endpoint's admins read, names no address or socket error: `refused: no public address`, `connection failed`,
+  `timed out`, an HTTP status.
 - Declare which of SSSB's optional ports the app uses in `config/params.ts`'s `ports` (`llm`, `email`, `inboundEmail`,
   `jobs`, `storage`). A port the app does not use is `none`, never configured with placeholder values.
 - A job handler never reads the seed (`@sssb/app-config/seed`), which a deployment does not have: it finds people with

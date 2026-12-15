@@ -68,9 +68,10 @@ export const WEBHOOK_DELIVERY_ERRORS = {
  * on SSSB's default `pg` transport it runs INSIDE the deployment's VPC, so the URL could otherwise reach the VPC's
  * hosts, loopback and the cloud metadata service. A delivery therefore goes only to a public address
  * (`webhook-target.ts`), judged after DNS resolution at every delivery (and at registration, `checkWebhookTarget`).
- * The name is resolved ONCE, and the connection is made to the address that was judged: the request's `lookup`
- * answers with it, so DNS that rebinds between the check and the connect changes nothing, while the Host header and
- * TLS's server name stay the URL's host. No redirect is followed (`node:http` follows none, as `fetch` would with
+ * The name is resolved ONCE, and the connection is made to the addresses that were judged: the request's `lookup`
+ * answers with them (an IP literal is judged as itself, and the socket connects to it with no lookup), so DNS that
+ * rebinds between the check and the connect changes nothing, while the Host header and TLS's server name stay the
+ * URL's host. No redirect is followed (`node:http` follows none, as `fetch` would with
  * `redirect: 'manual'`): a 3xx is a failed delivery, recorded, so a public URL cannot bounce the POST inward. There is
  * no allow-list for private targets: a receiver inside the network is reached through a public address of its own.
  */

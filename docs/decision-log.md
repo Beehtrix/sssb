@@ -16370,7 +16370,7 @@ back as a map of what it reaches.
   documentation, benchmarking, multicast and reserved IPv4, and for IPv6 only global unicast (`2000::/3`) less
   `2001::/23` and the documentation prefixes, with the IPv4 inside a mapped, NAT64 (`64:ff9b::/96`) or 6to4 address
   judged as IPv4. A name with one non-public answer among public ones is refused. Registration
-  (`checkWebhookTarget`, which the showcase's route calls after `authorize`) answers 400 `private-address`.
+  (`checkWebhookTarget`, which the showcase's route calls after `authorize`) answers 400 `no-public-address`.
     - Rejected: an egress proxy or security-group egress rules from `SssbApp`. Either needs infrastructure an adopter
       may not deploy (a security group cannot tell the metadata service or loopback from the internet), and the
       kit's guard holds wherever the server runs; a deployment can still add one.
@@ -16391,8 +16391,18 @@ back as a map of what it reaches.
   no setting to get wrong. Simulated mode is unchanged: the fake dispatcher records deliveries and makes no
   connection, so the Simulator and the e2e suite deliver as before. Registration in simulated mode judges only an IP
   literal and a `localhost` name, so `pnpm dev` stays off the network.
-- **A delivery's `last_error` is one of a fixed set**: `refused: private address`, `dns lookup failed`, `invalid url`,
+- **A delivery's `last_error` is one of a fixed set**: `refused: no public address`, `invalid url`,
   `connection failed`, `timed out`, `HTTP <status>`, `redirect not followed (HTTP <status>)`. Never a socket's or the
   resolver's message, which named the address and port and told `ECONNREFUSED` from a timeout.
+- **A host that resolves to a private address and one that does not resolve get one answer**, at registration
+  (`no-public-address`, also for a lookup that takes over 3 s) and at delivery. The lookup uses the deployment's own
+  resolver, so two answers would let an admin find which internal names exist (a private hosted zone, a database
+  endpoint).
+    - Rejected: accepting a name that does not resolve yet at registration. It is the same oracle, read a step later
+      from the delivery's error.
+- **Every judged answer is handed to the socket**, in the resolver's order, so a dual-stack receiver is still reached
+  from a server with no IPv6 egress, as `fetch` reached it. Every answer is public or the host is refused.
+- **A delivery always settles**: on `close` as well as on a response or an error, since a `101 Switching Protocols`
+  answer ends the request with neither, which would have held the scheduled tick until the function's limit.
 - **A cutover row, `webhook-egress`,** holds the proof that the deployed server refuses an internal address, a
   rebinding name and a redirect, and still reaches a public receiver over verified TLS.
