@@ -183,7 +183,10 @@ import { parentDomainProblem } from '../server-lib/cross-site'
  * (`orgRefusal`, by `clientInput`, which here reads a call to a function of this file by what the call hands it). So
  * `user.orgSlug`, an id the kit's lookups resolve from it, a literal, or the field of a scope an imported helper (or a
  * function of this file) resolves from the session's user count, and `body.orgId`, a query string's org, and the id
- * looked up for a slug the body names do not; a spread that puts the org out of sight at that position is refused. The
+ * looked up for a slug the body names do not. A callback in the org's data flow (`orgs.find((o) => …)`) is read with
+ * its parameters bound to nothing of the request, since the call it is handed is read where it stands. The org is
+ * judged before a spread that follows it (`authorize(user, org, ...rest)`), and a spread in its place is refused; one
+ * that hides it among a wrapper's arguments (`authorize(user, ...rest)`) is out of sight. The
  * kit itself refuses any org but the session's when it runs (`isSessionOrg`, ../db/session-org.ts), which is the
  * enforcement: this check names a request-derived org where it is written, and does not prove that an org the request
  * did not supply is the session's (a module-level value, an imported helper's result taken on trust, or a spread an
@@ -3203,10 +3206,10 @@ const SESSION_METHODS: ReadonlySet<string> = new Set(['requireUser', 'getCurrent
  */
 const PERSON_CALLER = { module: '@sssb/kit/server-lib/person-caller', name: 'requirePersonCaller' } as const
 
-/** SSSB's actor builders whose actor is the user or verified identity they are first handed, by exported name. */
 /** What every refusal of a session's org says (`orgRefusal`), and what `actorNote` knows one by. */
 const ORG_REFUSAL = 'which the request, the client or an enclosing function supplied, not the session'
 
+/** SSSB's actor builders whose actor is the user or verified identity they are first handed, by exported name. */
 const FIRST_ARGUMENT_BUILDERS: ReadonlySet<string> = new Set(['abilityActorFromUser', 'abilityActorFromService'])
 
 /** Where an app imports SSSB's `auth` from. */

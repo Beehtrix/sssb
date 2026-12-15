@@ -15856,3 +15856,9 @@ an org from the request judged a team's admin as an admin of any team they named
       (`placed` in `@sssb/kit/core/abilities` hands them an org no id equals) and never wields `manageAll`, so the org
       decides nothing for them: the check binds only a person with standing. Rejected: authorizing that path in ''
       instead, which changes a kit handler and breaks an app's own route built on `requireScope` the same way.
+- **After review (Fable, round 2).** The no-standing exemption held: `defineAbilitiesFor` reads a person's org only
+  through `placed`, which is false without standing. One defect in round 1's scan fix was taken (a parameter's
+  destructuring defaults and computed keys went unread), and the role is read once in `abilityActorFromUser`. Left,
+  as low: `noteSessionOrg` is not fenced to tests (filed as safeinsights/sssb#782), and a slug that is another org's
+  id is refused only once that org's row has been read in the process. Refusing every uuid-shaped slug instead would
+  throw in `canInActiveOrg` for an org whose slug is one, a page's 500 for its members.
