@@ -6449,6 +6449,27 @@ describe('whose org a session authorize call is handed', () => {
             body: `${USER} const body = await request.json(); const org = [user.orgSlug].map(() => body.orgId)[0]; ${ITEM('org')}`,
             expect: 'open',
         },
+        // A parameter's destructuring pattern is read too (round-2 review): its defaults and computed keys.
+        {
+            name: "a callback's destructuring default from the body",
+            body: `${USER} const body = await request.json(); const org = [{}].map(({ id = body.orgId }: { id?: string }) => id)[0]!; ${ITEM('org')}`,
+            expect: 'open',
+        },
+        {
+            name: "a helper of this file whose destructuring default is the body's",
+            body: `${USER} const body = await request.json(); const pick = ({ id = body.orgId }: { id?: string }) => id; ${ITEM('pick({})!')}`,
+            expect: 'open',
+        },
+        {
+            name: "a callback's computed key from the body",
+            body: `${USER} const body = await request.json(); const org = [{ a: 'x' }].map(({ [body.k]: id }: Record<string, string>) => id)[0]!; ${ITEM('org')}`,
+            expect: 'open',
+        },
+        {
+            name: "an array pattern's default from the body",
+            body: `${USER} const body = await request.json(); const org = [[] as string[]].map(([id = body.orgId]) => id)[0]!; ${ITEM('org')}`,
+            expect: 'open',
+        },
         {
             name: 'an org found by a callback in a list the body supplied',
             body: `${USER} const body = await request.json(); const org = (body.orgs as string[]).find((o) => o.length > 0)!; ${ITEM('org')}`,

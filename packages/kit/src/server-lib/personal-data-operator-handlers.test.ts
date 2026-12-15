@@ -2,6 +2,7 @@
 // happy-dom (the default here) drops the forbidden `sec-*` request headers the cross-site guard reads.
 import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { noteSessionOrg } from '../testing/session-org'
 import { fixedOrgProblem } from '../adapters/auth-tenancy'
 import type { AuthUser } from '../ports/auth'
 import {
@@ -154,13 +155,21 @@ const nothingDone = () => {
     }
 }
 
+/** The org rows of the test's tenant, by slug. */
+const ORG_IDS: Record<string, string> = { lakeside: 'org-lakeside', steward: 'org-steward' }
+
 beforeEach(() => {
     for (const fn of Object.values(h)) fn.mockReset()
     erasureLog.current = null
     h.covers.mockResolvedValue(false)
     h.requireUser.mockResolvedValue(OPERATOR)
     h.tenantIdForSlug.mockResolvedValue('tenant-harbor')
-    h.orgIdForSlug.mockResolvedValue('org-lakeside')
+    // Each org its own row, as the real lookup reads them; the mocked lookup reads no row, so the test tells the kit which
+    // row the session's org is (safeinsights/sssb#377).
+    h.orgIdForSlug.mockImplementation(async (_db: unknown, _tenant: unknown, slug: string) => ORG_IDS[slug] ?? null)
+    for (const [orgSlug, orgId] of Object.entries(ORG_IDS)) {
+        noteSessionOrg({ tenantSlug: 'harbor', tenantId: 'tenant-harbor', orgSlug, orgId })
+    }
     h.getPersonalDataRequest.mockResolvedValue(held())
     h.listOpenPersonalDataRequests.mockResolvedValue([held()])
     h.listPersonalDataRequestsOfPerson.mockResolvedValue([])

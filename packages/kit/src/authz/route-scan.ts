@@ -3019,10 +3019,11 @@ class Reach {
         this.resolving.add(fn)
         seen.add(fn)
         try {
-            // Its parts, not the function itself, which as a callback would be read here again.
+            // Its parts, not the function itself, which as a callback would be read here again: each parameter whole (a
+            // default, and a destructuring pattern's own defaults and computed keys), then the body.
             for (const parameter of fn.parameters) {
-                const input = parameter.initializer && this.clientInput(parameter.initializer, seen)
-                if (input) return input
+                const input = this.clientInput(parameter, seen)
+                if (input !== undefined) return input
             }
             return fn.body === undefined ? undefined : this.clientInput(fn.body, seen)
         } finally {

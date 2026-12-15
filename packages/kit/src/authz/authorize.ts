@@ -58,7 +58,9 @@ export function abilityActorFromUser(user: AuthUser, activeOrgId: string): Abili
     // A person without standing (role `none`, a person in no org among them) is in no org for any rule, whatever org
     // they are built in (@sssb/kit/core/abilities: `placed`), so for them the org decides nothing. The kit's own
     // personal-data routes judge a person in no org in the tenant's operator org, where their request is recorded.
-    if (hasStanding(user.role) && !isSessionOrg(user, activeOrgId)) {
+    // Read once, so the role checked is the role the actor carries.
+    const role = user.role
+    if (hasStanding(role) && !isSessionOrg(user, activeOrgId)) {
         throw new ForbiddenError(
             `not the session's active org: a person is judged only in the org their session acts in`,
         )
@@ -67,12 +69,12 @@ export function abilityActorFromUser(user: AuthUser, activeOrgId: string): Abili
         kind: 'person',
         credential: { kind: 'session', id: null },
         userId: user.id,
-        role: user.role,
+        role,
         restricted: user.restricted,
         activeOrgId,
         // Not for a person without standing (role `none`): a fixed org source places every user of the identity
         // provider in the home org, which may be the staff org. The ability layer refuses it again (defineAbilitiesFor).
-        manageAll: user.orgSlug === staffOrgSlug && hasStanding(user.role),
+        manageAll: user.orgSlug === staffOrgSlug && hasStanding(role),
     }
 }
 

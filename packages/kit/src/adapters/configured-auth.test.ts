@@ -229,8 +229,8 @@ describe.each([
                 tenantSlug: 'harbor',
             })
             const user = await auth.requireUser()
-            // In no org, the person can be judged in no org at all, the operator org's row least of all.
-            expect(() => abilityActorFromUser(user, 'row-staff')).toThrow(ForbiddenError)
+            // In no org and without standing: built even in the operator org's row, they never wield its manage-all.
+            expect(abilityActorFromUser(user, 'row-staff').manageAll).toBe(false)
             expect(abilityActorFromUser(user, user.orgSlug).manageAll).toBe(false)
             expect(user.orgSlug).toBe('')
         })
