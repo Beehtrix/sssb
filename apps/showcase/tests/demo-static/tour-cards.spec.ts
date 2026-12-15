@@ -432,7 +432,9 @@ test('a body that overflows at every width widens the frame once, then holds', a
  * nonce written into it here so a report that ran would be taken, and the card would widen its frame to it for good (it
  * widens once per email); the frame stays as wide as the panel.
  */
-test("the email's own scripts do not run in the card's frame", async ({ page }) => {
+test("the email's own scripts (inline, in an attribute, in a frame or an object it nests) do not run in its frame", async ({
+    page,
+}) => {
     test.setTimeout(180_000)
     await page.setViewportSize({ width: 1280, height: 900 })
     await start(page, 'en')

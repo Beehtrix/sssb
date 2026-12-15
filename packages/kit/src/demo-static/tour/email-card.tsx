@@ -115,14 +115,16 @@ function scrubbed(html: string): string {
 /**
  * The frame's document: the email, led by its policy (`framePolicy`) and the card's script, which reports the body's
  * size as it is parsed, once it loads and whenever it changes (an image arriving, the frame resized). Both go before any
- * of the email's markup, so nothing the email leaves open (a comment, a `<textarea>`) can swallow them, and after a
- * doctype, which must stay first. The height is the body's own, not the frame's viewport, so a frame taller than its body
- * does not hold the card at that height.
+ * of the email's markup, so nothing the email leaves open (a comment, a `<textarea>`) can swallow them, and after its
+ * doctype, if it has one, which a parser reads only at the start (a `srcdoc` document is laid out in standards mode
+ * either way). The height is the document's content, not the frame's viewport, so a frame taller than an ordinary body
+ * does not hold the card at its own height.
  *
  * Null when the document, read exactly as the frame would get it, does not open its head with the policy and the card's
  * script, or still holds a refresh or a `<noscript>` (markup that writing it out again turned into one): the card then
- * frames the email with no script at all, as before. A parse that runs no script differs from the frame's only in how a
- * `<noscript>` is read, so a document with none reads the same in both.
+ * frames the email with no script at all, as before. Whether a parser runs scripts changes how it reads a `<noscript>`
+ * and nothing else, so a document with none has the same head and the same refreshes in the card's parse and the
+ * frame's.
  */
 export function emailFrameDocument(html: string, nonce: string): string | null {
     try {
@@ -182,7 +184,7 @@ function readSize(data: unknown, nonce: string): { width: number; client: number
  * How the body's frame sits in the panel, from what the frame's document `nonce` reports (`emailFrameDocument`): as wide
  * as the body is laid out (`layoutWidth`, null for the panel's width) and scaled down to the panel (`scale`), and at least
  * as tall as the body at that scale (`height`, null until the frame has said). Without a report (a host whose own policy
- * refuses the frame's script) the frame keeps its plain fill.
+ * refuses the frame's script, or an email framed with no script at all) the frame keeps its plain fill.
  *
  * The frame is widened to the width the body overflowed it with: a fixed layout then fits and says so. It is widened
  * again for a body that grows wider still (an image that arrives later), at most `MAX_WIDENINGS` times per email: a body

@@ -2720,7 +2720,9 @@ export function useTours(
         // marker's `place` is where the script ended, so that page would come up derailed. A move that a press in Next's
         // `advance` starts is not the step's: the marker already names the next step, with no place, and that Next holds
         // the next step back until the page has gone (`advanceMoveRef`, safeinsights/sssb#760), so the page that loads
-        // enters it.
+        // enters it. One that starts after the advance's script has returned, before the next step's script has pressed
+        // anything, is the advance's too (`lateAdvanceRef`): its page drops the next step's place and progress, and the
+        // page that loads enters that step afresh.
         //
         // A move counts as the step's own when the page starts it (its `navigate` event) while the driver drives, or
         // within the late-move window after (`justMoved`, #527, as the location poll counts one within the document).
