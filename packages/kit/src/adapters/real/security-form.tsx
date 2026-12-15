@@ -23,6 +23,14 @@ import type {
  * - **State** is the Clerk user's `totpEnabled`, a phone number reserved for second factor, and `backupCodeEnabled`,
  *   each only when exactly `true`, through `secondFactorState`.
  * - **Setting up** is `user.createTOTP()` (the secret and its `otpauth://` URI) and then `user.verifyTOTP({ code })`.
+ *   A person who already holds a second factor (a phone, or backup codes Clerk still counts as one, `twoFactorEnabled`;
+ *   read from the user reloaded, and a read that fails counts as one) is first asked for a fresh check at
+ *   `second_factor`, whatever the session's age, as a removal is: a code Clerk texts to their phone
+ *   (`prepareSecondFactorVerification`, `phone_code`), or an authenticator or backup code. Confirming takes only a secret
+ *   this client's own set-up created, past that check where there was one, never one Clerk holds from elsewhere. So SSSB's page never adds
+ *   an app on a session alone that a later step-up would take (safeinsights/sssb#448). It holds only in this page:
+ *   someone holding the session who calls Clerk's API directly is stopped by Clerk's own reverification of
+ *   `createTOTP`, if Clerk makes one (cutover row `auth-second-factor`).
  *   Clerk is expected to hand back backup codes from `verifyTOTP` only to a person who holds none, so whether the
  *   person holds codes is read from the user, reloaded, before the code is checked (a read that fails counts as
  *   holding them), and again after it when Clerk issued none. A person who holds codes (a set Clerk kept through an
@@ -50,8 +58,11 @@ import type {
  * browser to be offline, as ./sign-in-form.tsx records), so each change is checked on what Clerk answered and, for a
  * removal, on the user read again (`user.reload()`). Nothing here logs a code, a password or a secret.
  *
- * Limits: a check is answered with a password or a code from the app or a backup code. An account Clerk would check
- * only another way (an emailed code, a passkey) is refused (`failed`), never shown Clerk's own modal. Codes owed from a
+ * Limits: a check is answered with a password or a code from the app or a backup code, and a set-up's (its own, and
+ * Clerk's reverification of `createTOTP`) with a texted code too. An account Clerk would check only another way (an
+ * emailed code, a passkey) is refused (`failed`), never shown Clerk's own modal. A removal, a replacement of the codes
+ * and a step-up take no texted code: the step-up's server check reads the session's second factor, which a phone gives
+ * too, but SSSB's step-up asks only for an app's code or a backup code (`requireRecentSecondFactor`'s `enrol`). Codes owed from a
  * set-up live in this screen's memory: a person who leaves the page before they are replaced keeps the old set, unless
  * the removal before already replaced it (above) or Clerk dropped it (cutover row `auth-dev` checks).
  *
@@ -231,23 +242,44 @@ async function reloaded(user: ClerkUser): Promise<ClerkUser | null> {
 /**
  * What a verification still needs, in the screen's terms, or null when it is one this adapter cannot answer (it is
  * already complete, or Clerk offers no password or no authenticator or backup code for the step it is on). At the
- * first step of a `multi_factor` check both are asked for at once.
+ * first step of a `multi_factor` check both are asked for at once. With `phone`, a second step Clerk would also take a
+ * texted code for asks for one (`phone-code`, first, so the screen offers it first): a check before setting up an
+ * authenticator, which a person whose only factor is their phone must be able to pass (safeinsights/sssb#448).
  */
-function needsOf(verification: Verification): readonly ProofNeeded[] | null {
+function needsOf(
+    verification: Verification,
+    { phone = false }: { phone?: boolean } = {},
+): readonly ProofNeeded[] | null {
     const first = verification.supportedFirstFactors ?? []
     const second = verification.supportedSecondFactors ?? []
     const takesPassword = first.some((factor) => factor.strategy === 'password')
     const takesCode = second.some((factor) => factor.strategy === 'totp' || factor.strategy === 'backup_code')
+    const takesPhone = phone && phoneFactorOf(verification) !== null
     switch (verification.status) {
         case 'needs_first_factor':
             if (!takesPassword) return null
             if (verification.level !== 'multi_factor') return ['password']
-            return takesCode ? ['password', 'code'] : null
-        case 'needs_second_factor':
-            return takesCode ? ['code'] : null
+            // A phone check of a person with no app: the password first, then the code texted once it is taken.
+            return takesCode ? ['password', 'code'] : takesPhone ? ['password'] : null
+        case 'needs_second_factor': {
+            const needs: ProofNeeded[] = [
+                ...(takesPhone ? (['phone-code'] as const) : []),
+                ...(takesCode ? (['code'] as const) : []),
+            ]
+            return needs.length > 0 ? needs : null
+        }
         default:
             return null
     }
+}
+
+/** The phone number Clerk would text a code to for the second step of `verification`, or null when it offers none. */
+function phoneFactorOf(verification: Verification): { phoneNumberId: string } | null {
+    for (const factor of verification.supportedSecondFactors ?? []) {
+        if (factor.strategy === 'phone_code' && typeof factor.phoneNumberId === 'string' && factor.phoneNumberId !== '')
+            return { phoneNumberId: factor.phoneNumberId }
+    }
+    return null
 }
 
 /**
@@ -258,9 +290,16 @@ function needsOf(verification: Verification): readonly ProofNeeded[] | null {
  * it, never for a verification that came back complete with nothing tried. After a refusal that is not a wrong proof the
  * next try starts a new verification, since Clerk may have ended the old one; `reset` does the same on demand. A new
  * verification that wants more than the proof carries (a password before the code) answers with what it needs.
- * `codeOnly` (a removal's, a replacement's) refuses any verification that is not waiting for a code.
+ * `codeOnly` (a removal's, a replacement's) refuses any verification that is not waiting for a code. `phone` (a
+ * set-up's) also takes the code Clerk texts to the person's phone: each new verification that waits for a second step
+ * Clerk would take one for has the text sent as it starts, or as a password moves it there, and a proof of kind `phone`
+ * is tried as that code. A verification started again after a refusal texts again, whatever kind the person was using.
  */
-function sessionCheck(access: ClerkAccess, level: Level, { codeOnly = false }: { codeOnly?: boolean } = {}) {
+function sessionCheck(
+    access: ClerkAccess,
+    level: Level,
+    { codeOnly = false, phone = false }: { codeOnly?: boolean; phone?: boolean } = {},
+) {
     const owner = access.user()?.id ?? null
     let current: Verification | null = null
 
@@ -280,11 +319,22 @@ function sessionCheck(access: ClerkAccess, level: Level, { codeOnly = false }: {
     async function start(): Promise<Verification> {
         const session = ownSession()
         if (!session) throw new Error('not the person this check was made for')
-        return keep(await session.startVerification({ level }))
+        const verification = keep(await session.startVerification({ level }))
+        const texted = phone && verification.status === 'needs_second_factor' ? phoneFactorOf(verification) : null
+        if (!texted) return verification
+        // Sends the text now, so the code is on its way while the screen asks for it.
+        return keep(
+            await session.prepareSecondFactorVerification({
+                strategy: 'phone_code',
+                phoneNumberId: texted.phoneNumberId,
+            }),
+        )
     }
 
     return {
         start,
+        /** What `verification` asks for, in this check's terms (with a texted code where it takes one). */
+        needsOf: (verification: Verification) => needsOf(verification, { phone }),
         reset() {
             current = null
         },
@@ -297,7 +347,7 @@ function sessionCheck(access: ClerkAccess, level: Level, { codeOnly = false }: {
                 let verification = current
                 if (!verification) {
                     verification = await start()
-                    const needs = needsOf(verification)
+                    const needs = needsOf(verification, { phone })
                     // A new verification that asks for nothing this step can give (or nothing at all) is not passed, and
                     // a code-only check (a removal's, a replacement's) is answered with a code and nothing else.
                     if (!needs || (codeOnly && verification.status !== 'needs_second_factor')) {
@@ -323,12 +373,29 @@ function sessionCheck(access: ClerkAccess, level: Level, { codeOnly = false }: {
                 }
                 if (verification.status === 'needs_second_factor') {
                     if (!proof.code) {
-                        const needs = needsOf(verification)
+                        // The password just moved the check here: a phone check has the code texted now, as `start`
+                        // does for a check that begins at this step.
+                        const texted = moved && phone ? phoneFactorOf(verification) : null
+                        if (texted)
+                            verification = keep(
+                                await session.prepareSecondFactorVerification({
+                                    strategy: 'phone_code',
+                                    phoneNumberId: texted.phoneNumberId,
+                                }),
+                            )
+                        const needs = needsOf(verification, { phone })
                         return needs ? { status: 'needs', needs } : refused('failed')
                     }
+                    // A texted code only where this check takes one.
+                    if (proof.kind === 'phone' && !phone) return refused('failed')
                     verification = keep(
                         await session.attemptSecondFactorVerification({
-                            strategy: proof.kind === 'backup' ? 'backup_code' : 'totp',
+                            strategy:
+                                proof.kind === 'phone'
+                                    ? 'phone_code'
+                                    : proof.kind === 'backup'
+                                      ? 'backup_code'
+                                      : 'totp',
                             code: proof.code,
                         }),
                     )
@@ -409,6 +476,7 @@ function reverified<T, R>(
     {
         rerun = true,
         afterProof: firstAfterProof = false,
+        phone = false,
     }: {
         /**
          * What a `confirm` runs after the call was retried and refused: the call again from the start (`true`), nothing
@@ -416,6 +484,8 @@ function reverified<T, R>(
          */
         rerun?: boolean | (() => (() => Promise<SecondFactorOutcome<R>>) | null)
         afterProof?: boolean
+        /** Whether Clerk's request may be answered with a code texted to the person's phone (`sessionCheck`'s `phone`). */
+        phone?: boolean
     } = {},
 ): Promise<SecondFactorOutcome<R>> {
     type Event =
@@ -460,10 +530,10 @@ function reverified<T, R>(
             params.cancel()
             return refused('failed')
         }
-        const check = sessionCheck(access, level)
+        const check = sessionCheck(access, level, { phone })
         let needs: readonly ProofNeeded[] | null
         try {
-            needs = needsOf(await check.start())
+            needs = check.needsOf(await check.start())
         } catch (error) {
             params.cancel()
             return refused(refusalFor(error))
@@ -477,7 +547,7 @@ function reverified<T, R>(
             typeof rerun === 'function'
                 ? rerun()
                 : rerun
-                  ? () => reverified(access, call, finish, { rerun, afterProof: true })
+                  ? () => reverified(access, call, finish, { rerun, afterProof: true, phone })
                   : null
         return confirmStep(
             needs,
@@ -507,6 +577,12 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
      * app's code is not checked again (Clerk has taken it), and the session alone never renews the codes.
      */
     let owedFor: string | null = null
+    /**
+     * The person a secret was created for by this client's own `startAuthenticator` (past its check, for a person who
+     * held a factor), and not yet confirmed, or null. `confirmAuthenticator` confirms only such a secret: never one Clerk holds from elsewhere (an
+     * earlier page, or a call that skipped the page), which no check of this page stood behind.
+     */
+    let startedFor: string | null = null
 
     const signedIn = () => {
         const user = access.user()
@@ -533,13 +609,19 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
 
     /**
      * A change that begins with a fresh second-factor check, whatever the session's age: a code from the app or a backup
-     * code, and nothing else (a check Clerk would answer with a password alone is refused).
+     * code, and nothing else (a check Clerk would answer with a password alone is refused). With `phone` (a set-up's), a
+     * code texted to the person's phone as well.
      */
-    async function challenge<T>(run: () => Promise<SecondFactorOutcome<T>>): Promise<SecondFactorChallenge<T>> {
-        const check = sessionCheck(access, 'second_factor', { codeOnly: true })
+    async function challenge<T>(
+        run: () => Promise<SecondFactorOutcome<T>>,
+        { phone = false }: { phone?: boolean } = {},
+    ): Promise<SecondFactorChallenge<T>> {
+        const check = sessionCheck(access, 'second_factor', { codeOnly: true, phone })
         try {
-            const needs = needsOf(await check.start())
-            return needs?.length === 1 && needs[0] === 'code' ? confirmStep(needs, check, run) : refused('failed')
+            const needs = check.needsOf(await check.start())
+            const codes =
+                needs !== null && needs.length > 0 && needs.every((need) => need === 'code' || need === 'phone-code')
+            return codes ? confirmStep(needs, check, run) : refused('failed')
         } catch (error) {
             return refused(refusalFor(error))
         }
@@ -552,37 +634,63 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
             return stateOf(fresh)
         },
 
+        /**
+         * A person who holds a second factor (their phone, or codes Clerk counts as one) proves it first, every time, whatever the session's age: a
+         * code texted to it now, or an authenticator or backup code (safeinsights/sssb#448). A session alone never adds an
+         * app that a later step-up would take. A person who holds none has nothing more to prove than the session. A
+         * read of the user that fails counts as holding one. Clerk's own request to reverify `createTOTP`, if it makes
+         * one, may be answered with a texted code too, so a person whose only factor is a phone is never left without a
+         * way to set up an app.
+         */
         async startAuthenticator() {
             const user = access.user()
             if (!user) return refused('failed')
-            return reverified(
-                access,
-                () => user.createTOTP(),
-                async (totp): Promise<SecondFactorOutcome<AuthenticatorKey>> => {
-                    const secret = totp?.secret
-                    const uri = totp?.uri
-                    if (typeof secret !== 'string' || !secret || typeof uri !== 'string' || !uri)
-                        return refused('failed')
-                    // A new secret is a new set-up: whether codes are owed is decided again when it is confirmed.
-                    owedFor = null
-                    return { status: 'done', value: { secret, uri } }
-                },
-            )
+            const create = () =>
+                reverified(
+                    access,
+                    () => user.createTOTP(),
+                    async (totp): Promise<SecondFactorOutcome<AuthenticatorKey>> => {
+                        const secret = totp?.secret
+                        const uri = totp?.uri
+                        if (typeof secret !== 'string' || !secret || typeof uri !== 'string' || !uri)
+                            return refused('failed')
+                        // A new secret is a new set-up: whether codes are owed is decided again when it is confirmed.
+                        owedFor = null
+                        startedFor = user.id
+                        return { status: 'done', value: { secret, uri } }
+                    },
+                    { phone: true },
+                )
+            const fresh = await reloaded(user)
+            // Still the person this began for: a session that switched while the user was read is refused.
+            if (access.user()?.id !== user.id) return refused('failed')
+            // A factor, or anything Clerk still counts as one (`twoFactorEnabled`: backup codes it kept through a removal,
+            // with which a sign-in passes a second step), or a read that failed: a check first. Kept codes Clerk no
+            // longer counts pass no second step, so they ask for nothing.
+            const holdsFactor =
+                fresh === null || hasSecondFactor({ secondFactor: stateOf(fresh) }) || fresh.twoFactorEnabled === true
+            return holdsFactor ? challenge(create, { phone: true }) : create()
         },
 
         async confirmAuthenticator(code) {
             const user = access.user()
             if (!user) return refused('failed')
             if (owedFor !== null && owedFor === user.id) return challenge(() => newCodes(user))
+            // Only a secret this client's own set-up created (past its check, for a person who held a factor).
+            if (startedFor !== user.id) return refused('failed')
             // Read again before the code is checked, since Clerk's answer says nothing of codes the person already held.
             // A read that fails counts as holding codes: replacing a set is safe, leaving an old one alive is not.
             const fresh = await reloaded(user)
+            // Still the person this began for: a session that switched while the user was read is refused.
+            if (access.user()?.id !== user.id) return refused('failed')
             const hadCodes = fresh ? fresh.backupCodeEnabled === true : true
             return reverified(
                 access,
                 () => user.verifyTOTP({ code }),
                 async (totp) => {
                     if (totp?.verified !== true) return refused('failed')
+                    // The secret is the person's now: a further confirmation needs a new set-up.
+                    startedFor = null
                     const issued = codesFrom(totp.backupCodes)
                     if (!hadCodes) {
                         const after = await reloaded(user)
@@ -595,8 +703,9 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
                     owedFor = user.id
                     return newCodes(user)
                 },
-                // The set-up code is not tried again (by then it has likely expired); codes still owed are replaced.
-                { rerun: () => (owedFor === user.id ? () => newCodes(user) : null) },
+                // The set-up code is not tried again (by then it has likely expired); codes still owed are replaced. Clerk's
+                // request to reverify the confirmation may be answered by text, as the set-up's may.
+                { rerun: () => (owedFor === user.id ? () => newCodes(user) : null), phone: true },
             )
         },
 

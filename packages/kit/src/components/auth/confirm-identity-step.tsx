@@ -15,10 +15,26 @@ const ERROR_COPY = {
     failed: 'confirmIdentityFailed',
 } as const
 
+/** The kinds of code the step can ask for, in the order it offers them. */
+type CodeKind = 'phone' | 'authenticator' | 'backup'
+
+const CODE_LABEL = {
+    phone: 'codeLabelPhone',
+    authenticator: 'codeLabelAuthenticator',
+    backup: 'codeLabelBackup',
+} as const
+
+const CODE_CHOICE = {
+    phone: 'codeChoiceTextMessage',
+    authenticator: 'codeChoiceAuthenticator',
+    backup: 'codeChoiceBackup',
+} as const
+
 /**
  * "Prove it is you again" before a sensitive change, driven by what the client asks for (`needs`): the account's
- * password when it names `password`, and a code when it names `code`: from the authenticator app, or a backup code, with
- * a button to switch between the two. It knows no identity provider and decides nothing: it hands what was typed to
+ * password when it names `password`, and a code when it names `code` (from the authenticator app, or a backup code) or
+ * `phone-code` (the code the client has just texted to the person's phone, offered first), with a button that moves to
+ * the next kind of code it may take. It knows no identity provider and decides nothing: it hands what was typed to
  * `onSubmit`, which answers when the proof has been tried, and says `error` if it was not taken.
  *
  * What was typed is kept only until it has been submitted: after every submission the fields are emptied, so a wrong
@@ -41,10 +57,15 @@ export function ConfirmIdentityStep({
     const t = useTranslations('auth')
     const id = useId()
     const wantsPassword = needs.includes('password')
-    const wantsCode = needs.includes('code')
+    const kinds: readonly CodeKind[] = [
+        ...(needs.includes('phone-code') ? (['phone'] as const) : []),
+        ...(needs.includes('code') ? (['authenticator', 'backup'] as const) : []),
+    ]
+    const wantsCode = kinds.length > 0
     const [password, setPassword] = useState('')
     const [code, setCode] = useState('')
-    const [kind, setKind] = useState<'authenticator' | 'backup'>('authenticator')
+    const [kind, setKind] = useState<CodeKind>(kinds[0] ?? 'authenticator')
+    const nextKind = kinds[(kinds.indexOf(kind) + 1) % kinds.length] ?? kind
     const passwordField = useRef<HTMLInputElement>(null)
     const codeField = useRef<HTMLInputElement>(null)
 
@@ -85,6 +106,11 @@ export function ConfirmIdentityStep({
                 <Text size="sm" id={`${id}-lead`}>
                     {t('confirmIdentityLead')}
                 </Text>
+                {wantsCode && kind === 'phone' ? (
+                    <Text size="sm" data-testid="confirm-identity-phone-sent">
+                        {t('confirmIdentityPhoneSent')}
+                    </Text>
+                ) : null}
                 {wantsPassword ? (
                     <TextInput
                         ref={passwordField}
@@ -105,7 +131,7 @@ export function ConfirmIdentityStep({
                     <TextInput
                         key={kind}
                         ref={codeField}
-                        label={t(kind === 'backup' ? 'codeLabelBackup' : 'codeLabelAuthenticator')}
+                        label={t(CODE_LABEL[kind])}
                         name="code"
                         required
                         value={code}
@@ -128,17 +154,17 @@ export function ConfirmIdentityStep({
                 <Button type="submit" loading={busy} data-testid="confirm-identity-submit">
                     {t('confirmIdentitySubmit')}
                 </Button>
-                {wantsCode ? (
+                {kinds.length > 1 ? (
                     <Button
                         variant="default"
                         disabled={busy}
                         onClick={() => {
-                            setKind(kind === 'backup' ? 'authenticator' : 'backup')
+                            setKind(nextKind)
                             setCode('')
                         }}
                         data-testid="confirm-identity-switch"
                     >
-                        {t(kind === 'backup' ? 'codeChoiceAuthenticator' : 'codeChoiceBackup')}
+                        {t(CODE_CHOICE[nextKind])}
                     </Button>
                 ) : null}
                 <Button variant="subtle" disabled={busy} onClick={onCancel} data-testid="confirm-identity-cancel">
