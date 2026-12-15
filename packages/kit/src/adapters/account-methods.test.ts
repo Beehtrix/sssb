@@ -1,9 +1,12 @@
+import { writeFileSync } from 'node:fs'
+import path from 'node:path'
 import { people } from '@sssb/app-config/seed'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type { AuthPort } from '../ports/auth'
 import { AmbiguousAccountError } from '../ports/errors'
 import type { AuthSettings } from './auth-tenancy'
+import type { StoredInvite } from './fake/auth'
 import { accountMethods, configuredAuth, type ProviderAccountRecord, type ProviderAccounts } from './configured-auth'
 
 /**
@@ -217,6 +220,13 @@ interface World {
     port: AuthPort
     /** Record a pending invitation, as the provider would hold one. */
     invite(email: string, orgSlug: string): Promise<void>
+    /**
+     * Record many at once, straight into the provider's store. The fake's `createInvite` rewrites its whole file per
+     * invitation, so seeding a few hundred through it is that many file writes, each longer than the last: on a loaded
+     * CI runner that alone ran past 30 s (safeinsights/sssb#752). Clerk's world writes its store directly for both;
+     * the fake's `invite` still goes through `createInvite`.
+     */
+    inviteMany(invitations: { email: string; orgSlug: string }[]): Promise<void>
     /** The pending invitations' addresses in one org. */
     pendingIn(orgSlug: string): Promise<string[]>
 }
@@ -231,6 +241,20 @@ const ADAPTERS: [string, () => Promise<World>][] = [
                 async invite(email, orgSlug) {
                     await fakeAuth.createInvite({ email, orgSlug, role: 'member', acceptPageUrl: 'http://h/a' })
                 },
+                async inviteMany(invitations) {
+                    const { dataDir } = await import('./fake/data-dir')
+                    const added: StoredInvite[] = invitations.map(({ email, orgSlug }) => ({
+                        id: crypto.randomUUID(),
+                        email,
+                        role: 'member',
+                        orgSlug,
+                        invitedAt: new Date().toISOString(),
+                    }))
+                    writeFileSync(
+                        path.join(dataDir('auth'), 'invites.json'),
+                        JSON.stringify([...readInvites(), ...added]),
+                    )
+                },
                 async pendingIn(orgSlug) {
                     return readInvites()
                         .filter((invite) => invite.orgSlug === orgSlug)
@@ -243,16 +267,22 @@ const ADAPTERS: [string, () => Promise<World>][] = [
         'Clerk',
         async () => {
             const { realAuth } = await import('./real/auth')
+            const invite = (email: string, orgSlug: string) => {
+                ;(clerk.invitations as ClerkInvitation[]).push({
+                    id: `orginv_${clerk.invitations.length + 1}`,
+                    organizationId: `org_${orgSlug}`,
+                    emailAddress: email,
+                    status: 'pending',
+                    publicMetadata: { role: 'member' },
+                })
+            }
             return {
                 port: realAuth,
                 async invite(email, orgSlug) {
-                    ;(clerk.invitations as ClerkInvitation[]).push({
-                        id: `orginv_${clerk.invitations.length + 1}`,
-                        organizationId: `org_${orgSlug}`,
-                        emailAddress: email,
-                        status: 'pending',
-                        publicMetadata: { role: 'member' },
-                    })
+                    invite(email, orgSlug)
+                },
+                async inviteMany(invitations) {
+                    for (const { email, orgSlug } of invitations) invite(email, orgSlug)
                 },
                 async pendingIn(orgSlug) {
                     return (clerk.invitations as ClerkInvitation[])
@@ -307,7 +337,12 @@ describe.each(ADAPTERS)('the personal-data methods of %s', (_name, make) => {
     it("revokes every pending invitation to the address in the tenant's orgs, past one page", async () => {
         const world = await make()
         // 250 to the address in one org: three pages at the adapter's page size of 100.
-        for (let i = 0; i < 250; i += 1) await world.invite(i % 2 ? 'Gone@Example.test' : 'gone@example.test', 'depot')
+        await world.inviteMany(
+            Array.from({ length: 250 }, (_, i) => ({
+                email: i % 2 ? 'Gone@Example.test' : 'gone@example.test',
+                orgSlug: 'depot',
+            })),
+        )
         await world.invite('gone@example.test', 'annex')
         await world.invite('stays@example.test', 'depot')
         // Another tenant's org is not in the list the caller passes, so its invitation stays.
@@ -319,7 +354,7 @@ describe.each(ADAPTERS)('the personal-data methods of %s', (_name, make) => {
         expect(await world.pendingIn('wharf')).toEqual(['gone@example.test'])
         // Again: nothing left to revoke.
         expect(await world.port.revokeInvites('gone@example.test', HARBOR_ORGS)).toBe(0)
-    }, 30_000)
+    })
 
     it('skips an org the provider does not have', async () => {
         const world = await make()
