@@ -23,11 +23,13 @@ import type {
  * - **State** is the Clerk user's `totpEnabled`, a phone number reserved for second factor, and `backupCodeEnabled`,
  *   each only when exactly `true`, through `secondFactorState`.
  * - **Setting up** is `user.createTOTP()` (the secret and its `otpauth://` URI) and then `user.verifyTOTP({ code })`.
- *   A person who already holds a second factor (a phone, read from the user reloaded; a read that fails counts as one)
- *   is first asked for a fresh check at `second_factor`, whatever the session's age, as a removal is: a code Clerk texts
- *   to their phone (`prepareSecondFactorVerification`, `phone_code`), or an authenticator or backup code. So SSSB's page
- *   never adds an app on a session alone that a later step-up would take (safeinsights/sssb#448). It holds only in this
- *   page: someone holding the session who calls Clerk's API directly is stopped by Clerk's own reverification of
+ *   A person who already holds a second factor (a phone, or backup codes Clerk still counts as one, `twoFactorEnabled`;
+ *   read from the user reloaded, and a read that fails counts as one) is first asked for a fresh check at
+ *   `second_factor`, whatever the session's age, as a removal is: a code Clerk texts to their phone
+ *   (`prepareSecondFactorVerification`, `phone_code`), or an authenticator or backup code. Confirming takes only a secret
+ *   this client's own set-up created, past that check, never one Clerk holds from elsewhere. So SSSB's page never adds
+ *   an app on a session alone that a later step-up would take (safeinsights/sssb#448). It holds only in this page:
+ *   someone holding the session who calls Clerk's API directly is stopped by Clerk's own reverification of
  *   `createTOTP`, if Clerk makes one (cutover row `auth-second-factor`).
  *   Clerk is expected to hand back backup codes from `verifyTOTP` only to a person who holds none, so whether the
  *   person holds codes is read from the user, reloaded, before the code is checked (a read that fails counts as
@@ -290,7 +292,8 @@ function phoneFactorOf(verification: Verification): { phoneNumberId: string } | 
  * verification that wants more than the proof carries (a password before the code) answers with what it needs.
  * `codeOnly` (a removal's, a replacement's) refuses any verification that is not waiting for a code. `phone` (a
  * set-up's) also takes the code Clerk texts to the person's phone: each new verification that waits for a second step
- * Clerk would take one for has the text sent as it starts, and a proof of kind `phone` is tried as that code.
+ * Clerk would take one for has the text sent as it starts, or as a password moves it there, and a proof of kind `phone`
+ * is tried as that code. A verification started again after a refusal texts again, whatever kind the person was using.
  */
 function sessionCheck(
     access: ClerkAccess,
@@ -632,7 +635,7 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
         },
 
         /**
-         * A person who holds a second factor (their phone) proves it first, every time, whatever the session's age: a
+         * A person who holds a second factor (their phone, or codes Clerk counts as one) proves it first, every time, whatever the session's age: a
          * code texted to it now, or an authenticator or backup code (safeinsights/sssb#448). A session alone never adds an
          * app that a later step-up would take. A person who holds none has nothing more to prove than the session. A
          * read of the user that fails counts as holding one. Clerk's own request to reverify `createTOTP`, if it makes

@@ -16385,3 +16385,12 @@ then passes a step-up. No live instance was used. Decisions:
 - **Simulated mode and the static demo** have no phone factor (safeinsights/sssb#102), and already refuse a set-up to a
   person who holds an authenticator, the only factor they have, so they need no change. A `phone` proof sent to the
   Simulator's routes is refused as a malformed body.
+- **After review (Fable, round 1).** Taken: confirming an app takes only a secret the page's own set-up created past
+  its check (`startedFor`), never one Clerk holds from elsewhere. Backup codes Clerk still counts as a factor
+  (`twoFactorEnabled`) are checked like a phone; kept codes it does not count ask for nothing, since they pass no second
+  step. A set-up is refused if the signed-in person changed while the user was read. A check that moves from the password
+  to a texted code sends the text then, and a phone-only person's `multi_factor` check asks for the password, then the
+  texted code. Left, as low: a verification started again after a refusal texts again, whatever kind the person was
+  using. The reviewer's server-side guard (refuse a step-up from a session older than the person's newest
+  authenticator, recorded by SSSB) is filed as safeinsights/sssb#806, to build only if the cutover row shows Clerk
+  lets a stale session enrol.

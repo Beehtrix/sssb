@@ -85,9 +85,11 @@ export interface SecondFactorClient {
     read(): Promise<SecondFactorState>
     /**
      * Begins adding an authenticator: a new secret, which is not set up until `confirmAuthenticator` accepts a code. A
-     * person who already holds a second factor (a phone) is asked to prove it first, every time (`confirm`): a code from
-     * it, texted now, or an authenticator or backup code, so a session alone never adds an app that a later step-up
-     * would take (safeinsights/sssb#448). A person who holds none has nothing more to prove than their session.
+     * person who already holds a second factor (a phone, or anything the provider counts as one) is asked to prove it
+     * first, every time (`confirm`): a code from it, texted now, or an authenticator or backup code, so the client never
+     * adds an app on a session alone that a later step-up would take (safeinsights/sssb#448). A person who holds none has
+     * nothing more to prove than their session. `confirmAuthenticator` confirms only a secret this client's own
+     * `startAuthenticator` created.
      */
     startAuthenticator(): Promise<SecondFactorOutcome<AuthenticatorKey>>
     /**
