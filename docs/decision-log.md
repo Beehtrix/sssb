@@ -16357,6 +16357,73 @@ the most I/O, crossed its limit.
       exposure, not the limit.
     - Rejected: a batch method on the fake adapter. It ships, and nothing but this test needs one.
 
+## An inbound address names its tenant, and intake looks the team up in that tenant alone (2026-12-15, `fix/inbound-address-tenant-scope`)
+
+safeinsights/sssb#211. The address named a team by its slug alone, resolved across every tenant and refused when two
+matched, while slugs are unique only within a tenant. So one tenant could affect another's mail: two tenants creating
+one slug at once (0018's check is a policy, not a constraint), a slug a deleted team gave up and another tenant took
+(its mail then filed there), and the table's owner writing a slug another tenant holds. The maintainer approved the
+fix; the shape is decided here under the standing rule. Reversible in code; the one migration (0033) has a `down`.
+
+- **The tenant is in the local part: `<tenant-slug>.<org-slug>+<handler>@<domain>`.** Intake resolves the tenant from
+  the address first and then the slug inside it (`resolveInboundOrg`, `packages/kit/src/db/inbound-email.ts`), so a
+  slug only has to be unique within its tenant, which the schema already enforces. A dot is in no part the parser accepts
+  (each is a slug: lowercase letters, digits, inner hyphens), so the parse is unambiguous, and `a.b.c+h` is refused rather than guessed. One mail domain and one catch-all route still
+  serve every tenant; Mailgun's `match_recipient(".*\+.*@<domain>")`, the form the parser's header gives
+  (`packages/kit/src/core/inbound-email.ts`), matches it unchanged.
+    - Rejected: a domain per tenant (`<org>+<handler>@<tenant>.<domain>`, or a domain→tenant map). Each tenant then
+      needs its own Mailgun domain, DNS and MX records, and route: an operator step per tenant, where the local part
+      costs none. A deployment that wants branded domains can still map one onto this shape in its own route.
+    - Rejected: a global unique index on `organizations.slug`. It closes the race and the owner path, but its migration
+      fails on any database already holding one slug in two tenants (legitimate with one identity-provider instance per
+      tenant), and it keeps the address's meaning tied to a global property nothing else needs.
+    - Rejected: the tenant after the handler (`<org>+<handler>.<tenant>@`). The base local part is what a person reads as
+      the mailbox; the tenant belongs with the team it qualifies.
+    - The limit: RFC 5321 caps a local part at 64 characters, so long tenant, team and handler slugs together make an
+      address some senders refuse. `formatInboundRecipient` says so; it does not refuse one.
+- **The old shape, `<org-slug>+<handler>@`, names the deployment's only tenant, and nothing once there are two.** A
+  deployment with one tenant keeps its addresses unchanged. With two or more, the address says nothing about which,
+  so it resolves to nothing, even for a slug only one tenant holds: resolving it by uniqueness is exactly the old
+  global lookup, with all three of the issue's paths.
+    - Under a fixed tenancy (`AUTH_TENANCY=single`) the old shape names the configured tenant whatever else `tenants`
+      holds, and an address naming any other tenant reaches nothing: a stray row (a seed's, a tenant provisioned ahead)
+      would otherwise silence every old-shape address, and mail filed in a tenant the deployment does not serve is
+      seen by no one. Review round 1 found the first; this entry first rejected it, as coupling intake to the auth
+      settings, which the kit's server code already reads.
+    - An address with no tenant part that names no team is logged once per process (anyone can mail one), without
+      the address, so an operator learns the old shape is reaching no one.
+    - The cost: a deployment that goes from one tenant to two loses its old-shape addresses at that moment. It fails
+      closed (unmatched, never misfiled), and the changeset and the guide say to hand out the tenant-qualified address
+      from the start.
+- **Freed slugs need no tombstone.** A slug a deleted team gave up, taken by another tenant, is a different address
+  (`<other-tenant>.<slug>+…`), so the first tenant's stale mail reaches nothing. Under the old shape there is one
+  tenant, so no other tenant can take it.
+    - Rejected: a tombstone (a `deleted_at` on `organizations`, or a table of released slugs) reserving a deleted team's
+      slug to its tenant. It would need its own erasure and retention story, and the address now carries what it was
+      for.
+- **0018's cross-tenant check now holds for a slug change too** (migration 0033, the issue's comment). The UPDATE
+  policy's `WITH CHECK` refuses a slug another tenant holds, as the INSERT policy does. `app_user` holds no
+  `UPDATE (slug)`, so this is defence in depth for an app that grants it; the proof grants it inside a transaction
+  that rolls back. Only a CHANGED slug is checked: a subquery in a policy reads the table as the statement found it,
+  so `prior` (the same row with the same slug) exists exactly when the slug is unchanged. Without that clause a team
+  whose slug another tenant also holds (written by the owner, or before 0018) could no longer be renamed or have its
+  time zone set; a contract probe showed it.
+    - Rejected: failing the coverage check on a column-level UPDATE grant other than `name`. `app_user` already holds
+      `UPDATE (time_zone)` (0027), so the rule would have to name columns, and it would forbid what the policy allows
+      safely. The policy is where 0018 put the rule.
+    - The INSERT and UPDATE checks stay although where mail is filed no longer needs them: a team's slug is how the
+      identity provider and a person name it, and the race and the owner path remain for that purpose.
+- **The limit left: the auth port names a team by slug alone under a multi tenancy.** Mail to a team whose slug
+  another tenant also holds is now filed in the right tenant, but a handler that matches the sender with
+  `ctx.auth.listMembers(orgSlug)` sees no members there (the port's documented "a slug two tenants share is no bound
+  org"), so a member's message ends `unmatched`. Review round 2 found it. It fails closed and is the port's limit for
+  every team-management path, not the address's, so it is safeinsights/sssb#802, not this change.
+    - Rejected: a tenant-scoped auth view built inside intake. Every org-scoped port method would change shape, which
+      is the port's own breaking change and needs its own proof.
+- **The Simulator's compose call takes `tenantSlug`**, and its form reads the tenant from the team it offers (the
+  world's slugs are unique across its tenants, the seed's). Presets keep naming a team by slug; their server half
+  takes the tenant from the seed.
+
 ## pglite is a peer over two majors, and a world another major wrote is explained (2026-12-15, `feat/pglite-peer-range`)
 
 safeinsights/sssb#328. pglite 0.6 moves the simulated world's engine to PostgreSQL 19, and cannot open a data

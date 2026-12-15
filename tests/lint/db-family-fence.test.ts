@@ -59,6 +59,7 @@ const MIGRATIONS = [
     '0027_org_time_zone',
     '0028_people_directory',
     '0031_service_key_no_audience',
+    '0033_organizations_update_slug',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */

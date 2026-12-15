@@ -464,8 +464,8 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     )
     expect(/permission denied/.test(bornZoned)).toBe(true)
 
-    // a new team cannot take a slug another tenant's team holds: the inbound mail address names a team by its slug
-    // alone, and two matches leave that team's mail unresolved
+    // a new team cannot take a slug another tenant's team holds (0018), nor can a team be renamed onto one (0033,
+    // safeinsights/sssb#211): the slug is how the identity provider and a person name a team, so it stays one tenant's
     const { slug: demoOrgSlug } = await db
         .selectFrom('organizations')
         .select('slug')
@@ -478,6 +478,74 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
             .execute(),
     )
     expect(/row-level security/.test(squat)).toBe(true)
+
+    // `app_user` may not change a slug at all (the column grants above). Were an app to grant `UPDATE (slug)`, the
+    // UPDATE policy would still refuse a slug another tenant holds, and still let a team change to a free one. The grant
+    // is the owner's, inside a transaction that always rolls back, so it never outlives the proof.
+    const renameUnderSlugGrant = (slug: string) =>
+        orgWriteFails(alphaTenantId, async (trx) => {
+            await sql`RESET ROLE`.execute(trx)
+            await sql`GRANT UPDATE (slug) ON organizations TO app_user`.execute(trx)
+            await sql`SET LOCAL ROLE app_user`.execute(trx)
+            const moved = await trx
+                .updateTable('organizations')
+                .set({ slug })
+                .where('id', '=', ownOrg!.id)
+                .executeTakeFirst()
+            if (Number(moved.numUpdatedRows) !== 1) throw new Error('the update reached no row')
+        })
+    expect(/row-level security/.test(await renameUnderSlugGrant(demoOrgSlug))).toBe(true)
+    expect(await renameUnderSlugGrant(`alpha-moved-${orgStamp}`)).toBe('no error')
+
+    // ...and only a CHANGED slug is checked: a team whose slug another tenant also holds (the owner can write one, as
+    // every write could before 0018) is still renamed, and still has its time zone set
+    const [twin] = await db
+        .insertInto('organizations')
+        .values({ tenant_id: alphaTenantId, slug: demoOrgSlug, name: 'Owner-made Twin' })
+        .returning('id')
+        .execute()
+    try {
+        const twinRenamed = await runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx
+                .updateTable('organizations')
+                .set({ name: 'Twin Renamed' })
+                .where('id', '=', twin!.id)
+                .executeTakeFirst(),
+        )
+        expect(Number(twinRenamed.numUpdatedRows)).toBe(1)
+        const twinZoned = await runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx
+                .updateTable('organizations')
+                .set({ time_zone: 'Europe/Paris' })
+                .where('id', '=', twin!.id)
+                .executeTakeFirst(),
+        )
+        expect(Number(twinZoned.numUpdatedRows)).toBe(1)
+        // one statement over several teams, the twin among them: each row's slug is checked against its own old one
+        const bothRenamed = await runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx
+                .updateTable('organizations')
+                .set({ name: 'Renamed Together' })
+                .where('id', 'in', [ownOrg!.id, twin!.id])
+                .executeTakeFirst(),
+        )
+        expect(Number(bothRenamed.numUpdatedRows)).toBe(2)
+        // and a twin that gives its slug up cannot take it back, since another tenant holds it
+        const backAgain = await orgWriteFails(alphaTenantId, async (trx) => {
+            await sql`RESET ROLE`.execute(trx)
+            await sql`GRANT UPDATE (slug) ON organizations TO app_user`.execute(trx)
+            await sql`SET LOCAL ROLE app_user`.execute(trx)
+            await trx
+                .updateTable('organizations')
+                .set({ slug: `twin-away-${orgStamp}` })
+                .where('id', '=', twin!.id)
+                .execute()
+            await trx.updateTable('organizations').set({ slug: demoOrgSlug }).where('id', '=', twin!.id).execute()
+        })
+        expect(/row-level security/.test(backAgain)).toBe(true)
+    } finally {
+        await db.deleteFrom('organizations').where('id', '=', twin!.id).execute()
+    }
 
     // fail-closed: role set, no tenant context -> no write lands anywhere
     const contextlessInsert = await orgWriteFails(null, (trx) =>

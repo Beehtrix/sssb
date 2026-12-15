@@ -490,7 +490,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 197 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 178 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 179 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -568,7 +568,7 @@ a lint fence enforces the direction. Each module there is the app-side half of o
 | `preset-operations.ts`                        | server halves of your own preset operation kinds (`/sssb:new-preset-operation`)                                     | `{}`                                                |
 | `tours.ts`                                    | scripted Simulator walkthroughs of your product                                                                     | `tours = []` (no Tours tab)                         |
 | `notifications.ts`, `webhooks.ts`, `audit.ts` | your event vocabularies                                                                                             | `[] as const` / `never`                             |
-| `inbound-email.ts`                            | your `<org>+<slug>@domain` email handlers                                                                           | `{}`                                                |
+| `inbound-email.ts`                            | your `<tenant>.<org>+<slug>@domain` email handlers                                                                  | `{}`                                                |
 | `assistant.ts`                                | your LLM tools + system prompt                                                                                      | omit the module and its route                       |
 | `messages.ts`                                 | your i18n namespaces + catalog loader (partitioned)                                                                 | (every app registers some)                          |
 | `identity.ts`                                 | `APP_SLUG`, re-exported from the app's app config; optionally `themeTokens` ("The deployment's theme")              | (every app registers it)                            |

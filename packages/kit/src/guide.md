@@ -578,6 +578,12 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   a line in the server's log (`SSSB inbound email: <id> ran its handler, and its outcome was never recorded`) to alert
   on, and a person decides whether its work happened. Keep a handler's run inside `INBOUND_RUN_IN_FLIGHT_MS` (two minutes):
   past it, a redelivery takes the run for lost.
+- An inbound address names the team's tenant, `<tenant-slug>.<org-slug>+<handler>@<domain>`: build the addresses you
+  hand out with `formatInboundRecipient({ tenantSlug, orgSlug, handler, domain })` (`@sssb/kit/core/inbound-email`),
+  `tenantSlug` the team's (`user.tenantSlug`). Intake looks the team up in that tenant alone. The single-tenant shape,
+  `<org-slug>+<handler>@`, names the tenant a fixed tenancy configures, else the deployment's only tenant, and nothing
+  once a multi tenancy has two, so never hand it out where a second tenant may come. Your mail provider's route matches both (`.*\+.*@<domain>`, or every
+  address of the domain).
 - Anything granted by email address, such as a role an admin pre-authorized for an address and a person takes up when
   they sign in, is granted only when `user.emailVerified` is `true` (`AuthUser`, from `auth.getCurrentUser()` or
   `requireUser()`): an unverified address is whatever the person who signed up typed, and a provider that lets one sign
