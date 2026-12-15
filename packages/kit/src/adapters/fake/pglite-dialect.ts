@@ -85,12 +85,7 @@ export function installedPostgresMajor(): Promise<number> {
 
 /** A pglite data directory written by another PostgreSQL major than the installed pglite runs. */
 export class PgliteEngineMismatchError extends Error {
-    constructor(
-        readonly dir: string,
-        readonly written: number,
-        readonly installed: number,
-        what: 'world' | 'snapshot',
-    ) {
+    constructor(dir: string, written: number, installed: number, what: 'world' | 'snapshot') {
         const subject =
             what === 'world'
                 ? `The simulated world's database at ${dir}`
