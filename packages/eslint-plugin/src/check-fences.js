@@ -18,6 +18,10 @@
 //     or one only the second run reports (an inline `/* eslint sssb/…: off */`) is reported. An app's exceptions
 //     belong in lint-exceptions.mjs, named and reasoned. A directive over code that breaks no fence hides nothing yet.
 //
+// A WORKSPACE PACKAGE of the adopter's own (checkPackageFences, safeinsights/sssb#560) is asked the same questions,
+// through the config that lints it (the workspace root's, unless the package has its own) against
+// `configs.package({ root })`, with the package's probes and no exceptions, since a package takes none.
+//
 // What it cannot see: config code written to deceive (it behaves differently when it detects which tool loaded it,
 // a parser borrows another's name, the preset's blocks are rebound to a look-alike plugin, a module the rules read is
 // rewritten; see safeinsights/sssb#154); the app's lint command's own flags, except
@@ -32,7 +36,7 @@ import { isDeepStrictEqual } from 'node:util'
 import { pathToFileURL } from 'node:url'
 import { loadAppLintExceptions, loadAppVendors } from './app-config.js'
 import plugin from './index.js'
-import { EXCEPTION_PROBE_CODE, PROBE, PROBES, vendorProbes } from './probes.js'
+import { EXCEPTION_PROBE_CODE, PACKAGE_PROBES, PROBE, PROBES, vendorProbes } from './probes.js'
 
 const LINTED = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'])
 // Never walked, anywhere: where a package manager or git puts files.
@@ -40,6 +44,8 @@ const NEVER_WALKED = new Set(['node_modules', '.git'])
 // Not walked at the APP'S ROOT, where the preset ignores them (build and test output). The same names deeper in the
 // app (`src/coverage/`) are source like any other, and walked.
 const ROOT_OUTPUTS = new Set(['.next', '.data', 'dist-demo', 'coverage', 'test-results', 'playwright-report'])
+// A workspace package's, as the package preset ignores them.
+const PACKAGE_ROOT_OUTPUTS = new Set(['dist', 'coverage'])
 const SEVERITY = { off: 0, warn: 1, error: 2 }
 const severityOf = (entry) => {
     const level = Array.isArray(entry) ? entry[0] : entry
@@ -72,15 +78,16 @@ async function eslintOf(appDir) {
  * symlinked directories, which ESLint does not enter, so a fence never sees their files.
  * @param {string} dir
  * @param {string[]} linkedDirs
+ * @param {ReadonlySet<string>} outputs what is not walked at the root
  * @param {boolean} atRoot
  * @returns {Generator<string>}
  */
-function* sourceFiles(dir, linkedDirs, atRoot = true) {
+function* sourceFiles(dir, linkedDirs, outputs, atRoot = true) {
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
         const full = join(dir, entry.name)
-        const skipped = NEVER_WALKED.has(entry.name) || (atRoot && ROOT_OUTPUTS.has(entry.name))
+        const skipped = NEVER_WALKED.has(entry.name) || (atRoot && outputs.has(entry.name))
         if (entry.isDirectory()) {
-            if (!skipped) yield* sourceFiles(full, linkedDirs, false)
+            if (!skipped) yield* sourceFiles(full, linkedDirs, outputs, false)
         } else if (entry.isSymbolicLink()) {
             const target = existsSync(full) ? statSync(full) : undefined
             if (target?.isDirectory()) {
@@ -124,14 +131,54 @@ async function holdsLintedFiles(dir, preset, seen = new Set()) {
  */
 export async function checkFences({ appDir: given, ESLint: passed }) {
     const appDir = realpathSync.native(resolve(given))
-    const ESLint = passed ?? (await eslintOf(appDir))
+    return checkComposed({
+        dir: appDir,
+        ESLint: passed ?? (await eslintOf(appDir)),
+        presetConfig: await plugin.configs.app({ root: appDir }),
+        probes: [...PROBES, ...vendorProbes(loadAppVendors(appDir))],
+        exceptions: await loadAppLintExceptions(appDir),
+        whose: "the app's",
+        outputs: ROOT_OUTPUTS,
+    })
+}
+
+/**
+ * Probe the config that lints a workspace package of the adopter's own (the workspace root's, unless the package has
+ * one of its own) against `configs.package({ root: packageDir })`: the same four questions, with the package's probes
+ * and no exceptions (a package takes none). Resolves ESLint from the package's directory unless one is passed.
+ * @param {{ packageDir: string, ESLint?: typeof import('eslint').ESLint }} options
+ * @returns {Promise<{ problems: string[], files: number, probes: number }>}
+ */
+export async function checkPackageFences({ packageDir: given, ESLint: passed }) {
+    const packageDir = realpathSync.native(resolve(given))
+    return checkComposed({
+        dir: packageDir,
+        ESLint: passed ?? (await eslintOf(packageDir)),
+        presetConfig: await plugin.configs.package({ root: packageDir }),
+        probes: [...PACKAGE_PROBES, ...vendorProbes(loadAppVendors(packageDir))],
+        exceptions: {},
+        whose: "the package's",
+        outputs: PACKAGE_ROOT_OUTPUTS,
+    })
+}
+
+/**
+ * The four questions, for one directory (an app's or a package's), through the config ESLint finds for it.
+ * @param {{
+ *   dir: string,
+ *   ESLint: typeof import('eslint').ESLint,
+ *   presetConfig: import('eslint').Linter.Config[],
+ *   probes: import('./probes.js').Probe[],
+ *   exceptions: Record<string, string[]>,
+ *   whose: string,
+ *   outputs: ReadonlySet<string>,
+ * }} options
+ * @returns {Promise<{ problems: string[], files: number, probes: number }>}
+ */
+async function checkComposed({ dir: appDir, ESLint, presetConfig, probes, exceptions, whose, outputs }) {
     const composed = new ESLint({ cwd: appDir })
     const noInlineConfig = new ESLint({ cwd: appDir, allowInlineConfig: false })
-    const preset = new ESLint({
-        cwd: appDir,
-        overrideConfigFile: true,
-        overrideConfig: await plugin.configs.app({ root: appDir }),
-    })
+    const preset = new ESLint({ cwd: appDir, overrideConfigFile: true, overrideConfig: presetConfig })
     const problems = []
     const at = (file) => relative(appDir, file)
 
@@ -140,7 +187,7 @@ export async function checkFences({ appDir: given, ESLint: passed }) {
     let unloadable = false
     /** The sssb/* rules the preset enables at `error`, for each file the preset lints. @type {Map<string, Set<string>>} */
     const fenced = new Map()
-    for (const file of sourceFiles(appDir, linkedDirs)) {
+    for (const file of sourceFiles(appDir, linkedDirs, outputs)) {
         if (await preset.isPathIgnored(file)) continue
         const wantedConfig = await preset.calculateConfigForFile(file)
         const wanted = wantedConfig?.rules ?? {}
@@ -154,13 +201,13 @@ export async function checkFences({ appDir: given, ESLint: passed }) {
         try {
             actualConfig = await composed.calculateConfigForFile(file)
         } catch (error) {
-            problems.push(`${at(file)}: the app's config does not load for it (${String(error).split('\n')[0]})`)
+            problems.push(`${at(file)}: ${whose} config does not load for it (${String(error).split('\n')[0]})`)
             unloadable = true
             continue
         }
         const actual = actualConfig?.rules
         if (!actual) {
-            problems.push(`${at(file)}: the app's config ignores it, and the preset lints it`)
+            problems.push(`${at(file)}: ${whose} config ignores it, and the preset lints it`)
             continue
         }
         // What reads the file before any rule does. The language is ESLint's own object, so it is the preset's or it is
@@ -209,11 +256,15 @@ export async function checkFences({ appDir: given, ESLint: passed }) {
             // turns the fence down to a warning, a suppressions file the ESLint CLI applies and this API does not, a
             // lint script with flags) is a fence that is not holding.
             for (const m of ours(result.messages)) {
-                problems.push(`${where}:${m.line}: ${m.ruleId} reports it, and the app's lint must fail on it`)
+                problems.push(`${where}:${m.line}: ${m.ruleId} reports it, and ${whose} lint must fail on it`)
             }
             for (const m of ours(result.suppressedMessages)) {
                 problems.push(
-                    `${where}:${m.line}: an eslint-disable comment hides ${m.ruleId}; an app's exceptions belong in lint-exceptions.mjs`,
+                    `${where}:${m.line}: an eslint-disable comment hides ${m.ruleId}; ${
+                        whose === "the app's"
+                            ? "an app's exceptions belong in lint-exceptions.mjs"
+                            : 'a workspace package takes no exceptions'
+                    }`,
                 )
             }
             const seen = new Set([...ours(result.messages), ...ours(result.suppressedMessages)].map(key))
@@ -234,12 +285,13 @@ export async function checkFences({ appDir: given, ESLint: passed }) {
             const typed = /project service|parserOptions\.project|TSConfig/i.test(unlinted[0].message)
                 ? ': typed linting cannot parse a file outside the TypeScript project, so check-fences needs the probes untyped'
                 : ''
-            problems.push(`${path}: not linted as an app file would be (${why})${typed}`)
+            problems.push(
+                `${path}: not linted as ${whose === "the app's" ? 'an app' : 'a package'} file would be (${why})${typed}`,
+            )
             return undefined
         }
         return new Set(result.messages.map((m) => m.ruleId))
     }
-    const probes = [...PROBES, ...vendorProbes(loadAppVendors(appDir))]
     for (const probe of probes) {
         const fired = await lint(probe.path, probe.code)
         if (!fired) continue
@@ -249,7 +301,6 @@ export async function checkFences({ appDir: given, ESLint: passed }) {
     }
 
     // 3. the app's own exceptions: the named file exempt, a sibling not
-    const exceptions = await loadAppLintExceptions(appDir)
     let exceptionProbes = 0
     for (const [rule, entries] of Object.entries(exceptions)) {
         for (const escaped of entries) {

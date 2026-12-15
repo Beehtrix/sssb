@@ -373,8 +373,8 @@ migrations without one, or the apps' params carry different keys (each `apps/<ap
 `SssbApp` construct, which reads the same keys from every app).
 
 The generated root's scripts are `dev`, `tick` and `start` (your app, by `pnpm --filter <slug>`); `build`,
-`typecheck`, `test:e2e`, `check:e2e`, `check:fences` (`sssb check-fences` in each app, as SSSB's reusable workflow
-runs it) and the demo-static trio, fanned out over `apps/*` with `--fail-if-no-match`; `synth`, over
+`typecheck`, `test:e2e`, `check:e2e`, `check:fences` (`sssb check-fences` in each app, then
+`sssb check-fences --packages` over your own packages, as SSSB's reusable workflow runs them) and the demo-static trio, fanned out over `apps/*` with `--fail-if-no-match`; `synth`, over
 `apps/*/infra`; `lint`, `lint:fix`, `test:unit`, `test:coverage`, `test:contract`, `knip` and `jscpd`; `prepare`
 (husky, then `sssb launch-json`); `sssb:doctor`, which is `sssb doctor`: your root does not install `@sssb/kit`, so with no `--app` doctor starts from
 the workspace's first app (`sssb.apps`, else `apps/*`), and one run checks every app; and
@@ -547,6 +547,29 @@ your own, after the preset, adds your bans without replacing SSSB's. What can st
 `sssb/*` rule off or down, an `ignores` that drops a directory, a nested config file, an `eslint-disable` comment
 that names a fence or no rule at all) is what `checkFences` from `@sssb/eslint-plugin/check-fences` reports: it
 compares your app's effective config with the preset's for every source file, and lints probe files through it.
+
+**A package of your own** (`packages/<name>`, which an app imports as `@acme/shared`) is on the app's module graph, so
+the generated root `eslint.config.mjs` gives every directory under `packages/` the package preset,
+`configs.package({ root: join(import.meta.dirname, 'packages/*') })`: the fences an app's `apps/<app>/src/` keeps, in every file
+of the package (its tests spared the db handle, `process.env` and the origin, as an app's are). It differs from an app in three ways. The whole package is fenced, since its
+`main` or `exports` may name any of its files, so a path out of it is refused (`sssb/no-unfenced-import`). It owns no
+real adapters: the vendor ban holds under its `packages/<name>/src/adapters/real/` too, so a shared package holds a port and its fakes,
+and the app's own adapter wraps the SDK. And it takes no `lint-exceptions.mjs`: what needs the raw db handle stays in an
+app. A package's own vendors go in its `package.json`'s `sssb.vendors`, as an app's do. `sssb check-fences --packages`,
+from the workspace root, holds every workspace package that is not an app or inside one (an app's `apps/<app>/infra/`, its seam)
+to the preset, through the config that lints it: a package elsewhere (`libs/*`) needs a `configs.package` entry of
+its own in the root config. SSSB's reusable workflow runs it in `lint-typecheck-unit`.
+
+What a package loads is judged where it lands. A path out of it, or into its own `dist/` or `coverage/`, is refused,
+and so is a name or an alias that lands anywhere in an app (its `apps/<app>/src/` too, whose carve-outs the package preset does not
+know), in the workspace root's own files, or in another package's `coverage/` or tool config. One that lands in another
+workspace package passes, since that package is held to the preset in its turn. A tool config at a package's root
+(`vitest.config.ts`) may read `process.env`, and no module of a package may load it. In a package, `@/` is what its
+tsconfig's `paths` make it, and is refused where they do not name it. An app that takes `@sssb/kit` and has an
+`apps/<app>/src/app-config` must be listed in the root's `sssb.apps`, or `--packages` fails, naming it. A workspace member that no fence
+should hold, a documentation site or a scripts package that no app imports, is named in the root `package.json` with
+its reason, `"sssb": { "unfencedPackages": { "<dir>": "a documentation site no app imports" } }`: `--packages`
+leaves it out, and `sssb/no-unfenced-import` refuses to load it from an app or a package.
 
 ## Building your product — everything registers through `apps/<app>/src/app-config/`
 
