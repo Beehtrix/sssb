@@ -286,6 +286,17 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // #760: as `advance-leaving`, and the next step's script presses nothing.
+            id: 'advance-then-look',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                { textKey: 'probe.one', advance: [['click', '[data-testid="app-send"]']] },
+                { textKey: 'probe.two', script: [['move', '[data-testid="app-check"]']] },
+                { textKey: 'probe.one' },
+            ],
+        },
+        {
             // #714: a press that is no link starts a move to another document (a form's submit), and the script goes on.
             id: 'submitting',
             titleKey: 'probe.title',
@@ -1558,6 +1569,7 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         userInitiated: boolean
         cancelable: boolean
         destination: { url: string; key?: string | null }
+        downloadRequest?: string | null
         preventDefault: () => void
     }) => void
 
@@ -1592,7 +1604,7 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
             return prevented
         }
         /** A move to another document the browser starts (a link, an assign, a form, a redirect), or its Back to one. */
-        const leave = (navigationType: 'push' | 'traverse' | 'reload') =>
+        const leave = (navigationType: 'push' | 'traverse' | 'reload', { download = null as string | null } = {}) =>
             act(() => {
                 for (const listener of listeners)
                     listener({
@@ -1600,6 +1612,7 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
                         userInitiated: navigationType === 'traverse',
                         cancelable: false,
                         destination: { url: 'https://elsewhere.example.test/next', key: null },
+                        downloadRequest: download,
                         preventDefault: () => undefined,
                     })
             })
@@ -2092,6 +2105,59 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         await until(() => mounted.counts.check === 1 && !driver.isDriving())
         expect(step()).toBe('2')
         expect(byTestId('tour-derailed')).toBeNull()
+    }, 30_000)
+
+    it("enters the next step afresh on the page an advance's late move loads (#760)", async () => {
+        const { leave } = installNavigation()
+        window.location.hash = '#/form'
+        const first = await mount()
+        await start(first, 'advance-then-look')
+        await until(() => step() === '1' && !driver.isDriving())
+        await press('tour-next')
+        // The next step's script (a look, no press) has ended on this page, and the late-move window has gone by.
+        await until(() => step() === '2' && place() !== undefined && !driver.isDriving())
+        await act(() => sleep(600))
+        // The advance's press loads another document only now (a handler that awaited a request, then assigned).
+        leave('push')
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        expect(marker()).toMatchObject({ idx: 1 })
+        expect(place()).toBeUndefined()
+        expect(marker()?.ran).toBeUndefined()
+        first.unmount()
+        window.location.hash = '#/answer'
+        vi.mocked(driver.runScript).mockClear()
+        await mount()
+        await until(() => scriptsRun().length > 0 && !driver.isDriving())
+        expect(scriptsRun()).toEqual([{ first: ['move', '[data-testid="app-check"]'], phase: 'script' }])
+        expect(step()).toBe('2')
+        expect(byTestId('tour-derailed')).toBeNull()
+    }, 30_000)
+
+    it("still counts a move the next step's own press starts as that step's, after an advance (#760, #714)", async () => {
+        const { leave } = installNavigation()
+        const mounted = await mount({ onCheck: () => leave('push') })
+        await start(mounted, 'advance-leaving')
+        await until(() => step() === '1' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => mounted.counts.check === 1 && place() !== undefined)
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        // The press was the step's script's first action: the page that loads runs the rest, as after a link's press.
+        expect(place()).toBeUndefined()
+        expect(marker()).toMatchObject({ idx: 1, ran: { idx: 1, done: 1, navigated: true } })
+    }, 30_000)
+
+    it("does not hold the next step for a download an advance's press starts (#760)", async () => {
+        const { leave } = installNavigation()
+        const mounted = await mount({ onSend: () => leave('push', { download: 'report.csv' }) })
+        await start(mounted, 'advance-leaving')
+        await until(() => step() === '1' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => mounted.counts.check === 1, 5_000)
+        expect(step()).toBe('2')
     }, 30_000)
 
     it('recovers the same way into a step with no light (control)', async () => {

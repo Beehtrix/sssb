@@ -365,14 +365,12 @@ test('a tall, wide email is read to its end at 390 by 844, with nothing cut off 
     ].join('')
     await body.evaluate((frame, html) => {
         const document = frame.getAttribute('srcdoc') ?? ''
-        // Keep what the card wraps round the email: its policy (after any doctype) and its size report (the last script).
-        const policyEnd = document.indexOf('>', document.indexOf('<meta http-equiv="Content-Security-Policy"')) + 1
-        const report = document.lastIndexOf('<script nonce=')
-        const framed =
-            policyEnd > 0 && report > policyEnd
-                ? `<!DOCTYPE html>${document.slice(document.indexOf('<meta'), policyEnd)}${html.replace('<!DOCTYPE html>', '')}${document.slice(report)}`
-                : html
-        frame.setAttribute('srcdoc', framed)
+        // Keep what leads the card's frame: its policy and its size report (the script that carries the nonce). A frame
+        // without them (the card before safeinsights/sssb#761) takes the email as it is.
+        const at = document.indexOf('<meta http-equiv="Content-Security-Policy"')
+        const end = document.indexOf('</script>')
+        const lead = at >= 0 && end > at ? document.slice(at, end + '</script>'.length) : ''
+        frame.setAttribute('srcdoc', `<!DOCTYPE html>${lead}${html.replace('<!DOCTYPE html>', '')}`)
     }, tallWide)
 
     const inner = page.frameLocator('[data-testid="tour-stage-email-body"]')
@@ -398,4 +396,32 @@ test('a tall, wide email is read to its end at 390 by 844, with nothing cut off 
         await panel.evaluate((element) => element.scrollWidth <= element.clientWidth),
         'the panel does not scroll sideways',
     ).toBe(true)
+})
+
+/**
+ * A body that overflows its frame at every width (`width: 100%` and a padding, a common email pattern) widens the frame
+ * once and settles there (safeinsights/sssb#761), rather than widening it for ever until the email is a speck.
+ */
+test('a body that overflows at every width widens the frame once, then holds', async ({ page }) => {
+    test.setTimeout(180_000)
+    await page.setViewportSize({ width: 390, height: 844 })
+    await start(page, 'en')
+    await walkTo(page, stepShowing('showEmail'))
+    const body = page.getByTestId('tour-stage-email-panel').getByTestId('tour-stage-email-body')
+    await expect(body).toBeVisible()
+    const fluid =
+        '<!DOCTYPE html><html><body style="margin:0"><div id="wide" style="width:100%;padding:0 20px">Always a little wider</div></body></html>'
+    await body.evaluate((frame, html) => {
+        const document = frame.getAttribute('srcdoc') ?? ''
+        // Keep the card's policy and size report (the script that carries the nonce), which lead the frame's document.
+        const lead = document.slice(document.indexOf('<meta'), document.indexOf('</script>') + '</script>'.length)
+        frame.setAttribute('srcdoc', `<!DOCTYPE html>${lead}${html.replace('<!DOCTYPE html>', '')}`)
+    }, fluid)
+    await expect(page.frameLocator('[data-testid="tour-stage-email-body"]').locator('#wide')).toBeVisible()
+    const width = () => body.evaluate((frame) => frame.offsetWidth)
+    await page.waitForTimeout(500)
+    const settled = await width()
+    await page.waitForTimeout(2_000)
+    expect(await width(), 'the frame keeps the width it widened to').toBe(settled)
+    expect(settled, 'one widening, not many').toBeLessThan(800)
 })

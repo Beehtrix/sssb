@@ -112,6 +112,8 @@ interface OwnMove {
     idx: number
     at: number
     done?: number
+    /** The move a Next's advance started, landing after its script: the page that loads enters the step afresh (#760). */
+    fresh?: boolean
 }
 const RESUME_KEY = 'app-simulator-tour'
 /** The viewer's speed (`slow`, `normal` or `fast`; the old Fast switch's `'true'` reads as Fast). The key keeps its name,
@@ -918,6 +920,15 @@ export function useTours(
      * enter on the document that is leaving (safeinsights/sssb#760).
      */
     const advanceMoveRef = useRef<{ token: number; moved: boolean } | null>(null)
+    /**
+     * The step a Next has just entered after its advance: until that step's script first presses something, and for
+     * `OWN_MOVE_UNLOAD_MS` at most, a move to another document that its page starts is the advance's, landing late (a
+     * handler that awaits a request, then assigns), and the page that loads enters the step afresh
+     * (safeinsights/sssb#760).
+     */
+    const lateAdvanceRef = useRef<{ idx: number } | null>(null)
+    /** Whether the engine is mounted: a wait for an unload is never set up after it is gone (safeinsights/sssb#785). */
+    const unloadWaitsOpenRef = useRef(false)
     /** The waits for a page to unload (`afterUnloadWait`): let go when the engine unmounts (safeinsights/sssb#785). */
     const unloadWaitsRef = useRef(new Set<number>())
     const [spotlight, setSpotlight] = useState<string | null>(null)
@@ -1012,6 +1023,12 @@ export function useTours(
     useEffect(() => {
         idxRef.current = idx
     }, [idx])
+    // Read by the keyboard guard, registered once per tour (Enter is not Next while the prompt is asking), and by a Next
+    // that waits for its advance's page to unload.
+    const guardPromptRef = useRef(guardPrompt)
+    useEffect(() => {
+        guardPromptRef.current = guardPrompt
+    }, [guardPrompt])
     // Where the step's script left the page, captured when its entry script finishes: the derail guard's reference,
     // the source of the resume marker's `place`, and `recover`'s fallback when it cannot replay.
     const stepLocationRef = useRef<string | null>(null)
@@ -1033,6 +1050,7 @@ export function useTours(
      * gone by then (safeinsights/sssb#785).
      */
     const afterUnloadWait = (then: () => void) => {
+        if (!unloadWaitsOpenRef.current) return
         const wait = window.setTimeout(() => {
             unloadWaitsRef.current.delete(wait)
             then()
@@ -1151,6 +1169,8 @@ export function useTours(
         return {
             onProgress: (done: number) => keep({ idx: stepIndex, done, at: window.location.href }),
             onPress: (index: number, navigates: boolean) => {
+                // From the step's first press on, a move its page starts may be the step's own.
+                if (lateAdvanceRef.current?.idx === stepIndex) lateAdvanceRef.current = null
                 keep({
                     idx: stepIndex,
                     done: index + 1,
@@ -1826,6 +1846,7 @@ export function useTours(
 
     async function next() {
         if (advancing || !tour) return
+        lateAdvanceRef.current = null
         // The viewer pressed Next, so the page stayed: what misses from here on is the tour's again.
         unloadingRef.current = false
         // The page moved under the tour (safeinsights/sssb#665): Next brings the story back to its step first, and never
@@ -1922,9 +1943,11 @@ export function useTours(
         // The step's switch did not happen: the next step's story is about someone the viewer has not become, so stay
         // here (the miss says why) and put the resume marker back, so Next tries again.
         if (holdStepRef.current) {
-            // The advance may have moved the page before its switch failed: the step stands here now.
+            // The advance may have moved the page before its switch failed: the step stands here now. Where a press in it
+            // is loading another document, the step stands there instead, with no place on this page that is going.
             stepLocationRef.current = window.location.href
-            if (settledRef.current?.idx === idx) settledRef.current = { idx, at: window.location.href }
+            if (moved) settledRef.current = null
+            else if (settledRef.current?.idx === idx) settledRef.current = { idx, at: window.location.href }
             writeResumeMarker(markerFor(tour.id, idx))
             setAdvancing(false)
             setStageHold(null)
@@ -1942,11 +1965,22 @@ export function useTours(
         // would come up derailed. Still driving meanwhile; a page that never goes enters the step once the wait is out.
         if (moved) {
             await new Promise<void>((resolve) => afterUnloadWait(resolve))
+            // The guard's prompt went up meanwhile (a stray click, the browser's Back): the step waits for its answer.
+            while (runTokenRef.current === token && guardPromptRef.current) await nextLook()
             if (runTokenRef.current !== token) return
         }
         setAdvancing(false)
         if (idx >= tour.steps.length - 1) end(tour.steps.length)
-        else goto(tour.id, idx + 1)
+        else {
+            goto(tour.id, idx + 1)
+            if (advance) {
+                const late = { idx: idx + 1 }
+                lateAdvanceRef.current = late
+                afterUnloadWait(() => {
+                    if (lateAdvanceRef.current === late) lateAdvanceRef.current = null
+                })
+            }
+        }
     }
 
     function back() {
@@ -2355,6 +2389,7 @@ export function useTours(
             resumeAt(marker)
         }
         const unloadWaits = unloadWaitsRef.current
+        unloadWaitsOpenRef.current = true
         return () => {
             // Unmounted: nothing this engine started may drive again. The resume marker stays, so the engine that
             // mounts next (a remounted host) resumes the step.
@@ -2374,6 +2409,7 @@ export function useTours(
             // idled must not take the speed from the one driving now).
             if (held) restoreSpeed()
             // A wait for this page to unload sets state when it ends: it ends with the engine instead.
+            unloadWaitsOpenRef.current = false
             for (const wait of unloadWaits) window.clearTimeout(wait)
             unloadWaits.clear()
         }
@@ -2526,12 +2562,6 @@ export function useTours(
             if (stopNavigationRef.current === stop) stopNavigationRef.current = null
         }
     }, [touring])
-
-    // Read by the keyboard guard, registered once per tour: Enter is not Next while the prompt is asking.
-    const guardPromptRef = useRef(guardPrompt)
-    useEffect(() => {
-        guardPromptRef.current = guardPrompt
-    }, [guardPrompt])
 
     useEffect(() => {
         // The KEYBOARD half of the click guard (the shield is the pointer half). Capture phase on the window, so a
@@ -2702,17 +2732,35 @@ export function useTours(
         let own: OwnMove | null = null
         const onNavigate = (event: NavigateEventLike) => {
             const driving = isDriving() && !isDriverPaused()
-            const leaves =
+            // A download leaves the page where it is.
+            const crossDocument =
                 !event.userInitiated &&
                 event.navigationType !== 'traverse' &&
                 event.navigationType !== 'reload' &&
                 event.destination.sameDocument !== true &&
-                (driving || justMoved())
+                typeof event.downloadRequest !== 'string'
+            const leaves = crossDocument && (driving || justMoved())
             // A move an advance's press starts is that Next's to wait out, not the step's own: nothing to record here.
             const advanceWatch = advanceMoveRef.current
             if (leaves && advanceWatch && driving && advanceWatch.token === runTokenRef.current) {
                 advanceWatch.moved = true
                 own = null
+                return
+            }
+            // The advance's move, landing after its script, before the step it entered has pressed anything: the page that
+            // loads enters that step afresh. A press of the step's own that starts it is told apart once the press has
+            // recorded itself (below), and is the step's own move after all.
+            const late = lateAdvanceRef.current
+            const marker = late ? readResumeMarker() : null
+            if (crossDocument && late && marker?.idx === late.idx && !marker.replay) {
+                const fresh: OwnMove = { idx: late.idx, at: Date.now(), fresh: true }
+                own = fresh
+                queueMicrotask(() => {
+                    const ran = ranRef.current
+                    if (ran?.idx !== fresh.idx || !ran.pressed) return
+                    fresh.fresh = false
+                    fresh.done = ran.done
+                })
                 return
             }
             const flagged: OwnMove | null = leaves ? { idx: idxRef.current, at: Date.now() } : null
@@ -2729,7 +2777,16 @@ export function useTours(
             own = null
             if (!flagged || Date.now() - flagged.at > OWN_MOVE_UNLOAD_MS) return
             const current = readResumeMarker()
-            if (!current || current.replay || current.place === undefined || current.idx !== flagged.idx) return
+            if (!current || current.replay || current.idx !== flagged.idx) return
+            if (flagged.fresh) {
+                // Neither where the step's script ended on this page nor how far it got here: it begins again there.
+                const rest: ResumeMarker = { ...current }
+                delete rest.place
+                delete rest.ran
+                writeResumeMarker(rest)
+                return
+            }
+            if (current.place === undefined) return
             const step = appTours.find((candidate) => candidate.id === current.tourId)?.steps[current.idx]
             if (!step) return
             const { place, ...rest } = current

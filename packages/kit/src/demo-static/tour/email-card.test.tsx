@@ -135,36 +135,55 @@ describe('TourEmailCard', () => {
         expect(byTestId('tour-stage-email-panel')!.style.overflowY).toBe('auto')
     })
 
-    it("grows to the body's height the frame reports, and takes no report from anything else (#761)", async () => {
+    it("grows to the body's height its own frame reports, and takes no report from anything else (#761)", async () => {
         await render()
         const frame = byTestId('tour-stage-email-body') as HTMLIFrameElement
         const box = byTestId('tour-stage-email-box')!
         expect(frame.contentWindow).not.toBeNull()
-        const report = (source: MessageEventSource | null, data: unknown) =>
+        const nonce = /nonce="([0-9a-f]+)"/.exec(frame.getAttribute('srcdoc') ?? '')?.[1]
+        expect(nonce).toMatch(/^[0-9a-f]{32}$/)
+        const report = (source: MessageEventSource | null, size: Record<string, unknown>) =>
             act(async () => {
-                window.dispatchEvent(new MessageEvent('message', { data, source }))
+                window.dispatchEvent(new MessageEvent('message', { data: { sssbTourEmailSize: size }, source }))
             })
-        await report(window, { sssbTourEmailSize: { width: 300, client: 300, height: 2400 } })
+        await report(window, { nonce, width: 300, client: 300, height: 2400 })
         expect(box.style.flex).toBe('1 0 160px')
-        await report(frame.contentWindow, { sssbTourEmailSize: { width: 300, client: 300, height: 'tall' } })
+        await report(frame.contentWindow, { nonce, width: 300, client: 300, height: 'tall' })
+        await report(frame.contentWindow, { nonce, width: 300, client: 300, height: 30_000 })
+        // Another document in the frame (one it navigated to, or the email before) does not know this one's nonce.
+        await report(frame.contentWindow, { nonce: 'f'.repeat(32), width: 300, client: 300, height: 2400 })
+        await report(frame.contentWindow, { width: 300, client: 300, height: 2400 })
         expect(box.style.flex).toBe('1 0 160px')
-        await report(frame.contentWindow, { sssbTourEmailSize: { width: 300, client: 300, height: 2400 } })
+        await report(frame.contentWindow, { nonce, width: 300, client: 300, height: 2400 })
         expect(box.style.flex).toBe('1 0 2400px')
     })
 })
 
 describe("the email's frame document (#761)", () => {
-    it('runs only the script that carries the nonce, and keeps a doctype first', () => {
+    it("leads with its policy and the card's script, after a doctype, before any of the email", () => {
         const html = '<!DOCTYPE html><html><body><p>Hi</p><script>window.x = 1</script></body></html>'
         const framed = emailFrameDocument(html, 'abc123')
         expect(framed.startsWith('<!DOCTYPE html><meta http-equiv="Content-Security-Policy"')).toBe(true)
-        expect(framed).toContain(`content="script-src 'nonce-abc123'"`)
-        // The email's own script is kept, as markup the policy refuses to run; the card's carries the nonce.
-        expect(framed).toContain('<script>window.x = 1</script>')
+        expect(framed).toContain(`default-src 'none'; script-src 'nonce-abc123'`)
+        expect(framed).toContain(`form-action 'none'`)
+        // The card's script carries the nonce and comes before the email, which no unclosed tag of the email can swallow.
         expect(framed.match(/<script nonce="abc123">/g)).toHaveLength(1)
-        expect(framed.endsWith('</script>')).toBe(true)
+        expect(framed.indexOf('<script nonce="abc123">')).toBeLessThan(framed.indexOf('<html>'))
+        // The email's own script is kept, as markup the policy refuses to run.
+        expect(framed).toContain('<script>window.x = 1</script>')
         // No doctype: the policy leads.
         expect(emailFrameDocument('<p>Hi</p>', 'n').startsWith('<meta http-equiv="Content-Security-Policy"')).toBe(true)
+    })
+
+    it('drops a refresh, which a frame that runs scripts would follow, and frames anything else as it came', () => {
+        const refreshing =
+            '<!DOCTYPE html><html><head><META HTTP-EQUIV=" Refresh " content="0;url=https://elsewhere.example.test/"></head><body><p>Hi</p></body></html>'
+        const framed = emailFrameDocument(refreshing, 'n')
+        expect(framed.toLowerCase()).not.toContain('refresh')
+        expect(framed.startsWith('<!DOCTYPE html><meta')).toBe(true)
+        expect(framed).toContain('<p>Hi</p>')
+        const plain = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><p>Hi</p></body></html>'
+        expect(emailFrameDocument(plain, 'n').endsWith(plain.slice('<!DOCTYPE html>'.length))).toBe(true)
     })
 })
 

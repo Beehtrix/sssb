@@ -27,6 +27,8 @@ export interface NavigateEventLike {
     readonly userInitiated: boolean
     readonly cancelable: boolean
     readonly destination: { readonly url: string; readonly key?: string | null; readonly sameDocument?: boolean }
+    /** The file name a download asks for, where the move is one (a link with `download`); null otherwise. */
+    readonly downloadRequest?: string | null
     preventDefault(): void
 }
 

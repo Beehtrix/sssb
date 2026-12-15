@@ -43,8 +43,8 @@ export function emailText(html: string): string {
 
 /**
  * The message the email's frame sends its card: how big the body is laid out (`width`, `height`) in a frame `client`
- * pixels wide. The frame is sandboxed to an opaque origin (the email is untrusted), so the card cannot read its document:
- * the frame says, from a script of the card's own, the only one its policy lets run.
+ * pixels wide, with the nonce of the document that sent it. The frame is sandboxed to an opaque origin (the email is
+ * untrusted), so the card cannot read its document: the frame says, from a script of the card's own.
  */
 const SIZE_MESSAGE = 'sssbTourEmailSize'
 /** The largest size a frame's report is taken at: past it the body is a page no card shows whole anyway. */
@@ -58,59 +58,113 @@ function newNonce(): string {
 }
 
 /**
- * The frame's document: the email, with a policy that runs no script but the card's (so the email's own run no more than
- * under the empty sandbox it had), and that script, which reports the body's size now, once it loads and whenever it
- * changes (an image arriving, the frame resized). The policy goes after a doctype, which must stay first: an email laid
- * out in standards mode would otherwise be laid out in quirks mode. The height is the body's own, not the frame's
- * viewport, so a frame taller than its body does not hold the card at that height.
+ * The frame's policy: the card's script and nothing else runs, nothing is framed or embedded, nothing is fetched by
+ * script, and no form is sent. Styles, images, fonts and media still load, as they would in a mail client.
+ */
+function framePolicy(nonce: string): string {
+    return [
+        "default-src 'none'",
+        `script-src 'nonce-${nonce}'`,
+        "style-src 'unsafe-inline' * data:",
+        'img-src * data: blob:',
+        'font-src * data:',
+        'media-src * data: blob:',
+        "base-uri 'none'",
+        "form-action 'none'",
+    ].join('; ')
+}
+
+/** The doctype a parsed document had, written out again, or nothing. */
+function doctypeOf(document: Document): string {
+    const type = document.doctype
+    if (!type) return ''
+    const publicId = type.publicId ? ` PUBLIC "${type.publicId}"` : ''
+    const systemId = type.systemId ? `${type.publicId ? '' : ' SYSTEM'} "${type.systemId}"` : ''
+    return `<!DOCTYPE ${type.name}${publicId}${systemId}>`
+}
+
+/**
+ * The email without a `<meta http-equiv="refresh">`. A frame that runs scripts also follows one (the sandbox stops it
+ * only while scripts are off), and the document it loads carries none of the frame's policy. An email that has one is
+ * parsed into a document that is never shown and runs nothing, rid of it, and written out again; any other is framed
+ * exactly as it came.
+ */
+function withoutRefresh(html: string): string {
+    try {
+        const parsed = new DOMParser().parseFromString(html, 'text/html')
+        const refresh = [...parsed.querySelectorAll('meta[http-equiv]')].filter(
+            (meta) => (meta.getAttribute('http-equiv') ?? '').trim().toLowerCase() === 'refresh',
+        )
+        if (refresh.length === 0) return html
+        for (const meta of refresh) meta.remove()
+        return `${doctypeOf(parsed)}${parsed.documentElement.outerHTML}`
+    } catch {
+        return ''
+    }
+}
+
+/**
+ * The frame's document: the email, led by its policy (`framePolicy`) and the card's script, which reports the body's
+ * size as it is parsed, once it loads and whenever it changes (an image arriving, the frame resized). Both go before any
+ * of the email's markup, so nothing the email leaves open (a comment, a `<textarea>`) can swallow them, and after a
+ * doctype, which must stay first: an email laid out in standards mode would otherwise be laid out in quirks mode. The
+ * height is the body's own, not the frame's viewport, so a frame taller than its body does not hold the card at that
+ * height.
  */
 export function emailFrameDocument(html: string, nonce: string): string {
-    const policy = `<meta http-equiv="Content-Security-Policy" content="script-src 'nonce-${nonce}'">`
+    const email = withoutRefresh(html)
+    const policy = `<meta http-equiv="Content-Security-Policy" content="${framePolicy(nonce)}">`
     const report = [
         `<script nonce="${nonce}">(function () {`,
         'var root = document.documentElement;',
         'function report() {',
         'var body = document.body;',
         'var height = Math.max(root.getBoundingClientRect().height, body ? body.scrollHeight : 0);',
-        `parent.postMessage({ ${SIZE_MESSAGE}: { width: root.scrollWidth, client: root.clientWidth, height: Math.ceil(height) } }, '*');`,
+        `parent.postMessage({ ${SIZE_MESSAGE}: { nonce: '${nonce}', width: root.scrollWidth, client: root.clientWidth, height: Math.ceil(height) } }, '*');`,
         '}',
         'report();',
+        "addEventListener('DOMContentLoaded', report);",
         "addEventListener('load', report);",
         "if (typeof ResizeObserver === 'function') new ResizeObserver(report).observe(root);",
         '})()</script>',
     ].join('')
-    const doctype = /^\s*<!doctype[^>]*>/i.exec(html)
+    const doctype = /^\s*<!doctype[^>]*>/i.exec(email)
     const head = doctype ? doctype[0] : ''
-    return `${head}${policy}${html.slice(head.length)}${report}`
+    return `${head}${policy}${report}${email.slice(head.length)}`
 }
 
-/** A size the frame reported, read defensively: anything else on the channel is ignored. */
-function readSize(data: unknown): { width: number; client: number; height: number } | null {
+/** A size the frame's current document reported, read defensively: anything else on the channel is ignored. */
+function readSize(data: unknown, nonce: string): { width: number; client: number; height: number } | null {
     if (typeof data !== 'object' || data === null) return null
     const size = (data as Record<string, unknown>)[SIZE_MESSAGE]
     if (typeof size !== 'object' || size === null) return null
-    const { width, client, height } = size as Record<string, unknown>
+    const { nonce: sent, width, client, height } = size as Record<string, unknown>
+    if (sent !== nonce) return null
     const fine = (value: unknown): value is number =>
         typeof value === 'number' && Number.isFinite(value) && value > 0 && value <= MAX_SIDE
     return fine(width) && fine(client) && fine(height) ? { width, client, height } : null
 }
 
 /**
- * How the body's frame sits in the panel, from what the frame reports (`emailFrameDocument`): as wide as the body is laid
- * out (`layoutWidth`, null for the panel's width) and scaled down to the panel (`scale`), and at least as tall as the body
- * at that scale (`height`, null until the frame has said). Without a report (a host whose own policy refuses the frame's
- * script) the frame keeps its plain fill.
+ * How the body's frame sits in the panel, from what the frame's document `nonce` reports (`emailFrameDocument`): as wide
+ * as the body is laid out (`layoutWidth`, null for the panel's width) and scaled down to the panel (`scale`), and at least
+ * as tall as the body at that scale (`height`, null until the frame has said). Without a report (a host whose own policy
+ * refuses the frame's script) the frame keeps its plain fill.
+ *
+ * The frame is widened once per email, to the width the body first overflowed it with: a fixed layout then fits and
+ * says so. A body that overflows at every width (`width: 100%` and a padding) would otherwise widen the frame for ever;
+ * it keeps that one widening, its overflow cut off as before.
  */
-function useEmailFit(html: string) {
+function useEmailFit(nonce: string) {
     const frameRef = useRef<HTMLIFrameElement>(null)
     const boxRef = useRef<HTMLDivElement>(null)
     const [room, setRoom] = useState(0)
     const [layoutWidth, setLayoutWidth] = useState<number | null>(null)
     const [bodyHeight, setBodyHeight] = useState<number | null>(null)
-    // A new email is measured afresh.
-    const [measured, setMeasured] = useState(html)
-    if (measured !== html) {
-        setMeasured(html)
+    // A new email (a new document, so a new nonce) is measured afresh.
+    const [measured, setMeasured] = useState(nonce)
+    if (measured !== nonce) {
+        setMeasured(nonce)
         setLayoutWidth(null)
         setBodyHeight(null)
     }
@@ -125,15 +179,14 @@ function useEmailFit(html: string) {
         const onMessage = (event: MessageEvent) => {
             const own = frameRef.current?.contentWindow
             if (!own || event.source !== own) return
-            const size = readSize(event.data)
+            const size = readSize(event.data, nonce)
             if (!size) return
-            // The width the body needs, once it overflows the frame: a fixed layout's, whatever the panel's width.
-            if (size.width > size.client + 1) setLayoutWidth((current) => Math.max(current ?? 0, size.width))
+            if (size.width > size.client + 1) setLayoutWidth((current) => current ?? size.width)
             setBodyHeight(size.height)
         }
         window.addEventListener('message', onMessage)
         return () => window.removeEventListener('message', onMessage)
-    }, [])
+    }, [nonce])
     const scale = layoutWidth !== null && room > 0 && layoutWidth > room ? room / layoutWidth : 1
     return {
         frameRef,
@@ -176,8 +229,9 @@ export function TourEmailCard({
     const locale = useLocale()
     const timeZone = useDisplayTimeZone()
     const words = useMemo(() => emailText(email.html), [email.html])
-    const frameDocument = useMemo(() => emailFrameDocument(email.html, newNonce()), [email.html])
-    const { frameRef, boxRef, layoutWidth, scale, height } = useEmailFit(email.html)
+    const nonce = useMemo(() => (email.html ? newNonce() : ''), [email.html])
+    const frameDocument = useMemo(() => emailFrameDocument(email.html, nonce), [email.html, nonce])
+    const { frameRef, boxRef, layoutWidth, scale, height } = useEmailFit(nonce)
     return (
         <TourDialog
             testId="tour-stage-email"
