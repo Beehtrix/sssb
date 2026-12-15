@@ -1063,7 +1063,7 @@ describe('setting up an app asks a person who holds a second factor to prove it 
         expect(await c.startAuthenticator()).toMatchObject({ status: 'done' })
     })
 
-    it('refuses a set-up when the signed-in person changed while the user was read', async () => {
+    it('refuses a set-up when the signed-in person is gone once the user was read', async () => {
         const c = await client()
         user.reload.mockImplementationOnce(async () => {
             signedIn = false
@@ -1071,6 +1071,29 @@ describe('setting up an app asks a person who holds a second factor to prove it 
         })
         expect(await c.startAuthenticator()).toEqual({ status: 'refused', reason: 'failed' })
         expect(user.createTOTP).not.toHaveBeenCalled()
+    })
+
+    it('refuses a confirmation when the signed-in person is gone once the user was read', async () => {
+        const c = await client()
+        expect((await c.startAuthenticator()).status).toBe('done')
+        user.reload.mockImplementationOnce(async () => {
+            signedIn = false
+            return user
+        })
+        expect(await c.confirmAuthenticator(GOOD_CODE)).toEqual({ status: 'refused', reason: 'failed' })
+        expect(user.verifyTOTP).not.toHaveBeenCalled()
+    })
+
+    it("answers Clerk's request to reverify the confirmation with a texted code too", async () => {
+        phoneOnly()
+        asks.verifyTOTP = ['second_factor']
+        const c = await client()
+        const gate = confirming(await c.startAuthenticator())
+        expect(await gate.confirm({ code: GOOD_TEXT, kind: 'phone' })).toMatchObject({ status: 'done' })
+        const clerks = confirming(await c.confirmAuthenticator(GOOD_CODE))
+        expect(clerks.needs).toEqual(['phone-code'])
+        expect(await clerks.confirm({ code: GOOD_TEXT, kind: 'phone' })).toMatchObject({ status: 'done' })
+        expect(user.totpEnabled).toBe(true)
     })
 
     it('texts the code once the password moves a check to its second step, before asking for it', async () => {

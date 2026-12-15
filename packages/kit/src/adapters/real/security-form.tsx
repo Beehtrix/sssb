@@ -27,7 +27,7 @@ import type {
  *   read from the user reloaded, and a read that fails counts as one) is first asked for a fresh check at
  *   `second_factor`, whatever the session's age, as a removal is: a code Clerk texts to their phone
  *   (`prepareSecondFactorVerification`, `phone_code`), or an authenticator or backup code. Confirming takes only a secret
- *   this client's own set-up created, past that check, never one Clerk holds from elsewhere. So SSSB's page never adds
+ *   this client's own set-up created, past that check where there was one, never one Clerk holds from elsewhere. So SSSB's page never adds
  *   an app on a session alone that a later step-up would take (safeinsights/sssb#448). It holds only in this page:
  *   someone holding the session who calls Clerk's API directly is stopped by Clerk's own reverification of
  *   `createTOTP`, if Clerk makes one (cutover row `auth-second-factor`).
@@ -578,8 +578,8 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
      */
     let owedFor: string | null = null
     /**
-     * The person a secret was created for by this client's own `startAuthenticator`, past its check, and not yet
-     * confirmed, or null. `confirmAuthenticator` confirms only such a secret: never one Clerk holds from elsewhere (an
+     * The person a secret was created for by this client's own `startAuthenticator` (past its check, for a person who
+     * held a factor), and not yet confirmed, or null. `confirmAuthenticator` confirms only such a secret: never one Clerk holds from elsewhere (an
      * earlier page, or a call that skipped the page), which no check of this page stood behind.
      */
     let startedFor: string | null = null
@@ -676,11 +676,13 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
             const user = access.user()
             if (!user) return refused('failed')
             if (owedFor !== null && owedFor === user.id) return challenge(() => newCodes(user))
-            // Only a secret this client's own set-up created, past its check.
+            // Only a secret this client's own set-up created (past its check, for a person who held a factor).
             if (startedFor !== user.id) return refused('failed')
             // Read again before the code is checked, since Clerk's answer says nothing of codes the person already held.
             // A read that fails counts as holding codes: replacing a set is safe, leaving an old one alive is not.
             const fresh = await reloaded(user)
+            // Still the person this began for: a session that switched while the user was read is refused.
+            if (access.user()?.id !== user.id) return refused('failed')
             const hadCodes = fresh ? fresh.backupCodeEnabled === true : true
             return reverified(
                 access,
@@ -701,8 +703,9 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
                     owedFor = user.id
                     return newCodes(user)
                 },
-                // The set-up code is not tried again (by then it has likely expired); codes still owed are replaced.
-                { rerun: () => (owedFor === user.id ? () => newCodes(user) : null) },
+                // The set-up code is not tried again (by then it has likely expired); codes still owed are replaced. Clerk's
+                // request to reverify the confirmation may be answered by text, as the set-up's may.
+                { rerun: () => (owedFor === user.id ? () => newCodes(user) : null), phone: true },
             )
         },
 

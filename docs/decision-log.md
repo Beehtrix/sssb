@@ -16394,3 +16394,8 @@ then passes a step-up. No live instance was used. Decisions:
   using. The reviewer's server-side guard (refuse a step-up from a session older than the person's newest
   authenticator, recorded by SSSB) is filed as safeinsights/sssb#806, to build only if the cutover row shows Clerk
   lets a stale session enrol.
+- **After review (Fable, round 2).** The round 1 fixes held. Taken: the confirmation re-checks the signed-in person after
+  its read of the user, as the set-up does, and Clerk's request to reverify the confirmation may be answered by text.
+  Left, as low: a person with a phone and backup codes but no app whom Clerk checks at `multi_factor` before `createTOTP`
+  spends a backup code there, since that step asks for the password and a code at once. Stopped after round 2, which
+  found only defects in round 1's fixes.
