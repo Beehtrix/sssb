@@ -707,6 +707,37 @@ describe('the RLS coverage check, on SECURITY DEFINER functions', () => {
         })
     }, 60_000)
 
+    it('fails an invoker function that sets its role, which switches as the session user allows', async () => {
+        await withMigrated(async (read, db) => {
+            await isolatedTable(db)
+            await sql`CREATE FUNCTION probe_wipe() RETURNS void LANGUAGE sql SET role = 'postgres' AS 'TRUNCATE public.probe_notes'`.execute(
+                db,
+            )
+            const { failures } = await read()
+            expect(failures).toContain('public.probe_wipe() is a function that sets its role (SET role) app_user may')
+            expect(failures).toContain('drop its SET role')
+            await sql`REVOKE EXECUTE ON FUNCTION probe_wipe() FROM PUBLIC`.execute(db)
+            expect((await read()).failures).toBe('')
+        })
+    }, 60_000)
+
+    it("fails a revoked definer function an operator class calls with the caller's values", async () => {
+        await withMigrated(async (read, db) => {
+            await sql`CREATE FUNCTION probe_cmp(integer, integer) RETURNS integer LANGUAGE sql SECURITY DEFINER AS 'SELECT btint4cmp($1, $2)'`.execute(
+                db,
+            )
+            await sql`REVOKE EXECUTE ON FUNCTION probe_cmp(integer, integer) FROM PUBLIC`.execute(db)
+            expect((await read()).failures).toBe('')
+            await sql`CREATE OPERATOR FAMILY probe_ops USING btree`.execute(db)
+            await sql`ALTER OPERATOR FAMILY probe_ops USING btree ADD FUNCTION 1 (integer, integer) probe_cmp(integer, integer)`.execute(
+                db,
+            )
+            expect((await read()).failures).toContain(
+                'public.probe_cmp(integer, integer) is a SECURITY DEFINER function that Postgres calls as the support of the operator family probe_ops',
+            )
+        })
+    }, 60_000)
+
     it('follows a membership granted WITH INHERIT FALSE, which SET ROLE still opens', async () => {
         await withMigrated(async (read, db) => {
             await sql`CREATE FUNCTION probe_peek() RETURNS integer LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'`.execute(

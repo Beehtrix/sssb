@@ -228,6 +228,8 @@ interface DefinerRow {
     executable: boolean
     /** Where Postgres calls it without checking the caller's EXECUTE (an aggregate's step, say); null for nowhere. */
     called_by: string | null
+    /** It is SECURITY DEFINER; when false, it is an invoker function that switches role (`SET role` in its config). */
+    definer: boolean
 }
 
 /** The table privileges a reachable relation may grant `app_user`, each one row-level security narrows. */
@@ -594,9 +596,13 @@ async function exposedDefiners(
             UNION ALL
             SELECT s.prosupport::oid, 'the planner support of ' || s.oid::regprocedure::text
             FROM pg_catalog.pg_proc s
+            UNION ALL
+            SELECT ap.amproc::oid, 'the support of the operator family ' || f.opfname::text
+            FROM pg_catalog.pg_amproc ap
+            JOIN pg_catalog.pg_opfamily f ON f.oid = ap.amprocfamily
         ),
         definers AS (
-            SELECT p.oid, n.nspname, p.proname, p.prokind,
+            SELECT p.oid, n.nspname, p.proname, p.prokind, p.prosecdef AS definer,
                    EXISTS (SELECT FROM pg_catalog.aclexplode(COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))) e
                            WHERE e.privilege_type = 'EXECUTE'
                              AND (e.grantee = 0 OR pg_catalog.pg_has_role('app_user', e.grantee, 'MEMBER')))
@@ -605,7 +611,13 @@ async function exposedDefiners(
                    (SELECT min(c.route) FROM called_unchecked c WHERE c.oid = p.oid)                    AS called_by
             FROM pg_catalog.pg_proc p
             JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
-            WHERE p.prosecdef
+            -- A function's own SET role (or session_authorization) switches to that role as it runs, whatever
+            -- SECURITY says: Postgres checks the switch against the SESSION user, the privileged connection under
+            -- withTenant, so it is allowed. Such a function is as much a door as a definer one.
+            WHERE (p.prosecdef
+                   OR EXISTS (SELECT FROM unnest(p.proconfig) AS setting(value)
+                              WHERE starts_with(lower(setting.value), 'role=')
+                                 OR starts_with(lower(setting.value), 'session_authorization=')))
               AND n.nspname <> 'information_schema' AND NOT starts_with(n.nspname, 'pg_')
         )
         SELECT pg_catalog.quote_ident(d.nspname) || '.' || pg_catalog.quote_ident(d.proname)
@@ -615,7 +627,8 @@ async function exposedDefiners(
                pg_catalog.oidvectortypes(p.proargtypes)                                                 AS arguments,
                d.prokind::text                                                                          AS kind,
                d.executable                                                                             AS executable,
-               d.called_by                                                                              AS called_by
+               d.called_by                                                                              AS called_by,
+               d.definer                                                                                AS definer
         FROM definers d
         JOIN pg_catalog.pg_proc p ON p.oid = d.oid
         WHERE d.executable OR d.called_by IS NOT NULL
@@ -645,6 +658,7 @@ async function exposedDefiners(
             row.called_by === null &&
             row.schema_name === 'public' &&
             row.kind === 'f' &&
+            row.definer &&
             GENERATED_ERASER.test(row.function_name) &&
             row.arguments === ERASER_ARGUMENTS
         ) {
@@ -652,19 +666,22 @@ async function exposedDefiners(
             continue
         }
         const what = row.kind === 'p' ? 'procedure' : 'function'
-        const passed = ' so it runs as its owner, past row-level security and the grants app_user holds.'
+        const kind = row.definer ? `SECURITY DEFINER ${what}` : `${what} that sets its role (SET role)`
+        const owner = row.definer ? 'its owner' : 'that role'
+        const passed = ` so it runs as ${owner}, past row-level security and the grants app_user holds.`
+        const instead = row.definer ? 'make it SECURITY INVOKER' : 'drop its SET role'
         if (row.called_by !== null) {
             failures.push(
-                `${row.signature} is a SECURITY DEFINER ${what} that Postgres calls as ${row.called_by} without ` +
-                    `checking the caller's EXECUTE,${passed} Revoking its EXECUTE does not close that: make it ` +
-                    `SECURITY INVOKER, or ${DEFINER_EXCEPTIONS_HOME}, with its reason, and prove it in appRlsProofs`,
+                `${row.signature} is a ${kind} that Postgres calls as ${row.called_by} without ` +
+                    `checking the caller's EXECUTE,${passed} Revoking its EXECUTE does not close that: ` +
+                    `${instead}, or ${DEFINER_EXCEPTIONS_HOME}, with its reason, and prove it in appRlsProofs`,
             )
             continue
         }
         failures.push(
-            `${row.signature} is a SECURITY DEFINER ${what} app_user may execute (EXECUTE goes to PUBLIC unless ` +
+            `${row.signature} is a ${kind} app_user may execute (EXECUTE goes to PUBLIC unless ` +
                 `revoked),${passed} REVOKE EXECUTE ON ${what.toUpperCase()} ${row.signature} FROM PUBLIC (and from ` +
-                'app_user, and any role it belongs to; a trigger still fires), make it SECURITY INVOKER, or ' +
+                `app_user, and any role it belongs to; a trigger still fires), ${instead}, or ` +
                 `${DEFINER_EXCEPTIONS_HOME}, with its reason, and prove it in appRlsProofs`,
         )
     }
