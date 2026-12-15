@@ -16394,6 +16394,7 @@ choose the cleanest end state, not the gentlest upgrade of a stack.
   applied without the reboot, so the runbook and changeset tell operators to reboot the writer deliberately. AWS's Data
   API pages do not say how the Data API connects to the cluster, so the `db-tls` row now asks for the proof on
   `data-api` too.
+
 ## Outbound webhooks reach only public addresses (2026-12-15, `fix/webhook-ssrf-private-addresses`)
 
 safeinsights/sssb#330. Corrects "SSRF posture: accept-with-note at template level" (2026-07-23), whose reason was false
