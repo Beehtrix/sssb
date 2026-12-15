@@ -133,15 +133,21 @@ export function loadAppVendors(appDir) {
 
 /**
  * Where the preset's blocks are anchored, and the apps under it: `{ basePath, prefix, apps }`, where `prefix` is
- * prepended to every app-relative glob and `apps` lists each app's directory and its prefix.
+ * prepended to every app-relative glob and `apps` lists each app's directory and its prefix. The package preset
+ * (./package-config.js) reads its root the same way, `what` naming it in the error.
  * @param {string} root
+ * @param {'app' | 'package'} [what]
  */
-function resolveRoot(root) {
+export function resolveRoot(root, what = 'app') {
     if (typeof root !== 'string' || !isAbsolute(root)) {
+        const anchor =
+            what === 'app'
+                ? "(import.meta.dirname from the app's eslint.config.mjs)"
+                : "(join(import.meta.dirname, 'packages/*') from the workspace root's eslint.config.mjs)"
         throw new Error(
-            "@sssb/eslint-plugin: configs.app({ root }) takes the app's directory as an ABSOLUTE path " +
-                `(import.meta.dirname from the app's eslint.config.mjs), not ${JSON.stringify(root)}: a relative ` +
-                'root would be relative to wherever ESLint was started.',
+            `@sssb/eslint-plugin: configs.${what}({ root }) takes the ${what}'s directory as an ABSOLUTE path ` +
+                `${anchor}, not ${JSON.stringify(root)}: a relative root would be relative to wherever ESLint was ` +
+                'started.',
         )
     }
     if (basename(root) !== '*') return { basePath: root, prefix: '', apps: [{ dir: root, prefix: '' }] }

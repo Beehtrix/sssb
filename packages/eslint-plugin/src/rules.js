@@ -853,12 +853,14 @@ const pathIntoKit = {
 // specifier `type` unless the app compiles with verbatimModuleSyntax), which loads nothing; a data file (a catalog's
 // `.json`, a stylesheet, an image, a font, a video) that no code file shadows (`raw.json` is code where `raw.json.ts`
 // exists); anything installed under node_modules; and a package or alias that resolves out of the app (a workspace
-// package of the adopter's own, safeinsights/sssb#560; `@sssb/kit` through SSSB's own `paths`), which is the
-// package's own to fence. A path (relative, absolute or a `file:` URL) is judged where it really lands, inside the app
+// package of the adopter's own, which the package preset fences in its own right, safeinsights/sssb#560; `@sssb/kit`
+// through SSSB's own `paths`). A path (relative, absolute or a `file:` URL) is judged where it really lands, inside the app
 // or out of it: both readings of the specifier (readingsOf) and every file a resolver could load (landingsOf). Any
 // other specifier is resolved with the app's own TypeScript and tsconfig (its `paths`, `baseUrl` and package.json
 // `imports`), and the app's `@/` alias is its src/ where that does not resolve. The app is the nearest directory above
-// the file with a package.json and a src/ beside it.
+// the file with a package.json and a src/ beside it. With `{ scope: 'package' }` (the package preset) the module is
+// in a workspace package, the nearest directory above it with a package.json, and the whole package is fenced: a path
+// that lands beside the package, and a relay, are the findings.
 const FENCED_APP_DIRS = ['src', 'config']
 const NOT_CODE =
     /\.(?:json|css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|bmp|woff2?|ttf|otf|eot|txt|ya?ml|csv|xml|pdf|mp[34]|webm|ogg|wav|m4a|mov)$/i
@@ -908,8 +910,20 @@ const unfencedImport = {
                 "A module in an app's src/ or config/ loads no code the fences do not lint: none of the app's from " +
                 'outside them, none beside the app, and no test or story.',
         },
-        schema: [],
+        // `{ scope: 'package' }` (the package preset, ./package-config.js): the fenced module is in a workspace package
+        // of the adopter's own, the nearest directory above it with a package.json, all of which is fenced.
+        schema: [
+            {
+                type: 'object',
+                properties: { scope: { enum: ['app', 'package'] } },
+                additionalProperties: false,
+            },
+        ],
         messages: {
+            outsidePackage:
+                '`{{specifier}}` loads {{landing}}, code beside this workspace package. The fences hold in the ' +
+                "package and in each app's src/ and config/, not beside them, so what it does reaches this module " +
+                'unchecked. Move it into the package, or into a package of its own and import that by its name.',
             outside:
                 "`{{specifier}}` loads {{landing}}, code outside the app's src/ and config/. The app's fences (the raw " +
                 "db handle, process.env, the request's own origin, vendor SDKs and SSSB's real adapters) do not hold " +
@@ -943,7 +957,8 @@ const unfencedImport = {
             }
         }
         const isUnderDir = (file, dir) => file === dir || file.startsWith(`${dir}/`) || file.startsWith(`${dir}\\`)
-        const isApp = (dir) => existsSync(join(dir, 'package.json')) && isDirectoryAt(join(dir, 'src'))
+        const inPackage = context.options[0]?.scope === 'package'
+        const isApp = (dir) => existsSync(join(dir, 'package.json')) && (inPackage || isDirectoryAt(join(dir, 'src')))
         // The nearest one: a nested package with a src/ of its own inside an app's src/ is an app here, and the app's
         // own code around it is then beside it, which a path is refused as.
         const app = (() => {
@@ -953,7 +968,9 @@ const unfencedImport = {
             }
         })()
         if (app === undefined) return {}
-        const fenced = FENCED_APP_DIRS.map((dir) => join(app.real, dir))
+        // In a workspace package the whole package is fenced (its tests and stories aside), so only a landing beside
+        // it, or a relay, is a finding.
+        const fenced = inPackage ? [app.real] : FENCED_APP_DIRS.map((dir) => join(app.real, dir))
         const importerIsRelay =
             RELAY.test(filename) ||
             (dirname(native(filename)) === join(app.real, 'src') && INSTRUMENTATION.test(basename(filename)))
@@ -975,7 +992,9 @@ const unfencedImport = {
             if ((RELAY.test(bare) || hook) && !importerIsRelay) return { messageId: 'relay', landing: rel }
             if (inApp && fenced.some((dir) => isUnderDir(at, dir))) return undefined
             if (!inApp && !outOfApp) return undefined
-            return isCode(at) ? { messageId: 'outside', landing: inApp ? rel : `${rel} (beside the app)` } : undefined
+            if (!isCode(at)) return undefined
+            if (inPackage) return { messageId: 'outsidePackage', landing: `${rel} (beside the package)` }
+            return { messageId: 'outside', landing: inApp ? rel : `${rel} (beside the app)` }
         }
         /**
          * The app's own resolution of a bare specifier or alias, the real file it lands on, or undefined: kept for this

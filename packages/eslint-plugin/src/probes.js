@@ -199,6 +199,74 @@ export const PROBES = [
     ...SINGLE_FORM_PROBES,
 ]
 
+// A WORKSPACE PACKAGE'S probes (the package preset, ./package-config.js): every file of the package is fenced, so the
+// probes sit at its root, in its src/, in a directory nobody names and in an `adapters/real/`, which a package does not
+// get as an app does. A path beside the package, and a module that loads one of its tests, are the edge's findings.
+const BESIDE_PACKAGE = `'../../${PROBE}'`
+/** @type {Probe[]} */
+export const PACKAGE_PROBES = [
+    {
+        path: `src/${PROBE}.ts`,
+        code:
+            `${IMPORTS_VENDOR}${LOADS_VENDOR}${READS_ENV}${TAKES_RAW_DB}${IMPORTS_KIT_REAL}${READS_ORIGIN}` +
+            "import { Inter } from 'next/font/google'\nexport const font = Inter\n" +
+            "export const suite = () => import('../node_modules/@sssb/kit/src/testing/conformance/suite')\n" +
+            `import { raw } from ${BESIDE_PACKAGE}\nexport { raw }\n`,
+        fires: [
+            'sssb/no-unfenced-import',
+            'sssb/no-path-into-kit',
+            'sssb/no-vendor-import',
+            'sssb/no-dynamic-vendor-import',
+            'sssb/no-process-env',
+            'sssb/no-raw-db-handle',
+            'sssb/no-kit-real-adapter-import',
+            'sssb/no-next-font-google',
+            'sssb/no-raw-request-origin',
+        ],
+    },
+    {
+        path: `${PROBE}.mjs`,
+        code: `${IMPORTS_VENDOR}${READS_ENV}${TAKES_RAW_DB}${READS_ORIGIN}`,
+        fires: ['sssb/no-vendor-import', 'sssb/no-process-env', 'sssb/no-raw-db-handle', 'sssb/no-raw-request-origin'],
+    },
+    {
+        path: `lib/${PROBE}/index.cts`,
+        code: `${IMPORTS_VENDOR}${READS_ENV}${TAKES_RAW_DB}${IMPORTS_KIT_REAL}`,
+        fires: [
+            'sssb/no-vendor-import',
+            'sssb/no-process-env',
+            'sssb/no-raw-db-handle',
+            'sssb/no-kit-real-adapter-import',
+        ],
+    },
+    {
+        path: `src/adapters/real/${PROBE}.ts`,
+        code: `${IMPORTS_VENDOR}${LOADS_VENDOR}${READS_ENV}`,
+        fires: ['sssb/no-vendor-import', 'sssb/no-dynamic-vendor-import', 'sssb/no-process-env'],
+    },
+    {
+        path: `src/${PROBE}.test.ts`,
+        code: `import { mkdtempSync } from 'node:fs'\nexport const dir = mkdtempSync('x')\n${IMPORTS_VENDOR}${IMPORTS_KIT_REAL}`,
+        fires: ['sssb/no-direct-mkdtemp', 'sssb/no-vendor-import', 'sssb/no-kit-real-adapter-import'],
+    },
+    singleForm(`src/${PROBE}relay.ts`, `export { helper } from './${PROBE}.test'\n`, 'sssb/no-unfenced-import'),
+    singleForm(
+        `src/${PROBE}require.ts`,
+        `${CREATE_REQUIRE}export const raw = load(${BESIDE_PACKAGE})\n`,
+        'sssb/no-unfenced-import',
+    ),
+    singleForm(
+        `src/${PROBE}require-vendor.ts`,
+        `${CREATE_REQUIRE}export const sdk = () => load(${VENDOR_AT})\n`,
+        'sssb/no-dynamic-vendor-import',
+    ),
+    singleForm(
+        `src/${PROBE}url.ts`,
+        'export const origin = (request) => { const { url } = request; return new URL(url).origin }\n',
+        'sssb/no-raw-request-origin',
+    ),
+]
+
 /**
  * The probes an app's OWN vendor list adds (`sssb.vendors`): for each entry, a module in src/domain that imports a
  * package the entry names, once by a declaration and once by import(), and both vendor rules must report it. The

@@ -40,7 +40,7 @@ const COMMANDS = {
     },
     'check-fences': {
         load: () => import('../src/commands/check-fences.js'),
-        summary: "fail when the app's lint config drops a fence",
+        summary: "fail when an app's lint config, or the one a workspace package of yours is linted by, drops a fence",
     },
     'check-doc-paths': {
         load: () => import('../src/commands/check-doc-paths.js'),
