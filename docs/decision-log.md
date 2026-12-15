@@ -15852,6 +15852,7 @@ safeinsights/sssb#588 and #589, two holes the int-hardening release review's sec
   a `const` holding `createRequire` unfollowed (LOW, fixed), the reassigned `let` and `require.main.require` (LOW,
   accepted above). Round 2 found only defects in round 1's fixes: the rebased copy (MEDIUM) and a stack overflow on a
   require/createRequire cycle in dead code (LOW), both fixed; the rounds stopped there.
+
 ## Test and build output: each source fixed where it is made (2026-12-14, `chore/quiet-test-output`)
 
 A green CI unit run printed about 480 lines no test labels, and `pnpm jscpd` about 1,960 (safeinsights/sssb#718). Each
