@@ -200,8 +200,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   backup restore, is still retried, and its next run tells the tenant's operators once (`personal-data.erasure-stuck`, naming the
   request and the failing step's code), records `personal-data.erasure-stuck` (with how many were told), and logs a warning
   on every run after one of its failures while it stays stuck: alert on that line (`SSSB personal data: erasure <id> keeps failing`) to be paged. Nobody can turn
-  the notice off, and the preferences grid does not offer it. Under a fixed org source there are no operators, so only
-  the event and the warning say it.
+  the notice off: the preferences grid does not offer it, and a route of yours that stores a person's preferences
+  answers 400 for it (`isMandatoryNotificationKind`, `@sssb/kit/core/notifications`). Under a fixed org source there
+  are no operators, so only the event and the warning say it. An operator's approval of a person's own request, or start
+  of one the person asked for, records `personal-data.erasure-approved`, naming them, with the move to `held`, whether
+  or not the hold's notices then go out: SSSB owns that verb, so an app's audit verbs do not use it.
 - Copies of people's data are stored under `personal-data/` in the app's bucket. `SssbApp` gives its bucket a lifecycle
   rule that expires them after 8 days, which removes a copy a database restore left without its row; a bucket you bring
   yourself needs the same rule on that prefix, and none on `personal-data-log/`, the erasure log.
@@ -700,9 +703,13 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   the channels the app delivers on, which the notifications seam's optional `notificationChannels` export declares
   (`export const notificationChannels: readonly NotificationChannel[] = ['in_app', 'email']`; every channel without
   it), and the fan-out sends on no other: the declaration governs the delivery of every kind, SSSB's own included (a
-  held erasure's notice, a job's end, a copy of a person's data being ready), not only what the grid offers. Keep
-  `in_app` in it while `personalData.policy.notifyDuringHold` is not `'none'`: a team admin pauses a held erasure from
-  the notice in the bell, which an email of it does not link to. A channel you add (SMS through a provider, say) is
+  job's end, a copy of a person's data being ready), not only what the grid offers. The two notices of an erasure that
+  must reach someone go out in-app as well, whatever it says: a held erasure's (`personal-data.erasure-held`), from
+  whose entry in the bell a team admin pauses it, and the operators' alarm that one keeps failing
+  (`personal-data.erasure-stuck`). They arrive in the bell, `NotificationBell` as your frame's `bell`: an app that
+  announces held erasures, or whose operators read the alarm in the app, renders it. `notifyMember`
+  answers `true` only when a channel took the notice, or when none was due (the member's own preferences turned the kind
+  off, or left only email and they have no address). A channel you add (SMS through a provider, say) is
   delivered on only once it is listed. The Simulator shows its SMS tab only to an app that delivers on SMS. The grid
   offers every registered kind, less the held-erasure notice under `notifyDuringHold: 'none'`; pass `kinds` to offer
   fewer (`job.completed`, say, in an app with no job kinds) and `channels` to offer fewer channels, and `title` and

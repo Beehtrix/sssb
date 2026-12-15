@@ -66,6 +66,7 @@ export const FRAMEWORK_AUDIT_GROUPS = {
     ],
     'personal-data': [
         'personal-data.erasure-requested',
+        'personal-data.erasure-approved',
         'personal-data.erasure-held',
         'personal-data.erasure-paused',
         'personal-data.erasure-resumed',
