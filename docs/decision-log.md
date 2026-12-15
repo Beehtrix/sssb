@@ -16071,6 +16071,66 @@ safeinsights/sssb#591, #549 and #753.
   requests into `main`, and name `release-dry-run-pack` for the publish dry run; `docs/runbooks/release-app.md` says
   what a skipped rehearsal shows.
 
+## A redelivered inbound email runs its handler at most once (2026-12-15, `fix/inbound-intake-idempotent`)
+
+safeinsights/sssb#324. A provider redelivers what it thinks failed, and each delivery filed a new row and ran the
+handler again: when intake's recording failed after the handler returned, the rejection became a 503, the route forgot
+the replay token, and Mailgun's retry opened a second ticket. Decided overnight under the maintainer's standing rule;
+reversible (two nullable columns and an index). Three review rounds (Fable) shaped the claim and the in-flight answer.
+
+- **Once this delivery has called the handler, intake never rejects.** A failure to record the outcome is recorded as
+  `intake-threw` when it can be, and logged (`SSSB inbound email: <id> ran its handler, and its outcome could not be
+recorded (<error name>)`, the id and the error's name only, since a handler's message may name the sender) when it
+  cannot; the route answers 200. Failures before the call still reject, so the route's token forgetting (forget on a
+  throw or a 5xx) stays right: the retry is answered from the row whenever a handler was called.
+- **The key is the provider's `Message-Id`, per recipient, as a digest.** `message_key` (migration 0032) is the
+  SHA-256 of the recipient intake files the message under and the trimmed `Message-Id`, unique per tenant.
+    - The recipient is in it because one email addressed to two of a team's intake addresses can reach intake as two
+      deliveries carrying the same `Message-Id`: they are two messages to two handlers, each run once.
+    - Rejected: storing the header itself as `message_id`, as the issue proposed. It is text the sender wrote, which may
+      name their mailbox, so it would be personal data the erasure function (`sssb_erase_person`, replaced whole in
+      0024 and 0028) must unlink. A digest names no one, fits the index whatever its length, and survives the erasure,
+      so a redelivery after one is still known.
+    - Rejected: a key without the recipient. It would take the second recipient's delivery for a redelivery and never
+      run its handler.
+    - The limit: the `Message-Id` is the sender's to write, so a sender who reuses one, or someone who learns one
+      before the message arrives, has the later message to the same address answered as a redelivery and not run. It
+      is a dedupe key, not an identity; the handler's `fromEmail` still rests on DKIM alone.
+- **The handler is called only by the delivery that claims the run.** `handler_started_at` (0032) is stamped by a
+  compare-and-set (`received` and unclaimed) just before the call (`claimInboundRun`). So a `received` row with no
+  claim is one whose handler was never called (its delivery died, or lost the insert's answer, after filing it), and a
+  redelivery runs it; review round 1 found that, without the claim, such a message was failed for a person and never
+  processed. The window left is a claim that commits and is then lost (its answer lost, or the process ended before
+  the call): the handler was not called, and the row ends `outcome-unknown`.
+- **A redelivery that finds a claimed, unrecorded run** answers by the claim's age, against `INBOUND_RUN_IN_FLIGHT_MS`
+  (two minutes: past the 30-second function, with room for clock skew):
+    - younger: `InboundRunInFlightError`, nothing run or recorded, which the route answers 503, so the provider comes
+      back minutes later and finds the outcome recorded or the claim old;
+    - older: the row is failed `outcome-unknown`, with that audit cause, for a person, through a write conditional on
+      the row still being `received`.
+    - Rejected: failing it at once, whatever its age (the first version). A run still going then records its outcome
+      over the mark, leaving two contradictory audit rows and a false failure in between.
+    - Rejected: answering a young claim 200 without a mark. If the run then died, the provider, satisfied, would never
+      come back, and the row would stay `received` with nobody told.
+    - Rejected: running the handler again on any unrecorded row. Safe only for an idempotent handler, and SSSB cannot
+      know which handlers are; a ticket opened twice is worse than one a person reopens by hand.
+    - Left: a 503 that answers the provider's last retry, followed by the claimant dying, leaves the row `received` for
+      good, and a run past two minutes can still be marked while it runs. safeinsights/sssb#791 proposes a tick sweep.
+- **Outcomes decided without the handler are recorded conditionally** (`setInboundStatusIfReceived`): no handler for
+  the address, and `outcome-unknown`. Two deliveries never both record those, so neither writes a second audit row.
+  The handler's own outcome is written unconditionally, over such a mark.
+- **No new idempotency field for handlers.** With a `Message-Id`, a message is one row and at most one run, so
+  `ctx.emailId` is already the per-message key a handler can key a side effect on (documented on `InboundContext`),
+  as a job's `ctx.firstJobId` is.
+    - Rejected: a `ctx.messageId`. It would hand handlers sender-written text to key on, the same for every recipient.
+- **A delivery with no `Message-Id` keeps today's behaviour**: filed, and its handler run, every time. Nothing can
+  tell its redelivery from a new message. The Simulator's compose and the demo presets pass none, so each composed
+  message is new.
+- **`mailgunMessageId(form)`** reads the one `Message-Id` in `message-headers` (name in any case), else a lone
+  `Message-Id` form field, if the form carries one; two, or none, is null. Which of them a live Mailgun route posts is
+  unverified. The cutover row `email-inbound` now checks that a
+  live route's form carries it and that a redelivery answers `duplicate: true`.
+
 ## Text on a filled control clears WCAG AA in every theme color (2026-12-15, `fix/theme-primary-contrast`)
 
 safeinsights/sssb#458: `getTenantTheme` fixed `primaryShade: 8` and white text, which is below 4.5:1 on cyan (4.35),
