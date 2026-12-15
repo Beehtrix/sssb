@@ -160,6 +160,8 @@ function FindPerson({
                 onSubmit={(event) => {
                     event.preventDefault()
                     const address = email.trim()
+                    // Until this search answers, no earlier one's address is offered for erasure.
+                    setSearched('')
                     setConfirmingNoAccount(false)
                     void run(
                         () => onFind(address),
@@ -252,7 +254,7 @@ function FindPerson({
                                 {...parts.button('danger')}
                                 onClick={() => setConfirmingNoAccount(true)}
                             >
-                                {t('findNoAccountErase')}
+                                {t('findNoAccountErase', { email: searched })}
                             </Button>
                         )}
                     </Group>

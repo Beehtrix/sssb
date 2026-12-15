@@ -572,6 +572,7 @@ describe('eraseWithoutAccountPOST', () => {
         ['a reason not on the list', { email: 'outside@example.test', reason: 'because' }],
         ['nothing to erase by', { reason: 'other' }],
         ['an address that is not one', { email: 'outside', reason: 'other' }],
+        ['an address with a space in it', { email: 'a@b c', reason: 'other' }],
         ['an id that is not text', { userId: 7, reason: 'other' }],
     ])('answers 400 to %s, and opens nothing', async (_n, body) => {
         expect((await eraseWithout(body)).status).toBe(400)

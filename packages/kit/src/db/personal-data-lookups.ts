@@ -1,6 +1,6 @@
 import type { Transaction } from 'kysely'
 import type { DbPort } from '../ports/db'
-import type { PersonalDataRequestState } from './personal-data'
+import { OPEN_PERSONAL_DATA_REQUEST_STATES, type PersonalDataRequestState } from './personal-data'
 import type { DB } from './schema'
 
 /**
@@ -124,6 +124,33 @@ export async function notifiedOfRequest(
             .filter((row) => (row.payload as { requestId?: unknown } | null)?.requestId === requestId)
             .map((row) => row.recipient_user_id),
     )
+}
+
+/**
+ * The tenant's open erase requests, each with its subject and addresses, oldest first and with no cap: the few an
+ * erasure without an account converges on or is refused beside (`requestErasureWithoutAccount`). Matched by address in
+ * TypeScript, as an array overlap in SQL would be engine SQL.
+ */
+export async function openErasures(
+    db: DbPort,
+    tenantId: string,
+): Promise<{ id: string; subjectUserId: string | null; subjectEmails: string[] }[]> {
+    const rows = await db.withTenant(tenantId, (trx) =>
+        trx
+            .selectFrom('personal_data_requests')
+            .select(['id', 'subject_user_id', 'subject_emails'])
+            .where('tenant_id', '=', tenantId)
+            .where('kind', '=', 'erase')
+            .where('state', 'in', OPEN_PERSONAL_DATA_REQUEST_STATES)
+            .orderBy('created_at', 'asc')
+            .orderBy('id', 'asc')
+            .execute(),
+    )
+    return rows.map((row) => ({
+        id: row.id,
+        subjectUserId: row.subject_user_id,
+        subjectEmails: (row.subject_emails ?? []).map((email) => email.toLowerCase()),
+    }))
 }
 
 /** The details of a request's `<event>` audit rows, oldest first (each a parsed object; one with none is `{}`). */

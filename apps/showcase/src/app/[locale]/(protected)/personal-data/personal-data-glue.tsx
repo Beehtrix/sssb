@@ -51,7 +51,11 @@ export function PersonalDataGlue({ simulated, locale }: { simulated: boolean; lo
         void refresh()
     }, [refresh])
 
-    /** Looks a person up by address (a 404 is "nobody has it"); a failed lookup clears the last person's card. */
+    /**
+     * Looks a person up by address: a 404 is "nobody has it", the one answer on which the screen offers to erase the
+     * address without an account; any other refusal (two accounts share it, 409) rejects, and the screen says so.
+     * A failed lookup clears the last person's card.
+     */
     const find = async (email: string) => {
         setFound(null)
         setLooked(email)

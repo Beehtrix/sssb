@@ -657,7 +657,7 @@
         "findNoAccountHint": "They may have data here all the same: an invitation never taken up, mail they sent in. If they asked for it, and you have confirmed the address is theirs, you can erase it.",
         "findNoAccountReasonLabel": "Why there is no account",
         "findNoAccountReasonPlaceholder": "Choose a reason",
-        "findNoAccountErase": "Erase what this address holds",
+        "findNoAccountErase": "Erase what {email} holds",
         "findNoAccountEraseConfirm": "Confirm",
         "requestsHeading": "Open requests",
         "requestsEmpty": "There are no open requests.",

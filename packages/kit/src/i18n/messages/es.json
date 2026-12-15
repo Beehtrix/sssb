@@ -657,7 +657,7 @@
         "findNoAccountHint": "Aun así puede haber datos suyos aquí: una invitación que nunca aceptó, correo que envió. Si lo pidió y ha confirmado que la dirección es suya, puede borrarlos.",
         "findNoAccountReasonLabel": "Por qué no hay cuenta",
         "findNoAccountReasonPlaceholder": "Elija un motivo",
-        "findNoAccountErase": "Borrar lo que guarda esta dirección",
+        "findNoAccountErase": "Borrar lo que guarda {email}",
         "findNoAccountEraseConfirm": "Confirmar",
         "requestsHeading": "Solicitudes abiertas",
         "requestsEmpty": "No hay solicitudes abiertas.",

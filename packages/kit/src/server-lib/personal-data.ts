@@ -10,6 +10,7 @@ import {
     personalDataPagePath,
     type PersonalDataSubject,
 } from '../core/personal-data'
+import { isErasableAddress } from '../core/personal-data-view'
 import { canManageOrg, hasStanding } from '../core/roles'
 import { backoffDelayMs } from '../core/webhook-events'
 import { recordAuditEvent, recordAuditEventIn } from '../db/audit'
@@ -18,7 +19,6 @@ import {
     type ErasureAccountOutcome,
     erasePersonRows,
     getPersonalDataRequest,
-    listOpenPersonalDataRequests,
     newErasureToken,
     OPEN_PERSONAL_DATA_REQUEST_STATES,
     openPersonalDataRequest,
@@ -35,6 +35,7 @@ import {
     auditedRequestOrgIn,
     exportsOfPerson,
     notifiedOfRequest,
+    openErasures,
     tenantOrgs,
     tenantOrgsIn,
     tenantSlugForId,
@@ -777,6 +778,9 @@ export async function requestErasure(
     }
     const account = await deps.auth.findAccount(tenantSlug, { id: input.subjectUserId })
     if (!account) throw new NotFoundError('no such person in this tenant')
+    // The run takes an id of this form for a person with no account and asks the provider nothing about it: a real
+    // account never carries one (safeinsights/sssb#400).
+    if (isNoAccountSubject(account.id)) throw new ForbiddenError('the id is of a form SSSB reserves')
     const held = !(self && inventory.policy.selfErase === 'request')
     const holdUntil = held ? holdEnd(inventory, now) : null
     const { request, created } = await openPersonalDataRequest(
@@ -841,8 +845,12 @@ const NO_ACCOUNT_PREFIX = 'no-account-'
 /** Whether `userId` is a stand-in `requestErasureWithoutAccount` minted, for a person with no account. */
 const isNoAccountSubject = (userId: string): boolean => userId.startsWith(NO_ACCOUNT_PREFIX)
 
-/** An address as the service takes it: trimmed, lower-cased, one `@` with something either side, at most 254 long. */
-const ADDRESS = /^[^\s@]+@[^\s@]+$/
+/**
+ * The forms of id SSSB mints for a person it erased or stands in for, which an operator never names as the person to
+ * erase: an evidence pseudonym (`erased:`, `newErasureToken`), the replay's stand-in (`replay-`) and this path's own.
+ * Naming one would erase again, under a new pseudonym, what an erasure kept as evidence.
+ */
+const MINTED_ID_PREFIXES = ['erased:', 'replay-', NO_ACCOUNT_PREFIX] as const
 
 /** The input of {@link requestErasureWithoutAccount}. */
 export interface RequestErasureWithoutAccountInput {
@@ -874,8 +882,11 @@ export interface RequestErasureWithoutAccountInput {
  * (ForbiddenError), as a pause's is; an address that is not one, or no address and no id, too.
  *
  * Converges on an open erasure (`created: false`, unchanged, nothing recorded or sent): of the same id, or, without one,
- * one that already holds any of the addresses (a double click; the person's own erasure, opened before their account
- * went). Otherwise the request opens `held` for `holdDays`, its `-requested` event (detail `by: 'operator'`,
+ * another erasure without an account that holds every address (a second click, a second operator). Without an id, an
+ * open erasure of anyone else that holds any of the addresses (a person's own, still listing one) is refused
+ * (PreconditionFailedError) rather than taken for this one. A given id is refused, as above, where the person is still in
+ * one of the tenant's teams at the provider, and when it is one SSSB mints (`erased:`, `replay-`, `no-account-`).
+ * Otherwise the request opens `held` for `holdDays`, its `-requested` event (detail `by: 'operator'`,
  * `account: 'none'` and the `reason`) committed with it, then the hold's notices and `-held`, as an operator's
  * `requestErasure` does.
  *
@@ -894,15 +905,16 @@ export async function requestErasureWithoutAccount(
     const emails = [
         ...new Set(input.emails.map((email) => (typeof email === 'string' ? email.trim().toLowerCase() : ''))),
     ]
-    if (emails.some((email) => email.length > 254 || !ADDRESS.test(email))) {
-        throw new ForbiddenError('each address must be one address')
-    }
-    const givenId = input.subjectUserId
+    if (!emails.every(isErasableAddress)) throw new ForbiddenError('each address must be one address')
+    const givenId = typeof input.subjectUserId === 'string' ? input.subjectUserId.trim() : input.subjectUserId
     if (
         givenId !== undefined &&
-        (typeof givenId !== 'string' || givenId.trim() === '' || isNoAccountSubject(givenId))
+        (typeof givenId !== 'string' ||
+            givenId === '' ||
+            givenId.length > 256 ||
+            MINTED_ID_PREFIXES.some((prefix) => givenId.startsWith(prefix)))
     ) {
-        throw new ForbiddenError('the id must be one the app holds the person by')
+        throw new ForbiddenError('the id must be one the app holds the person by, not one SSSB minted')
     }
     if (emails.length === 0 && givenId === undefined) throw new ForbiddenError('an address or an id is required')
     const now = input.now ?? new Date()
@@ -915,18 +927,39 @@ export async function requestErasureWithoutAccount(
     const held = new PreconditionFailedError(
         'SSSB personal data: the identity provider holds this person in the tenant: erase them by their account',
     )
-    if (givenId !== undefined && (await deps.auth.findAccount(tenantSlug, { id: givenId }))) throw held
+    if (givenId !== undefined) {
+        if (await deps.auth.findAccount(tenantSlug, { id: givenId })) throw held
+        // Still in one of the tenant's teams at the provider (an account whose tenant claim was never written, which
+        // `findAccount` does not place in the tenant, but the run's team removal would reach): not this path's.
+        const orgSlugs = (await tenantOrgs(deps.db, input.tenantId)).map((org) => org.slug)
+        if ((await deps.auth.memberOrgs(tenantSlug, givenId, orgSlugs)).length > 0) throw held
+    }
     for (const email of emails) {
         if (await deps.auth.findAccount(tenantSlug, { email })) throw held
     }
     if (givenId === undefined) {
-        // An erase request names one person and the open index admits one per subject, which a fresh stand-in never
-        // meets: an open one holding any of the addresses is converged on here instead.
-        const open = (await listOpenPersonalDataRequests(deps.db, input.tenantId, 1000)).find(
-            (request) =>
-                request.kind === 'erase' && (request.subjectEmails ?? []).some((email) => emails.includes(email)),
+        // A fresh stand-in never meets the open index: an open erasure that holds any of the addresses is looked for
+        // here. Another erasure without an account that holds all of them is this one again (a second click, a second
+        // operator), and is converged on; any other (a person's own erasure that still lists an address, one holding
+        // only some of them) is not this one, and is refused rather than taken for it.
+        const sharing = (await openErasures(deps.db, input.tenantId)).filter((open) =>
+            open.subjectEmails.some((email) => emails.includes(email)),
         )
-        if (open) return { request: open, created: false }
+        const same = sharing.find(
+            (open) =>
+                open.subjectUserId !== null &&
+                isNoAccountSubject(open.subjectUserId) &&
+                emails.every((email) => open.subjectEmails.includes(email)),
+        )
+        if (same) {
+            const request = await getPersonalDataRequest(deps.db, input.tenantId, same.id)
+            if (request) return { request, created: false }
+        }
+        if (sharing.length > 0) {
+            throw new PreconditionFailedError(
+                'SSSB personal data: an open erasure of someone else already holds one of these addresses',
+            )
+        }
     }
     const holdUntil = holdEnd(inventory, now)
     const { request, created } = await openPersonalDataRequest(

@@ -129,6 +129,7 @@ describe('PersonalDataRequestsScreen: find a person', () => {
         await screen.type('personal-data-find-input', 'someone.else@example.test')
         const erase = screen.get<HTMLButtonElement>('personal-data-find-no-account-erase')!
         expect(erase.disabled, 'no reason chosen yet').toBe(true)
+        expect(erase.textContent, 'it names the address it erases').toContain('outside@example.test')
         await screen.choose(
             enFramework.personalDataRequests.noAccountReasons['inbound-sender'],
             'personal-data-find-no-account-reason',
@@ -137,6 +138,20 @@ describe('PersonalDataRequestsScreen: find a person', () => {
         expect(onRequestEraseWithoutAccount).not.toHaveBeenCalled()
         await screen.click('personal-data-find-no-account-confirm')
         expect(onRequestEraseWithoutAccount).toHaveBeenCalledWith('outside@example.test', 'inbound-sender')
+    })
+
+    it('offers no earlier address while a new search is unanswered, nor after one that failed', async () => {
+        const onRequestEraseWithoutAccount = vi.fn<(email: string, reason: string) => Promise<void>>(() =>
+            Promise.resolve(),
+        )
+        const screen = await mount({ found: 'not-found', onRequestEraseWithoutAccount })
+        await screen.type('personal-data-find-input', 'first@example.test')
+        await screen.click('personal-data-find-submit')
+        expect(screen.get('personal-data-find-no-account')).not.toBeNull()
+        screen.calls.onFind.mockRejectedValueOnce(new Error('409'))
+        await screen.type('personal-data-find-input', 'second@example.test')
+        await screen.click('personal-data-find-submit')
+        expect(screen.get('personal-data-find-no-account')).toBeNull()
     })
 
     it('offers nothing for an address nobody has where the glue does not pass the call', async () => {

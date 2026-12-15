@@ -1,6 +1,7 @@
 import { auth, db, erasureLog } from '../adapters/index'
 import { authorize, canInActiveOrg } from '../authz/authorize'
 import {
+    isErasableAddress,
     PERSONAL_DATA_NO_ACCOUNT_REASONS,
     PERSONAL_DATA_PAUSE_REASONS,
     type PersonalDataAcceptanceHit,
@@ -303,7 +304,7 @@ export async function eraseWithoutAccountPOST(request: Request): Promise<Respons
         const scope = await requireScope(user)
         authorize(user, scope.orgId, 'approve', { type: 'PersonalDataRequest', orgId: scope.orgId })
         const { email, userId, reason } = await readJsonObject(request)
-        const hasEmail = typeof email === 'string' && email.includes('@')
+        const hasEmail = typeof email === 'string' && isErasableAddress(email.trim().toLowerCase())
         const hasId = typeof userId === 'string' && userId.trim() !== ''
         if (
             (email !== undefined && !hasEmail) ||

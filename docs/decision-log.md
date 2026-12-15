@@ -16375,9 +16375,22 @@ safeinsights/sssb#400, which the maintainer accepted on 2026-12-15. The open que
     - Rejected: skipping step 3 entirely, as the replay does. The invitee's invitation would stay at the provider.
     - Rejected: a column marking the request. The prefix is enough (provider ids never take it: Clerk's start with
       `user_`), and a migration for it would add a step to every adopter's upgrade.
-- **Converges** on an open erasure of the same id, or (without one) one that already holds any of the addresses, so a
-  second click or a second operator opens nothing more. Read from the tenant's open requests, at most 1000, in
-  TypeScript: an array overlap in SQL is engine SQL, which the database family's fence keeps out.
+- **Converges** on an open erasure of the same id, or (without one) on another erasure without an account that holds
+  every address, so a second click or a second operator opens nothing more. An open erasure of anyone else that holds
+  one of the addresses (a person's own, still listing an address their account dropped) is refused (409), not taken for
+  this one: the operator would be told an erasure started that the person may cancel. Read from the tenant's open
+  erasures with no cap (`openErasures`), matched in TypeScript: an array overlap in SQL is engine SQL, which the
+  database family's fence keeps out. Two operators at once can still open two (no index covers a stand-in); both run,
+  and erasing twice is harmless.
+- **From the Fable review**, also: a given id is refused when SSSB minted it (`erased:`, `replay-`, `no-account-`),
+  which would erase an erased person's kept evidence again under a new pseudonym, and when the person is still in one of
+  the tenant's teams at the provider (an account whose tenant claim was never written: `findAccount` does not place it
+  in the tenant, but the run's team removal would reach it). `requestErasure` refuses an account whose id has the
+  reserved form. The route checks an address in full (400, not the service's 403), and the screen names the address it
+  erases and offers no earlier one while a new search is unanswered.
+    - Left, filed as safeinsights/sssb#800: the same unclaimed account found by address only. The port has no lookup
+      of an account outside the tenant's claim by address, so the erasure goes ahead by address and the provider
+      membership stays.
 - **The reason is a code**, from `PERSONAL_DATA_NO_ACCOUNT_REASONS` on the route and the screen (`invitee`,
   `inbound-sender`, `account-deleted`, `other`), any short code in the service, as a pause's reason is. Rejected: free
   text, which an audit row's detail must never hold (it could name the person).

@@ -96,3 +96,12 @@ export type PersonalDataPauseReason = (typeof PERSONAL_DATA_PAUSE_REASONS)[numbe
  */
 export const PERSONAL_DATA_NO_ACCOUNT_REASONS = ['invitee', 'inbound-sender', 'account-deleted', 'other'] as const
 export type PersonalDataNoAccountReason = (typeof PERSONAL_DATA_NO_ACCOUNT_REASONS)[number]
+
+/**
+ * Whether `value` is an address an erasure without an account can be opened by: one `@` with something either side, no
+ * white space, at most 254 characters, as the service checks it after trimming and lower-casing. The operators' route
+ * answers 400 to anything else.
+ */
+export function isErasableAddress(value: string): boolean {
+    return value.length > 0 && value.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(value)
+}
