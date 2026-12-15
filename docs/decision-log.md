@@ -16430,6 +16430,7 @@ yellow and orange as text were 2.48 to 4.37 on white.
     - `variant="white"` (a color's filled shade on white) is not scored; no SSSB screen uses it.
     - The `theme-provider` check is satisfied by any import of the module, and reads a regular-expression literal
       holding a quote or `//` as a string or comment.
+
 ## Setting up an app asks a phone holder for a texted code first; only Clerk can stop a stolen session's API call (2026-12-15, `fix/second-factor-enrol-proof`)
 
 safeinsights/sssb#448. A step-up sends a person whose only second factor is a phone to set up an authenticator app.
