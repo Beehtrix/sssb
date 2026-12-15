@@ -191,3 +191,125 @@ describe('notifyAdmins fault isolation', () => {
         expect(reached).toBe(1)
     })
 })
+
+// "Reached" means a channel took the notice (safeinsights/sssb#568): a producer that marks a notice sent on `true` (the
+// held erasure's `-held`, the stuck alarm's `-stuck`) must never do so for a notice nobody got.
+describe('notifyMember answers what was delivered', () => {
+    /** The fixture's db, with the in-app insert (the second tenant transaction, after the prefs read) failing. */
+    function failingInsert(db: Awaited<ReturnType<typeof makeTestDeps>>['db']) {
+        let calls = 0
+        return new Proxy(db, {
+            get(target, prop) {
+                if (prop === 'withTenant') {
+                    return async (tid: string, fn: (trx: unknown) => unknown) => {
+                        calls += 1
+                        if (calls === 2) throw new Error('connection reset')
+                        return (target.withTenant as (t: string, f: (trx: unknown) => unknown) => unknown)(tid, fn)
+                    }
+                }
+                return (target as unknown as Record<string | symbol, unknown>)[prop]
+            },
+        })
+    }
+
+    test('false when the in-app row could not be written', async () => {
+        const { notifyMember } = await import('./notify')
+        const deps = await makeTestDeps()
+        const { tenantId, orgId } = await primaryOrgIds()
+        const recipient = member('admin-unwritten', 'admin', 'active')
+        const reached = await notifyMember(
+            { ...deps, db: failingInsert(deps.db) as typeof deps.db },
+            {
+                members: [recipient],
+                tenantId,
+                orgId,
+                recipientUserId: recipient.id,
+                kind: 'personal-data.erasure-stuck',
+                payload: { requestId: 'r-unwritten', code: 'subject', attempts: 5 },
+            },
+        )
+        expect(reached).toBe(false)
+        expect(await rowsOfKind('personal-data.erasure-stuck', recipient.id)).toEqual([])
+    })
+
+    test('false when the only channel due is email and the member has no address', async () => {
+        const { notifyMember } = await import('./notify')
+        const { setPref } = await import('../db/notifications')
+        const deps = await makeTestDeps()
+        const { tenantId, orgId } = await primaryOrgIds()
+        const recipient = { ...member('admin-no-address', 'admin', 'active'), email: '' }
+        for (const channel of ['in_app', 'sms'] as const) {
+            await setPref(
+                deps.db,
+                { tenantId, orgId, userId: recipient.id, kind: 'org.invited', channel, enabled: false },
+                new Date(),
+            )
+        }
+        const input = {
+            members: [recipient],
+            tenantId,
+            orgId,
+            recipientUserId: recipient.id,
+            kind: 'org.invited' as const,
+            payload: { email: 'new@example.test', role: 'member', orgName: 'depot' },
+        }
+        expect(await notifyMember(deps, input)).toBe(false)
+        // With an address, the email is handed off: reached.
+        expect(await notifyMember(deps, { ...input, members: [member('admin-no-address', 'admin', 'active')] })).toBe(
+            true,
+        )
+    })
+
+    test('true for a member whose own preferences turn the kind off: nothing was due', async () => {
+        const { notifyMember } = await import('./notify')
+        const { setPref } = await import('../db/notifications')
+        const deps = await makeTestDeps()
+        const { tenantId, orgId } = await primaryOrgIds()
+        const recipient = member('admin-opted-out', 'admin', 'active')
+        for (const channel of ['in_app', 'email', 'sms'] as const) {
+            await setPref(
+                deps.db,
+                { tenantId, orgId, userId: recipient.id, kind: 'personal-data.erasure-held', channel, enabled: false },
+                new Date(),
+            )
+        }
+        const reached = await notifyMember(deps, {
+            members: [recipient],
+            tenantId,
+            orgId,
+            recipientUserId: recipient.id,
+            kind: 'personal-data.erasure-held',
+            payload: { requestId: 'r-opted-out', email: 'gone@example.test', holdUntil: '2026-12-20' },
+        })
+        expect(reached).toBe(true)
+        expect(await rowsOfKind('personal-data.erasure-held', recipient.id)).toEqual([])
+    })
+
+    test('notifyAdmins counts only the admins reached', async () => {
+        const { notifyAdmins } = await import('./notify')
+        const deps = await makeTestDeps()
+        const { tenantId, orgId } = await primaryOrgIds()
+        const reached = await notifyAdmins(
+            { ...deps, db: failingInsert(deps.db) as typeof deps.db },
+            {
+                members: [member('admin-c', 'admin', 'active')],
+                tenantId,
+                orgId,
+                kind: 'docket.flagged',
+                payload: { docketId: 'd2', label: 'l', orgName: 'x' },
+            },
+        )
+        expect(reached).toBe(0)
+    })
+})
+
+async function rowsOfKind(kind: string, recipientUserId: string) {
+    const { fakeDb } = await import('../adapters/fake/db')
+    return fakeDb
+        .getDb()
+        .selectFrom('notifications')
+        .select('id')
+        .where('kind', '=', kind)
+        .where('recipient_user_id', '=', recipientUserId)
+        .execute()
+}

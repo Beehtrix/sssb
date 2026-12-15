@@ -1,4 +1,4 @@
-import type { Transaction } from 'kysely'
+import { sql, type Transaction } from 'kysely'
 import type { DbPort } from '../ports/db'
 import type { PersonalDataRequestState } from './personal-data'
 import type { DB } from './schema'
@@ -94,6 +94,31 @@ export async function auditedRequestOrgIn(
         .limit(1)
         .executeTakeFirst()
     return row?.org_id ?? null
+}
+
+/**
+ * Who in `orgId` already holds an in-app notice of `kind` about the request (its payload's `requestId`): the record of
+ * whom a report that must go out once, to each, has reached (`personal-data.erasure-stuck`, safeinsights/sssb#568). The
+ * kind is delivered in-app whatever the app's channels say, so its row is there for everyone it reached.
+ */
+export async function notifiedOfRequest(
+    db: DbPort,
+    tenantId: string,
+    orgId: string,
+    kind: string,
+    requestId: string,
+): Promise<Set<string>> {
+    const rows = await db.withTenant(tenantId, (trx) =>
+        trx
+            .selectFrom('notifications')
+            .select('recipient_user_id')
+            .where('tenant_id', '=', tenantId)
+            .where('org_id', '=', orgId)
+            .where('kind', '=', kind)
+            .where(sql<string>`payload ->> 'requestId'`, '=', requestId)
+            .execute(),
+    )
+    return new Set(rows.map((row) => row.recipient_user_id))
 }
 
 /** The details of a request's `<event>` audit rows, oldest first (each a parsed object; one with none is `{}`). */

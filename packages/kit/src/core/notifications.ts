@@ -33,7 +33,8 @@ export function isNotificationChannel(value: string): value is NotificationChann
 /**
  * The channels this app delivers notifications on (safeinsights/sssb#515): the seam's optional `notificationChannels`
  * export (`@sssb/app-config/notifications`), in `NOTIFICATION_CHANNELS`' order, else every channel, as before the
- * setting existed. The fan-out sends on no other channel, and the preferences grid offers no other. Read through the
+ * setting existed. The fan-out sends on no other channel, but for `in_app` on the framework's notices that must reach
+ * someone (`resolveEnabledChannels`, safeinsights/sssb#568), and the preferences grid offers no other. Read through the
  * namespace, as `jobNotify` is, so an app without the export still builds; a value that is not a non-empty list of channels (an
  * untyped seam, or `[]`) counts as absent, so a typo never silences a channel the app delivers on.
  */
@@ -220,9 +221,34 @@ export function isNotificationKind(value: string): value is NotificationKind {
  */
 const MANDATORY_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>(['personal-data.erasure-stuck'])
 
-/** Whether nobody may turn `kind` off (`personal-data.erasure-stuck`): the preferences grid never offers it. */
+/**
+ * Whether nobody may turn `kind` off (`personal-data.erasure-stuck`): the preferences grid never offers it, and a route
+ * that stores a person's preferences refuses one for it (a 400), since the resolver would ignore the row anyway.
+ */
 export function isMandatoryNotificationKind(kind: NotificationKind): boolean {
     return MANDATORY_KINDS.has(kind)
+}
+
+/**
+ * The framework's kinds that must reach someone, delivered in-app whatever the app's `notificationChannels` says
+ * (safeinsights/sssb#568): the held-erasure notice, from whose bell entry a team admin pauses the erasure, and the
+ * operators' stuck-erasure alarm. Each producer counts the notice as sent only once its in-app row is written: the
+ * fan-out throws when that write fails (`notifyMember` then answers false). A person's own preferences still turn the
+ * held notice off for themselves; nobody's turn off the alarm (`MANDATORY_KINDS`).
+ */
+const IN_APP_ALWAYS_KINDS: ReadonlySet<NotificationKind> = new Set<NotificationKind>([
+    'personal-data.erasure-held',
+    'personal-data.erasure-stuck',
+])
+
+/** The channels `kind` may go out on: the app's, plus `in_app` for a kind that must reach someone. */
+function channelsFor(kind: NotificationKind): readonly NotificationChannel[] {
+    if (!IN_APP_ALWAYS_KINDS.has(kind) || NOTIFICATION_CHANNELS_IN_USE.includes('in_app')) {
+        return NOTIFICATION_CHANNELS_IN_USE
+    }
+    return NOTIFICATION_CHANNELS.filter(
+        (channel) => channel === 'in_app' || NOTIFICATION_CHANNELS_IN_USE.includes(channel),
+    )
 }
 
 /**
@@ -354,13 +380,15 @@ export interface NotificationPrefRow {
  * "on", so a brand-new user (no rows) receives on every channel — the least-surprising default for a
  * template, and the cheapest to persist (rows exist only to record deviations). A stray row with a
  * kind/channel outside the registry is ignored defensively. A channel the app does not deliver on
- * (`NOTIFICATION_CHANNELS_IN_USE`) is never enabled. A kind nobody may turn off (`personal-data.erasure-stuck`) goes
- * out on every channel the app delivers on, whatever the rows say.
+ * (`NOTIFICATION_CHANNELS_IN_USE`) is never enabled, but for `in_app` on a framework kind that must reach someone
+ * (`personal-data.erasure-held` and `personal-data.erasure-stuck`, safeinsights/sssb#568). A kind nobody may turn off
+ * (`personal-data.erasure-stuck`) goes out on all of its channels, whatever the rows say.
  */
 export function resolveEnabledChannels(prefs: NotificationPrefRow[], kind: NotificationKind): NotificationChannel[] {
-    if (MANDATORY_KINDS.has(kind)) return [...NOTIFICATION_CHANNELS_IN_USE]
+    const channels = channelsFor(kind)
+    if (MANDATORY_KINDS.has(kind)) return [...channels]
     const disabled = new Set(prefs.filter((p) => p.kind === kind && p.enabled === false).map((p) => p.channel))
-    return NOTIFICATION_CHANNELS_IN_USE.filter((channel) => !disabled.has(channel))
+    return channels.filter((channel) => !disabled.has(channel))
 }
 
 /** True iff the user's prefs leave `channel` enabled for `kind` (the single-channel form of the above). */

@@ -33,6 +33,7 @@ import {
     auditedRequestOrg,
     auditedRequestOrgIn,
     exportsOfPerson,
+    notifiedOfRequest,
     tenantOrgs,
     tenantOrgsIn,
     tenantSlugForId,
@@ -210,12 +211,19 @@ export interface PersonalDataActor {
 /** The audit verbs of an erasure's life (`@sssb/kit/db/audit`). */
 const VERB = {
     requested: 'personal-data.erasure-requested',
+    approved: 'personal-data.erasure-approved',
     held: 'personal-data.erasure-held',
     paused: 'personal-data.erasure-paused',
     resumed: 'personal-data.erasure-resumed',
     erased: 'personal-data.erased',
     cancelled: 'personal-data.erasure-cancelled',
     replayed: 'personal-data.erasure-replayed',
+    stuck: 'personal-data.erasure-stuck',
+} as const
+
+/** The framework's notices of an erasure's life (`@sssb/kit/core/notifications`). */
+const NOTICE = {
+    held: 'personal-data.erasure-held',
     stuck: 'personal-data.erasure-stuck',
 } as const
 
@@ -532,7 +540,7 @@ async function notifyHold(
             tenantId,
             orgId,
             recipientUserId: member.id,
-            kind: 'personal-data.erasure-held',
+            kind: NOTICE.held,
             payload: { requestId: request.id, email, holdUntil: until },
         })
         if (!reached) throw new Error('SSSB personal data: a notice of the hold could not be sent')
@@ -550,14 +558,15 @@ async function notifyHold(
  *
  * A warning is logged on every run that starts after a stuck request's failure, this one and each after it (the
  * caller logs one where the tick has no time left to report), so an alarm on the server's log sees the request for as
- * long as it stays stuck: the notice goes out once, and can go where nobody reads it (a deployment whose channels reach
- * nobody, safeinsights/sssb#568). The warning says how many operators were told; the event records it (`told`), and
- * is the mark that the request was reported, told to anyone or not. The notice's kind is not opt-out: an operator's
- * preferences never turn it off (`resolveEnabledChannels`), and no preferences grid offers it.
+ * long as it stays stuck: the notice goes out once to each operator. The warning says how many operators were told;
+ * the event records it (`told`), and is the mark that the request was reported, told to anyone or not. The notice's
+ * kind is not opt-out: an operator's preferences never turn it off (`resolveEnabledChannels`), no preferences grid
+ * offers it, and it is delivered in-app whatever the app's `notificationChannels` says.
  *
  * Best-effort, and never thrown: a failure here (listing the operators, a notice not delivered, the event) is logged
- * and leaves the event unwritten, so the next run of the request tries again; a notice that fails after others went out
- * tells those others again then (safeinsights/sssb#568). Under a fixed org source there are no operators and under
+ * and leaves the event unwritten, so the next run of the request tries again, telling only the operators who do not hold
+ * the notice yet: it is delivered in-app whatever the app's channels say, and an operator counts as told once its row
+ * is written (safeinsights/sssb#568). Under a fixed org source there are no operators and under
  * `notify: null` no notice is sent: the event is written with `told: 0`, and the warning says nobody was told, and
  * why.
  */
@@ -585,15 +594,17 @@ async function reportStuckErasure(
             (m) => m.status === 'active' && hasStanding(m.role) && m.id !== request.subjectUserId,
         )
         if (operators && deps.notify && chosen.length > 0) {
+            // An operator an earlier run reached before another's notice failed holds its in-app row: told once, never again.
+            const already = await notifiedOfRequest(db, tenantId, operators.id, NOTICE.stuck, request.id)
             const notifyDeps = typeof deps.notify === 'function' ? await deps.notify() : deps.notify
             const { notifyMember } = await import('./notify')
-            for (const member of chosen) {
+            for (const member of chosen.filter((m) => !already.has(m.id))) {
                 const reached = await notifyMember(notifyDeps, {
                     members: [member],
                     tenantId,
                     orgId: operators.id,
                     recipientUserId: member.id,
-                    kind: 'personal-data.erasure-stuck',
+                    kind: NOTICE.stuck,
                     payload: { requestId: request.id, code: stuck.code, attempts: stuck.attempts },
                 })
                 if (!reached) throw new Error('a notice could not be sent')
@@ -683,19 +694,22 @@ async function recordMissingStart(
 }
 
 /**
- * The work of the call whose guarded `requested → held` move won (`approveRequest`, or an operator's start of the
- * person's own request), and of no other: a `-requested` event that is missing, the hold's notices, then
- * `-held` as `actor`. A failure throws to the caller; what is left undone, the run repairs.
+ * What an operator's approval records in the transaction of its guarded `requested → held` move (`approveRequest`, or
+ * an operator's start of the person's own request), so both commit or neither does: a `-requested` event that is
+ * missing (in `orgId`, else where `requestOrg` falls back to), then `-approved`, naming the operator
+ * (safeinsights/sssb#644). The hold's notices and `-held` follow the move (`announceHold`); when they fail, the run
+ * announces the hold as whoever started the request, and `-approved` is the record of who approved it.
  */
-async function announceApproval(
+function recordApproval(
     deps: PersonalDataDeps,
     tenantId: string,
-    moved: PersonalDataRequest,
     actor: PersonalDataActor,
     orgId?: string,
-): Promise<void> {
-    await recordMissingStart(deps.db, tenantId, moved, orgId)
-    await announceHold(deps, tenantId, moved, actor)
+): Alongside<PersonalDataRequest> {
+    return async (trx, moved) => {
+        await recordMissingStartIn(deps.db, trx, tenantId, moved, orgId)
+        await auditIn(deps.db, trx, tenantId, moved, VERB.approved, actor)
+    }
 }
 
 /** The input of {@link requestErasure}. */
@@ -730,7 +744,8 @@ export interface RequestErasureInput {
  *
  * Converging returns the open request unchanged, and records and sends nothing, with one exception: an operator's start
  * of the person's own `requested` request approves it, as `approveRequest` does (held from `now`; a missing
- * `-requested` event, as theirs; the notices; `-held` as the operator), when its move to `held` wins. One
+ * `-requested` event, as theirs, and `-approved` as the operator, committed with the move; the notices; `-held` as the
+ * operator), when its move to `held` wins. One
  * whose move lost (another operator came first) returns the request as it now is, if it is still open, and throws
  * PreconditionFailedError if it is not (the person cancelled it meanwhile).
  *
@@ -791,11 +806,13 @@ export async function requestErasure(
     // An operator's start of the person's own request approves it. A converged request's events are recorded in the org
     // of its `-requested` one (this caller's, if it has none).
     const until = holdEnd(inventory, now)
-    const moved = await transitionPersonalDataRequest(deps.db, input.tenantId, request.id, {
-        from: ['requested'],
-        to: 'held',
-        fields: { holdUntil: until, nextRunAt: until },
-    })
+    const moved = await transitionPersonalDataRequest(
+        deps.db,
+        input.tenantId,
+        request.id,
+        { from: ['requested'], to: 'held', fields: { holdUntil: until, nextRunAt: until } },
+        recordApproval(deps, input.tenantId, input.actor, input.orgId),
+    )
     if (!moved) {
         // Another move came first (another operator's start or approval, a pause): converge on where it is now, and leave
         // its announcement to the call that made it. A request that is no longer open (the person cancelled it) is not
@@ -808,7 +825,7 @@ export async function requestErasure(
         }
         return { request: after, created: false }
     }
-    await announceApproval(deps, input.tenantId, moved, input.actor, input.orgId)
+    await announceHold(deps, input.tenantId, moved, input.actor)
     return { request: moved, created: false }
 }
 
@@ -820,9 +837,10 @@ export interface PersonalDataMoveInput {
 }
 
 /**
- * An operator approves a person's own request: `requested` → `held` for `holdDays` days from now, then (only the
- * approval whose move won) a `-requested` event that is missing, the hold's notices, and the `-held`
- * event; a failure throws, and the run announces the hold once the grace is over. A request already `held` is returned
+ * An operator approves a person's own request: `requested` → `held` for `holdDays` days from now, committed with a
+ * `-requested` event that is missing and `-approved`, naming the operator; then (only the approval whose move won) the
+ * hold's notices and the `-held` event. A failure there throws, and the run announces the hold once the grace is over;
+ * `-approved` still names who approved it (safeinsights/sssb#644). A request already `held` is returned
  * unchanged, announced or not (another approval came first, or this one's retry). PreconditionFailedError in any other
  * state.
  */
@@ -833,13 +851,15 @@ export async function approveRequest(
     const current = await eraseRequest(deps.db, input.tenantId, input.requestId)
     if (current.state === 'requested') {
         const holdUntil = holdEnd(inventoryOf(deps), input.now ?? new Date())
-        const moved = await transitionPersonalDataRequest(deps.db, input.tenantId, input.requestId, {
-            from: ['requested'],
-            to: 'held',
-            fields: { holdUntil, nextRunAt: holdUntil },
-        })
+        const moved = await transitionPersonalDataRequest(
+            deps.db,
+            input.tenantId,
+            input.requestId,
+            { from: ['requested'], to: 'held', fields: { holdUntil, nextRunAt: holdUntil } },
+            recordApproval(deps, input.tenantId, input.actor),
+        )
         if (moved) {
-            await announceApproval(deps, input.tenantId, moved, input.actor)
+            await announceHold(deps, input.tenantId, moved, input.actor)
             return moved
         }
     }

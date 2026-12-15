@@ -6,6 +6,7 @@ import {
     appNotificationEmailHtml,
     notificationEmailAction,
     FRAMEWORK_NOTIFICATION_NAMESPACE,
+    type NotificationChannel,
     type NotificationKind,
     type NotificationPayload,
     notificationCopy,
@@ -83,17 +84,30 @@ function warnRefusedActionUrl(kind: string) {
     )
 }
 
+/** What one recipient's fan-out did: the channels their preferences enabled, and those it wrote or handed off. */
+interface Fanned {
+    enabled: readonly NotificationChannel[]
+    written: readonly NotificationChannel[]
+}
+
 /**
  * Fan ONE notification out to one recipient across their enabled channels (per-channel isolated).
- * INTERNAL — producers call the higher-level `notifyAdmins` / `notifyJobTerminal` below; a
- * single-known-recipient producer would export this then.
+ * INTERNAL — producers call the higher-level `notifyAdmins` / `notifyMember` / `notifyJobTerminal` below.
+ *
+ * Answers the channels it wrote (`in_app`, once its row is inserted) or handed off (`email` and `sms`, deferred: a
+ * failure after the hand-off is the defer seam's to record), never one it skipped (`email` for a recipient with no
+ * address). An in-app insert that fails is THROWN, after the deferred channels have been handed off, so a producer
+ * never counts as told someone whose bell got nothing (safeinsights/sssb#568); `notifyAdmins` and `notifyMember` turn
+ * the throw into "not reached".
  */
-async function notify(deps: NotifyDeps, input: NotifyInput): Promise<void> {
+async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
     const prefs = await readPrefRows(deps.db, input.tenantId, input.orgId, input.recipientUserId)
     const channels = resolveEnabledChannels(prefs, input.kind)
+    const written: NotificationChannel[] = []
+    let inAppFailure: unknown = undefined
 
-    // in_app — synchronous + durable (the bell must reflect it immediately). Isolated: a failure here
-    // is swallowed so it never crashes the producer, and it never depends on email/sms succeeding.
+    // in_app — synchronous + durable (the bell must reflect it immediately). Isolated: a failure here never loses
+    // the deferred channels; it is thrown once they are handed off.
     if (channels.includes('in_app')) {
         try {
             await insertNotification(deps.db, {
@@ -103,8 +117,9 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<void> {
                 kind: input.kind,
                 payload: input.payload,
             })
-        } catch {
-            // The durable channel failing must not lose the deferred channels or crash the request.
+            written.push('in_app')
+        } catch (error) {
+            inAppFailure = error ?? new Error('the in-app notification could not be written')
         }
     }
 
@@ -151,6 +166,7 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<void> {
                 ...(html !== undefined && { html }),
             })
         })
+        written.push('email')
     }
 
     // sms — the fake channel (a recipe adds Twilio). Deferred + isolated like email.
@@ -166,7 +182,10 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<void> {
                 recipientUserId: input.recipientUserId,
             })
         })
+        written.push('sms')
     }
+    if (inAppFailure !== undefined) throw inAppFailure
+    return { enabled: channels, written }
 }
 
 /**
@@ -175,7 +194,8 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<void> {
  * listMembers result for
  * the org; admins are its ACTIVE, org-managing members (canManageOrg). `excludeUserId` drops the actor
  * so an inviter isn't told about their own invite. Each admin is notified independently — one bad
- * recipient never stalls the rest (the fan-out already isolates per channel).
+ * recipient never stalls the rest (the fan-out already isolates per channel). Returns how many admins were reached,
+ * as `notifyMember` counts one.
  */
 export async function notifyAdmins(
     deps: NotifyDeps,
@@ -211,8 +231,11 @@ export async function notifyAdmins(
             }),
         ),
     )
-    return results.filter((result) => result.status === 'fulfilled').length
+    return results.filter((result) => result.status === 'fulfilled' && reached(result.value)).length
 }
+
+/** Whether a fan-out reached its recipient: a channel took it, or none was due (their own preferences turned it off). */
+const reached = ({ enabled, written }: Fanned): boolean => written.length > 0 || enabled.length === 0
 
 /**
  * Fan a notification out to ONE named member of an org — the recipient decision for a kind that is
@@ -221,7 +244,9 @@ export async function notifyAdmins(
  * listMembers result; the recipient must be ACTIVE, and
  * `excludeUserId` drops the actor so assigning something to yourself does not notify you about it.
  *
- * Returns whether anyone was reached, so a producer can tell "no such member" from "notified".
+ * Returns whether the member was reached: false for "no such member", and for a notice no channel took, where one was
+ * due (the in-app row could not be written, or the only channel due was email and the member has no address). A member
+ * whose own preferences turn the kind off on every channel is due nothing, and counts as reached.
  */
 export async function notifyMember(
     deps: NotifyDeps,
@@ -241,7 +266,7 @@ export async function notifyMember(
     const member = input.members.find((m) => m.status === 'active' && m.id === input.recipientUserId)
     if (!member) return false
     try {
-        await notify(deps, {
+        const fanned = await notify(deps, {
             tenantId: input.tenantId,
             orgId: input.orgId,
             recipientUserId: member.id,
@@ -251,7 +276,7 @@ export async function notifyMember(
             payload: input.payload,
             ...(input.actionUrl !== undefined && { actionUrl: input.actionUrl }),
         })
-        return true
+        return reached(fanned)
     } catch {
         // Same posture as notifyAdmins: the notification layer is never load-bearing for the request.
         return false

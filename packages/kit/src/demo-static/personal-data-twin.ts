@@ -113,6 +113,7 @@ export interface PersonalDataActor {
 /** The request's audit verbs, as the service's. */
 const VERB = {
     requested: 'personal-data.erasure-requested',
+    approved: 'personal-data.erasure-approved',
     held: 'personal-data.erasure-held',
     paused: 'personal-data.erasure-paused',
     resumed: 'personal-data.erasure-resumed',
@@ -247,6 +248,7 @@ export function requestErasure(
             requests: replaced(requests, approved),
             request: approved,
             events: [
+                auditOf(VERB.approved, approved, actor.person.id),
                 auditOf(VERB.held, approved, actor.person.id),
                 { type: 'hold-notice', request: approved, actorId: actor.person.id },
             ],
@@ -296,6 +298,7 @@ export function approveErasure(
         requests: replaced(requests, held),
         request: held,
         events: [
+            auditOf(VERB.approved, held, actor.person.id),
             auditOf(VERB.held, held, actor.person.id),
             { type: 'hold-notice', request: held, actorId: actor.person.id },
         ],
