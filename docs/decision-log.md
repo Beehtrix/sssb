@@ -16071,6 +16071,41 @@ safeinsights/sssb#591, #549 and #753.
   requests into `main`, and name `release-dry-run-pack` for the publish dry run; `docs/runbooks/release-app.md` says
   what a skipped rehearsal shows.
 
+## Each notification kind's label and copy are a conformance check (2026-12-15, `feat/conformance-notification-kind-copy`)
+
+safeinsights/sssb#717: an app that registered a notification kind without its preferences label, or without a key its
+`appNotificationCopy` names, passed every gate, while the grid showed the raw key and the bell, the email and the SMS a
+missing message. The new unit check `notification-copy` asks each locale's composed catalog for both.
+
+- **The copy's keys are read by calling the copy function with a stand-in payload** (`standInPayload` in
+  `packages/kit/src/testing/conformance/notification-copy.ts`): every field it is asked for is the stand-in again, which
+  reads as the text `sample`, is `NaN` as a number, can be called, and is no promise. The app declares nothing more.
+    - Rejected: a seam export of sample payloads per kind. It is sound for every branch, but it asks every adopter for a
+      new export to keep a check most copy functions do not need, since the keys rarely depend on the payload.
+    - The limit, said in the guide and the plugin: a copy that picks a key by a payload's value is checked for the
+      branch the stand-in takes (`p.status === 'failed'` is false), and the other branches are the app's own tests'. A
+      copy that throws for the stand-in fails the check by name, and can be opted out of with a reason.
+- **`kindLabelKey` and `kindLabelPath` moved from the grid to `@sssb/kit/core/notifications`**, exported, so the grid and
+  the check call one function. Rejected: a copy of the derivation in the check, which could drift from the screen.
+- **The framework's own kinds are held by the kit's test**, not by the check: their catalog is the kit's, so every app
+  would re-prove the same thing. `notification-copy.test.ts` asks the framework catalog (en and es) for each framework
+  kind's label and copy over every payload that names other keys (a failed job, one that retried, each stuck erasure's
+  cause), typed by kind, so a framework kind added without its payloads fails to compile.
+- **A key is asked for only on the channels the app delivers on** (`copyFieldsFor` over `NOTIFICATION_CHANNELS_IN_USE`),
+  as the fan-out and the static demo ask: the title and body for the bell and email, the subject and the link's label
+  for email, `smsKey` for SMS. Rejected: always all four, which failed an app with no SMS for an `smsKey` nothing ever
+  resolves, with only an opt-out of the whole check, label test included, as its way out (the Fable review).
+- **The stand-in throws after 10,000 reads** (`STAND_IN_READS`): every method on it returns it again, so a copy that
+  loops on one (`while (n.parent) n = n.parent`) would spin synchronously where Vitest's timeout cannot stop it. Now it
+  fails as a copy that threw. An empty string is no message, as the grid would show a blank label for it.
+- **Left, as limits** (the review's LOWs): a key built from a value is asked for as `…sample`, and a copy that
+  destructures an iterable or builds a `Date` from the stand-in throws; the guide says so, and the opt-out with a reason
+  stays the way out. The framework test pins its payloads by kind, so a new branch inside an existing framework kind
+  needs a payload added by hand.
+- **Probes, each seen red then restored:** the fixture's Spanish `kindDocketFlagged` removed (the kit's run of the suite
+  fails the label test); the showcase's English `smsTicketAssigned` removed (its suite fails the copy test); the kit's
+  Spanish `bodyJobFailedAfterAttempts` removed (the framework test fails).
+
 ## The remaining personal-data moves commit with their events; the suite's database refuses a nested transaction (2026-12-15, `fix/personal-data-moves-alongside`)
 
 safeinsights/sssb#683, #684, #685 and #547.

@@ -11,27 +11,8 @@ import {
     type NotificationKind,
     type NotificationPrefRow,
     isChannelEnabled,
-    notificationNamespace,
+    kindLabelPath,
 } from '../../core/notifications'
-
-/**
- * i18n label key for a notification kind, in the `notifications` namespace.
- *
- * DERIVED, not enumerated. This was a `Record<NotificationKind, string>` literal — which cannot be
- * written by the framework at all, because `NotificationKind` includes whatever kinds the APP
- * registers through the seam, so the literal cannot enumerate the app kinds it does not know
- * hard-coded into a framework file. The convention it already followed is a total function:
- * `org.invited` → `kindOrgInvited`, `<app>.<event>` → `kindAppEvent`. Any registered
- * kind now resolves without the framework knowing its name.
- */
-function kindLabelKey(kind: NotificationKind): string {
-    return kind.split(/[._-]/).reduce((key, part) => key + part.charAt(0).toUpperCase() + part.slice(1), 'kind')
-}
-
-/** Fully-qualified label path: the derived key, resolved in whichever CATALOG owns that kind's copy. */
-function kindLabelPath(kind: NotificationKind): string {
-    return `${notificationNamespace(kind)}.${kindLabelKey(kind)}`
-}
 
 const CHANNEL_LABEL: Record<NotificationChannel, string> = {
     in_app: 'channelInApp',

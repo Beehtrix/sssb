@@ -338,6 +338,22 @@ export function notificationNamespace(kind: NotificationKind): string {
 }
 
 /**
+ * The preferences label's key for a kind, in its copy's namespace (`notificationNamespace`): DERIVED, not enumerated,
+ * because `NotificationKind` includes whatever kinds the app registers through the seam, which no literal in the
+ * framework could list. The kind in PascalCase after `kind`: `org.invited` is `kindOrgInvited`, an app's
+ * `ticket.assigned` is `kindTicketAssigned`. The preferences grid labels its rows with it, and the conformance suite's
+ * `notification-copy` check asks every locale of the app's composed catalog for it, so the two cannot differ.
+ */
+export function kindLabelKey(kind: NotificationKind): string {
+    return kind.split(/[._-]/).reduce((key, part) => key + part.charAt(0).toUpperCase() + part.slice(1), 'kind')
+}
+
+/** The label's full path, `<namespace>.<key>`, in the catalog that owns the kind's copy. */
+export function kindLabelPath(kind: NotificationKind): string {
+    return `${notificationNamespace(kind)}.${kindLabelKey(kind)}`
+}
+
+/**
  * The email's one link for a kind (safeinsights/sssb#671): the label the copy's `actionKey` names, in the namespace the
  * kind's copy lives in, over the absolute URL the caller passes. Undefined, and no link, when the kind has no `actionKey`,
  * the caller gave no URL, or the URL is not an absolute `http:` or `https:` one (or carries a user name or password);

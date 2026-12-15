@@ -699,6 +699,16 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   clears it); an org admin sets the team's through a route of yours that authorizes `update` on the `Org` and calls
   `setOrgTimeZone` (`@sssb/kit/db/org-time-zone`), as `OrgTimeZoneCard` expects. Under a fixed org source the ordinary
   rule admits no one to update the `Org`: authorize on a subject of your own.
+- Each notification kind the app registers has, in every locale, its preferences label and every key its
+  `appNotificationCopy` returns that the channels the app delivers on use (the title and body for the bell and email,
+  the subject and the link's label for email, `smsKey` for SMS), in the catalog's `appNotifications` namespace. The label is `kind<Name>`, the kind in
+  PascalCase (`ticket.assigned` is `kindTicketAssigned`; `kindLabelKey`, `@sssb/kit/core/notifications`, derives it as
+  the grid does). The conformance suite's `notification-copy` check reads the copy's keys by calling it with a stand-in
+  payload, whose every field reads as the text `sample` and is strictly equal to no string or number (a method called on it returns it
+  again, which is truthy), so name the keys without reading the payload: a copy that picks a key by a value
+  (`p.status === 'failed'`) is checked for the branch the stand-in takes, the other branches are your own tests', and a
+  key built from a value (`` `title${p.status}` ``) is asked for as `titlesample`. A copy that throws for it fails the
+  check.
 - SSSB's screens offer only what the app uses. The notification preferences grid (`NotificationPrefsSection`) offers
   the channels the app delivers on, which the notifications seam's optional `notificationChannels` export declares
   (`export const notificationChannels: readonly NotificationChannel[] = ['in_app', 'email']`; every channel without
