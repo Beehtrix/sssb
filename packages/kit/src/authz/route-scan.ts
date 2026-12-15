@@ -879,7 +879,12 @@ function actorNote(facts: HandlerFacts): string {
         `(\`@sssb/kit/server-lib/person-caller\`), its verifier imported from another module. Never authorize a parameter of the ` +
         `handler or the action (the client supplies it), another wrapper's parameter, a value read from the request, or ` +
         `one captured from an enclosing function: an inline 'use server' function that closes over the page's \`user\` ` +
-        `replays the person as they were when the page rendered.`
+        `replays the person as they were when the page rendered.` +
+        (refusals.some((refusal) => refusal.includes(ORG_REFUSAL))
+            ? ` Judge a session's person in their session's active org, \`user.orgSlug\` or the id the kit's lookups ` +
+              `resolve for it (\`orgIdForSlug(db, tenantId, user.orgSlug)\`), never an org the request names: their role ` +
+              `is the one they hold in that org (safeinsights/sssb#377).`
+            : '')
     )
 }
 
@@ -2514,11 +2519,7 @@ class Reach {
             this.followLocalCalls = saved
         }
         if (input === undefined) return undefined
-        return (
-            `its org \`${this.snippet(org)}\` is taken from \`${input}\`, which the request, the client or an enclosing ` +
-            `function supplied: a person is judged only in their session's active org, \`user.orgSlug\` or the id the ` +
-            `kit's lookups resolve for it`
-        )
+        return `its org \`${this.snippet(org)}\` is taken from \`${input}\`, ${ORG_REFUSAL}`
     }
 
     /**
@@ -3167,6 +3168,9 @@ const SESSION_METHODS: ReadonlySet<string> = new Set(['requireUser', 'getCurrent
 const PERSON_CALLER = { module: '@sssb/kit/server-lib/person-caller', name: 'requirePersonCaller' } as const
 
 /** SSSB's actor builders whose actor is the user or verified identity they are first handed, by exported name. */
+/** What every refusal of a session's org says (`orgRefusal`), and what `actorNote` knows one by. */
+const ORG_REFUSAL = 'which the request, the client or an enclosing function supplied, not the session'
+
 const FIRST_ARGUMENT_BUILDERS: ReadonlySet<string> = new Set(['abilityActorFromUser', 'abilityActorFromService'])
 
 /** Where an app imports SSSB's `auth` from. */

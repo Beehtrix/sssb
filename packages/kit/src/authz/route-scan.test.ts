@@ -6429,7 +6429,7 @@ describe('whose org a session authorize call is handed', () => {
         expect(facts.reachesAuthorize).toBe(false)
         expect(facts.actorRefusals).toEqual([
             expect.stringMatching(
-                /its org `body\.orgId` is taken from `body`, which the request.*session's active org/,
+                /its org `body\.orgId` is taken from `body`, which the request, the client or an enclosing function supplied, not the session$/,
             ),
         ])
     })
