@@ -16400,6 +16400,7 @@ then passes a step-up. No live instance was used. Decisions:
   Left, as low: a person with a phone and backup codes but no app whom Clerk checks at `multi_factor` before `createTOTP`
   spends a backup code there, since that step asks for the password and a code at once. Stopped after round 2, which
   found only defects in round 1's fixes.
+
 ## An inbound address names its tenant, and intake looks the team up in that tenant alone (2026-12-15, `fix/inbound-address-tenant-scope`)
 
 safeinsights/sssb#211. The address named a team by its slug alone, resolved across every tenant and refused when two
