@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks'
+import { existsSync, readFileSync } from 'node:fs'
+import path from 'node:path'
 import { PGlite, types } from '@electric-sql/pglite'
 import {
     CompiledQuery,
@@ -32,6 +34,113 @@ export function openPglite(dataDir?: string, options: { loadDataDir?: Blob | Fil
         ...(options.loadDataDir === undefined ? {} : { loadDataDir: options.loadDataDir }),
         parsers: { [types.DATE]: (value: string) => value },
     })
+}
+
+/**
+ * ONE ENGINE PER DATA DIRECTORY. `@sssb/kit` takes pglite as a peer, over more than one of its majors (the guide says
+ * which), and each pglite major is a PostgreSQL major: 0.5 runs 18, 0.6 runs 19. A pglite cannot open a directory
+ * another major wrote, and says only that it "failed to initialize properly" (safeinsights/sssb#328). So a persisted
+ * world is opened through `pgliteReady`, which explains that failure: the directory's major (its `PG_VERSION`), the
+ * installed engine's, and the fix. The failure is all it explains. Nothing is checked before the open, because the
+ * installed engine says which major it runs only once it runs: pglite exposes no version, and asking a fresh one costs
+ * an initdb, about 3 s on a laptop, which every dev server start would pay. A pglite of another major leaves the
+ * directory as it was (measured 2026-12-15, 0.6.3 on a directory 0.5.17 wrote: byte for byte), so letting it try costs
+ * nothing. A snapshot restore checks before it touches the world (`assertSnapshotEngine`), since a refusal there must
+ * leave the live world alone.
+ */
+
+/** The PostgreSQL major a pglite data directory was written by, from its `PG_VERSION`; null when it holds none. */
+export function dataDirPostgresMajor(dir: string): number | null {
+    const file = path.join(/*turbopackIgnore: true*/ dir, 'PG_VERSION')
+    if (!existsSync(/*turbopackIgnore: true*/ file)) return null
+    const major = Number.parseInt(readFileSync(/*turbopackIgnore: true*/ file, 'utf8').trim(), 10)
+    return Number.isInteger(major) ? major : null
+}
+
+async function postgresMajorOf(client: PGlite): Promise<number> {
+    const { rows } = await client.query<{ server_version_num: string }>('SHOW server_version_num')
+    return Math.floor(Number(rows[0]?.server_version_num) / 10_000)
+}
+
+let installedMajor: Promise<number> | undefined
+
+/**
+ * The installed pglite's PostgreSQL major: remembered from the first world that opened, else asked of a throwaway
+ * in-memory pglite (the initdb above). Asked again after a failed ask.
+ */
+export function installedPostgresMajor(): Promise<number> {
+    installedMajor ??= (async () => {
+        const probe = openPglite()
+        try {
+            return await postgresMajorOf(probe)
+        } finally {
+            await probe.close()
+        }
+    })().catch((error: unknown) => {
+        installedMajor = undefined
+        throw error
+    })
+    return installedMajor
+}
+
+/** A pglite data directory written by another PostgreSQL major than the installed pglite runs. */
+export class PgliteEngineMismatchError extends Error {
+    constructor(
+        readonly dir: string,
+        readonly written: number,
+        readonly installed: number,
+        what: 'world' | 'snapshot',
+    ) {
+        const subject =
+            what === 'world'
+                ? `The simulated world's database at ${dir}`
+                : `The snapshot's database at ${dir} cannot be restored: it`
+        const fix =
+            what === 'world'
+                ? "Delete that directory (or the app's whole .data directory) and restart the dev server, or reset the world " +
+                  "from the Simulator's Snapshots tab: either starts a fresh world from the seed."
+                : 'Delete the snapshot, or save it again from a world the installed pglite opened. The live world is unchanged.'
+        super(
+            `${subject} was written by PostgreSQL ${written}, and the installed @electric-sql/pglite runs PostgreSQL ` +
+                `${installed}, which cannot open it. ${fix} To keep it as it is, install the pglite version that wrote it.`,
+        )
+        this.name = 'PgliteEngineMismatchError'
+    }
+}
+
+/**
+ * Waits for a pglite opened on `dataDir` to start. When it fails to, and the directory was written by another
+ * PostgreSQL major than the installed pglite runs, throws `PgliteEngineMismatchError` in place of pglite's own error;
+ * any other failure is rethrown as it came.
+ */
+export async function pgliteReady(client: PGlite, dataDir: string): Promise<void> {
+    try {
+        await client.waitReady
+    } catch (error) {
+        const written = dataDirPostgresMajor(dataDir)
+        const installed = written === null ? null : await installedPostgresMajor().catch(() => null)
+        if (written !== null && installed !== null && installed !== written) {
+            throw new PgliteEngineMismatchError(dataDir, written, installed, 'world')
+        }
+        throw error
+    }
+    // Remembered for a later snapshot restore, which then asks no throwaway engine. A failed ask costs the world
+    // nothing: the restore asks again.
+    if (installedMajor === undefined) {
+        const asked = postgresMajorOf(client)
+        installedMajor = asked
+        await asked.catch(() => {
+            if (installedMajor === asked) installedMajor = undefined
+        })
+    }
+}
+
+/** Refuses a snapshot whose database another PostgreSQL major wrote, before a restore touches the live world. */
+export async function assertSnapshotEngine(snapshotDataDir: string): Promise<void> {
+    const written = dataDirPostgresMajor(snapshotDataDir)
+    if (written === null) return
+    const installed = await installedPostgresMajor()
+    if (installed !== written) throw new PgliteEngineMismatchError(snapshotDataDir, written, installed, 'snapshot')
 }
 
 /**
