@@ -110,4 +110,28 @@ describe('ThemeProvider (safeinsights/sssb#787)', () => {
         await act(async () => root.unmount())
         host.remove()
     })
+
+    it("merges an app's own cssVariablesResolver over SSSB's, the app's winning", async () => {
+        deployment.themeTokens = { primaryColor: 'green' }
+        const host = document.createElement('div')
+        document.body.append(host)
+        const root = createRoot(host)
+        const own = () => ({
+            variables: { '--app-own': '1px' },
+            light: { '--mantine-color-green-text': '#000000' },
+            dark: {},
+        })
+        await act(async () =>
+            root.render(<ThemeProvider theme={getTenantTheme('no-such-tenant')} cssVariablesResolver={own} />),
+        )
+        const css = document.querySelector('style[data-mantine-styles]')?.textContent ?? ''
+        const sssb = (
+            getTenantTheme('no-such-tenant').other as { sssbText: { light: Record<string, Record<string, string>> } }
+        ).sssbText.light
+        expect(css).toContain('--app-own: 1px')
+        expect(valueIn(css, LIGHT, '--mantine-color-green-text')).toBe('#000000')
+        expect(valueIn(css, LIGHT, '--mantine-color-anchor')).toBe(sssb['green']!['text'])
+        await act(async () => root.unmount())
+        host.remove()
+    })
 })

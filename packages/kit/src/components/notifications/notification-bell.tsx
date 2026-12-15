@@ -130,7 +130,7 @@ export function NotificationBell({
                                                 {text}
                                             </Anchor>
                                         )}
-                                        <Text size="xs" c="gray.5">
+                                        <Text size="xs" c="gray.7">
                                             {formatWhen(item.createdAt, locale, timeZone)}
                                         </Text>
                                     </Box>

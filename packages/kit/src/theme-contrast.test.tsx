@@ -25,11 +25,14 @@ import { AA_TEXT, contrastRatio } from './theme-text'
 // on its own themes: Mantine's variant resolver and the CSS variables its provider and SSSB's write, resolved to the
 // values a browser would paint.
 
-const deployment = vi.hoisted(() => ({ themeTokens: undefined as unknown }))
+const deployment = vi.hoisted(() => ({ themeTokens: undefined as unknown, themeOverride: undefined as unknown }))
 
 vi.mock('@sssb/app-config/identity', () => ({
     get themeTokens() {
         return deployment.themeTokens
+    },
+    get themeOverride() {
+        return deployment.themeOverride
     },
 }))
 
@@ -46,6 +49,7 @@ const withoutText = (theme: MantineTheme): MantineTheme => ({ ...theme, other: {
 describe("getTenantTheme: text clears WCAG's minimums (safeinsights/sssb#458, #787)", () => {
     beforeEach(() => {
         deployment.themeTokens = undefined
+        deployment.themeOverride = undefined
     })
 
     it.each(THEME_PRIMARY_COLOR_CHOICES)(
@@ -62,6 +66,56 @@ describe("getTenantTheme: text clears WCAG's minimums (safeinsights/sssb#458, #7
             if (pair.control.endsWith('hover')) continue
             if (contrastRatio('#ffffff', pair.background) >= AA_TEXT) expect(pair.text, pair.control).toBe('#fff')
         }
+    })
+
+    // An app's own settings go through the identity seam's `themeOverride`; the text colours follow what it makes.
+    it.each([
+        ['a filled shade given for the dark scheme only', { primaryShade: { dark: 6 } }],
+        [
+            'a virtual primary colour',
+            {
+                primaryColor: 'brand',
+                colors: { brand: Mantine.virtualColor({ name: 'brand', light: 'green', dark: 'teal' }) },
+            },
+        ],
+        [
+            'a palette of its own, written in hsl()',
+            { colors: { green: Array.from({ length: 10 }, (_, i) => `hsl(130, 50%, ${92 - i * 7}%)`) } },
+        ],
+    ])('derives the text colours from the theme Mantine builds, with %s', (_, override) => {
+        deployment.themeTokens = { primaryColor: 'green' }
+        deployment.themeOverride = override
+        // The override's fills are its own to answer for (the check names them); the text SSSB derives must clear.
+        const text = themeContrastFailures(getTenantTheme('no-such-tenant')).filter(
+            (failure) => !/^(filled|contrast colour|primary contrast)/.test(failure.control),
+        )
+        expect(text).toEqual([])
+    })
+
+    it("gives an input's error message red's text colour, not Mantine's shade 6", () => {
+        const error = textPairs(themeFor('indigo')).find((pair) => pair.control === 'error text')!
+        expect(contrastRatio(error.text, error.background)).toBeGreaterThanOrEqual(AA_TEXT)
+        expect(error.text).toBe(Mantine.DEFAULT_THEME.colors.red[8])
+    })
+
+    // A colour written with its shade (`c="green.8"`) takes no theme text colour, so SSSB's screens are held to 4.5:1
+    // on the page here. The Simulator's sit on its dark surface and are left out.
+    it("writes no shade-qualified text colour below 4.5:1 on the page in SSSB's screens", () => {
+        const components = path.join(import.meta.dirname, 'components')
+        const files = readdirSync(components, { recursive: true, encoding: 'utf8' }).filter(
+            (rel) => /\.tsx$/.test(rel) && !/\.(test|stories)\.tsx$/.test(rel) && !rel.startsWith('simulator'),
+        )
+        const short: string[] = []
+        for (const rel of files) {
+            for (const [, color, shade] of readFileSync(path.join(components, rel), 'utf8').matchAll(
+                /\bc="([a-z]+)\.(\d)"/g,
+            )) {
+                const value = Mantine.DEFAULT_THEME.colors[color!]![Number(shade)]!
+                if (contrastRatio(value, '#ffffff') < AA_TEXT) short.push(`${rel}: ${color}.${shade}`)
+            }
+        }
+        expect(files.length).toBeGreaterThan(10)
+        expect(short).toEqual([])
     })
 
     it("leaves every fill as it was, replacing only text that Mantine's own colours leave below 4.5:1", () => {
