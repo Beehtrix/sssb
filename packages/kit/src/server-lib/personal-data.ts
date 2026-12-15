@@ -43,7 +43,13 @@ import {
 import type { DB } from '../db/schema'
 import type { AccountDeletion, AuthPort, Membership } from '../ports/auth'
 import type { Alongside, DbPort } from '../ports/db'
-import { DatabaseUnavailableError, ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
+import {
+    AmbiguousAccountError,
+    DatabaseUnavailableError,
+    ForbiddenError,
+    NotFoundError,
+    PreconditionFailedError,
+} from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
 import { buildArchive } from './personal-data-archive'
 import { exportPrefix, PERSONAL_DATA_EXPORT_SETTLE_MS, PERSONAL_DATA_EXPORT_TTL_MS } from './personal-data-export-keys'
@@ -835,6 +841,28 @@ export async function requestErasure(
 }
 
 /**
+ * Of `emails`, those an active member of one of the tenant's teams goes by in the provider's member lists: a person the
+ * provider holds, though `findAccount` does not find them by the address (an account whose tenant claim was never
+ * written, or whose matching address is not verified). An invitation still pending is not a member, so an invitee's
+ * address is never among them. A few lists at once; the first failure throws.
+ */
+async function memberAddresses(
+    auth: PersonalDataAuth,
+    orgSlugs: readonly string[],
+    emails: readonly string[],
+    before?: () => void,
+): Promise<Set<string>> {
+    const wanted = new Set(emails)
+    const lists = await mapBounded(orgSlugs, MEMBER_LISTS_AT_ONCE, (slug) => auth.listMembers(slug), before)
+    const found = new Set<string>()
+    for (const member of lists.flat()) {
+        const email = member.email.toLowerCase()
+        if (member.status === 'active' && wanted.has(email)) found.add(email)
+    }
+    return found
+}
+
+/**
  * The subject id of an erasure of a person the identity provider does not hold (`requestErasureWithoutAccount`), when
  * the operator names no id: this prefix and a fresh token. The run never asks the provider about such an id (it would be
  * asked of an id the provider never issued): no teams to leave, no account to look up or delete. Provider ids never take
@@ -904,13 +932,15 @@ export async function requestErasureWithoutAccount(
     if (!(await tenantOrgs(deps.db, input.tenantId)).some((org) => org.id === input.orgId)) {
         throw new ForbiddenError("the org is not one of the tenant's")
     }
+    const held = new PreconditionFailedError(
+        'SSSB personal data: the identity provider holds this person in the tenant: erase them by their account',
+    )
     for (const email of emails) {
-        if (await deps.auth.findAccount(tenantSlug, { email })) {
-            throw new PreconditionFailedError(
-                'SSSB personal data: the identity provider holds this person in the tenant: erase them by their account',
-            )
-        }
+        if (await deps.auth.findAccount(tenantSlug, { email })) throw held
     }
+    // A member of one of the tenant's teams by the address, whom the lookup above does not place in the tenant.
+    const orgSlugs = (await tenantOrgs(deps.db, input.tenantId)).map((org) => org.slug)
+    if ((await memberAddresses(deps.auth, orgSlugs, emails)).size > 0) throw held
     // A fresh stand-in never meets the open index: an open erasure that holds any of the addresses is looked for here.
     // Another erasure without an account that holds all of them is this one again (a second click, a second operator),
     // and is converged on; any other (a person's own erasure that still lists an address, one holding only some of them)
@@ -1418,6 +1448,9 @@ async function runAddresses(
         try {
             holder = await auth.findAccount(tenantSlug, { email })
         } catch (error) {
+            // Two accounts hold it: for a stand-in, someone does, so it is not this person's (`runPersonalDataRequest`
+            // then blocks or fails the erasure, rather than fail the lookup on every run).
+            if (!held && error instanceof AmbiguousAccountError) continue
             // Kept for the rows whoever holds it, so whose it is decides only step 3: not knowing, it is not revoked.
             if (!fromLog) throw error
             kept.push(email)
@@ -1474,8 +1507,8 @@ const ERASE_DEADLINE = 'erase.deadline'
  */
 const ERASE_DEADLINE_KEPT = 'erase.deadline.kept'
 /**
- * What an erasure without an account is blocked with once an account holds every address it was opened by
- * (`requestErasureWithoutAccount`): never a failure code, so it is not reported as stuck.
+ * What an erasure without an account is blocked with, before it erases anything, once someone holds any address it was
+ * opened by (`requestErasureWithoutAccount`): never a failure code, so a blocked one is not reported as stuck.
  */
 const ACCOUNT_EXISTS = 'account-exists'
 /** A precheck's "not yet" whose reason is not a code, or is one of the run's own failure codes. */
@@ -1740,14 +1773,24 @@ export async function runPersonalDataRequest(
             account: !noAccount,
             beforeDeadline,
         })
-        if (noAccount && prechecked && emails.length === 0) {
-            // Every address it was opened by is now an account's (an invitee who signed up during the hold): erasing
-            // nothing and calling it done would tell the operator the person is gone. Blocked before anything is erased,
-            // its addresses kept, for an operator to cancel and erase the person by their account.
-            const blocked = await update('blocked', { ...failure, lastError: ACCOUNT_EXISTS })
-            return blocked
-                ? { outcome: 'blocked', reason: ACCOUNT_EXISTS }
-                : { outcome: 'skipped', state: request.state }
+        if (noAccount && !settle) {
+            // An address it was opened by that someone now holds (an invitee who signed up during the hold, an account the
+            // lookup did not place in the tenant, two accounts at once) is not this person's: erasing the rest and calling
+            // it done would tell the operator the person is gone. Before anything is erased (a run from held or blocked)
+            // it is blocked, its addresses kept, for an operator to cancel and erase the person by their account; once it
+            // has started erasing, the step fails, backs off, and in time is reported stuck. The settle pass, after the
+            // first pass erased them all, narrows and finishes as any run does.
+            const orgSlugs = (await tenantOrgs(db, tenantId)).map((org) => org.slug)
+            const members = await memberAddresses(deps.auth, orgSlugs, emails, beforeDeadline)
+            if (emails.filter((email) => !members.has(email)).length < stored.length) {
+                if (!prechecked) {
+                    throw new Error('SSSB personal data: an address of this erasure without an account is held now')
+                }
+                const blocked = await update('blocked', { ...failure, lastError: ACCOUNT_EXISTS })
+                return blocked
+                    ? { outcome: 'blocked', reason: ACCOUNT_EXISTS }
+                    : { outcome: 'skipped', state: request.state }
+            }
         }
         if (emails.length !== stored.length || emails.some((email, i) => email !== stored[i])) {
             const narrowed = await update(request.state, { subjectEmails: emails })

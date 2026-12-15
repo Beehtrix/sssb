@@ -15,7 +15,13 @@ import {
 import type { DB } from '../db/schema'
 import type { Account, AccountDeletion, Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
-import { DatabaseUnavailableError, ForbiddenError, NotFoundError, PreconditionFailedError } from '../ports/errors'
+import {
+    AmbiguousAccountError,
+    DatabaseUnavailableError,
+    ForbiddenError,
+    NotFoundError,
+    PreconditionFailedError,
+} from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
 import { expectPersonErased } from '../testing/person-erased'
 import {
@@ -179,7 +185,8 @@ function recordingAuth() {
                 if ('id' in lookup) return accounts.get(lookup.id) ?? null
                 const email = lookup.email.toLowerCase()
                 const holder = holders.get(email)
-                if (holder === 'ambiguous') throw new Error('more than one account in this tenant holds that address')
+                // As the port answers it (`accountMethods`).
+                if (holder === 'ambiguous') throw new AmbiguousAccountError()
                 if (holder !== undefined) return { id: holder, name: null, emails: [email] }
                 return [...accounts.values()].find((account) => account.emails.includes(email)) ?? null
             },
@@ -2675,6 +2682,70 @@ describe('an erasure of a person the identity provider does not hold', () => {
         await expect(eraseWithout(['not an address'])).rejects.toBeInstanceOf(ForbiddenError)
         await expect(eraseWithout(['a@b c'])).rejects.toBeInstanceOf(ForbiddenError)
         await expect(eraseWithout([])).rejects.toBeInstanceOf(ForbiddenError)
+    })
+
+    // An account the lookup does not place in the tenant (no tenant claim, an unverified address) that is a member of one
+    // of its teams: not this path's. A pending invitation is not a member (the third Fable review).
+    it("is refused for an active member's address the lookup misses, and not for a pending invitee's", async () => {
+        expect(auth.accounts.has('fixture-crew')).toBe(false)
+        await expect(eraseWithout(['fixture-crew@example.test'])).rejects.toBeInstanceOf(PreconditionFailedError)
+        auth.roster['annex']!.push({ ...member('fixture-pending-400', 'member'), status: 'pending' })
+        const { created } = await eraseWithout(['fixture-pending-400@example.test'])
+        expect(created).toBe(true)
+    })
+
+    it.each([
+        ['two accounts come to hold it', (address: string) => auth.holders.set(address, 'ambiguous')],
+        [
+            'a member of a team comes to go by it',
+            (address: string) => auth.roster['depot']!.push(member(address.split('@')[0]!, 'member')),
+        ],
+        ['one of two addresses is taken', (address: string) => auth.holders.set(address, 'fixture-taken-400')],
+    ])('is blocked before it erases anything when %s', async (_how, take) => {
+        const taken = `taken-${counter}-400@example.test`
+        const free = `free-${counter}-400@example.test`
+        const { request } = await eraseWithout([taken, free], 'inbound-sender')
+        take(taken)
+        expect(await runPersonalDataRequest(port, harbor, request.id, deps(zero), T0)).toEqual({
+            outcome: 'blocked',
+            reason: 'account-exists',
+        })
+        expect((await reread(request.id)).subjectEmails?.slice().sort()).toEqual([free, taken].sort())
+    })
+
+    it('fails, and is retried, rather than finish, when an address is taken once it has started erasing', async () => {
+        let hookThrows = true
+        const inventory = withPolicy(
+            { holdDays: 0 },
+            {
+                erase: async () => {
+                    if (hookThrows) throw new Error('outside tool down')
+                    return 'done'
+                },
+            },
+        )
+        const address = `started-${counter}-400@example.test`
+        const { request } = await requestErasureWithoutAccount(deps(inventory), {
+            tenantId: harbor,
+            orgId: orgs['steward']!,
+            actor: OPERATOR,
+            emails: [address],
+            reason: 'invitee',
+            now: T0,
+        })
+        expect(await runPersonalDataRequest(port, harbor, request.id, deps(inventory), T0)).toMatchObject({
+            outcome: 'failed',
+            state: 'running',
+        })
+        hookThrows = false
+        auth.holders.set(address, 'fixture-signed-up-late-400')
+        const when = new Date((await reread(request.id)).nextRunAt!)
+        expect(await runPersonalDataRequest(port, harbor, request.id, deps(inventory), when)).toEqual({
+            outcome: 'failed',
+            state: 'running',
+            code: 'subject',
+        })
+        expect(await reread(request.id)).toMatchObject({ state: 'running', subjectEmails: [address] })
     })
 
     // An invitee who signed up during the hold: their address is now an account's, so the stand-in would erase nothing

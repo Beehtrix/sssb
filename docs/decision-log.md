@@ -16373,10 +16373,21 @@ safeinsights/sssb#400, which the maintainer accepted on 2026-12-15. The open que
   cancelled; a minted id would erase kept evidence again; and an account that comes into the tenant during the hold
   would get the full run under `account: 'none'`. Each has a guard, but together they say an id needs evidence that it
   was a person's, which is safeinsights/sssb#804 to design. The screen only ever sent an address.
-- **A stand-in erasure whose addresses all went to an account before it ran is blocked** (`account-exists`, not a
-  failure code, so never reported stuck), its addresses kept and nothing erased, rather than finishing `done` having
-  erased nothing (an invitee who signed up during the hold). An operator cancels it and erases the person by their
-  account.
+- **"Nobody holds this address" is decided by more than `findAccount`** (a sweep after the third Fable review, which
+  found the same gap three ways). `findAccount` places an account in the tenant by its claim and matches verified
+  addresses only, so an address is also taken where an active member of one of the tenant's teams goes by it in the
+  provider's member lists (`memberAddresses`, the lists `notifyHold` reads; a pending invitation is not a member), and,
+  in the run, where two accounts hold it (`AmbiguousAccountError`, which otherwise failed the run on every try).
+    - At the open, such an address is refused (409).
+    - In the run, if any address it was opened by is taken: before anything is erased (a run from `held` or
+      `blocked`), it is blocked (`account-exists`, not a failure code, so never reported stuck), its addresses kept,
+      for an operator to cancel and erase the person by their account; once it has started erasing, the step fails
+      (`subject`), backs off, and in time is reported stuck, since a started erasure cannot be blocked or cancelled.
+      Rejected: erasing the rest and finishing `done`, which tells the operator the person is gone (an invitee who
+      signed up during the hold). The settle pass, after the first pass erased every address, narrows and finishes as
+      any run does.
+    - Left, as check-then-act: an address taken between the run's check and its erasers in the same run, and two
+      operators opening the same address at the same instant (two stand-ins, both run; erasing twice is harmless).
 - **A stand-in id, `no-account-<uuid>`, where no id is given**, as the replay's `replay-<token>`. The run never asks the
   provider about such an id: no team removal, no account lookup or deletion (`-erased` records `account: absent`). It
   still revokes each address's invitations in every team, since a pending invitee's invitation is the provider's copy of
