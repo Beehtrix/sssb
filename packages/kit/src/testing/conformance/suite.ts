@@ -9,6 +9,7 @@ import { appRolesCheck, migrationOrder, rlsPglite } from './db'
 import { demoPresets } from './demo-presets'
 import { i18nParity, i18nPartition } from './i18n'
 import { llmStreamFailure } from './llm-stream-failure'
+import { notificationCopyCheck } from './notification-copy'
 import { personalDataCheck } from './personal-data'
 import { checkOptOut, registerChecks } from './register'
 import { seamMap } from './seam-map'
@@ -41,6 +42,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, CheckImpl>> = {
     'theme-tokens': themeTokens,
     'i18n-partition': i18nPartition,
     'i18n-parity': i18nParity,
+    'notification-copy': notificationCopyCheck,
     'rls-pglite': rlsPglite,
     'migration-order': migrationOrder,
     'app-roles': appRolesCheck,

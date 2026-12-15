@@ -7,6 +7,7 @@ import {
     __resetMailgunReplayGuard,
     forgetMailgunToken,
     MAILGUN_AUTHSERV_IDS,
+    mailgunMessageId,
     mailgunSenderVerdict,
     verifyMailgunWebhook,
 } from './mailgun'
@@ -347,5 +348,41 @@ describe('mailgunSenderVerdict: the DKIM domains in the Authentication-Results M
             dkimPass: ['example.test'],
         })
         expect(mailgunSenderVerdict(form(headers))).toBeNull()
+    })
+})
+
+describe('mailgunMessageId: what tells a redelivery from a new message', () => {
+    const form = (fields: Record<string, string>): FormData => {
+        const data = new FormData()
+        for (const [name, value] of Object.entries(fields)) data.append(name, value)
+        return data
+    }
+    const headers = (...pairs: Array<[string, string]>) => JSON.stringify(pairs)
+
+    test('reads the one Message-Id header, its name in any case, trimmed', () => {
+        expect(
+            mailgunMessageId(
+                form({ 'message-headers': headers(['From', 'a@b.test'], ['Message-ID', ' <x@b.test> ']) }),
+            ),
+        ).toBe('<x@b.test>')
+    })
+
+    test('falls back to the posted field when the headers name none or cannot be read', () => {
+        expect(
+            mailgunMessageId(form({ 'message-headers': headers(['From', 'a@b.test']), 'Message-Id': '<y@b>' })),
+        ).toBe('<y@b>')
+        expect(mailgunMessageId(form({ 'message-headers': '{not json', 'Message-Id': '<y@b>' }))).toBe('<y@b>')
+        expect(mailgunMessageId(form({ 'Message-Id': '<y@b>' }))).toBe('<y@b>')
+    })
+
+    test('is null when it is not exactly one non-blank value', () => {
+        expect(mailgunMessageId(form({}))).toBeNull()
+        expect(mailgunMessageId(form({ 'Message-Id': '   ' }))).toBeNull()
+        expect(
+            mailgunMessageId(form({ 'message-headers': headers(['Message-Id', '<a@b>'], ['message-id', '<c@d>']) })),
+        ).toBeNull()
+        const two = form({ 'Message-Id': '<a@b>' })
+        two.append('Message-Id', '<c@d>')
+        expect(mailgunMessageId(two)).toBeNull()
     })
 })

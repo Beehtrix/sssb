@@ -410,7 +410,7 @@ SSSB's own tests run against a seam of the framework's own in SSSB's repository 
 against your app's world.
 
 What does run against your app is the conformance suite, `@sssb/kit/testing` — the authorization scan of
-your route tree, the i18n partition/parity checks, the pglite RLS suite, migration order, the app's named roles, the
+your route tree, the i18n partition/parity checks, each notification kind's label and copy, the pglite RLS suite, migration order, the app's named roles, the
 demo-presets check, the seam map and the stream-failure check — which your app runs from its own tree: `apps/<app>/src/sssb.conformance.test.ts` calls
 `conformanceSuite({ appDir, optOut })`, against your catalog, your tables, your routes and your presets. Leaving a
 check out takes a named opt-out with a reason (the check ids are in `@sssb/kit/testing/checks.json`); a typo in one
@@ -490,7 +490,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 197 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 175 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 177 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -1468,7 +1468,9 @@ multi-factor requirement complements `all`; it cannot scope, and on a shared ins
 
 A deployment sets its look in `apps/<app>/config/theme.ts`, which `apps/<app>/config/params.ts` holds as
 `params.ui.theme`: `primaryColor`, one of Mantine's own color names, and `radius`, `xs`, `sm`, `md`, `lg` or `xl`.
-These are the tokens `getTenantTheme` reads from a tenant; the shade stays SSSB's. The app renders them through the
+These are the tokens `getTenantTheme` reads from a tenant; the shade and the text on a filled control stay SSSB's,
+which keep that text at WCAG AA's 4.5:1 in every color (white where white passes, black on green, lime, yellow and
+orange; cyan and teal fill one shade darker). The app renders them through the
 identity seam's `themeTokens`, an export of that same object (`apps/<app>/src/app-config/identity.ts`), in `pnpm
 dev` as in a deployment; `SssbApp` fails synth on a token or choice the app would throw on. They are built into the
 app: a change needs a new build. The conformance suite's `theme-tokens` check fails an app where the parameter and

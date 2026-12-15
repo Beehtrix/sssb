@@ -126,3 +126,18 @@ describe('the personal-data check, on scratch inventories', () => {
         ).toMatch(/fixture-lead: .*another tenant's.*fixture-limited/)
     }, 120_000)
 })
+
+describe('the personal-data check on a hook that nests a transaction (safeinsights/sssb#685)', () => {
+    const ENDS_DONE = 'erasing each seed person through the request service, as an operator, ends done'
+
+    it("refuses it with the simulated database's message, where it used to wait on the one connection until the timeout", async () => {
+        const nesting: AnyAppPersonalData = {
+            ...fixture,
+            erase: async ({ subject, db }) => {
+                await db.withTenant(subject.tenantId, () => db.withTenant(subject.tenantId, async () => undefined))
+                return 'done'
+            },
+        }
+        expect(await run(ENDS_DONE, nesting)).toMatch(/asked for a connection of its own/)
+    }, 60_000)
+})
