@@ -16155,6 +16155,7 @@ safeinsights/sssb#760, #761 and #785, worked overnight on `int-p2-noise`.
         - The email's own scripts (inline, an attribute, a nested frame, an object), each forging a report with the
           card's nonce, do not run. That one is red with the policy loosened to `'unsafe-inline'`.
 - **Sizes.** The showcase's demo 1,166,938 of 1,194,000 (was 1,162,039 at 3e34d504, +4,899). The budget stands.
+
 ## A test that seeds hundreds of invitations writes the fake's store once (2026-12-15, `fix/unit-flake-752`)
 
 `account-methods.test.ts`'s "revokes every pending invitation ... past one page" timed out at 30 s once on CI
