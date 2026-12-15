@@ -339,9 +339,15 @@ The privileged door above is bounded by its own rules, and nothing checked that 
 `SECURITY DEFINER` function runs as its owner, and Postgres grants EXECUTE on a new function to PUBLIC, so a migration
 that defined one and revoked nothing handed every `withTenant` transaction its owner's reach (safeinsights/sssb#538):
 another tenant's rows past row-level security where the owner is a superuser, and a TRUNCATE of every tenant's under
-any owner. `proveRlsCoverage` now fails every definer function or procedure `app_user` may execute, outside
-`information_schema` and the `pg_` schemas, unless it is SSSB's `sssb_erase_person`, an eraser named and typed as
-`createPersonEraser` writes one that `provePersonEraser` proves in the same run, or a function the app names with its
-reason in `rlsDefinerExceptions` (`RlsDefinerExceptions`, `@sssb/kit/db/rls-proofs`) and proves. `sssb_erase_person`
-must be found, so a query that stopped seeing functions fails. A `SECURITY INVOKER` function is not read: it runs as
-`app_user`, which the rest of the check already holds. `docs/decision-log.md` (2026-12-15) records the alternatives.
+any owner. `proveRlsCoverage` now fails every definer function or procedure `app_user` can reach, outside
+`information_schema` and the `pg_` schemas: one it may execute, and one Postgres calls on its behalf without checking
+EXECUTE (an aggregate's, a type's, a range type's or an operator family's support, an operator family's operators, an
+operator's estimators, planner support). An invoker function whose settings carry `SET role` or
+`session_authorization` is held the same. It passes SSSB's `sssb_erase_person`, a function the app names with its
+reason in `rlsDefinerExceptions` (`RlsDefinerExceptions`, `@sssb/kit/db/rls-proofs`) and proves, and an eraser named
+and typed as `createPersonEraser` writes one that `provePersonEraser` proves in the same run. `sssb_erase_person` must be
+found, so a query that stopped seeing functions fails. Any other `SECURITY INVOKER` function is not read: it runs as
+`app_user`, which the rest of the check already holds. A function body or a statement that switches role (`SET ROLE`,
+`RESET ROLE`) is outside what a catalog check can read: inside `withTenant` Postgres allows the switch back to the
+connection's own role, so the guarantee holds for code that does not make it. `docs/decision-log.md` (2026-12-15)
+records the alternatives.

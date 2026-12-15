@@ -714,8 +714,10 @@ describe('the RLS coverage check, on SECURITY DEFINER functions', () => {
                 db,
             )
             const { failures } = await read()
-            expect(failures).toContain('public.probe_wipe() is a function that sets its role (SET role) app_user may')
-            expect(failures).toContain('drop its SET role')
+            expect(failures).toContain(
+                'public.probe_wipe() is a function whose settings switch its role (SET role or session_authorization) app_user may',
+            )
+            expect(failures).toContain('drop that setting')
             await sql`REVOKE EXECUTE ON FUNCTION probe_wipe() FROM PUBLIC`.execute(db)
             expect((await read()).failures).toBe('')
         })

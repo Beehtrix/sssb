@@ -64,12 +64,13 @@ import type { DB } from './schema'
  * reaches: a superuser owner skips row-level security altogether, and any owner may TRUNCATE what it owns. EXECUTE goes
  * to PUBLIC by default, so a migration that defines one and revokes nothing hands it to every `withTenant` transaction
  * (shown on pglite, this check green: a definer `SELECT` returned another tenant's row, a definer `TRUNCATE` emptied
- * every tenant's: safeinsights/sssb#538). So every definer function or procedure `app_user` may execute, by any
- * route (`has_function_privilege` follows PUBLIC and role membership), fails, but for three kinds: SSSB's own
- * (`FRAMEWORK_DEFINERS`, proved by SSSB's proofs), an eraser `createPersonEraser` writes, by its name and arguments,
- * which the runner then holds to a `provePersonEraser` in the same run (`erasersToProve`), and one the app names, with
- * its reason, in `rlsDefinerExceptions` (`RlsDefinerExceptions`, ./rls-proofs.ts), whose proof is the app's. A
- * SECURITY INVOKER function runs as `app_user`, so everything above already holds it; it is not read.
+ * every tenant's: safeinsights/sssb#538). An invoker function whose own settings say `SET role` is the same door. So
+ * every such function or procedure `app_user` can reach fails, whether it may EXECUTE it or Postgres calls it without
+ * asking (`exposedDefiners` lists the ways), but for three kinds: SSSB's own (`FRAMEWORK_DEFINERS`, proved by SSSB's
+ * proofs), one the app names, with its reason, in `rlsDefinerExceptions` (`RlsDefinerExceptions`, ./rls-proofs.ts),
+ * whose proof is the app's, and an eraser `createPersonEraser` writes, by its name and arguments, which the runner then
+ * holds to a `provePersonEraser` in the same run (`erasersToProve`). Any other SECURITY INVOKER function runs as
+ * `app_user`, so everything above already holds it; it is not read.
  *
  * It runs inside `runRlsProofs`, so it runs on BOTH engines — pglite in the unit suite and real
  * Postgres in `pnpm test:contract` — against whatever the registered migrations actually created.
@@ -554,21 +555,30 @@ export async function proveRlsCoverage(
 }
 
 /**
- * The SECURITY DEFINER functions and procedures `app_user` can reach, judged: SSSB's own pass (and must be there), an
+ * The functions and procedures that run as another role (SECURITY DEFINER, or an invoker one whose settings carry
+ * `SET role` or `session_authorization`) that `app_user` can reach, judged: SSSB's own pass (and must be there), an
  * app's named exception passes, a generated eraser passes pending its proof, and anything else fails. Every schema but
- * `information_schema` and the `pg_` ones is read, as relations are. A SECURITY INVOKER function is not read: it runs
- * as `app_user`, whose grants and policies hold it.
+ * `information_schema` and the `pg_` ones is read, as relations are. Any other SECURITY INVOKER function is not read:
+ * it runs as `app_user`, whose grants and policies hold it.
  *
  * `app_user` reaches one in two ways. It may EXECUTE it: through PUBLIC (the default for a new function), directly, or
  * through a role it is a member of, read from the ACL with `pg_has_role(..., 'MEMBER')` as relations are, so a
  * membership granted WITH INHERIT FALSE, which `SET ROLE` still opens, counts. Or Postgres calls it on `app_user`'s
  * behalf without checking EXECUTE: an aggregate's support functions are checked against the AGGREGATE's owner, so a
  * revoked definer step function under an aggregate anyone may call still runs as its owner (shown on pglite: a
- * tenant's `SELECT` of the aggregate read every tenant's rows). Type, range and operator support functions and a
- * function's planner support are called the same way. A cast, a column default, a CHECK constraint and a policy check
- * the caller's EXECUTE (each refused on pglite once revoked), and so does an operator's own function. A trigger fires
- * whoever may EXECUTE its function: a definer trigger function passes once its EXECUTE is revoked, its body fixed by
- * the migration that attached it.
+ * tenant's `SELECT` of the aggregate read every tenant's rows). An operator family's support functions, and the
+ * functions of its member operators, which an exclusion constraint calls (each shown on pglite), and type, range and
+ * operator estimator support and a function's planner support, are read the same way. A cast, a column default, a
+ * CHECK constraint, a policy, an index expression, a view and an operator named in a query check the caller's EXECUTE
+ * (each refused on pglite once revoked). A trigger fires whoever may EXECUTE its function (shown on pglite), and so, by
+ * Postgres's design, does an event trigger: a definer one passes once its EXECUTE is revoked, its body fixed by the
+ * migration that attached it.
+ *
+ * What the catalog cannot show is a function whose BODY switches role (`SET LOCAL ROLE`, `set_config('role', ...)`).
+ * Under `withTenant` any statement can do that, since Postgres checks a switch against the session user, the
+ * privileged connection (shown on pglite: `RESET ROLE` after `SET LOCAL ROLE app_user` gave the session's role back), so
+ * such a body is the app's own code choosing to leave `app_user`, as a route's statement could, and not something this
+ * check reads.
  */
 async function exposedDefiners(
     db: Kysely<DB>,
@@ -671,10 +681,12 @@ async function exposedDefiners(
             continue
         }
         const what = row.kind === 'p' ? 'procedure' : 'function'
-        const kind = row.definer ? `SECURITY DEFINER ${what}` : `${what} that sets its role (SET role)`
+        const kind = row.definer
+            ? `SECURITY DEFINER ${what}`
+            : `${what} whose settings switch its role (SET role or session_authorization)`
         const owner = row.definer ? 'its owner' : 'that role'
         const passed = ` so it runs as ${owner}, past row-level security and the grants app_user holds.`
-        const instead = row.definer ? 'make it SECURITY INVOKER' : 'drop its SET role'
+        const instead = row.definer ? 'make it SECURITY INVOKER' : 'drop that setting'
         if (row.called_by !== null) {
             failures.push(
                 `${row.signature} is a ${kind} that Postgres calls as ${row.called_by} without ` +
@@ -693,8 +705,8 @@ async function exposedDefiners(
     for (const signature of Object.keys(exceptions)) {
         if (used.has(signature)) continue
         failures.push(
-            `rlsDefinerExceptions names ${signature}, which excuses nothing here: no SECURITY DEFINER function of ` +
-                "that signature app_user can reach, or it is SSSB's own, whose own proofs prove it — stale exception",
+            `rlsDefinerExceptions names ${signature}, which excuses nothing here: no function of that signature that ` +
+                "runs as another role is one app_user can reach, or it is SSSB's own, which SSSB's proofs prove — stale exception",
         )
     }
     return { failures, erasersToProve }
