@@ -130,6 +130,7 @@ describe("the frame transport: the tour's hold (safeinsights/sssb#624)", () => {
     /** An iframe in this document, with a stand-in window whose `postMessage` is watched (the test DOM gives none). */
     function frameInPage() {
         const iframe = document.createElement('iframe')
+        iframe.srcdoc = '' // srcdoc: happy-dom refuses to load a frame from a URL (about:blank too), with an unlabelled error
         const postMessage = vi.fn()
         Object.defineProperty(iframe, 'contentWindow', { value: { postMessage } })
         document.body.append(iframe)

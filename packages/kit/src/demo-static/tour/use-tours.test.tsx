@@ -707,13 +707,15 @@ describe('useTours, the click guard (safeinsights/sssb#520)', () => {
     })
 
     it('makes every frame on the page inert while the tour runs, and restores only the ones it made so', async () => {
-        const already = document.createElement('iframe')
+        // srcdoc: happy-dom refuses to load a frame from a URL (about:blank too), with an unlabelled error
+        const emptyFrame = () => Object.assign(document.createElement('iframe'), { srcdoc: '' })
+        const already = emptyFrame()
         already.setAttribute('inert', '')
-        const frame = document.createElement('iframe')
+        const frame = emptyFrame()
         document.body.append(already, frame)
         try {
             await mountGuarded()
-            const late = document.createElement('iframe')
+            const late = emptyFrame()
             document.body.append(late)
             await act(() => sleep(20))
             expect(frame.hasAttribute('inert')).toBe(true)

@@ -6,7 +6,7 @@ import { pathToFileURL } from 'node:url'
 import sssb from '@sssb/eslint-plugin'
 import { checkFences } from '@sssb/eslint-plugin/check-fences'
 import { ESLint } from 'eslint'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
 /**
@@ -112,7 +112,23 @@ describe('an app config that composes the preset with blocks of its own', () => 
     })
 
     it('fails when a nested config file takes a directory over', async () => {
-        const problems = await problemsOf(scratchApp('', { 'src/lib/eslint.config.mjs': 'export default []\n' }))
+        // ESLint warns of an empty config with a process warning, which reaches stderr unlabelled: kept here, and
+        // read as the proof that ESLint ran with the nested config. Any other warning passes through.
+        const emit = process.emitWarning.bind(process) as (...args: unknown[]) => void
+        const warn = vi
+            .spyOn(process, 'emitWarning')
+            .mockImplementation((...args: unknown[]) =>
+                args[1] === 'ESLintEmptyConfigWarning' ? undefined : emit(...args),
+            )
+        let problems: string[]
+        let warnings: unknown[][]
+        try {
+            problems = await problemsOf(scratchApp('', { 'src/lib/eslint.config.mjs': 'export default []\n' }))
+            warnings = warn.mock.calls.filter((call: unknown[]) => call[1] === 'ESLintEmptyConfigWarning')
+        } finally {
+            warn.mockRestore()
+        }
+        expect(warnings.length).toBeGreaterThan(0)
         // An empty nested config matches no file, so ESLint ignores the directory outright.
         expect(problems).toContain("src/lib/format.ts: the app's config ignores it, and the preset lints it")
     })
