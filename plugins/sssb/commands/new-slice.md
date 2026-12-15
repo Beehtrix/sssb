@@ -31,7 +31,9 @@ House shape for a slice:
    (`@sssb/kit/authz/authorize`): the conformance suite's `authz-mutations` check fails any handler that neither calls
    it nor is justified in the app's exemption map (a read that names nothing from outside itself but inert globals,
    primitive consts, `NextResponse`, Next's `redirect` and `notFound`, SSSB's `appMode` and `isSimulated`, and its
-   request, such as a liveness probe, reads nothing and passes).
+   request, such as a liveness probe, reads nothing and passes). A session route judges the person in the session's
+   active org, `authorize(user, orgId, …)` with `orgId` from `orgIdForSlug(db, tenantId, user.orgSlug)`
+   (`@sssb/kit/db/org-lookup`) or `user.orgSlug` itself, never an org the request names: anything else is a 403.
 3. **Authorization**: register your subject types and rules on the seam: `AppSubjectType`, `appAbilityRules` (and
    any two-sided fields in `AppSubjectFields`) in `src/app-config/abilities.ts`, following the `Item` case.
    Deny-by-default is the framework's; you only add rules. A route a MACHINE calls passes its machine actor

@@ -15793,3 +15793,46 @@ safeinsights/sssb#767 and #768. An app reported a miss on Back with the engine's
   the app's motion covers.
 - **Sizes.** The showcase's demo 1,161,552 of 1,194,000 (was 1,159,982, +1,570); the starter's 970,343 of 1,070,000,
   unchanged (it has no tours). Both budgets stand.
+
+## A session's person is judged only in their session's active org (2026-12-14, `fix/authorize-session-org`)
+
+safeinsights/sssb#377. `authorize(user, orgId, …)` and `abilityActorFromUser(user, orgId)` took the org as an argument
+and the role from the session's active org (`user.orgSlug`), with nothing tying the two together: a route that passed
+an org from the request judged a team's admin as an admin of any team they named. Decisions:
+
+- **Enforced when it runs, by `abilityActorFromUser`** (so both forms, and every builder of a session actor, are
+  covered). The org must be `user.orgSlug` or the id of that org's row in the session's tenant. `authorize` is
+  synchronous and the session carries the org's slug, not its id, so the kit's own lookups (`tenantIdForSlug`,
+  `orgIdForSlug`, `orgIdentityForSlug`, `orgIdentityForId`) note each row they read in an internal module
+  (`packages/kit/src/db/session-org.ts`, no `exports` entry), and an id is accepted only when its noted row has the
+  session's slug and the session's tenant. Anything else is a `ForbiddenError` (403): fail-closed, so an id an app
+  read with its own query is refused too. Every call in both apps and in the kit already passes one of the two.
+  Rejected:
+    - **`abilityActorFromUser` resolving the org itself and taking none** (the issue's first option): the subjects carry
+      rows' ids, so a slug-anchored actor would deny every row; resolving the id needs a lookup, so `authorize` would
+      become async, a change to every call site, and an un-awaited `authorize` is a check that never stops the handler.
+    - **The org's id on `AuthUser`, set by the auth port:** a change to the port's contract, which an app-supplied auth
+      adapter must meet (ADR-0015), and an org read on every request where only routes that authorize need one.
+    - **The scan alone:** the issue asks for a refusal when it runs, and the scan proves the kind of an argument, not
+      its value.
+- **A fact, not a grant.** What the lookups note is "this id is the org with this slug in this tenant", true whoever
+  read it, and checked against the session in hand; a row read again overwrites its note. A slug reused for another
+  org after its row is deleted could leave a stale note that accepts the deleted row's id for the new org's members,
+  which no row then names. Nothing in SSSB renames an org's slug.
+- **No framework path judges a person outside their active org.** Mapped: every route and page of both apps, the
+  kit's handlers (team, personal data and its operators', audit list, people names, person caller) and the fixture
+  pass `user.orgSlug` or the id the kit's lookups resolve for it. Operators act from the staff org, their active org,
+  and reach other orgs through `manageAll`; escalations are answered by the responder's members acting in the
+  responder org; presets ask `defineAbilitiesFor` with an explicit actor at build time and authorize nothing when they
+  run; the Simulator's routes are exempt by the simulated-mode 404; machines and token callers are built from their
+  credential's org (`abilityActorFromService`, `machineActor`, `abilityActorFromCredential`, which reads the person's
+  standing in that org through the auth port: the issue's "separate, named function"). So no new function was needed.
+- **The scan names a request-derived org** ("WHOSE ORG" in `route-scan.ts`): the four-argument `authorize` and
+  `abilityActorFromUser` count only when the org brings in nothing of the request (`clientInput`), reading a call to a
+  function of the route's file by what the call hands it, so a local `scopeOf(user)` passes and `orgOf(request)` does
+  not. Rejected: requiring the org to be spelled `user.orgSlug` or a kit lookup's result, which would refuse the
+  apps' imported scope helpers (`resolveOrgContext`, `requireScope`) and every adopter's like them, while the runtime
+  check already refuses any org that is not the session's.
+- **A minor, Action required,** though no signature changed: an adopter whose route resolves the org id with its own
+  query, or whose tests call `authorize` with an org that is not the test user's `orgSlug` (as the showcase's did), is
+  refused after upgrading.
