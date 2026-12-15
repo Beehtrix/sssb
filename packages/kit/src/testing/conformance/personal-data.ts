@@ -4,6 +4,7 @@ import { openPglite, PGliteDialect } from '../../adapters/fake/pglite-dialect'
 import type {
     AnyAppPersonalData,
     PersonalDataExportContribution,
+    PersonalDataHookContext,
     PersonEraseAction,
     PersonMatch,
 } from '../../core/personal-data'
@@ -155,7 +156,8 @@ interface Prepared {
 
 const pglite = (dump?: Blob | File) => {
     const client = openPglite(undefined, dump === undefined ? {} : { loadDataDir: dump })
-    return { client, db: new Kysely<DB>({ dialect: new PGliteDialect(client) }) }
+    const dialect = new PGliteDialect(client)
+    return { client, dialect, db: new Kysely<DB>({ dialect }) }
 }
 
 /** The tables in `public`. */
@@ -411,12 +413,17 @@ function seedAuth(people: readonly SeedPerson[]) {
     }
 }
 
-/** The db port over a pglite: `withTenant` switches to `app_user`, so the grants and policies hold as in production. */
-function portOver(db: Kysely<DB>): DbPort {
+/**
+ * The db port over a pglite: `withTenant` switches to `app_user`, so the grants and policies hold as in production. A
+ * transaction asked for inside one (an app hook's nested `withTenant`, or a `getDb()` read) is refused with the simulated
+ * database's own message, rather than waiting on the one connection forever (safeinsights/sssb#685).
+ */
+function portOver(db: Kysely<DB>, dialect: PGliteDialect): DbPort {
     return {
         isolation: family.isolation,
         getDb: () => db,
-        withTenant: (tenantId, fn) => family.runWithTenant(db, tenantId, fn),
+        withTenant: (tenantId, fn) =>
+            family.runWithTenant(db, tenantId, (trx) => dialect.insideTransaction(() => fn(trx))),
         ready: () => Promise.resolve(),
         migrateToLatest: () => Promise.resolve(),
     }
@@ -705,10 +712,35 @@ interface Erasure {
     runs: string[]
     state: string | null
     error: string | null
+    /**
+     * What the app's `precheck` or `erase` hook last threw, if it did: the run keeps only the step's code, and the message
+     * is what says why (a nested transaction's refusal, say).
+     */
+    hookError: string | null
     traces: string | null
     /** What the erasure left in storage (`storageLeft`). */
     storage: string[]
     changes: string[]
+}
+
+/** `inventory`, with its `precheck` and `erase` hooks recording what they throw in `erasure.hookError`, then rethrowing. */
+function recordingHooks(inventory: AnyAppPersonalData, erasure: Erasure): AnyAppPersonalData {
+    const recorded =
+        <T>(name: string, hook: (context: PersonalDataHookContext) => Promise<T>) =>
+        async (context: PersonalDataHookContext): Promise<T> => {
+            try {
+                return await hook(context)
+            } catch (error) {
+                const message = error instanceof Error ? error.message : String(error)
+                erasure.hookError = `the ${name} hook threw: ${message.replace(/\s+/g, ' ').slice(0, 400)}`
+                throw error
+            }
+        }
+    return {
+        ...inventory,
+        ...(inventory.precheck && { precheck: recorded('precheck', inventory.precheck) }),
+        ...(inventory.erase && { erase: recorded('erase', inventory.erase) }),
+    }
 }
 
 async function eraseOne(prepared: Prepared, person: SeedPerson): Promise<Erasure> {
@@ -719,6 +751,7 @@ async function eraseOne(prepared: Prepared, person: SeedPerson): Promise<Erasure
         runs: [],
         state: null,
         error: null,
+        hookError: null,
         traces: null,
         storage: [],
         changes: [],
@@ -732,14 +765,20 @@ async function eraseOne(prepared: Prepared, person: SeedPerson): Promise<Erasure
     const others = prepared.people
         .filter((other) => other.id !== person.id)
         .map((other) => ({ id: other.id, emails: [other.email] }))
-    const { client, db } = pglite(prepared.dump)
+    const { client, db, dialect } = pglite(prepared.dump)
     try {
         const before = await snapshot(db)
-        const port = portOver(db)
+        const port = portOver(db, dialect)
         // This erasure's own store, kept to see what the erasure left in it.
         const store = new Map(prepared.stored)
         // Nobody is notified: the check is about what the erasure leaves, not who hears of it.
-        const deps = { auth: seedAuth(prepared.people), storage: memoryStorage(store), notify: null, erasureLog: null }
+        const deps = {
+            auth: seedAuth(prepared.people),
+            storage: memoryStorage(store),
+            notify: null,
+            erasureLog: null,
+            inventory: recordingHooks(prepared.inventory, erasure),
+        }
         let now = new Date()
         let pseudonym: string | null = null
         try {
@@ -901,7 +940,7 @@ async function exportOne(prepared: Prepared, person: SeedPerson): Promise<string
         return [`the seed put no tenant \`${person.tenantSlug}\` with an org in the database`]
     const account: ErasedAccount = { id: person.id, emails: [person.email] }
     const holds = personFinder(account)
-    const { client, db } = pglite(prepared.dump)
+    const { client, db, dialect } = pglite(prepared.dump)
     try {
         // What names them, read before the export, as the owner (row-level security does not filter it).
         const entries = prepared.inventory.tables
@@ -945,7 +984,7 @@ async function exportOne(prepared: Prepared, person: SeedPerson): Promise<string
         }
 
         // The export, through the real service, as an operator; the hook's contribution seen on its way to the copy.
-        const port = portOver(db)
+        const port = portOver(db, dialect)
         const store = new Map(prepared.stored)
         // What the hook handed the run, if it ran.
         const seen: { contribution: PersonalDataExportContribution | null } = { contribution: null }
@@ -1376,7 +1415,8 @@ export const personalDataCheck: CheckImpl = (() => {
                     .map(
                         (erasure) =>
                             `${erasure.person}: ${erasure.error ?? `ended ${erasure.state ?? 'nowhere'}`}` +
-                            (erasure.runs.length > 0 ? ` (runs: ${erasure.runs.join(', ')})` : ''),
+                            (erasure.runs.length > 0 ? ` (runs: ${erasure.runs.join(', ')})` : '') +
+                            (erasure.hookError === null ? '' : `; ${erasure.hookError}`),
                     )
                 expect(problems, listed('erasures that did not end done', problems)).toEqual([])
             },
