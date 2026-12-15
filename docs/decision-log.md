@@ -16123,6 +16123,7 @@ among them.
   hover.
 - **Size**: both static demos grow by 598 bytes (the showcase 1,162,637 of 1,194,000; the starter 971,428 of
   1,070,000). No budget moves.
+
 ## Each notification kind's label and copy are a conformance check (2026-12-15, `feat/conformance-notification-kind-copy`)
 
 safeinsights/sssb#717: an app that registered a notification kind without its preferences label, or without a key its
