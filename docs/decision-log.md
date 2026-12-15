@@ -16418,6 +16418,7 @@ safeinsights/sssb#400, which the maintainer accepted on 2026-12-15. The open que
 - **The screen offers it only where the glue passes `onRequestEraseWithoutAccount`**, an optional prop, so an app (and
   the static demo, which does not pass it) changes nothing until it mounts the route. The showcase mounts it; the
   generated app does not mount the operators' handlers at all.
+
 ## Text in every theme color clears WCAG's minimums, and every app checks its own themes (2026-12-15, `fix/theme-text-contrast`)
 
 safeinsights/sssb#787, with the maintainer's decisions of 2026-12-15: SSSB's defaults meet 4.5:1 as text too, the
