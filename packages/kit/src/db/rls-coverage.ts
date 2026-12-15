@@ -1,5 +1,5 @@
 import { sql, type Kysely } from 'kysely'
-import type { ProofExpectation, RlsPolicyExceptions } from './rls-proofs'
+import type { ProofExpectation, RlsDefinerExceptions, RlsPolicyExceptions } from './rls-proofs'
 import type { DB } from './schema'
 
 /**
@@ -59,6 +59,17 @@ import type { DB } from './schema'
  * policies; a query naming one of its partitions applies the partition's, and with `GRANT SELECT ON p, p1` tenant A
  * read tenant B's row through `p1`. So a partition `app_user` can reach is held to everything a table is, and one
  * it reaches only through its parent is not reachable here at all.
+ *
+ * A SECURITY DEFINER FUNCTION IS A DOOR PAST ALL OF THE ABOVE. It runs as its owner, so it reaches what the owner
+ * reaches: a superuser owner skips row-level security altogether, and any owner may TRUNCATE what it owns. EXECUTE goes
+ * to PUBLIC by default, so a migration that defines one and revokes nothing hands it to every `withTenant` transaction
+ * (shown on pglite, this check green: a definer `SELECT` returned another tenant's row, a definer `TRUNCATE` emptied
+ * every tenant's: safeinsights/sssb#538). So every definer function or procedure `app_user` may execute, by any
+ * route (`has_function_privilege` follows PUBLIC and role membership), fails, but for three kinds: SSSB's own
+ * (`FRAMEWORK_DEFINERS`, proved by SSSB's proofs), an eraser `createPersonEraser` writes, by its name and arguments,
+ * which the runner then holds to a `provePersonEraser` in the same run (`erasersToProve`), and one the app names, with
+ * its reason, in `rlsDefinerExceptions` (`RlsDefinerExceptions`, ./rls-proofs.ts), whose proof is the app's. A
+ * SECURITY INVOKER function runs as `app_user`, so everything above already holds it; it is not read.
  *
  * It runs inside `runRlsProofs`, so it runs on BOTH engines — pglite in the unit suite and real
  * Postgres in `pnpm test:contract` — against whatever the registered migrations actually created.
@@ -188,6 +199,33 @@ const FRAMEWORK_RELATIONS = new Set(
     ].map((table) => `public.${table}`),
 )
 
+/** A person eraser's arguments, as `oidvectortypes` renders them: `(p_user_id, p_emails, p_pseudonym, p_unlinked)`. */
+const ERASER_ARGUMENTS = 'text, text[], text, text'
+
+/**
+ * SSSB's own SECURITY DEFINER functions that `app_user` may execute, by signature (`schema.name(argument types)`), each
+ * with its reason. Each must be present, which is also this half's shape floor: a catalog query that stopped seeing
+ * functions would pass every one below.
+ */
+const FRAMEWORK_DEFINERS: Record<string, string> = {
+    [`public.sssb_erase_person(${ERASER_ARGUMENTS})`]:
+        "erases a person from SSSB's append-only tables for a running erase request of the tenant (migration 0023; " +
+        'ADR-0004, 2026-12-01), proved by frameworkRlsProofs (./personal-data-proofs.ts)',
+}
+
+/** The name `createPersonEraser` gives an eraser (`personEraserName`, ./person-eraser.ts), whose table follows. */
+const GENERATED_ERASER = /^sssb_erase_from_[a-z_][a-z0-9_]*$/
+
+interface DefinerRow {
+    /** `schema.name(argument types)`. */
+    signature: string
+    schema_name: string
+    function_name: string
+    arguments: string
+    /** `pg_proc.prokind`: f function, p procedure. */
+    kind: string
+}
+
 /** The table privileges a reachable relation may grant `app_user`, each one row-level security narrows. */
 const ROW_PRIVILEGES = new Set(['SELECT', 'INSERT', 'UPDATE', 'DELETE'])
 
@@ -254,14 +292,24 @@ interface PrivilegeRow {
  * the catalog query has stopped seeing the schema, if an exempt relation has grown a write grant
  * at table OR column level that its entry does not declare, if a declared write is not held or not
  * confined to the request's tenant by row-level security, if `app_user` holds a privilege beyond a
- * row's anywhere, or if a policy exception is stale.
+ * row's anywhere, if a policy exception is stale, if `app_user` may execute a SECURITY DEFINER function that is not
+ * SSSB's, a generated eraser or a named exception, or if a definer exception is stale.
+ *
+ * Returns the generated person erasers it let through on their name alone (`erasersToProve`, function names): the
+ * caller holds each to a `provePersonEraser` in the same run (`unprovedErasers`), as `runRlsProofs` does.
  */
 export async function proveRlsCoverage(
     db: Kysely<DB>,
     expect: (actual: unknown) => ProofExpectation,
-    /** `policyExceptions`: the app's `rlsPolicyExceptions` (`policyExceptionsOf`), checked already. */
-    { policyExceptions = {} }: { policyExceptions?: RlsPolicyExceptions } = {},
-): Promise<void> {
+    /**
+     * `policyExceptions`: the app's `rlsPolicyExceptions` (`policyExceptionsOf`); `definerExceptions`: its
+     * `rlsDefinerExceptions` (`definerExceptionsOf`); each checked already.
+     */
+    {
+        policyExceptions = {},
+        definerExceptions = {},
+    }: { policyExceptions?: RlsPolicyExceptions; definerExceptions?: RlsDefinerExceptions } = {},
+): Promise<{ erasersToProve: readonly string[] }> {
     // Every relation on which app_user — or PUBLIC, which app_user is a member of — holds any
     // privilege, at table or column level. Column ACLs are included because a column-level grant is
     // invisible to has_table_privilege, and one was demonstrated to allow UPDATEing every row of the
@@ -493,7 +541,112 @@ export async function proveRlsCoverage(
     }
 
     failures.push(...judge.stale())
+    const definers = await exposedDefiners(db, definerExceptions)
+    failures.push(...definers.failures)
     expect(failures.join('\n')).toBe('')
+    return { erasersToProve: definers.erasersToProve }
+}
+
+/**
+ * The SECURITY DEFINER functions and procedures `app_user` may execute, judged: SSSB's own pass (and must be there), a
+ * generated eraser passes pending its proof, an app's named exception passes, and anything else fails. Every schema
+ * but `information_schema` and the `pg_` ones is read, as relations are. A SECURITY INVOKER function is not read: it
+ * runs as `app_user`, whose grants and policies hold it.
+ */
+async function exposedDefiners(
+    db: Kysely<DB>,
+    exceptions: RlsDefinerExceptions,
+): Promise<{ failures: string[]; erasersToProve: string[] }> {
+    // `has_function_privilege` follows PUBLIC's EXECUTE (the default for a new function) and every role app_user is a
+    // member of, as `pg_has_role` does for relations above.
+    const { rows } = await sql<DefinerRow>`
+        SELECT n.nspname || '.' || p.proname || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')' AS signature,
+               n.nspname                                                                    AS schema_name,
+               p.proname                                                                    AS function_name,
+               pg_catalog.oidvectortypes(p.proargtypes)                                     AS arguments,
+               p.prokind::text                                                              AS kind
+        FROM pg_catalog.pg_proc p
+        JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+        WHERE p.prosecdef
+          AND n.nspname <> 'information_schema' AND NOT starts_with(n.nspname, 'pg_')
+          AND pg_catalog.has_function_privilege('app_user', p.oid, 'EXECUTE')
+        ORDER BY 1
+    `.execute(db)
+
+    const failures: string[] = []
+    const erasersToProve: string[] = []
+    const used = new Set<string>()
+    const seen = new Set(rows.map((row) => row.signature))
+    for (const required of Object.keys(FRAMEWORK_DEFINERS)) {
+        if (!seen.has(required)) {
+            failures.push(
+                `the definer query did not find \`${required}\`, which app_user executes; it is not seeing functions`,
+            )
+        }
+    }
+    for (const row of rows) {
+        if (Object.hasOwn(FRAMEWORK_DEFINERS, row.signature)) continue
+        if (
+            row.schema_name === 'public' &&
+            row.kind === 'f' &&
+            GENERATED_ERASER.test(row.function_name) &&
+            row.arguments === ERASER_ARGUMENTS
+        ) {
+            erasersToProve.push(row.function_name)
+            continue
+        }
+        if (Object.hasOwn(exceptions, row.signature)) {
+            used.add(row.signature)
+            continue
+        }
+        const what = row.kind === 'p' ? 'procedure' : 'function'
+        failures.push(
+            `${row.signature} is a SECURITY DEFINER ${what} app_user may execute (EXECUTE goes to PUBLIC unless ` +
+                'revoked), so it runs as its owner, past row-level security and the grants app_user holds. ' +
+                `REVOKE EXECUTE ON ${what.toUpperCase()} ${row.signature} FROM PUBLIC (and from app_user, and any role ` +
+                `it belongs to; a trigger still fires), make it SECURITY INVOKER, or ${DEFINER_EXCEPTIONS_HOME}, with ` +
+                'its reason, and prove it in appRlsProofs',
+        )
+    }
+    for (const signature of Object.keys(exceptions)) {
+        if (used.has(signature)) continue
+        failures.push(
+            `rlsDefinerExceptions names ${signature}, which excuses nothing here: no SECURITY DEFINER function of ` +
+                "that signature app_user may execute, or it is SSSB's own or a generated person eraser — stale exception",
+        )
+    }
+    return { failures, erasersToProve }
+}
+
+/**
+ * The key under which `provePersonEraser` records, on the proof context, each eraser it proved; `Symbol.for` so that a
+ * spread of the context, or a second copy of this module, records into the same set.
+ */
+const PROVED_ERASERS: unique symbol = Symbol.for('@sssb/kit/db/rls-coverage:proved-person-erasers')
+
+/** A proof context that records the person erasers proved through it. */
+export type RecordingProofContext<T extends object> = T & { readonly [PROVED_ERASERS]: Set<string> }
+
+/** `context`, with a fresh record of the person erasers proved through it. */
+export function recordingProvedErasers<T extends object>(context: T): RecordingProofContext<T> {
+    return { ...context, [PROVED_ERASERS]: new Set<string>() }
+}
+
+/** Records that `name`, a generated person eraser, was proved through `context`. A context that records nothing is left as it is. */
+export function noteProvedEraser(context: object, name: string): void {
+    ;(context as { [PROVED_ERASERS]?: Set<string> })[PROVED_ERASERS]?.add(name)
+}
+
+/** The erasers coverage let through that no `provePersonEraser` proved through `context`, as failure lines. */
+export function unprovedErasers(context: RecordingProofContext<object>, erasersToProve: readonly string[]): string[] {
+    return erasersToProve
+        .filter((name) => !context[PROVED_ERASERS].has(name))
+        .map(
+            (name) =>
+                `public.${name}(${ERASER_ARGUMENTS}) is a SECURITY DEFINER function app_user may execute, named as ` +
+                '`createPersonEraser` names one, and no `provePersonEraser` (`@sssb/kit/db/person-eraser-proofs`) ' +
+                'proved it in appRlsProofs: prove it there with the spec its migration wrote, or revoke its EXECUTE',
+        )
 }
 
 function declares(exemption: Exemption, privilege: string): boolean {
@@ -685,6 +838,41 @@ export function policyExceptionsOf(seam: object): RlsPolicyExceptions {
             }
             checked[relation][policy] = reason
         }
+    }
+    return checked
+}
+
+/** Where an app names its definer exceptions, as every message says it. */
+const DEFINER_EXCEPTIONS_HOME =
+    'name it in `rlsDefinerExceptions` (`RlsDefinerExceptions` from `@sssb/kit/db/rls-proofs`), exported from ' +
+    '`src/app-config/db/rls-proofs.ts`'
+
+/** `schema.name(argument types)`, the types as `oidvectortypes` renders them. Linear: no class overlaps its neighbour. */
+const DEFINER_SIGNATURE = /^[^.\s()]+\.[^.\s()]+\([^()]*\)$/
+
+/**
+ * The definer exceptions an app's `@sssb/app-config/db/rls-proofs` module names: its `rlsDefinerExceptions`, checked,
+ * or none when it exports none (read as `policyExceptionsOf` reads its sibling). Each entry is a function's signature,
+ * `public.audit_digest(uuid, integer)`, then the reason.
+ */
+export function definerExceptionsOf(seam: object): RlsDefinerExceptions {
+    if (!('rlsDefinerExceptions' in seam)) return {}
+    const raw = seam.rlsDefinerExceptions
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        throw new Error(`rlsDefinerExceptions must be an object (${DEFINER_EXCEPTIONS_HOME})`)
+    }
+    const checked: Record<string, string> = {}
+    for (const [signature, reason] of Object.entries(raw)) {
+        if (!DEFINER_SIGNATURE.test(signature)) {
+            throw new Error(
+                `rlsDefinerExceptions: ${JSON.stringify(signature)} is not a schema-qualified function with its ` +
+                    'argument types ("public.audit_digest(uuid, integer)")',
+            )
+        }
+        if (typeof reason !== 'string' || reason.trim() === '') {
+            throw new Error(`rlsDefinerExceptions: ${signature} needs its reason`)
+        }
+        checked[signature] = reason
     }
     return checked
 }
