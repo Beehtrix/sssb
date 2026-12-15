@@ -103,7 +103,8 @@ const session = {
     startVerification: vi.fn(async ({ level }: { level: Level }) => {
         // A second-factor check for a person with no second factor asks for the first one instead (assumed of Clerk,
         // to be confirmed at cutover).
-        const second = level === 'second_factor' && (user.totpEnabled === true || holdsPhone())
+        const counted = (user as { twoFactorEnabled?: unknown }).twoFactorEnabled === true
+        const second = level === 'second_factor' && (user.totpEnabled === true || holdsPhone() || counted)
         session.current = { level, status: second ? 'needs_second_factor' : 'needs_first_factor' }
         return verification()
     }),
@@ -114,7 +115,7 @@ const session = {
     }),
     /** Texts a code to the phone (Clerk's `prepareSecondFactorVerification`): the verification, unchanged. */
     prepareSecondFactorVerification: vi.fn<
-        (params: { strategy: string; phoneNumberId?: string }) => Promise<ReturnType<typeof verification>>
+        (params: { strategy: string; phoneNumberId?: string }) => Promise<VerificationStub>
     >(async () => verification()),
     attemptSecondFactorVerification: vi.fn(async ({ strategy, code }: { strategy: string; code: string }) => {
         const good = strategy === 'backup_code' ? GOOD_BACKUP : strategy === 'phone_code' ? GOOD_TEXT : GOOD_CODE
@@ -125,7 +126,14 @@ const session = {
     // A fresh session token, which carries the new verification (`fva`) to the server.
     getToken: vi.fn<(options?: { skipCache?: boolean }) => Promise<string>>(async () => 'token'),
 }
-function verification() {
+/** What the stub session's verification calls answer. */
+interface VerificationStub {
+    status: Status
+    level: Level
+    supportedFirstFactors: { strategy: string }[]
+    supportedSecondFactors: ({ strategy: string } | { strategy: string; phoneNumberId: string })[]
+}
+function verification(): VerificationStub {
     return {
         status: session.current!.status,
         level: session.current!.level,
@@ -313,6 +321,8 @@ describe('setting up an authenticator', () => {
 
     it('replaces codes when Clerk issued none with the app yet the person holds a set', async () => {
         const c = await client()
+        // A set-up this client began, for a person with no second factor yet (a holder's is checked first).
+        user.totpEnabled = false
         await c.startAuthenticator()
         user.verifyTOTP.mockImplementationOnce(async () => {
             user.totpEnabled = true
@@ -324,6 +334,8 @@ describe('setting up an authenticator', () => {
 
     it('shows no codes when Clerk issued none and the person holds none (backup codes off on the instance)', async () => {
         const c = await client()
+        // A set-up this client began, for a person with no second factor yet (a holder's is checked first).
+        user.totpEnabled = false
         await c.startAuthenticator()
         user.verifyTOTP.mockImplementationOnce(async () => {
             user.totpEnabled = true
@@ -335,6 +347,8 @@ describe('setting up an authenticator', () => {
 
     it('replaces codes when Clerk issued none and the user cannot be read again after the code was taken', async () => {
         const c = await client()
+        // A set-up this client began, for a person with no second factor yet (a holder's is checked first).
+        user.totpEnabled = false
         await c.startAuthenticator()
         user.verifyTOTP.mockImplementationOnce(async () => {
             user.totpEnabled = true
@@ -382,6 +396,8 @@ describe('setting up an authenticator', () => {
         const c = await client()
         user.createTOTP.mockResolvedValueOnce({})
         expect(await c.startAuthenticator()).toEqual({ status: 'refused', reason: 'failed' })
+        // A set-up that did start, then an answer that is not a verification.
+        expect((await c.startAuthenticator()).status).toBe('done')
         user.verifyTOTP.mockResolvedValueOnce({ verified: undefined })
         expect(await c.confirmAuthenticator(GOOD_CODE)).toEqual({ status: 'refused', reason: 'failed' })
     })
@@ -751,6 +767,9 @@ describe("Clerk's reverification becomes the screen's confirm step, never Clerk'
 
     it('does not run a set-up code again after Clerk retried it and refused it: the step is spent', async () => {
         const c = await client()
+        // A set-up this client began, for a person with no second factor yet (a holder's is checked first).
+        user.totpEnabled = false
+        await c.startAuthenticator()
         user.verifyTOTP
             .mockImplementationOnce(async () => {
                 throw new NeedsCheck('first_factor')
@@ -770,6 +789,9 @@ describe("Clerk's reverification becomes the screen's confirm step, never Clerk'
     it('replaces owed codes from the same step, after a fresh proof, when the retried set-up got as far as owing them', async () => {
         user.backupCodeEnabled = true
         const c = await client()
+        // A set-up this client began, for a person with no second factor yet (a holder's is checked first).
+        user.totpEnabled = false
+        await c.startAuthenticator()
         user.verifyTOTP.mockImplementationOnce(async () => {
             throw new NeedsCheck('first_factor')
         })
@@ -809,6 +831,9 @@ describe("Clerk's reverification becomes the screen's confirm step, never Clerk'
 
     it('refuses as failed, never as a wrong proof, a call that Clerk retried after the proof and then refused', async () => {
         const c = await client()
+        // A set-up this client began, for a person with no second factor yet (a holder's is checked first).
+        user.totpEnabled = false
+        await c.startAuthenticator()
         user.verifyTOTP.mockImplementationOnce(async () => {
             throw new NeedsCheck('first_factor')
         })
@@ -1001,6 +1026,69 @@ describe('setting up an app asks a person who holds a second factor to prove it 
         expect(session.prepareSecondFactorVerification).not.toHaveBeenCalled()
         expect(await step.confirm({ code: GOOD_TEXT, kind: 'phone' })).toEqual({ status: 'refused', reason: 'failed' })
         expect(user.totpEnabled).toBe(true)
+    })
+
+    it('confirms only a secret this client created past its check, never one Clerk holds from elsewhere', async () => {
+        phoneOnly()
+        const c = await client()
+        // A pending secret Clerk may hold (from an earlier page, or a call that skipped this one): not confirmed here.
+        expect(await c.confirmAuthenticator(GOOD_CODE)).toEqual({ status: 'refused', reason: 'failed' })
+        expect(user.verifyTOTP).not.toHaveBeenCalled()
+        // Nor after a set-up whose check was cancelled, which created nothing.
+        confirming(await c.startAuthenticator()).cancel()
+        expect(await c.confirmAuthenticator(GOOD_CODE)).toEqual({ status: 'refused', reason: 'failed' })
+        expect(user.verifyTOTP).not.toHaveBeenCalled()
+        // Past the check, it is; and once confirmed, a second confirmation needs a new set-up.
+        const step = confirming(await c.startAuthenticator())
+        expect(await step.confirm({ code: GOOD_TEXT, kind: 'phone' })).toMatchObject({ status: 'done' })
+        expect(await c.confirmAuthenticator(GOOD_CODE)).toMatchObject({ status: 'done' })
+        expect(await c.confirmAuthenticator(GOOD_CODE)).toEqual({ status: 'refused', reason: 'failed' })
+        expect(user.verifyTOTP).toHaveBeenCalledTimes(1)
+    })
+
+    it('checks a person whose backup codes Clerk still counts as a factor, and not one whose kept codes it does not', async () => {
+        user.backupCodeEnabled = true
+        session.secondFactors = ['backup_code']
+        ;(user as { twoFactorEnabled?: unknown }).twoFactorEnabled = true
+        try {
+            const c = await client()
+            const step = confirming(await c.startAuthenticator())
+            expect(step.needs).toEqual(['code'])
+            expect(user.createTOTP).not.toHaveBeenCalled()
+            expect(await step.confirm({ code: GOOD_BACKUP, kind: 'backup' })).toMatchObject({ status: 'done' })
+        } finally {
+            delete (user as { twoFactorEnabled?: unknown }).twoFactorEnabled
+        }
+        const c = await client()
+        expect(await c.startAuthenticator()).toMatchObject({ status: 'done' })
+    })
+
+    it('refuses a set-up when the signed-in person changed while the user was read', async () => {
+        const c = await client()
+        user.reload.mockImplementationOnce(async () => {
+            signedIn = false
+            return user
+        })
+        expect(await c.startAuthenticator()).toEqual({ status: 'refused', reason: 'failed' })
+        expect(user.createTOTP).not.toHaveBeenCalled()
+    })
+
+    it('texts the code once the password moves a check to its second step, before asking for it', async () => {
+        phoneOnly()
+        asks.createTOTP = ['multi_factor']
+        const c = await client()
+        const gate = confirming(await c.startAuthenticator())
+        const clerks = confirming(await gate.confirm({ code: GOOD_TEXT, kind: 'phone' }))
+        // Clerk's multi-factor check of a phone-only person: the password first, then the code texted once it is taken.
+        expect(clerks.needs).toEqual(['password'])
+        session.prepareSecondFactorVerification.mockClear()
+        const texted = confirming(await clerks.confirm({ password: GOOD_PASSWORD }))
+        expect(texted.needs).toEqual(['phone-code'])
+        expect(session.prepareSecondFactorVerification).toHaveBeenCalledTimes(1)
+        expect(await texted.confirm({ code: GOOD_TEXT, kind: 'phone' })).toEqual({
+            status: 'done',
+            value: { secret: SECRET, uri: URI },
+        })
     })
 
     it("answers Clerk's own request to reverify the set-up with a texted code, so a phone-only person is never stuck", async () => {

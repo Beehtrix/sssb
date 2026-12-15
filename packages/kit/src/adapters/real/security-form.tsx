@@ -257,7 +257,8 @@ function needsOf(
         case 'needs_first_factor':
             if (!takesPassword) return null
             if (verification.level !== 'multi_factor') return ['password']
-            return takesCode ? ['password', 'code'] : null
+            // A phone check of a person with no app: the password first, then the code texted once it is taken.
+            return takesCode ? ['password', 'code'] : takesPhone ? ['password'] : null
         case 'needs_second_factor': {
             const needs: ProofNeeded[] = [
                 ...(takesPhone ? (['phone-code'] as const) : []),
@@ -369,6 +370,16 @@ function sessionCheck(
                 }
                 if (verification.status === 'needs_second_factor') {
                     if (!proof.code) {
+                        // The password just moved the check here: a phone check has the code texted now, as `start`
+                        // does for a check that begins at this step.
+                        const texted = moved && phone ? phoneFactorOf(verification) : null
+                        if (texted)
+                            verification = keep(
+                                await session.prepareSecondFactorVerification({
+                                    strategy: 'phone_code',
+                                    phoneNumberId: texted.phoneNumberId,
+                                }),
+                            )
                         const needs = needsOf(verification, { phone })
                         return needs ? { status: 'needs', needs } : refused('failed')
                     }
@@ -563,6 +574,12 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
      * app's code is not checked again (Clerk has taken it), and the session alone never renews the codes.
      */
     let owedFor: string | null = null
+    /**
+     * The person a secret was created for by this client's own `startAuthenticator`, past its check, and not yet
+     * confirmed, or null. `confirmAuthenticator` confirms only such a secret: never one Clerk holds from elsewhere (an
+     * earlier page, or a call that skipped the page), which no check of this page stood behind.
+     */
+    let startedFor: string | null = null
 
     const signedIn = () => {
         const user = access.user()
@@ -636,12 +653,19 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
                             return refused('failed')
                         // A new secret is a new set-up: whether codes are owed is decided again when it is confirmed.
                         owedFor = null
+                        startedFor = user.id
                         return { status: 'done', value: { secret, uri } }
                     },
                     { phone: true },
                 )
             const fresh = await reloaded(user)
-            const holdsFactor = fresh === null || hasSecondFactor({ secondFactor: stateOf(fresh) })
+            // Still the person this began for: a session that switched while the user was read is refused.
+            if (access.user()?.id !== user.id) return refused('failed')
+            // A factor, or anything Clerk still counts as one (`twoFactorEnabled`: backup codes it kept through a removal,
+            // with which a sign-in passes a second step), or a read that failed: a check first. Kept codes Clerk no
+            // longer counts pass no second step, so they ask for nothing.
+            const holdsFactor =
+                fresh === null || hasSecondFactor({ secondFactor: stateOf(fresh) }) || fresh.twoFactorEnabled === true
             return holdsFactor ? challenge(create, { phone: true }) : create()
         },
 
@@ -649,6 +673,8 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
             const user = access.user()
             if (!user) return refused('failed')
             if (owedFor !== null && owedFor === user.id) return challenge(() => newCodes(user))
+            // Only a secret this client's own set-up created, past its check.
+            if (startedFor !== user.id) return refused('failed')
             // Read again before the code is checked, since Clerk's answer says nothing of codes the person already held.
             // A read that fails counts as holding codes: replacing a set is safe, leaving an old one alive is not.
             const fresh = await reloaded(user)
@@ -658,6 +684,8 @@ export function realClient(access: ClerkAccess): SecondFactorClient {
                 () => user.verifyTOTP({ code }),
                 async (totp) => {
                     if (totp?.verified !== true) return refused('failed')
+                    // The secret is the person's now: a further confirmation needs a new set-up.
+                    startedFor = null
                     const issued = codesFrom(totp.backupCodes)
                     if (!hadCodes) {
                         const after = await reloaded(user)
