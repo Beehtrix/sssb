@@ -378,9 +378,7 @@ test('a tall, wide email is read to its end at 390 by 844, with nothing cut off 
     const inner = page.frameLocator('[data-testid="tour-stage-email-body"]')
     await expect(inner.locator('#last')).toHaveText('Last words')
     // The box grows to the whole body, scaled to the panel's width: far taller than the panel's room.
-    await expect
-        .poll(async () => (await body.boundingBox())?.height ?? 0)
-        .toBeGreaterThan(1_000)
+    await expect.poll(async () => (await body.boundingBox())?.height ?? 0).toBeGreaterThan(1_000)
 
     const panelBox = (await panel.boundingBox())!
     const inside = async (selector: string) => {

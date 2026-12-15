@@ -16070,3 +16070,54 @@ safeinsights/sssb#591, #549 and #753.
 - **#753**: the comments in `release.yml`, `.changeset/README.md` and `scripts/release.mjs` say four jobs, on pull
   requests into `main`, and name `release-dry-run-pack` for the publish dry run; `docs/runbooks/release-app.md` says
   what a skipped rehearsal shows.
+
+## A Next whose advance loads another document waits for it; an email card shows the whole body (2026-12-15, `fix/tour-advance-move-and-email-card`)
+
+safeinsights/sssb#760, #761 and #785, worked overnight on `int-p2-noise`.
+
+- **#760: a press in a step's `advance` that starts loading another document holds the next step until the page has
+  gone.** The own-move record's `navigate` (`use-tours.tsx`) now sees the advance under way (`advanceMoveRef`, by the
+  Next's run token) and marks it moved. Next then waits `OWN_MOVE_UNLOAD_MS` (15 s) before it enters the next step, with
+  the bar still driving. The page that loads enters the step, because the marker Next wrote before the advance names it
+  with no `place`. A page that is still there once the wait is out (a 204, a download, a declined `beforeunload`) enters
+  the step itself, as before.
+    - The issue's open question is answered yes: the outgoing page does not run `goto(idx + 1)` once the advance's own
+      `navigate` is seen. Entered there, the step's script pressed on a page that was leaving (on a server host, a press
+      that changes the world, made again by the page that loads), and once it ended it wrote the leaving page as the
+      marker's `place`. The page that loaded then came up derailed. The lifecycle test shows both: before the fix, the
+      next step's script pressed on the outgoing page, the marker held its URL, and the remount on another URL came up
+      derailed.
+    - Rejected: the issue's proposed fix alone (flag the move with the marker's step, then drop `place` at `pagehide`).
+      Once the outgoing page never enters the step, no `place` is written there to drop, so the code would never run.
+      Without the hold, the drop only covered the derail and left the outgoing script's presses. The record keeps
+      flagging a step's own move by the step the engine is on.
+    - Accepted: an advance whose move never unloads the page keeps the bar driving, with Next disabled, for 15 s before
+      the next step enters. That is the same wait a script's press on a link already makes.
+- **#785: the wait for a page to unload ends with the engine.** The `entering` flag's 15 s clear (`afterUnloadWait`),
+  and now #760's wait too, are timers the engine's unmount clears. The late `clear` was reachable in a browser too: an
+  engine unmounted within 15 s of a press that loaded another document. React makes a state update on an unmounted
+  component a silent no-op, so a viewer saw nothing. After a test file's environment was torn down, the same update
+  read a `window` that was gone. The regression test unmounts, hides `window` and runs the timers, which throws
+  `Cannot read properties of undefined (reading 'event')` from React's update path before the fix.
+    - Rejected: flushing timers in the test's teardown. That would fix the test and leave the cause.
+- **#761: the email card's frame grows to the whole body, and a wider layout is scaled to the panel's width.** The
+  issue asked whether `srcdoc` is same-origin on `file://`. It is not the question: the frame is sandboxed, and a
+  sandbox without `allow-same-origin` gives it an opaque origin on every host, so the card cannot read its document
+  anywhere. That sandbox is deliberate, because caught email is untrusted, as the Simulator's mail pane treats it.
+  So the frame reports its own size: `sandbox="allow-scripts"`, with a `script-src 'nonce-…'` policy that leads the
+  frame's document (after any doctype, which must stay first or the email is laid out in quirks mode), and one script of
+  the card's carrying the nonce, which posts the body's width and height to the card on load and whenever they change.
+  The email's own scripts, inline handlers and `javascript:` URLs still do not run, as under the empty sandbox. The card
+  takes a report only from its own frame's window, with finite sizes up to 20,000 px. The box round the frame grows to
+  the body's height, from the 160 px floor and filling the panel as before, so the panel's own scroll reaches the end.
+  A body laid out wider than its frame keeps that layout, scaled down to the panel's width by a transform, its height
+  scaled with it. `postMessage` works on `file://` (the static demo spec runs there) and on a server host alike.
+    - Fallback: with no report, the frame keeps its plain fill. That happens where the host page's own
+      Content-Security-Policy refuses inline scripts, which a `srcdoc` document inherits.
+    - Rejected: `sandbox="allow-same-origin"` without scripts, which would let the card read the height. It puts
+      untrusted email in the app's origin, so its requests to the app carry the session's same-site cookies.
+    - Rejected: CSS `zoom` inside the frame. Its effect on the measured sizes differs between engines; the transform is
+      measured from outside.
+    - The browser spec swaps a 900 px wide, four-screen body into the frame behind the card's own policy and report, at
+      390 by 844. Before the fix the frame stayed under 1,000 px tall, and the first row was cut off at the side.
+- **Sizes.** The showcase's demo 1,164,767 of 1,194,000 (was 1,162,039 at 3e34d504, +2,728). The budget stands.
