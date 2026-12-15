@@ -83,6 +83,35 @@ describe('scanApp', () => {
         ])
     })
 
+    it("fails a route and a page that judge the session's person in an org the request names (safeinsights/sssb#377)", async () => {
+        const scan = await scanApp(
+            app({
+                'api/dockets/route.ts':
+                    `${AUTHORIZE}${GUARD}export async function POST(request: Request) { ${GUARDED} ` +
+                    'const { orgId } = await request.json(); ' +
+                    "authorize(user, orgId, 'create', { type: 'Docket', orgId }); return Response.json({}) }\n",
+                '[locale]/dockets/page.tsx':
+                    `${AUTHORIZE}export default async function Page({ searchParams }: { searchParams: Promise<{ org: string }> }) {\n` +
+                    "    const { org } = await searchParams\n    authorize(user, org, 'read', { type: 'Docket', orgId: org })\n    return null\n}\n",
+            }),
+        )
+        expect(scan.failures).toEqual([
+            expect.stringMatching(/^acme: dockets\/route\.ts POST .*its org `orgId` is taken from `orgId`.*sssb#377/s),
+            expect.stringMatching(
+                /^acme: \.\.\/\[locale\]\/dockets\/page\.tsx default .*its org `org` is taken from `org`/s,
+            ),
+        ])
+        // The same two, in the session's own org, pass.
+        const own = await scanApp(
+            app({
+                'api/dockets/route.ts':
+                    `${AUTHORIZE}${GUARD}export async function POST(request: Request) { ${GUARDED} ` +
+                    "await request.json(); authorize(user, 'depot', 'create', { type: 'Docket', orgId: 'depot' }); return Response.json({}) }\n",
+            }),
+        )
+        expect(own.failures).toEqual([])
+    })
+
     it('fails an app whose own file a tsconfig path makes @sssb/kit/authz/authorize (safeinsights/sssb#478)', async () => {
         const dir = app({ 'api/dockets/route.ts': AUTHORIZED_POST })
         expect((await scanApp(dir)).failures).toEqual([])

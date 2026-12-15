@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
+import { noteSessionOrg } from '@sssb/kit/testing/session-org'
 import { TicketScreen } from '@/components/ticket-screen'
 import TicketPage from './page'
 
@@ -76,6 +77,8 @@ beforeEach(() => {
     h.getCurrentUser.mockResolvedValue(user())
     h.tenantIdForSlug.mockResolvedValue(TENANT)
     h.orgIdForSlug.mockResolvedValue(ORG)
+    // The mocked lookups read no row, so the test tells the kit which row the session's org is (safeinsights/sssb#377).
+    noteSessionOrg({ tenantSlug: 'northwind', tenantId: TENANT, orgSlug: 'frontline', orgId: ORG })
     // The read is scoped to the team: only the team's own ticket comes back, whoever asks for whichever id.
     h.ticketForOrg.mockImplementation(async (_db, _tenant, org: string, id: string) =>
         org === ORG && id === TICKET ? VIEW : null,
@@ -100,7 +103,12 @@ describe("a ticket's own page", () => {
         const answers: string[] = []
         for (const id of [OTHER_TEAMS, TICKET, 'seed-ticket-0', '']) {
             // Another team's ticket: the same id, read as a person of another team.
-            if (id === TICKET) h.orgIdForSlug.mockResolvedValue('55555555-5555-4555-8555-555555555555')
+            if (id === TICKET) {
+                const otherTeam = '55555555-5555-4555-8555-555555555555'
+                h.getCurrentUser.mockResolvedValue(user({ orgSlug: 'platform' }))
+                h.orgIdForSlug.mockResolvedValue(otherTeam)
+                noteSessionOrg({ tenantSlug: 'northwind', tenantId: TENANT, orgSlug: 'platform', orgId: otherTeam })
+            }
             answers.push(
                 await render(id).then(
                     () => 'rendered',

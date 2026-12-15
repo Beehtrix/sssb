@@ -1,6 +1,7 @@
 // @vitest-environment node
 // happy-dom (the default here) drops the forbidden `sec-*` request headers the cross-site guard reads.
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { noteSessionOrg } from '../testing/session-org'
 import type { PersonalDataPolicy } from '../core/personal-data'
 import type { AuthUser } from '../ports/auth'
 import { AuthRequiredError, PreconditionFailedError } from '../ports/errors'
@@ -125,6 +126,9 @@ const cancel = (id: string) => cancelErasurePOST(post(`/api/personal-data/reques
 /** A response's status and body, to compare a refusal with a missing row. */
 const answer = async (response: Response) => ({ status: response.status, body: await response.text() })
 
+/** The org rows of the test's tenant, by slug. */
+const ORG_IDS: Record<string, string> = { lakeside: 'org-lakeside', steward: 'org-steward' }
+
 beforeEach(() => {
     for (const fn of Object.values(h)) fn.mockReset()
     Object.assign(policy, { selfErase: 'immediate', selfExport: true })
@@ -132,7 +136,12 @@ beforeEach(() => {
     h.covers.mockResolvedValue(false)
     h.requireUser.mockResolvedValue(user())
     h.tenantIdForSlug.mockResolvedValue('tenant-harbor')
-    h.orgIdForSlug.mockResolvedValue('org-lakeside')
+    // Each org its own row, as the real lookup reads them; the mocked lookup reads no row, so the test tells the kit which
+    // row the session's org is (safeinsights/sssb#377).
+    h.orgIdForSlug.mockImplementation(async (_db: unknown, _tenant: unknown, slug: string) => ORG_IDS[slug] ?? null)
+    for (const [orgSlug, orgId] of Object.entries(ORG_IDS)) {
+        noteSessionOrg({ tenantSlug: 'harbor', tenantId: 'tenant-harbor', orgSlug, orgId })
+    }
     h.tenantOrgs.mockResolvedValue([
         { id: 'org-lakeside', slug: 'lakeside' },
         { id: 'org-steward', slug: 'steward' },
