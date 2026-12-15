@@ -16417,6 +16417,7 @@ import it, with lint and `sssb check-fences` green.
 - Residual: an APP that imports another app's unfenced code (its `infra/`, its `lib/`) by that app's package name
   passes `sssb/no-unfenced-import`, which judges an app's names only against `sssb.unfencedPackages`
   (safeinsights/sssb#813).
+
 ## A CodeBuild job build boots without the server's secrets (2026-12-15, `fix/job-runner-no-erasure-key`)
 
 safeinsights/sssb#405. The owner decided on 2026-12-15 that the job runner boots without `ERASURE_LOG_KEY`, and the key
