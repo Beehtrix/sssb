@@ -16356,3 +16356,55 @@ the most I/O, crossed its limit.
     - Rejected: keeping a longer per-test timeout. The test was not near its limit on any green run; the I/O was the
       exposure, not the limit.
     - Rejected: a batch method on the fake adapter. It ships, and nothing but this test needs one.
+
+## Text in every theme color clears WCAG's minimums, and every app checks its own themes (2026-12-15, `fix/theme-text-contrast`)
+
+safeinsights/sssb#787, with the maintainer's decisions of 2026-12-15: SSSB's defaults meet 4.5:1 as text too, the
+reader's "increase contrast" setting gets a stronger boost, forced colors must not break SSSB's controls, every part
+stays changeable by an app, and adopters get a contrast check of their own. After #458 (filled controls), green, lime,
+yellow and orange as text were 2.48 to 4.37 on white.
+
+- **Text colors are derived, per color and per variable, where Mantine's fall short.** Mantine takes a link,
+  `c="<color>"` and an outline's text from the filled shade (8), and light and subtle text from shade 9, on the page,
+  on shade 1 and on the hover's shade 2. For each color, each of those three variables that falls below 4.5:1 on its
+  backgrounds is replaced with shade 9 darkened in steps of 0.05 until it clears them (`packages/kit/src/theme-text.ts`).
+  `getTenantTheme` writes the result on the theme as plain data, `theme.other.sssbText`, from the final palette. The
+  computation also replaced what it found short that #787 did not name: light and subtle hover text in red, violet,
+  indigo and blue (shade 9 on shade 2), and red's outline on its 5% hover tint (4.51 on white, under 4.5 tinted).
+    - Rejected: a palette change (an extra shade, a shifted shade 8 or 9). The text variables share their shade with
+      the fill and its hover, so any palette change that darkens the text darkens a fill #458 settled.
+    - Rejected: per-component inline variables, as #458 did for a combobox's option. Every component that shows a
+      color as text reads these variables (`Anchor`, `Text`, `Button`, `Badge`, `ActionIcon`, `Alert`, ...), and a list
+      would miss the next one.
+- **`ThemeProvider` (`@sssb/kit/components/theme-provider`) writes them**: Mantine's provider with a
+  `cssVariablesResolver` that replaces those variables in the light scheme, and a stylesheet after Mantine's. The app's
+  layout and static demo render it where they rendered `MantineProvider`: a resolver is a function, which cannot cross
+  from a server layout to the client, and a media query needs a stylesheet, which no theme setting writes. That one
+  line per host is a scaffold change for adopters. The `theme-provider` check fails a module of the app's `src` that
+  renders Mantine's provider; SSSB's fixture, which has no `src`, opts out, and the check runs on scratch apps.
+    - Rejected: leaving the layout as it was. No theme setting reaches Mantine's CSS variables or a media query.
+- **More contrast is 7:1 for text**, every color: the same derivation at AAA, written under
+  `@media (prefers-contrast: more)`. Where no text reaches 7:1 on its background, the minimum is the most any text
+  does: Mantine's mid-gray hover for a light `dark` control (its shade 2) gives black 5.46. Fills keep their text, since
+  `autoContrast` picks it in JavaScript from the fill, which a media query cannot change.
+- **Forced colors**: Mantine's stylesheet has no `forced-colors` rule, so a state shown by a fill alone disappears.
+  SSSB's stylesheet outlines a select's highlighted option and a segmented control's chosen segment in `Highlight`,
+  borders a switch's track and thumb in `CanvasText`, and fills a checked switch's thumb with `Highlight`. Checkbox
+  keeps its border and an icon in `currentColor`. Headless Chromium turns the media query on but does not repaint in
+  system colors, so the test holds each selector to the element Mantine renders for the state; seeing them in a real
+  contrast theme is safeinsights/sssb#807.
+- **An app's own theme goes in the identity seam's optional `themeOverride`**, plain data `getTenantTheme` merges over
+  SSSB's before it derives the text colors (unless the override sets `other.sssbText` itself), so the static demo, the
+  layout and the check all see it.
+    - Rejected: reading the theme the layout passes. A check cannot see a layout's runtime value.
+    - Rejected: a theme option on `conformanceSuite`. It would be a second place to declare the theme, free to drift
+      from what the app renders.
+- **The `theme-contrast` check** computes, for the theme with no tenant and each seed tenant's, every pair SSSB's own
+  test computes: filled controls in every color at rest and on hover, Mantine's contrast color, a link, `c="<color>"`,
+  and outline, light and subtle controls at rest and on hover, at 4.5:1, and the text again at 7:1 with the more-contrast
+  colors. Mantine's own resolver and CSS variables and SSSB's resolver give the colors. It lives in
+  `packages/kit/src/testing/conformance/theme-contrast.ts`, which SSSB's test imports, and names each control below its
+  minimum. An override that turns `autoContrast` off over a light palette fails it, filled control by filled control.
+- **Seed tenants' tokens** (safeinsights/sssb#466): `theme-tokens` gains a test that holds each seed tenant's
+  `themePrimaryColor` and `themeRadius` to the tokens SSSB takes, naming the tenant.
+- **The profile screen's saved message** is `c="green"`, which takes SSSB's green text (it was `green.8`, 3.45:1).

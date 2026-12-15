@@ -2540,3 +2540,15 @@ now say so in their `AUTHORED — CUTOVER` headers. Their rows stay open.
 - **`autoContrast` does not reach Mantine's stylesheet.** A combobox's highlighted option and a cascader's active
   column option are painted `color: var(--mantine-color-white)` on the primary fill by CSS, whatever the theme says.
   Grep `@mantine/core/styles/*.css` for that pairing after a Mantine upgrade; `theme-contrast.test.tsx` does.
+
+## A color's text in Mantine shares its shade with a fill (2026-12-15, `fix/theme-text-contrast`)
+
+- `--mantine-color-anchor`, `--mantine-color-<c>-text` and `-outline` are the filled shade; `-light-color` is shade 9,
+  which is also the filled hover. No palette change can darken the text without moving a fill: replace the variables
+  with a `cssVariablesResolver` instead, which only a client component can pass to `MantineProvider`.
+- **A light variant's hover is shade 2.** Mantine's shade 9 on it is below 4.5:1 for red, violet, indigo and blue too,
+  not only the light hues. Check text on every background it sits on, hovers included.
+- **Headless Chromium cannot show forced colors.** `emulateMedia({ forcedColors: 'active' })` matches the media query
+  and repaints nothing in system colors. Test forced-colors rules by their selectors.
+- Mantine sets a combobox option's `data-combobox-selected` when the keyboard moves (it reads `event.nativeEvent.code`,
+  so a synthetic `keydown` needs `code` as well as `key`), not when `defaultDropdownOpened` renders it open.
