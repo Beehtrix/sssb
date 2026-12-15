@@ -1,13 +1,13 @@
 import '@mantine/core/styles.css'
 import '../styles/index.css'
 
-import { MantineProvider } from '@mantine/core'
 import { NextIntlClientProvider } from 'next-intl'
 import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { DisplayTimeZoneProvider } from '@sssb/kit/components/time-zone'
 import type { Locale } from '@sssb/kit/core/locale'
 import { canonicalTimeZone } from '@sssb/kit/core/time-zone'
+import { ThemeProvider } from '@sssb/kit/components/theme-provider'
 import { getTenantTheme } from '@sssb/kit/theme'
 import { StaticDemoApp } from './app'
 import { MESSAGES } from './messages'
@@ -26,9 +26,9 @@ function Root() {
             {...(TIME_ZONE ? { timeZone: TIME_ZONE } : {})}
         >
             <DisplayTimeZoneProvider timeZone={TIME_ZONE}>
-                <MantineProvider theme={getTenantTheme()}>
+                <ThemeProvider theme={getTenantTheme()}>
                     <StaticDemoApp locale={locale} onLocaleChange={setLocale} />
-                </MantineProvider>
+                </ThemeProvider>
             </DisplayTimeZoneProvider>
         </NextIntlClientProvider>
     )

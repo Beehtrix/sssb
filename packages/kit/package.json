@@ -96,6 +96,7 @@
         "./components/profile-screen": "./src/components/profile-screen.tsx",
         "./components/screen-layout": "./src/components/screen-layout.tsx",
         "./components/team-actions": "./src/components/team-actions.ts",
+        "./components/theme-provider": "./src/components/theme-provider.tsx",
         "./components/time-zone": "./src/components/time-zone.tsx",
         "./components/webhook-endpoints-card": "./src/components/webhook-endpoints-card.tsx",
         "./core/abilities": "./src/core/abilities.ts",

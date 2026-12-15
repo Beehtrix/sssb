@@ -34,7 +34,28 @@
             "id": "theme-tokens",
             "runner": "unit",
             "title": "the app renders the theme its deployment declares",
-            "tests": ["params.ui.theme and the identity seam's themeTokens agree"]
+            "tests": [
+                "params.ui.theme and the identity seam's themeTokens agree",
+                "every seed tenant's theme tokens are ones SSSB takes"
+            ]
+        },
+        {
+            "id": "theme-contrast",
+            "runner": "unit",
+            "title": "text in every theme the app renders clears WCAG's contrast minimums",
+            "tests": [
+                "text on filled controls, links and outline, light and subtle controls clears 4.5:1 in every theme the app renders",
+                "text clears 7:1 in every theme the app renders where the system asks for more contrast"
+            ]
+        },
+        {
+            "id": "theme-provider",
+            "runner": "unit",
+            "title": "the app renders its theme through SSSB's provider",
+            "tests": [
+                "the app's src renders SSSB's ThemeProvider",
+                "no module of the app's src renders Mantine's provider in its place"
+            ]
         },
         {
             "id": "i18n-partition",

@@ -13,6 +13,8 @@ import { notificationCopyCheck } from './notification-copy'
 import { personalDataCheck } from './personal-data'
 import { checkOptOut, registerChecks } from './register'
 import { seamMap } from './seam-map'
+import { themeContrast } from './theme-contrast'
+import { themeProvider } from './theme-provider'
 import { themeTokens } from './theme-tokens'
 import type { CheckContext, CheckImpl } from './types'
 import { registerTestTmpDirCleanup } from '../tmp-dir'
@@ -40,6 +42,8 @@ const IMPLEMENTATIONS: Readonly<Record<string, CheckImpl>> = {
     'real-auth-provider': realAuthProvider,
     'second-factor-page': secondFactorPage,
     'theme-tokens': themeTokens,
+    'theme-contrast': themeContrast,
+    'theme-provider': themeProvider,
     'i18n-partition': i18nPartition,
     'i18n-parity': i18nParity,
     'notification-copy': notificationCopyCheck,
