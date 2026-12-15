@@ -223,8 +223,8 @@ interface World {
     /**
      * Record many at once, straight into the provider's store. The fake's `createInvite` rewrites its whole file per
      * invitation, so seeding a few hundred through it is that many file writes, each longer than the last: on a loaded
-     * CI runner that alone ran past 30 s (safeinsights/sssb#752). Clerk's world writes its store directly for both;
-     * the fake's `invite` still goes through `createInvite`.
+     * CI runner the test that did so ran past 30 s (safeinsights/sssb#752). Clerk's world writes its store directly for
+     * both; the fake's `invite` still goes through `createInvite`.
      */
     inviteMany(invitations: { email: string; orgSlug: string }[]): Promise<void>
     /** The pending invitations' addresses in one org. */
@@ -336,7 +336,7 @@ describe.each(ADAPTERS)('the personal-data methods of %s', (_name, make) => {
 
     it("revokes every pending invitation to the address in the tenant's orgs, past one page", async () => {
         const world = await make()
-        // 250 to the address in one org: three pages at the adapter's page size of 100.
+        // 250 to the address in one org: three pages at Clerk's adapter's page size of 100 (the fake has no pages).
         await world.inviteMany(
             Array.from({ length: 250 }, (_, i) => ({
                 email: i % 2 ? 'Gone@Example.test' : 'gone@example.test',
