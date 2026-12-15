@@ -59,7 +59,10 @@ export function dataDirPostgresMajor(dir: string): number | null {
 
 async function postgresMajorOf(client: PGlite): Promise<number> {
     const { rows } = await client.query<{ server_version_num: string }>('SHOW server_version_num')
-    return Math.floor(Number(rows[0]?.server_version_num) / 10_000)
+    const major = Math.floor(Number(rows[0]?.server_version_num) / 10_000)
+    // A failed ask, never a remembered NaN: whoever asks next asks again.
+    if (!Number.isInteger(major) || major <= 0) throw new Error('pglite reported no server_version_num')
+    return major
 }
 
 let installedMajor: Promise<number> | undefined
