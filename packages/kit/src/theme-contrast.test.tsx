@@ -4,9 +4,14 @@ import {
     DEFAULT_THEME,
     getContrastColor,
     luminance,
+    MantineProvider,
     mergeMantineTheme,
+    MultiSelect,
+    Select,
     type MantineTheme,
 } from '@mantine/core'
+import { act } from 'react'
+import { createRoot } from 'react-dom/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { THEME_PRIMARY_COLOR_CHOICES } from './core/theme-tokens'
 import { getTenantTheme } from './theme'
@@ -27,6 +32,8 @@ const AA = 4.5
 
 /** WCAG 2's contrast ratio of two colours, from Mantine's own relative luminance. */
 function ratio(a: string, b: string): number {
+    // Mantine's `luminance` reads anything it cannot parse as black, which would score a pair it never saw.
+    for (const color of [a, b]) expect(color).toMatch(/^(#[\da-f]{3,8}|rgba?\([\d.,\s]+\))$/i)
     const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number]
     return (light + 0.05) / (dark + 0.05)
 }
@@ -71,6 +78,7 @@ function primaryPairs(theme: MantineTheme): Pair[] {
     return [
         ...filled(theme, theme.primaryColor, 'filled'),
         { control: 'contrast colour', text: resolve(getContrastColor({ color: theme.primaryColor, theme })), fill },
+        // A select's highlighted option: the theme makes its "white" this variable (the last test).
         { control: 'primary contrast variable', text: resolve('var(--mantine-primary-color-contrast)'), fill },
     ]
 }
@@ -116,6 +124,37 @@ describe('getTenantTheme: text on filled controls (safeinsights/sssb#458)', () =
             if (ratio('#ffffff', resolve(filled.background)) >= AA) {
                 expect(resolve(filled.color), color).toBe(theme.white)
             }
+        }
+    })
+
+    it("gives a select's options the primary's contrast colour where Mantine's stylesheet says white", async () => {
+        deployment.themeTokens = { primaryColor: 'yellow' }
+        const host = document.createElement('div')
+        document.body.append(host)
+        const root = createRoot(host)
+        const combobox = { withinPortal: false, transitionProps: { duration: 0 } }
+        await act(async () =>
+            root.render(
+                <MantineProvider theme={getTenantTheme('no-such-tenant')}>
+                    <Select data={['a', 'b']} defaultValue="a" defaultDropdownOpened comboboxProps={combobox} />
+                    <MultiSelect data={['c']} defaultDropdownOpened comboboxProps={combobox} />
+                </MantineProvider>,
+            ),
+        )
+        const options = [...host.querySelectorAll<HTMLElement>('[data-combobox-option]')]
+        expect(options.map((option) => option.textContent)).toEqual(['a', 'b', 'c'])
+        for (const option of options) {
+            expect(option.style.getPropertyValue('--mantine-color-white')).toBe('var(--mantine-primary-color-contrast)')
+        }
+        await act(async () => root.unmount())
+        host.remove()
+    })
+
+    it('is plain data, which a server layout can hand to MantineProvider', () => {
+        for (const primaryColor of THEME_PRIMARY_COLOR_CHOICES) {
+            deployment.themeTokens = { primaryColor }
+            const theme = getTenantTheme('no-such-tenant')
+            expect(JSON.parse(JSON.stringify(theme)), primaryColor).toEqual(theme)
         }
     })
 
