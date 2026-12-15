@@ -15842,6 +15842,7 @@ decide, record, prefer the reversible choice.
   used to be written after the move, in a transaction of its own). `-held` is unchanged: it is still the mark that the
   hold's notices went out. No app or the fixture used the name; the changeset says SSSB owns it now. The static demo's
   twin records it too, and the audit list's personal-data group offers it.
+
 ## A release rehearsal that did not run is never green, and a release page publishes only the tag's text (2026-12-14, `ci/release-honesty`)
 
 safeinsights/sssb#591, #549 and #753.
