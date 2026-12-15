@@ -16105,6 +16105,7 @@ missing message. The new unit check `notification-copy` asks each locale's compo
 - **Probes, each seen red then restored:** the fixture's Spanish `kindDocketFlagged` removed (the kit's run of the suite
   fails the label test); the showcase's English `smsTicketAssigned` removed (its suite fails the copy test); the kit's
   Spanish `bodyJobFailedAfterAttempts` removed (the framework test fails).
+
 ## The remaining personal-data moves commit with their events; the suite's database refuses a nested transaction (2026-12-15, `fix/personal-data-moves-alongside`)
 
 safeinsights/sssb#683, #684, #685 and #547.
