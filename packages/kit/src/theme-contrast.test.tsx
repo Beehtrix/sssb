@@ -1,4 +1,6 @@
+import * as Mantine from '@mantine/core'
 import {
+    Autocomplete,
     defaultCssVariablesResolver,
     defaultVariantColorsResolver,
     DEFAULT_THEME,
@@ -8,8 +10,12 @@ import {
     mergeMantineTheme,
     MultiSelect,
     Select,
+    TagsInput,
     type MantineTheme,
 } from '@mantine/core'
+import { readdirSync, readFileSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import path from 'node:path'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
@@ -127,7 +133,7 @@ describe('getTenantTheme: text on filled controls (safeinsights/sssb#458)', () =
         }
     })
 
-    it("gives a select's options the primary's contrast colour where Mantine's stylesheet says white", async () => {
+    it("gives a combobox's options the primary's contrast colour where Mantine's stylesheet says white", async () => {
         deployment.themeTokens = { primaryColor: 'yellow' }
         const host = document.createElement('div')
         document.body.append(host)
@@ -138,16 +144,62 @@ describe('getTenantTheme: text on filled controls (safeinsights/sssb#458)', () =
                 <MantineProvider theme={getTenantTheme('no-such-tenant')}>
                     <Select data={['a', 'b']} defaultValue="a" defaultDropdownOpened comboboxProps={combobox} />
                     <MultiSelect data={['c']} defaultDropdownOpened comboboxProps={combobox} />
+                    <Autocomplete data={['d']} defaultDropdownOpened comboboxProps={combobox} />
+                    <TagsInput data={['e']} defaultDropdownOpened comboboxProps={combobox} />
                 </MantineProvider>,
             ),
         )
         const options = [...host.querySelectorAll<HTMLElement>('[data-combobox-option]')]
-        expect(options.map((option) => option.textContent)).toEqual(['a', 'b', 'c'])
+        expect(options.map((option) => option.textContent)).toEqual(['a', 'b', 'c', 'd', 'e'])
         for (const option of options) {
             expect(option.style.getPropertyValue('--mantine-color-white')).toBe('var(--mantine-primary-color-contrast)')
         }
         await act(async () => root.unmount())
         host.remove()
+    })
+
+    // The theme names the components whose options Mantine paints white on the primary fill. Held to the stylesheet,
+    // so a Mantine upgrade that paints another, or a component that reuses such a class, fails here.
+    it("names every option Mantine's stylesheet paints white on the primary fill", () => {
+        const theme = themeFor('yellow')
+        const css = path.join(
+            path.dirname(createRequire(import.meta.url).resolve('@mantine/core/styles.css')),
+            'styles',
+        )
+        const painted = new Set<string>()
+        for (const file of readdirSync(css).filter((name) => name.endsWith('.css') && !name.endsWith('.layer.css'))) {
+            for (const [, selector, body] of readFileSync(path.join(css, file), 'utf8').matchAll(
+                /([^{}]+)\{([^{}]*)\}/g,
+            )) {
+                if (!/background-color:\s*var\(--mantine-primary-color-filled\)/.test(body!)) continue
+                if (!/(^|[;\s])color:\s*var\(--mantine-color-white\)/.test(body!)) continue
+                for (const [name] of selector!.matchAll(/\bm_[\da-f]+\b/g)) painted.add(name)
+            }
+        }
+        expect(painted.size).toBeGreaterThan(0)
+        const classesOf = (name: string) =>
+            (Mantine as unknown as Record<string, { classes?: Record<string, string> } | undefined>)[name]?.classes
+        const covered = new Set<string>()
+        for (const [name, component] of Object.entries(theme.components)) {
+            const styles = component.styles as Record<string, Record<string, string>>
+            for (const [part, style] of Object.entries(styles)) {
+                const cls = classesOf(name)?.[part]
+                expect(cls, `${name}.${part}`).toBeDefined()
+                expect(style['--mantine-color-white'], `${name}.${part}`).toBe('var(--mantine-primary-color-contrast)')
+                covered.add(cls!)
+            }
+        }
+        expect([...covered].sort()).toEqual([...painted].sort())
+        // Every Mantine component that renders one of those classes is in the theme, or is a compound part of one that
+        // is (`Combobox.Option`), which takes its root's styles.
+        const exports = Mantine as unknown as Record<string, unknown>
+        const parts = new Set(
+            Object.keys(theme.components).flatMap((name) => Object.values(exports[name] as Record<string, unknown>)),
+        )
+        const renderers = Object.keys(exports).filter((name) =>
+            Object.values(classesOf(name) ?? {}).some((cls) => painted.has(cls)),
+        )
+        expect(renderers.filter((name) => !(name in theme.components) && !parts.has(exports[name]))).toEqual([])
     })
 
     it('is plain data, which a server layout can hand to MantineProvider', () => {

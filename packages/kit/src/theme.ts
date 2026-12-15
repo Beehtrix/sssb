@@ -33,14 +33,26 @@ function shiftedDarkEnd(color: 'cyan' | 'teal'): MantineColorsTuple {
 }
 
 /**
- * A select's highlighted option is the one filled control `autoContrast` misses: Mantine's stylesheet paints it the
- * primary fill with `color: var(--mantine-color-white)`. On the option alone, "white" is the primary's contrast colour,
- * which `autoContrast` sets. A style object, not a class, so the theme stays plain data.
+ * The filled controls `autoContrast` misses: Mantine's stylesheet paints a combobox's highlighted option (a select's,
+ * an autocomplete's) and a cascader's active column option the primary fill with `color: var(--mantine-color-white)`.
+ * On those elements alone, "white" is the primary's contrast colour, which `autoContrast` sets. A style object, not a
+ * class, so the theme stays plain data. `theme-contrast.test.tsx` holds this list to Mantine's stylesheet.
  */
-const OPTION_TEXT = { option: { '--mantine-color-white': 'var(--mantine-primary-color-contrast)' } }
+const WHITE_IS_CONTRAST = { '--mantine-color-white': 'var(--mantine-primary-color-contrast)' }
 
-/** Every component that renders Mantine's combobox options, by its theme name. */
-const COMBOBOX_COMPONENTS = ['Combobox', 'Select', 'MultiSelect', 'Autocomplete', 'TagsInput'] as const
+/** Each component that renders those options, by its theme name, and the style names of the options it renders. */
+const PRIMARY_FILLED_OPTIONS: Readonly<Record<string, readonly string[]>> = {
+    Combobox: ['option'],
+    ComboboxPopover: ['option'],
+    Select: ['option'],
+    MultiSelect: ['option'],
+    Autocomplete: ['option'],
+    TagsInput: ['option'],
+    PhoneInput: ['option'],
+    TreeSelect: ['option'],
+    Mentions: ['option'],
+    Cascader: ['option', 'columnOption'],
+}
 
 /**
  * The theme of the tenant `tenantSlug` names, or of no tenant (a signed-out page). Each token is the first of: the
@@ -63,7 +75,12 @@ export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
         autoContrast: true,
         luminanceThreshold: AA_WHITE_TEXT_MAX_LUMINANCE,
         colors: { cyan: shiftedDarkEnd('cyan'), teal: shiftedDarkEnd('teal') },
-        components: Object.fromEntries(COMBOBOX_COMPONENTS.map((name) => [name, { styles: OPTION_TEXT }])),
+        components: Object.fromEntries(
+            Object.entries(PRIMARY_FILLED_OPTIONS).map(([name, parts]) => [
+                name,
+                { styles: Object.fromEntries(parts.map((part) => [part, WHITE_IS_CONTRAST])) },
+            ]),
+        ),
         // Deliberately non-default shape token so a tenant switch is visibly a THEME switch
         // (buttons/cards change roundness, not just hue) and Mantine defaults can't mask a
         // broken seam.
