@@ -699,6 +699,13 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   clears it); an org admin sets the team's through a route of yours that authorizes `update` on the `Org` and calls
   `setOrgTimeZone` (`@sssb/kit/db/org-time-zone`), as `OrgTimeZoneCard` expects. Under a fixed org source the ordinary
   rule admits no one to update the `Org`: authorize on a subject of your own.
+- Each notification kind the app registers has, in every locale, its preferences label and every key its
+  `appNotificationCopy` returns, in the catalog's `appNotifications` namespace. The label is `kind<Name>`, the kind in
+  PascalCase (`ticket.assigned` is `kindTicketAssigned`; `kindLabelKey`, `@sssb/kit/core/notifications`, derives it as
+  the grid does). The conformance suite's `notification-copy` check reads the copy's keys by calling it with a stand-in
+  payload, whose every field reads as the text `sample` and compares equal to nothing, so name the keys without
+  branching on the payload where you can: a copy that picks a key by a value (`p.status === 'failed'`) is checked for
+  the branch the stand-in takes, and the other branches are your own tests'. A copy that throws for it fails the check.
 - SSSB's screens offer only what the app uses. The notification preferences grid (`NotificationPrefsSection`) offers
   the channels the app delivers on, which the notifications seam's optional `notificationChannels` export declares
   (`export const notificationChannels: readonly NotificationChannel[] = ['in_app', 'email']`; every channel without

@@ -410,7 +410,7 @@ SSSB's own tests run against a seam of the framework's own in SSSB's repository 
 against your app's world.
 
 What does run against your app is the conformance suite, `@sssb/kit/testing` — the authorization scan of
-your route tree, the i18n partition/parity checks, the pglite RLS suite, migration order, the app's named roles, the
+your route tree, the i18n partition/parity checks, each notification kind's label and copy, the pglite RLS suite, migration order, the app's named roles, the
 demo-presets check, the seam map and the stream-failure check — which your app runs from its own tree: `apps/<app>/src/sssb.conformance.test.ts` calls
 `conformanceSuite({ appDir, optOut })`, against your catalog, your tables, your routes and your presets. Leaving a
 check out takes a named opt-out with a reason (the check ids are in `@sssb/kit/testing/checks.json`); a typo in one

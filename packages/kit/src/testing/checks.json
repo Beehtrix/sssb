@@ -113,6 +113,15 @@
             ]
         },
         {
+            "id": "notification-copy",
+            "runner": "unit",
+            "title": "each app notification kind has its preferences label and its copy in every locale",
+            "tests": [
+                "every app notification kind's preferences label is in every locale",
+                "every key an app notification kind's copy names is in every locale"
+            ]
+        },
+        {
             "id": "personal-data",
             "runner": "unit",
             "title": "personal data: every app table is classified, erasing each sample person in a throwaway database leaves nothing of them, and each one's copy of their data holds what names them",

@@ -18,7 +18,9 @@ register:
    `appNotificationCopy` (composed from payload fields). The keys it returns resolve in the APP catalog's
    `appNotifications` namespace (`notificationCopy` stamps the namespace, so app copy never goes near SSSB's
    catalog). Add the keys to BOTH `messages/en.json` and `messages/es.json`, and list the namespace in
-   `APP_NAMESPACES` (`src/app-config/messages.ts`) if it is not there yet.
+   `APP_NAMESPACES` (`src/app-config/messages.ts`) if it is not there yet. The conformance suite's
+   `notification-copy` check fails a kind whose copy names a key a locale lacks: it calls the copy with a stand-in
+   payload, so name the keys without branching on the payload's values where you can, and test any branch you keep.
 2. **Produce** it at the mutation choke point that causes it: call the framework's notify helper
    (`@sssb/kit/server-lib/notify`) after your route's write commits. Pick the recipient shape deliberately:
    `notifyAdmins` for a team's managers, `notifyMember` for one named person (exclude the actor, so acting on
@@ -26,10 +28,10 @@ register:
    `ticket.assigned` with `notifyMember` in `applyTicketChanges`
    (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/domain/ticket-changes.ts`), which its ticket
    route (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/app/api/tickets/[id]/route.ts`) calls.
-3. **Prefs ride free**: every registered kind appears in notification preferences (`NOTIFICATION_KINDS` composes
-   framework ∪ app), with no extra wiring, wherever the app shows preferences. The grid labels its row with the
-   app catalog's `appNotifications.kind<Name>`, the kind in PascalCase (`ticket.assigned` is `kindTicketAssigned`):
-   add it to both catalogs too, or the row shows the key.
+3. **Prefs need one label**: every registered kind appears in notification preferences (`NOTIFICATION_KINDS`
+   composes framework ∪ app) wherever the app shows preferences. The grid labels its row with the app catalog's
+   `appNotifications.kind<Name>`, the kind in PascalCase (`ticket.assigned` is `kindTicketAssigned`): add it to both
+   catalogs too. The `notification-copy` check fails a kind without it.
 4. **Test**: assert produce → fan-out (the reference app's
    `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/app-config/notifications.test.ts`). That test
    is the server's proof: a generated app's page frame has no bell (`src/components/app-frame.tsx` renders none, and
