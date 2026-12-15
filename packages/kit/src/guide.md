@@ -259,6 +259,15 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `people/`, `acceptances/`, the id segment named `[id]`) and show `PersonalDataRequestsScreen` and
   `PersonalDataHeldNoticeScreen` (reached from the notice by `NotificationBell`'s `hrefFor`) from your own pages.
   SSSB's demonstration app mounts them; the generated app does not.
+- An operator erases a person the identity provider does not hold (an invitee who never signed up, an outside sender
+  of inbound mail, an account deleted at the provider directly) with `eraseWithoutAccountPOST`, mounted at
+  `people/erase-without-account/` beside the others: by the address, or the id the app's rows hold them by, and a
+  reason from `PERSONAL_DATA_NO_ACCOUNT_REASONS` (`@sssb/kit/core/personal-data-view`), which the request's first event
+  records. Pass the screen `onRequestEraseWithoutAccount` and it offers this when a search finds nobody. It is refused
+  (409) where the provider holds the person: erase them by their account. The erasure runs as any other, held first,
+  but asks the provider nothing about a person it does not hold beyond revoking their address's invitations. Whether
+  the address is the person's who asked is for the operator to establish first, outside the app; only operators may
+  do this, never a team admin.
   The copy's ready email links to `/<locale>/profile` (`personalDataPagePath`), and carries no
   link where the server has no `PUBLIC_ORIGIN`: set it. The scheduled tick makes the copy and runs the erasure, so a
   deployment with no tick answers requests and never carries them out. SSSB's recipe on personal data, in its

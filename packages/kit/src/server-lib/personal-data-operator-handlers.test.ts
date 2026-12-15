@@ -32,6 +32,7 @@ const h = vi.hoisted(() => ({
     pauseRequest: vi.fn(),
     requestExport: vi.fn(),
     requestErasure: vi.fn(),
+    requestErasureWithoutAccount: vi.fn(),
 }))
 // The erasure log the deployment keeps, or null where it keeps none (no storage).
 const erasureLog = vi.hoisted((): { current: unknown } => ({ current: null }))
@@ -65,6 +66,7 @@ vi.mock('./personal-data', async (importOriginal) => ({
     pauseRequest: h.pauseRequest,
     requestExport: h.requestExport,
     requestErasure: h.requestErasure,
+    requestErasureWithoutAccount: h.requestErasureWithoutAccount,
     findErasedPseudonyms: h.findErasedPseudonyms,
 }))
 const handlers = await import('./personal-data-operator-handlers')
@@ -72,6 +74,7 @@ const {
     approveErasurePOST,
     copyForPersonPOST,
     eraseForPersonPOST,
+    eraseWithoutAccountPOST,
     findAcceptancesPOST,
     findPersonPOST,
     heldNoticeGET,
@@ -136,6 +139,8 @@ const pause = (reason: unknown = 'handover', id = ID) =>
 const find = (email: unknown = 'other@example.test') => findPersonPOST(post('/api/x/find', { email }))
 const copyFor = (userId: unknown = 'fixture-other') => copyForPersonPOST(post('/api/x/people/export', { userId }))
 const eraseFor = (userId: unknown = 'fixture-other') => eraseForPersonPOST(post('/api/x/people/erase', { userId }))
+const eraseWithout = (body: unknown = { email: 'outside@example.test', reason: 'inbound-sender' }) =>
+    eraseWithoutAccountPOST(post('/api/x/people/erase-without-account', body))
 const acceptances = (email: unknown = 'other@example.test') =>
     findAcceptancesPOST(post('/api/x/acceptances', { email }))
 
@@ -149,6 +154,7 @@ const nothingDone = () => {
         h.pauseRequest,
         h.requestExport,
         h.requestErasure,
+        h.requestErasureWithoutAccount,
         h.findErasedPseudonyms,
     ]) {
         expect(fn).not.toHaveBeenCalled()
@@ -181,6 +187,7 @@ beforeEach(() => {
     h.pauseRequest.mockResolvedValue({ id: ID, state: 'paused' })
     h.requestExport.mockResolvedValue({ request: { id: ID, state: 'requested' }, created: true })
     h.requestErasure.mockResolvedValue({ request: { id: ID, state: 'held' }, created: true })
+    h.requestErasureWithoutAccount.mockResolvedValue({ request: { id: ID, state: 'held' }, created: true })
 })
 
 describe('openRequestsGET: the operators’ list', () => {
@@ -419,6 +426,7 @@ describe('the operators’ lookups and starts', () => {
         ['findAcceptancesPOST', () => acceptances()],
         ['copyForPersonPOST', () => copyFor('fixture-other')],
         ['eraseForPersonPOST', () => eraseFor('fixture-other')],
+        ['eraseWithoutAccountPOST', () => eraseWithout()],
     ])('%s is the operators’ alone: a member and a team admin are refused (403)', async (_n, run) => {
         erasureLog.current = { storage: {}, key: async () => 'k' }
         for (const someone of [MEMBER, TEAM_ADMIN]) {
@@ -457,6 +465,7 @@ const ALL: [string, () => Promise<Response>, number][] = [
     ['resumeErasurePOST', () => resume(), 403],
     ['copyForPersonPOST', () => copyFor(), 403],
     ['eraseForPersonPOST', () => eraseFor(), 403],
+    ['eraseWithoutAccountPOST', () => eraseWithout(), 403],
     ['findAcceptancesPOST', () => acceptances(), 403],
 ]
 
@@ -525,6 +534,7 @@ describe('a handler mounted under another verb refuses with 405', () => {
         ['resumeErasurePOST', (m: string) => resumeErasurePOST(get('/api/x', m, FOREIGN), params(ID))],
         ['copyForPersonPOST', (m: string) => copyForPersonPOST(get('/api/x', m, FOREIGN))],
         ['eraseForPersonPOST', (m: string) => eraseForPersonPOST(get('/api/x', m, FOREIGN))],
+        ['eraseWithoutAccountPOST', (m: string) => eraseWithoutAccountPOST(get('/api/x', m, FOREIGN))],
         ['findAcceptancesPOST', (m: string) => findAcceptancesPOST(get('/api/x', m, FOREIGN))],
     ])('%s, handed a GET or a HEAD from another site', async (_name, run) => {
         for (const method of ['GET', 'HEAD']) {
@@ -534,5 +544,44 @@ describe('a handler mounted under another verb refuses with 405', () => {
         }
         expect(h.requireUser).not.toHaveBeenCalled()
         nothingDone()
+    })
+})
+
+// An operator erases a person the identity provider does not hold (safeinsights/sssb#400).
+describe('eraseWithoutAccountPOST', () => {
+    it('opens it for an operator, by address or by id, with the reason', async () => {
+        expect((await eraseWithout()).status).toBe(200)
+        expect(h.requestErasureWithoutAccount).toHaveBeenLastCalledWith(
+            expect.anything(),
+            expect.objectContaining({
+                emails: ['outside@example.test'],
+                reason: 'inbound-sender',
+                actor: expect.objectContaining({ userId: OPERATOR.id }),
+                orgId: 'org-steward',
+            }),
+        )
+        expect((await eraseWithout({ userId: ' fixture-gone ', reason: 'account-deleted' })).status).toBe(200)
+        expect(h.requestErasureWithoutAccount).toHaveBeenLastCalledWith(
+            expect.anything(),
+            expect.objectContaining({ emails: [], subjectUserId: 'fixture-gone', reason: 'account-deleted' }),
+        )
+    })
+
+    it.each([
+        ['no reason', { email: 'outside@example.test' }],
+        ['a reason not on the list', { email: 'outside@example.test', reason: 'because' }],
+        ['nothing to erase by', { reason: 'other' }],
+        ['an address that is not one', { email: 'outside', reason: 'other' }],
+        ['an id that is not text', { userId: 7, reason: 'other' }],
+    ])('answers 400 to %s, and opens nothing', async (_n, body) => {
+        expect((await eraseWithout(body)).status).toBe(400)
+        expect(h.requestErasureWithoutAccount).not.toHaveBeenCalled()
+    })
+
+    it('answers 409 where the provider holds the person, or two accounts share the address', async () => {
+        h.requestErasureWithoutAccount.mockRejectedValueOnce(new PreconditionFailedError('held'))
+        expect(await shape(await eraseWithout())).toEqual({ status: 409, body: JSON.stringify({ error: 'conflict' }) })
+        h.requestErasureWithoutAccount.mockRejectedValueOnce(new AmbiguousAccountError())
+        expect(await shape(await eraseWithout())).toEqual({ status: 409, body: JSON.stringify({ error: 'ambiguous' }) })
     })
 })

@@ -16356,3 +16356,34 @@ the most I/O, crossed its limit.
     - Rejected: keeping a longer per-test timeout. The test was not near its limit on any green run; the I/O was the
       exposure, not the limit.
     - Rejected: a batch method on the fake adapter. It ships, and nothing but this test needs one.
+
+## An operator erases a person the identity provider does not hold (2026-12-15, `feat/erase-person-without-account`)
+
+safeinsights/sssb#400, which the maintainer accepted on 2026-12-15. The open questions decided conservatively.
+
+- **`requestErasureWithoutAccount`, a function of its own**, beside `requestErasure`, rather than a flag on it: the
+  normal path keeps refusing a person the provider cannot find, so a mistyped id never silently becomes a stand-in. It
+  opens the erasure by the addresses given (and an id, where the operator knows the one the app's rows hold, for an
+  account deleted at the provider), held for `holdDays` like any operator's, its `-requested` event (`account: 'none'`
+  and the reason) committed with it. Refused (409) where the provider holds an account in the tenant for the id or any
+  address: that person is erased by their account, which also takes every address the account has.
+- **A stand-in id, `no-account-<uuid>`, where no id is given**, as the replay's `replay-<token>`. The run never asks the
+  provider about such an id: no team removal, no account lookup or deletion (`-erased` records `account: absent`). It
+  still revokes each address's invitations in every team, since a pending invitee's invitation is the provider's copy of
+  them. An id the operator gives goes through the run as usual, and the port answers for an id it does not hold (no
+  teams, `absent`).
+    - Rejected: skipping step 3 entirely, as the replay does. The invitee's invitation would stay at the provider.
+    - Rejected: a column marking the request. The prefix is enough (provider ids never take it: Clerk's start with
+      `user_`), and a migration for it would add a step to every adopter's upgrade.
+- **Converges** on an open erasure of the same id, or (without one) one that already holds any of the addresses, so a
+  second click or a second operator opens nothing more. Read from the tenant's open requests, at most 1000, in
+  TypeScript: an array overlap in SQL is engine SQL, which the database family's fence keeps out.
+- **The reason is a code**, from `PERSONAL_DATA_NO_ACCOUNT_REASONS` on the route and the screen (`invitee`,
+  `inbound-sender`, `account-deleted`, `other`), any short code in the service, as a pause's reason is. Rejected: free
+  text, which an audit row's detail must never hold (it could name the person).
+- **Operators only.** The route authorizes `approve` on a request, which only `manageAll` holds. Rejected for now: a
+  team admin's path for their own team's inbound senders, which would need a scoping of whose address a team may erase.
+- **Whether the address is the requester's** is the operator's to establish, outside the app; the guide says so.
+- **The screen offers it only where the glue passes `onRequestEraseWithoutAccount`**, an optional prop, so an app (and
+  the static demo, which does not pass it) changes nothing until it mounts the route. The showcase mounts it; the
+  generated app does not mount the operators' handlers at all.

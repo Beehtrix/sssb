@@ -213,6 +213,7 @@ function FindPerson({
                                 )
                                 setConfirmingNoAccount(false)
                             }}
+                            comboboxProps={{ withinPortal: false }}
                             data-testid="personal-data-find-no-account-reason"
                         />
                         {confirmingNoAccount && noAccountReason !== null ? (
