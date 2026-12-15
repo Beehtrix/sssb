@@ -15707,3 +15707,58 @@ Decisions:
   since a route's test may not name the raw database handle.
 - **Action `required`**: an app whose operator named a key since 0.26.0 passes the option on that caller's routes in the
   same upgrade, or the caller gets a 401 from then on.
+
+## A tour's light waits out a closing dialog, and a Back replay looks again at the page's next change (2026-12-14, `fix/tour-replay-polls`)
+
+safeinsights/sssb#767 and #768. An app reported a miss on Back with the engine's 60 ms polls shortened by a test shim
+(5 ms: 5 of 5 runs; 20 ms: 1 of 2; 60 ms: 0 of 2), and that Back's replay spent most of its time on those polls.
+
+- **#767's cause is the light's covered check, not an action.** With "Show tour problems" on, the miss read
+  `Not found (spotlight): [data-testid="…"] (covered)`, on the step Back returned to. That app's step before it closed a
+  Mantine Modal in its Next; the Modal's content left the page about 230 ms after the press, at every poll length. The
+  light judged the target once, as soon as its hole was up, and called it covered while the overlay was still fading out.
+  At 60 ms, the engine's polls on the way made the replay slower than that exit; shorter, the light arrived inside it.
+  The showcase does not reproduce it end to end (its tours close no dialog): every `setTimeout(…, 60)` shimmed to 5 ms
+  and to 1 ms, Back from every step of both tours, three runs, found nothing. A unit test reproduces the condition
+  itself (a cover that lifts 250 ms later), red at bf6b8dde and green with the fix.
+- **The fix: the light looks again every frame, `COVERED_LOOKS_MS` (1.5 s) at most,** before it reports `covered`, and
+  settles once the target shows. A cover the reveal named (the tour bar, an app's fixed header or footer) is the
+  layout's and stays a one-look judgement. `lightSettleCapMs` grows by the same 1.5 s, so a light-first step's script
+  waits for a light that is waiting out a cover. At a viewer's speed nothing on screen changes: the light was already up
+  over the covered target, and only the miss comes later or not at all.
+    - Rejected: making a replay wait for the page to be at rest before each step (no mutation for a while). That is a wait
+      for time again, and it would slow every Back to protect one check.
+    - Rejected: my first reading, before the report's detail, that an action found its target before it could take the
+      action (disabled, read-only, replaced) and acted on it silently. The app's trace showed every action landed, so
+      nothing was built for it.
+- **A miss names its step and action in `data-miss-list`,** beside the bar's `data-step-misses` and the report's
+  `data-misses`: one line per miss, `step 6: spotlight [data-testid="row"] (covered)`, whatever the problems switch says.
+  The app had a count and nothing else until it turned the switch on.
+    - Rejected: the step in the shown miss text. That changes what an author sees in both catalogs for something only a
+      failing spec needs.
+    - Rejected: rendering the miss lines always, hidden. An attribute is inert by construction: no box, nothing for
+      assistive technology.
+- **No test-only setting of the poll intervals.** The poll's length was what exposed the miss, not its cause, so the test
+  sets up the cause directly; and since #768 a replay no longer waits on the polls at all, so every Back the showcase's
+  specs make runs at the speed that exposed it. Rejected: an exported setter in `driver.ts` for tests, which would be
+  one more thing in the shipped source for a condition no longer reachable.
+- **#768: during a replay, a wait ends at the page's next change** (`nextLook` in `driver.ts`): a `MutationObserver` on
+  the document, or the read being waited for settling, with the 60 ms poll as the backstop for what no mutation shows
+  (a host's people, which live outside the page). It serves the driver's waits for a target and a text, `withinDeadline`
+  (so `nextCommit`, which paid a whole poll for a commit already made, on every replayed step), `waitUntil` and Next's
+  wait for a fast-forwarded script. Each look's observer is let go as it ends, and every look ends by the poll at the
+  latest, so nothing is left observing after Exit or a derail.
+    - At a viewer's speed every wait is the 60 ms poll, as before. Rejected: waking on changes there too. A cursor that
+      sets off up to 60 ms sooner, and a card that arrives sooner, change what a viewer sees, and nothing asked for it.
+    - Left as they are: the light's own 60 ms search for its target (no light is lit during a replay), a stage card's
+      250 ms looks (each is a request on a server host), and the reveal's looks at a covered target (400 ms, a scroll
+      settling).
+    - A replay is told by the speed it sets (`driverSpeed()` below 0.01, the threshold #670 already types at once under).
+- **Measured** on a 10-core Mac, the showcase's static demo, the ticket tour (15 steps): Back from step 15, five times in
+  each of three runs. Before 7,364 to 7,385 ms (median 7,376); after 4,349 to 4,381 ms (median 4,363). About 3.5 s of
+  what is left is step 9 waiting for the bundle analyzer to finish its job, which the world runs in real time. The
+  static tour specs (`tours.spec.ts` and every `tour-*.spec.ts`) passed 153 of 153 at `--repeat-each=3`, four workers.
+- **#747 stays open.** With `tour-cards.spec.ts` checking misses at 390 by 844, it walked clean with and without this fix
+  (4 of 4 each), so the phone-width miss does not reproduce on this base and the fix proves nothing about it.
+- **Sizes.** The showcase's demo 1,160,570 of 1,194,000 (was 1,159,982, +588); the starter's 970,343 of 1,070,000,
+  unchanged (it has no tours). Both budgets stand.
