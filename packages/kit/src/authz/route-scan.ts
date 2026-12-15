@@ -2129,6 +2129,8 @@ class Reach {
      * call hands it (`localCallInput`), rather than taking every parameter of the function for input.
      */
     private followLocalCalls = false
+    /** How many calls and callbacks the org being judged has been read through (ACTOR_STEPS). */
+    private orgSteps = 0
 
     private readonly src: Source
     private readonly authorizeModules: readonly string[]
@@ -2495,8 +2497,12 @@ class Reach {
         if (why !== undefined) return `${where}: ${why}`
         // The session form, `authorize(user, activeOrgId, action, subject)`: the person is judged with their session's
         // role in the org it is handed, so that org is the session's too (the header's "WHOSE ORG").
-        if (node.arguments.length === 4) {
-            const org = this.orgRefusal(node.arguments[1]!)
+        // With a spread after it (`authorize(user, org, ...rest)`), the second argument may be the org too, so it is judged
+        // as one. One the spread hides (`authorize(user, ...rest)`) is out of sight here; the kit refuses it when it runs.
+        const args = node.arguments ?? []
+        const spreadAfter = args.slice(2).some((argument) => ts.isSpreadElement(argument))
+        if (args.length >= 2 && (args.length === 4 || spreadAfter) && !(spreadAfter && ts.isSpreadElement(args[1]!))) {
+            const org = this.orgRefusal(args[1]!)
             if (org !== undefined) return `${where}: ${org}`
         }
         return undefined
@@ -2512,6 +2518,7 @@ class Reach {
         if (ts.isSpreadElement(org)) return 'its org is spread, so it is out of sight'
         const saved = this.followLocalCalls
         this.followLocalCalls = true
+        this.orgSteps = 0
         let input: string | undefined
         try {
             input = this.clientInput(org, new Set())
@@ -2951,6 +2958,18 @@ class Reach {
                     return
                 }
             }
+            // `orgs.find((o) => …)`, `db.withTenant(id, (trx) => …)`: a callback's parameters hold what the call it is
+            // handed gives it, and that call's callee and other arguments are read where they stand, so only its body
+            // is read here, its parameters bound to nothing of the request (only while an org is judged).
+            if (
+                this.followLocalCalls &&
+                isFunctionLiteral(n) &&
+                ts.isCallExpression(n.parent) &&
+                n.parent.arguments.some((argument) => argument === n)
+            ) {
+                found = this.boundFunctionInput(n, seen)
+                return
+            }
             if (ts.isIdentifier(n) && isReference(n) && this.suppliesInput(n, seen)) {
                 found = n.text
                 return
@@ -2980,6 +2999,17 @@ class Reach {
         }
         // Already being read, under bindings of its own: out of sight here, so taken for input.
         if (this.resolving.has(fn) || seen.has(fn)) return `${this.snippet(call.expression)}(…)`
+        return this.boundFunctionInput(fn, seen)
+    }
+
+    /**
+     * The first name `fn` (its parameters' defaults and its body) brings in from the request, with every parameter
+     * bound to nothing of the request: for a call or a callback whose arguments are read elsewhere. Past ACTOR_STEPS
+     * functions read for one org, taken for input, so no shape of the file can run the scan out of time.
+     */
+    private boundFunctionInput(fn: ts.FunctionLikeDeclaration, seen: Set<ts.Node>): string | undefined {
+        if (++this.orgSteps > ACTOR_STEPS) return 'more calls than the scan follows'
+        if (this.resolving.has(fn) || seen.has(fn)) return `${this.snippet(fn)}`
         const saved = fn.parameters.map((parameter): [ts.ParameterDeclaration, boolean, string | undefined] => [
             parameter,
             this.bound.has(parameter),
@@ -2989,7 +3019,12 @@ class Reach {
         this.resolving.add(fn)
         seen.add(fn)
         try {
-            return this.clientInput(fn, seen)
+            // Its parts, not the function itself, which as a callback would be read here again.
+            for (const parameter of fn.parameters) {
+                const input = parameter.initializer && this.clientInput(parameter.initializer, seen)
+                if (input) return input
+            }
+            return fn.body === undefined ? undefined : this.clientInput(fn.body, seen)
         } finally {
             seen.delete(fn)
             this.resolving.delete(fn)

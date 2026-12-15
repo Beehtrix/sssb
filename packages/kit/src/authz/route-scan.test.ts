@@ -6413,6 +6413,47 @@ describe('whose org a session authorize call is handed', () => {
             body: `${USER} const args = ['depot'] as const; authorize(user, ...args, 'delete', { type: 'Item', orgId: 'depot' })`,
             expect: 'open',
         },
+        {
+            name: "the body's org with the rest spread after it",
+            body:
+                `${USER} const body = await request.json(); ` +
+                "const rest = ['delete', { type: 'Item', orgId: body.orgId }] as const; authorize(user, body.orgId, ...rest)",
+            expect: 'open',
+        },
+        {
+            name: "the session's slug with the rest spread after it",
+            body: `${USER} const rest = ['delete', { type: 'Item', orgId: user.orgSlug }] as const; authorize(user, user.orgSlug, ...rest)`,
+            expect: 'authorized',
+        },
+        // A callback's parameter holds what the call it is handed gives it (round-1 review): not request input.
+        {
+            name: "the session's own org found in its list of orgs by a callback",
+            body:
+                'const user = await auth.requireUser(); const mine = (await auth.listMyOrgs()).find((o) => o.slug === user.orgSlug)!; ' +
+                ITEM('mine.slug'),
+            expect: 'authorized',
+        },
+        {
+            name: 'a scope a helper of this file resolves, with a withTenant callback beside it',
+            prelude:
+                'async function scopeOf(u: { tenantSlug: string; orgSlug: string }) {\n' +
+                '    const tenantId = (await tenantIdForSlug(db, u.tenantSlug))!\n' +
+                '    const orgId = (await orgIdForSlug(db, tenantId, u.orgSlug))!\n' +
+                '    const n = await db.withTenant(tenantId, async (trx: never) => String(trx))\n' +
+                '    return { orgId, n }\n}\n',
+            body: `const user = await auth.requireUser(); const scope = await scopeOf(user); ${ITEM('scope.orgId')}`,
+            expect: 'authorized',
+        },
+        {
+            name: "an org a callback picks out of the request's body",
+            body: `${USER} const body = await request.json(); const org = [user.orgSlug].map(() => body.orgId)[0]; ${ITEM('org')}`,
+            expect: 'open',
+        },
+        {
+            name: 'an org found by a callback in a list the body supplied',
+            body: `${USER} const body = await request.json(); const org = (body.orgs as string[]).find((o) => o.length > 0)!; ${ITEM('org')}`,
+            expect: 'open',
+        },
     ]
 
     it.each(cases)('$name: $expect', ({ body, prelude = '', expect: want }) => {

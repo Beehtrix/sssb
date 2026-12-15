@@ -186,6 +186,12 @@ describe("the org is the session's active org (safeinsights/sssb#377)", () => {
         expect(() => authorize(admin, staffOrgSlug, 'manage', foreign)).toThrow("not the session's active org")
     })
 
+    test("refuses a slug that is also the id of another org's row (a slug is free text)", () => {
+        noteOrgRow({ id: 'team-z', tenantId: 'tenant-a-row', slug: 'team-y' })
+        const z = user({ role: 'admin', orgSlug: 'team-z' })
+        expect(() => authorize(z, 'team-z', 'manage', { type: 'Membership', orgId: 'team-z' })).toThrow(ForbiddenError)
+    })
+
     test('a person in no org is judged only in no org', () => {
         const memberless = user({ role: 'none', orgSlug: '' })
         expect(() => abilityActorFromUser(memberless, 'org-a')).toThrow(ForbiddenError)

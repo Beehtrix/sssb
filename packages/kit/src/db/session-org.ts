@@ -35,10 +35,10 @@ export function noteTenantRow(row: { id: string; slug: string }): void {
  * tenant. A person in no org (`orgSlug` '') is matched only by '', which the ability layer never reads as an org.
  */
 export function isSessionOrg(user: { orgSlug: string; tenantSlug: string }, org: string): boolean {
-    if (org === user.orgSlug) return true
-    if (user.orgSlug === '') return false
     const row = orgs.get(org)
-    if (row === undefined || row.slug !== user.orgSlug) return false
+    // The slug itself, unless it is also the id of a row of another org (a slug is free text).
+    if (org === user.orgSlug) return row === undefined || row.slug === user.orgSlug
+    if (user.orgSlug === '' || row === undefined || row.slug !== user.orgSlug) return false
     const tenantId = tenants.get(user.tenantSlug)
     return tenantId !== undefined && tenantId === row.tenantId
 }
