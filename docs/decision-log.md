@@ -16422,6 +16422,7 @@ text[], text, text)`), and then on its proof**: coverage returns those it let th
 - **No migrate-time check.** `refuseUnordinaryAppUser` reads ownership, not the coverage check's catalog reading, and
   a REVOKE belongs in the migration that defines the function; the conformance suite and the contract runner are where
   coverage fails an app already.
+
 ## Outbound webhooks reach only public addresses (2026-12-15, `fix/webhook-ssrf-private-addresses`)
 
 safeinsights/sssb#330. Corrects "SSRF posture: accept-with-note at template level" (2026-07-23), whose reason was false
