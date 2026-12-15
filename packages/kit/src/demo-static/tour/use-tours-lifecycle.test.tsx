@@ -1180,6 +1180,28 @@ describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () =
         }
     })
 
+    it('sets no state after an entry it cut short by unmounting ends (#785)', async () => {
+        // The path the issue's stack names: the entry's own end (`clear` in its `finally`), not the wait for an unload.
+        const errors: unknown[] = []
+        const onError = (error: unknown) => errors.push(error)
+        process.on('unhandledRejection', onError)
+        cleanups.push(() => process.off('unhandledRejection', onError))
+        const mounted = await mount()
+        await start(mounted, 'advance-leaving')
+        await until(() => step() === '1' && !driver.isDriving())
+        await press('tour-next')
+        await until(() => step() === '2')
+        mounted.unmount()
+        vi.stubGlobal('window', undefined)
+        try {
+            await new Promise((resolve) => setTimeout(resolve, 3_000))
+        } finally {
+            vi.unstubAllGlobals()
+        }
+        await new Promise((resolve) => setTimeout(resolve, 50))
+        expect(errors).toEqual([])
+    }, 30_000)
+
     it('goes on after a link the app takes over, which stays in the page', async () => {
         const mounted = await mount()
         await act(async () => {

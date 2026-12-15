@@ -927,8 +927,11 @@ export function useTours(
      * (safeinsights/sssb#760).
      */
     const lateAdvanceRef = useRef<{ idx: number } | null>(null)
-    /** Whether the engine is mounted: a wait for an unload is never set up after it is gone (safeinsights/sssb#785). */
-    const unloadWaitsOpenRef = useRef(false)
+    /**
+     * Whether the engine is mounted: what ends after it is gone (an entry cut short, a wait for an unload) sets no state
+     * (safeinsights/sssb#785).
+     */
+    const engineMountedRef = useRef(false)
     /** The waits for a page to unload (`afterUnloadWait`): let go when the engine unmounts (safeinsights/sssb#785). */
     const unloadWaitsRef = useRef(new Set<number>())
     const [spotlight, setSpotlight] = useState<string | null>(null)
@@ -1050,7 +1053,7 @@ export function useTours(
      * gone by then (safeinsights/sssb#785).
      */
     const afterUnloadWait = (then: () => void) => {
-        if (!unloadWaitsOpenRef.current) return
+        if (!engineMountedRef.current) return
         const wait = window.setTimeout(() => {
             unloadWaitsRef.current.delete(wait)
             then()
@@ -1652,7 +1655,9 @@ export function useTours(
             })
             // The entry is over, run or abandoned; a later step's own entry is not this one's to clear.
             .finally(() => {
-                const clear = () => setEntering((current) => (current === token ? null : current))
+                const clear = () => {
+                    if (engineMountedRef.current) setEntering((current) => (current === token ? null : current))
+                }
                 // A press's document that never comes (a declined `beforeunload`, a 204, a download) leaves this one
                 // in place: it is at rest after all, once the wait for an unload has run out.
                 if (leavingRef.current === token) afterUnloadWait(clear)
@@ -2389,7 +2394,7 @@ export function useTours(
             resumeAt(marker)
         }
         const unloadWaits = unloadWaitsRef.current
-        unloadWaitsOpenRef.current = true
+        engineMountedRef.current = true
         return () => {
             // Unmounted: nothing this engine started may drive again. The resume marker stays, so the engine that
             // mounts next (a remounted host) resumes the step.
@@ -2409,7 +2414,7 @@ export function useTours(
             // idled must not take the speed from the one driving now).
             if (held) restoreSpeed()
             // A wait for this page to unload sets state when it ends: it ends with the engine instead.
-            unloadWaitsOpenRef.current = false
+            engineMountedRef.current = false
             for (const wait of unloadWaits) window.clearTimeout(wait)
             unloadWaits.clear()
         }

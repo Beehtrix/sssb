@@ -2,7 +2,7 @@ import { MantineProvider } from '@mantine/core'
 import { NextIntlClientProvider } from 'next-intl'
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { MailItem } from '../../components/simulator/mail-app'
 import enFramework from '../../i18n/messages/en.json'
 import { emailFrameDocument, emailText, TourEmailCard } from './email-card'
@@ -149,13 +149,31 @@ describe('TourEmailCard', () => {
         await report(window, { nonce, width: 300, client: 300, height: 2400 })
         expect(box.style.flex).toBe('1 0 160px')
         await report(frame.contentWindow, { nonce, width: 300, client: 300, height: 'tall' })
-        await report(frame.contentWindow, { nonce, width: 300, client: 300, height: 30_000 })
         // Another document in the frame (one it navigated to, or the email before) does not know this one's nonce.
         await report(frame.contentWindow, { nonce: 'f'.repeat(32), width: 300, client: 300, height: 2400 })
         await report(frame.contentWindow, { width: 300, client: 300, height: 2400 })
         expect(box.style.flex).toBe('1 0 160px')
         await report(frame.contentWindow, { nonce, width: 300, client: 300, height: 2400 })
         expect(box.style.flex).toBe('1 0 2400px')
+        // A body past the largest size is taken at it.
+        await report(frame.contentWindow, { nonce, width: 300, client: 300, height: 30_000 })
+        expect(box.style.flex).toBe('1 0 20000px')
+    })
+
+    it('frames an email it cannot check as it came, with no script at all (#761)', async () => {
+        // The check reads the frame's document with a parse of its own; where that parse fails or still finds a refresh or
+        // a `<noscript>`, nothing of the card's runs in the frame, and the email's own scripts stay off, as before.
+        const parse = vi.spyOn(DOMParser.prototype, 'parseFromString').mockImplementation(() => {
+            throw new Error('no parse')
+        })
+        try {
+            await render({ email: { ...EMAIL, html: '<p>Hi there</p>' } })
+            const frame = byTestId('tour-stage-email-body') as HTMLIFrameElement
+            expect(frame.getAttribute('sandbox')).toBe('')
+            expect(frame.getAttribute('srcdoc')).toBe('<p>Hi there</p>')
+        } finally {
+            parse.mockRestore()
+        }
     })
 })
 
@@ -178,12 +196,25 @@ describe("the email's frame document (#761)", () => {
     it('drops a refresh, which a frame that runs scripts would follow, and frames anything else as it came', () => {
         const refreshing =
             '<!DOCTYPE html><html><head><META HTTP-EQUIV=" Refresh " content="0;url=https://elsewhere.example.test/"></head><body><p>Hi</p></body></html>'
-        const framed = emailFrameDocument(refreshing, 'n')
+        const framed = emailFrameDocument(refreshing, 'n')!
         expect(framed.toLowerCase()).not.toContain('refresh')
         expect(framed.startsWith('<!DOCTYPE html><meta')).toBe(true)
         expect(framed).toContain('<p>Hi</p>')
         const plain = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><p>Hi</p></body></html>'
-        expect(emailFrameDocument(plain, 'n').endsWith(plain.slice('<!DOCTYPE html>'.length))).toBe(true)
+        expect(emailFrameDocument(plain, 'n')!.endsWith(plain.slice('<!DOCTYPE html>'.length))).toBe(true)
+    })
+
+    it("keeps a `<noscript>`'s content and drops the element, so no refresh can hide inside it", () => {
+        // Read with scripts off, the refresh is in a comment; read with them on (the frame), `<noscript>` would be text
+        // up to its first end tag, and the refresh after it live.
+        const hiding =
+            '<p>Hi</p><noscript><!--</noscript><meta http-equiv="refresh" content="0;url=https://elsewhere.example.test/">--></noscript><noscript><p>Shown</p></noscript>'
+        const framed = emailFrameDocument(hiding, 'n')
+        expect(framed).not.toBeNull()
+        expect(framed!.toLowerCase()).not.toContain('<noscript')
+        expect(framed).toContain('<p>Shown</p>')
+        const parsed = new DOMParser().parseFromString(framed!, 'text/html')
+        expect(parsed.querySelectorAll('meta[http-equiv="refresh"], noscript')).toHaveLength(0)
     })
 })
 
