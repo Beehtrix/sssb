@@ -6,6 +6,7 @@ import { setDriverSpeed } from './pace'
 import {
     holePath,
     isCovered,
+    judgeLooks,
     lightSettleCapMs,
     lightSettled,
     lightTarget,
@@ -488,8 +489,40 @@ describe('the covered check', () => {
         await act(() => sleep(200))
         expect(report).not.toHaveBeenCalled()
         releaseLight(asked)
-        await until(() => report.mock.calls.length > 0, 1_000)
+        await until(() => report.mock.calls.length > 0, 3_000)
         expect(report).toHaveBeenCalledWith('covered')
+        expect(report).toHaveBeenCalledTimes(1)
+    })
+
+    it('reports nothing when the light is put out while a dialog’s exit still covers the target, and the exit ends', async () => {
+        setDriverSpeed(0.001)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60))
+        const overlay = placed(() => rectOf(0, 0, 768, 1024))
+        document.elementsFromPoint = () => (overlay.isConnected ? [overlay, target] : [target])
+        const report = vi.fn()
+        const asked = lightTarget(target, report)
+        await act(() => sleep(100))
+        releaseLight(asked)
+        await act(() => sleep(150))
+        overlay.remove()
+        await act(() => sleep(1_600))
+        expect(report).not.toHaveBeenCalled()
+    })
+
+    it('judges a look still under way at once when asked (a run ending), and only once', async () => {
+        setDriverSpeed(0.001)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60))
+        const cover = placed(() => rectOf(0, 0, 768, 1024))
+        document.elementsFromPoint = () => [cover, target]
+        const report = vi.fn()
+        lightTarget(target, report)
+        await act(() => sleep(200))
+        expect(report).not.toHaveBeenCalled()
+        judgeLooks()
+        expect(report).toHaveBeenCalledWith('covered')
+        await act(() => sleep(1_600))
         expect(report).toHaveBeenCalledTimes(1)
     })
 })

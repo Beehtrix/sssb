@@ -59,7 +59,7 @@ import {
     tourPace,
 } from './pace'
 import { registerTourStarter, type TourStarter } from './start-registry'
-import { lightSettleCapMs, lightSettled, useSpotlight } from './spotlight'
+import { judgeLooks, lightSettleCapMs, lightSettled, useSpotlight } from './spotlight'
 import { barClearance } from './tokens'
 import { TourOverlay } from './tour-overlay'
 import {
@@ -1622,6 +1622,8 @@ export function useTours(
 
     /** End the run: its report (unless it never began, as an Exit while its world was being built), and the marker cleared. */
     function end(stepsRun: number, withReport = true) {
+        // A light still looking at a covered target is judged now, so its miss is in the report the run ends with.
+        judgeLooks()
         runTokenRef.current += 1
         unloadingRef.current = false
         // The tour's actors work again: a start still building (Exit while preparing) never comes back to let them go.

@@ -325,6 +325,53 @@ const frame = () =>
         else setTimeout(resolve, 16)
     })
 
+/**
+ * The looks still under way at targets something of the app's covers (`lookAgain`): `judgeLooks` ends each now, with its
+ * verdict, before a run's report is taken.
+ */
+const looking = new Set<{ judge: () => void }>()
+
+/**
+ * Judge every covered target still being looked at, now: a target still covered is its step's miss (safeinsights/sssb#767).
+ * The engine calls it as a run ends, before it takes the report: the light goes with the tour, and a look cut short
+ * there would leave the last step's covered target out of it.
+ */
+export function judgeLooks() {
+    for (const look of [...looking]) look.judge()
+}
+
+/**
+ * Look again, every frame, at a lit target that something of the app's covers, `COVERED_LOOKS_MS` at most, and report it
+ * covered only if it still is then (safeinsights/sssb#767): a dialog the Next before closed keeps its overlay over the
+ * page through its exit (a Mantine Modal's, about 230 ms), and a Back replay reaches the next step's light within it.
+ * The looks go on when the light is put out or moved on (Next, Back, another light): the target is still the step's
+ * miss if it stays covered, reported to the step it was lit for (`useSpotlight`'s `missFor`). They stop, with no verdict,
+ * when the target shows or leaves the page, or when the scrim goes (`present`): the run is over, and `judgeLooks` has
+ * had its say.
+ */
+async function lookAgain(asked: LightRequest, present: () => boolean): Promise<void> {
+    let over = false
+    const look = {
+        judge: () => {
+            if (over) return
+            over = true
+            if (isCovered(asked.target)) asked.report('covered')
+        },
+    }
+    looking.add(look)
+    const until = performance.now() + COVERED_LOOKS_MS
+    try {
+        while (!over) {
+            await frame()
+            if (over || !present() || !isCovered(asked.target)) return
+            if (performance.now() >= until) look.judge()
+        }
+    } finally {
+        over = true
+        looking.delete(look)
+    }
+}
+
 /** Keyframes take literal values, never a `var()`: the halo token is read as the browser computes it on the target. */
 function haloKeyframes(target: Element): Keyframe[] {
     const color = resolvedTourToken('halo', target)
@@ -439,32 +486,15 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
 
         /**
          * Once the hole is up on its target: can the viewer see it? Something of the app's over it may be on its way out
-         * (a dialog's exit): the check looks again every frame, `COVERED_LOOKS_MS` at most, and the light settles once the
-         * target shows, or with the miss. A cover the reveal named (the bar, a fixed header or footer) is the layout's,
-         * and the reveal has judged it already.
+         * (a dialog's exit): the check looks again (`lookAgain`), and the light settles once the target shows, or with the
+         * miss. A cover the reveal named (the bar, a fixed header or footer) is the layout's, and the reveal has judged it
+         * already.
          */
         const check = async (asked: LightRequest, coveredBy: RevealCover | null) => {
             if (request !== asked) return
             if (coveredBy) asked.report(coveredMiss(coveredBy))
-            else {
-                const until = performance.now() + COVERED_LOOKS_MS
-                while (isCovered(asked.target)) {
-                    if (performance.now() >= until) {
-                        asked.report('covered')
-                        break
-                    }
-                    await frame()
-                    // The scrim gone: nothing to judge for.
-                    if (!alive) return
-                    // Put out or moved on before the looks ran out (Next, Back, Exit, another light): the light is no
-                    // longer waited on, but a target still covered is still the step's miss, so it is judged once more.
-                    if (request !== asked) {
-                        if (isCovered(asked.target)) asked.report('covered')
-                        return
-                    }
-                }
-            }
-            settle(asked)
+            else if (isCovered(asked.target)) await lookAgain(asked, () => alive)
+            if (alive && request === asked) settle(asked)
         }
 
         const follow = async () => {

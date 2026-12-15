@@ -575,6 +575,19 @@ describe("a replay's looks (safeinsights/sssb#768)", () => {
         await watched
     })
 
+    it('waits one task more after a change, so what the app scheduled with it has run', async () => {
+        setDriverSpeed(0.001)
+        let scheduled = false
+        const look = nextLook()
+        // The app's render: a change, and work it schedules for later in the same task (an effect, a listener).
+        document.body.append(document.createElement('div'))
+        setTimeout(() => {
+            scheduled = true
+        }, 0)
+        await look
+        expect(scheduled).toBe(true)
+    })
+
     it('ends a look during a replay once the read it waits for settles, and answers a read at once', async () => {
         setDriverSpeed(0.001)
         let answer: (value: string) => void = () => undefined
