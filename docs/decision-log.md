@@ -16417,6 +16417,7 @@ import it, with lint and `sssb check-fences` green.
 - Residual: an APP that imports another app's unfenced code (its `infra/`, its `lib/`) by that app's package name
   passes `sssb/no-unfenced-import`, which judges an app's names only against `sssb.unfencedPackages`
   (safeinsights/sssb#813).
+
 ## Setting up an app asks a phone holder for a texted code first; only Clerk can stop a stolen session's API call (2026-12-15, `fix/second-factor-enrol-proof`)
 
 safeinsights/sssb#448. A step-up sends a person whose only second factor is a phone to set up an authenticator app.
