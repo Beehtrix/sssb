@@ -2585,6 +2585,13 @@ describe('an erasure of a person the identity provider does not hold', () => {
                 payload: { email: invitee, role: 'member', orgName: 'depot' },
             })
             .execute()
+        // Every lookup by id the provider is asked: none may name the stand-in.
+        const byId: string[] = []
+        const lookup = auth.auth.findAccount
+        auth.auth.findAccount = async (tenantSlug, query) => {
+            if ('id' in query) byId.push(query.id)
+            return lookup(tenantSlug, query)
+        }
         const { request, created } = await eraseWithout(['Invitee-400@Example.test '], 'invitee')
         expect(created).toBe(true)
         expect(request).toMatchObject({ state: 'held', subjectEmails: [invitee] })
@@ -2602,6 +2609,7 @@ describe('an erasure of a person the identity provider does not hold', () => {
             ['annex', 'depot', 'steward'].map((slug) => `revoke:${invitee}@${slug}`),
         )
         expect(auth.calls).not.toContain('member-orgs')
+        expect(byId.filter((id) => id.startsWith('no-account-'))).toEqual([])
         expect(auth.calls).not.toContain('delete')
         expect((await auditRows(request.id)).at(-1)).toMatchObject({
             action: 'personal-data.erased',
