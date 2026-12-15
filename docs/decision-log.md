@@ -16104,3 +16104,21 @@ safeinsights/sssb#683, #684, #685 and #547.
       version 20 passed; the previous one 14 passed and 6 failed, each with the issue's `expected undefined to be +0`.
       With 10 such processes (load 20 to 23) both passed 20 of 20. A real 150 ms delay added to the provider's first
       call fails the previous version every time and leaves this one passing.
+## A test that seeds hundreds of invitations writes the fake's store once (2026-12-15, `fix/unit-flake-752`)
+
+`account-methods.test.ts`'s "revokes every pending invitation ... past one page" timed out at 30 s once on CI
+(safeinsights/sssb#752). Its fake half seeded 250 invitations through `fakeAuth.createInvite`, which reads and rewrites
+the whole `invites.json` per invitation: 253 read-modify-write cycles of a growing file, about 6 MB read and 6 MB
+written for one test. On the failing runner the file took 44 s, where it takes 0.29-0.65 s on twelve recent green
+runs, and two other tests that write the fake's files a few times took 3.2 s and 9.8 s; that test, the one with by far
+the most I/O, crossed its limit.
+
+- **The table's world gains `inviteMany`, which writes the fake's store in one write** (as `simulator-admin.test.ts`
+  already writes `invites.json`), and Clerk's world pushes into its in-memory store as `invite` already did. The other
+  invitations in the table still go through `createInvite`. The count stays 250, three of the real adapter's pages of
+  100, which costs the in-memory Clerk nothing. The test's own 30 s timeout is dropped: it now runs under the default.
+    - Rejected: cutting the count to 101, the fewest that cross one page boundary. It would leave 104 seeding writes
+      where 4 do, and lose the full middle page.
+    - Rejected: keeping a longer per-test timeout. The test was not near its limit on any green run; the I/O was the
+      exposure, not the limit.
+    - Rejected: a batch method on the fake adapter. It ships, and nothing but this test needs one.
