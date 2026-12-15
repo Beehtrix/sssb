@@ -1,0 +1,4 @@
+{
+    "$comment": "The content fingerprint of SssbApp's server placeholder (packages/cdk/src/assets/placeholder-lambda), which is the S3 key of the server's Code in the template, held by packages/cdk/src/sssb-app.test.js. A changed fingerprint makes every adopter's next cdk deploy put the placeholder back on the live server, which fails every request until the deploy pipeline ships the app's code again: change this file only with a 'minor' changeset that says so (ADR-0014 part 10; .github/scripts/require-changeset.sh; docs/runbooks/deploy.md).",
+    "fingerprint": "792243410ed5471dce7f087481d22215a0386018642a7e8aabe5c705f650b269"
+}

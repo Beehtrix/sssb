@@ -62,6 +62,22 @@ const TRANSPORTS = /** @type {const} */ (['pg', 'data-api'])
 const LAMBDA_CA_BUNDLE = '/var/runtime/ca-cert.pem'
 
 /**
+ * The Aurora PostgreSQL cluster parameter that refuses a connection without TLS (Aurora's guide, "Security with Amazon
+ * Aurora PostgreSQL").
+ */
+export const FORCE_SSL = 'rds.force_ssl'
+
+/**
+ * The server's code until the deploy pipeline ships the app's own (docs/runbooks/deploy.md). CloudFormation sees only
+ * the template's `Code`, whose S3 key is this directory's content fingerprint: change a byte here and the next
+ * `cdk deploy` puts the placeholder back on the live function, which then fails every request until the pipeline ships
+ * the code again (safeinsights/sssb#334). So the fingerprint is pinned in
+ * `packages/cdk/release-snapshots/server-placeholder.json`, and a change to it is a `minor` changeset that tells
+ * adopters to ship their code after the stack.
+ */
+export const SERVER_PLACEHOLDER_DIR = path.join(HERE, 'assets/placeholder-lambda')
+
+/**
  * The migrator entry, a published subpath of `@sssb/kit` (its `exports` map), resolved through that map from the
  * app; and the framework's migration registry, which is not published, so it is named by its path inside the
  * package. The version check below is what makes naming that path safe: this construct is released with that one
@@ -483,10 +499,25 @@ export class SssbApp extends Construct {
         const lambdaNetwork = dataApi ? {} : { vpc, vpcSubnets: { subnetType: aws_ec2.SubnetType.PRIVATE_WITH_EGRESS } }
 
         // ---- database ---------------------------------------------------------------------
+        const engine = aws_rds.DatabaseClusterEngine.auroraPostgres({
+            version: aws_rds.AuroraPostgresEngineVersion.VER_16_10,
+        })
+        // The cluster refuses a connection without TLS, whoever makes it (safeinsights/sssb#207): both Lambdas already
+        // insist on verified TLS (`pgTlsEnv` below), but a `psql` from a bastion or another service of the adopter's
+        // would otherwise be let in plain, since Aurora PostgreSQL 16 defaults `rds.force_ssl` to 0 (17 and later
+        // default it to 1). A new cluster has it from the start; an existing one takes it once its writer is rebooted
+        // after the deploy attaches the group (docs/runbooks/deploy.md, "Upgrading a deployed stack"). The group has
+        // the cluster's removal policy: a production stack deleted keeps the cluster, which still names the group, and
+        // RDS refuses to delete a group a cluster uses. So in production its logical id is pinned stateful too (the
+        // stateful logical ids snapshot): a new one would swap the cluster's group, which takes a reboot to apply.
+        const dbParameters = new aws_rds.ParameterGroup(this, 'DbParameters', {
+            engine,
+            parameters: { [FORCE_SSL]: '1' },
+            removalPolicy,
+        })
         const db = new aws_rds.DatabaseCluster(this, 'Db', {
-            engine: aws_rds.DatabaseClusterEngine.auroraPostgres({
-                version: aws_rds.AuroraPostgresEngineVersion.VER_16_10,
-            }),
+            engine,
+            parameterGroup: dbParameters,
             writer: aws_rds.ClusterInstance.serverlessV2('writer'),
             serverlessV2MinCapacity: isProd ? 1 : 0,
             serverlessV2MaxCapacity: 2,
@@ -620,11 +651,12 @@ export class SssbApp extends Construct {
 
         // ---- app server lambda (web adapter) -----------------------------------------------
         // Code ships as the standalone build zip uploaded by your deploy pipeline — the placeholder asset
-        // keeps synth honest until then.
+        // keeps synth honest until then. Its fingerprint is pinned (SERVER_PLACEHOLDER_DIR): a stack deploy leaves the
+        // live code alone unless the template's `Code` changes.
         const server = new aws_lambda.Function(this, 'Server', {
             runtime: aws_lambda.Runtime.NODEJS_22_X,
             architecture: aws_lambda.Architecture.X86_64,
-            code: aws_lambda.Code.fromAsset(path.join(HERE, 'assets/placeholder-lambda')),
+            code: aws_lambda.Code.fromAsset(SERVER_PLACEHOLDER_DIR),
             handler: 'run.sh',
             memorySize: 1769, // 1 vCPU-second per second — the sweet spot for SSR cold starts
             timeout: cdk.Duration.seconds(30),
