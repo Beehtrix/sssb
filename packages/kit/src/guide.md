@@ -318,9 +318,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - The org of `authorize(user, orgId, action, subject)` and `abilityActorFromUser(user, orgId)` is the session's
   active org, since the person is judged with the role they hold there: `user.orgSlug`, or the id the kit's lookups
   resolve for it (`orgIdForSlug(db, tenantId, user.orgSlug)` from `@sssb/kit/db/org-lookup`, after
-  `tenantIdForSlug(db, user.tenantSlug)` from `@sssb/kit/db/tenant-lookup`; `orgIdentityForSlug` too). For a person
-  with standing anything else is refused with a 403 when it runs: another org's slug or id, and an id you read with a
-  query of your own. (A person without standing, role `none`, is in no org for any rule, so their org decides nothing.) The check
+  `tenantIdForSlug(db, user.tenantSlug)` from `@sssb/kit/db/tenant-lookup`; `orgIdentityForSlug` too). Both lookups
+  are the kit's, on each request, before `authorize`: they note in the process which row the session's slugs name, and
+  the id is checked against that. For a person with standing anything else is refused with a 403 when it runs: another
+  org's slug or id, and an id, or a tenant id, read with a query of your own or taken from a lookup cached across
+  requests (`unstable_cache`, `'use cache'`). Such an id passes while another request has read the same rows in that
+  process, so it can work in development and fail on a fresh server instance: the server's log then says that a row
+  was never read (`SSSB authorize: refused an org…`). (A person without standing, role `none`, is in no org for any rule,
+  so their org decides nothing.) The check
   fails an org taken from the request (a body, a path segment, the query string, an id looked up for a slug the body
   names). To act in another org a person switches to it, and a person who must be judged in an org their session is
   not in (a token bound to it) is built with `abilityActorFromCredential`, which reads their standing there. A unit
@@ -548,8 +553,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   first delivery's row and runs no handler; without one, every delivery runs the handler again. A handler runs at most
   once per message, so `ctx.emailId` is the key for any side effect it must not repeat. Answer
   `InboundRunInFlightError` (`@sssb/kit/inbound-email/intake`), a delivery that arrived while another runs the
-  handler, with a 503, so the provider comes back later. A handler whose run was never recorded is filed `failed`, and
-  a person decides whether its work happened. Keep a handler's run inside `INBOUND_RUN_IN_FLIGHT_MS` (two minutes):
+  handler, with a 503, so the provider comes back later. A handler whose run was never recorded is filed `failed`, with
+  a line in the server's log (`SSSB inbound email: <id> ran its handler, and its outcome was never recorded`) to alert
+  on, and a person decides whether its work happened. Keep a handler's run inside `INBOUND_RUN_IN_FLIGHT_MS` (two minutes):
   past it, a redelivery takes the run for lost.
 - Anything granted by email address, such as a role an admin pre-authorized for an address and a person takes up when
   they sign in, is granted only when `user.emailVerified` is `true` (`AuthUser`, from `auth.getCurrentUser()` or

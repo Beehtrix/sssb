@@ -42,8 +42,9 @@
 // as any alias the rule cannot see: a URL returned, stored in an object, an array or a class field, a default
 // parameter, a variable reassigned or first assigned outside its declaration (a destructuring assignment included), a
 // computed member or key (`u['origin']`, `const { ['url']: u } = request`), the rest of a
-// destructure (`const { ...rest } = request; rest.url`), and a request under another name outside a route handler's
-// parameters (a helper's `({ url }: Request) => …` included).
+// destructure (`const { ...rest } = request; rest.url`), a URL parsed by `URL.parse(request.url)` rather than built with
+// `new URL(…)`, and a request under another name outside a route handler's parameters (a helper's
+// `({ url }: Request) => …` included).
 import { PROXY_FILE, visitorHeaderPattern } from './patterns.js'
 import { isRouteFile } from './specifier-text.js'
 

@@ -15,7 +15,10 @@ just before calling it. Another delivery of the message runs no handler: it answ
 `duplicate: true` on `IntakeOutcome`; runs the handler itself if the first delivery died before calling it; throws
 `InboundRunInFlightError` if another delivery's run started under two minutes ago and has not recorded its outcome;
 and, for a run older than that and never recorded, files the row `failed`, audited `inbound-email.received` with the
-new cause `outcome-unknown`, for a person. Once a handler has been called, intake no longer rejects: if its outcome
+new cause `outcome-unknown`, for a person, and logs `SSSB inbound email: <id> ran its handler, and its outcome was
+never recorded (outcome-unknown)`. One message is one recipient, `Message-Id`, claimed sender and DKIM verdict: a copy
+claiming another sender, or one the provider did not authenticate, is another message, so a forged copy cannot have
+the real message taken for its redelivery. Once a handler has been called, intake no longer rejects: if its outcome
 cannot be recorded, it logs `SSSB inbound email: <id> ran its handler, and its outcome could not be recorded`, and the
 route answers 200 rather than a 5xx the provider would retry. A delivery with no `Message-Id` is filed and run every
 time, as before.
@@ -40,6 +43,8 @@ try {
 
 A route that does not catch it answers a 500, which the provider also retries. Keep each handler's run under two
 minutes (`INBOUND_RUN_IN_FLIGHT_MS`). Code of yours that switches over `InboundReceivedDetail`'s `cause` gains
-`outcome-unknown`. Alert on the log line above.
+`outcome-unknown`. Alert on both log lines above. Code of yours that calls `insertInboundEmail`
+(`@sssb/kit/db/inbound-email`) itself passes `messageKey` (`null` files every delivery, as before) and reads its new
+answer, `{ filed: true, id }` or `{ filed: false, … }` for a message already filed.
 
 **Now deletable.** A check of your own, in an inbound handler, for a ticket or record the same email already made.

@@ -1413,6 +1413,13 @@ the session's org alone (`orgIdForSlug(db, tenantId, user.orgSlug)` and a query)
 org-scoped read, as the starter's `apps/starter/src/app/api/items/route.ts` GET does (`authorize(user, orgId, 'read', …)`),
 and check yours before you switch to a fixed org source.
 
+**The org a route authorizes in is the session's, resolved by the kit on each request.** `authorize` accepts the
+session's org slug, or the id `orgIdForSlug` read for it after `tenantIdForSlug` read the session's tenant, both on
+the request in hand: an id from a query of your own, or from a lookup cached across requests, is refused once the
+process holds no such read, which on a fresh server instance means every person (the guide's "Authorization" section).
+A route test that mocks the two lookups says which row they stand for with `noteSessionOrg` from
+`@sssb/kit/testing/session-org`.
+
 **An identity-provider instance shared with another product admits all its users.** Everyone who can sign in to the
 instance is a signed-in person of your app. With a fixed org source, each of them is placed in your home org with the
 configured role, and sees whatever your app shows any signed-in person there; with the provider's organizations, they

@@ -6,7 +6,7 @@
 
 **Kind.** seam
 
-**Action.** optional
+**Action.** required
 
 **What changed.** Two fences report forms they used to miss.
 
