@@ -16418,6 +16418,7 @@ safeinsights/sssb#400, which the maintainer accepted on 2026-12-15. The open que
 - **The screen offers it only where the glue passes `onRequestEraseWithoutAccount`**, an optional prop, so an app (and
   the static demo, which does not pass it) changes nothing until it mounts the route. The showcase mounts it; the
   generated app does not mount the operators' handlers at all.
+
 ## A workspace's own packages are fenced by a package preset, whole, with no real adapters (2026-12-15, `feat/fence-workspace-packages`)
 
 safeinsights/sssb#560: `sssb/no-unfenced-import` lets an app's `src/` import a workspace package of the adopter's own by
