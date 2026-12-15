@@ -30,6 +30,7 @@ import { optionalPortsEnv, portChoice } from './optional-ports'
 import { exportMaxBytesSetting } from './personal-data-settings'
 import { assertEndpoint, parseForcePathStyle, parseUploadTarget } from './storage-settings'
 import { ERASURE_LOG_KEY_SECRET_ARN_ENV, erasureLogKeyProblem, realErasureLogKey } from './erasure-log-key'
+import { isJobBuild } from '../../service-auth/job-completion'
 
 interface RealPorts {
     auth: AuthPort
@@ -75,6 +76,15 @@ const ENV_ALTERNATIVES: Readonly<Record<string, readonly string[]>> = {
     ERASURE_LOG_KEY: [ERASURE_LOG_KEY_SECRET_ARN_ENV],
 }
 
+/**
+ * The server's own secrets, which a CodeBuild job build boots without (`isJobBuild`, under the `codebuild` jobs runner
+ * alone: safeinsights/sssb#405): the erasure log's key, which only the server's tick and routes use (a job handler is
+ * handed no erasure log), and `WEBHOOK_SECRET`, which the cron route verifies and the runner mints each build's token
+ * from (a build starts no build). Each is still required of the server, at boot; in a build each fails where it would be
+ * used: the key's reader rejects, and the CodeBuild port's `start` marks the job's row `refused` and throws.
+ */
+const JOB_BUILD_WAIVED: readonly string[] = ['ERASURE_LOG_KEY', 'WEBHOOK_SECRET']
+
 export function assertRealEnv(): void {
     const transport = databaseTransport()
     const required: Record<string, string> = {
@@ -87,6 +97,10 @@ export function assertRealEnv(): void {
         // optional under `next dev` and in the `dev:real` preflight, which `realEnvNotices` warns
         // (./clerk-authorized-parties.ts, `authorizedPartiesRequired`).
         ...(authorizedPartiesRequired(process.env.NODE_ENV) ? { CLERK_AUTHORIZED_PARTIES: 'auth-dev' } : {}),
+    }
+    // Only where the deployment runs its jobs on CodeBuild, the one runner that hands out tokens.
+    if (isJobBuild(process.env) && portChoice('jobs') === 'codebuild') {
+        for (const name of JOB_BUILD_WAIVED) delete required[name]
     }
     const missing = Object.keys(required).filter(
         (name) => !process.env[name] && !(ENV_ALTERNATIVES[name] ?? []).some((other) => process.env[other]),
@@ -308,7 +322,9 @@ export async function createRealPorts(hooks: RealPortsHooks = {}): Promise<RealP
                   need('JOBS_CODEBUILD_PROJECT'),
                   need('AWS_REGION'),
                   db,
-                  need('WEBHOOK_SECRET'),
+                  // Absent (unset or blank, which `assertRealEnv` reads as missing) only in a job build, which starts no
+                  // build (`JOB_BUILD_WAIVED`).
+                  env['WEBHOOK_SECRET'] || undefined,
                   hooks.failLostJob,
               )
             : runner === 'in-process'
