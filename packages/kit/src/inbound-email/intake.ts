@@ -121,7 +121,7 @@ export interface IntakeOutcome {
  * What names one message to one address across deliveries (`inbound_emails.message_key`, migration 0032): the SHA-256,
  * in hex, of the recipient as intake files it and the `Message-Id` trimmed. Null when there is no `Message-Id`. A
  * digest, so the column names no one and fits the index whatever the sender wrote; the recipient is in it because a
- * provider posts one message once per address it was sent to, each with the same `Message-Id`.
+ * delivery to each of two intake addresses an email was sent to can carry the same `Message-Id`.
  *
  * The `Message-Id` is the sender's to write: a sender who reuses one (or someone who learns one before the message
  * arrives) has the later message to the same address taken for a redelivery and not run. Unique per tenant only.

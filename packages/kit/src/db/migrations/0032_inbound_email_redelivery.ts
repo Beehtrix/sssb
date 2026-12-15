@@ -9,8 +9,8 @@ import { Kysely } from 'kysely'
  * under and the message's `Message-Id` header (`inboundMessageKey`, ../../inbound-email/intake.ts). NULL when the
  * delivery carried no `Message-Id`, and such a message is filed on every delivery, as before.
  *
- * - The recipient is in the key because a provider posts one message once per recipient it was addressed to, each with
- *   the same `Message-Id`: two of a team's handlers both copied on one email are two deliveries, not one redelivered.
+ * - The recipient is in the key because one email addressed to two of a team's intake addresses can reach intake as two
+ *   deliveries carrying the same `Message-Id`: two messages to two handlers, not one redelivered.
  * - A digest, not the header itself: a `Message-Id` is text its sender wrote, which may name their mailbox, and is of
  *   any length. A digest names no one (the erasure leaves it alone, the person's copy of their data leaves it out) and
  *   always fits the index.

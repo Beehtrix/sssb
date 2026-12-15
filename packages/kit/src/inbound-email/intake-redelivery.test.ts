@@ -6,8 +6,8 @@ import { makeTestTmpDir } from '../testing/tmp-dir'
 import type { InboundHandler } from './handlers'
 
 /**
- * A provider redelivers a message it thinks failed (safeinsights/sssb#324): one message runs its handler once, however
- * often it arrives. The fixture's seed world, under a slug no seam uses, so each test counts its own handler's runs.
+ * A provider redelivers a message it thinks failed (safeinsights/sssb#324): one message runs its handler at most once,
+ * however often it arrives. The fixture's seed world, under a slug no seam uses, so each test counts its own handler's runs.
  */
 
 const SIGNED = { dkimPass: ['example.test'] }
@@ -121,7 +121,7 @@ async function fileUnclaimed(tenantId: string, to: string, id: string): Promise<
     return filed.id
 }
 
-/** Moves a row's claim ten minutes back: Mailgun's first retry comes about that long after a failed delivery. */
+/** Moves a row's claim ten minutes back, well past `INBOUND_RUN_IN_FLIGHT_MS`: as a provider's later retry finds it. */
 async function ageClaim(tenantId: string, id: string): Promise<void> {
     const { fakeDb } = await import('../adapters/fake/db')
     await fakeDb.withTenant(tenantId, (trx) =>

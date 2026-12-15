@@ -16085,8 +16085,8 @@ recorded (<error name>)`, the id and the error's name only, since a handler's me
   throw or a 5xx) stays right: the retry is answered from the row whenever a handler was called.
 - **The key is the provider's `Message-Id`, per recipient, as a digest.** `message_key` (migration 0032) is the
   SHA-256 of the recipient intake files the message under and the trimmed `Message-Id`, unique per tenant.
-    - The recipient is in it because a provider posts one message once per address it was sent to, each with the same
-      `Message-Id`: two of a team's handlers copied on one email are two deliveries, each run once.
+    - The recipient is in it because one email addressed to two of a team's intake addresses can reach intake as two
+      deliveries carrying the same `Message-Id`: they are two messages to two handlers, each run once.
     - Rejected: storing the header itself as `message_id`, as the issue proposed. It is text the sender wrote, which may
       name their mailbox, so it would be personal data the erasure function (`sssb_erase_person`, replaced whole in
       0024 and 0028) must unlink. A digest names no one, fits the index whatever its length, and survives the erasure,
@@ -16100,8 +16100,8 @@ recorded (<error name>)`, the id and the error's name only, since a handler's me
   compare-and-set (`received` and unclaimed) just before the call (`claimInboundRun`). So a `received` row with no
   claim is one whose handler was never called (its delivery died, or lost the insert's answer, after filing it), and a
   redelivery runs it; review round 1 found that, without the claim, such a message was failed for a person and never
-  processed. A claim whose commit answer is lost is the one window left: the handler was not called, and the row ends
-  `outcome-unknown`.
+  processed. The window left is a claim that commits and is then lost (its answer lost, or the process ended before
+  the call): the handler was not called, and the row ends `outcome-unknown`.
 - **A redelivery that finds a claimed, unrecorded run** answers by the claim's age, against `INBOUND_RUN_IN_FLIGHT_MS`
   (two minutes: past the 30-second function, with room for clock skew):
     - younger: `InboundRunInFlightError`, nothing run or recorded, which the route answers 503, so the provider comes
@@ -16126,6 +16126,7 @@ recorded (<error name>)`, the id and the error's name only, since a handler's me
 - **A delivery with no `Message-Id` keeps today's behaviour**: filed, and its handler run, every time. Nothing can
   tell its redelivery from a new message. The Simulator's compose and the demo presets pass none, so each composed
   message is new.
-- **`mailgunMessageId(form)`** reads the one `Message-Id` in `message-headers` (name in any case), else the one
-  `Message-Id` field Mailgun posts beside it; two, or none, is null. The cutover row `email-inbound` now checks that a
+- **`mailgunMessageId(form)`** reads the one `Message-Id` in `message-headers` (name in any case), else a lone
+  `Message-Id` form field, if the form carries one; two, or none, is null. Which of them a live Mailgun route posts is
+  unverified. The cutover row `email-inbound` now checks that a
   live route's form carries it and that a redelivery answers `duplicate: true`.

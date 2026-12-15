@@ -186,8 +186,8 @@ export function mailgunSenderVerdict(
 /**
  * The `Message-Id` of a message Mailgun's inbound route forwarded, read from the form it posted, for intake to tell a
  * redelivery from a new message (`IntakeInput.messageId`, @sssb/kit/inbound-email/intake): the one `Message-Id` header
- * in `message-headers` (the `[name, value]` pairs `mailgunSenderVerdict` reads), else the one `Message-Id` field Mailgun
- * posts beside them. Null when neither names exactly one non-blank value, and intake then files every delivery.
+ * in `message-headers` (the `[name, value]` pairs `mailgunSenderVerdict` reads), else a lone `Message-Id` form field,
+ * if the form carries one (which of the two a live route posts is the `email-inbound` cutover row's to confirm). Null when neither names exactly one non-blank value, and intake then files every delivery.
  *
  * Not an identity: the sender writes it. It only keeps one message from running its handler twice, and a sender who
  * reuses one has a later message to the same address taken for a redelivery (`inboundMessageKey`).

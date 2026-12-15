@@ -44,7 +44,7 @@ export interface InboundContext {
     /**
      * The inbound_emails row id this handler is processing. One message to one address is one row however often the
      * provider delivers it, when the delivery carries its `Message-Id` (`IntakeInput.messageId`), and intake runs its
-     * handler once: so this is the key for a side effect the handler must not repeat, as a job's `ctx.firstJobId` is.
+     * handler at most once: so this is the key for a side effect the handler must not repeat, as a job's `ctx.firstJobId` is.
      */
     emailId: string
 }
