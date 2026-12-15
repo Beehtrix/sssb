@@ -1150,8 +1150,9 @@ const DROP_ROUNDS = 5
  * A move that misses (a run moved the export meanwhile: made it done, say), or a prefix that is not empty (a put that
  * landed after the delete), reads them all again, at most `DROP_ROUNDS` times, then the step fails. Each move commits
  * with its event (safeinsights/sssb#683): a move whose event fails is not made, and that export's copies wait for the
- * step's retry. A delete or a move that fails fails the step once every export has been handled. A put that lands after the step passed is the export's
- * cleanup run's to delete (`runExportRequest`).
+ * step's retry. A delete or a move that fails fails the step once every export has been handled, but for the database
+ * being unavailable, which stops it at once. A put that lands after the step passed is the export's cleanup run's to
+ * delete (`runExportRequest`).
  */
 async function dropExports(
     db: DbPort,
@@ -2204,7 +2205,9 @@ function exportBudgetOf(deps: PersonalDataRunDeps, started: number): number {
  * ENDING IT. Moving to `cancelled` or `expired` deletes the export's copies: the object its row names and every object
  * under its prefix. Moving to `blocked` deletes only the copies this run knows of (the row's key and its own), since
  * asking again lets a new run store one under the prefix meanwhile. The export is moved first, fenced on this run's
- * claim, so only the run that holds it deletes anything; then the copies. A delete that fails leaves a cancelled or
+ * claim, so only the run that holds it deletes anything; then the copies. The move to `cancelled` or `expired` commits
+ * with its event (safeinsights/sssb#683): one whose event fails is not made, and the export stays where it was, backed
+ * off as a failure, for its next run to end it. A delete that fails leaves a cancelled or
  * expired export moved, `last_error` `export.delete`, due at the claim's backoff (its cleanup run, below, deletes it); a
  * blocked one keeps its reason and its next run, and its copy goes with its cancel, a re-armed run, or an erasure.
  *
@@ -2592,6 +2595,7 @@ async function runExportRequest(
         // And once more after the move: an erasure that started running between the check and the move may have read
         // the person's exports before this one was done; the copy goes, and the export expires. A check that throws is
         // logged and the export stays done: its expiry, or the erasure's step 2, deals with the copy; the person is told.
+        // An expiry that fails (its event, say) leaves it done too, backed off as a failure: its next run expires it.
         let erasing = false
         try {
             erasing = (await openRequestOf(db, tenantId, 'erase', userId, ERASING_STATES)) !== null
@@ -2655,7 +2659,8 @@ async function runExportRequest(
 
 /**
  * Records an event of the replay after a backup restore (./personal-data-replay.ts) on a request it opened or moved on:
- * `-requested` for one it opened, `-replayed` for one it found already there in a state before its erasure finished. The
+ * `-requested` for one it opened, `-replayed` for one it found already there in a state before its erasure finished,
+ * each through a port over the transaction that opens or moves it, so both commit or neither does. The
  * actor is the request's starter, as for the tick's events (`auditActor`); the org that of its `-requested` event, else
  * the operator org or the tenant's first.
  */

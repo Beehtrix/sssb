@@ -16083,6 +16083,9 @@ safeinsights/sssb#683, #684, #685 and #547.
   change.
     - Rejected: keeping the move and having the cleanup run write the missing event. That is what named the person who
       asked for the copy as having cancelled it, when an operator's erasure had.
+    - From the Fable review: the expiry after `done`, when an erasure started running meanwhile, resets the run's
+      `settled` first, so one whose event fails is backed off rather than left `done` until its 7 days are up; and step 2
+      stops at once on the database being unavailable (#394), rather than asking it again for every other export.
 - **The replay's reopening commits with its `-requested` event**, through `openPersonalDataRequest`'s `alongside`, on a
   port over that transaction (`portIn`, which `inOneTransaction` now uses too). The issue counts two moves in the replay;
   read as the reopening, which serves both of its outcomes (`reopened`, and `reconciled`, closed at once), each tested.

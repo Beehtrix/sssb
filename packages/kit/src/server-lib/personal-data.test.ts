@@ -1316,7 +1316,7 @@ describe('runPersonalDataRequest', () => {
             const teams = ['annex', 'depot', ...extra, 'steward']
             const revoked = () => auth.calls.filter((call) => call.startsWith('revoke:'))
             // The run's deadline is read from `Date.now()`, so the test moves that clock itself: each of step 3's calls
-            // takes 20 ms of it, and a run has 100 ms. Real time never reaches it, however loaded the machine
+            // adds 20 ms to it as it starts, and a run has 100 ms. Real time never reaches it, however loaded the machine
             // (safeinsights/sssb#547).
             let clock = Date.now()
             const stub = vi.spyOn(Date, 'now').mockImplementation(() => clock)
