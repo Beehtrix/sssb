@@ -16418,6 +16418,7 @@ safeinsights/sssb#400, which the maintainer accepted on 2026-12-15. The open que
 - **The screen offers it only where the glue passes `onRequestEraseWithoutAccount`**, an optional prop, so an app (and
   the static demo, which does not pass it) changes nothing until it mounts the route. The showcase mounts it; the
   generated app does not mount the operators' handlers at all.
+
 ## Setting up an app asks a phone holder for a texted code first; only Clerk can stop a stolen session's API call (2026-12-15, `fix/second-factor-enrol-proof`)
 
 safeinsights/sssb#448. A step-up sends a person whose only second factor is a phone to set up an authenticator app.
