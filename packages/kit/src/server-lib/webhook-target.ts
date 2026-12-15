@@ -117,12 +117,13 @@ export interface WebhookAddress {
 }
 
 export type WebhookTargetResolution =
-    { ok: true; address: WebhookAddress } | { ok: false; reason: 'private-address' | 'unresolvable' }
+    | { ok: true; addresses: [WebhookAddress, ...WebhookAddress[]] }
+    | { ok: false; reason: 'private-address' | 'unresolvable' }
 
 /**
  * Resolves a host ONCE and judges every address it resolves to: one address that is not public refuses the host, so
- * a name that answers with a public and a private address cannot be used to reach the private one. The address to
- * connect to is the first. An IP literal resolves to itself, with no query.
+ * a name that answers with a public and a private address cannot be used to reach the private one. The addresses to
+ * connect to are those, in the resolver's order. An IP literal resolves to itself, with no query.
  */
 export async function resolveWebhookTarget(hostname: string): Promise<WebhookTargetResolution> {
     let answers: { address: string; family: number }[]
@@ -131,8 +132,9 @@ export async function resolveWebhookTarget(hostname: string): Promise<WebhookTar
     } catch {
         return { ok: false, reason: 'unresolvable' }
     }
-    const first = answers[0]
+    const addresses = answers.map(({ address, family }): WebhookAddress => ({ address, family: family === 6 ? 6 : 4 }))
+    const [first, ...rest] = addresses
     if (!first) return { ok: false, reason: 'unresolvable' }
-    if (!answers.every((answer) => isPublicAddress(answer.address))) return { ok: false, reason: 'private-address' }
-    return { ok: true, address: { address: first.address, family: first.family === 6 ? 6 : 4 } }
+    if (!addresses.every((answer) => isPublicAddress(answer.address))) return { ok: false, reason: 'private-address' }
+    return { ok: true, addresses: [first, ...rest] }
 }

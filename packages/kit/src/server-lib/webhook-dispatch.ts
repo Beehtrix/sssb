@@ -45,14 +45,19 @@ export type WebhookDispatch = (input: WebhookDispatchInput) => WebhookDispatchRe
 /** How long a real delivery, its DNS lookup included, may take before it's abandoned as a failed attempt. */
 const WEBHOOK_TIMEOUT_MS = 10_000
 
+/** How long registration waits for the host's DNS lookup before it refuses the host as having no public address. */
+const REGISTRATION_LOOKUP_MS = 3_000
+
 /**
  * The reasons a failed delivery records as its `last_error`, which the endpoint's org admins read back. They are a
  * fixed set, never a socket's or the resolver's own message: an org admin is a tenant's customer, and a connect
  * error's text (an address, a port, `ECONNREFUSED` against `ETIMEDOUT`) would tell them what the server can reach.
+ * A host that resolves to a private address and one that does not resolve at all get the same reason: the lookup
+ * goes through the deployment's own resolver, so telling them apart would let an admin find which internal names
+ * exist (a private hosted zone, a database endpoint).
  */
 export const WEBHOOK_DELIVERY_ERRORS = {
-    privateAddress: 'refused: private address',
-    unresolvable: 'dns lookup failed',
+    noPublicAddress: 'refused: no public address',
     invalidUrl: 'invalid url',
     timeout: 'timed out',
     connection: 'connection failed',
@@ -82,32 +87,27 @@ export async function dispatchWebhook(input: WebhookDispatchInput): Promise<Webh
     const signal = AbortSignal.timeout(WEBHOOK_TIMEOUT_MS)
     const target = await untilAborted(resolveWebhookTarget(bareHostname(url)), signal)
     if (target === 'aborted') return failed(WEBHOOK_DELIVERY_ERRORS.timeout)
-    if (!target.ok) {
-        return failed(
-            target.reason === 'private-address'
-                ? WEBHOOK_DELIVERY_ERRORS.privateAddress
-                : WEBHOOK_DELIVERY_ERRORS.unresolvable,
-        )
-    }
-    return post(url, target.address, input, signal)
+    if (!target.ok) return failed(WEBHOOK_DELIVERY_ERRORS.noPublicAddress)
+    return post(url, target.addresses, input, signal)
 }
 
 /**
  * Whether an org admin may register this URL as a webhook endpoint: `null` when it may, `'invalid-url'` for anything
- * but an http(s) URL, `'private-address'` for a host that is, or resolves to, an address a delivery may not reach.
- * A route that registers an endpoint calls it after it authorizes (a lookup keyed by request input never answers before
- * `authorize`), and answers its refusal with a 400. Every delivery checks again, so a name that resolves elsewhere
- * later is still refused then. In simulated mode, which stays off the network, only an IP literal and a `localhost`
- * name are judged; a host whose name does not resolve yet is accepted, and its deliveries fail until it does.
+ * but an http(s) URL, `'no-public-address'` for a host with no public address: one that is, or resolves to, an
+ * address a delivery may not reach, and one that does not resolve within a few seconds (the two are one answer, for
+ * the reason `WEBHOOK_DELIVERY_ERRORS` gives). A route that registers an endpoint calls it after it authorizes (a lookup
+ * keyed by request input never answers before `authorize`), and answers its refusal with a 400. Every delivery checks
+ * again, so a name that resolves elsewhere later is still refused then. In simulated mode, which stays off the
+ * network, only an IP literal and a `localhost` name are judged, and any other name is accepted.
  */
-export async function checkWebhookTarget(value: string): Promise<'invalid-url' | 'private-address' | null> {
+export async function checkWebhookTarget(value: string): Promise<'invalid-url' | 'no-public-address' | null> {
     const url = httpUrl(value)
     if (!url) return 'invalid-url'
     const hostname = bareHostname(url)
-    if (hostname === 'localhost' || hostname.endsWith('.localhost')) return 'private-address'
+    if (hostname === 'localhost' || hostname.endsWith('.localhost')) return 'no-public-address'
     if (isSimulated && isIP(hostname) === 0) return null
-    const target = await resolveWebhookTarget(hostname)
-    return !target.ok && target.reason === 'private-address' ? 'private-address' : null
+    const target = await untilAborted(resolveWebhookTarget(hostname), AbortSignal.timeout(REGISTRATION_LOOKUP_MS))
+    return target !== 'aborted' && target.ok ? null : 'no-public-address'
 }
 
 function httpUrl(value: string): URL | null {
@@ -137,15 +137,23 @@ async function untilAborted<T>(promise: Promise<T>, signal: AbortSignal): Promis
     }
 }
 
-/** A `lookup` that answers every query with the address already judged, so the connection goes nowhere else. */
-function pinnedLookup({ address, family }: WebhookAddress): LookupFunction {
+/**
+ * A `lookup` that answers every query with the addresses already judged, so the connection goes nowhere else: all of
+ * them where the socket asks for all (it then tries each family in turn), else the first.
+ */
+function pinnedLookup(addresses: readonly [WebhookAddress, ...WebhookAddress[]]): LookupFunction {
     return (_hostname, options, callback) => {
-        if (options.all) callback(null, [{ address, family }])
-        else callback(null, address, family)
+        if (options.all) callback(null, [...addresses])
+        else callback(null, addresses[0].address, addresses[0].family)
     }
 }
 
-function post(url: URL, address: WebhookAddress, input: WebhookDispatchInput, signal: AbortSignal) {
+function post(
+    url: URL,
+    addresses: readonly [WebhookAddress, ...WebhookAddress[]],
+    input: WebhookDispatchInput,
+    signal: AbortSignal,
+) {
     const send = url.protocol === 'https:' ? httpsRequest : httpRequest
     return new Promise<WebhookDispatchResult>((resolve) => {
         const request = send(
@@ -153,7 +161,7 @@ function post(url: URL, address: WebhookAddress, input: WebhookDispatchInput, si
             {
                 method: 'POST',
                 headers: { ...input.headers, 'content-length': String(Buffer.byteLength(input.body)) },
-                lookup: pinnedLookup(address),
+                lookup: pinnedLookup(addresses),
                 // A connection of its own, never a pooled one another delivery opened.
                 agent: false,
                 signal,
@@ -168,9 +176,12 @@ function post(url: URL, address: WebhookAddress, input: WebhookDispatchInput, si
                 } else resolve({ delivered: false, status, error: `HTTP ${status}` })
             },
         )
-        request.on('error', () => {
+        const settleFailed = () =>
             resolve(failed(signal.aborted ? WEBHOOK_DELIVERY_ERRORS.timeout : WEBHOOK_DELIVERY_ERRORS.connection))
-        })
+        request.on('error', settleFailed)
+        // A request can end with neither a response nor an error (a `101 Switching Protocols` answer, which Node meets
+        // by closing the socket): settling on `close` too means a delivery always ends. After a response it is a no-op.
+        request.on('close', settleFailed)
         request.end(input.body)
     })
 }

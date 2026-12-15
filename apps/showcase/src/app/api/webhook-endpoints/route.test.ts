@@ -154,12 +154,12 @@ describe('POST /api/webhook-endpoints (create): a private target is refused (saf
             }),
         )
 
-    test('a host that is, or resolves to, a private address is a 400 and creates nothing', async () => {
+    test('a host with no public address is a 400 and creates nothing', async () => {
         h.requireUser.mockResolvedValue(user({ role: 'admin' }))
-        h.checkWebhookTarget.mockResolvedValue('private-address')
+        h.checkWebhookTarget.mockResolvedValue('no-public-address')
         const refused = await create('http://169.254.169.254/latest/meta-data')
         expect(refused.status).toBe(400)
-        expect(await refused.json()).toEqual({ error: 'private-address' })
+        expect(await refused.json()).toEqual({ error: 'no-public-address' })
         expect(h.checkWebhookTarget).toHaveBeenCalledWith('http://169.254.169.254/latest/meta-data')
         expect(h.createEndpoint).not.toHaveBeenCalled()
     })

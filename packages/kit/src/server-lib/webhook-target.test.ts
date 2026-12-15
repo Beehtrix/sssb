@@ -104,14 +104,17 @@ describe('bareHostname', () => {
 })
 
 describe('resolveWebhookTarget', () => {
-    test('resolves once, and connects to the first of public answers', async () => {
+    test('resolves once, and keeps every public answer, in order, to connect to', async () => {
         dns.lookup.mockResolvedValue([
-            { address: '93.184.216.34', family: 4 },
             { address: '2606:4700:4700::1111', family: 6 },
+            { address: '93.184.216.34', family: 4 },
         ])
         expect(await resolveWebhookTarget('hooks.example.com')).toEqual({
             ok: true,
-            address: { address: '93.184.216.34', family: 4 },
+            addresses: [
+                { address: '2606:4700:4700::1111', family: 6 },
+                { address: '93.184.216.34', family: 4 },
+            ],
         })
         expect(dns.lookup).toHaveBeenCalledTimes(1)
         expect(dns.lookup).toHaveBeenCalledWith('hooks.example.com', { all: true, verbatim: true })

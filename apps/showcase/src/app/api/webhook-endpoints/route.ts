@@ -51,8 +51,8 @@ export async function POST(request: Request): Promise<Response> {
         // The worked example of a step-up (safeinsights/sssb#421): this mints a signing secret, and an egress URL, that
         // outlive the session, so where the deployment requires a second factor of this person it asks for a recent one.
         if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })
-        // A delivery goes only to a public address (safeinsights/sssb#330): a host that is, or resolves to, a private,
-        // loopback or link-local one is refused here, and again at every delivery. After authorize, since resolving
+        // A delivery goes only to a public address (safeinsights/sssb#330): a host with none (a private, loopback or
+        // link-local one, or a name that does not resolve) is refused here, and again at every delivery. After authorize, since resolving
         // the host is a lookup keyed by the request's input.
         const refusedTarget = await checkWebhookTarget(url)
         if (refusedTarget) return Response.json({ error: refusedTarget }, { status: 400 })
