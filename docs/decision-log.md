@@ -15835,5 +15835,5 @@ a deployment prints is unchanged unless it said nothing anyone acts on.
   reads through a namespace (safeinsights/sssb#774), Turbopack's whole-project trace from `adapters/fake/data-dir.ts`,
   which the build notes of 2026-11-27 already name (safeinsights/sssb#776), and pnpm's "v10 installation layout"
   warning in every CI job (safeinsights/sssb#777). **Left as intended:** the fake-adapter banner of an `E2E_BUILD`
-  build (a safety warning, printed by each build process that loads the adapters), `sssb doctor`'s and
-  `sssb check-e2e`'s labelled lines, and the coverage summary.
+  build (a safety warning, printed each time the build loads `@sssb/kit/adapters/index`, 24 times in the starter's),
+  `sssb doctor`'s and `sssb check-e2e`'s labelled lines, and the coverage summary.
