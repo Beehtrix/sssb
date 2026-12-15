@@ -15793,3 +15793,45 @@ safeinsights/sssb#767 and #768. An app reported a miss on Back with the engine's
   the app's motion covers.
 - **Sizes.** The showcase's demo 1,161,552 of 1,194,000 (was 1,159,982, +1,570); the starter's 970,343 of 1,070,000,
   unchanged (it has no tours). Both budgets stand.
+
+## The framework's erasure notices go out in-app whatever the declaration, and an approval is recorded with its move (2026-12-14, `fix/framework-notices-delivery`)
+
+safeinsights/sssb#568 (with its two comments) and safeinsights/sssb#644. The maintainer's standing word for overnight work:
+decide, record, prefer the reversible choice.
+
+- **Enforced by the fan-out, not a check.** `resolveEnabledChannels` adds `in_app` to the app's channels for the two
+  notices of an erasure that must reach someone, `personal-data.erasure-held` and `personal-data.erasure-stuck`. A
+  `notificationChannels` of `['email']` or `['sms']` can then no longer stop a held erasure being announced (the bell is
+  where a team admin pauses it; the email has no link) or the alarm reaching an operator.
+    - Rejected: a conformance check or `sssb doctor` failure for a declaration without `in_app` while
+      `notifyDuringHold` is not `none`. It would fail an app that delivers its own kinds by email only, and would not
+      cover the alarm, which no policy turns off. Not added beside the fan-out rule either: with the rule, nothing is
+      left for it to catch.
+    - A person's own preferences still turn the held notice off for themselves (as before: the grid offers it); nobody's
+      turn off the alarm.
+- **"Reached" is what a channel took.** The fan-out (`notify`) reports the channels it wrote or handed off, and throws an
+  in-app write that failed, after handing off email and SMS. `notifyMember` answers `false` for a notice no channel
+  took where one was due (the in-app write failed, or email was the only channel due and the member has no address),
+  and `true` for a member whose own preferences turned the kind off on every channel: nothing was due. `notifyAdmins`
+  counts the same way. For every kind, not only the two: a producer counting a notice nobody got is wrong for an app's
+  kinds too, and both callers already isolate the throw.
+    - Rejected: changing `notifyMember`'s return to the list of channels. An array is truthy even when empty, so every
+      `if (await notifyMember(...))` in an app would silently read "notified". The channels stay internal.
+    - Email and SMS hand-offs count as taken: in real mode they run after the response, where nothing can report back.
+      The two notices that must reach someone do not depend on them, since their in-app row is required.
+- **A partial stuck report tells only the rest.** Before notifying, `reportStuckErasure` reads which operators already
+  hold the request's in-app alarm (`notifiedOfRequest`, by the payload's `requestId`) and skips them; the `-stuck` event
+  is still written only once every operator holds it. The notifications table is the record of who was reached, since
+  the alarm's in-app row is now always written.
+    - Rejected: writing `-stuck` once anyone was reached. The operators whose notice failed would never be told.
+    - Rejected: recipient ids in the event's `detail`. That puts operators' ids in an audit row's detail, which their
+      own erasure would then have to find.
+    - Left as it was: the held notice's repair by the run still tells again a recipient told before a failure (the
+      notice carries the restarted hold's end, so a second one is not a plain repeat).
+- **The showcase's preferences route refuses a mandatory kind** with its existing 400 (`invalid-pref`), through
+  `isMandatoryNotificationKind`; the static demo's toggle ignores one. The starter has no such route.
+- **`personal-data.erasure-approved`** is recorded, naming the operator, by the `alongside` of the `requested → held`
+  move in `approveRequest` and in `requestErasure`'s converging branch, together with a missing `-requested` event (which
+  used to be written after the move, in a transaction of its own). `-held` is unchanged: it is still the mark that the
+  hold's notices went out. No app or the fixture used the name; the changeset says SSSB owns it now. The static demo's
+  twin records it too, and the audit list's personal-data group offers it.
