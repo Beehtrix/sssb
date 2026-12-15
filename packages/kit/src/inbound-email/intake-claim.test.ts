@@ -14,7 +14,10 @@ const ADA = 'ada.keeper@example.test' // seed admin of the `depot` org (tenant `
 const SLUG = 'claimed'
 const TO = formatInboundRecipient('depot', SLUG, DEMO_INBOUND_DOMAIN)
 
-const rival = vi.hoisted(() => ({ before: null as null | ((tenantId: string, id: string) => Promise<void>) }))
+const rival = vi.hoisted(() => ({
+    before: null as null | ((tenantId: string, id: string) => Promise<void>),
+    beforeRecording: null as null | ((tenantId: string, id: string) => Promise<void>),
+}))
 vi.mock('../db/inbound-email', async (importOriginal) => {
     const actual = await importOriginal<typeof import('../db/inbound-email')>()
     return {
@@ -23,6 +26,11 @@ vi.mock('../db/inbound-email', async (importOriginal) => {
             const [, tenantId, id] = args
             await rival.before?.(tenantId, id)
             return actual.claimInboundRun(...args)
+        },
+        setInboundStatusIfReceived: async (...args: Parameters<typeof actual.setInboundStatusIfReceived>) => {
+            const [, tenantId, id] = args
+            await rival.beforeRecording?.(tenantId, id)
+            return actual.setInboundStatusIfReceived(...args)
         },
     }
 })
@@ -36,6 +44,7 @@ afterAll(() => {
 })
 afterEach(async () => {
     rival.before = null
+    rival.beforeRecording = null
     const { inboundHandlers } = await import('./handlers')
     delete inboundHandlers[SLUG]
 })
@@ -174,5 +183,38 @@ describe('intakeInboundEmail: another delivery wins the claim', () => {
         const outcome = await intakeInboundEmail(fakeDb, fakeAuth, input)
         expect(handler.runs()).toBe(0)
         expect(outcome).toMatchObject({ status: 'handled', handler: SLUG, duplicate: true })
+    })
+
+    test('to an address with no handler, a redelivery that records it first: one record, one audit row', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { fakeAuth } = await import('../adapters/fake/auth')
+        const { intakeInboundEmail } = await import('./intake')
+        const { setInboundStatusIfReceived } =
+            await vi.importActual<typeof import('../db/inbound-email')>('../db/inbound-email')
+        const { tenantId } = await harbor()
+
+        rival.beforeRecording = async (tenant, id) => {
+            rival.beforeRecording = null
+            await setInboundStatusIfReceived(fakeDb, tenant, id, {
+                status: 'unmatched',
+                handler: null,
+                error: 'no handler: nobody-here',
+            })
+        }
+        const to = formatInboundRecipient('depot', 'nobody-here', DEMO_INBOUND_DOMAIN)
+        const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
+            to,
+            from: ADA,
+            senderVerdict: SIGNED,
+            subject: 's',
+            bodyText: 'b',
+            messageId: messageId(),
+        })
+        expect(outcome).toMatchObject({ status: 'unmatched', handler: null, duplicate: true })
+        const trail = await fakeDb.withTenant(tenantId, (trx) =>
+            trx.selectFrom('audit_events').select('detail').where('subject_id', '=', outcome.id!).execute(),
+        )
+        // The rival recorded without an audit row here, so any row is this delivery writing over a recorded outcome.
+        expect(trail).toEqual([])
     })
 })
