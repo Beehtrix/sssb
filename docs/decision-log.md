@@ -15852,6 +15852,7 @@ safeinsights/sssb#588 and #589, two holes the int-hardening release review's sec
   a `const` holding `createRequire` unfollowed (LOW, fixed), the reassigned `let` and `require.main.require` (LOW,
   accepted above). Round 2 found only defects in round 1's fixes: the rebased copy (MEDIUM) and a stack overflow on a
   require/createRequire cycle in dead code (LOW), both fixed; the rounds stopped there.
+
 ## The framework's erasure notices go out in-app whatever the declaration, and an approval is recorded with its move (2026-12-14, `fix/framework-notices-delivery`)
 
 safeinsights/sssb#568 (with its two comments) and safeinsights/sssb#644. The maintainer's standing word for overnight work:
