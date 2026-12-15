@@ -317,6 +317,37 @@ tsRuleTester.run('sssb/no-raw-request-origin, followed', sssb.rules['no-raw-requ
             code: inFunction("const link = new URL('/en', request.url).toString(); res.headers.set('x-url', link)"),
             filename: PROXY,
         },
+        // safeinsights/sssb#588: a `url` or `nextUrl` destructured from something that is not the request, from the request
+        // and used for its path, query or as a plain string, written over before use, written again, or a parameter of
+        // a function Next does not call with the request (a helper, a wrapper's function, a verb outside a route file).
+        ...[
+            'const { url } = row; return new URL(url).origin',
+            'const { nextUrl } = page; return nextUrl.origin',
+            'const { nextUrl } = request; return nextUrl.pathname + nextUrl.search',
+            'const { nextUrl: { pathname, searchParams } } = request; return pathname + searchParams',
+            'const { url } = request; return Response.json({ at: url })',
+            "const { url } = request; return new URL(url).searchParams.get('q')",
+            'const { nextUrl } = request; return (nextUrl as URL).href',
+            'const { nextUrl } = request; const u = nextUrl.clone(); u.host = publicHost; return NextResponse.redirect(u)',
+            "const { nextUrl: n } = request; n.host = publicHost; n.pathname = '/x'; return NextResponse.redirect(n)",
+            'let { url } = request; url = publicOrigin(request); return new URL(url).origin',
+            'console.log(((({ url }) => url) as any)(request))',
+        ].map((code) => ({ code: inFunction(code), filename: ROUTE })),
+        { code: 'export function helper({ url }: Request) { return new URL(url).origin }', filename: ROUTE },
+        {
+            code: 'export function GET(r: Request, { url }: { url: string }) { return new URL(url).origin }',
+            filename: ROUTE,
+        },
+        { code: 'export const GET = withPortErrors(async ({ url }) => new URL(url).origin)', filename: ROUTE },
+        {
+            code: 'export function GET({ nextUrl }: NextRequest) { return nextUrl.origin }',
+            filename: 'apps/any-app/src/lib/http.ts',
+        },
+        // In the proxy a redirect built on a destructured URL stays on the visitor's host, as one on `request.url` does.
+        ...[
+            'const { nextUrl } = request; return NextResponse.redirect(nextUrl.clone())',
+            "const { url } = request; return NextResponse.redirect(new URL('/x', url))",
+        ].map((code) => ({ code: inFunction(code), filename: PROXY })),
         // Headers held under a name that does not say so, read for a header that names nothing of the visitor.
         { code: "const h = await headers(); h.get('content-type')", filename: ROUTE },
         { code: "const m = new Map(); m.get('host')", filename: ROUTE },
@@ -397,6 +428,30 @@ tsRuleTester.run('sssb/no-raw-request-origin, followed', sssb.rules['no-raw-requ
             'export function POST(r) { return new URL(r.url).origin }',
             'export async function GET(incoming) { return Response.redirect(incoming.nextUrl.clone()) }',
             'export const PUT = async (r) => NextResponse.redirect(new URL("/x", r.url))',
+        ].map((code) => ({ code, filename: ROUTE, errors: [{ messageId: 'origin' as const }] })),
+        // safeinsights/sssb#588: a `url` or `nextUrl` destructured from the request, under its own name or another, with
+        // a default, or its parts destructured in place.
+        ...[
+            'const { url } = request; return new URL(url).origin',
+            'const { url: u } = request; return Response.redirect(u)',
+            "const { url = '' } = request; return new URL('/x', url)",
+            'const { url } = ctx.request; const base = url; return sendOrgInvite({ baseUrl: base })',
+            'const { nextUrl } = request; return nextUrl.origin',
+            'const { nextUrl: n } = req; return NextResponse.redirect(n)',
+            "const { nextUrl } = request; const c = nextUrl.clone(); c.pathname = '/x'; return Response.redirect(c)",
+            'const { nextUrl } = request; return NextResponse.redirect(nextUrl.href)',
+            'const { nextUrl: { origin } } = request; return origin',
+            'const { nextUrl: { host: h } = fallback } = request; return h',
+            'const { nextUrl } = request; const { hostname } = nextUrl; return hostname',
+        ].map((code) => ({ code: inFunction(code), filename: ROUTE, errors: [{ messageId: 'origin' as const }] })),
+        // ... and a route handler's first parameter destructured the same way.
+        ...[
+            'export function GET({ url }: Request) { return new URL(url).origin }',
+            'export function GET({ nextUrl }: NextRequest) { return nextUrl.origin }',
+            'export async function POST({ url }: Request) { return Response.redirect(new URL(url)) }',
+            'export const PUT = async ({ nextUrl: { host } }: NextRequest) => host',
+            'export function DELETE({ url }: Request = fallback) { return new URL(url).host }',
+            'function handler({ nextUrl }: NextRequest) { return Response.redirect(nextUrl.clone()) }\nexport { handler as GET }',
         ].map((code) => ({ code, filename: ROUTE, errors: [{ messageId: 'origin' as const }] })),
         // Headers held under a name that does not say so.
         ...[
