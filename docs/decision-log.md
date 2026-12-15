@@ -16475,3 +16475,68 @@ back as a map of what it reaches.
   and connect to any port (mail, shell, IRC).
 - **A cutover row, `webhook-egress`,** holds the proof that the deployed server refuses an internal address, a
   rebinding name and a redirect, and still reaches a public receiver over verified TLS.
+## The whole-branch review of `int-p2-noise` (2026-12-15, `fix/p2-noise-branch-review`)
+
+Four Fable reviewers read the whole branch against `main` (security; correctness across slices; the adopter surface;
+tests and noise). None found a HIGH. What was fixed, and the calls made:
+
+- **A session's org id is checked against the latest read of its slug** (`packages/kit/src/db/session-org.ts`). The
+  noted facts were keyed by org id and never dropped, so after `app_user` deleted an org and created another under its
+  slug (it holds INSERT and DELETE on `organizations`, migration 0018), or an operator renamed one, the dead org's id
+  still counted for the slug for as long as the process lived. Now the id each slug was last read as is kept by tenant
+  and slug, overwritten on every read and dropped when a lookup by slug finds no row; the session's own route reads its
+  slug before it authorizes, so a stale id stops counting there. A row read under a new slug (renamed) also drops its
+  old slug's entry, so an org that later takes the old slug cannot reach it before that slug is read.
+    - Rejected: dropping the process-wide facts for a per-request record (AsyncLocalStorage). It would make the check
+      deterministic (an id read another way fails every time, not only on a fresh instance), but it changes how every
+      route and test supplies the fact, on the night of the release.
+- **The refusal says why in the server's log when the cause is a row the process never read** (`SSSB authorize:
+refused an org…`, once per tenant or id, at most 100 of each per process; only a value shaped as an org id is
+  written, since anything else a route hands `authorize` may be text a request sent). An app that resolves its org with a query of its
+  own, or caches the kit's lookup across requests (`unstable_cache`, `'use cache'`), passes wherever another request
+  has read the same rows and refuses every person on a fresh instance: an outage that a bare 403 does not explain. The
+  403's body is unchanged. The guide, the changeset and `docs/adopting-reference.md` now say that the tenant id must
+  come from `tenantIdForSlug` too, that the failure can come only on a fresh instance, and to search for such code
+  rather than wait for it.
+    - Checked first, and disproved: that Next's per-layer bundling could give the lookups and `authorize` separate
+      copies of the module. CI's e2e runs a production build served standalone, and it reaches `authorize` with a
+      looked-up id from a route handler (the starter's items, read and write; the showcase's tickets) and from a page
+      (the showcase's ticket page). Neither app has a Server Action.
+- **The inbound redelivery key also takes the claimed sender and the DKIM verdict**
+  (`inboundMessageKey`, `packages/kit/src/inbound-email/intake.ts`). With the recipient and `Message-Id` alone, anyone
+  copied on a message could send a forged copy that reached intake first, and the authenticated message would be
+  answered as its redelivery and never run. A delivery from another sender was likewise answered with the first's
+  outcome. A provider's retry posts the same message, so it keeps its key. Migration 0032 is not released, so no stored
+  key changes.
+    - Rejected: comparing the stored `from_email` on a conflict and treating a mismatch as a new message. It needs a
+      second row under a key the unique index forbids.
+- **The email card writes back no text of the email's doctype** (CodeQL `js/xss-through-dom`, alerts 100 to 102 on the
+  pull request into `main`). When the card rewrote an email (to drop a refresh or unwrap a `<noscript>`), it wrote the
+  parsed doctype's name and identifiers back into the markup it then parsed and framed. Those values cannot close the
+  doctype, so no markup was injected, but the flow was real. A `srcdoc` document is never laid out in quirks mode, so
+  the doctype changes nothing in the frame, and the card now writes `<!DOCTYPE html>` for any doctype. The alerts are
+  fixed at their source, not dismissed.
+- **A lost inbound run is logged** (`SSSB inbound email: <id> ran its handler, and its outcome was never recorded`),
+  once, by the delivery that marks the row `outcome-unknown`. Before, the changeset's "alert on the log line" covered
+  only a recording failure, and the commonest lost run (a function killed mid-handler) left only an audit row.
+- **The email card frames an email holding a declarative shadow root with no script.** The card's own parse keeps
+  `<template shadowrootmode>` inert while the frame attaches it, so the checks never saw its content.
+    - Kept, after weighing it: `sandbox="allow-scripts"` with the policy by nonce, over `sandbox="allow-same-origin"`
+      with no scripts. The security reviewer drove both in Chromium with 30 hostile payloads. The shipped frame ran
+      none of the email's scripts and sent no cookies. The same-origin frame sent every image, stylesheet and nested
+      frame to the app's host with the session's cookies, Strict ones included, and would be one attribute from a
+      full escape.
+- **Changesets:** the fence change is Action `required` (lint that newly fails an app breaks one that does nothing, as
+  the copy check is filed); the inbound one names `insertInboundEmail`'s new argument and answer. The theme change
+  stays Kind and Action `none`, since `.changeset/README.md` pairs them, and its text already says whom it affects.
+- **Tests:** the #760 lifecycle test that jumped fake time once now advances until the wait it needs has registered;
+  the #785 tests assert the state they waited for; the nested-transaction test proves the wait by state.
+- **Left, with issues:**
+    - a slug shaped like another org's id, on a fresh instance (#797);
+    - two tour-card e2e assertions weaker than their titles (#798);
+    - setup hooks timing out on a cold fake database under local load (#796);
+    - `@sssb/kit/testing/session-org` importable outside tests (#782, already filed);
+    - the refusal of preferences for a mandatory kind living in each app's route rather than in `setPref`.
+- **For the release PR into `main`:** no PR on the branch ran the release rehearsal, since each one's base was
+  `int-p2-noise`. The `release-dry-run` jobs on that PR are its first rehearsal of 0.30.0. They are not required
+  checks, so read them before approving.

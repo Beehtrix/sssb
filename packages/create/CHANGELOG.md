@@ -1,5 +1,18 @@
 # @sssb/create
 
+## 0.30.0
+
+### Minor Changes
+
+- `authorize` judges a signed-in person only in their session's active org
+- The conformance suite checks each notification kind's label and copy in every locale
+
+### Patch Changes
+
+- A synth prints no bundle summary, and a generated workspace's jscpd names its clones without printing them
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.30.0/docs/releases/v0.30.0.md
+
 ## 0.29.1
 
 ### Patch Changes
