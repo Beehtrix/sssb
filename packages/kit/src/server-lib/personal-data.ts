@@ -1148,9 +1148,11 @@ const DROP_ROUNDS = 5
  * is listed again.
  *
  * A move that misses (a run moved the export meanwhile: made it done, say), or a prefix that is not empty (a put that
- * landed after the delete), reads them all again, at most `DROP_ROUNDS` times, then the step fails. A delete or an event
- * that fails fails the step once every export has been handled. A put that lands after the step passed is the export's
- * cleanup run's to delete (`runExportRequest`).
+ * landed after the delete), reads them all again, at most `DROP_ROUNDS` times, then the step fails. Each move commits
+ * with its event (safeinsights/sssb#683): a move whose event fails is not made, and that export's copies wait for the
+ * step's retry. A delete or a move that fails fails the step once every export has been handled, but for the database
+ * being unavailable, which stops it at once. A put that lands after the step passed is the export's cleanup run's to
+ * delete (`runExportRequest`).
  */
 async function dropExports(
     db: DbPort,
@@ -1168,30 +1170,46 @@ async function dropExports(
             let key = each.artifactKey
             if (DROPPABLE_EXPORT_STATES.includes(each.state)) {
                 const to = each.state === 'done' ? 'expired' : 'cancelled'
-                const moved = await transitionPersonalDataRequest(db, tenantId, each.id, {
-                    from: each.state,
-                    to,
-                    fields: { nextRunAt: cleanupAt(now), lastError: null },
-                    completedAt: now,
-                })
+                let moved: PersonalDataRequest | null
+                try {
+                    // The move and its event commit together (safeinsights/sssb#683): one that fails leaves the export
+                    // where it was, its copies too, for the step's retry.
+                    moved = await transitionPersonalDataRequest(
+                        db,
+                        tenantId,
+                        each.id,
+                        {
+                            from: each.state,
+                            to,
+                            fields: { nextRunAt: cleanupAt(now), lastError: null },
+                            completedAt: now,
+                        },
+                        (trx, ended) =>
+                            auditIn(
+                                db,
+                                trx,
+                                tenantId,
+                                ended,
+                                to === 'expired' ? EXPORT_VERB.expired : EXPORT_VERB.cancelled,
+                                null,
+                                {
+                                    movedBy: erasure,
+                                    ...(to === 'cancelled' && { detail: { reason: 'erasure' } }),
+                                },
+                            ),
+                    )
+                } catch (error) {
+                    // The database, not this export (safeinsights/sssb#394): stop the step now, as before the move
+                    // carried its event, rather than ask it again for every other export.
+                    if (error instanceof DatabaseUnavailableError) throw error
+                    failure ??= error
+                    continue
+                }
                 if (!moved) {
                     again = true
                     continue
                 }
                 key = moved.artifactKey
-                try {
-                    await audit(
-                        db,
-                        tenantId,
-                        moved,
-                        to === 'expired' ? EXPORT_VERB.expired : EXPORT_VERB.cancelled,
-                        null,
-                        { movedBy: erasure, ...(to === 'cancelled' && { detail: { reason: 'erasure' } }) },
-                    )
-                } catch (error) {
-                    // The export's cleanup run records the event it is missing.
-                    failure ??= error
-                }
             }
             try {
                 await deleteCopies(deps.storage, tenantId, each.id, key)
@@ -2187,7 +2205,9 @@ function exportBudgetOf(deps: PersonalDataRunDeps, started: number): number {
  * ENDING IT. Moving to `cancelled` or `expired` deletes the export's copies: the object its row names and every object
  * under its prefix. Moving to `blocked` deletes only the copies this run knows of (the row's key and its own), since
  * asking again lets a new run store one under the prefix meanwhile. The export is moved first, fenced on this run's
- * claim, so only the run that holds it deletes anything; then the copies. A delete that fails leaves a cancelled or
+ * claim, so only the run that holds it deletes anything; then the copies. The move to `cancelled` or `expired` commits
+ * with its event (safeinsights/sssb#683): one whose event fails is not made, and the export stays where it was, backed
+ * off as a failure, for its next run to end it. A delete that fails leaves a cancelled or
  * expired export moved, `last_error` `export.delete`, due at the claim's backoff (its cleanup run, below, deletes it); a
  * blocked one keeps its reason and its next run, and its copy goes with its cancel, a re-armed run, or an erasure.
  *
@@ -2273,16 +2293,27 @@ async function runExportRequest(
     // Set once the export is where this run leaves it (blocked, done, its copies deleted): a failure after it writes
     // nothing more.
     let settled = false
-    const update = async (to: PersonalDataRequestState, fields: PersonalDataRequestFields, forgetSubject = false) => {
-        const moved = await transitionPersonalDataRequest(db, tenantId, request.id, {
-            from: request.state,
-            to,
-            fields,
-            ifNextRunAt: fence,
-            // An end is counted from the run's own time: the cleanup's settle window runs from it.
-            completedAt: now,
-            forgetSubject,
-        })
+    const update = async (
+        to: PersonalDataRequestState,
+        fields: PersonalDataRequestFields,
+        forgetSubject = false,
+        alongside?: Alongside<PersonalDataRequest>,
+    ) => {
+        const moved = await transitionPersonalDataRequest(
+            db,
+            tenantId,
+            request.id,
+            {
+                from: request.state,
+                to,
+                fields,
+                ifNextRunAt: fence,
+                // An end is counted from the run's own time: the cleanup's settle window runs from it.
+                completedAt: now,
+                forgetSubject,
+            },
+            alongside,
+        )
         if (moved) {
             fence = moved.nextRunAt === null ? null : new Date(moved.nextRunAt)
             request = moved
@@ -2307,12 +2338,20 @@ async function runExportRequest(
      * Moves the export to an end (`cancelled`, `expired`) or to `blocked`, its copies still to delete: its key kept, a
      * cancelled or expired one due for its cleanup run a minute on (`cleanupAt`; a run cut off here leaves it to that
      * run). Null when the move misses: another run or an erasure moved it first, and this run deletes only its own copy.
+     * An end's event (`alongside`) commits with the move (safeinsights/sssb#683): one that fails throws, and the export
+     * stays where it was.
      */
     const end = async (
         to: 'cancelled' | 'expired' | 'blocked',
         fields: PersonalDataRequestFields,
+        alongside?: Alongside<PersonalDataRequest>,
     ): Promise<PersonalDataRequest | null> => {
-        const moved = await update(to, { nextRunAt: to === 'blocked' ? retry : cleanupAt(now), ...fields })
+        const moved = await update(
+            to,
+            { nextRunAt: to === 'blocked' ? retry : cleanupAt(now), ...fields },
+            false,
+            alongside,
+        )
         if (!moved) {
             await dropStored()
             return null
@@ -2333,9 +2372,9 @@ async function runExportRequest(
     }
     /**
      * The cleanup of an ended (`cancelled`, `expired`) export this run holds: the object its row names and everything
-     * under its prefix deleted; the end's event recorded if it is missing (a write that failed after the move); then, if
-     * the prefix lists empty and `PERSONAL_DATA_EXPORT_SETTLE_MS` has passed since it ended, the final write: no key, no
-     * next run, no subject (`final`). Otherwise it stays due (`due`): at the end's `cleanupAt`, or the claim's lease. A
+     * under its prefix deleted; the end's event recorded if it is missing (an end made before safeinsights/sssb#683,
+     * whose event failed after the move); then, if the prefix lists empty and `PERSONAL_DATA_EXPORT_SETTLE_MS` has passed
+     * since it ended, the final write: no key, no next run, no subject (`final`). Otherwise it stays due (`due`): at the end's `cleanupAt`, or the claim's lease. A
      * failed delete throws, and the run backs off as a failure. `missed`: the final write lost the claim.
      */
     const cleanup = async (): Promise<'final' | 'due' | 'missed'> => {
@@ -2361,12 +2400,15 @@ async function runExportRequest(
         return 'due'
     }
     const cancel = async (reason: string): Promise<PersonalDataRunOutcome> => {
-        const cancelled = await end('cancelled', { lastError: null })
+        const cancelled = await end('cancelled', { lastError: null }, (trx, moved) =>
+            auditIn(db, trx, tenantId, moved, EXPORT_VERB.cancelled, null, { detail: { reason } }),
+        )
         if (!cancelled) return skipped()
-        await audit(db, tenantId, cancelled, EXPORT_VERB.cancelled, null, { detail: { reason } })
         await cleanup()
         return { outcome: 'cancelled', reason }
     }
+    const expiredEvent: Alongside<PersonalDataRequest> = (trx, moved) =>
+        auditIn(db, trx, tenantId, moved, EXPORT_VERB.expired, null)
     const block = async (reason: string): Promise<PersonalDataRunOutcome> => {
         const blocked = await end('blocked', {
             lastError: reason,
@@ -2404,8 +2446,7 @@ async function runExportRequest(
 
         if (request.state === 'done') {
             step = 'export.expire'
-            if (!(await end('expired', { lastError: null }))) return skipped()
-            await audit(db, tenantId, claimed, EXPORT_VERB.expired, null)
+            if (!(await end('expired', { lastError: null }, expiredEvent))) return skipped()
             await cleanup()
             return { outcome: 'expired' }
         }
@@ -2554,6 +2595,7 @@ async function runExportRequest(
         // And once more after the move: an erasure that started running between the check and the move may have read
         // the person's exports before this one was done; the copy goes, and the export expires. A check that throws is
         // logged and the export stays done: its expiry, or the erasure's step 2, deals with the copy; the person is told.
+        // An expiry that fails (its event, say) leaves it done too, backed off as a failure: its next run expires it.
         let erasing = false
         try {
             erasing = (await openRequestOf(db, tenantId, 'erase', userId, ERASING_STATES)) !== null
@@ -2564,8 +2606,10 @@ async function runExportRequest(
             )
         }
         if (erasing) {
-            if (!(await end('expired', { lastError: null }))) return skipped()
-            await audit(db, tenantId, done, EXPORT_VERB.expired, null)
+            // Done is no longer where this run leaves it: an expiry that fails (its event, say) is backed off below, and
+            // its next run expires it.
+            settled = false
+            if (!(await end('expired', { lastError: null }, expiredEvent))) return skipped()
             await cleanup()
             return { outcome: 'expired' }
         }
@@ -2615,7 +2659,8 @@ async function runExportRequest(
 
 /**
  * Records an event of the replay after a backup restore (./personal-data-replay.ts) on a request it opened or moved on:
- * `-requested` for one it opened, `-replayed` for one it found already there in a state before its erasure finished. The
+ * `-requested` for one it opened, `-replayed` for one it found already there in a state before its erasure finished,
+ * each through a port over the transaction that opens or moves it, so both commit or neither does. The
  * actor is the request's starter, as for the tick's events (`auditActor`); the org that of its `-requested` event, else
  * the operator org or the tenant's first.
  */
