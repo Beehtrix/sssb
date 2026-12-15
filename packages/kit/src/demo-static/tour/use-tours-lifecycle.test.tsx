@@ -1150,6 +1150,25 @@ describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () =
         expect(byTestId('tour-bar')?.getAttribute('data-driving')).toBe('true')
     })
 
+    it("lets the wait for the link's document go when the engine unmounts, so no state is set after it (#785)", async () => {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+        cleanups.push(() => vi.useRealTimers())
+        const mounted = await mount()
+        await act(async () => {
+            mounted.handle.current.tab!.onStart('linking')
+        })
+        await until(() => marker()?.ran?.navigated === true)
+        await act(() => sleep(300))
+        mounted.unmount()
+        // A test environment torn down, as a file's end does: an update React is asked for now reads a window that is gone.
+        vi.stubGlobal('window', undefined)
+        try {
+            expect(() => vi.advanceTimersByTime(20_000)).not.toThrow()
+        } finally {
+            vi.unstubAllGlobals()
+        }
+    })
+
     it('goes on after a link the app takes over, which stays in the page', async () => {
         const mounted = await mount()
         await act(async () => {
