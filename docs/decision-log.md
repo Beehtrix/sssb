@@ -15852,6 +15852,7 @@ safeinsights/sssb#588 and #589, two holes the int-hardening release review's sec
   a `const` holding `createRequire` unfollowed (LOW, fixed), the reassigned `let` and `require.main.require` (LOW,
   accepted above). Round 2 found only defects in round 1's fixes: the rebased copy (MEDIUM) and a stack overflow on a
   require/createRequire cycle in dead code (LOW), both fixed; the rounds stopped there.
+
 ## A session's person is judged only in their session's active org (2026-12-14, `fix/authorize-session-org`)
 
 safeinsights/sssb#377. `authorize(user, orgId, …)` and `abilityActorFromUser(user, orgId)` took the org as an argument
