@@ -54,6 +54,7 @@ import {
     notificationEmailAction,
     FRAMEWORK_NOTIFICATION_NAMESPACE,
     notificationCopy,
+    isMandatoryNotificationKind,
     resolveEnabledChannels,
 } from '../core/notifications'
 import {
@@ -2283,6 +2284,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 ),
             ),
         toggleNotifPref: (kind, channel, enabled) => {
+            // As the server's route refuses one: nobody may turn such a kind off, so no row is kept for it.
+            if (isMandatoryNotificationKind(kind)) return
             const key = `${person?.id ?? ''}:${activeOrgSlug}`
             setNotifPrefs((prev) => {
                 const rows = (prev[key] ?? []).filter((r) => !(r.kind === kind && r.channel === channel))

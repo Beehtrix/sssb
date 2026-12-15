@@ -159,7 +159,13 @@ describe('an erasure of an operator', () => {
             state: 'held',
             holdUntil: new Date(NOW + 3 * DAY_MS).toISOString(),
         })
-        expect(approved.events.map((event) => event.type)).toEqual(['audit', 'hold-notice'])
+        // As the service records it: the approval, naming the operator, then the hold (safeinsights/sssb#644).
+        expect(approved.events.map((event) => (event.type === 'audit' ? event.verb : event.type))).toEqual([
+            'personal-data.erasure-approved',
+            'personal-data.erasure-held',
+            'hold-notice',
+        ])
+        expect(approved.events[0]).toMatchObject({ actorId: opOne.id })
         // Approving a held one is the same request again, and says nothing.
         const twice = approveErasure(approved.requests, {
             actor: actorIn(opOne, 'steward'),

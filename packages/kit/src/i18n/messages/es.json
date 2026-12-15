@@ -764,6 +764,7 @@
             },
             "personal-data": {
                 "erasure-requested": "pidió borrar los datos de una persona",
+                "erasure-approved": "aprobó el borrado de los datos de una persona",
                 "erasure-held": "retuvo un borrado y avisó al equipo",
                 "erasure-paused": "pausó un borrado",
                 "erasure-resumed": "reanudó un borrado",

@@ -51,6 +51,9 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
     // A personal-data erasure's life (safeinsights/sssb#101, `@sssb/kit/server-lib/personal-data`), each with the
     // subject `PersonalDataRequest` and the request's id.
     'personal-data.erasure-requested',
+    // An operator approved the person's own request, or started what the person had asked for: written with the move to
+    // `held`, naming the operator, whether or not the hold's notices then go out (safeinsights/sssb#644).
+    'personal-data.erasure-approved',
     'personal-data.erasure-held',
     'personal-data.erasure-paused',
     'personal-data.erasure-resumed',

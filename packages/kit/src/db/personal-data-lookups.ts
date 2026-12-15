@@ -96,6 +96,36 @@ export async function auditedRequestOrgIn(
     return row?.org_id ?? null
 }
 
+/**
+ * Who in `orgId` already holds an in-app notice of `kind` about the request (its payload's `requestId`): the record of
+ * whom a report that must go out once, to each, has reached (`personal-data.erasure-stuck`, safeinsights/sssb#568). The
+ * kind is delivered in-app whatever the app's channels say, so its row is there for everyone it reached.
+ */
+export async function notifiedOfRequest(
+    db: DbPort,
+    tenantId: string,
+    orgId: string,
+    kind: string,
+    requestId: string,
+): Promise<Set<string>> {
+    const rows = await db.withTenant(tenantId, (trx) =>
+        trx
+            .selectFrom('notifications')
+            .select(['recipient_user_id', 'payload'])
+            .where('tenant_id', '=', tenantId)
+            .where('org_id', '=', orgId)
+            .where('kind', '=', kind)
+            .execute(),
+    )
+    // Matched here rather than in SQL, which would be engine SQL (the database family's fence): an org holds few
+    // notices of one such kind.
+    return new Set(
+        rows
+            .filter((row) => (row.payload as { requestId?: unknown } | null)?.requestId === requestId)
+            .map((row) => row.recipient_user_id),
+    )
+}
+
 /** The details of a request's `<event>` audit rows, oldest first (each a parsed object; one with none is `{}`). */
 export async function auditDetails(
     db: DbPort,

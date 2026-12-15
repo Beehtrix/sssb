@@ -1,6 +1,6 @@
 import { auth, db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
-import { isNotificationChannel, isNotificationKind } from '@sssb/kit/core/notifications'
+import { isMandatoryNotificationKind, isNotificationChannel, isNotificationKind } from '@sssb/kit/core/notifications'
 import { readPrefRows, setPref } from '@sssb/kit/db/notifications'
 import { resolveOrgContext } from '../org-context'
 import { readJsonObject, withPortErrors } from '../respond'
@@ -36,6 +36,8 @@ export async function POST(request: Request): Promise<Response> {
         if (
             typeof kind !== 'string' ||
             !isNotificationKind(kind) ||
+            // Nobody may turn such a kind off: the fan-out would ignore the row, and the person's copy would still list it.
+            isMandatoryNotificationKind(kind) ||
             typeof channel !== 'string' ||
             !isNotificationChannel(channel) ||
             typeof enabled !== 'boolean'
