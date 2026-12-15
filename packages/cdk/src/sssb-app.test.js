@@ -34,7 +34,14 @@ import {
 import { isIanaTimeZone, uiEnvironment } from './display-time-zone.js'
 import { PORT_SWITCHES } from './optional-ports.js'
 import { THEME_PRIMARY_COLOR_CHOICES, THEME_RADIUS_CHOICES } from './theme-tokens.js'
-import { HSTS_MAX_AGE_SECONDS, MANAGED_SECURITY_HEADERS_POLICY_ID, toolsVersionProblem } from './sssb-app.js'
+import {
+    FORCE_SSL,
+    HSTS_MAX_AGE_SECONDS,
+    MANAGED_SECURITY_HEADERS_POLICY_ID,
+    SERVER_PLACEHOLDER_DIR,
+    serverPlaceholderCode,
+    toolsVersionProblem,
+} from './sssb-app.js'
 
 /** @typedef {import('@sssb/tools/assembly-checks').Resources} Resources */
 /** @typedef {'pg' | 'data-api'} Transport */
@@ -112,6 +119,36 @@ function synthesize({
     const assembly = app.synth()
     const all = /** @type {Resources} */ (Template.fromStack(stack).toJSON()['Resources'])
     return { all, assembly: assembly.directory, stacks: assembly.stacks }
+}
+
+/**
+ * What is wrong with how the database refuses plain connections, or nothing: every Aurora cluster names a cluster
+ * parameter group of the template's own, for its engine's family, that sets `rds.force_ssl` to 1 (safeinsights/sssb#207).
+ * A group the template does not define (a default one, or one named by a string) cannot be read here, so it is a problem.
+ * @param {Resources} all
+ * @returns {string[]}
+ */
+function forceSslProblems(all) {
+    /** @type {string[]} */
+    const problems = []
+    const clusters = Object.entries(all).filter(([, r]) => r.Type === 'AWS::RDS::DBCluster')
+    if (clusters.length === 0) return ['no database cluster']
+    for (const [id, cluster] of clusters) {
+        const ref = /** @type {any} */ (cluster.Properties)?.['DBClusterParameterGroupName']?.Ref
+        const group = typeof ref === 'string' ? all[ref] : undefined
+        if (group?.Type !== 'AWS::RDS::DBClusterParameterGroup') {
+            problems.push(`${id} names no cluster parameter group of the template's own`)
+            continue
+        }
+        const properties = /** @type {any} */ (group.Properties)
+        if (properties?.['Parameters']?.[FORCE_SSL] !== '1') {
+            problems.push(`${ref} sets ${FORCE_SSL} to ${JSON.stringify(properties?.['Parameters']?.[FORCE_SSL])}`)
+        }
+        const version = /** @type {any} */ (cluster.Properties)?.['EngineVersion']
+        const family = `aurora-postgresql${String(version).split('.')[0]}`
+        if (properties?.['Family'] !== family) problems.push(`${ref} is for ${properties?.['Family']}, not ${family}`)
+    }
+    return problems
 }
 
 /**
@@ -558,6 +595,8 @@ describe.each(APPS)('the %s app, synthesized through SssbApp', (name) => {
             const clusters = Object.values(all).filter((r) => r.Type === 'AWS::RDS::DBCluster')
             expect(clusters.length).toBeGreaterThan(0)
             expect(clusters.every((r) => r.Properties?.['StorageEncrypted'] === true)).toBe(true)
+            // And it refuses a connection without TLS, whoever makes it, on both shapes (the Data API's included).
+            expect(forceSslProblems(all)).toEqual([])
 
             // What each bundled Lambda really contains (the migrator's own expectations are the construct's
             // synth assertion, which `synthesize` has already passed).
@@ -1410,6 +1449,119 @@ describe('a production deployment', () => {
             }
         },
     )
+})
+
+describe("the database's TLS (safeinsights/sssb#207)", () => {
+    const appDir = path.join(REPO, 'apps', /** @type {string} */ (APPS[0]))
+    const slug = /** @type {string} */ (
+        /export const APP_SLUG = '([^']+)'/.exec(readFileSync(path.join(appDir, 'config/app.ts'), 'utf8'))?.[1]
+    )
+    /** @param {SssbApp} app */
+    const parameterGroupOf = (app) =>
+        /** @type {cdk.aws_rds.CfnDBClusterParameterGroup} */ (
+            cdk.Stack.of(app)
+                .node.findAll()
+                .find((c) => c instanceof cdk.aws_rds.CfnDBClusterParameterGroup)
+        )
+
+    it.each(/** @type {Transport[]} */ (['pg', 'data-api']))(
+        'is checked: a %s cluster whose group lets a plain connection in, or that names no group, fails',
+        (transport) => {
+            const plain = synthesize({
+                appDir,
+                slug,
+                transport,
+                bundle: false,
+                configure: (app) => parameterGroupOf(app).addPropertyOverride('Parameters', { [FORCE_SSL]: '0' }),
+            })
+            expect(forceSslProblems(plain.all)).toEqual([expect.stringContaining(`sets ${FORCE_SSL} to "0"`)])
+            const none = synthesize({
+                appDir,
+                slug,
+                transport,
+                bundle: false,
+                configure: (app) =>
+                    /** @type {cdk.CfnResource} */ (app.cluster.node.defaultChild).addPropertyDeletionOverride(
+                        'DBClusterParameterGroupName',
+                    ),
+            })
+            expect(forceSslProblems(none.all)).toEqual([expect.stringContaining('names no cluster parameter group')])
+        },
+    )
+
+    it.each(/** @type {Transport[]} */ (['pg', 'data-api']))(
+        "keeps the %s cluster's parameter group wherever it keeps the cluster",
+        (transport) => {
+            // RDS refuses to delete a group a cluster still uses: a production stack deleted keeps the cluster, so a
+            // group deleted with the stack would fail the deletion.
+            for (const production of [true, false]) {
+                const { all } = synthesize({ appDir, slug, transport, bundle: false, production })
+                const ofType = (/** @type {string} */ type) =>
+                    /** @type {any} */ (Object.values(all).find((r) => r.Type === type))
+                const group = ofType('AWS::RDS::DBClusterParameterGroup')
+                const cluster = ofType('AWS::RDS::DBCluster')
+                expect(group?.DeletionPolicy, `production: ${production}`).toBe(cluster?.DeletionPolicy)
+                expect(group?.UpdateReplacePolicy, `production: ${production}`).toBe(cluster?.UpdateReplacePolicy)
+            }
+        },
+    )
+})
+
+describe("the server's placeholder (safeinsights/sssb#334)", () => {
+    const SNAPSHOT = path.join(REPO, 'packages/cdk/release-snapshots/server-placeholder.json')
+    const pinned = /** @type {{ s3Key: string }} */ (JSON.parse(readFileSync(SNAPSHOT, 'utf8'))).s3Key
+    const appDir = path.join(REPO, 'apps', /** @type {string} */ (APPS[0]))
+    const slug = /** @type {string} */ (
+        /export const APP_SLUG = '([^']+)'/.exec(readFileSync(path.join(appDir, 'config/app.ts'), 'utf8'))?.[1]
+    )
+    /** @param {Resources} all */
+    const serverCode = (all) =>
+        /** @type {{ S3Key?: unknown } | undefined} */ (
+            /** @type {any} */ (
+                Object.entries(all).find(
+                    ([id, r]) => id.startsWith('Server') && r.Type === 'AWS::Lambda::Function',
+                )?.[1]
+            )?.Properties?.Code
+        )
+
+    it.each(/** @type {Transport[]} */ (['pg', 'data-api']))(
+        "is deployed under the pinned S3 key on the %s shape, so a stack deploy leaves the live server's code alone",
+        (transport) => {
+            const { all, assembly } = synthesize({ appDir, slug, transport, bundle: false })
+            // What is staged under that key is the placeholder this package ships, so it is what an account uploads.
+            expect(readFileSync(path.join(assembly, `asset.${pinned}`, 'run.sh'), 'utf8')).toBe(
+                readFileSync(path.join(SERVER_PLACEHOLDER_DIR, 'run.sh'), 'utf8'),
+            )
+            expect(
+                serverCode(all)?.S3Key,
+                `the server's placeholder is no longer deployed under the S3 key ${path.relative(REPO, SNAPSHOT)} ` +
+                    "pins. Every adopter's next cdk deploy would put it back on the live server, which then fails every " +
+                    'request until their pipeline ships the code again. If the change is meant, write the new key into ' +
+                    "that file and add a 'minor' changeset (Kind operator, Action required) telling them to ship the " +
+                    'code right after the stack deploy (docs/runbooks/deploy.md).',
+            ).toBe(`${pinned}.zip`)
+        },
+    )
+
+    it("keeps its S3 key when a byte of the placeholder changes, which a content fingerprint's would not", () => {
+        // A comment line appended to run.sh once moved the key (between 0.2.0 and 0.3.0). The same copy, staged under
+        // the directory's fingerprint as CDK's default would, gets a key of its own: the fixed hash is what holds it.
+        const copy = makeTestTmpDir('sssb-placeholder-')
+        cpSync(SERVER_PLACEHOLDER_DIR, copy, { recursive: true })
+        writeFileSync(path.join(copy, 'run.sh'), `${readFileSync(path.join(copy, 'run.sh'), 'utf8')}# one more line\n`)
+        const keyOf = (/** @type {cdk.aws_lambda.Code} */ code) => {
+            const stack = new cdk.Stack(new cdk.App({ outdir: makeTestTmpDir('sssb-cdk-') }), 'Placeholder')
+            new cdk.aws_lambda.Function(stack, 'Server', {
+                runtime: cdk.aws_lambda.Runtime.NODEJS_22_X,
+                handler: 'run.sh',
+                code,
+            })
+            return serverCode(/** @type {Resources} */ (Template.fromStack(stack).toJSON()['Resources']))?.S3Key
+        }
+        expect(keyOf(serverPlaceholderCode())).toBe(`${pinned}.zip`)
+        expect(keyOf(serverPlaceholderCode(copy))).toBe(`${pinned}.zip`)
+        expect(keyOf(cdk.aws_lambda.Code.fromAsset(copy))).not.toBe(`${pinned}.zip`)
+    })
 })
 
 describe("the server's Function URL behind CloudFront", () => {
