@@ -16123,6 +16123,74 @@ among them.
   hover.
 - **Size**: both static demos grow by 598 bytes (the showcase 1,162,637 of 1,194,000; the starter 971,428 of
   1,070,000). No budget moves.
+## Each notification kind's label and copy are a conformance check (2026-12-15, `feat/conformance-notification-kind-copy`)
+
+safeinsights/sssb#717: an app that registered a notification kind without its preferences label, or without a key its
+`appNotificationCopy` names, passed every gate, while the grid showed the raw key and the bell, the email and the SMS a
+missing message. The new unit check `notification-copy` asks each locale's composed catalog for both.
+
+- **The copy's keys are read by calling the copy function with a stand-in payload** (`standInPayload` in
+  `packages/kit/src/testing/conformance/notification-copy.ts`): every field it is asked for is the stand-in again, which
+  reads as the text `sample`, is `NaN` as a number, can be called, and is no promise. The app declares nothing more.
+    - Rejected: a seam export of sample payloads per kind. It is sound for every branch, but it asks every adopter for a
+      new export to keep a check most copy functions do not need, since the keys rarely depend on the payload.
+    - The limit, said in the guide and the plugin: a copy that picks a key by a payload's value is checked for the
+      branch the stand-in takes (`p.status === 'failed'` is false), and the other branches are the app's own tests'. A
+      copy that throws for the stand-in fails the check by name, and can be opted out of with a reason.
+- **`kindLabelKey` and `kindLabelPath` moved from the grid to `@sssb/kit/core/notifications`**, exported, so the grid and
+  the check call one function. Rejected: a copy of the derivation in the check, which could drift from the screen.
+- **The framework's own kinds are held by the kit's test**, not by the check: their catalog is the kit's, so every app
+  would re-prove the same thing. `notification-copy.test.ts` asks the framework catalog (en and es) for each framework
+  kind's label and copy over every payload that names other keys (a failed job, one that retried, each stuck erasure's
+  cause), typed by kind, so a framework kind added without its payloads fails to compile.
+- **A key is asked for only on the channels the app delivers on** (`copyFieldsFor` over `NOTIFICATION_CHANNELS_IN_USE`),
+  as the fan-out and the static demo ask: the title and body for the bell and email, the subject and the link's label
+  for email, `smsKey` for SMS. Rejected: always all four, which failed an app with no SMS for an `smsKey` nothing ever
+  resolves, with only an opt-out of the whole check, label test included, as its way out (the Fable review).
+- **The stand-in throws after 10,000 reads** (`STAND_IN_READS`): every method on it returns it again, so a copy that
+  loops on one (`while (n.parent) n = n.parent`) would spin synchronously where Vitest's timeout cannot stop it. Now it
+  fails as a copy that threw. An empty string is no message, as the grid would show a blank label for it.
+- **Left, as limits** (the review's LOWs): a key built from a value is asked for as `…sample`, and a copy that
+  destructures an iterable or builds a `Date` from the stand-in throws; the guide says so, and the opt-out with a reason
+  stays the way out. The framework test pins its payloads by kind, so a new branch inside an existing framework kind
+  needs a payload added by hand.
+- **Probes, each seen red then restored:** the fixture's Spanish `kindDocketFlagged` removed (the kit's run of the suite
+  fails the label test); the showcase's English `smsTicketAssigned` removed (its suite fails the copy test); the kit's
+  Spanish `bodyJobFailedAfterAttempts` removed (the framework test fails).
+
+## The remaining personal-data moves commit with their events; the suite's database refuses a nested transaction (2026-12-15, `fix/personal-data-moves-alongside`)
+
+safeinsights/sssb#683, #684, #685 and #547.
+
+- **An export's end commits with its event.** The export run's `cancel` and both its expiries pass the event to the move
+  as `alongside` (through the run's `end` and `update`), and so does an erasure's step 2 (`dropExports`), with the event
+  still recorded as the erasure's (`movedBy`). A move whose event fails is not made: the run fails its step and backs off,
+  and in step 2 that export's copies are left for the step's retry (deleting a still-`done` export's copy would leave it
+  downloadable with nothing behind it). The cleanup run still records an end's missing event, for an end made before this
+  change.
+    - Rejected: keeping the move and having the cleanup run write the missing event. That is what named the person who
+      asked for the copy as having cancelled it, when an operator's erasure had.
+    - From the Fable review: the expiry after `done`, when an erasure started running meanwhile, resets the run's
+      `settled` first, so one whose event fails is backed off rather than left `done` until its 7 days are up; and step 2
+      stops at once on the database being unavailable (#394), rather than asking it again for every other export.
+- **The replay's reopening commits with its `-requested` event**, through `openPersonalDataRequest`'s `alongside`, on a
+  port over that transaction (`portIn`, which `inOneTransaction` now uses too). The issue counts two moves in the replay;
+  read as the reopening, which serves both of its outcomes (`reopened`, and `reconciled`, closed at once), each tested.
+  The close itself records no event, so it has nothing to commit with. The other replay moves already used `withEvent`.
+- **#684's test** starts the second transaction from the test's own code once the first's callback is running. Probed
+  with a driver that refused any request while a connection was held: the new test went red, the existing "concurrent
+  transactions still queue" test stayed green, which is the gap the issue named.
+- **The conformance suite's database** marks each `withTenant` body with the simulated dialect's `insideTransaction`, so
+  a nested one is refused with the same message. The run keeps only a step's code, so the check also records what the
+  app's `precheck` or `erase` hook last threw and adds it to its failure line. Without that, the refusal's text never
+  reached the adopter.
+- **#547** uses `vi.spyOn(Date, 'now')`, not a clock dependency on the run: the tick's drains take no clock, and the
+  deadline checks read `Date.now()` in several places. The test's provider moves the stubbed clock 20 ms per step-3 call
+  and gives each run 100 ms of it, so where the deadline passes no longer depends on the machine's speed.
+    - Measured 2026-12-15 on an 18-core Mac, the test alone 20 times beside 40 CPU-bound processes (load 23 to 91): this
+      version 20 passed; the previous one 14 passed and 6 failed, each with the issue's `expected undefined to be +0`.
+      With 10 such processes (load 20 to 23) both passed 20 of 20. A real 150 ms delay added to the provider's first
+      call fails the previous version every time and leaves this one passing.
 
 ## A test that seeds hundreds of invitations writes the fake's store once (2026-12-15, `fix/unit-flake-752`)
 
