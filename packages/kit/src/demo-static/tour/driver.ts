@@ -143,14 +143,17 @@ export function nextLook(also?: Promise<unknown>): Promise<void> {
     if (!replaying() || typeof MutationObserver !== 'function') return realSleep(POLL_MS).then(() => undefined)
     return new Promise<void>((resolve) => {
         let done = false
-        const finish = () => {
+        const finish = (changed = false) => {
             if (done) return
             done = true
             observer.disconnect()
             clearTimeout(timer)
-            resolve()
+            // A change is seen at the end of the task that made it, before the effects of a render the app scheduled
+            // for later (a listener, a form's registration): the look waits for one task more, so they have run.
+            if (changed) setTimeout(resolve, 0)
+            else resolve()
         }
-        const observer = new MutationObserver(finish)
+        const observer = new MutationObserver(() => finish(true))
         observer.observe(document.documentElement, {
             subtree: true,
             childList: true,
@@ -158,8 +161,45 @@ export function nextLook(also?: Promise<unknown>): Promise<void> {
             characterData: true,
         })
         const timer = setTimeout(finish, POLL_MS)
-        also?.then(finish, finish)
+        also?.then(
+            () => finish(),
+            () => finish(),
+        )
     })
+}
+
+const noop = () => undefined
+
+/** How long, in real time, a replay waits for the app's own motion to end at a step's edge (`pageAtRest`). */
+export const PAGE_REST_CAP_MS = 500
+
+/**
+ * The app's own motions still running: CSS transitions and animations and Web Animations on the app's elements that
+ * end (never one that repeats for ever, a spinner's), and never the tour's own layers (the cursor's ring, the veil).
+ */
+function appMotions(): Animation[] {
+    if (typeof document.getAnimations !== 'function') return []
+    return document.getAnimations().filter((animation) => {
+        if (animation.playState !== 'running') return false
+        const effect = animation.effect as KeyframeEffect | null
+        const target = effect?.target ?? null
+        if (!target || isTourLayer(target)) return false
+        return effect?.getComputedTiming().endTime !== Infinity
+    })
+}
+
+/**
+ * Wait, `capMs` at most, until the app's own motions have ended (safeinsights/sssb#768): a Back replay runs a step's
+ * actions within a few ms of the Next before it, inside the app's own transitions, which the replay does not speed up (a
+ * dialog the Next closed stays in the page through its exit, a couple of hundred ms). At a viewer's pace the tour's own
+ * waits outlast them; a replay waits for them at each step's edge instead. It answers at once when nothing moves.
+ */
+export async function pageAtRest(capMs: number = PAGE_REST_CAP_MS): Promise<void> {
+    const until = Date.now() + capMs
+    for (let moving = appMotions(); moving.length > 0 && Date.now() < until; moving = appMotions()) {
+        const ends = moving.map((animation) => animation.finished.then(noop, noop))
+        await Promise.race([nextLook(), ...ends, realSleep(Math.max(0, until - Date.now()))])
+    }
 }
 
 // The click guard's prompt is up ("You're in a guided tour"): the script holds where it is, so the ghost neither

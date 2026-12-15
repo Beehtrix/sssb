@@ -6,6 +6,7 @@ import {
     CURSOR_RING_ID,
     holdCursorFor,
     nextLook,
+    pageAtRest,
     requestFastForward,
     runScript,
     withinDeadline,
@@ -604,5 +605,63 @@ describe("a replay's looks (safeinsights/sssb#768)", () => {
         } finally {
             disconnect.mockRestore()
         }
+    })
+})
+
+describe("a replay's step edges wait for the app's motion (safeinsights/sssb#768)", () => {
+    const originalGetAnimations = document.getAnimations
+
+    afterEach(() => {
+        document.getAnimations = originalGetAnimations
+    })
+
+    /** A running animation on `target` that ends when `end` is called (or never, `endTime` Infinity, a spinner's). */
+    function motion(target: Element, endTime = 230) {
+        let end: () => void = () => undefined
+        const animation = {
+            playState: 'running' as AnimationPlayState,
+            effect: { target, getComputedTiming: () => ({ endTime }) },
+            finished: new Promise<void>((resolve) => {
+                end = () => {
+                    animation.playState = 'finished'
+                    resolve()
+                }
+            }),
+        }
+        return { animation: animation as unknown as Animation, end: () => end() }
+    }
+
+    it("waits for a dialog's exit to end, and no longer", async () => {
+        setDriverSpeed(0.001)
+        const dialog = placed(() => rectOf(0), {}, 'div')
+        const exit = motion(dialog)
+        document.getAnimations = () => [exit.animation].filter((each) => each.playState === 'running')
+        let rested = false
+        const rest = pageAtRest(2_000).then(() => {
+            rested = true
+        })
+        await sleep(100)
+        expect(rested).toBe(false)
+        exit.end()
+        await sleep(20)
+        expect(rested).toBe(true)
+        await rest
+    })
+
+    it("does not wait for the tour's own motion, a motion that never ends, or past its cap", async () => {
+        setDriverSpeed(0.001)
+        const ring = placed(() => rectOf(0), { id: CURSOR_ID }, 'div')
+        const spinner = placed(() => rectOf(0), {}, 'div')
+        document.getAnimations = () => [motion(ring).animation, motion(spinner, Infinity).animation]
+        const started = Date.now()
+        await pageAtRest(2_000)
+        expect(Date.now() - started).toBeLessThan(50)
+
+        const stuck = placed(() => rectOf(0), {}, 'div')
+        document.getAnimations = () => [motion(stuck, 10_000).animation]
+        const from = Date.now()
+        await pageAtRest(150)
+        expect(Date.now() - from).toBeGreaterThanOrEqual(140)
+        expect(Date.now() - from).toBeLessThan(400)
     })
 })

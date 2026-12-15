@@ -151,11 +151,15 @@ export function releaseLight(mine: LightRequest) {
 export function useSpotlight({
     spotlight,
     touring,
-    addMiss,
+    missFor,
 }: {
     spotlight: string | null
     touring: boolean
-    addMiss: (miss: TourMiss) => void
+    /**
+     * A reporter for the light asked now: what it reports, even after the story has moved on (a covered target's last
+     * look, safeinsights/sssb#767), is a miss of the step it was asked for.
+     */
+    missFor: () => (miss: TourMiss) => void
 }): boolean {
     const [spotlit, setSpotlit] = useState(false)
 
@@ -170,7 +174,10 @@ export function useSpotlight({
         let mine: LightRequest | null = null
         let found = false
         const deadline = Date.now() + SPOTLIGHT_TIMEOUT_MS
-        const report = (why: string) => addMiss({ action: 'spotlight', target: `${spotlight} (${why})` })
+        const reportFor = () => {
+            const addMiss = missFor()
+            return (why: string) => addMiss({ action: 'spotlight', target: `${spotlight} (${why})` })
+        }
         const poll = setInterval(() => {
             // Lit, the poll goes on watching: an app that replaces the lit node (a keyed re-render on a refetch) gets the
             // light on its new one, never a hole sized to a detached element.
@@ -184,12 +191,12 @@ export function useSpotlight({
                     setSpotlit(false)
                 } else if (!found && Date.now() > deadline) {
                     clearInterval(poll)
-                    addMiss({ action: 'spotlight', target: spotlight })
+                    missFor()({ action: 'spotlight', target: spotlight })
                 }
                 return
             }
             // A replaced node takes over the light where it stands (no fade, no scroll): the new request supersedes the old.
-            mine = lightTarget(el, report, found && mine !== null)
+            mine = lightTarget(el, reportFor(), found && mine !== null)
             found = true
             setSpotlit(true)
         }, SPOTLIGHT_POLL_MS)
@@ -198,7 +205,7 @@ export function useSpotlight({
             if (mine) releaseLight(mine)
             setSpotlit(false)
         }
-    }, [addMiss, spotlight, touring])
+    }, [missFor, spotlight, touring])
 
     return spotlit
 }
@@ -447,8 +454,14 @@ export function SpotlightScrim({ lit }: { lit: boolean }) {
                         break
                     }
                     await frame()
-                    // Put out, moved on, or the scrim gone: nobody is waiting on this light any more.
-                    if (!alive || request !== asked) return
+                    // The scrim gone: nothing to judge for.
+                    if (!alive) return
+                    // Put out or moved on before the looks ran out (Next, Back, Exit, another light): the light is no
+                    // longer waited on, but a target still covered is still the step's miss, so it is judged once more.
+                    if (request !== asked) {
+                        if (isCovered(asked.target)) asked.report('covered')
+                        return
+                    }
                 }
             }
             settle(asked)

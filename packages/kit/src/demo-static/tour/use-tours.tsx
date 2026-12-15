@@ -29,6 +29,7 @@ import {
     holdCursorFor,
     isDriving,
     nextLook,
+    pageAtRest,
     pendingStart,
     reclaimDriver,
     releaseDriver,
@@ -1065,8 +1066,11 @@ export function useTours(
 
     // The vignette: dims the page and haloes the step's target, once it is on screen (./spotlight.tsx). A spotlight
     // that finds nothing is a miss of the step it was lit for.
-    const spotlightMiss = useCallback((miss: TourMiss) => addMiss(miss, idxRef.current), [addMiss])
-    const spotlit = useSpotlight({ spotlight, touring, addMiss: spotlightMiss })
+    const spotlightMissFor = useCallback(() => {
+        const step = idxRef.current
+        return (miss: TourMiss) => addMiss(miss, step)
+    }, [addMiss])
+    const spotlit = useSpotlight({ spotlight, touring, missFor: spotlightMissFor })
 
     /** Restore the misses and the baselines a reload or a remount carried over in the resume marker. */
     function carryMarker(marker: ResumeMarker) {
@@ -2062,8 +2066,11 @@ export function useTours(
         for (let at = from; at < to; at += 1) {
             const step = target.steps[at]
             if (!step) return
-            // The world a host has just rebuilt or changed is the one read: a commit first, then the step's first look.
+            // The world a host has just rebuilt or changed is the one read: a commit first, then the step's first look,
+            // once the app's own motion from the Next before (a dialog's exit) has ended.
             await nextCommit()
+            if (!alive()) return
+            await pageAtRest()
             if (!alive()) return
             settleDerail()
             if (at === 0 && baselinesRef.current['0'] === undefined && keepsBaseline(target)) {
@@ -2107,6 +2114,9 @@ export function useTours(
                 if (!alive()) return
             }
             if (advance) {
+                // What the script set moving (a menu opening, a dialog) comes to rest before the Next acts on it.
+                await pageAtRest()
+                if (!alive()) return
                 await runScript(advance, (miss) => addMiss(miss, at), {
                     phase: 'advance',
                     stage: bridgeFor(target, at, 'advance'),
@@ -2128,6 +2138,9 @@ export function useTours(
             }
             settleDerail()
         }
+        // The step Back returns to is entered, and lit, on a page whose motion from the last replayed Next has ended.
+        await pageAtRest()
+        if (!alive()) return
         goto(tourId, to)
     }
 

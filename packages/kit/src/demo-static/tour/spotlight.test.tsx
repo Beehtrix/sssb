@@ -475,6 +475,23 @@ describe('the covered check', () => {
         // Not at once: the cover had its chance to lift.
         expect(Date.now() - startedAt).toBeGreaterThanOrEqual(1_000)
     })
+
+    it('still reports a covered target when the light is put out before its looks run out', async () => {
+        // Next pressed while the light is still looking: the step's miss must not go with it.
+        setDriverSpeed(0.001)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60))
+        const cover = placed(() => rectOf(0, 0, 768, 1024))
+        document.elementsFromPoint = () => [cover, target]
+        const report = vi.fn()
+        const asked = lightTarget(target, report)
+        await act(() => sleep(200))
+        expect(report).not.toHaveBeenCalled()
+        releaseLight(asked)
+        await until(() => report.mock.calls.length > 0, 1_000)
+        expect(report).toHaveBeenCalledWith('covered')
+        expect(report).toHaveBeenCalledTimes(1)
+    })
 })
 
 describe('what keeps a lit target from view (safeinsights/sssb#667)', () => {
@@ -639,14 +656,48 @@ describe('the light settles (safeinsights/sssb#668)', () => {
 })
 
 describe('useSpotlight', () => {
+    it('reports a miss as the step the light was asked for, even once the story has moved on (safeinsights/sssb#767)', async () => {
+        setDriverSpeed(0.001)
+        ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
+        // The engine's step, which moves on while the same light stays asked for (two steps that light one selector).
+        let step = 4
+        const misses: string[] = []
+        const missFor = () => {
+            const at = step
+            return (miss: { target: string }) => void misses.push(`${at}: ${miss.target}`)
+        }
+        function Lit() {
+            useSpotlight({ spotlight: '[data-testid="lit"]', touring: true, missFor })
+            return <SpotlightScrim lit />
+        }
+        const target = placed(() => rectOf(120, 60), { 'data-testid': 'lit' })
+        const cover = placed(() => rectOf(0, 0, 768, 1024))
+        document.elementsFromPoint = () => [cover, target]
+        const container = document.createElement('div')
+        document.body.append(container)
+        root = createRoot(container)
+        await act(async () => {
+            root!.render(
+                <MantineProvider>
+                    <Lit />
+                </MantineProvider>,
+            )
+        })
+        await act(() => sleep(200))
+        step = 5
+        await until(() => misses.length > 0, 4_000)
+        expect(misses).toEqual(['4: [data-testid="lit"] (covered)'])
+    })
+
     it('finds its target again when the app replaces the lit node, without a second miss', async () => {
         setDriverSpeed(0.02)
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
         const misses: string[] = []
         // Stable, as the engine's is: the effect then runs once, and only its own poll can find the new node.
         const addMiss = (miss: { target: string }) => void misses.push(miss.target)
+        const missFor = () => addMiss
         function Lit() {
-            useSpotlight({ spotlight: '[data-testid="lit"]', touring: true, addMiss })
+            useSpotlight({ spotlight: '[data-testid="lit"]', touring: true, missFor })
             return <SpotlightScrim lit />
         }
         const container = document.createElement('div')
