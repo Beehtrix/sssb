@@ -630,7 +630,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   suite's `i18n-partition` check holds it there, and names an override whose key an upgrade renamed or removed.
 - The deployment's theme tokens (primary color, radius) are `config/theme.ts`, held in `params.ui.theme` and exported
   by the identity seam as `themeTokens`. A tenant whose seed record sets its own keeps them. Never fork `getTenantTheme`
-  to change either.
+  to change either. The rest of its theme is SSSB's and keeps text on a filled control at WCAG AA's 4.5:1 in every
+  color: leave its `primaryShade`, `autoContrast`, `luminanceThreshold`, `colors` and option styles under
+  `components` as they are.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
 - The signed-in page frame (the header, a sidebar, whatever surrounds the page) is one component,

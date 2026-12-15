@@ -1465,7 +1465,9 @@ multi-factor requirement complements `all`; it cannot scope, and on a shared ins
 
 A deployment sets its look in `apps/<app>/config/theme.ts`, which `apps/<app>/config/params.ts` holds as
 `params.ui.theme`: `primaryColor`, one of Mantine's own color names, and `radius`, `xs`, `sm`, `md`, `lg` or `xl`.
-These are the tokens `getTenantTheme` reads from a tenant; the shade stays SSSB's. The app renders them through the
+These are the tokens `getTenantTheme` reads from a tenant; the shade and the text on a filled control stay SSSB's,
+which keep that text at WCAG AA's 4.5:1 in every color (white where white passes, black on green, lime, yellow and
+orange; cyan and teal fill one shade darker). The app renders them through the
 identity seam's `themeTokens`, an export of that same object (`apps/<app>/src/app-config/identity.ts`), in `pnpm
 dev` as in a deployment; `SssbApp` fails synth on a token or choice the app would throw on. They are built into the
 app: a change needs a new build. The conformance suite's `theme-tokens` check fails an app where the parameter and

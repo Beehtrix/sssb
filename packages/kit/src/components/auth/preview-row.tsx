@@ -6,8 +6,9 @@ import { avatarInitials } from './initials'
 
 // Avatars are a dark filled neutral (white initials on near-black): the hash-colored
 // `color="initials"` variants — and even Mantine's default gray placeholder — land at ~3.7–4.4:1 for
-// many hue+initials combinations and can't clear WCAG AA reliably (autoContrast's threshold doesn't
-// align with 4.5:1 either). White-on-dark is ~15:1 for any initials. See docs/build-notes.md.
+// many hue+initials combinations and can't clear WCAG AA reliably (Mantine's default autoContrast
+// threshold doesn't align with 4.5:1 either; SSSB's theme sets its own, ../../theme.ts). White-on-dark
+// is ~15:1 for any initials. See docs/build-notes.md.
 
 /**
  * The one identity row behind both the OrgSwitcher and the UserMenu — an initials avatar plus a
