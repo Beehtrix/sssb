@@ -1,12 +1,18 @@
 import type { AuthUser } from '@sssb/kit/ports/auth'
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { GET } from './route'
+import { GET, POST } from './route'
 
-const h = vi.hoisted(() => ({ requireUser: vi.fn(), tenantIdForSlug: vi.fn(), orgIdForSlug: vi.fn(), rows: vi.fn() }))
+const h = vi.hoisted(() => ({
+    requireUser: vi.fn(),
+    tenantIdForSlug: vi.fn(),
+    orgIdForSlug: vi.fn(),
+    rows: vi.fn(),
+    setPref: vi.fn(),
+}))
 vi.mock('@sssb/kit/adapters/index', () => ({ auth: { requireUser: h.requireUser }, db: {} }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
 vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
-vi.mock('@sssb/kit/db/notifications', () => ({ readPrefRows: h.rows, setPref: vi.fn() }))
+vi.mock('@sssb/kit/db/notifications', () => ({ readPrefRows: h.rows, setPref: h.setPref }))
 
 const person = (over: Partial<AuthUser>): AuthUser => ({
     id: 'user-ada',
@@ -43,5 +49,37 @@ describe('GET /api/notification-prefs', () => {
         expect(response.status).toBe(200)
         expect(await response.json()).toEqual({ prefs: [] })
         expect(h.rows).toHaveBeenCalledWith({}, 'tenant-northwind', 'org-frontline', 'user-ada')
+    })
+})
+
+describe('POST /api/notification-prefs', () => {
+    const toggle = (kind: string) =>
+        POST(
+            new Request('http://localhost/api/notification-prefs', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', 'sec-fetch-site': 'same-origin' },
+                body: JSON.stringify({ kind, channel: 'email', enabled: false }),
+            }),
+        )
+
+    test('stores a toggle for a kind a person may turn off', async () => {
+        h.requireUser.mockResolvedValue(person({}))
+
+        const response = await toggle('org.invited')
+
+        expect(response.status).toBe(200)
+        expect(h.setPref).toHaveBeenCalledOnce()
+    })
+
+    // Nobody may turn the operators' stuck-erasure alarm off: the fan-out ignores such a row, and the person's copy of
+    // their data would still list it (safeinsights/sssb#568).
+    test('refuses a kind nobody may turn off, and stores nothing', async () => {
+        h.requireUser.mockResolvedValue(person({}))
+
+        const response = await toggle('personal-data.erasure-stuck')
+
+        expect(response.status).toBe(400)
+        expect(await response.json()).toEqual({ error: 'invalid-pref' })
+        expect(h.setPref).not.toHaveBeenCalled()
     })
 })

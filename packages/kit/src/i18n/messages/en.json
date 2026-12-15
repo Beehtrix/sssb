@@ -764,6 +764,7 @@
             },
             "personal-data": {
                 "erasure-requested": "asked for a person's data to be erased",
+                "erasure-approved": "approved a person's erasure",
                 "erasure-held": "held an erasure and told the team",
                 "erasure-paused": "paused an erasure",
                 "erasure-resumed": "resumed an erasure",

@@ -296,6 +296,19 @@ describe('who may move an erasure', () => {
     })
 })
 
+describe("a person's notification preferences", () => {
+    // As the server's route refuses one: nobody may turn the operators' stuck-erasure alarm off (#568).
+    it('keep no row for a kind nobody may turn off', async () => {
+        const world = await renderWorld()
+        act(() => world.current.signIn('fixture-steward'))
+        act(() => world.current.toggleNotifPref('personal-data.erasure-stuck', 'in_app', false))
+        act(() => world.current.toggleNotifPref('job.completed', 'email', false))
+        expect(world.current.notifPrefs['fixture-steward:steward']).toEqual([
+            { kind: 'job.completed', channel: 'email', enabled: false },
+        ])
+    })
+})
+
 describe('the run on the world clock', () => {
     async function heldCy(options: DemoWorldOptions = {}) {
         const world = await renderWorld(options)

@@ -56,6 +56,23 @@ vi.mock('../db/audit', async (importOriginal) => {
     }
 })
 
+// An in-app notice that cannot be written: `insertFault` holds, per recipient, how many of their next inserts throw.
+const insertFault = vi.hoisted(() => new Map<string, number>())
+vi.mock('../db/notifications', async (importOriginal) => {
+    const original = await importOriginal<typeof import('../db/notifications')>()
+    return {
+        ...original,
+        insertNotification: async (...args: Parameters<typeof original.insertNotification>) => {
+            const left = insertFault.get(args[1].recipientUserId) ?? 0
+            if (left > 0) {
+                insertFault.set(args[1].recipientUserId, left - 1)
+                throw new Error('connection reset')
+            }
+            return original.insertNotification(...args)
+        },
+    }
+})
+
 // The service on pglite, against the fixture's inventory (`@sssb/app-config/personal-data`: dockets, docket_stamps and
 // docket_watches) and a recording auth port. `withTenant` runs as `app_user`, so the grants and policies hold as on
 // real Postgres.
@@ -242,7 +259,7 @@ function deps(inventory: AppPersonalData = personalData, storage: StoragePort | 
 const OPERATOR = { userId: 'fixture-steward', credential: { kind: 'session' as const, id: null } }
 
 /** The lifecycle's order, for events recorded in the same instant (two writes can share the clock's tick). */
-const VERB_ORDER = ['requested', 'held', 'paused', 'resumed', 'cancelled', 'erased'].map(
+const VERB_ORDER = ['requested', 'approved', 'held', 'paused', 'resumed', 'cancelled', 'erased'].map(
     (verb) => `personal-data.erasure-${verb}`,
 )
 
@@ -318,6 +335,7 @@ const reread = async (id: string): Promise<PersonalDataRequest> => (await getPer
 beforeEach(async () => {
     auditFault.calls = 0
     auditFault.failAt.clear()
+    insertFault.clear()
     auth = recordingAuth()
     person = await newPerson()
 })
@@ -568,13 +586,14 @@ describe('the moves', () => {
         const rows = await auditRows(request.id)
         expect(rows.map((row) => [row.action, row.actor_user_id, row.org_id])).toEqual([
             ['personal-data.erasure-requested', request.pseudonym, orgs['annex']],
+            ['personal-data.erasure-approved', 'fixture-steward', orgs['annex']],
             ['personal-data.erasure-held', 'fixture-steward', orgs['annex']],
         ])
         const told = await heldNotices(request.id)
         expect(told).not.toEqual([])
         // Approving it again changes nothing: the same request back, nothing recorded, nobody told again.
         expect(await approveRequest(deps(), { ...input(request.id), now: at(2 * DAY_MS) })).toEqual(approved)
-        expect(await auditRows(request.id)).toHaveLength(2)
+        expect(await auditRows(request.id)).toHaveLength(3)
         expect(await heldNotices(request.id)).toHaveLength(told.length)
         await cancelRequest(deps(), input(request.id))
         await expect(approveRequest(deps(), input(request.id))).rejects.toThrow(PreconditionFailedError)
@@ -593,6 +612,7 @@ describe('the moves', () => {
         expect(started.nextRunAt).toBe(started.holdUntil)
         expect((await auditRows(request.id)).map((row) => [row.action, row.actor_user_id, row.org_id])).toEqual([
             ['personal-data.erasure-requested', request.pseudonym, orgs['annex']],
+            ['personal-data.erasure-approved', 'fixture-steward', orgs['annex']],
             ['personal-data.erasure-held', 'fixture-steward', orgs['annex']],
         ])
         expect((await heldNotices(request.id)).map((row) => row.recipient_user_id).sort()).toEqual([
@@ -1627,6 +1647,55 @@ describe('an erasure that has started is finished', () => {
         expect(linesOf().some((line) => line.includes('told nobody: notices are off (notify: null)'))).toBe(true)
     })
 
+    // An operator whose notice could not be written: the report is not marked, and the next run tells only the operators
+    // who do not hold it yet, never again one an earlier run reached (#568).
+    it('a stuck report that reached some operators tells only the rest on the next run (#568)', async () => {
+        const inventory = withPolicy(
+            { holdDays: 0 },
+            {
+                erase: async () => {
+                    throw new Error('outside tool down')
+                },
+            },
+        )
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const { request } = await operatorRequest(person, inventory)
+        const told = async () =>
+            (
+                await db
+                    .selectFrom('notifications')
+                    .select(['recipient_user_id', 'payload'])
+                    .where('kind', '=', 'personal-data.erasure-stuck')
+                    .execute()
+            )
+                .filter((row) => (row.payload as { requestId?: string }).requestId === request.id)
+                .map((row) => row.recipient_user_id)
+                .sort()
+        const stuckEvents = () =>
+            db
+                .selectFrom('audit_events')
+                .select('detail')
+                .where('action', '=', 'personal-data.erasure-stuck')
+                .where('subject_id', '=', request.id)
+                .execute()
+        let when = T0
+        for (let attempt = 1; attempt <= ERASURE_STUCK_ATTEMPTS; attempt++) {
+            await runPersonalDataRequest(port, harbor, request.id, deps(inventory), when)
+            when = new Date((await reread(request.id)).nextRunAt!)
+        }
+        // The steward org lists fixture-steward, then fixture-desk: the second one's in-app row fails.
+        insertFault.set('fixture-desk', 1)
+        await runPersonalDataRequest(port, harbor, request.id, deps(inventory), when)
+        expect(await told()).toEqual(['fixture-steward'])
+        expect(await stuckEvents(), 'not reported while an operator is untold').toEqual([])
+        when = new Date((await reread(request.id)).nextRunAt!)
+        await runPersonalDataRequest(port, harbor, request.id, deps(inventory), when)
+        expect(await told(), 'each operator once').toEqual(['fixture-desk', 'fixture-steward'])
+        expect(await stuckEvents()).toEqual([
+            { detail: { code: 'step-4.hook', attempts: ERASURE_STUCK_ATTEMPTS + 1, told: 2 } },
+        ])
+    })
+
     it('a run that meets the database unavailable is released, its attempt given back, and throws it (#394)', async () => {
         let throttled = true
         let timedOut = false
@@ -1796,6 +1865,11 @@ describe('an erasure that has started is finished', () => {
 describe('the start of an erasure is announced and recorded', () => {
     const actions = async (requestId: string) => (await auditRows(requestId)).map((row) => row.action)
     const REQUESTED_HELD = ['personal-data.erasure-requested', 'personal-data.erasure-held']
+    const REQUESTED_APPROVED_HELD = [
+        'personal-data.erasure-requested',
+        'personal-data.erasure-approved',
+        'personal-data.erasure-held',
+    ]
     const dockets = (userId: string) =>
         db.selectFrom('dockets').select('created_by_user_id').where('created_by_user_id', '=', userId).execute()
 
@@ -1890,7 +1964,7 @@ describe('the start of an erasure is announced and recorded', () => {
         expect(await heldNotices(request.id)).toEqual([])
     })
 
-    it("a person's own request with no -requested event, asked for again in the grace, then an operator's start: one -requested (theirs), one -held (the operator's)", async () => {
+    it("a person's own request with no -requested event, asked for again in the grace, then an operator's start: one -requested (theirs), one -approved and one -held (the operator's)", async () => {
         const self = {
             tenantId: harbor,
             orgId: orgs['depot']!,
@@ -1909,6 +1983,7 @@ describe('the start of an erasure is announced and recorded', () => {
         expect((await auditRows(started.request.id)).map((row) => [row.action, row.actor_user_id, row.detail])).toEqual(
             [
                 ['personal-data.erasure-requested', again.request.pseudonym, { by: 'self' }],
+                ['personal-data.erasure-approved', 'fixture-steward', null],
                 ['personal-data.erasure-held', 'fixture-steward', null],
             ],
         )
@@ -2005,11 +2080,12 @@ describe('the start of an erasure is announced and recorded', () => {
         await operatorRequest(person, undefined, orgs['annex']!, at(10_000))
         expect((await auditRows(own.request.id)).map((row) => [row.action, row.org_id])).toEqual([
             ['personal-data.erasure-requested', orgs['annex']],
+            ['personal-data.erasure-approved', orgs['annex']],
             ['personal-data.erasure-held', orgs['annex']],
         ])
     })
 
-    it("two operators starting the person's pending request a day after it opened: one -held, one notice per recipient", async () => {
+    it("two operators starting the person's pending request a day after it opened: one -approved, one -held, one notice per recipient", async () => {
         const list = auth.auth.listMembers
         // Each list takes a moment, so a second start lands while the first is still announcing the hold.
         auth.auth.listMembers = async (orgSlug: string) => {
@@ -2040,7 +2116,8 @@ describe('the start of an erasure is announced and recorded', () => {
                 ),
             ])
             expect([a.request.id, b.request.id]).toEqual([request.id, request.id])
-            expect(await actions(request.id), `offset ${offset}`).toEqual(REQUESTED_HELD)
+            // One approval: the move that won records it, the one that lost records nothing.
+            expect(await actions(request.id), `offset ${offset}`).toEqual(REQUESTED_APPROVED_HELD)
             const told = (await heldNotices(request.id)).map((row) => row.recipient_user_id)
             expect(new Set(told).size, `offset ${offset}: each recipient once`).toBe(told.length)
             expect(told.length).toBeGreaterThan(0)
@@ -2082,6 +2159,43 @@ describe('the start of an erasure is announced and recorded', () => {
         expect((await runPersonalDataRequest(port, harbor, id, deps(), at(6 * DAY_MS))).outcome).toBe('settling')
     })
 
+    // An admin due nothing (in-app turned off for themselves, and no address for the email) never holds the hold's
+    // announcement back: were they counted unreached, every run would fail to announce it (the Fable review of #568).
+    it('a start is announced when a recipient is due nothing: in-app turned off, and no address', async () => {
+        const { setPref } = await import('../db/notifications')
+        for (const channel of ['in_app', 'sms'] as const) {
+            await setPref(
+                port,
+                {
+                    tenantId: harbor,
+                    orgId: orgs['depot']!,
+                    userId: 'fixture-lead',
+                    kind: 'personal-data.erasure-held',
+                    channel,
+                    enabled: false,
+                },
+                T0,
+            )
+        }
+        auth.roster['depot'] = auth.roster['depot']!.map((m) => (m.id === 'fixture-lead' ? { ...m, email: '' } : m))
+        auth.roster['annex'] = auth.roster['annex']!.map((m) => (m.id === 'fixture-lead' ? { ...m, email: '' } : m))
+        const { request } = await operatorRequest(person)
+        expect(await actions(request.id)).toEqual(REQUESTED_HELD)
+        expect((await heldNotices(request.id)).map((row) => row.recipient_user_id)).not.toContain('fixture-lead')
+        await db.deleteFrom('notification_prefs').where('user_id', '=', 'fixture-lead').execute()
+    })
+
+    // A notice whose in-app row could not be written was not sent: the hold is not marked announced (#568).
+    it('a start whose in-app notice cannot be written is not marked announced, and the run announces it', async () => {
+        insertFault.set('fixture-lead', 1)
+        await expect(operatorRequest(person)).rejects.toThrow('a notice of the hold could not be sent')
+        const id = await openId()
+        expect(await actions(id)).toEqual(['personal-data.erasure-requested'])
+        expect(await runPersonalDataRequest(port, harbor, id, deps(), at(3 * DAY_MS))).toEqual({ outcome: 'announced' })
+        expect(await actions(id)).toEqual(REQUESTED_HELD)
+        expect((await heldNotices(id)).map((row) => row.recipient_user_id)).toContain('fixture-lead')
+    })
+
     it('an approval whose notices fail: the run waits out the grace from the approval, not from the opening, then announces', async () => {
         const zero = withPolicy({ selfErase: 'request', holdDays: 0 })
         const { request } = await requestErasure(deps(zero), {
@@ -2110,7 +2224,7 @@ describe('the start of an erasure is announced and recorded', () => {
         expect(await runPersonalDataRequest(port, harbor, request.id, deps(zero), after)).toEqual({
             outcome: 'announced',
         })
-        expect(await actions(request.id)).toEqual(REQUESTED_HELD)
+        expect(await actions(request.id)).toEqual(REQUESTED_APPROVED_HELD)
         // The run does not know who approved it, so the approving operator is told too; the person never is.
         expect((await heldNotices(request.id)).map((row) => row.recipient_user_id).sort()).toEqual([
             'fixture-desk',
@@ -2146,7 +2260,8 @@ describe('the start of an erasure is announced and recorded', () => {
         await forgetStart(own.request.id)
         const { request, created } = await operatorRequest(person, undefined, undefined, PAST_GRACE)
         expect(created).toBe(false)
-        // The operator's start also approves it (`-held`, as the operator), in the org the -requested event names.
+        // The operator's start also approves it (`-approved` and `-held`, as the operator), in the org the -requested
+        // event names.
         expect(await auditRows(request.id)).toEqual([
             {
                 action: 'personal-data.erasure-requested',
@@ -2154,6 +2269,13 @@ describe('the start of an erasure is announced and recorded', () => {
                 org_id: orgs['steward'],
                 credential_kind: null,
                 detail: { by: 'self' },
+            },
+            {
+                action: 'personal-data.erasure-approved',
+                actor_user_id: 'fixture-steward',
+                org_id: orgs['steward'],
+                credential_kind: 'session',
+                detail: null,
             },
             {
                 action: 'personal-data.erasure-held',
@@ -2206,12 +2328,18 @@ describe('the start of an erasure is announced and recorded', () => {
         const held = await reread(request.id)
         expect(held.state).toBe('held')
         expect(await approveRequest(deps(), { ...move, now: at(2 * DAY_MS) })).toEqual(held)
-        expect(await actions(request.id)).toEqual(['personal-data.erasure-requested'])
+        // The approval committed with the move, naming the operator, though its notices failed (#644).
+        expect(await actions(request.id)).toEqual(['personal-data.erasure-requested', 'personal-data.erasure-approved'])
         expect(await heldNotices(request.id)).toEqual([])
         expect(await runPersonalDataRequest(port, harbor, request.id, deps(), at(4 * DAY_MS))).toEqual({
             outcome: 'announced',
         })
-        expect(await actions(request.id)).toEqual(REQUESTED_HELD)
+        // The run announces it as whoever started the request; the operator who approved it is still on the trail.
+        expect((await auditRows(request.id)).map((row) => [row.action, row.actor_user_id])).toEqual([
+            ['personal-data.erasure-requested', request.pseudonym],
+            ['personal-data.erasure-approved', 'fixture-steward'],
+            ['personal-data.erasure-held', request.pseudonym],
+        ])
         expect(await heldNotices(request.id)).not.toEqual([])
     })
 
