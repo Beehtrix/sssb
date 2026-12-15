@@ -98,7 +98,10 @@ export function assertRealEnv(): void {
         // (./clerk-authorized-parties.ts, `authorizedPartiesRequired`).
         ...(authorizedPartiesRequired(process.env.NODE_ENV) ? { CLERK_AUTHORIZED_PARTIES: 'auth-dev' } : {}),
     }
-    if (isJobBuild(process.env)) for (const name of JOB_BUILD_WAIVED) delete required[name]
+    // Only where the deployment runs its jobs on CodeBuild, the one runner that hands out tokens.
+    if (isJobBuild(process.env) && portChoice('jobs') === 'codebuild') {
+        for (const name of JOB_BUILD_WAIVED) delete required[name]
+    }
     const missing = Object.keys(required).filter(
         (name) => !process.env[name] && !(ENV_ALTERNATIVES[name] ?? []).some((other) => process.env[other]),
     )

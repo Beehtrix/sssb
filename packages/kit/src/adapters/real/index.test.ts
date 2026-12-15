@@ -754,8 +754,11 @@ describe('the optional ports follow their switches, and a port switched off is a
             expect(() => assertRealEnv()).toThrow(/Missing env: WEBHOOK_SECRET, ERASURE_LOG_KEY\. /)
             withStorage('s3', { WEBHOOK_SECRET: undefined, JOB_COMPLETION_TOKEN: 't.j.m' })
             expect(() => assertRealEnv()).not.toThrow()
+            // Only where jobs run on CodeBuild, the one runner that hands out tokens: elsewhere a token waives nothing.
+            withStorage('s3', { WEBHOOK_SECRET: undefined, JOB_COMPLETION_TOKEN: 't.j.m', JOBS_RUNNER: 'in-process' })
+            expect(() => assertRealEnv()).toThrow(/Missing env: WEBHOOK_SECRET, ERASURE_LOG_KEY\. /)
             // A weak key handed to a build anyway is still refused.
-            withStorage('s3', { JOB_COMPLETION_TOKEN: 't.j.m', ERASURE_LOG_KEY: 'short' })
+            withStorage('s3', { JOB_COMPLETION_TOKEN: 't.j.m', JOBS_RUNNER: undefined, ERASURE_LOG_KEY: 'short' })
             expect(() => assertRealEnv()).toThrow(/erasure-log-key.*at least 32 characters/s)
         })
 

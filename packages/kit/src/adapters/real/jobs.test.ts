@@ -228,20 +228,25 @@ describe('the CodeBuild jobs runner: starting a build', () => {
         expect(token?.startsWith(`${tenantId}.00000000-0000-4000-8000-000000000004.`)).toBe(true)
     })
 
-    test('a job build, which holds no WEBHOOK_SECRET, starts no build, and says why (safeinsights/sssb#405)', async () => {
+    test('a job build, which holds no WEBHOOK_SECRET, starts no build, says why, and marks the row refused (safeinsights/sssb#405)', async () => {
         const { createRealJobs } = await import('./jobs')
-        const { fakeDb, tenantId } = await world()
-        const start = createRealJobs('proj', 'us-east-1', fakeDb, undefined).start({
-            id: '00000000-0000-4000-8000-000000000005',
-            kind: 'export-dockets',
-            tenantId,
-            orgId: null,
-            payload: {},
-        })
-        await expect(start).rejects.toThrow(
+        const { submitJob } = await import('../../db/jobs')
+        const { fakeDb, tenantId, orgId } = await world()
+        const jobs = createRealJobs('proj', 'us-east-1', fakeDb, undefined)
+        const submit = submitJob(fakeDb, jobs, { tenantId, orgId, kind: 'export-dockets', payload: {} })
+        await expect(submit).rejects.toThrow(
             /a CodeBuild job build starts no build: WEBHOOK_SECRET is the server’s alone/,
         )
         expect(codebuild.started).toEqual([])
+        // As a build CodeBuild refused: the sweep fails it after five minutes, not the hour a `starting` row waits.
+        const latest = await fakeDb
+            .getDb()
+            .selectFrom('jobs')
+            .select(['runner_ref'])
+            .where('tenant_id', '=', tenantId)
+            .orderBy('created_at', 'desc')
+            .executeTakeFirstOrThrow()
+        expect(latest.runner_ref).toBe('refused')
     })
 
     test('a runner built without failLost (a caller building the real ports itself) has no sweep', async () => {

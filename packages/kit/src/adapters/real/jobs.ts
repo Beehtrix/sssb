@@ -108,7 +108,8 @@ export function createRealJobs(
     failLost?: FailLostJob,
 ): JobsPort {
     const client = new CodeBuildClient({ region })
-    const startBuild = startBuildFor(project, webhookSecret)
+    // No secret only in a CodeBuild job build (../../service-auth/job-completion.ts, `isJobBuild`), which starts no build.
+    const startBuild = webhookSecret === undefined ? null : startBuildFor(project, webhookSecret)
 
     const setRef = (tenantId: string, jobId: string, ref: string) =>
         db.withTenant(tenantId, (trx) =>
@@ -120,6 +121,14 @@ export function createRealJobs(
         // so there is no write of `start`'s own to fail before StartBuild (safeinsights/sssb#251).
         startingRef: CODEBUILD_STARTING,
         async start(job) {
+            if (startBuild === null) {
+                // As CodeBuild refusing a build: the row (written `starting` already) is marked `refused`, so the sweep
+                // fails it after CODEBUILD_LOST_AFTER_MS, never the hour a build that may have started waits.
+                await setRef(job.tenantId, job.id, CODEBUILD_REFUSED).catch(() => undefined)
+                throw new Error(
+                    'SSSB jobs: a CodeBuild job build starts no build: WEBHOOK_SECRET is the server’s alone (safeinsights/sssb#405)',
+                )
+            }
             const started = await client.send(startBuild(job)).catch(async (error: unknown) => {
                 // A client fault is CodeBuild saying no build started; anything else (a timeout, a server fault) may
                 // have started one, so the job stays `starting` and gets the longer wait, and the error says so, so a
@@ -280,15 +289,9 @@ function markMayHaveStarted(error: unknown): Error {
  * The StartBuild call for `job`: the project, the job's context as the build's environment, and the token that lets
  * the build report this job's end (minted under `webhookSecret`), never the secret.
  */
-function startBuildFor(project: string, webhookSecret: string | undefined) {
-    return (job: SubmittedJob) => {
-        // Only a job build has no secret (../../service-auth/job-completion.ts, `isJobBuild`): the server always does.
-        if (webhookSecret === undefined) {
-            throw new Error(
-                'SSSB jobs: a CodeBuild job build starts no build: WEBHOOK_SECRET is the server’s alone (safeinsights/sssb#405)',
-            )
-        }
-        return new StartBuildCommand({
+function startBuildFor(project: string, webhookSecret: string) {
+    return (job: SubmittedJob) =>
+        new StartBuildCommand({
             projectName: project,
             environmentVariablesOverride: [
                 { name: 'JOB_ID', value: job.id, type: 'PLAINTEXT' },
@@ -305,7 +308,6 @@ function startBuildFor(project: string, webhookSecret: string | undefined) {
                 },
             ],
         })
-    }
 }
 
 function messageOf(error: unknown): string {
