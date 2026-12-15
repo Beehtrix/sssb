@@ -12,7 +12,7 @@ import type { CheckImpl } from './types'
  */
 
 /** The `.tsx` and `.jsx` modules under `dir` that ship: not a test, a spec or a story. */
-export function shippedComponentModules(dir: string): string[] {
+function shippedComponentModules(dir: string): string[] {
     if (!existsSync(dir)) return []
     const found: string[] = []
     for (const entry of readdirSync(dir, { withFileTypes: true })) {
@@ -27,7 +27,7 @@ export function shippedComponentModules(dir: string): string[] {
 }
 
 /** The modules of the app's `src` that render `tag`, relative to the app. */
-export function modulesRendering(appDir: string, tag: 'ThemeProvider' | 'MantineProvider'): string[] {
+function modulesRendering(appDir: string, tag: 'ThemeProvider' | 'MantineProvider'): string[] {
     const opening = new RegExp(`<${tag}[\\s>/]`)
     return shippedComponentModules(path.join(appDir, 'src'))
         .filter((file) => opening.test(readFileSync(file, 'utf8')))
