@@ -16418,6 +16418,7 @@ safeinsights/sssb#400, which the maintainer accepted on 2026-12-15. The open que
 - **The screen offers it only where the glue passes `onRequestEraseWithoutAccount`**, an optional prop, so an app (and
   the static demo, which does not pass it) changes nothing until it mounts the route. The showcase mounts it; the
   generated app does not mount the operators' handlers at all.
+
 ## The server's placeholder has a fixed S3 key, and the cluster forces TLS in a group of its own (2026-12-15, `fix/cdk-placeholder-and-force-ssl`)
 
 safeinsights/sssb#334: a release that changed a byte of `SssbApp`'s server placeholder changed the template's `Server`
