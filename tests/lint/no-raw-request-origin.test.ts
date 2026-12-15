@@ -336,6 +336,8 @@ tsRuleTester.run('sssb/no-raw-request-origin, followed', sssb.rules['no-raw-requ
             'const { nextUrl: n } = request; n.host = publicHost; return NextResponse.redirect(new URL(n))',
             'const { nextUrl } = request; nextUrl.host = publicHost; return NextResponse.redirect(nextUrl.clone())',
             'const { nextUrl: n } = request; const key = n.clone().href; return cache.get(key)',
+            // ... and a copy written over, with no other use of its source.
+            'const u = request.nextUrl; const t = new URL(u); t.host = publicHost; return NextResponse.redirect(t)',
             'console.log(((({ url }) => url) as any)(request))',
         ].map((code) => ({ code: inFunction(code), filename: ROUTE })),
         { code: 'export function helper({ url }: Request) { return new URL(url).origin }', filename: ROUTE },
@@ -452,6 +454,12 @@ tsRuleTester.run('sssb/no-raw-request-origin, followed', sssb.rules['no-raw-requ
             'const { url } = request; const copy = new URL(url); return copy.host',
             // A copy of an alias is the same URL again.
             'const u = request.nextUrl; return new URL(u).origin',
+            // Round 2's review: a host written over on a copy or a clone is that object's, not its source's.
+            "const url = request.url; const t = new URL(url); t.host = upstream; await fetch(t); return NextResponse.redirect(new URL('/done', url))",
+            'const url = request.url; const t = new URL(url); t.hostname = upstream; await fetch(t); return Response.redirect(url)',
+            'const u = request.nextUrl; const t = new URL(u); t.host = upstream; await fetch(t); return NextResponse.redirect(u)',
+            'const u = request.nextUrl; const t = u.clone(); t.host = upstream; await fetch(t); return NextResponse.redirect(u)',
+            "const { url } = request; const t = new URL(url); t.host = upstream; await fetch(t); return NextResponse.redirect(new URL('/done', url))",
         ].map((code) => ({ code: inFunction(code), filename: ROUTE, errors: [{ messageId: 'origin' as const }] })),
         // ... and a route handler's first parameter destructured the same way.
         ...[

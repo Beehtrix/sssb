@@ -270,6 +270,14 @@ export function requestUrlVisitors(context) {
             parent.arguments[0] === at
         )
     }
+    /**
+     * The sinks of a clone or a copy of the URL at `node`: the same URL, but an object of its own, so a host written
+     * over on it clears its own sinks (an inert `path`), never those of what it was made from.
+     */
+    const derivedSinks = (node, visited) => {
+        const sinks = sinksOf(node, visited)
+        return sinks.some(({ kind }) => kind === 'rebased') ? [{ kind: 'path', node }] : sinks
+    }
     /** What a destructure of the URL reads: its origin parts and `href` as `origin`, its path as `path`. */
     const patternSinks = (pattern) =>
         pattern.properties.map((property) => {
@@ -331,9 +339,9 @@ export function requestUrlVisitors(context) {
                 if (name === 'toString' || name === 'toJSON') {
                     return use.type === 'CallExpression' && use.callee === parent ? stringOf(use) : unknown
                 }
-                // A clone of an alias is the same URL again.
+                // A clone of an alias is the same URL again, an object of its own.
                 if (name === 'clone' && use.type === 'CallExpression' && use.callee === parent) {
-                    return sinksOf(use, visited)
+                    return derivedSinks(use, visited)
                 }
                 const assigned = written && use.type === 'AssignmentExpression'
                 if (assigned && /^(host|hostname|href)$/.test(name ?? '')) return [{ kind: 'rebased', node: parent }]
@@ -366,8 +374,8 @@ export function requestUrlVisitors(context) {
             }
             case 'NewExpression':
                 if (!isUrlConstructor(parent)) return unknown
-                // A copy (`new URL(it)`) is the same URL again.
-                if (parent.arguments.length === 1 && parent.arguments[0] === top) return sinksOf(parent, visited)
+                // A copy (`new URL(it)`) is the same URL again, an object of its own.
+                if (parent.arguments.length === 1 && parent.arguments[0] === top) return derivedSinks(parent, visited)
                 return parent.arguments.length === 2 && parent.arguments[1] === top
                     ? [{ kind: 'base', node: parent }]
                     : unknown

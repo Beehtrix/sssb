@@ -116,13 +116,13 @@ const isCreateRequire = (context, node, seen = new Set()) => {
         !property.computed &&
         (property.key.name ?? property.key.value) === 'createRequire' &&
         init?.type === 'CallExpression' &&
-        isRequireLike(context, init.callee) &&
+        isRequireLike(context, init.callee, seen) &&
         isNodeModule(literalSpecifier(init.arguments[0]))
     )
 }
 /**
  * Whether `callee`, called, loads a module as require() does: `require`, `module.require`, a `createRequire(…)` made in
- * place, or a `const` bound to one of these, followed through a chain of `const`s (safeinsights/sssb#589). A `let`, a
+ * place (isCreateRequire's every form), or a `const` bound to one of these, followed through a chain of `const`s (safeinsights/sssb#589). A `let`, a
  * parameter or a property holding one is not followed.
  * @param {import('eslint').Rule.RuleContext} context
  * @param {any} callee
@@ -143,7 +143,7 @@ export const isRequireLike = (context, callee, seen = new Set()) => {
         seen.add(def.node)
         return isRequireLike(context, def.node.init, seen)
     }
-    if (node?.type === 'CallExpression') return isCreateRequire(context, node.callee)
+    if (node?.type === 'CallExpression') return isCreateRequire(context, node.callee, seen)
     return memberNamed(node, 'module', 'require')
 }
 

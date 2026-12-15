@@ -189,6 +189,8 @@ describe(RULE, () => {
             "const load = other.require\nexport const raw = load('../../../../lib/raw')\n",
             // Not followed: a let, which could be written again.
             "let r = require\nexport const raw = r('../../../../lib/raw')\n",
+            // A cycle between a require and the createRequire it is made by (dead code: a TDZ error) ends.
+            "const r = mk(import.meta.url)\nconst { createRequire: mk } = r('node:module')\nexport const raw = r('../../../../lib/raw')\n",
         ]) {
             expect(await fired(ROUTE, code), code).toEqual([])
         }
