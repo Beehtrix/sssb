@@ -729,7 +729,8 @@ function recordingHooks(inventory: AnyAppPersonalData, erasure: Erasure): AnyApp
         <T>(name: string, hook: (context: PersonalDataHookContext) => Promise<T>) =>
         async (context: PersonalDataHookContext): Promise<T> => {
             try {
-                return await hook(context)
+                // Called on the inventory, as the run calls it: a hook written as a method keeps its `this`.
+                return await hook.call(inventory, context)
             } catch (error) {
                 const message = error instanceof Error ? error.message : String(error)
                 erasure.hookError = `the ${name} hook threw: ${message.replace(/\s+/g, ' ').slice(0, 400)}`
