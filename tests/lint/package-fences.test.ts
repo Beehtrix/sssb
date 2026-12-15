@@ -187,7 +187,7 @@ describe('configs.package: what the fences hold in a workspace package', () => {
                 compilerOptions: {
                     paths: {
                         '~cov/*': ['../other/coverage/*'],
-                        '~cfg/*': ['../cfg/src/*'],
+                        '~cfg/*': ['../cfg/lib/*'],
                         '~web/*': ['../../apps/web/src/*'],
                         '~webcfg/*': ['../other/vitest.config'],
                     },
@@ -199,14 +199,15 @@ describe('configs.package: what the fences hold in a workspace package', () => {
             // A src/app-config alone, with no @sssb/kit, is a package, not an app.
             'packages/cfg/package.json': JSON.stringify({ name: '@acme/cfg' }),
             'packages/cfg/src/app-config/x.ts': 'export const x = 1\n',
-            'packages/cfg/src/index.ts': 'export const cfg = 1\n',
+            'packages/cfg/lib/index.ts': 'export const cfg = 1\n',
             'apps/web/package.json': JSON.stringify({ name: 'web' }),
             'apps/web/src/domain/x.ts': 'export const x = 1\n',
         })
         const fired = (code: string) => firedAt(root, 'packages/shared/src/a.ts', code)
         expect(await fired("export * from '~cov/raw'\n")).toContain('sssb/no-unfenced-import')
         expect(await fired("export * from '~webcfg/x'\n")).toContain('sssb/no-unfenced-import')
-        // In a package the preset fences, or in an app's own fenced src/: passed.
+        // In a package the preset fences (outside a src/, which only an app would care about), or in an app's own
+        // fenced src/: passed.
         expect(await fired("export * from '~cfg/index'\n")).toEqual([])
         expect(await fired("export * from '~web/domain/x'\n")).toEqual([])
         // An `@/` the package's tsconfig does not resolve is not guessed at.
