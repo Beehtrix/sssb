@@ -3,12 +3,13 @@ import enFramework from '../../i18n/messages/en.json'
 import esFramework from '../../i18n/messages/es.json'
 import {
     FRAMEWORK_NOTIFICATION_KINDS,
+    NOTIFICATION_CHANNELS,
     type NotificationCopy,
     type NotificationKind,
     type NotificationPayload,
     kindLabelKey,
 } from '../../core/notifications'
-import { messageAt, notificationCopyProblems, standInPayload } from './notification-copy'
+import { copyFieldsFor, messageAt, notificationCopyProblems, STAND_IN_READS, standInPayload } from './notification-copy'
 
 // The fixture's one app kind (its seam, packages/kit/test-fixture/app-config/notifications.ts).
 const KIND = 'docket.flagged' as NotificationKind
@@ -24,7 +25,11 @@ const FULL = {
 const without = (key: keyof typeof FULL) => catalog(Object.fromEntries(Object.entries(FULL).filter(([k]) => k !== key)))
 
 const problemsOf = (catalogs: Record<string, ReturnType<typeof catalog>>, labels = true) =>
-    notificationCopyProblems([KIND], catalogs, { labels, payloadsFor: () => [standInPayload()] })
+    notificationCopyProblems([KIND], catalogs, {
+        labels,
+        payloadsFor: () => [standInPayload()],
+        channels: NOTIFICATION_CHANNELS,
+    })
 
 describe('notification-copy: what it finds missing', () => {
     it('passes a catalog with the label and every copy key, in every locale', () => {
@@ -55,8 +60,25 @@ describe('notification-copy: what it finds missing', () => {
         )
     })
 
-    it('does not count a namespace or a nested object as a message', () => {
+    it('asks only for the keys of the channels the app delivers on', () => {
+        expect(copyFieldsFor(['in_app'])).toEqual(['titleKey', 'bodyKey'])
+        expect(copyFieldsFor(['email'])).toEqual(['titleKey', 'bodyKey', 'subjectKey', 'actionKey'])
+        expect(copyFieldsFor(['sms'])).toEqual(['smsKey'])
+        const noSms = notificationCopyProblems(
+            [KIND],
+            { en: without('smsDocketFlagged') },
+            {
+                labels: false,
+                payloadsFor: () => [standInPayload()],
+                channels: ['in_app', 'email'],
+            },
+        )
+        expect(noSms).toEqual([])
+    })
+
+    it('does not count a namespace, a nested object or an empty string as a message', () => {
         expect(messageAt({ appNotifications: { titleX: { nested: 'x' } } }, 'appNotifications.titleX')).toBeUndefined()
+        expect(messageAt({ appNotifications: { titleX: '' } }, 'appNotifications.titleX')).toBeUndefined()
         expect(messageAt({ appNotifications: 'flat' }, 'appNotifications')).toBe('flat')
         expect(messageAt({}, 'toString')).toBeUndefined()
     })
@@ -74,22 +96,23 @@ describe('notification-copy: what it finds missing', () => {
             notificationCopyProblems(
                 [KIND],
                 { en: catalog(FULL) },
-                { labels: false, payloadsFor: () => [standInPayload()], copyOf: fn },
+                { labels: false, payloadsFor: () => [standInPayload()], copyOf: fn, channels: NOTIFICATION_CHANNELS },
             )
         expect(run(copyOf({}))).toEqual([])
         expect(run(copyOf({ actionKey: 'actionDocketFlagged' }))).toEqual([
             'en: docket.flagged needs appNotifications.actionDocketFlagged',
         ])
         expect(run(copyOf({ smsKey: undefined as unknown as string }))).toEqual([
-            "docket.flagged: its copy's smsKey is not a key (undefined) for a stand-in payload",
+            "docket.flagged: its copy's smsKey is not a key (undefined)",
         ])
+        expect(run(copyOf({ titleKey: '' }))).toEqual([`docket.flagged: its copy's titleKey is not a key ("")`])
         expect(
             run(() => {
                 throw new Error('payload.when is not a Date')
             }),
         ).toEqual([
-            'docket.flagged: its copy function threw for a stand-in payload (payload.when is not a Date); the check reads its ' +
-                'keys by calling it, so a copy function must not depend on the payload to name them',
+            'docket.flagged: its copy function threw (payload.when is not a Date); the check reads its keys by calling it ' +
+                'with a stand-in payload, so name them without reading the payload',
         ])
     })
 })
@@ -112,6 +135,17 @@ describe('notification-copy: the stand-in payload', () => {
         expect(String(p.items.map((x: unknown) => x).join(', '))).toBe('sample')
         expect(JSON.stringify({ v: p.when })).toBe('{"v":"sample"}')
         await expect(Promise.resolve(p)).resolves.toBe(p)
+    })
+
+    it('throws, rather than spin, once a copy function has read it as often as a loop would', () => {
+        const p = standInPayload() as unknown as { parent: unknown }
+        let node: { parent: unknown } = p
+        expect(() => {
+            for (;;) node = node.parent as { parent: unknown }
+        }).toThrow(`the stand-in payload was read more than ${STAND_IN_READS} times`)
+        // and one that reads a few fields, as a copy does, is nowhere near it
+        const q = standInPayload() as unknown as Record<string, unknown>
+        expect(() => Array.from({ length: 100 }, (_, i) => String(q[`f${i}`]))).not.toThrow()
     })
 })
 
@@ -143,6 +177,7 @@ describe("notification-copy: the framework's own kinds", () => {
                 { en: enFramework, es: esFramework },
                 {
                     labels: true,
+                    channels: NOTIFICATION_CHANNELS,
                     payloadsFor: (kind) =>
                         FRAMEWORK_PAYLOADS[kind as keyof typeof FRAMEWORK_PAYLOADS] as readonly NotificationPayload[],
                 },

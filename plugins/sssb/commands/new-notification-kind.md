@@ -19,8 +19,9 @@ register:
    `appNotifications` namespace (`notificationCopy` stamps the namespace, so app copy never goes near SSSB's
    catalog). Add the keys to BOTH `messages/en.json` and `messages/es.json`, and list the namespace in
    `APP_NAMESPACES` (`src/app-config/messages.ts`) if it is not there yet. The conformance suite's
-   `notification-copy` check fails a kind whose copy names a key a locale lacks: it calls the copy with a stand-in
-   payload, so name the keys without branching on the payload's values where you can, and test any branch you keep.
+   `notification-copy` check fails a kind whose copy names a key a locale lacks, for each channel the app delivers on:
+   it calls the copy with a stand-in payload, so name the keys without reading the payload, and test any branch on
+   its values you keep.
 2. **Produce** it at the mutation choke point that causes it: call the framework's notify helper
    (`@sssb/kit/server-lib/notify`) after your route's write commits. Pick the recipient shape deliberately:
    `notifyAdmins` for a team's managers, `notifyMember` for one named person (exclude the actor, so acting on

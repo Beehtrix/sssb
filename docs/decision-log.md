@@ -16091,6 +16091,17 @@ missing message. The new unit check `notification-copy` asks each locale's compo
   would re-prove the same thing. `notification-copy.test.ts` asks the framework catalog (en and es) for each framework
   kind's label and copy over every payload that names other keys (a failed job, one that retried, each stuck erasure's
   cause), typed by kind, so a framework kind added without its payloads fails to compile.
+- **A key is asked for only on the channels the app delivers on** (`copyFieldsFor` over `NOTIFICATION_CHANNELS_IN_USE`),
+  as the fan-out and the static demo ask: the title and body for the bell and email, the subject and the link's label
+  for email, `smsKey` for SMS. Rejected: always all four, which failed an app with no SMS for an `smsKey` nothing ever
+  resolves, with only an opt-out of the whole check, label test included, as its way out (the Fable review).
+- **The stand-in throws after 10,000 reads** (`STAND_IN_READS`): every method on it returns it again, so a copy that
+  loops on one (`while (n.parent) n = n.parent`) would spin synchronously where Vitest's timeout cannot stop it. Now it
+  fails as a copy that threw. An empty string is no message, as the grid would show a blank label for it.
+- **Left, as limits** (the review's LOWs): a key built from a value is asked for as `…sample`, and a copy that
+  destructures an iterable or builds a `Date` from the stand-in throws; the guide says so, and the opt-out with a reason
+  stays the way out. The framework test pins its payloads by kind, so a new branch inside an existing framework kind
+  needs a payload added by hand.
 - **Probes, each seen red then restored:** the fixture's Spanish `kindDocketFlagged` removed (the kit's run of the suite
   fails the label test); the showcase's English `smsTicketAssigned` removed (its suite fails the copy test); the kit's
   Spanish `bodyJobFailedAfterAttempts` removed (the framework test fails).
