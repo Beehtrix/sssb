@@ -1055,16 +1055,18 @@ describe('the plugin: a generated app has the Simulator on `pnpm dev`', () => {
  * The findings in `claude plugin validate`'s output: each `❯` line under a heading of its verdict (`⚠ Found N
  * warnings:`, `✘ Found N errors:`), less the version warning the plugin earns on purpose. A `❯` line under the
  * `ℹ Advice (does not change the verdict):` heading, which Claude Code 2.1.296 added, is no finding: by its own words it
- * does not change the verdict (safeinsights/sssb#368, #639, #729). A heading is a line that does not start with a space.
+ * does not change the verdict (safeinsights/sssb#368, #639, #729). A `❯` line counts at any indentation; any other line
+ * that starts at the margin is a heading, and only `ℹ Advice` opens the section left out.
  */
 function validateFindings(output: string): string[] {
     let advice = false
     const findings: string[] = []
     for (const line of output.split('\n')) {
-        if (line.trim() === '') continue
-        if (!line.startsWith(' ')) advice = /^\S*\s*Advice\b/.test(line)
-        else if (!advice && line.trim().startsWith('❯') && !/version: No version specified/.test(line))
-            findings.push(line)
+        const text = line.trim()
+        if (text === '') continue
+        if (text.startsWith('❯')) {
+            if (!advice && !/version: No version specified/.test(text)) findings.push(line)
+        } else if (!/^\s/.test(line)) advice = /^ℹ\s*Advice\b/.test(line)
     }
     return findings
 }
@@ -1113,5 +1115,7 @@ describe('claude plugin validate --strict', () => {
         expect(validateFindings([...report(VERSION, name), ...ADVICE, '', ...FAILED].join('\n'))).toEqual([name])
         // and a warning after the Advice block, should a later CLI put its warnings there
         expect(validateFindings([...ADVICE, '', ...report(name), ...FAILED].join('\n'))).toEqual([name])
+        // and a warning at the margin, should a later CLI stop indenting them
+        expect(validateFindings([...report(name.trim()), ...FAILED].join('\n'))).toEqual([name.trim()])
     })
 })

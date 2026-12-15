@@ -113,8 +113,13 @@ describe('an app config that composes the preset with blocks of its own', () => 
 
     it('fails when a nested config file takes a directory over', async () => {
         // ESLint warns of an empty config with a process warning, which reaches stderr unlabelled: kept here, and
-        // read as the proof that ESLint ran with the nested config.
-        const warn = vi.spyOn(process, 'emitWarning').mockImplementation(() => undefined)
+        // read as the proof that ESLint ran with the nested config. Any other warning passes through.
+        const emit = process.emitWarning.bind(process) as (...args: unknown[]) => void
+        const warn = vi
+            .spyOn(process, 'emitWarning')
+            .mockImplementation((...args: unknown[]) =>
+                args[1] === 'ESLintEmptyConfigWarning' ? undefined : emit(...args),
+            )
         let problems: string[]
         let warnings: unknown[][]
         try {
