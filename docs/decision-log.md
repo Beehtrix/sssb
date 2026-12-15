@@ -16418,6 +16418,88 @@ safeinsights/sssb#400, which the maintainer accepted on 2026-12-15. The open que
 - **The screen offers it only where the glue passes `onRequestEraseWithoutAccount`**, an optional prop, so an app (and
   the static demo, which does not pass it) changes nothing until it mounts the route. The showcase mounts it; the
   generated app does not mount the operators' handlers at all.
+## Setting up an app asks a phone holder for a texted code first; only Clerk can stop a stolen session's API call (2026-12-15, `fix/second-factor-enrol-proof`)
+
+safeinsights/sssb#448. A step-up sends a person whose only second factor is a phone to set up an authenticator app.
+Whether Clerk asks them for anything before `createTOTP` was never observed: if it asks for a check, the real adapter
+could answer only with an app or backup code (a dead end); if it asks for nothing, a session alone adds an app that
+then passes a step-up. No live instance was used. Decisions:
+
+- **SSSB's page asks first, every time.** `startAuthenticator` in the real adapter reloads the user, and a person who
+  holds a second factor (a read that fails counts as holding one) passes a fresh `second_factor` check before any
+  secret is created: a code Clerk texts to their phone (`prepareSecondFactorVerification` with `phone_code`, which
+  `@clerk/shared` 4.50.0 types for a session verification), or an app or backup code. Every time, whatever the session's
+  age, as a removal is. Rejected: accepting a second factor passed in the last 10 minutes, as a step-up does. A set-up
+  outlives the session as a removal does, and one text message is the whole cost.
+- **Clerk's own request to reverify `createTOTP` may be answered by text too**, so a phone-only person is never left
+  without a way to set up an app, whatever Clerk asks. Removals, code replacements and step-ups stay app or backup code
+  only: a step-up checks what `requireRecentSecondFactor` reads, and removals and step-ups were run live with that rule
+  (cutover row `auth-second-factor`).
+- **A person with no second factor is asked for nothing new.** They have no factor to prove, and SSSB's step-up guard
+  (`secondFactorCoversPerson`, as the guide writes it) skips a person it does not cover. A covered person with none is pending, and must enrol
+  from the session they have. Rejected: asking for the password again (a first-factor check), which strands a
+  passwordless account and a pending session that has just signed in.
+- **The limit, and why this is BLOCKED-PARTIAL.** The check runs in SSSB's page. Someone holding the stolen session
+  can call Clerk's Frontend API (`createTOTP`) without the page, and only Clerk can refuse that. Whether it does is the
+  live observation the cutover row `auth-second-factor` now spells out. Not built here: a server-side guard in SSSB.
+  Clerk does not say when an app was set up (`@clerk/backend` 3.33.1's `User` says only `totpEnabled`), so SSSB would
+  have to record it itself (round 1, below: safeinsights/sssb#806).
+- **Simulated mode and the static demo** have no phone factor (safeinsights/sssb#102), and already refuse a set-up to a
+  person who holds an authenticator, the only factor they have, so they need no change. A `phone` proof sent to the
+  Simulator's routes is refused as a malformed body.
+- **After review (Fable, round 1).** Taken: confirming an app takes only a secret the page's own set-up created past
+  its check (`startedFor`), never one Clerk holds from elsewhere. Backup codes Clerk still counts as a factor
+  (`twoFactorEnabled`) are checked like a phone; kept codes it does not count ask for nothing, since they pass no second
+  step. A set-up is refused if the signed-in person changed while the user was read. A check that moves from the password
+  to a texted code sends the text then, and a phone-only person's `multi_factor` check asks for the password, then the
+  texted code. Left, as low: a verification started again after a refusal texts again, whatever kind the person was
+  using. The reviewer's server-side guard (refuse a step-up from a session older than the person's newest
+  authenticator, recorded by SSSB) is filed as safeinsights/sssb#806, to build only if the cutover row shows Clerk
+  lets a stale session enrol.
+- **After review (Fable, round 2).** The round 1 fixes held. Taken: the confirmation re-checks the signed-in person after
+  its read of the user, as the set-up does, and Clerk's request to reverify the confirmation may be answered by text.
+  Left, as low: a person with a phone and backup codes but no app whom Clerk checks at `multi_factor` before `createTOTP`
+  spends a backup code there, since that step asks for the password and a code at once. Stopped after round 2, which
+  found only defects in round 1's fixes.
+
+## A CodeBuild job build boots without the server's secrets (2026-12-15, `fix/job-runner-no-erasure-key`)
+
+safeinsights/sssb#405. The owner decided on 2026-12-15 that the job runner boots without `ERASURE_LOG_KEY`, and the key
+stays readable by the server's role alone.
+
+- **A job build is told by its `JOB_COMPLETION_TOKEN`** (`isJobBuild`, `packages/kit/src/service-auth/job-completion.ts`):
+  the CodeBuild runner hands every build it starts that override, and the server never holds one. In a job build, and
+  only where the jobs runner is `codebuild` (round 1 of the review: a token under another runner waives nothing),
+  `assertRealEnv` does not require the erasure log's key, and the server keeps its boot check: a misconfigured server
+  still refuses to start, rather than failing on its first erasure.
+    - Rejected: making the key lazy everywhere, with no boot check. A server missing its key would start quietly and
+      fail an erasure days later.
+    - Rejected: a switch of its own (`SSSB_JOB_BUILD=1`) on the build project. Every build already carries the token,
+      and a switch could be forgotten, which leaves the build unable to boot, the bug this closes.
+- **`WEBHOOK_SECRET` is waived in a job build too.** The issue named only the key, but #329 had already taken
+  `WEBHOOK_SECRET` out of the build project's environment (`docs/adopting-reference.md`, "Remove `WEBHOOK_SECRET` from
+  the build project's environment"), while the registry still required it at boot: waiving the key alone would have left
+  a build that boots the registry failing on the secret. The CodeBuild port is built without it in a build (a blank
+  one counts as none, as the boot check reads it), and its `start` marks the job's row `refused` and throws, saying a
+  build starts no build: the sweep then fails the job after five minutes, as one CodeBuild refused, never the hour a
+  `starting` row waits (round 1 of the review).
+    - Rejected: leaving `WEBHOOK_SECRET` required, which keeps #405's own "Done when" (a runner that boots) false.
+- **What a build that reaches either anyway gets**: the key's reader rejects with a message naming the job build and
+  this issue, and the CodeBuild port's `start` marks the row and throws before calling CodeBuild. A key handed to a
+  build is still read, and a weak one still refused at boot.
+- **No job path reaches the log**, pinned by `packages/kit/src/jobs/no-erasure-log.test.ts`: a handler's context has no
+  erasure log, and esbuild's bundle of the runner, SSSB's job kinds, the real runners and the fixture's handlers reaches
+  neither `server-lib/erasure-log`, the personal-data service, the scheduled tick nor the adapter registry. Seen red with
+  a re-export of `erasureLog` added to `jobs/digest-email.ts`.
+- **The deployment check is unchanged**: it already accepts a read of the key on the server's role alone. A test now
+  holds the runner's shape: a CodeBuild project on a role of its own that reads only the cluster's secret passes, and
+  the same project granted the key is refused.
+- **Left, filed**: a job's `ctx.storage` is the whole bucket, so a build can delete an erasure log entry without the key
+  (safeinsights/sssb#808).
+- **Review**: two Fable rounds, code only. Round 1 (original work): a submit from inside a build left its row `starting`
+  for an hour (fixed: marked `refused`); the token waived the secrets under any jobs runner (fixed: `codebuild` only);
+  the bucket reach above (filed). Round 2 (round 1's fixes only): a blank `WEBHOOK_SECRET` still started a build
+  (fixed). The rounds stopped there.
 
 ## The server's placeholder has a fixed S3 key, and the cluster forces TLS in a group of its own (2026-12-15, `fix/cdk-placeholder-and-force-ssl`)
 

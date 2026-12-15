@@ -9,6 +9,7 @@ import enFramework from '../../i18n/messages/en.json'
 import esFramework from '../../i18n/messages/es.json'
 import type {
     AuthenticatorKey,
+    ProofNeeded,
     SecondFactorChallenge,
     SecondFactorClient,
     SecondFactorOutcome,
@@ -41,7 +42,7 @@ const PHONE = secondFactorState({ authenticator: false, phone: true, backupCodes
 type Confirming<T> = Extract<SecondFactorOutcome<T>, { status: 'confirm' }>
 /** A challenge that asks for `needs` and answers each proof from `answers`, in turn. */
 function challenge<T>(
-    needs: readonly ('password' | 'code')[],
+    needs: readonly ProofNeeded[],
     ...answers: SecondFactorOutcome<T>[]
 ): Omit<Confirming<T>, 'confirm' | 'cancel'> & {
     confirm: Mock<(proof: SecondFactorProof) => Promise<SecondFactorOutcome<T>>>
@@ -544,6 +545,41 @@ describe('proof before a change', () => {
         await type(container, 'confirm-identity-code', ' AAAAA-bbbbb ')
         await submit(container)
         expect(asked.confirm.mock.calls).toEqual([[{ code: 'aaaaabbbbb', kind: 'backup' }]])
+    })
+
+    it('asks a phone holder for the texted code before a set-up, then for a backup code when they switch', async () => {
+        const { container, client } = await render(PHONE)
+        const asked = challenge<AuthenticatorKey>(['phone-code', 'code'], done(KEY), done(KEY))
+        client.startAuthenticator.mockResolvedValueOnce(asked)
+        await click(container, 'security-set-up')
+        expect(id(container, 'confirm-identity-phone-sent')?.textContent).toBe(copy.confirmIdentityPhoneSent)
+        const texted = id(container, 'confirm-identity-code') as HTMLInputElement
+        expect(container.querySelector(`label[for="${texted.id}"]`)?.textContent).toContain(copy.codeLabelPhone)
+        expect(texted.getAttribute('autocomplete')).toBe('one-time-code')
+        expect(id(container, 'confirm-identity-switch')?.textContent).toBe(copy.codeChoiceAuthenticator)
+        await type(container, 'confirm-identity-code', '654 321')
+        await submit(container)
+        expect(asked.confirm.mock.calls).toEqual([[{ code: '654321', kind: 'phone' }]])
+        expect(id(container, 'security-secret')?.textContent).toContain(KEY.secret)
+    })
+
+    it('cycles the code it asks for, and offers no switch when only a texted code is taken', async () => {
+        const { container, client } = await render(PHONE)
+        client.startAuthenticator.mockResolvedValueOnce(challenge<AuthenticatorKey>(['phone-code', 'code']))
+        await click(container, 'security-set-up')
+        await click(container, 'confirm-identity-switch')
+        expect(id(container, 'confirm-identity-switch')?.textContent).toBe(copy.codeChoiceBackup)
+        expect(id(container, 'confirm-identity-phone-sent')).toBeNull()
+        await click(container, 'confirm-identity-switch')
+        expect(id(container, 'confirm-identity-switch')?.textContent).toBe(copy.codeChoiceTextMessage)
+        await click(container, 'confirm-identity-switch')
+        expect(id(container, 'confirm-identity-phone-sent')).not.toBeNull()
+        await click(container, 'confirm-identity-cancel')
+
+        client.startAuthenticator.mockResolvedValueOnce(challenge<AuthenticatorKey>(['phone-code']))
+        await click(container, 'security-set-up')
+        expect(id(container, 'confirm-identity-code')).not.toBeNull()
+        expect(id(container, 'confirm-identity-switch')).toBeNull()
     })
 
     it('calls confirm once however often the form is submitted while it answers', async () => {

@@ -236,7 +236,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   scheduled tick replays the log after a database restore: whoever the restore brought back is erased again, under
   the same pseudonym. Keep the key for as long as the log: an erasure logged under a lost or rotated key is never
   replayed. With storage `none` no log is kept, so a restore brings erased people back for good. Erased data also
-  stays in database backups until they age out: the app's privacy notice says how long backups are kept.
+  stays in database backups until they age out: the app's privacy notice says how long backups are kept. The key is
+  the server's alone: a job handler never reads or writes the log, so a CodeBuild job build (one the runner handed a
+  `JOB_COMPLETION_TOKEN`, under the `codebuild` jobs runner) boots SSSB's registry without it, and without
+  `WEBHOOK_SECRET`. Grant the build neither.
 - To show a person a disputed agreement acceptance after their erasure, an operator's route (authorized with
   `manageAll`) passes the address they give to `findErasedPseudonyms` from `@sssb/kit/server-lib/personal-data`, with
   `erasureLog` from `@sssb/kit/adapters/index`; the acceptances kept under each pseudonym it returns are theirs. SSSB's
@@ -610,7 +613,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - A person's second factor is `user.secondFactor` (`AuthUser`). Read it with `hasSecondFactor(user)` from
   `@sssb/kit/core/second-factor`, which reads an absent field as no factor and never counts backup codes alone. Setting
   one up, removing it and renewing backup codes go through a `SecondFactorClient` (`@sssb/kit/ports/second-factor`),
-  which acts only on the signed-in person and asks for a fresh proof before a removal or a renewal. The security page
+  which acts only on the signed-in person and asks for a fresh proof before a removal or a renewal, and before a
+  set-up by a person who already holds a factor (a phone: a code texted to it, or a backup code). That set-up proof is
+  asked in the page: someone holding a stolen session who calls the identity provider's own API is stopped only by the
+  provider (cutover row `auth-second-factor`). The security page
   (`src/app/[locale]/(account)/security/page.tsx`) reads only the session and passes the person's `secondFactor` through
   to the screen, so by the page rules above it needs no `authorize`.
 - A deployment requires a second factor of sessions with `params.auth.secondFactor`: `'off'` (the default), `'all'`, or
