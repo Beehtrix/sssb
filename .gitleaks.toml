@@ -46,14 +46,14 @@ regexTarget = "line"
 # Not a credential: the S3 key `SssbApp` deploys its server placeholder under, which
 # packages/cdk/release-snapshots/server-placeholder.json pins (safeinsights/sssb#334). It is the SHA-256 of a constant
 # in packages/cdk/src/sssb-app.js, public in the source, and the default `generic-api-key` rule matches it by the field
-# name `s3Key`. `condition = "AND"`: skipped only in that file AND on a line holding that value. A new placeholder hash
-# changes the value, and its entry here with it.
+# name `s3Key`. Scoped to that rule and to the whole secret being exactly that value, with no `paths`: under gitleaks
+# 8.30.1 an entry with `condition = "AND"` skips EVERY finding in its paths, whatever its `regexes` say (probed: another
+# 64-hex value in the same file passed), so a path here would be the broader allowlist. A new placeholder hash changes
+# the value, and this entry with it.
 [[allowlists]]
 description = "SssbApp server placeholder S3 key, a hash of a public constant"
-condition = "AND"
-paths = ['''packages/cdk/release-snapshots/server-placeholder\.json''']
-regexes = ['''88669851e542be62d0b5f94321b4fb2ca48dfbc6e7de1d183af9d2b1a51259fd''']
-regexTarget = "line"
+targetRules = ["generic-api-key"]
+regexes = ['''^88669851e542be62d0b5f94321b4fb2ca48dfbc6e7de1d183af9d2b1a51259fd$''']
 
 # Not a credential: a base64url cursor carrying a SQL-injection payload, used by the keyset proofs to
 # show a crafted cursor cannot widen a scope. Kept OUT of this allowlist on purpose — the proofs now
