@@ -14,10 +14,15 @@
 // object's `.url` or `.nextUrl` are someone else's URL.
 // - the request's whole URL: a one-argument `new URL(<req>.url)` or `new URL(<req>.nextUrl)`, `<req>.nextUrl` (or a
 //   `nextUrl` destructured from it), and a `clone()` of any of these, Next's idiom for a redirect with a new path;
-// - `<req>.url`, the same URL as a string;
+// - `<req>.url`, the same URL as a string (or a `url` destructured from it);
+// - a `url` or `nextUrl` destructured from the request, under its own name or another, with a default or without
+//   (`const { url } = request`, `const { nextUrl: u = fallback } = req`), and a route handler's first parameter
+//   destructured the same way (`export function GET({ nextUrl }: NextRequest)`), safeinsights/sssb#588; each is
+//   followed to its references as an alias is, and the parts of a `nextUrl` destructured in place are read as its
+//   origin (`const { nextUrl: { origin } } = request`);
 // - `new URL(path, <the request's URL>)`, an absolute URL on the server's own host.
 // It follows each through `!`, `as`, `satisfies`, `<T>`, `?.` and parentheses, a chain of `const` aliases (or a `let`/
-// `var` never written again), a `clone()`, and a string that starts with it (`String(u)`, `u.toString()`, `${u}/x`,
+// `var` never written again), a `clone()` or a copy (`new URL(u)`), and a string that starts with it (`String(u)`, `u.toString()`, `${u}/x`,
 // `u + '/x'`, an alias's `u.href`; one that only carries it later, `'/sign-in?next=' + u`, is another link), and
 // reports (a SINK):
 // - a redirect, in a route handler's file (a `route.*` under `src/app`): a `redirect`, `rewrite` or
@@ -30,12 +35,15 @@
 //   read off the source itself (`request.nextUrl.href`) for anything but a redirect in a route's file or the proxy;
 // - `baseUrl: it`, the argument SSSB's `sendOrgInvite` and `applyDemoPreset` take, anywhere;
 // - `new URL(path, it)`, reported where it is made, but in the proxy, where only its origin or a `baseUrl` of it is.
-// Nothing at all once its host, hostname or `href` is written over (`u.host = publicHost`); a protocol or a port written
+// Nothing at all once its host, hostname or `href` is written over (`u.host = publicHost`), on it or an alias of it; one
+// written over on a clone or a copy clears only that object's sinks, never the source's. A protocol or a port written
 // leaves the server's host in it. Not reported: a whole URL's path and search parameters, read or written; a string of
 // it handed to `console.*` or anything but a sink above; the URL handed to a function of the app's own. Still uncaught,
 // as any alias the rule cannot see: a URL returned, stored in an object, an array or a class field, a default
-// parameter, a variable reassigned or first assigned outside its declaration, a copy (`new URL(u)`), a computed member
-// (`u['origin']`), and a request under another name outside a route handler's parameters.
+// parameter, a variable reassigned or first assigned outside its declaration (a destructuring assignment included), a
+// computed member or key (`u['origin']`, `const { ['url']: u } = request`), the rest of a
+// destructure (`const { ...rest } = request; rest.url`), and a request under another name outside a route handler's
+// parameters (a helper's `({ url }: Request) => …` included).
 import { PROXY_FILE, visitorHeaderPattern } from './patterns.js'
 import { isRouteFile } from './specifier-text.js'
 
@@ -167,7 +175,38 @@ export function requestUrlVisitors(context) {
         if (init?.type === 'AwaitExpression') init = unwrap(init.argument)
         return REQUEST_MEMBER.test(memberName(init) ?? '')
     }
-    /** `<req>.url`, the request's URL as a string. */
+    /** The variable `id` names, from the innermost scope out, or undefined. */
+    const variableOf = (id) => {
+        for (let scope = sourceCode.getScope(id); scope; scope = scope.upper) {
+            const variable = scope.set.get(id.name)
+            if (variable) return variable
+        }
+        return undefined
+    }
+    /** Whether something writes the variable again after its initial value (or binds it twice). */
+    const rewritten = (variable) =>
+        variable.defs.length !== 1 || variable.references.some((ref) => ref.isWrite() && !ref.init)
+    /**
+     * Whether an object pattern destructures the request itself: a declarator's whole pattern whose initial value is
+     * the request (`const { url } = request`), or, in a route handler's file, the first parameter of a function it
+     * exports under a verb's name (`export function GET({ nextUrl }: NextRequest)`, `({ url } = fallback)`).
+     */
+    const isRequestPattern = (pattern) => {
+        if (pattern?.type !== 'ObjectPattern') return false
+        const parent = pattern.parent
+        if (parent?.type === 'VariableDeclarator') return parent.id === pattern && isRequest(parent.init)
+        const param = parent?.type === 'AssignmentPattern' && parent.left === pattern ? parent : pattern
+        const fn = param.parent
+        return (
+            inRoute &&
+            /^(FunctionDeclaration|FunctionExpression|ArrowFunctionExpression)$/.test(fn?.type ?? '') &&
+            fn.params[0] === param &&
+            isExportedRouteHandler(fn)
+        )
+    }
+    /** The pattern a property's value binds, past a default (`{ url = '' }`, `{ nextUrl: { origin } = {} }`). */
+    const boundBy = (value) => (value?.type === 'AssignmentPattern' ? value.left : value)
+    /** `<req>.url`, the request's URL as a string. (A `url` destructured from it is judgeRequestPattern's.) */
     const isRequestUrlString = (node) => {
         const target = unwrap(node)
         return memberName(target) === 'url' && isRequest(target.object)
@@ -182,23 +221,9 @@ export function requestUrlVisitors(context) {
         }
         return undefined
     }
-    /** `<req>.nextUrl`, or a `nextUrl` destructured from the request (`const { nextUrl } = request`). */
+    /** `<req>.nextUrl`. (A `nextUrl` destructured from it is judgeRequestPattern's, as an alias.) */
     const isRequestNextUrl = (node) => {
         const target = unwrap(node)
-        if (target?.type === 'Identifier' && target.name === 'nextUrl') {
-            const declarator = declaratorOf(target)
-            return (
-                declarator?.id.type === 'ObjectPattern' &&
-                declarator.id.properties.some(
-                    (p) =>
-                        p.type === 'Property' &&
-                        keyName(p) === 'nextUrl' &&
-                        unwrap(p.value) === p.value &&
-                        p.value.name === 'nextUrl',
-                ) &&
-                isRequest(declarator.init)
-            )
-        }
         return memberName(target) === 'nextUrl' && isRequest(target.object)
     }
     /** Whether `node` is the request's whole URL, as a URL. */
@@ -246,6 +271,22 @@ export function requestUrlVisitors(context) {
             parent.arguments[0] === at
         )
     }
+    /**
+     * The sinks of a clone or a copy of the URL at `node`: the same URL, but an object of its own, so a host written
+     * over on it clears its own sinks (an inert `path`), never those of what it was made from.
+     */
+    const derivedSinks = (node, visited) => {
+        const sinks = sinksOf(node, visited)
+        return sinks.some(({ kind }) => kind === 'rebased') ? [{ kind: 'path', node }] : sinks
+    }
+    /** What a destructure of the URL reads: its origin parts and `href` as `origin`, its path as `path`. */
+    const patternSinks = (pattern) =>
+        pattern.properties.map((property) => {
+            const key = property.type === 'Property' ? keyName(property) : undefined
+            if (ORIGIN_PART.test(key ?? '') || key === 'href') return { kind: 'origin', node: property }
+            if (PATH_PART.test(key ?? '')) return { kind: 'path', node: property }
+            return { kind: 'unknown', node: property }
+        })
     /**
      * Where the value at `node` goes, as a list of `{ kind, node }`: `redirect` (a redirect's first argument, or a
      * `Location` header, directly or as a string), `origin` (its origin, host, protocol, port or `href`, read),
@@ -299,9 +340,9 @@ export function requestUrlVisitors(context) {
                 if (name === 'toString' || name === 'toJSON') {
                     return use.type === 'CallExpression' && use.callee === parent ? stringOf(use) : unknown
                 }
-                // A clone of an alias is the same URL again.
+                // A clone of an alias is the same URL again, an object of its own.
                 if (name === 'clone' && use.type === 'CallExpression' && use.callee === parent) {
-                    return sinksOf(use, visited)
+                    return derivedSinks(use, visited)
                 }
                 const assigned = written && use.type === 'AssignmentExpression'
                 if (assigned && /^(host|hostname|href)$/.test(name ?? '')) return [{ kind: 'rebased', node: parent }]
@@ -333,7 +374,10 @@ export function requestUrlVisitors(context) {
                     : unknown
             }
             case 'NewExpression':
-                return isUrlConstructor(parent) && parent.arguments.length === 2 && parent.arguments[1] === top
+                if (!isUrlConstructor(parent)) return unknown
+                // A copy (`new URL(it)`) is the same URL again, an object of its own.
+                if (parent.arguments.length === 1 && parent.arguments[0] === top) return derivedSinks(parent, visited)
+                return parent.arguments.length === 2 && parent.arguments[1] === top
                     ? [{ kind: 'base', node: parent }]
                     : unknown
             case 'Property':
@@ -345,14 +389,7 @@ export function requestUrlVisitors(context) {
                     : unknown
             case 'VariableDeclarator':
                 if (parent.init !== top) return unknown
-                if (parent.id.type === 'ObjectPattern') {
-                    return parent.id.properties.map((property) => {
-                        const key = property.type === 'Property' ? keyName(property) : undefined
-                        if (ORIGIN_PART.test(key ?? '') || key === 'href') return { kind: 'origin', node: property }
-                        if (PATH_PART.test(key ?? '')) return { kind: 'path', node: property }
-                        return { kind: 'unknown', node: property }
-                    })
-                }
+                if (parent.id.type === 'ObjectPattern') return patternSinks(parent.id)
                 if (parent.id.type !== 'Identifier' || visited.has(parent)) return unknown
                 visited.add(parent)
                 return referencesOf(parent).flatMap((id) => (id ? sinksOf(id, visited) : unknown))
@@ -373,16 +410,44 @@ export function requestUrlVisitors(context) {
      * from a route's), its origin read or a `baseUrl`, anywhere; and a `new URL(path, it)` made on an alias, as one made
      * directly. Nothing, once its origin is written over (`u.host = publicHost`).
      */
-    const judgeSinks = (node) => {
-        const sinks = sinksOf(node)
+    const judgeSinks = (node) => judge(sinksOf(node), [outermost(node)])
+    /** judgeSinks over sinks already found; `direct` holds the nodes a `new URL(path, it)` made on is its own source. */
+    const judge = (sinks, direct) => {
         if (sinks.some(({ kind }) => kind === 'rebased')) return
         for (const sink of sinks) {
             if (sink.kind === 'redirect' ? inRoute : sink.kind === 'origin' || sink.kind === 'baseUrl') {
                 report(sink.node)
-            } else if (sink.kind === 'base' && sink.node.arguments[1] !== outermost(node)) {
+            } else if (sink.kind === 'base' && !direct.includes(sink.node.arguments[1])) {
                 // A `new URL(path, <the URL>)` made directly is its own source; one made on an alias is not.
                 urlOnRequest(sink.node)
             }
+        }
+    }
+    /**
+     * A `url` or `nextUrl` destructured from the request (safeinsights/sssb#588), followed as an alias of `<req>.url`
+     * or `<req>.nextUrl` is: every reference's sinks judged together, so a host written over on one clears them all,
+     * and an `href` read off it followed as a string. A `nextUrl` destructured in place is read for its parts.
+     */
+    const judgeRequestPattern = (pattern) => {
+        for (const property of pattern.properties) {
+            const key = property.type === 'Property' ? keyName(property) : undefined
+            if (key !== 'url' && key !== 'nextUrl') continue
+            const bound = boundBy(property.value)
+            if (bound?.type === 'ObjectPattern') {
+                if (key !== 'nextUrl') continue
+                for (const sink of patternSinks(bound)) if (sink.kind === 'origin') report(sink.node)
+                continue
+            }
+            if (bound?.type !== 'Identifier') continue
+            const variable = variableOf(bound)
+            if (!variable || rewritten(variable)) continue
+            const reads = variable.references.filter((ref) => !ref.init && ref.isRead()).map((ref) => ref.identifier)
+            // A marker in `visited`, so an `href` read off the binding is followed as an alias's is. Its clones, copies
+            // and `new URL(path, it)` are judged here alone, never as sources of their own.
+            judge(
+                reads.flatMap((id) => sinksOf(id, new Set([pattern]))),
+                [],
+            )
         }
     }
     /**
@@ -437,6 +502,9 @@ export function requestUrlVisitors(context) {
         },
         MemberExpression(node) {
             if (isRequestUrlString(node) || isWholeUrl(node)) judgeSinks(node)
+        },
+        ObjectPattern(node) {
+            if (isRequestPattern(node)) judgeRequestPattern(node)
         },
         NewExpression(node) {
             if (isUrlOnRequest(node)) urlOnRequest(node)

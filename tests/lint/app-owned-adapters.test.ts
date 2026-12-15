@@ -93,6 +93,17 @@ describe('vendor SDKs: only SSSB adapters and an app’s real adapters may impor
         expect(fired(await lint(`${APP}/src/adapters/real/kv.ts`, code), VENDOR_DYNAMIC)).toBe(0)
     })
 
+    // safeinsights/sssb#589: a require under another name loads the vendor all the same.
+    it.each([
+        "import { createRequire } from 'node:module'\nexport const load = () => createRequire(import.meta.url)('pg')\n",
+        "import { createRequire } from 'node:module'\nconst load = createRequire(import.meta.url)\nexport const pg = () => load('pg')\n",
+        "const r = require\nexport const pg = () => r('pg')\n",
+        "export const pg = () => module.require('pg')\n",
+    ])('a require under another name is the same import: %s', async (code) => {
+        expect(fired(await lint(`${APP}/src/domain/kv.ts`, code), VENDOR_DYNAMIC)).toBe(1)
+        expect(fired(await lint(`${APP}/src/adapters/real/kv.ts`, code), VENDOR_DYNAMIC)).toBe(0)
+    })
+
     it('reads the vendor list, not a prefix of it: pg-boss, pglite and a local ./pg are not vendor SDKs', async () => {
         const code = [
             "export const a = () => import('pg-boss')",
