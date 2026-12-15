@@ -501,6 +501,34 @@ describe("the erasure log's key", () => {
         expect(secretGrantProblems(t)).toContain(MESSAGE)
     })
 
+    // safeinsights/sssb#405: a CodeBuild job runner boots without the key (a job handler never uses the erasure log), so
+    // a stack that builds one beside the server, on a role of its own, passes; the same runner given the key does not.
+    describe('beside a CodeBuild job runner on a role of its own', () => {
+        const runner = (statements: Statement[]) => ({
+            RunnerProject: {
+                Type: 'AWS::CodeBuild::Project',
+                Properties: {
+                    ServiceRole: roleOf('RunnerRole'),
+                    Environment: { EnvironmentVariables: [{ Name: 'STORAGE_BUCKET', Value: 'bucket' }] },
+                },
+            },
+            RunnerRole: { Type: 'AWS::IAM::Role', Properties: {} },
+            RunnerPolicy: policy(['RunnerRole'], statements),
+        })
+        // The runner's handlers query the database, so it reads the cluster's own secret, as any function may.
+        const clusterRead = { Effect: 'Allow', Action: READ, Resource: ref('Secret') }
+
+        it('passes while the key is read by the server alone', () => {
+            expect(secretGrantProblems(withKey([readKey], ref('Key'), runner([clusterRead])))).toEqual([])
+        })
+
+        it('refuses the runner given the key', () => {
+            expect(secretGrantProblems(withKey([readKey], ref('Key'), runner([clusterRead, readKey])))).toContain(
+                MESSAGE,
+            )
+        })
+    })
+
     it('refuses a policy that gives the server’s read to another role too', () => {
         const t = withKey([], ref('Key'), { ServerPolicy: policy(['ServerRole', 'MigratorRole'], [readKey]) })
         expect(secretGrantProblems(t)).toContain(MESSAGE)
