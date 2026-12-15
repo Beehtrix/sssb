@@ -122,9 +122,12 @@ export type InboundReceivedDetail =
     | { outcome: 'unmatched'; cause: 'no-handler' | 'declined' }
     /**
      * `handler-threw`: the handler did. `intake-threw`: the handler returned, and SSSB's own recording of
-     * its result then threw, so whatever the handler did may already have happened.
+     * its result then threw, so whatever the handler did may already have happened. `outcome-unknown`: the provider
+     * redelivered a message whose first delivery filed it and recorded no outcome (its handler may have run, may still
+     * be running, or never started), so intake did not run the handler again; a person decides. If the first delivery
+     * then records its outcome, that row follows this one.
      */
-    | { outcome: 'failed'; cause: 'handler-threw' | 'intake-threw' }
+    | { outcome: 'failed'; cause: 'handler-threw' | 'intake-threw' | 'outcome-unknown' }
 
 /**
  * What the mail provider verified about an inbound message's author, as the inbound route hands it to intake

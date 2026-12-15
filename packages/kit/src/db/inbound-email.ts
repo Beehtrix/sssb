@@ -56,12 +56,30 @@ export interface InsertInboundInput {
     subject: string
     bodyText: string
     bodyHtml: string | null
+    /** Names the message across deliveries (`inboundMessageKey`, ../inbound-email/intake.ts); null files it regardless. */
+    messageKey: string | null
 }
 
-/** File a new inbound message as 'received' (tenant-scoped INSERT under RLS). Returns its id. */
-export async function insertInboundEmail(db: DbPort, input: InsertInboundInput): Promise<{ id: string }> {
-    return db.withTenant(input.tenantId, (trx) =>
-        trx
+/** The row a redelivery found already filed: what the first delivery left in it. */
+export interface FiledInboundEmail {
+    id: string
+    /** `received` (filed, its outcome not recorded), `handled`, `unmatched` or `failed` (migration 0012). */
+    status: string
+    handler: string | null
+    error: string | null
+}
+
+/**
+ * File a new inbound message as 'received' (tenant-scoped INSERT under RLS). Returns its id, `filed: true`. When the
+ * tenant already holds a row with the same `messageKey` (a redelivery, migration 0032), files nothing and returns that
+ * row instead, `filed: false`, in the same transaction, so two deliveries at once file one row between them.
+ */
+export async function insertInboundEmail(
+    db: DbPort,
+    input: InsertInboundInput,
+): Promise<{ id: string; filed: true } | ({ filed: false } & FiledInboundEmail)> {
+    return db.withTenant(input.tenantId, async (trx) => {
+        const inserted = await trx
             .insertInto('inbound_emails')
             .values({
                 tenant_id: input.tenantId,
@@ -71,10 +89,21 @@ export async function insertInboundEmail(db: DbPort, input: InsertInboundInput):
                 subject: input.subject,
                 body_text: input.bodyText,
                 body_html: input.bodyHtml,
+                message_key: input.messageKey,
             })
+            .onConflict((conflict) => conflict.columns(['tenant_id', 'message_key']).doNothing())
             .returning('id')
-            .executeTakeFirstOrThrow(),
-    )
+            .executeTakeFirst()
+        if (inserted) return { id: inserted.id, filed: true as const }
+        // Only a key can conflict: a row with none is always filed (NULLs are distinct in the unique index).
+        const existing = await trx
+            .selectFrom('inbound_emails')
+            .select(['id', 'status', 'handler', 'error'])
+            .where('tenant_id', '=', input.tenantId)
+            .where('message_key', '=', input.messageKey)
+            .executeTakeFirstOrThrow()
+        return { filed: false as const, ...existing }
+    })
 }
 
 /**
@@ -95,6 +124,40 @@ export async function setInboundStatus(
             .where('id', '=', id)
             .execute()
         await alongside?.(trx, { id })
+    })
+}
+
+/**
+ * `setInboundStatus`, only on a row whose outcome was never recorded (still `received`); `alongside` runs in the same
+ * transaction only when it did. Returns the row as it then stands, `changed` saying whether this call recorded it: a row
+ * another delivery has recorded meanwhile is left as it is. A redelivery calls it (`intakeInboundEmail`), so that it and
+ * the first delivery never both record an outcome they decided apart.
+ */
+export async function setInboundStatusIfReceived(
+    db: DbPort,
+    tenantId: string,
+    id: string,
+    update: { status: 'handled' | 'unmatched' | 'failed'; handler: string | null; error: string | null },
+    alongside?: Alongside<{ id: string }>,
+): Promise<{ changed: boolean; row: FiledInboundEmail }> {
+    return db.withTenant(tenantId, async (trx) => {
+        const changed = await trx
+            .updateTable('inbound_emails')
+            .set({ status: update.status, handler: update.handler, error: update.error })
+            .where('id', '=', id)
+            .where('status', '=', 'received')
+            .returning(['id', 'status', 'handler', 'error'])
+            .executeTakeFirst()
+        if (changed) {
+            await alongside?.(trx, { id })
+            return { changed: true, row: changed }
+        }
+        const row = await trx
+            .selectFrom('inbound_emails')
+            .select(['id', 'status', 'handler', 'error'])
+            .where('id', '=', id)
+            .executeTakeFirstOrThrow()
+        return { changed: false, row }
     })
 }
 

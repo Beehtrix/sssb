@@ -27,6 +27,7 @@ import * as m0028 from './0028_people_directory'
 import * as m0029 from './0029_audit_events_org_at_id_index'
 import * as m0030 from './0030_personal_data_replay_wait'
 import * as m0031 from './0031_service_key_no_audience'
+import * as m0032 from './0032_inbound_email_message_key'
 
 /**
  * Static migration registry (no filesystem scanning — bundles cleanly into the Lambda migrator and
@@ -72,6 +73,7 @@ export const frameworkMigrations: Record<string, Migration> = {
     '0029_audit_events_org_at_id_index': m0029,
     '0030_personal_data_replay_wait': m0030,
     '0031_service_key_no_audience': m0031,
+    '0032_inbound_email_message_key': m0032,
 }
 
 export const migrations: Record<string, Migration> = { ...frameworkMigrations, ...appMigrations }

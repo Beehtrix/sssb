@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import type { Credential } from '../core/abilities'
 import {
     type InboundReceivedDetail,
@@ -10,14 +11,16 @@ import {
 import { recordAuditEventIn } from '../db/audit'
 import { orgIdentityForSlug } from '../db/org-lookup'
 import {
+    type FiledInboundEmail,
     insertInboundEmail,
     resolveOrgBySlugGlobally,
     setInboundStatus,
+    setInboundStatusIfReceived,
     type ResolvedInboundOrg,
 } from '../db/inbound-email'
 import type { AuthPort } from '../ports/auth'
 import type { Alongside, DbPort } from '../ports/db'
-import { inboundHandlers } from './handlers'
+import { type InboundHandlerResult, inboundHandlers } from './handlers'
 
 /**
  * THE inbound-email intake — the single function BOTH entry points feed: the real Mailgun
@@ -31,8 +34,17 @@ import { inboundHandlers } from './handlers'
  * FAULT ISOLATION / POISON MESSAGES. A handler THROW is caught here → status 'failed', the row KEPT, and
  * the caller returns 200. Mailgun retries a non-2xx for hours, so a permanently-broken (poison) message
  * must never surface as a 5xx or it retries forever — the failure is recorded, not re-raised. Genuine
- * INFRASTRUCTURE failures (the row insert itself throwing) DO propagate → a real 500 → an appropriate
- * Mailgun retry. See the decision log.
+ * INFRASTRUCTURE failures before the handler runs (the row insert itself throwing) DO propagate → a real 500 → an
+ * appropriate Mailgun retry. See the decision log.
+ *
+ * ONE MESSAGE, ONE RUN (safeinsights/sssb#324). A provider redelivers what it thinks failed: after a 5xx, a timeout, a
+ * response it never saw. So once the handler has been called, nothing here rejects: a failure to record its outcome is
+ * logged and the outcome returned (the caller 200s), since a retry would run the handler again. And a delivery that
+ * carries the message's `Message-Id` (`IntakeInput.messageId`) is filed once per recipient (`inboundMessageKey`,
+ * migration 0032): a redelivery finds the first delivery's row and runs no handler. It answers the outcome that row
+ * recorded; a row with none recorded (`received`) is failed for a person (`outcome-unknown`), since the first
+ * delivery's handler may have run; a row whose address has no handler is recorded `unmatched`, as the first would
+ * have. A delivery with no `Message-Id` is filed, and its handler run, every time, as before.
  *
  * UNRESOLVED TENANT. If the recipient doesn't parse, or its org slug resolves to zero/multiple orgs,
  * there is no tenant to anchor an RLS row under — the single-domain template has no domain→tenant map —
@@ -74,6 +86,12 @@ export interface IntakeInput {
     subject: string
     bodyText: string
     bodyHtml?: string | null
+    /**
+     * The message's `Message-Id` header, as the provider posts it (for Mailgun, `mailgunMessageId(form)`,
+     * @sssb/kit/service-auth/mailgun): what tells a redelivery from a new message. Absent, null or blank, the message
+     * is filed and its handler run on every delivery.
+     */
+    messageId?: string | null
 }
 
 export interface IntakeOutcome {
@@ -84,7 +102,47 @@ export interface IntakeOutcome {
     reason?: string
     /** On 'handled': the row the handler created, when its result named one (InboundHandlerResult). */
     subjectId?: string | null
+    /**
+     * A redelivery: the message was already filed (same recipient, same `Message-Id`), and no handler ran this time.
+     * `id`, `status`, `handler` and `reason` are that row's; `subjectId` is not kept, so a redelivery has none.
+     */
+    duplicate?: true
 }
+
+/**
+ * What names one message to one address across deliveries (`inbound_emails.message_key`, migration 0032): the SHA-256,
+ * in hex, of the recipient as intake files it and the `Message-Id` trimmed. Null when there is no `Message-Id`. A
+ * digest, so the column names no one and fits the index whatever the sender wrote; the recipient is in it because a
+ * provider posts one message once per address it was sent to, each with the same `Message-Id`.
+ *
+ * The `Message-Id` is the sender's to write: a sender who reuses one (or someone who learns one before the message
+ * arrives) has the later message to the same address taken for a redelivery and not run. Unique per tenant only.
+ */
+export function inboundMessageKey(toEmail: string, messageId: string | null | undefined): string | null {
+    const id = messageId?.trim()
+    if (!id) return null
+    return createHash('sha256').update(`${toEmail}\n${id}`).digest('hex')
+}
+
+/** A redelivery's answer: what its first delivery recorded, the handler not run. */
+function redelivered(row: FiledInboundEmail, status: IntakeOutcome['status']): IntakeOutcome {
+    return {
+        stored: true,
+        id: row.id,
+        status,
+        handler: row.handler,
+        ...(row.error === null ? {} : { reason: row.error }),
+        duplicate: true,
+    }
+}
+
+/** A recorded row's status as an outcome: `handled` and `unmatched` as they are, anything else `failed`. */
+function outcomeStatus(status: string): IntakeOutcome['status'] {
+    return status === 'handled' || status === 'unmatched' ? status : 'failed'
+}
+
+const OUTCOME_UNKNOWN =
+    'outcome unknown: redelivered before its first delivery recorded one; the handler was not run again'
 
 /** The `inbound-email.received` event, written alongside the row's final status (`setInboundStatus`). */
 function auditReceived(
@@ -138,8 +196,16 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
         }
     }
 
-    // File the durable 'received' row first (infra failure here propagates → real 500 → Mailgun retry).
-    const { id } = await insertInboundEmail(db, {
+    // An own entry only: `<org>+constructor@…` must not find Object.prototype's `constructor`.
+    const handler = Object.hasOwn(inboundHandlers, parsed.handler) ? (inboundHandlers[parsed.handler] ?? null) : null
+    const noHandler = {
+        update: { status: 'unmatched', handler: null, error: `no handler: ${parsed.handler}` },
+        audit: auditReceived(db, org, SYSTEM_ACTOR, { outcome: 'unmatched', cause: 'no-handler' }),
+    } as const
+
+    // File the durable 'received' row first (infra failure here propagates → real 500 → Mailgun retry: no handler
+    // has run yet).
+    const filed = await insertInboundEmail(db, {
         tenantId: org.tenantId,
         orgId: org.orgId,
         fromEmail: claimedFrom,
@@ -147,27 +213,40 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
         subject,
         bodyText,
         bodyHtml: input.bodyHtml ?? null,
+        messageKey: inboundMessageKey(toEmail, input.messageId),
     })
 
-    // An own entry only: `<org>+constructor@…` must not find Object.prototype's `constructor`.
-    const handler = Object.hasOwn(inboundHandlers, parsed.handler) ? (inboundHandlers[parsed.handler] ?? null) : null
+    if (!filed.filed) {
+        // A redelivery. Its handler is never run again; a failure from here on runs none either, so it may propagate.
+        if (filed.status !== 'received') return redelivered(filed, outcomeStatus(filed.status))
+        // Its outcome was never recorded. With no handler for the address, none ran: record what the first delivery
+        // would have. Otherwise the first delivery's handler may have run: fail it for a person. Either way, unless the
+        // first delivery recorded its outcome meanwhile, which is then the answer.
+        const marked = handler
+            ? await setInboundStatusIfReceived(
+                  db,
+                  org.tenantId,
+                  filed.id,
+                  { status: 'failed', handler: parsed.handler, error: OUTCOME_UNKNOWN },
+                  auditReceived(db, org, SYSTEM_ACTOR, { outcome: 'failed', cause: 'outcome-unknown' }),
+              )
+            : await setInboundStatusIfReceived(db, org.tenantId, filed.id, noHandler.update, noHandler.audit)
+        return redelivered(marked.row, outcomeStatus(marked.row.status))
+    }
+
+    const { id } = filed
     if (!handler) {
-        await setInboundStatus(
-            db,
-            org.tenantId,
-            id,
-            { status: 'unmatched', handler: null, error: `no handler: ${parsed.handler}` },
-            auditReceived(db, org, SYSTEM_ACTOR, { outcome: 'unmatched', cause: 'no-handler' }),
-        )
+        await setInboundStatus(db, org.tenantId, id, noHandler.update, noHandler.audit)
         return { stored: true, id, status: 'unmatched', handler: null, reason: `no handler: ${parsed.handler}` }
     }
 
-    // The catch below keeps a poison message from becoming a 5xx (and a retry that would run the handler
-    // again). It also catches SSSB's own recording after the handler returned, which the audit row must
-    // not blame on the handler.
-    let handlerReturned = false
+    // From here the handler has been called, so nothing rejects: a 5xx would have the provider deliver the message
+    // again. A handler THROW is a poison message, recorded 'failed'; SSSB's own recording failing after the handler
+    // returned is recorded too, and never blamed on the handler (`intake-threw`). If even that cannot be recorded, it is
+    // logged, and the row stays `received` for a redelivery to fail (`outcome-unknown`).
+    let result: InboundHandlerResult
     try {
-        const result = await handler({
+        result = await handler({
             db,
             auth,
             tenantId: org.tenantId,
@@ -181,7 +260,10 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
             bodyText,
             emailId: id,
         })
-        handlerReturned = true
+    } catch (error) {
+        return recordFailure(db, org, id, parsed.handler, error, 'handler-threw')
+    }
+    try {
         if (result.status === 'handled') {
             await setInboundStatus(
                 db,
@@ -201,18 +283,38 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
         )
         return { stored: true, id, status: 'unmatched', handler: parsed.handler, reason: result.reason }
     } catch (error) {
-        // Poison-message isolation: record 'failed', keep the row, do NOT re-raise (the caller 200s).
-        const message = error instanceof Error ? error.message : String(error)
+        return recordFailure(db, org, id, parsed.handler, error, 'intake-threw')
+    }
+}
+
+/**
+ * Records a run that failed, the handler's throw or intake's own recording after it returned, as 'failed', keeping the
+ * row, and returns the outcome. Never rejects: when even this cannot be recorded, it logs and returns the outcome all
+ * the same (the module header says why).
+ */
+async function recordFailure(
+    db: DbPort,
+    org: ResolvedInboundOrg,
+    id: string,
+    handler: string,
+    error: unknown,
+    cause: 'handler-threw' | 'intake-threw',
+): Promise<IntakeOutcome> {
+    const message = error instanceof Error ? error.message : String(error)
+    try {
         await setInboundStatus(
             db,
             org.tenantId,
             id,
-            { status: 'failed', handler: parsed.handler, error: message },
-            auditReceived(db, org, SYSTEM_ACTOR, {
-                outcome: 'failed',
-                cause: handlerReturned ? 'intake-threw' : 'handler-threw',
-            }),
+            { status: 'failed', handler, error: message },
+            auditReceived(db, org, SYSTEM_ACTOR, { outcome: 'failed', cause }),
         )
-        return { stored: true, id, status: 'failed', handler: parsed.handler, reason: message }
+    } catch (recording) {
+        // The row id and the error's name only: a handler's message may name the sender.
+        const name = recording instanceof Error ? recording.name : typeof recording
+        console.error(
+            `SSSB inbound email: ${id} ran its handler, and its outcome could not be recorded (${name}); it stays received`,
+        )
     }
+    return { stored: true, id, status: 'failed', handler, reason: message }
 }

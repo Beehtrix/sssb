@@ -197,6 +197,11 @@ interface InboundEmailsTable {
     /** received | handled | unmatched | failed (the intake outcome — see migration 0012). */
     status: Generated<string>
     error: string | null
+    /**
+     * Names the message across deliveries: the SHA-256 (hex) of the recipient and the `Message-Id`; NULL when the
+     * delivery carried none. Unique per tenant (0032).
+     */
+    message_key: string | null
     created_at: Generated<string>
 }
 
