@@ -16357,34 +16357,36 @@ the most I/O, crossed its limit.
       exposure, not the limit.
     - Rejected: a batch method on the fake adapter. It ships, and nothing but this test needs one.
 
-## The server's placeholder is pinned, and the cluster forces TLS in a group of its own (2026-12-15, `fix/cdk-placeholder-and-force-ssl`)
+## The server's placeholder has a fixed S3 key, and the cluster forces TLS in a group of its own (2026-12-15, `fix/cdk-placeholder-and-force-ssl`)
 
-safeinsights/sssb#334: a release that changes a byte of `SssbApp`'s server placeholder changes the template's `Server`
-`Code` (its S3 key is the directory's content fingerprint), and the next `cdk deploy` puts the placeholder back on the
+safeinsights/sssb#334: a release that changed a byte of `SssbApp`'s server placeholder changed the template's `Server`
+`Code` (its S3 key was the directory's content fingerprint), and the next `cdk deploy` put the placeholder back on the
 live function. safeinsights/sssb#207: the Aurora cluster had no parameter group of its own, so `rds.force_ssl` was
-Aurora PostgreSQL 16's default, 0.
+Aurora PostgreSQL 16's default, 0. The maintainer said on 2026-12-15 that no `SssbApp` is deployed anywhere live yet:
+choose the cleanest end state, not the gentlest upgrade of a stack.
 
-- **The placeholder's fingerprint is pinned** in `packages/cdk/release-snapshots/server-placeholder.json` and held by
-  `sssb-app.test.js`, so changing it takes a `minor` changeset through the existing release-snapshot gate. The deploy
-  runbook says when a stack deploy replaces the server's code and how to order the deploy then (`cdk diff` first).
-  The fingerprint depends on the file's path and content, not its mode or time (checked, and pinned by the test), so
-  the packed tarball deploys the same key.
-    - Rejected: letting the adopter pass the server's `code` or a pipeline-owned S3 location (the issue's option 2).
-      It cannot be the default: the first synth and deploy run before any pipeline has a bucket or a zip, so the
-      placeholder stays for every adopter who does not opt in, and the pin is needed anyway. It also adds a public
-      prop and a second deploy order to document. An adopter who wants it can already override the `Server`'s `Code`
-      through `sssbApp.server`; it can be added later without breaking anyone.
-    - Rejected: a custom asset hash, so the key never depends on the bytes. CDK hashes a custom hash again
-      (`AssetStaging.calculateSourceHash`), so the key would change once, on the very upgrade that introduced it, which
-      is the outage the issue describes.
+- **The placeholder is staged under a fixed custom asset hash** (`SERVER_PLACEHOLDER_ASSET_HASH`), so its S3 key no
+  longer depends on its bytes, and a stack deploy never touches the server's code for a change to the placeholder. The
+  key is pinned in `packages/cdk/release-snapshots/server-placeholder.json`: changing the hash string is the one way
+  SSSB can move it, and the release-snapshot gate then asks for a `minor`. The key moves once, in this release, which
+  harms no deployed stack because there is none. The deploy runbook says when a stack deploy still replaces the code (a
+  stack's own `Code` override, another bootstrap bucket) and how to order the deploy then (`cdk diff` first). Since
+  the key never changes, CDK uploads the object only to an account that lacks it, so an account keeps the first
+  version it got; any version lets a first deploy create the function, which is all the placeholder is for.
+    - Rejected: letting the adopter pass the server's `code` or an S3 location (the issue's option 2). Passed as the
+      release's zip, the stack would own the code, which reverses ADR-0001's split (the pipeline ships the code with
+      `update-function-code`) and makes the two fight over it. Passed as a fixed location the pipeline overwrites, it
+      gives the same guarantee as the fixed hash, but asks every adopter for a bucket and a zip before the first
+      deploy. Either way it adds a public prop and a second deploy order.
+    - Rejected: pinning the content fingerprint and leaving the key tied to the bytes (the issue's option 1, this
+      branch's first version). It turns the outage into a release note, not into nothing, and a stray file beside
+      `run.sh` (a `.DS_Store`) fails the pin locally.
 - **`rds.force_ssl` is set by a `ParameterGroup` the construct creates itself (`DbParameters`) and passes as the
   cluster's `parameterGroup`, with the cluster's removal policy.** The cluster's logical id is unchanged. With the
   cluster's `parameters` prop CDK creates the group itself but leaves it `Delete` in production, where the cluster is
-  `Retain`: deleting a production stack would then try to delete a group the kept cluster still uses. Being retained in
-  production puts its logical id into the stateful snapshot for the production shapes, hence the `minor`.
-    - Rejected: also adding `AWS::RDS::DBClusterParameterGroup` to the snapshot's stateful types, which would pin it on
-      the staging shapes too. Replacing the group loses no data; the production entry follows from its removal policy,
-      as the snapshot's rule already says.
+  `Retain`: deleting a production stack would then try to delete a group the kept cluster still uses.
+  `AWS::RDS::DBClusterParameterGroup` joins the snapshot's stateful types, so the group's logical id is pinned on every
+  shape: replacing it loses no data, but swaps the cluster's group, which applies only after a reboot.
 - **What AWS says about the upgrade, read 2026-12-15:** Aurora PostgreSQL 16 defaults `rds.force_ssl` to 0 and 17 and
   later to 1 ("Security with Amazon Aurora PostgreSQL"). CloudFormation lists `DBClusterParameterGroupName` as "No
   interruption" but warns the instances might need a reboot, with an outage while they restart; AWS's parameter group

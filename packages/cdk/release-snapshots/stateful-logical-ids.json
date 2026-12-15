@@ -3,6 +3,7 @@
     "pg": {
         "AssetsBucket5CB76180": "AWS::S3::Bucket",
         "Db5D02A0A9": "AWS::RDS::DBCluster",
+        "DbParametersE9C8F7DD": "AWS::RDS::DBClusterParameterGroup",
         "DbSecretCF6D79B0": "AWS::SecretsManager::Secret",
         "DbSecurityGroupC34ABFAB": "AWS::EC2::SecurityGroup",
         "DbSubnets93851898": "AWS::RDS::DBSubnetGroup",
@@ -38,6 +39,7 @@
     "data-api": {
         "AssetsBucket5CB76180": "AWS::S3::Bucket",
         "Db5D02A0A9": "AWS::RDS::DBCluster",
+        "DbParametersE9C8F7DD": "AWS::RDS::DBClusterParameterGroup",
         "DbSecretCF6D79B0": "AWS::SecretsManager::Secret",
         "DbSecurityGroupC34ABFAB": "AWS::EC2::SecurityGroup",
         "DbSubnets93851898": "AWS::RDS::DBSubnetGroup",

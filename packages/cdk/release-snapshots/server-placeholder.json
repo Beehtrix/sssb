@@ -1,4 +1,4 @@
 {
-    "$comment": "The content fingerprint of SssbApp's server placeholder (packages/cdk/src/assets/placeholder-lambda), which is the S3 key of the server's Code in the template, held by packages/cdk/src/sssb-app.test.js. A changed fingerprint makes every adopter's next cdk deploy put the placeholder back on the live server, which fails every request until the deploy pipeline ships the app's code again: change this file only with a 'minor' changeset that says so (ADR-0014 part 10; .github/scripts/require-changeset.sh; docs/runbooks/deploy.md).",
-    "fingerprint": "792243410ed5471dce7f087481d22215a0386018642a7e8aabe5c705f650b269"
+    "$comment": "The S3 key of SssbApp's server placeholder (packages/cdk/src/assets/placeholder-lambda), without its .zip: the SHA-256 of SERVER_PLACEHOLDER_ASSET_HASH in packages/cdk/src/sssb-app.js, held by packages/cdk/src/sssb-app.test.js. It is the template's Code for the server, so a changed key makes every adopter's next cdk deploy put the placeholder back on the live server, which fails every request until the deploy pipeline ships the app's code again: change this file only with a 'minor' changeset that says so (ADR-0014 part 10; .github/scripts/require-changeset.sh; docs/runbooks/deploy.md). The placeholder's own bytes do not change it.",
+    "s3Key": "88669851e542be62d0b5f94321b4fb2ca48dfbc6e7de1d183af9d2b1a51259fd"
 }

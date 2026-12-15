@@ -53,38 +53,22 @@
 `SssbApp` creates the server function with a placeholder (a `run.sh` that runs `node server.js`, with no `server.js`
 beside it), and step 4 replaces it with the app's build. CloudFormation sees only the template's `Code`, so a stack
 deploy puts the placeholder back on the live function whenever that property changes, and every request then fails
-until step 4 runs again. The property is the placeholder's S3 location: the CDK bootstrap bucket, and a key that is the
-fingerprint of the placeholder's files. So it changes when:
+until step 4 runs again. The placeholder's S3 key is fixed, not its content's fingerprint (safeinsights/sssb#334), so
+a release that changes its bytes does not change it, and SSSB pins the key
+(`packages/cdk/release-snapshots/server-placeholder.json`). It changes only when your stack changes the server's
+`Code` itself (an escape hatch on `sssbApp.server`), when the bootstrap bucket it names changes (another qualifier or
+synthesizer), or in a release whose notes say so. `cdk diff` shows each as a change to the `Server` function's `Code`:
+then order the deploy as step 0 says, or, if a stack deploy already put the placeholder back, run step 4 with the zip
+you last shipped.
 
-- a release changes the placeholder. SSSB pins its fingerprint (`packages/cdk/release-snapshots/server-placeholder.json`),
-  so that release says so in its notes, as an operator action;
-- your stack changes the server's `Code` itself (an escape hatch on `sssbApp.server`), or the bootstrap bucket it
-  names (another qualifier or synthesizer);
-- an `aws-cdk-lib` upgrade fingerprints assets differently.
+## The database refuses connections without TLS
 
-`cdk diff` shows each case as a change to the `Server` function's `Code`. Order the deploy as step 0 says, or, if a stack
-deploy already put the placeholder back, run step 4 with the zip you last shipped.
-
-## Upgrading a deployed stack: the database refuses connections without TLS
-
-From the release that added it (safeinsights/sssb#207), `SssbApp` gives the Aurora cluster a cluster parameter group of
-its own (`DbParameters…`) with `rds.force_ssl` set to 1, on both transports. A new cluster refuses a connection without
-TLS from the start. On a cluster that already exists:
-
-1. `cdk deploy` attaches the group. CloudFormation lists the change as "No interruption", and the cluster keeps serving.
-2. The setting applies once the instances are rebooted: AWS's guide says to reboot the cluster's instances after its
-   cluster parameter group changes ("Overview of parameter groups", Aurora User Guide), and CloudFormation warns that
-   the instances might need a reboot, with an outage while they restart (`AWS::RDS::DBCluster`,
-   `DBClusterParameterGroupName`). `aws rds describe-db-clusters` shows `DBClusterParameterGroupStatus` as
-   `pending-reboot` on the writer until then. Reboot the writer in a quiet window (`aws rds reboot-db-instance`): the
-   database is unavailable while it restarts. A deployment that skips this gets the setting at the instance's next
-   restart (maintenance or a patch), so do it deliberately rather than leave it to that.
-3. Before the reboot, move every other client of the cluster (a `psql` from a bastion, a tool, another service) to
-   TLS: after it, a client without TLS is refused. SSSB's own Lambdas already connect with TLS on `pg`.
-4. Prove it with the `db-tls` row of the cutover checklist.
-
-Aurora PostgreSQL 16, the engine `SssbApp` deploys, defaults `rds.force_ssl` to 0; versions 17 and later default it
-to 1 (Aurora's guide, "Security with Amazon Aurora PostgreSQL").
+`SssbApp` gives the Aurora cluster a cluster parameter group of its own (`DbParameters…`) with `rds.force_ssl` set to 1,
+on both transports (safeinsights/sssb#207; Aurora PostgreSQL 16 defaults it to 0, 17 and later to 1: Aurora's guide,
+"Security with Amazon Aurora PostgreSQL"). A new cluster has it from the start. A cluster created by a release before
+it gets the group at its next `cdk deploy`, which CloudFormation applies without an interruption, and the setting once
+its writer is rebooted (AWS's "Overview of parameter groups"; `DBClusterParameterGroupStatus` reads `pending-reboot`
+until then): a short outage, and from then on any client without TLS is refused. The `db-tls` cutover row proves it.
 
 ## Teardown
 

@@ -67,15 +67,32 @@ const LAMBDA_CA_BUNDLE = '/var/runtime/ca-cert.pem'
  */
 export const FORCE_SSL = 'rds.force_ssl'
 
-/**
- * The server's code until the deploy pipeline ships the app's own (docs/runbooks/deploy.md). CloudFormation sees only
- * the template's `Code`, whose S3 key is this directory's content fingerprint: change a byte here and the next
- * `cdk deploy` puts the placeholder back on the live function, which then fails every request until the pipeline ships
- * the code again (safeinsights/sssb#334). So the fingerprint is pinned in
- * `packages/cdk/release-snapshots/server-placeholder.json`, and a change to it is a `minor` changeset that tells
- * adopters to ship their code after the stack.
- */
+/** The server's code until the deploy pipeline ships the app's own (ADR-0001: the pipeline owns the code). */
 export const SERVER_PLACEHOLDER_DIR = path.join(HERE, 'assets/placeholder-lambda')
+
+/**
+ * The placeholder's asset hash, fixed rather than the directory's content fingerprint (safeinsights/sssb#334).
+ * CloudFormation sees only the template's `Code`, whose S3 key is the asset's hash: were it the fingerprint, a release
+ * that changed a byte of the placeholder would make the next `cdk deploy` put it back on the live function, which
+ * would then fail every request until the pipeline shipped the code again. With a fixed hash the key never changes, so
+ * no change to the placeholder makes a stack deploy touch the server's code (a change to the stack's own `Code` or its
+ * bootstrap bucket still would: docs/runbooks/deploy.md). The key is pinned in
+ * `packages/cdk/release-snapshots/server-placeholder.json`: changing this string changes it, which is that outage.
+ * Since the key never changes, an account that already holds the object keeps it (CDK uploads an asset only when its
+ * key is missing): the placeholder only has to let a first deploy create the function, which any of its versions does.
+ */
+export const SERVER_PLACEHOLDER_ASSET_HASH = 'sssb-server-placeholder-v1'
+
+/**
+ * The placeholder as a Lambda `Code`, under its fixed hash.
+ * @param {string} [dir] the placeholder's directory: SERVER_PLACEHOLDER_DIR, or a copy in a test
+ */
+export function serverPlaceholderCode(dir = SERVER_PLACEHOLDER_DIR) {
+    return aws_lambda.Code.fromAsset(dir, {
+        assetHash: SERVER_PLACEHOLDER_ASSET_HASH,
+        assetHashType: cdk.AssetHashType.CUSTOM,
+    })
+}
 
 /**
  * The migrator entry, a published subpath of `@sssb/kit` (its `exports` map), resolved through that map from the
@@ -506,10 +523,10 @@ export class SssbApp extends Construct {
         // insist on verified TLS (`pgTlsEnv` below), but a `psql` from a bastion or another service of the adopter's
         // would otherwise be let in plain, since Aurora PostgreSQL 16 defaults `rds.force_ssl` to 0 (17 and later
         // default it to 1). A new cluster has it from the start; an existing one takes it once its writer is rebooted
-        // after the deploy attaches the group (docs/runbooks/deploy.md, "Upgrading a deployed stack"). The group has
-        // the cluster's removal policy: a production stack deleted keeps the cluster, which still names the group, and
-        // RDS refuses to delete a group a cluster uses. So in production its logical id is pinned stateful too (the
-        // stateful logical ids snapshot): a new one would swap the cluster's group, which takes a reboot to apply.
+        // after the deploy attaches the group (docs/runbooks/deploy.md). The group has the cluster's removal policy: a
+        // production stack deleted keeps the cluster, which still names the group, and RDS refuses to delete a group a
+        // cluster uses. Its logical id is pinned stateful (the stateful logical ids snapshot): a new one would swap the
+        // cluster's group, which takes a reboot to apply.
         const dbParameters = new aws_rds.ParameterGroup(this, 'DbParameters', {
             engine,
             parameters: { [FORCE_SSL]: '1' },
@@ -651,12 +668,12 @@ export class SssbApp extends Construct {
 
         // ---- app server lambda (web adapter) -----------------------------------------------
         // Code ships as the standalone build zip uploaded by your deploy pipeline — the placeholder asset
-        // keeps synth honest until then. Its fingerprint is pinned (SERVER_PLACEHOLDER_DIR): a stack deploy leaves the
-        // live code alone unless the template's `Code` changes.
+        // keeps synth honest until then. Its S3 key is fixed (SERVER_PLACEHOLDER_ASSET_HASH), so a change to it never
+        // makes a stack deploy put it back over the code the pipeline shipped.
         const server = new aws_lambda.Function(this, 'Server', {
             runtime: aws_lambda.Runtime.NODEJS_22_X,
             architecture: aws_lambda.Architecture.X86_64,
-            code: aws_lambda.Code.fromAsset(SERVER_PLACEHOLDER_DIR),
+            code: serverPlaceholderCode(),
             handler: 'run.sh',
             memorySize: 1769, // 1 vCPU-second per second — the sweet spot for SSR cold starts
             timeout: cdk.Duration.seconds(30),

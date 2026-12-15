@@ -7,17 +7,7 @@
 import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import {
-    chmodSync,
-    cpSync,
-    existsSync,
-    mkdirSync,
-    readdirSync,
-    readFileSync,
-    rmSync,
-    symlinkSync,
-    writeFileSync,
-} from 'node:fs'
+import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -49,6 +39,7 @@ import {
     HSTS_MAX_AGE_SECONDS,
     MANAGED_SECURITY_HEADERS_POLICY_ID,
     SERVER_PLACEHOLDER_DIR,
+    serverPlaceholderCode,
     toolsVersionProblem,
 } from './sssb-app.js'
 
@@ -1505,8 +1496,10 @@ describe("the database's TLS (safeinsights/sssb#207)", () => {
             // group deleted with the stack would fail the deletion.
             for (const production of [true, false]) {
                 const { all } = synthesize({ appDir, slug, transport, bundle: false, production })
-                const [group] = Object.values(all).filter((r) => r.Type === 'AWS::RDS::DBClusterParameterGroup')
-                const [cluster] = Object.values(all).filter((r) => r.Type === 'AWS::RDS::DBCluster')
+                const ofType = (/** @type {string} */ type) =>
+                    /** @type {any} */ (Object.values(all).find((r) => r.Type === type))
+                const group = ofType('AWS::RDS::DBClusterParameterGroup')
+                const cluster = ofType('AWS::RDS::DBCluster')
                 expect(group?.DeletionPolicy, `production: ${production}`).toBe(cluster?.DeletionPolicy)
                 expect(group?.UpdateReplacePolicy, `production: ${production}`).toBe(cluster?.UpdateReplacePolicy)
             }
@@ -1516,40 +1509,54 @@ describe("the database's TLS (safeinsights/sssb#207)", () => {
 
 describe("the server's placeholder (safeinsights/sssb#334)", () => {
     const SNAPSHOT = path.join(REPO, 'packages/cdk/release-snapshots/server-placeholder.json')
-    const pinned = /** @type {{ fingerprint: string }} */ (JSON.parse(readFileSync(SNAPSHOT, 'utf8'))).fingerprint
+    const pinned = /** @type {{ s3Key: string }} */ (JSON.parse(readFileSync(SNAPSHOT, 'utf8'))).s3Key
     const appDir = path.join(REPO, 'apps', /** @type {string} */ (APPS[0]))
     const slug = /** @type {string} */ (
         /export const APP_SLUG = '([^']+)'/.exec(readFileSync(path.join(appDir, 'config/app.ts'), 'utf8'))?.[1]
     )
+    /** @param {Resources} all */
+    const serverCode = (all) =>
+        /** @type {{ S3Key?: unknown } | undefined} */ (
+            /** @type {any} */ (
+                Object.entries(all).find(
+                    ([id, r]) => id.startsWith('Server') && r.Type === 'AWS::Lambda::Function',
+                )?.[1]
+            )?.Properties?.Code
+        )
 
     it.each(/** @type {Transport[]} */ (['pg', 'data-api']))(
-        "is deployed under the pinned fingerprint on the %s shape, so a stack deploy leaves the live server's code alone",
+        "is deployed under the pinned S3 key on the %s shape, so a stack deploy leaves the live server's code alone",
         (transport) => {
             const { all } = synthesize({ appDir, slug, transport, bundle: false })
-            const [, server] = /** @type {[string, any]} */ (
-                Object.entries(all).find(([id, r]) => id.startsWith('Server') && r.Type === 'AWS::Lambda::Function')
-            )
             expect(
-                server.Properties.Code.S3Key,
-                `the server's placeholder no longer has the fingerprint ${path.relative(REPO, SNAPSHOT)} pins. Every ` +
-                    "adopter's next cdk deploy would put it back on the live server, which then fails every request " +
-                    'until their pipeline ships the code again. If the change is meant, write the new fingerprint into ' +
+                serverCode(all)?.S3Key,
+                `the server's placeholder is no longer deployed under the S3 key ${path.relative(REPO, SNAPSHOT)} ` +
+                    "pins. Every adopter's next cdk deploy would put it back on the live server, which then fails every " +
+                    'request until their pipeline ships the code again. If the change is meant, write the new key into ' +
                     "that file and add a 'minor' changeset (Kind operator, Action required) telling them to ship the " +
                     'code right after the stack deploy (docs/runbooks/deploy.md).',
             ).toBe(`${pinned}.zip`)
         },
     )
 
-    it('pins a fingerprint that a single byte changes, and the file mode does not', () => {
-        // The pin is only as good as the fingerprint is sensitive: a comment line appended to run.sh (which once
-        // happened, between 0.2.0 and 0.3.0) must change it, and a tarball's file modes must not.
-        expect(cdk.FileSystem.fingerprint(SERVER_PLACEHOLDER_DIR)).toBe(pinned)
+    it("keeps its S3 key when a byte of the placeholder changes, which a content fingerprint's would not", () => {
+        // A comment line appended to run.sh once moved the key (between 0.2.0 and 0.3.0). The same copy, staged under
+        // the directory's fingerprint as CDK's default would, gets a key of its own: the fixed hash is what holds it.
         const copy = makeTestTmpDir('sssb-placeholder-')
         cpSync(SERVER_PLACEHOLDER_DIR, copy, { recursive: true })
-        chmodSync(path.join(copy, 'run.sh'), 0o755)
-        expect(cdk.FileSystem.fingerprint(copy)).toBe(pinned)
         writeFileSync(path.join(copy, 'run.sh'), `${readFileSync(path.join(copy, 'run.sh'), 'utf8')}# one more line\n`)
-        expect(cdk.FileSystem.fingerprint(copy)).not.toBe(pinned)
+        const keyOf = (/** @type {cdk.aws_lambda.Code} */ code) => {
+            const stack = new cdk.Stack(new cdk.App({ outdir: makeTestTmpDir('sssb-cdk-') }), 'Placeholder')
+            new cdk.aws_lambda.Function(stack, 'Server', {
+                runtime: cdk.aws_lambda.Runtime.NODEJS_22_X,
+                handler: 'run.sh',
+                code,
+            })
+            return serverCode(/** @type {Resources} */ (Template.fromStack(stack).toJSON()['Resources']))?.S3Key
+        }
+        expect(keyOf(serverPlaceholderCode())).toBe(`${pinned}.zip`)
+        expect(keyOf(serverPlaceholderCode(copy))).toBe(`${pinned}.zip`)
+        expect(keyOf(cdk.aws_lambda.Code.fromAsset(copy))).not.toBe(`${pinned}.zip`)
     })
 })
 
