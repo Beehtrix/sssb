@@ -15831,8 +15831,9 @@ safeinsights/sssb`). That line installs the plugin at the marketplace's default 
   places and the summary, without both copies' code on every run, passing or not (1,960 lines to 192 here).
     - Rejected: `threshold` alone (the `silent` reporter), which would hide where a duplication is until it fails.
 - **Left, and filed:** the apps' `vite.demo.config.ts` warning (the apps are CommonJS-typed packages, and their configs
-  use `__dirname`), Rolldown's `IMPORT_IS_UNDEFINED` for the seam's optional exports the kit reads through a namespace,
-  Turbopack's whole-project trace from `adapters/fake/data-dir.ts` (which the build notes of 2026-11-27 already name),
-  and pnpm's "v10 installation layout" warning in every CI job. **Left as intended:** the fake-adapter banner of an
-  `E2E_BUILD` build (a safety warning, once per build worker), `sssb doctor`'s and `sssb check-e2e`'s labelled lines,
-  and the coverage summary.
+  use `__dirname`; safeinsights/sssb#775), Rolldown's `IMPORT_IS_UNDEFINED` for the seam's optional exports the kit
+  reads through a namespace (safeinsights/sssb#774), Turbopack's whole-project trace from `adapters/fake/data-dir.ts`,
+  which the build notes of 2026-11-27 already name (safeinsights/sssb#776), and pnpm's "v10 installation layout"
+  warning in every CI job (safeinsights/sssb#777). **Left as intended:** the fake-adapter banner of an `E2E_BUILD`
+  build (a safety warning, once per build worker), `sssb doctor`'s and `sssb check-e2e`'s labelled lines, and the
+  coverage summary.
