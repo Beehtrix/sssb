@@ -6,6 +6,7 @@ import { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { hasSecondFactor, NO_SECOND_FACTOR, secondFactorState, type SecondFactorState } from '../../core/second-factor'
 import type {
     AuthenticatorKey,
+    ProofNeeded,
     SecondFactorChallenge,
     SecondFactorClient,
     SecondFactorOutcome,
@@ -25,7 +26,7 @@ type View =
     | {
           name: 'confirm'
           id: number
-          needs: readonly ('password' | 'code')[]
+          needs: readonly ProofNeeded[]
           error: ConfirmIdentityError | null
           submit: (proof: SecondFactorProof) => Promise<void>
           cancel: () => void
@@ -250,7 +251,8 @@ export function SecurityScreen({
         if (outcome.status === 'confirm') {
             // A challenge that names nothing this screen can ask for cannot be answered: fail closed.
             const known =
-                outcome.needs.length > 0 && outcome.needs.every((need) => need === 'password' || need === 'code')
+                outcome.needs.length > 0 &&
+                outcome.needs.every((need) => need === 'password' || need === 'code' || need === 'phone-code')
             if (!alive.current || !known) {
                 dropChallenge(outcome)
                 openChallenge.current = null
