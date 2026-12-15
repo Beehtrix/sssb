@@ -484,20 +484,33 @@ async function replayEntry(
     }
     let opened: Awaited<ReturnType<typeof openPersonalDataRequest>>
     try {
-        opened = await openPersonalDataRequest(db, tenantId, {
-            id: requestId,
-            kind: 'erase',
-            subjectUserId,
-            subjectEmails: emails,
-            requestedBy: ERASURE_REPLAY_ACTOR,
-            state: 'running',
-            pseudonym: entry.pseudonym,
-            unlinked: newErasureToken(),
-            nextRunAt: now,
-            createdAt: now,
-        })
+        // Reopened with its `-requested` event, in one transaction (safeinsights/sssb#683): a reopened request without
+        // it would be taken by the run for one an operator started, and recorded so.
+        opened = await openPersonalDataRequest(
+            db,
+            tenantId,
+            {
+                id: requestId,
+                kind: 'erase',
+                subjectUserId,
+                subjectEmails: emails,
+                requestedBy: ERASURE_REPLAY_ACTOR,
+                state: 'running',
+                pseudonym: entry.pseudonym,
+                unlinked: newErasureToken(),
+                nextRunAt: now,
+                createdAt: now,
+            },
+            (trx, reopened) =>
+                recordReplayEvent(portIn(db, tenantId, trx), tenantId, reopened, 'requested', {
+                    by: 'replay',
+                    matched,
+                    ...(userId === null && matched && { matchedId: false }),
+                }),
+        )
     } catch (error) {
-        // Another tick reopened this entry first (its id is taken): converge on that row.
+        // Another tick reopened this entry first (its id is taken): converge on that row. Where the event failed,
+        // nothing was written, and a later tick reopens it.
         if (!(await getPersonalDataRequest(db, tenantId, requestId))) throw error
         return resumeRestored(db, tenantId, requestId, { entry, key, emails, now })
     }
@@ -507,11 +520,6 @@ async function replayEntry(
         // reopening of this entry): it is the one to run.
         return resumeRestored(db, tenantId, request.id, { entry, key, emails, now })
     }
-    await recordReplayEvent(db, tenantId, request, 'requested', {
-        by: 'replay',
-        matched,
-        ...(userId === null && matched && { matchedId: false }),
-    })
     if (matched) return 'reopened'
     const closed = await transitionPersonalDataRequest(db, tenantId, request.id, {
         from: 'running',
@@ -633,23 +641,25 @@ async function withEvent(
  * refuses another tenant), so the db functions it calls with that port commit together or not at all.
  */
 async function inOneTransaction<T>(db: DbPort, tenantId: string, work: (port: DbPort) => Promise<T>): Promise<T> {
-    return db.withTenant(tenantId, (trx) => {
-        const now = db.now?.bind(db)
-        const port: DbPort = {
-            isolation: db.isolation,
-            getDb: () => trx,
-            withTenant: <U>(id: string, fn: (inner: Transaction<DB>) => Promise<U>): Promise<U> => {
-                if (id !== tenantId) {
-                    return Promise.reject(new Error('SSSB personal data: one transaction holds one tenant'))
-                }
-                return fn(trx)
-            },
-            ready: () => db.ready(),
-            migrateToLatest: () => db.migrateToLatest(),
-            ...(now && { now }),
-        }
-        return work(port)
-    })
+    return db.withTenant(tenantId, (trx) => work(portIn(db, tenantId, trx)))
+}
+
+/** A port whose every `withTenant` runs in `trx`, an open transaction of `tenantId`'s, and refuses another tenant. */
+function portIn(db: DbPort, tenantId: string, trx: Transaction<DB>): DbPort {
+    const now = db.now?.bind(db)
+    return {
+        isolation: db.isolation,
+        getDb: () => trx,
+        withTenant: <U>(id: string, fn: (inner: Transaction<DB>) => Promise<U>): Promise<U> => {
+            if (id !== tenantId) {
+                return Promise.reject(new Error('SSSB personal data: one transaction holds one tenant'))
+            }
+            return fn(trx)
+        },
+        ready: () => db.ready(),
+        migrateToLatest: () => db.migrateToLatest(),
+        ...(now && { now }),
+    }
 }
 
 /**

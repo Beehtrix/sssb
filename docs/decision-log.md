@@ -16071,6 +16071,40 @@ safeinsights/sssb#591, #549 and #753.
   requests into `main`, and name `release-dry-run-pack` for the publish dry run; `docs/runbooks/release-app.md` says
   what a skipped rehearsal shows.
 
+## The remaining personal-data moves commit with their events; the suite's database refuses a nested transaction (2026-12-15, `fix/personal-data-moves-alongside`)
+
+safeinsights/sssb#683, #684, #685 and #547.
+
+- **An export's end commits with its event.** The export run's `cancel` and both its expiries pass the event to the move
+  as `alongside` (through the run's `end` and `update`), and so does an erasure's step 2 (`dropExports`), with the event
+  still recorded as the erasure's (`movedBy`). A move whose event fails is not made: the run fails its step and backs off,
+  and in step 2 that export's copies are left for the step's retry (deleting a still-`done` export's copy would leave it
+  downloadable with nothing behind it). The cleanup run still records an end's missing event, for an end made before this
+  change.
+    - Rejected: keeping the move and having the cleanup run write the missing event. That is what named the person who
+      asked for the copy as having cancelled it, when an operator's erasure had.
+    - From the Fable review: the expiry after `done`, when an erasure started running meanwhile, resets the run's
+      `settled` first, so one whose event fails is backed off rather than left `done` until its 7 days are up; and step 2
+      stops at once on the database being unavailable (#394), rather than asking it again for every other export.
+- **The replay's reopening commits with its `-requested` event**, through `openPersonalDataRequest`'s `alongside`, on a
+  port over that transaction (`portIn`, which `inOneTransaction` now uses too). The issue counts two moves in the replay;
+  read as the reopening, which serves both of its outcomes (`reopened`, and `reconciled`, closed at once), each tested.
+  The close itself records no event, so it has nothing to commit with. The other replay moves already used `withEvent`.
+- **#684's test** starts the second transaction from the test's own code once the first's callback is running. Probed
+  with a driver that refused any request while a connection was held: the new test went red, the existing "concurrent
+  transactions still queue" test stayed green, which is the gap the issue named.
+- **The conformance suite's database** marks each `withTenant` body with the simulated dialect's `insideTransaction`, so
+  a nested one is refused with the same message. The run keeps only a step's code, so the check also records what the
+  app's `precheck` or `erase` hook last threw and adds it to its failure line. Without that, the refusal's text never
+  reached the adopter.
+- **#547** uses `vi.spyOn(Date, 'now')`, not a clock dependency on the run: the tick's drains take no clock, and the
+  deadline checks read `Date.now()` in several places. The test's provider moves the stubbed clock 20 ms per step-3 call
+  and gives each run 100 ms of it, so where the deadline passes no longer depends on the machine's speed.
+    - Measured 2026-12-15 on an 18-core Mac, the test alone 20 times beside 40 CPU-bound processes (load 23 to 91): this
+      version 20 passed; the previous one 14 passed and 6 failed, each with the issue's `expected undefined to be +0`.
+      With 10 such processes (load 20 to 23) both passed 20 of 20. A real 150 ms delay added to the provider's first
+      call fails the previous version every time and leaves this one passing.
+
 ## A test that seeds hundreds of invitations writes the fake's store once (2026-12-15, `fix/unit-flake-752`)
 
 `account-methods.test.ts`'s "revokes every pending invitation ... past one page" timed out at 30 s once on CI
