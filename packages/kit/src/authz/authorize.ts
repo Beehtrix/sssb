@@ -51,9 +51,14 @@ import type { ServiceIdentity } from '../service-auth/verify'
  *
  * @throws ForbiddenError (a 403 through withPortErrors) when `activeOrgId` is anything else: another org's slug or id
  *   (one the request named, say), or an id no kit lookup resolved, such as one an app read with a query of its own.
+ *   Not for a person without standing (role `none`), whom no rule judges by org: the ability layer places them in no
+ *   org, and they never wield `manageAll`.
  */
 export function abilityActorFromUser(user: AuthUser, activeOrgId: string): AbilityActor {
-    if (!isSessionOrg(user, activeOrgId)) {
+    // A person without standing (role `none`, a person in no org among them) is in no org for any rule, whatever org
+    // they are built in (@sssb/kit/core/abilities: `placed`), so for them the org decides nothing. The kit's own
+    // personal-data routes judge a person in no org in the tenant's operator org, where their request is recorded.
+    if (hasStanding(user.role) && !isSessionOrg(user, activeOrgId)) {
         throw new ForbiddenError(
             `not the session's active org: a person is judged only in the org their session acts in`,
         )

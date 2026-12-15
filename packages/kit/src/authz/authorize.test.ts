@@ -3,7 +3,7 @@ import { describe, expect, test } from 'vitest'
 import type { AuthUser } from '../ports/auth'
 import { ForbiddenError } from '../ports/errors'
 import type { ServiceIdentity } from '../service-auth/verify'
-import type { AbilityActor } from '../core/abilities'
+import { type AbilityActor, defineAbilitiesFor } from '../core/abilities'
 import type { OrgIdentity } from '../db/org-lookup'
 import { noteOrgRow, noteTenantRow } from '../db/session-org'
 import type { MemberStanding } from '../ports/auth'
@@ -192,11 +192,26 @@ describe("the org is the session's active org (safeinsights/sssb#377)", () => {
         expect(() => authorize(z, 'team-z', 'manage', { type: 'Membership', orgId: 'team-z' })).toThrow(ForbiddenError)
     })
 
-    test('a person in no org is judged only in no org', () => {
-        const memberless = user({ role: 'none', orgSlug: '' })
-        expect(() => abilityActorFromUser(memberless, 'org-a')).toThrow(ForbiddenError)
-        expect(() => abilityActorFromUser(memberless, 'team-a')).toThrow(ForbiddenError)
-        expect(abilityActorFromUser(memberless, '').activeOrgId).toBe('')
+    test('a person without standing may be built in any org, where the org decides nothing', () => {
+        // The kit's personal-data routes judge a person in no org in the operator org, where their request is recorded.
+        const memberless = user({ role: 'none', restricted: true, orgSlug: '' })
+        const placedOnly = user({ role: 'none', restricted: true, orgSlug: 'team-a' })
+        for (const person of [memberless, placedOnly]) {
+            for (const org of ['org-staff', 'org-b', staffOrgSlug]) {
+                const actor = abilityActorFromUser(person, org)
+                expect(actor.manageAll).toBe(false)
+                const ability = defineAbilitiesFor(actor)
+                expect(ability.can('read', { type: 'Membership', orgId: org })).toBe(false)
+                expect(ability.can('manage', { type: 'Membership', orgId: 'org-c' })).toBe(false)
+                expect(ability.can('read', { type: 'Job', orgId: org })).toBe(false)
+                // Their own things stay theirs, in whatever org.
+                expect(ability.can('erase', { type: 'User', ownerId: person.id })).toBe(true)
+            }
+        }
+        // Standing is what the check binds: the same person as a member is refused outside their org.
+        expect(() => abilityActorFromUser({ ...placedOnly, role: 'member', restricted: false }, 'org-b')).toThrow(
+            ForbiddenError,
+        )
     })
 
     test('abilityActorFromUser refuses as authorize does, so an actor built from a session carries only its org', () => {

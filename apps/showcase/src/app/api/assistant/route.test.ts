@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
+import { noteSessionOrg } from '@sssb/kit/testing/session-org'
 import { POST } from './route'
 
 const h = vi.hoisted(() => ({
@@ -52,6 +53,12 @@ beforeEach(() => {
     h.requireUser.mockResolvedValue(USER)
     h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
     h.orgIdForSlug.mockResolvedValue('org-frontline')
+    noteSessionOrg({
+        tenantSlug: 'northwind',
+        tenantId: 'tenant-northwind',
+        orgSlug: 'frontline',
+        orgId: 'org-frontline',
+    })
     h.runToolLoop.mockResolvedValue({ text: 'gathered' })
 })
 
