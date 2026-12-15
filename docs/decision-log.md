@@ -16400,6 +16400,7 @@ a later pglite major joins the range only once tested.
   and RLS proofs run on real Postgres in `pnpm test:contract` (16 on CI) for every app, which is the gate on anything
   version-specific, and a feature newer than 16 that a migration used would fail there. An app that wants its dev
   engine nearer production stays on 0.5.
+
 ## Outbound webhooks reach only public addresses (2026-12-15, `fix/webhook-ssrf-private-addresses`)
 
 safeinsights/sssb#330. Corrects "SSRF posture: accept-with-note at template level" (2026-07-23), whose reason was false
