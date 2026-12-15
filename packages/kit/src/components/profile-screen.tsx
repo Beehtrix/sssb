@@ -135,7 +135,7 @@ export function ProfileScreen({
                                 </Text>
                             ) : null}
                             {saved ? (
-                                <Text c="green.8" size="sm" data-testid="profile-saved">
+                                <Text c="green" size="sm" data-testid="profile-saved">
                                     {t('saved')}
                                 </Text>
                             ) : null}

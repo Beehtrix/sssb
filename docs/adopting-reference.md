@@ -488,9 +488,9 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 197 subpaths your app may
+lists the 198 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 179 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 182 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -1505,9 +1505,7 @@ multi-factor requirement complements `all`; it cannot scope, and on a shared ins
 
 A deployment sets its look in `apps/<app>/config/theme.ts`, which `apps/<app>/config/params.ts` holds as
 `params.ui.theme`: `primaryColor`, one of Mantine's own color names, and `radius`, `xs`, `sm`, `md`, `lg` or `xl`.
-These are the tokens `getTenantTheme` reads from a tenant; the shade and the text on a filled control stay SSSB's,
-which keep that text at WCAG AA's 4.5:1 in every color (white where white passes, black on green, lime, yellow and
-orange; cyan and teal fill one shade darker). The app renders them through the
+These are the tokens `getTenantTheme` reads from a tenant; the shade and the text colors stay SSSB's. The app renders them through the
 identity seam's `themeTokens`, an export of that same object (`apps/<app>/src/app-config/identity.ts`), in `pnpm
 dev` as in a deployment; `SssbApp` fails synth on a token or choice the app would throw on. They are built into the
 app: a change needs a new build. The conformance suite's `theme-tokens` check fails an app where the parameter and
@@ -1522,8 +1520,31 @@ Each token is taken from the first that has it:
 4. SSSB's default (`indigo`, `md`).
 
 So it holds under every org source, for any tenant with no value of its own. A tenant whose seed record sets a token
-keeps it whatever the deployment says. The color is not checked for contrast: SSSB puts white text on its shade 8,
-which is below WCAG AA's 4.5:1 for `cyan`, `teal`, `green`, `lime`, `yellow` and `orange` (safeinsights/sssb#458).
+keeps it whatever the deployment says; the conformance suite's `theme-tokens` check fails a seed token SSSB does not
+take, naming the tenant (safeinsights/sssb#466).
+
+**Contrast.** Whatever the color, SSSB's theme keeps text at WCAG AA's 4.5:1 (safeinsights/sssb#458, #787):
+
+- on a filled control, white where white passes and black otherwise (green, lime, yellow and orange), with cyan and
+  teal filled one shade darker, at rest and on hover;
+- as a link, `c="<color>"`, an input's error message, and an outline, light or subtle control, where Mantine's own
+  shade falls short, a darker one (`theme.other.sssbText`), which `ThemeProvider`
+  (`@sssb/kit/components/theme-provider`) writes over Mantine's CSS variables in the light scheme. A color written with
+  its shade (`c="green.8"`) takes none of it;
+- at 7:1 as text where the reader's system asks for more contrast (`prefers-contrast: more`), or the most any text
+  reaches on its background where that is less (Mantine's mid-gray hover for a light `dark` control, 5.46:1);
+- under forced colors, with an outline or border in a system color where Mantine shows a state by its fill alone (a
+  select's highlighted option, a segmented control's chosen segment, a switch).
+
+The layout and the static demo render `ThemeProvider` where an app would render Mantine's `MantineProvider`, and an
+app's own `cssVariablesResolver` is passed to it, which merges it over SSSB's; the `theme-provider` check fails a module
+of `src` that names Mantine's provider, and an app that imports SSSB's nowhere. The dark scheme is neither derived nor
+checked. An app changes the rest of the theme
+through the identity seam's optional `themeOverride` (`apps/<app>/src/app-config/identity.ts`), a Mantine theme override
+in plain data that `getTenantTheme` merges over SSSB's, then derives the text colors from the result unless the
+override sets its own `other.sssbText`. The `theme-contrast` check computes every pair above for the theme with no
+tenant and each seed tenant's, through Mantine's own variant resolver and CSS variables and SSSB's provider's, and fails
+the app naming each control below its minimum; SSSB's own test of its theme runs the same computation.
 
 ### The display time zone: `params.ui.timeZone`
 
