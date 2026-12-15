@@ -16385,9 +16385,13 @@ fix; the shape is decided here under the standing rule. Reversible in code; the 
   deployment with one tenant keeps its addresses unchanged. With two or more, the address says nothing about which,
   so it resolves to nothing, even for a slug only one tenant holds: resolving it by uniqueness is exactly the old
   global lookup, with all three of the issue's paths.
-    - Rejected: the configured tenant of a fixed tenancy (`params.auth.tenancy: 'single'`) for the old shape. It would
-      couple intake to the auth configuration, and a fixed tenancy says where people sign in, not which tenants the
-      database holds.
+    - Under a fixed tenancy (`AUTH_TENANCY=single`) the old shape names the configured tenant whatever else `tenants`
+      holds, and an address naming any other tenant reaches nothing: a stray row (a seed's, a tenant provisioned ahead)
+      would otherwise silence every old-shape address, and mail filed in a tenant the deployment does not serve is
+      seen by no one. Review round 1 found the first; this entry first rejected it, as coupling intake to the auth
+      settings, which the kit's server code already reads.
+    - An address with no tenant part that names no team is logged once per process (anyone can mail one), without
+      the address, so an operator learns the old shape is reaching no one.
     - The cost: a deployment that goes from one tenant to two loses its old-shape addresses at that moment. It fails
       closed (unmatched, never misfiled), and the changeset and the guide say to hand out the tenant-qualified address
       from the start.
@@ -16407,8 +16411,15 @@ fix; the shape is decided here under the standing rule. Reversible in code; the 
     - Rejected: failing the coverage check on a column-level UPDATE grant other than `name`. `app_user` already holds
       `UPDATE (time_zone)` (0027), so the rule would have to name columns, and it would forbid what the policy allows
       safely. The policy is where 0018 put the rule.
-    - The INSERT and UPDATE checks stay although the mail no longer needs them: a team's slug is how the identity
-      provider and a person name it, and the race and the owner path remain for that purpose, outside this issue.
+    - The INSERT and UPDATE checks stay although where mail is filed no longer needs them: a team's slug is how the
+      identity provider and a person name it, and the race and the owner path remain for that purpose.
+- **The limit left: the auth port names a team by slug alone under a multi tenancy.** Mail to a team whose slug
+  another tenant also holds is now filed in the right tenant, but a handler that matches the sender with
+  `ctx.auth.listMembers(orgSlug)` sees no members there (the port's documented "a slug two tenants share is no bound
+  org"), so a member's message ends `unmatched`. Review round 2 found it. It fails closed and is the port's limit for
+  every team-management path, not the address's, so it is safeinsights/sssb#802, not this change.
+    - Rejected: a tenant-scoped auth view built inside intake. Every org-scoped port method would change shape, which
+      is the port's own breaking change and needs its own proof.
 - **The Simulator's compose call takes `tenantSlug`**, and its form reads the tenant from the team it offers (the
   world's slugs are unique across its tenants, the seed's). Presets keep naming a team by slug; their server half
   takes the tenant from the seed.

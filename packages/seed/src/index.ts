@@ -294,7 +294,7 @@ export const tickets: SeedTicket[] = [
         tenantSlug: 'northwind',
         orgSlug: 'frontline',
         subject: 'Barcode scanners drop their connection after firmware 4.2',
-        body: 'Harborview Foods report that handheld scanners disconnect every few minutes since the 4.2 firmware rollout. Arrived by email to frontline+support@; nobody has picked it up yet.',
+        body: 'Harborview Foods report that handheld scanners disconnect every few minutes since the 4.2 firmware rollout. Arrived by email to northwind.frontline+support@; nobody has picked it up yet.',
         status: 'open',
         assigneePersonId: null,
         ageHours: 3,

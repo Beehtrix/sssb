@@ -554,8 +554,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - An inbound address names the team's tenant, `<tenant-slug>.<org-slug>+<handler>@<domain>`: build the addresses you
   hand out with `formatInboundRecipient({ tenantSlug, orgSlug, handler, domain })` (`@sssb/kit/core/inbound-email`),
   `tenantSlug` the team's (`user.tenantSlug`). Intake looks the team up in that tenant alone. The single-tenant shape,
-  `<org-slug>+<handler>@`, reaches a team only while the deployment has one tenant, and nothing once it has two, so never
-  hand it out where a second tenant may come. Your mail provider's route matches both (`.*\+.*@<domain>`, or every
+  `<org-slug>+<handler>@`, names the tenant a fixed tenancy configures, else the deployment's only tenant, and nothing
+  once a multi tenancy has two, so never hand it out where a second tenant may come. Your mail provider's route matches both (`.*\+.*@<domain>`, or every
   address of the domain).
 - Anything granted by email address, such as a role an admin pre-authorized for an address and a person takes up when
   they sign in, is granted only when `user.emailVerified` is `true` (`AuthUser`, from `auth.getCurrentUser()` or

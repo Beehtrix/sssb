@@ -1431,7 +1431,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     /**
      * Twin of intakeInboundEmail (../inbound-email/intake.ts): the world emails the app. Parse the
      * recipient with the SAME pure core parser, resolve the org from the seed in the tenant the address names
-     * (the single-tenant shape only in a world of one tenant, as `resolveInboundOrg`), then dispatch to the registered handler twin — an unregistered slug lands an 'unmatched'
+     * (the single-tenant shape only in a world of one tenant, as `resolveInboundOrg`), then dispatch to the
+     * registered handler twin, with the team's members in that tenant — an unregistered slug lands an 'unmatched'
      * row, exactly like a missing entry in the real registry. Genuine parity (pure logic), no physics
      * degrade. Audit is written for the RESOLVED org/actor (not the signed-in viewpoint), so inbound
      * mail into a team you're not looking at is still attributed correctly.

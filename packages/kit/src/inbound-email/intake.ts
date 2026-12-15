@@ -55,8 +55,9 @@ import { type InboundHandlerResult, inboundHandlers } from './handlers'
  * A delivery with no `Message-Id` is filed, and its handler run, every time, as before.
  *
  * UNRESOLVED TENANT. The address names its tenant (`<tenant>.<org>+<handler>@`, @sssb/kit/core/inbound-email), and
- * the org is looked up in that tenant alone (`resolveInboundOrg`), so mail never reaches, nor is refused because of,
- * another tenant's team (safeinsights/sssb#211). The single-tenant shape (`<org>+<handler>@`) names the tenant a fixed
+ * the org is looked up in that tenant alone (`resolveInboundOrg`), so mail is never filed with another tenant's team,
+ * nor left unresolved because another tenant holds the slug (safeinsights/sssb#211; a handler's member lookup by slug
+ * is the auth port's own limit, safeinsights/sssb#802). The single-tenant shape (`<org>+<handler>@`) names the tenant a fixed
  * tenancy configures, else the deployment's only tenant, and nothing once it has two (with a warning in the log). If
  * the recipient doesn't parse, or names no tenant or team that exists, intake returns an unstored 'unmatched' outcome
  * (the caller still 200s): it files no row, even for a tenant that exists, since an unknown team's mail belongs to no
@@ -257,7 +258,7 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
         }
     }
 
-    // An own entry only: `<org>+constructor@…` must not find Object.prototype's `constructor`.
+    // An own entry only: `<tenant>.<org>+constructor@…` must not find Object.prototype's `constructor`.
     const handler = Object.hasOwn(inboundHandlers, parsed.handler) ? (inboundHandlers[parsed.handler] ?? null) : null
     const noHandler = {
         update: { status: 'unmatched', handler: null, error: `no handler: ${parsed.handler}` },

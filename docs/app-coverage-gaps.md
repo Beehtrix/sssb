@@ -211,9 +211,10 @@ through the same entry — the near-universal deliverability case. Fake: Simulat
 "compose inbound" — the world can email the app. Cutover row `email-inbound`. **Size: S–M.**
 
 _Built 2026-07-23, as intended, with these design choices recorded in `docs/decision-log.md`:_ the recipient
-scheme is plus/sub-addressing `<org-slug>+<handler>@<domain>` (single domain, single catch-all Route; the
+scheme is plus/sub-addressing `<org-slug>+<handler>@<domain>` (since 2026-12-15 `<tenant-slug>.<org-slug>+<handler>@`,
+safeinsights/sssb#211; single domain, single catch-all Route; the
 parser is pure in `packages/kit/src/core/inbound-email.ts`, shared by server and static twin). Org
-resolution is GLOBAL-by-slug and yields the tenant too; `inbound_emails.org_id` (migration 0012, tenant RLS
+resolution was GLOBAL-by-slug, yielding the tenant too (since #211 the address's tenant comes first); `inbound_emails.org_id` (migration 0012, tenant RLS
 per 1001) is NULLable for the real MULTI-domain path (domain→tenant, org possibly unknown) even though the
 single-domain template never files a null-org row — the RLS proof exercises it directly. Mailgun's inbound
 signature (`HMAC-SHA256(signingKey, timestamp+token)`) reuses

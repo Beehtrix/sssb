@@ -85,8 +85,8 @@ the interesting reports are about that shape being wrong:
     (`packages/kit/src/db/migrations/0018_organizations_write.ts`) and set a team's zone (0027), and those writes are
     NOT exempt: row-level security confines each to the request's own tenant (a write with no tenant
     context lands nowhere), a team may not be created with, or renamed onto, a slug another tenant's team
-    holds (0018, 0033; the inbound mail address names the tenant as well as the slug, so mail never depends on
-    it, safeinsights/sssb#211), and `TRUNCATE`, which ignores row-level security, is not granted. Which person may write which team of their tenant is
+    holds (0018, 0033; the inbound mail address names the tenant as well as the slug, so where mail is filed never
+    depends on it, safeinsights/sssb#211), and `TRUNCATE`, which ignores row-level security, is not granted. Which person may write which team of their tenant is
     `authorize()`'s decision (below). The table's owner is not held to those policies (RLS is enabled,
     not forced): it is the privileged path that seeds teams, and a request never writes as it.
 
