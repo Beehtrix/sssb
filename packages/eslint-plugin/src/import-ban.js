@@ -11,10 +11,13 @@
 // The declarationless half (declarationlessImportBan) sees what no declaration rule can: `import()`, `require()`,
 // vitest/jest's `importActual`, `requireActual`, `importMock` and `requireMock`, and a type-position `import('…')`
 // (TSImportType). `import type { T } from '…'` is a declaration, and the inline type form is an import too.
-// NOT covered: `vi.mock`/`vi.doMock` and jest's. A mock names a module and, given a factory, never loads it; the
-// module under test that imports it is what both halves catch. Out of reach of both, as of every import rule: a
-// computed specifier (`import(name)`), and a require not called by that name (`createRequire(…)(…)`,
-// `module.require(…)`).
+// A require is read under the names it goes by (isRequireLike): `require`, `module.require`, `createRequire(…)` called
+// in place (also `module.createRequire(…)`, and `createRequire` imported from `module` under another name), and a
+// `const` bound to any of those, through a chain of them (`const load = createRequire(import.meta.url); load('…')`,
+// `const r = require`), safeinsights/sssb#589. NOT covered: `vi.mock`/`vi.doMock` and jest's. A mock names a module
+// and, given a factory, never loads it; the module under test that imports it is what both halves catch. Out of reach
+// of both, as of every import rule: a computed specifier (`import(name)`), and a require held where a `const` cannot
+// follow it (a `let` or a parameter, a property of an object, `require.call(…)`).
 //
 // Both halves match a specifier as written and cut at a resource query or hash (`pg?raw`), and report EVERY pattern
 // either reading matches, one finding each, with that pattern's message, as
@@ -57,11 +60,85 @@ export const literalSpecifier = (node) =>
           ? node.quasis[0].value.cooked
           : undefined
 
-/** Every place a specifier is named outside an import or export declaration, each handed to `check`. */
-export const declarationlessVisitors = (check) => ({
+const TS_WRAPPERS = new Set([
+    'TSNonNullExpression',
+    'TSAsExpression',
+    'TSSatisfiesExpression',
+    'TSTypeAssertion',
+    'ParenthesizedExpression',
+])
+const unwrapTs = (node) => {
+    while (node && TS_WRAPPERS.has(node.type)) node = node.expression
+    return node
+}
+const memberNamed = (node, object, property) =>
+    node?.type === 'MemberExpression' &&
+    !node.computed &&
+    node.property.type === 'Identifier' &&
+    node.property.name === property &&
+    (object === undefined || (unwrapTs(node.object)?.type === 'Identifier' && unwrapTs(node.object).name === object))
+/** The one definition of the variable `id` names, or undefined (a global, or a name defined more than once). */
+const definitionOf = (context, id) => {
+    for (let scope = context.sourceCode.getScope(id); scope; scope = scope.upper) {
+        const variable = scope.set.get(id.name)
+        if (variable) return variable.defs.length === 1 ? variable.defs[0] : undefined
+    }
+    return undefined
+}
+const isNodeModule = (source) => source === 'module' || source === 'node:module'
+/** `createRequire`: by that name, as a member (`module.createRequire`), or imported from `module` under another. */
+const isCreateRequire = (context, node) => {
+    const target = unwrapTs(node)
+    if (memberNamed(target, undefined, 'createRequire')) return true
+    if (target?.type !== 'Identifier') return false
+    if (target.name === 'createRequire') return true
+    const def = definitionOf(context, target)
+    return (
+        def?.type === 'ImportBinding' &&
+        def.node.type === 'ImportSpecifier' &&
+        (def.node.imported.name ?? def.node.imported.value) === 'createRequire' &&
+        isNodeModule(def.parent?.source?.value)
+    )
+}
+/**
+ * Whether `callee`, called, loads a module as require() does: `require`, `module.require`, a `createRequire(…)` made in
+ * place, or a `const` bound to one of these, followed through a chain of `const`s (safeinsights/sssb#589). A `let`, a
+ * parameter or a property holding one is not followed.
+ * @param {import('eslint').Rule.RuleContext} context
+ * @param {any} callee
+ */
+export const isRequireLike = (context, callee, seen = new Set()) => {
+    const node = unwrapTs(callee)
+    if (node?.type === 'Identifier') {
+        if (node.name === 'require') return true
+        const def = definitionOf(context, node)
+        if (
+            def?.type !== 'Variable' ||
+            def.parent?.kind !== 'const' ||
+            def.node.id.type !== 'Identifier' ||
+            seen.has(def.node)
+        ) {
+            return false
+        }
+        seen.add(def.node)
+        return isRequireLike(context, def.node.init, seen)
+    }
+    if (node?.type === 'CallExpression') return isCreateRequire(context, node.callee)
+    return memberNamed(node, 'module', 'require')
+}
+
+/**
+ * Every place a specifier is named outside an import or export declaration, each handed to `check`.
+ * @param {(node: any) => void} check
+ * @param {import('eslint').Rule.RuleContext} context
+ */
+export const declarationlessVisitors = (check, context) => ({
     ImportExpression: (node) => check(node.source),
     TSImportType: (node) => check(node.source),
-    'CallExpression[callee.name="require"]': (node) => check(node.arguments[0]),
+    // `require('…')` under every name isRequireLike knows.
+    CallExpression: (node) => {
+        if (isRequireLike(context, node.callee)) check(node.arguments[0])
+    },
     // A test inside the fence loads the real module with these, exactly as with import().
     'CallExpression[callee.object.name=/^(vi|jest)$/][callee.property.name=/^(importActual|requireActual|importMock|requireMock)$/]':
         (node) => check(node.arguments[0]),
@@ -136,7 +213,7 @@ export const declarationlessImportBan = ({ description, what, matches }) => ({
             for (const rule of matchesAnyReading(matches, specifier.trim())) {
                 context.report({ node, messageId: 'banned', data: { specifier, rule } })
             }
-        })
+        }, context)
     },
 })
 

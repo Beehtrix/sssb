@@ -15,6 +15,7 @@ import {
     declarationImportBan,
     declarationlessImportBan,
     declarationlessVisitors,
+    isRequireLike,
     declarationVisitors,
     literalSpecifier,
     matchesPatterns,
@@ -352,7 +353,8 @@ const realRootOf = (root) => realpathSync(root).toLowerCase()
 // instance on the other app's seam. ADR-0014's independent review reproduced exactly that. Those packages reach the
 // framework only through the shared resolver (packages/tools/src/kit.js), which resolves from the APP's directory
 // and checks the real path, and whose specifiers are built at run time, never written as a literal. It sees a
-// declaration, `export … from`, import(), a type import('…'), require(), `import x = require(…)`, any `.resolve('…')`
+// declaration, `export … from`, import(), a type import('…'), require() under any name ./import-ban.js knows,
+// `import x = require(…)`, any `.resolve('…')`
 // call (require.resolve, createRequire(…).resolve, import.meta.resolve), and vitest's loaders: every way the slip can
 // be written with a literal.
 const isBareKitSpecifier = (specifier) => typeof specifier === 'string' && /^@sssb\/kit(\/|$)/.test(specifier.trim())
@@ -375,7 +377,7 @@ const bareKitImport = {
             if (isBareKitSpecifier(specifier)) context.report({ node, messageId: 'bare', data: { specifier } })
         }
         return {
-            ...declarationlessVisitors(check),
+            ...declarationlessVisitors(check, context),
             ...declarationVisitors((_node, source) => check(source)),
             'CallExpression[callee.type="MemberExpression"][callee.property.name="resolve"]': (node) =>
                 check(node.arguments[0]),
@@ -447,7 +449,7 @@ const publicSurface = {
         }
         return {
             ...declarationVisitors((_declaration, source) => check(source)),
-            ...declarationlessVisitors(check),
+            ...declarationlessVisitors(check, context),
             // vitest/jest mock a module by specifier, which resolves exactly like an import.
             'CallExpression[callee.object.name=/^(vi|jest)$/][callee.property.name=/^(mock|doMock|unmock)$/]': (node) =>
                 check(node.arguments[0]),
@@ -612,7 +614,7 @@ const pathToAppCode = {
         }
         return {
             ...declarationVisitors((_node, source) => check(source)),
-            ...declarationlessVisitors(check),
+            ...declarationlessVisitors(check, context),
             // `/// <reference path="…" />` makes the compiler load a file just as an import does.
             Program: () => {
                 for (const { loc, value } of referenceDirectives(context)) report({ loc }, value)
@@ -708,7 +710,7 @@ const pathOutOfPackage = {
         }
         return {
             ...declarationVisitors((_node, source) => check(source)),
-            ...declarationlessVisitors(check),
+            ...declarationlessVisitors(check, context),
             // `/// <reference path="…" />` makes the compiler load a file just as an import does.
             Program: () => {
                 for (const { loc, value } of referenceDirectives(context)) report({ loc }, value)
@@ -808,23 +810,16 @@ const pathIntoKit = {
             if (typeof specifier === 'string') report({ node }, specifier)
         }
         // A module resolver's `.resolve`: `require.resolve`, `import.meta.resolve`, `createRequire(…).resolve` (also
-        // `module.createRequire(…).resolve`).
+        // `module.createRequire(…).resolve`), and the `.resolve` of a require under another name
+        // (`const load = createRequire(import.meta.url); load.resolve('…')`: isRequireLike).
         const isModuleResolver = (callee) => {
             const object = callee.object
-            if (object.type === 'Identifier') return object.name === 'require'
             if (object.type === 'MetaProperty') return object.meta.name === 'import' && object.property.name === 'meta'
-            if (object.type !== 'CallExpression') return false
-            const made = object.callee
-            return (
-                (made.type === 'Identifier' && made.name === 'createRequire') ||
-                (made.type === 'MemberExpression' &&
-                    made.property.type === 'Identifier' &&
-                    made.property.name === 'createRequire')
-            )
+            return isRequireLike(context, object)
         }
         return {
             ...declarationVisitors((_declaration, source) => check(source)),
-            ...declarationlessVisitors(check),
+            ...declarationlessVisitors(check, context),
             // vitest/jest mock a module by specifier, which resolves exactly like an import.
             'CallExpression[callee.object.name=/^(vi|jest)$/][callee.property.name=/^(mock|doMock|unmock)$/]': (node) =>
                 check(node.arguments[0]),
@@ -847,8 +842,9 @@ const pathIntoKit = {
 // carve-outs. None of that holds if a module in src/ loads code the fences do not lint: a `lib/` beside src/, a file
 // under infra/ or tests/, a root tool config, a directory beside the app, or a test, a story or one of Next's
 // instrumentation hooks under src/ (which the fences exempt). So a module in src/ or config/ (its tests, stories, hooks
-// and `.d.ts` files aside, which no request runs) loads none, by a declaration, a re-export, import(), require(),
-// `import m = require(…)` or `createRequire(…)(…)`. A specifier is judged as written out, folded as a bundler would
+// and `.d.ts` files aside, which no request runs) loads none, by a declaration, a re-export, import(), require() under
+// any name the import fences know (`createRequire(…)(…)`, a `const` bound to it or to `require`, `module.require(…)`:
+// ./import-ban.js) or `import m = require(…)`. A specifier is judged as written out, folded as a bundler would
 // (a `+` or a template of strings, a `const` bound to one, a TypeScript `as` or `!`); one chosen when the code runs
 // (a variable, a template with a dynamic part, a ternary, `require.context(…)`, `import.meta.webpackContext(…)`,
 // `import.meta.glob(…)`) is refused, since no fence can judge what it loads, unless it can load only data files: a
@@ -1134,14 +1130,11 @@ const unfencedImport = {
                 node.specifiers?.length > 0 &&
                 node.specifiers.every((s) => s.importKind === 'type' || s.exportKind === 'type'))
         // A type-position `import('…')` loads nothing, like `import type`.
-        const loads = declarationlessVisitors((source) => check(source, source))
+        const loads = declarationlessVisitors((source) => check(source, source), context)
         delete loads.TSImportType
         return {
             ...declarationVisitors((declaration, source) => typeOnly(declaration) || check(declaration, source)),
             ...loads,
-            // `createRequire(…)('…')`, a module as require() loads it.
-            'CallExpression[callee.type="CallExpression"][callee.callee.name="createRequire"]': (node) =>
-                check(node, node.arguments[0]),
             // A context loads whatever its filter matches under a directory, chosen when it runs: never judged.
             'CallExpression[callee.object.name="require"][callee.property.name="context"]': (node) =>
                 dynamic(node, 'require.context(…)'),

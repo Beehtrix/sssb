@@ -23,6 +23,10 @@ const forms = (to: string): [string, string][] => [
     ['a type-position import()', `export type T = import(${to}).T\n`],
     ['import = require()', `import t = require(${to})\nexport { t }\n`],
     ['require()', `export const t = require(${to})\n`],
+    // safeinsights/sssb#589: a require under another name.
+    ['createRequire()()', `export const t = createRequire(import.meta.url)(${to})\n`],
+    ['a const bound to createRequire()', `const load = createRequire(import.meta.url)\nexport const t = load(${to})\n`],
+    ['module.require()', `export const t = module.require(${to})\n`],
     ['vi.mock()', `vi.mock(${to})\n`],
     ['vi.importActual()', `export const t = vi.importActual(${to})\n`],
 ]
@@ -156,10 +160,16 @@ describe('sssb/no-path-into-kit, through a symlink, the app alias, require.resol
             "export const f = path.resolve('../../../kit/src/core/roles')",
         ].join('\n')
         expect(await firedIn(app, `${code}\n`)).toEqual([])
-        for (const resolver of ['require', 'import.meta', "createRequire('/x')"]) {
+        for (const [prelude, resolver] of [
+            ['', 'require'],
+            ['', 'import.meta'],
+            ['', "createRequire('/x')"],
+            // safeinsights/sssb#589: the `.resolve` of a require under another name.
+            ["const load = createRequire('/x')\n", 'load'],
+        ]) {
             const findings = await firedIn(
                 app,
-                `export const d = ${resolver}.resolve('../node_modules/@sssb/kit/src/x')\n`,
+                `${prelude}export const d = ${resolver}.resolve('../node_modules/@sssb/kit/src/x')\n`,
             )
             expect(findings, resolver).toHaveLength(1)
             expect(findings[0].message).toContain('is a path through node_modules')
