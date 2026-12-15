@@ -180,17 +180,17 @@ describe('TourEmailCard', () => {
 describe("the email's frame document (#761)", () => {
     it("leads with its policy and the card's script, after a doctype, before any of the email", () => {
         const html = '<!DOCTYPE html><html><body><p>Hi</p><script>window.x = 1</script></body></html>'
-        const framed = emailFrameDocument(html, 'abc123')
-        expect(framed.startsWith('<!DOCTYPE html><meta http-equiv="Content-Security-Policy"')).toBe(true)
+        const framed = emailFrameDocument(html, 'abc123')!
+        expect(framed.startsWith('<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy"')).toBe(true)
         expect(framed).toContain(`default-src 'none'; script-src 'nonce-abc123'`)
         expect(framed).toContain(`form-action 'none'`)
         // The card's script carries the nonce and comes before the email, which no unclosed tag of the email can swallow.
         expect(framed.match(/<script nonce="abc123">/g)).toHaveLength(1)
-        expect(framed.indexOf('<script nonce="abc123">')).toBeLessThan(framed.indexOf('<html>'))
+        expect(framed.indexOf('<script nonce="abc123">')).toBeLessThan(framed.indexOf('<body>'))
         // The email's own script is kept, as markup the policy refuses to run.
         expect(framed).toContain('<script>window.x = 1</script>')
         // No doctype: the policy leads.
-        expect(emailFrameDocument('<p>Hi</p>', 'n').startsWith('<meta http-equiv="Content-Security-Policy"')).toBe(true)
+        expect(emailFrameDocument('<p>Hi</p>', 'n')!.startsWith('<html><head><meta http-equiv=')).toBe(true)
     })
 
     it('drops a refresh, which a frame that runs scripts would follow, and frames anything else as it came', () => {
@@ -198,10 +198,20 @@ describe("the email's frame document (#761)", () => {
             '<!DOCTYPE html><html><head><META HTTP-EQUIV=" Refresh " content="0;url=https://elsewhere.example.test/"></head><body><p>Hi</p></body></html>'
         const framed = emailFrameDocument(refreshing, 'n')!
         expect(framed.toLowerCase()).not.toContain('refresh')
-        expect(framed.startsWith('<!DOCTYPE html><meta')).toBe(true)
+        expect(framed.startsWith('<!DOCTYPE html><html><head><meta')).toBe(true)
         expect(framed).toContain('<p>Hi</p>')
         const plain = '<!DOCTYPE html><html><head><meta charset="utf-8"></head><body><p>Hi</p></body></html>'
         expect(emailFrameDocument(plain, 'n')!.endsWith(plain.slice('<!DOCTYPE html>'.length))).toBe(true)
+    })
+
+    it('keeps its policy at the head of the document whatever leads the email (#761)', () => {
+        // A no-break space is whitespace to JavaScript and text to HTML: the doctype after it is no doctype to the parser.
+        for (const lead of ['\u00a0', '\u000b', '\u2028', ' \n']) {
+            const framed = emailFrameDocument(`${lead}<!doctype html><p>Hi</p>`, 'n')
+            expect(framed).not.toBeNull()
+            const parsed = new DOMParser().parseFromString(framed!, 'text/html')
+            expect(parsed.head.firstElementChild?.getAttribute('http-equiv')).toBe('Content-Security-Policy')
+        }
     })
 
     it("keeps a `<noscript>`'s content and drops the element, so no refresh can hide inside it", () => {

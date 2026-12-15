@@ -119,10 +119,10 @@ function scrubbed(html: string): string {
  * doctype, which must stay first. The height is the body's own, not the frame's viewport, so a frame taller than its body
  * does not hold the card at that height.
  *
- * Null when the document, read exactly as the frame would get it, still holds a refresh or a `<noscript>` (markup that
- * writing it out again turned into one): the card then frames the email with no script at all, as before. A parse that
- * runs no script differs from the frame's only in how a `<noscript>` is read, so a document with none reads the same in
- * both, and the frame has no refresh to follow.
+ * Null when the document, read exactly as the frame would get it, does not open its head with the policy and the card's
+ * script, or still holds a refresh or a `<noscript>` (markup that writing it out again turned into one): the card then
+ * frames the email with no script at all, as before. A parse that runs no script differs from the frame's only in how a
+ * `<noscript>` is read, so a document with none reads the same in both.
  */
 export function emailFrameDocument(html: string, nonce: string): string | null {
     try {
@@ -142,11 +142,24 @@ export function emailFrameDocument(html: string, nonce: string): string | null {
             "if (typeof ResizeObserver === 'function') new ResizeObserver(report).observe(root);",
             '})()</script>',
         ].join('')
-        const doctype = /^\s*<!doctype[^>]*>/i.exec(email)
+        // HTML's whitespace only: a character JavaScript's `\s` also takes (a no-break space) is text to the parser,
+        // which then reads the doctype after it as nothing and puts the policy in the body, where it does not apply.
+        const doctype = /^[\t\n\f\r ]*<!doctype[^>]*>/i.exec(email)
         const head = doctype ? doctype[0] : ''
-        const framed = `${head}${policy}${report}${email.slice(head.length)}`
-        const left = hazards(new DOMParser().parseFromString(framed, 'text/html'))
-        return left.refresh.length === 0 && left.noscript.length === 0 ? framed : null
+        // Its own head, opened and closed: the policy is in a head whatever the email begins with. The email's own `<html>`
+        // and `<head>` that follow add their attributes and their head's content to these, as a parser does.
+        const framed = `${head}<html><head>${policy}${report}</head>${email.slice(head.length)}`
+        const parsed = new DOMParser().parseFromString(framed, 'text/html')
+        const left = hazards(parsed)
+        // The policy and the card's script lead the head, where the policy applies to all that follows.
+        const [first, second] = [...parsed.head.children]
+        const leads =
+            first?.tagName === 'META' &&
+            first.getAttribute('http-equiv') === 'Content-Security-Policy' &&
+            first.getAttribute('content') === framePolicy(nonce) &&
+            second?.tagName === 'SCRIPT' &&
+            second.getAttribute('nonce') === nonce
+        return leads && left.refresh.length === 0 && left.noscript.length === 0 ? framed : null
     } catch {
         return null
     }
@@ -172,15 +185,15 @@ function readSize(data: unknown, nonce: string): { width: number; client: number
  * refuses the frame's script) the frame keeps its plain fill.
  *
  * The frame is widened to the width the body overflowed it with: a fixed layout then fits and says so. It is widened
- * again only for an overflow larger than the last (an image that arrives wider), and at most `MAX_WIDENINGS` times per
- * email: a body that overflows at every width (`width: 100%` and a padding) overflows by as much each time, and would
- * otherwise widen the frame for ever. What it still overflows by is cut off, as before.
+ * again for a body that grows wider still (an image that arrives later), at most `MAX_WIDENINGS` times per email: a body
+ * that overflows at every width (`width: 100%` and a padding) would otherwise widen the frame for ever. What it still
+ * overflows by is cut off, as before.
  */
 function useEmailFit(nonce: string) {
     const frameRef = useRef<HTMLIFrameElement>(null)
     const boxRef = useRef<HTMLDivElement>(null)
     const [room, setRoom] = useState(0)
-    const [widened, setWidened] = useState<{ width: number; overflow: number; times: number } | null>(null)
+    const [widened, setWidened] = useState<{ width: number; times: number } | null>(null)
     const [bodyHeight, setBodyHeight] = useState<number | null>(null)
     // A new email (a new document, so a new nonce) is measured afresh.
     const [measured, setMeasured] = useState(nonce)
@@ -202,12 +215,11 @@ function useEmailFit(nonce: string) {
             if (!own || event.source !== own) return
             const size = readSize(event.data, nonce)
             if (!size) return
-            const overflow = size.width - size.client
-            if (overflow > 1)
+            if (size.width > size.client + 1)
                 setWidened((current) => {
-                    if (!current) return { width: size.width, overflow, times: 1 }
-                    if (current.times >= MAX_WIDENINGS || overflow <= current.overflow + 1) return current
-                    return { width: Math.max(current.width, size.width), overflow, times: current.times + 1 }
+                    if (!current) return { width: size.width, times: 1 }
+                    if (current.times >= MAX_WIDENINGS || size.width <= current.width + 1) return current
+                    return { width: size.width, times: current.times + 1 }
                 })
             setBodyHeight(size.height)
         }
