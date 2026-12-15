@@ -11,7 +11,7 @@ import {
 import { expect } from 'vitest'
 import { tenants } from '@sssb/app-config/seed'
 import { getTenantTheme } from '../../theme'
-import { AA_TEXT, AAA_TEXT, contrastRatio, themeTextOf, themeTextVariables } from '../../theme-text'
+import { AA_TEXT, AAA_TEXT, contrastRatio, isParsableColour, themeTextOf, themeTextVariables } from '../../theme-text'
 import type { CheckImpl } from './types'
 
 /**
@@ -50,8 +50,14 @@ function resolverOf(variables: Readonly<Record<string, string>>, under: string):
             if (next === undefined) throw new Error(`No CSS variable ${match[1]} in the theme's provider`)
             return resolve(next)
         }
+        // Mantine's `alpha()` of a colour held in a variable (a virtual colour's): the colour at 1 - N% over `under`.
+        const mixed = /^color-mix\(in srgb, (var\(--[\w-]+\)), transparent ([\d.]+)%\)$/.exec(value.trim())
+        if (mixed) {
+            const { r, g, b } = toRgba(resolve(mixed[1]!))
+            return resolve(`rgba(${r}, ${g}, ${b}, ${1 - Number(mixed[2]) / 100})`)
+        }
         // Mantine's `luminance` reads anything it cannot parse as black, which would score a pair it never saw.
-        if (!/^(#[\da-f]{3,8}|(rgba?|hsla?)\([\d.,%\s]+\))$/i.test(value)) throw new Error(`Not a colour: ${value}`)
+        if (!isParsableColour(value)) throw new Error(`Not a colour Mantine can measure: ${value}`)
         const { r, g, b, a } = toRgba(value)
         if (a >= 1) return value
         const base = toRgba(resolve(under))

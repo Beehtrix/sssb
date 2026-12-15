@@ -73,4 +73,17 @@ describe('the theme-provider check', () => {
             }),
         )
     })
+
+    it('reads strings and comments as what they are: a /* in a line comment, a // in a string', () => {
+        // The generated layout's shape: a line comment naming a glob, then code, then a JSX comment.
+        const layout =
+            `${KIT}import * as M from '@mantine/core'\n// SSSB's real forms (\`@sssb/kit/adapters/real/*\`) need it\n` +
+            'export const P = M.MantineProvider\nexport default () => <ThemeProvider>{/* the provider */}</ThemeProvider>\n'
+        expect(() => run(app({ [LAYOUT]: layout }))).toThrow(/layout\.tsx/)
+        const oneLine = `${KIT}const u = "//cdn"; export const X = () => <MantineProvider />\n`
+        expect(() => run(app({ [LAYOUT]: oneLine }))).toThrow(/layout\.tsx/)
+        const template =
+            "const t = `${'h'}//host`; import { ThemeProvider } from '@sssb/kit/components/theme-provider'\n"
+        run(app({ [LAYOUT]: template }))
+    })
 })

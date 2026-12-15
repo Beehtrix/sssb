@@ -1,5 +1,6 @@
 import { DEFAULT_THEME, type MantineColorsTuple } from '@mantine/core'
 import { describe, expect, it } from 'vitest'
+import { deriveThemeText } from '../../theme-text'
 import { themeContrastFailures } from './theme-contrast'
 
 // The `theme-contrast` check's computation on themes written here. Each app's run holds its own themes; SSSB's run
@@ -40,5 +41,19 @@ describe('the theme-contrast check', () => {
             other: { sssbText: { light: { green: { text: '#69db7c' } }, more: {} } },
         })
         expect(failures.map((failure) => failure.control)).toEqual(expect.arrayContaining(['link', 'text green']))
+    })
+
+    // Mantine reads a colour it cannot parse as black, which would clear every minimum on white.
+    it('refuses a colour Mantine reads as black, and derives nothing from its palette', () => {
+        for (const colour of ['hsl(130 50% 92%)', 'hsl(130, 50, 92)', 'rgb(0 0 0 / 50%)', 'tomato']) {
+            expect(
+                () => themeContrastFailures({ primaryColor: 'brand', colors: { brand: flat(colour) } }),
+                colour,
+            ).toThrow(/Not a colour Mantine can measure/)
+            expect(deriveThemeText({ brand: flat(colour) }, 8).light, colour).toEqual({})
+        }
+        expect(() =>
+            themeContrastFailures({ primaryColor: 'brand', colors: { brand: flat('hsl(130, 50%, 30%)') } }),
+        ).not.toThrow()
     })
 })

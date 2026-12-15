@@ -131,6 +131,10 @@ describe('ThemeProvider (safeinsights/sssb#787)', () => {
         expect(css).toContain('--app-own: 1px')
         expect(valueIn(css, LIGHT, '--mantine-color-green-text')).toBe('#000000')
         expect(valueIn(css, LIGHT, '--mantine-color-anchor')).toBe(sssb['green']!['text'])
+        // Under more contrast, too, the variable is the app's: SSSB's stylesheet leaves it out.
+        const more = document.querySelector('style[data-sssb-contrast]')?.textContent ?? ''
+        expect(more).not.toContain('--mantine-color-green-text:')
+        expect(more).toContain('--mantine-color-anchor:')
         await act(async () => root.unmount())
         host.remove()
     })

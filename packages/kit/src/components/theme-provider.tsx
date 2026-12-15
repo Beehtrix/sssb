@@ -1,6 +1,12 @@
 'use client'
 
-import { DEFAULT_THEME, MantineProvider, type CSSVariablesResolver, type MantineProviderProps } from '@mantine/core'
+import {
+    DEFAULT_THEME,
+    MantineProvider,
+    mergeMantineTheme,
+    type CSSVariablesResolver,
+    type MantineProviderProps,
+} from '@mantine/core'
 import { useMemo } from 'react'
 import { themeContrastCss, themeTextVariables } from '../theme-text'
 
@@ -16,14 +22,15 @@ import { themeContrastCss, themeTextVariables } from '../theme-text'
  * the app's own is merged over SSSB's.
  */
 export function ThemeProvider({ theme, children, cssVariablesResolver, ...props }: MantineProviderProps) {
-    const css = useMemo(
-        () =>
-            themeContrastCss({
-                other: theme?.other ?? {},
-                primaryColor: theme?.primaryColor ?? DEFAULT_THEME.primaryColor,
-            }),
-        [theme],
-    )
+    const css = useMemo(() => {
+        // The variables the app's own resolver sets in the light scheme stay the app's under more contrast too.
+        const own = cssVariablesResolver?.(mergeMantineTheme(DEFAULT_THEME, theme ?? {}))
+        const appVariables = new Set(Object.keys({ ...own?.variables, ...own?.light }))
+        return themeContrastCss(
+            { other: theme?.other ?? {}, primaryColor: theme?.primaryColor ?? DEFAULT_THEME.primaryColor },
+            appVariables,
+        )
+    }, [theme, cssVariablesResolver])
     // An app's own resolver, if it passes one, is merged over SSSB's, group by group: the app's variables win.
     const resolver = useMemo<CSSVariablesResolver>(
         () =>

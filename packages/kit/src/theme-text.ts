@@ -67,6 +67,38 @@ function darkestNeeded(palette: readonly string[], backgrounds: readonly string[
 }
 
 /**
+ * Mantine's grammar for a colour it can measure: a hex, `rgb()`/`rgba()` with commas, or `hsl()`/`hsla()` with commas
+ * and percentages. Anything else, `luminance` reads as black, which would score it as clearing every minimum.
+ */
+export function isParsableColour(value: string): boolean {
+    return (
+        /^#([\da-f]{3}|[\da-f]{4}|[\da-f]{6}|[\da-f]{8})$/i.test(value) ||
+        /^rgba?\(\s*[\d.]+%?\s*,\s*[\d.]+%?\s*,\s*[\d.]+%?\s*(,\s*[\d.]+%?\s*)?\)$/i.test(value) ||
+        /^hsla?\(\s*[-+]?[\d.]+\s*,\s*[\d.]+%\s*,\s*[\d.]+%\s*(,\s*[\d.]+%?\s*)?\)$/i.test(value)
+    )
+}
+
+/**
+ * The palette of colour `key` and the name Mantine writes its variables under: a virtual colour's (Mantine's
+ * `virtualColor`) are its light scheme's colour's, followed through a chain of virtual colours, under its own name.
+ */
+function lightPalette(
+    colors: Readonly<Record<string, readonly string[]>>,
+    key: string,
+    value: readonly string[] | undefined,
+): { name: string; palette?: readonly string[] } {
+    let name = key
+    let current = value
+    for (let hops = 0; current !== undefined && isVirtualColor(current as never) && hops < 10; hops += 1) {
+        const virtual = current as unknown as { name: string; light: string }
+        if (hops === 0) name = virtual.name
+        current = colors[virtual.light]
+    }
+    if (!Array.isArray(current) || current.length < 10 || isVirtualColor(current as never)) return { name }
+    return { name, palette: current }
+}
+
+/**
  * The text colours a theme needs: for each colour of `colors` and each text variable that falls below `target` on its
  * backgrounds, the replacement. A variable that already clears it is left out, so Mantine's own stays.
  */
@@ -77,10 +109,10 @@ function replacements(
     target: number,
 ): Record<string, Record<string, string>> {
     const out: Record<string, Record<string, string>> = {}
-    for (const [name, value] of Object.entries(colors)) {
-        // A virtual colour's variables take its light scheme's palette (Mantine's `virtualColor`).
-        const palette = isVirtualColor(value as never) ? colors[(value as unknown as { light: string }).light] : value
-        if (!Array.isArray(palette) || palette.length < 10) continue
+    for (const [key, value] of Object.entries(colors)) {
+        const { name, palette } = lightPalette(colors, key, value)
+        // A palette Mantine would read as black (an unparseable colour) gets nothing; the check names what it paints.
+        if (palette === undefined || !palette.every(isParsableColour)) continue
         for (const [variable, { shade, on }] of Object.entries(textVariables(palette, primaryShade, white))) {
             if (on.every((background) => contrastRatio(palette[shade]!, background) >= target)) continue
             ;(out[name] ??= {})[variable] = darkestNeeded(palette, on, target)
@@ -144,8 +176,13 @@ const LIGHT_SCHEME = ':root[data-mantine-color-scheme="light"]'
  * The stylesheet the provider adds after Mantine's: the stronger text where the system asks for more contrast, and,
  * under forced colours, an outline where Mantine shows a state by its fill alone.
  */
-export function themeContrastCss(theme: Pick<MantineTheme, 'other' | 'primaryColor'>): string {
+export function themeContrastCss(
+    theme: Pick<MantineTheme, 'other' | 'primaryColor'>,
+    appVariables: ReadonlySet<string> = new Set(),
+): string {
+    // A variable the app's own resolver sets is the app's, under more contrast too.
     const more = Object.entries(asVariables(themeTextOf(theme).more, theme.primaryColor))
+        .filter(([name]) => !appVariables.has(name))
         .map(([name, value]) => `${name}:${value};`)
         .join('')
     const moreCss = more === '' ? '' : `@media (prefers-contrast: more){${LIGHT_SCHEME}{${more}}}`

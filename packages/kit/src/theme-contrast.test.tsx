@@ -79,6 +79,16 @@ describe("getTenantTheme: text clears WCAG's minimums (safeinsights/sssb#458, #7
             },
         ],
         [
+            'a virtual primary that names another virtual colour',
+            {
+                primaryColor: 'brand',
+                colors: {
+                    inner: Mantine.virtualColor({ name: 'inner', light: 'lime', dark: 'teal' }),
+                    brand: Mantine.virtualColor({ name: 'brand', light: 'inner', dark: 'teal' }),
+                },
+            },
+        ],
+        [
             'a palette of its own, written in hsl()',
             { colors: { green: Array.from({ length: 10 }, (_, i) => `hsl(130, 50%, ${92 - i * 7}%)`) } },
         ],
@@ -101,13 +111,19 @@ describe("getTenantTheme: text clears WCAG's minimums (safeinsights/sssb#458, #7
     // A colour written with its shade (`c="green.8"`) takes no theme text colour, so SSSB's screens are held to 4.5:1
     // on the page here. The Simulator's sit on its dark surface and are left out.
     it("writes no shade-qualified text colour below 4.5:1 on the page in SSSB's screens", () => {
-        const components = path.join(import.meta.dirname, 'components')
-        const files = readdirSync(components, { recursive: true, encoding: 'utf8' }).filter(
-            (rel) => /\.tsx$/.test(rel) && !/\.(test|stories)\.tsx$/.test(rel) && !rel.startsWith('simulator'),
-        )
+        const files = ['components', 'demo-static']
+            .flatMap((dir) =>
+                readdirSync(path.join(import.meta.dirname, dir), { recursive: true, encoding: 'utf8' }).map((rel) =>
+                    path.join(dir, rel),
+                ),
+            )
+            .filter(
+                (rel) =>
+                    /\.tsx$/.test(rel) && !/\.(test|stories)\.tsx$/.test(rel) && rel.split(path.sep)[1] !== 'simulator',
+            )
         const short: string[] = []
         for (const rel of files) {
-            for (const [, color, shade] of readFileSync(path.join(components, rel), 'utf8').matchAll(
+            for (const [, color, shade] of readFileSync(path.join(import.meta.dirname, rel), 'utf8').matchAll(
                 /\bc="([a-z]+)\.(\d)"/g,
             )) {
                 const value = Mantine.DEFAULT_THEME.colors[color!]![Number(shade)]!

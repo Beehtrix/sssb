@@ -30,9 +30,17 @@ function shippedModules(dir: string): string[] {
     return found
 }
 
-/** `source` without its comments, so a comment that mentions a provider counts for nothing. */
+/**
+ * `source` without its comments, so a comment that mentions a provider counts for nothing. One pass over strings,
+ * template literals and comments together, so a `//` or `/*` inside a string, or a `/*` inside a line comment, is read
+ * as what it is. A regular expression literal is not told apart from a division; one holding a quote or `//` may be
+ * misread.
+ */
 const withoutComments = (source: string): string =>
-    source.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:\\])\/\/.*$/gm, '$1')
+    source.replace(
+        /("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|\/\/[^\n]*|\/\*[\s\S]*?\*\//g,
+        (_, literal: string | undefined) => literal ?? '',
+    )
 
 /** The modules of the app's `src` whose code (comments aside) matches `pattern`, relative to the app. */
 function modulesMatching(appDir: string, pattern: RegExp): string[] {
