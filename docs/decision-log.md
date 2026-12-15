@@ -16430,6 +16430,7 @@ yellow and orange as text were 2.48 to 4.37 on white.
     - `variant="white"` (a color's filled shade on white) is not scored; no SSSB screen uses it.
     - The `theme-provider` check is satisfied by any import of the module, and reads a regular-expression literal
       holding a quote or `//` as a string or comment.
+
 ## A CodeBuild job build boots without the server's secrets (2026-12-15, `fix/job-runner-no-erasure-key`)
 
 safeinsights/sssb#405. The owner decided on 2026-12-15 that the job runner boots without `ERASURE_LOG_KEY`, and the key
