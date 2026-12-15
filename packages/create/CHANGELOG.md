@@ -1,5 +1,13 @@
 # @sssb/create
 
+## 0.29.1
+
+### Patch Changes
+
+- A tour's light waits out a closing dialog, a Back replay runs at the page's pace, and every miss is named
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.29.1/docs/releases/v0.29.1.md
+
 ## 0.29.0
 
 No changes in this release.
