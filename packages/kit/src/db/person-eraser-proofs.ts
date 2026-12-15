@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { type Kysely, sql } from 'kysely'
 import { family, type PersonEraserCall } from './family'
 import { type PersonEraserSpec, personEraserName, personEraserSpecProblems } from './person-eraser'
+import { noteProvedEraser } from './rls-coverage'
 import type { RlsProofContext } from './rls-proofs'
 import type { DB } from './schema'
 import { runWithTenant } from './with-tenant'
@@ -284,4 +285,7 @@ export async function provePersonEraser(
     // Idempotent: what it wrote no longer matches.
     expect(`${name} second count: ${Number(await erase())}`).toBe(`${name} second count: 0`)
     expect(JSON.stringify([...(await rowsOf(db, table, alphaTenantId))])).toBe(JSON.stringify([...alphaAfter]))
+
+    // Proved: the coverage check let this SECURITY DEFINER function through on its name, pending this (safeinsights/sssb#538).
+    noteProvedEraser(context, name)
 }

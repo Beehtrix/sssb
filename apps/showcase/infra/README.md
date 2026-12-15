@@ -68,7 +68,7 @@ CIDRs and rolls back. Changing shape later means a new stack and a snapshot rest
 SSSB's own repository also synthesizes both shapes for every app and checks the way in (`packages/cdk`'s
 test): on both, each statement that can grant a Secrets Manager action names the cluster's own secret alone, no
 role attaches an AWS-managed policy beyond the two Lambda execution policies, and every database cluster is
-encrypted at rest; on `data-api`, each statement that can grant an `rds-data` action names the cluster alone and
+encrypted at rest and refuses a connection without TLS (`rds.force_ssl`); on `data-api`, each statement that can grant an `rds-data` action names the cluster alone and
 the database's security group admits nothing.
 
 ## Deploys — checks in CI, deploys in your own pipeline
@@ -77,7 +77,8 @@ the database's security group admits nothing.
 because the deploy pipeline is the piece most tied to an organisation's accounts and approval gates.
 The shape this stack assumes: a pipeline that uploads the standalone build zip the `Server` function
 expects (the construct's placeholder asset is a `run.sh` that execs `node server.js`) and invokes the
-`Migrator` before shifting traffic. The construct sets the server's `HOSTNAME` to `0.0.0.0`: a `run.sh` that sets
+`Migrator` before shifting traffic. A `cdk deploy` puts the placeholder back on the live function whenever the template's `Server` `Code`
+changes, which `cdk diff` shows: `docs/runbooks/deploy.md` says how to order a deploy around it. The construct sets the server's `HOSTNAME` to `0.0.0.0`: a `run.sh` that sets
 another value breaks requests through the auth provider's proxy, so leave it out of yours. Cutover row `deploy-pipeline` is where that gets built.
 
 Nothing in this directory may depend on app source beyond `config/app.ts` and `config/params.ts`, which is

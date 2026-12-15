@@ -89,8 +89,16 @@ const invite: ServerPresetOperationHandler<InviteArgs> = async (args, ctx) => {
 }
 
 const inbound: ServerPresetOperationHandler<InboundArgs> = async (args) => {
+    // The seed names each team's tenant, and the address carries it, as every address the world hands out does. A team
+    // the seed does not hold gets the single-tenant shape, which intake files nowhere in a world of two tenants.
+    const tenantSlug = organizations.find((candidate) => candidate.slug === args.org)?.tenantSlug ?? null
     const outcome = await intakeInboundEmail(db, auth, {
-        to: formatInboundRecipient(args.org, args.handler, DEMO_INBOUND_DOMAIN),
+        to: formatInboundRecipient({
+            tenantSlug,
+            orgSlug: args.org,
+            handler: args.handler,
+            domain: DEMO_INBOUND_DOMAIN,
+        }),
         from: args.from,
         senderVerdict: simulatedSenderVerdict(args.from),
         subject: args.subject,
