@@ -1527,7 +1527,11 @@ describe("the server's placeholder (safeinsights/sssb#334)", () => {
     it.each(/** @type {Transport[]} */ (['pg', 'data-api']))(
         "is deployed under the pinned S3 key on the %s shape, so a stack deploy leaves the live server's code alone",
         (transport) => {
-            const { all } = synthesize({ appDir, slug, transport, bundle: false })
+            const { all, assembly } = synthesize({ appDir, slug, transport, bundle: false })
+            // What is staged under that key is the placeholder this package ships, so it is what an account uploads.
+            expect(readFileSync(path.join(assembly, `asset.${pinned}`, 'run.sh'), 'utf8')).toBe(
+                readFileSync(path.join(SERVER_PLACEHOLDER_DIR, 'run.sh'), 'utf8'),
+            )
             expect(
                 serverCode(all)?.S3Key,
                 `the server's placeholder is no longer deployed under the S3 key ${path.relative(REPO, SNAPSHOT)} ` +
