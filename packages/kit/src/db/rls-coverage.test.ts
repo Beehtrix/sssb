@@ -636,7 +636,7 @@ describe('the RLS coverage check, on SECURITY DEFINER functions', () => {
         })
     }, 60_000)
 
-    it("passes a definer function the app names, and fails a stale name, SSSB's eraser or a generated one", async () => {
+    it("passes a definer function the app names, and fails a stale name or SSSB's eraser", async () => {
         await withMigrated(async (read, db) => {
             await sql`CREATE FUNCTION probe_digest(uuid, integer) RETURNS integer LANGUAGE sql SECURITY DEFINER AS 'SELECT $2'`.execute(
                 db,
@@ -650,7 +650,6 @@ describe('the RLS coverage check, on SECURITY DEFINER functions', () => {
                 'public.probe_digest(uuid, integer)': 'proved in appRlsProofs',
                 'public.probe_digest(uuid)': 'an overload that does not exist',
                 'public.sssb_erase_person(text, text[], text, text)': "SSSB's own",
-                'public.sssb_erase_from_docket_stamps(text, text[], text, text)': 'a generated eraser',
             })
             expect(stale.failures).toContain(
                 'rlsDefinerExceptions names public.probe_digest(uuid), which excuses nothing',
@@ -658,8 +657,78 @@ describe('the RLS coverage check, on SECURITY DEFINER functions', () => {
             expect(stale.failures).toContain(
                 'rlsDefinerExceptions names public.sssb_erase_person(text, text[], text, text)',
             )
-            expect(stale.failures).toContain('names public.sssb_erase_from_docket_stamps(text, text[], text, text)')
             expect(stale.failures).not.toContain('probe_digest(uuid, integer)')
+        })
+    }, 60_000)
+
+    it('lets an app name a generated eraser it proves its own way, which then needs no provePersonEraser', async () => {
+        await withMigrated(async (read) => {
+            const { failures, erasersToProve } = await read({
+                'public.sssb_erase_from_docket_stamps(text, text[], text, text)':
+                    'proved by its own test, keyed on no id',
+            })
+            expect(failures).toBe('')
+            expect(erasersToProve).toEqual(['sssb_erase_from_docket_watches'])
+        })
+    }, 60_000)
+
+    it('fails a revoked definer function an aggregate calls, which Postgres checks against the aggregate owner', async () => {
+        await withMigrated(async (read, db) => {
+            await isolatedTable(db)
+            await sql`
+                CREATE FUNCTION probe_step(text, uuid) RETURNS text LANGUAGE sql SECURITY DEFINER
+                AS 'SELECT string_agg(id::text, '','') FROM public.probe_notes'
+            `.execute(db)
+            await sql`REVOKE EXECUTE ON FUNCTION probe_step(text, uuid) FROM PUBLIC`.execute(db)
+            expect((await read()).failures).toBe('')
+            await sql`CREATE AGGREGATE probe_gather(uuid) (SFUNC = probe_step, STYPE = text)`.execute(db)
+
+            // The door it closes: app_user, in one tenant, reads another tenant's row through the aggregate.
+            const mine = '00000000-0000-4000-8000-000000000001'
+            const theirs = '00000000-0000-4000-8000-000000000002'
+            await sql`INSERT INTO probe_notes VALUES (gen_random_uuid(), ${mine}), (gen_random_uuid(), ${theirs})`.execute(
+                db,
+            )
+            const gathered = await db.transaction().execute(async (trx) => {
+                await sql`SET LOCAL ROLE app_user`.execute(trx)
+                await sql`SELECT set_config('app.current_tenant', ${mine}, true)`.execute(trx)
+                return (await sql<{ ids: string }>`SELECT probe_gather(tenant_id) AS ids FROM probe_notes`.execute(trx))
+                    .rows[0]!.ids
+            })
+            expect(gathered.split(',')).toHaveLength(2)
+
+            const { failures } = await read()
+            expect(failures).toContain(
+                'public.probe_step(text, uuid) is a SECURITY DEFINER function that Postgres calls',
+            )
+            expect(failures).toContain('as the support of the aggregate probe_gather(uuid)')
+            expect(failures).toContain('Revoking its EXECUTE does not close that')
+            expect((await read({ 'public.probe_step(text, uuid)': 'proved' })).failures).toBe('')
+        })
+    }, 60_000)
+
+    it('follows a membership granted WITH INHERIT FALSE, which SET ROLE still opens', async () => {
+        await withMigrated(async (read, db) => {
+            await sql`CREATE FUNCTION probe_peek() RETURNS integer LANGUAGE sql SECURITY DEFINER AS 'SELECT 1'`.execute(
+                db,
+            )
+            await sql`REVOKE EXECUTE ON FUNCTION probe_peek() FROM PUBLIC`.execute(db)
+            await sql`CREATE ROLE probe_switch NOLOGIN`.execute(db)
+            await sql`GRANT EXECUTE ON FUNCTION probe_peek() TO probe_switch`.execute(db)
+            await sql`GRANT probe_switch TO app_user WITH INHERIT FALSE`.execute(db)
+            expect((await read()).failures).toContain('public.probe_peek() is a SECURITY DEFINER function app_user may')
+        })
+    }, 60_000)
+
+    it('names a function whose names need quoting as SQL would, and an app may name it so', async () => {
+        await withMigrated(async (read, db) => {
+            await sql`CREATE SCHEMA "Probe.Side"`.execute(db)
+            await sql`CREATE FUNCTION "Probe.Side"."Odd Name"(integer) RETURNS integer LANGUAGE sql SECURITY DEFINER AS 'SELECT $1'`.execute(
+                db,
+            )
+            const signature = '"Probe.Side"."Odd Name"(integer)'
+            expect((await read()).failures).toContain(`REVOKE EXECUTE ON FUNCTION ${signature} FROM PUBLIC`)
+            expect((await read({ [signature]: 'proved' })).failures).toBe('')
         })
     }, 60_000)
 
