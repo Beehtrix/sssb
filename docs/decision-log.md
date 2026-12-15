@@ -16408,3 +16408,337 @@ yellow and orange as text were 2.48 to 4.37 on white.
 - **Seed tenants' tokens** (safeinsights/sssb#466): `theme-tokens` gains a test that holds each seed tenant's
   `themePrimaryColor` and `themeRadius` to the tokens SSSB takes, naming the tenant.
 - **The profile screen's saved message** is `c="green"`, which takes SSSB's green text (it was `green.8`, 3.45:1).
+
+## The server's placeholder has a fixed S3 key, and the cluster forces TLS in a group of its own (2026-12-15, `fix/cdk-placeholder-and-force-ssl`)
+
+safeinsights/sssb#334: a release that changed a byte of `SssbApp`'s server placeholder changed the template's `Server`
+`Code` (its S3 key was the directory's content fingerprint), and the next `cdk deploy` put the placeholder back on the
+live function. safeinsights/sssb#207: the Aurora cluster had no parameter group of its own, so `rds.force_ssl` was
+Aurora PostgreSQL 16's default, 0. The maintainer said on 2026-12-15 that no `SssbApp` is deployed anywhere live yet:
+choose the cleanest end state, not the gentlest upgrade of a stack.
+
+- **The placeholder is staged under a fixed custom asset hash** (`SERVER_PLACEHOLDER_ASSET_HASH`), so its S3 key no
+  longer depends on its bytes, and a stack deploy never touches the server's code for a change to the placeholder. The
+  key is pinned in `packages/cdk/release-snapshots/server-placeholder.json`: changing the hash string is the one way
+  SSSB can move it, and the release-snapshot gate then asks for a `minor`. The key moves once, in this release, which
+  harms no deployed stack because there is none. The deploy runbook says when a stack deploy still replaces the code (a
+  stack's own `Code` override, another bootstrap bucket) and how to order the deploy then (`cdk diff` first). Since
+  the key never changes, CDK uploads the object only to an account that lacks it, so an account keeps the first
+  version it got; any version lets a first deploy create the function, which is all the placeholder is for.
+    - Rejected: letting the adopter pass the server's `code` or an S3 location (the issue's option 2). Passed as the
+      release's zip, the stack would own the code, which reverses ADR-0001's split (the pipeline ships the code with
+      `update-function-code`) and makes the two fight over it. Passed as a fixed location the pipeline overwrites, it
+      gives the same guarantee as the fixed hash, but asks every adopter for a bucket and a zip before the first
+      deploy. Either way it adds a public prop and a second deploy order.
+    - Rejected: pinning the content fingerprint and leaving the key tied to the bytes (the issue's option 1, this
+      branch's first version). It turns the outage into a release note, not into nothing, and a stray file beside
+      `run.sh` (a `.DS_Store`) fails the pin locally.
+- **`rds.force_ssl` is set by a `ParameterGroup` the construct creates itself (`DbParameters`) and passes as the
+  cluster's `parameterGroup`, with the cluster's removal policy.** The cluster's logical id is unchanged. With the
+  cluster's `parameters` prop CDK creates the group itself but leaves it `Delete` in production, where the cluster is
+  `Retain`: deleting a production stack would then try to delete a group the kept cluster still uses.
+  `AWS::RDS::DBClusterParameterGroup` joins the snapshot's stateful types, so the group's logical id is pinned on every
+  shape: replacing it loses no data, but swaps the cluster's group, which applies only after a reboot.
+- **What AWS says about the upgrade, read 2026-12-15:** Aurora PostgreSQL 16 defaults `rds.force_ssl` to 0 and 17 and
+  later to 1 ("Security with Amazon Aurora PostgreSQL"). CloudFormation lists `DBClusterParameterGroupName` as "No
+  interruption" but warns the instances might need a reboot, with an outage while they restart; AWS's parameter group
+  guide says to reboot the instances after a cluster's group changes. Neither page says whether `rds.force_ssl` itself is
+  applied without the reboot, so the runbook and changeset tell operators to reboot the writer deliberately. AWS's Data
+  API pages do not say how the Data API connects to the cluster, so the `db-tls` row now asks for the proof on
+  `data-api` too.
+
+## An inbound address names its tenant, and intake looks the team up in that tenant alone (2026-12-15, `fix/inbound-address-tenant-scope`)
+
+safeinsights/sssb#211. The address named a team by its slug alone, resolved across every tenant and refused when two
+matched, while slugs are unique only within a tenant. So one tenant could affect another's mail: two tenants creating
+one slug at once (0018's check is a policy, not a constraint), a slug a deleted team gave up and another tenant took
+(its mail then filed there), and the table's owner writing a slug another tenant holds. The maintainer approved the
+fix; the shape is decided here under the standing rule. Reversible in code; the one migration (0033) has a `down`.
+
+- **The tenant is in the local part: `<tenant-slug>.<org-slug>+<handler>@<domain>`.** Intake resolves the tenant from
+  the address first and then the slug inside it (`resolveInboundOrg`, `packages/kit/src/db/inbound-email.ts`), so a
+  slug only has to be unique within its tenant, which the schema already enforces. A dot is in no part the parser accepts
+  (each is a slug: lowercase letters, digits, inner hyphens), so the parse is unambiguous, and `a.b.c+h` is refused rather than guessed. One mail domain and one catch-all route still
+  serve every tenant; Mailgun's `match_recipient(".*\+.*@<domain>")`, the form the parser's header gives
+  (`packages/kit/src/core/inbound-email.ts`), matches it unchanged.
+    - Rejected: a domain per tenant (`<org>+<handler>@<tenant>.<domain>`, or a domain→tenant map). Each tenant then
+      needs its own Mailgun domain, DNS and MX records, and route: an operator step per tenant, where the local part
+      costs none. A deployment that wants branded domains can still map one onto this shape in its own route.
+    - Rejected: a global unique index on `organizations.slug`. It closes the race and the owner path, but its migration
+      fails on any database already holding one slug in two tenants (legitimate with one identity-provider instance per
+      tenant), and it keeps the address's meaning tied to a global property nothing else needs.
+    - Rejected: the tenant after the handler (`<org>+<handler>.<tenant>@`). The base local part is what a person reads as
+      the mailbox; the tenant belongs with the team it qualifies.
+    - The limit: RFC 5321 caps a local part at 64 characters, so long tenant, team and handler slugs together make an
+      address some senders refuse. `formatInboundRecipient` says so; it does not refuse one.
+- **The old shape, `<org-slug>+<handler>@`, names the deployment's only tenant, and nothing once there are two.** A
+  deployment with one tenant keeps its addresses unchanged. With two or more, the address says nothing about which,
+  so it resolves to nothing, even for a slug only one tenant holds: resolving it by uniqueness is exactly the old
+  global lookup, with all three of the issue's paths.
+    - Under a fixed tenancy (`AUTH_TENANCY=single`) the old shape names the configured tenant whatever else `tenants`
+      holds, and an address naming any other tenant reaches nothing: a stray row (a seed's, a tenant provisioned ahead)
+      would otherwise silence every old-shape address, and mail filed in a tenant the deployment does not serve is
+      seen by no one. Review round 1 found the first; this entry first rejected it, as coupling intake to the auth
+      settings, which the kit's server code already reads.
+    - An address with no tenant part that names no team is logged once per process (anyone can mail one), without
+      the address, so an operator learns the old shape is reaching no one.
+    - The cost: a deployment that goes from one tenant to two loses its old-shape addresses at that moment. It fails
+      closed (unmatched, never misfiled), and the changeset and the guide say to hand out the tenant-qualified address
+      from the start.
+- **Freed slugs need no tombstone.** A slug a deleted team gave up, taken by another tenant, is a different address
+  (`<other-tenant>.<slug>+…`), so the first tenant's stale mail reaches nothing. Under the old shape there is one
+  tenant, so no other tenant can take it.
+    - Rejected: a tombstone (a `deleted_at` on `organizations`, or a table of released slugs) reserving a deleted team's
+      slug to its tenant. It would need its own erasure and retention story, and the address now carries what it was
+      for.
+- **0018's cross-tenant check now holds for a slug change too** (migration 0033, the issue's comment). The UPDATE
+  policy's `WITH CHECK` refuses a slug another tenant holds, as the INSERT policy does. `app_user` holds no
+  `UPDATE (slug)`, so this is defence in depth for an app that grants it; the proof grants it inside a transaction
+  that rolls back. Only a CHANGED slug is checked: a subquery in a policy reads the table as the statement found it,
+  so `prior` (the same row with the same slug) exists exactly when the slug is unchanged. Without that clause a team
+  whose slug another tenant also holds (written by the owner, or before 0018) could no longer be renamed or have its
+  time zone set; a contract probe showed it.
+    - Rejected: failing the coverage check on a column-level UPDATE grant other than `name`. `app_user` already holds
+      `UPDATE (time_zone)` (0027), so the rule would have to name columns, and it would forbid what the policy allows
+      safely. The policy is where 0018 put the rule.
+    - The INSERT and UPDATE checks stay although where mail is filed no longer needs them: a team's slug is how the
+      identity provider and a person name it, and the race and the owner path remain for that purpose.
+- **The limit left: the auth port names a team by slug alone under a multi tenancy.** Mail to a team whose slug
+  another tenant also holds is now filed in the right tenant, but a handler that matches the sender with
+  `ctx.auth.listMembers(orgSlug)` sees no members there (the port's documented "a slug two tenants share is no bound
+  org"), so a member's message ends `unmatched`. Review round 2 found it. It fails closed and is the port's limit for
+  every team-management path, not the address's, so it is safeinsights/sssb#802, not this change.
+    - Rejected: a tenant-scoped auth view built inside intake. Every org-scoped port method would change shape, which
+      is the port's own breaking change and needs its own proof.
+- **The Simulator's compose call takes `tenantSlug`**, and its form reads the tenant from the team it offers (the
+  world's slugs are unique across its tenants, the seed's). Presets keep naming a team by slug; their server half
+  takes the tenant from the seed.
+
+## pglite is a peer over two majors, and a world another major wrote is explained (2026-12-15, `feat/pglite-peer-range`)
+
+safeinsights/sssb#328. pglite 0.6 moves the simulated world's engine to PostgreSQL 19, and cannot open a data
+directory 0.5 (PostgreSQL 18) wrote. The maintainer decided on 2026-12-15: `@sssb/kit` takes `@electric-sql/pglite`
+`^0.5.11 || ^0.6.0` as a peer, the app picks the version and moves when it chooses, a generated app starts on 0.6, and
+a later pglite major joins the range only once tested.
+
+- **A peer, not a dependency.** The kit moves it from `dependencies` to `peerDependencies` (required, not optional:
+  every app runs `pnpm dev` simulated, and the conformance suite's RLS check runs on pglite), with 0.6 in its own
+  `devDependencies` for its tests. Both apps declare `^0.6.3`, so the generator's template does. `sssb doctor` reads
+  the peer list from the kit's manifest, so it holds pglite to one copy with no change.
+    - Rejected: keeping it a dependency with the wider range. The kit's install would then pick the version, not the
+      app, and an app could not stay on 0.5 while a newer kit resolves 0.6 under it.
+- **The engine is checked when a persisted world fails to open, not before it opens.** `pgliteReady`
+  (`packages/kit/src/adapters/fake/pglite-dialect.ts`) waits for the open; when it fails, it reads the directory's
+  `PG_VERSION` and the installed engine's major, and throws `PgliteEngineMismatchError` naming the directory, both
+  majors and the fix, in place of pglite's "PGlite failed to initialize properly". A snapshot restore checks before it
+  wipes anything (`assertSnapshotEngine`), since a refusal there must leave the live world alone.
+    - Rejected: comparing the majors before every open. pglite exposes no version, and asking a throwaway in-memory
+      pglite costs an initdb: 2-6 s measured on a loaded laptop (2026-12-15, `docs/build-notes.md`), on every dev
+      server start. A failed open
+      costs nothing: pglite 0.6.3 on a directory 0.5.17 wrote fails and leaves it byte for byte as it was (measured),
+      and 0.5.17 reopens it with its rows. So the probe runs only after a failure, and the first world that opens
+      remembers its major for a later restore.
+    - Rejected: reading pglite's `package.json` and mapping its version to a PostgreSQL major. pglite's `exports` map
+      leaves the file out, so the kit would have to find it on disk from code a bundler compiles, and the table would
+      go stale with the next major.
+- **The range's floor is tested by a Vitest project of its own**, `kit-pglite-0.5`: the kit project with
+  `@electric-sql/pglite` aliased to the root's `pglite-0.5` (`npm:@electric-sql/pglite@^0.5.11`), over the suites
+  that drive pglite (the dialect's engine check, the fake db, every migration, RLS coverage, transactions). Each
+  project names the PostgreSQL major its engine must run (`PGLITE_POSTGRES_MAJOR`), so an alias that stopped applying
+  fails `pglite-engine.test.ts`.
+    - Rejected: a CI job that installs 0.5 over the lockfile. It would need an install of its own, and a local
+      `pnpm test:unit` would not run it.
+- **Dependabot sends every pglite update in a PR of its own**: it is excluded from the minor-and-patch group, since a
+  0.x minor of pglite is a new PostgreSQL major.
+- **Dev on PostgreSQL 19, production on 16: accepted.** A deployment runs Aurora 16 (ADR-0004's "Postgres 16 or later
+  is keel's minimum" section; CI's contract job runs postgres:16), and the simulated world now runs 19 by default, 18
+  on 0.5. The gap was already two engines wide (pglite 18, embedded Postgres 18.4 locally) and is one major wider. It
+  is accepted because what the simulated world proves is shape, not the server's version: the framework's migrations
+  and RLS proofs run on real Postgres in `pnpm test:contract` (16 on CI) for every app, which is the gate on anything
+  version-specific, and a feature newer than 16 that a migration used would fail there. An app that wants its dev
+  engine nearer production stays on 0.5.
+
+## The RLS coverage check reads SECURITY DEFINER functions (2026-12-15, `fix/rls-coverage-security-definer`)
+
+safeinsights/sssb#538: a `SECURITY DEFINER` function `app_user` may execute runs as its owner, past every policy and
+grant the coverage check reads, and EXECUTE goes to PUBLIC by default. Shown on pglite on 2026-12-11 (the issue), and
+again here: the fixture with a migration adding `docket_peek()`, a definer `SELECT` over `dockets` with nothing
+revoked, passed the old check and fails the new one, and passes once the migration revokes EXECUTE from PUBLIC.
+
+- **Every definer function or procedure `app_user` can reach fails.** Every schema but `information_schema` and the
+  `pg_` ones is read, as relations are.
+    - Rejected: reading only `public`. The relation half was once shown to leak through another schema.
+- **"Can reach" is read two ways.** It may EXECUTE the function: read from the ACL (PUBLIC, or a grantee `app_user` is a
+  MEMBER of, as relations are read), so a membership granted WITH INHERIT FALSE counts, which `has_function_privilege`
+  alone missed and `SET ROLE` still opens (round 1 of the review, shown on pglite). Or Postgres calls it for
+  `app_user` without checking EXECUTE, so revoking does not close it: an aggregate's support functions (checked against
+  the aggregate's owner; round 1 showed a tenant reading every tenant's rows through an aggregate over a revoked definer
+  step function), an operator family's support functions and its operators' functions (an exclusion constraint;
+  rounds 2 and 3, shown on pglite), and type, range, operator-estimator and planner support. A cast, a column default,
+  a CHECK constraint, a policy, an index expression, a view and an operator named in a query check the caller's
+  EXECUTE (each refused on pglite).
+- **A trigger's definer function passes once its EXECUTE is revoked**: a trigger fires whoever may execute its
+  function (the new test inserts as `app_user` after the revoke and sees it run), and its body is fixed by the
+  migration that attached it. An event trigger the same (shown on pglite: `app_user`'s
+  `CREATE TEMP TABLE` fired a revoked definer event-trigger function, which ran as its owner). The due hints' trigger function (migration 0022, on
+  `int-due-hints`, not in this tree) already revokes its EXECUTE, so it would pass.
+    - Rejected: passing every function that returns `trigger` without the revoke. It would put a category of definer
+      functions outside the check on an argument about how Postgres calls them, where a REVOKE costs nothing.
+- **A `SECURITY INVOKER` function is not read** (the issue's first open question), but for one whose settings carry
+  `SET role` or `session_authorization`: that one switches role as it runs, allowed because Postgres checks the switch
+  against the session user, the privileged connection (round 2, shown on pglite emptying another tenant's row), so it is
+  held as a definer one is. Any other runs as `app_user`, under the grants and policies the rest of the check holds.
+    - Rejected: holding every invoker function. Nothing they do escapes the relation half, and an app's ordinary
+      helpers would each need an entry.
+- **A function BODY that switches role is outside the check, and said so** (round 3: an invoker plpgsql body with
+  `SET LOCAL ROLE`, and `set_config('role', ...)`, each left the transaction as the owner). Inside `withTenant` any
+  statement may do that: `RESET ROLE` after `SET LOCAL ROLE app_user` returned the session's role on pglite, under a
+  superuser session and under a non-superuser owner's. So the guarantee holds for code that does not switch role, which
+  the guide now says, and a body that does is the app's own code doing what a route's statement could.
+    - Rejected: matching `role` or `set_config` in the source text of every function `app_user` reaches. It would
+      misfire on any function that mentions a role, and would still miss a dynamic `EXECUTE` of the same statement.
+- **Procedures are held the same** (the second open question): a definer procedure runs as its owner just as a
+  function does; the failure line says PROCEDURE in its REVOKE.
+- **An app names its own in `rlsDefinerExceptions`, keyed by signature**, each name as `quote_ident` writes it and the
+  argument types as `oidvectortypes` renders them (`public.audit_digest(uuid, integer)`, `"Odd.S"."Odd Name"(integer)`),
+  which is what the failure line prints. It sits beside `rlsPolicyExceptions` in the same seam module, read the same
+  way. An entry that excuses nothing, or names SSSB's eraser, fails as stale.
+    - Rejected: keying by name alone. Overloads are separate functions with separate privileges.
+- **An eraser `createPersonEraser` writes passes by its name and arguments (`public.sssb_erase_from_<table>(text,
+text[], text, text)`), and then on its proof**: coverage returns those it let through, each `provePersonEraser`
+  records the eraser it proved on the proof context (a `Symbol.for` key, so a spread of the context or a second copy of
+  the module records into the same set), and `runRlsProofs` fails, after the app's proofs, any it let through that
+  nothing proved. Probed: with the fixture's `provePersonEraser` for `docket_watches` removed, the suite fails naming
+  `sssb_erase_from_docket_watches`. An app's exception is read first, so an eraser the app proves another way (one
+  whose table `provePersonEraser` cannot seed) takes an entry instead (round 1).
+    - Rejected: comparing the function's body with what the generator writes. A database migrated under an earlier
+      SSSB keeps the body that release wrote (`person-eraser.ts` says so), and a contract database may be reused, so an
+      upgrade that changes the generator would fail a correct eraser. The proof reads its definition from the catalog
+      and its behaviour across two tenants, which is the property that matters.
+    - Rejected: a fixed list of the fixture's erasers. An app's own would each need an exception, which is the work
+      the generator exists to spare.
+- **SSSB's own definer functions are a fixed list, `FRAMEWORK_DEFINERS`, today `sssb_erase_person`**, proved by
+  SSSB's proofs. Each must be found executable, which is the definer half's shape floor (the relation half's
+  `MUST_APPEAR`).
+- **No migrate-time check.** `refuseUnordinaryAppUser` reads ownership, not the coverage check's catalog reading, and
+  a REVOKE belongs in the migration that defines the function; the conformance suite and the contract runner are where
+  coverage fails an app already.
+
+## Outbound webhooks reach only public addresses (2026-12-15, `fix/webhook-ssrf-private-addresses`)
+
+safeinsights/sssb#330. Corrects "SSRF posture: accept-with-note at template level" (2026-07-23), whose reason was false
+for the deployment SSSB ships: on the default `pg` transport both Lambdas run inside the VPC (`SssbApp` puts them in
+`PRIVATE_WITH_EGRESS` subnets), so an org admin, who is a tenant's customer and not the platform's staff, could make
+the server POST to the VPC's hosts, to loopback and to the metadata service, and read each delivery's connect error
+back as a map of what it reaches.
+
+- **The kit enforces it, after DNS resolution, at registration and at every delivery.** `webhook-target.ts` judges an
+  address public only outside IANA's special-purpose ranges: loopback, RFC 1918, `100.64.0.0/10`, link-local, `0/8`,
+  documentation, benchmarking, multicast and reserved IPv4, and for IPv6 only global unicast (`2000::/3`) less
+  `2001::/23` and the documentation prefixes, with the IPv4 inside a mapped, NAT64 (`64:ff9b::/96`) or 6to4 address
+  judged as IPv4. A name with one non-public answer among public ones is refused. Registration
+  (`checkWebhookTarget`, which the showcase's route calls after `authorize`) answers 400 `no-public-address`.
+    - Rejected: an egress proxy or security-group egress rules from `SssbApp`. Either needs infrastructure an adopter
+      may not deploy (a security group cannot tell the metadata service or loopback from the internet), and the
+      kit's guard holds wherever the server runs; a deployment can still add one.
+    - Rejected: judging by an allow-list of public ranges kept by hand. The special-purpose ranges are the stable,
+      short list; anything that is not an IP address is refused.
+- **The delivery connects to the addresses it judged.** `node:http`/`node:https` with a `lookup` that answers with those
+  addresses, so the name is resolved once and DNS that rebinds between check and connect changes nothing, while the Host
+  header and TLS's server name stay the URL's host and the certificate is verified as before. Each delivery opens a
+  connection of its own (`agent: false`), never a pooled one.
+    - Rejected: `fetch` with an undici `Agent` whose `connect.lookup` pins the address. It needs `undici` as a
+      dependency of the kit for one call; `node:http` does the same with nothing added.
+    - Rejected: connecting to the IP with the Host header and `servername` set by hand. Equivalent, with more to get
+      wrong (IPv6 brackets, a `servername` for an IP literal).
+- **No redirect is followed.** `node:http` follows none, as `fetch` would with `redirect: 'manual'`: a 3xx is a failed
+  delivery, recorded as `redirect not followed (HTTP <status>)`, and retried on the backoff like any failure.
+- **No allow-list for private targets, not even off by default.** A receiver inside the deployment's network is
+  reached through a public address of its own. A switch can be added when an adopter needs one; without one there is
+  no setting to get wrong. Simulated mode is unchanged: the fake dispatcher records deliveries and makes no
+  connection, so the Simulator and the e2e suite deliver as before. Registration in simulated mode judges only an IP
+  literal and a `localhost` name, so `pnpm dev` stays off the network.
+- **A delivery's `last_error` is one of a fixed set**: `refused: no public address`, `invalid url`,
+  `connection failed`, `timed out`, `HTTP <status>`, `redirect not followed (HTTP <status>)`. Never a socket's or the
+  resolver's message, which named the address and port and told `ECONNREFUSED` from a timeout.
+- **A host that resolves to a private address and one that does not resolve get one answer**, at registration
+  (`no-public-address`, also for a lookup that takes over 3 s) and at delivery. The lookup uses the deployment's own
+  resolver, so two answers would let an admin find which internal names exist (a private hosted zone, a database
+  endpoint).
+    - Rejected: accepting a name that does not resolve yet at registration. It is the same oracle, read a step later
+      from the delivery's error.
+- **Every judged answer is handed to the socket**, in the resolver's order, so a dual-stack receiver is still reached
+  from a server with no IPv6 egress, as `fetch` reached it. Every answer is public or the host is refused.
+- **A delivery always settles**: on `close` as well as on a response or an error, since a `101 Switching Protocols`
+  answer ends the request with neither, which would have held the scheduled tick until the function's limit.
+- **A URL with a user name or password, or on one of the Fetch standard's bad ports, is refused** (`invalid url`, and
+  `invalid-url` at registration), as `fetch` refused them: `node:http` would send the credentials as `Authorization`
+  and connect to any port (mail, shell, IRC).
+- **A cutover row, `webhook-egress`,** holds the proof that the deployed server refuses an internal address, a
+  rebinding name and a redirect, and still reaches a public receiver over verified TLS.
+
+## The whole-branch review of `int-p2-noise` (2026-12-15, `fix/p2-noise-branch-review`)
+
+Four Fable reviewers read the whole branch against `main` (security; correctness across slices; the adopter surface;
+tests and noise). None found a HIGH. What was fixed, and the calls made:
+
+- **A session's org id is checked against the latest read of its slug** (`packages/kit/src/db/session-org.ts`). The
+  noted facts were keyed by org id and never dropped, so after `app_user` deleted an org and created another under its
+  slug (it holds INSERT and DELETE on `organizations`, migration 0018), or an operator renamed one, the dead org's id
+  still counted for the slug for as long as the process lived. Now the id each slug was last read as is kept by tenant
+  and slug, overwritten on every read and dropped when a lookup by slug finds no row; the session's own route reads its
+  slug before it authorizes, so a stale id stops counting there. A row read under a new slug (renamed) also drops its
+  old slug's entry, so an org that later takes the old slug cannot reach it before that slug is read.
+    - Rejected: dropping the process-wide facts for a per-request record (AsyncLocalStorage). It would make the check
+      deterministic (an id read another way fails every time, not only on a fresh instance), but it changes how every
+      route and test supplies the fact, on the night of the release.
+- **The refusal says why in the server's log when the cause is a row the process never read** (`SSSB authorize:
+refused an org…`, once per tenant or id, at most 100 of each per process; only a value shaped as an org id is
+  written, since anything else a route hands `authorize` may be text a request sent). An app that resolves its org with a query of its
+  own, or caches the kit's lookup across requests (`unstable_cache`, `'use cache'`), passes wherever another request
+  has read the same rows and refuses every person on a fresh instance: an outage that a bare 403 does not explain. The
+  403's body is unchanged. The guide, the changeset and `docs/adopting-reference.md` now say that the tenant id must
+  come from `tenantIdForSlug` too, that the failure can come only on a fresh instance, and to search for such code
+  rather than wait for it.
+    - Checked first, and disproved: that Next's per-layer bundling could give the lookups and `authorize` separate
+      copies of the module. CI's e2e runs a production build served standalone, and it reaches `authorize` with a
+      looked-up id from a route handler (the starter's items, read and write; the showcase's tickets) and from a page
+      (the showcase's ticket page). Neither app has a Server Action.
+- **The inbound redelivery key also takes the claimed sender and the DKIM verdict**
+  (`inboundMessageKey`, `packages/kit/src/inbound-email/intake.ts`). With the recipient and `Message-Id` alone, anyone
+  copied on a message could send a forged copy that reached intake first, and the authenticated message would be
+  answered as its redelivery and never run. A delivery from another sender was likewise answered with the first's
+  outcome. A provider's retry posts the same message, so it keeps its key. Migration 0032 is not released, so no stored
+  key changes.
+    - Rejected: comparing the stored `from_email` on a conflict and treating a mismatch as a new message. It needs a
+      second row under a key the unique index forbids.
+- **The email card writes back no text of the email's doctype** (CodeQL `js/xss-through-dom`, alerts 100 to 102 on the
+  pull request into `main`). When the card rewrote an email (to drop a refresh or unwrap a `<noscript>`), it wrote the
+  parsed doctype's name and identifiers back into the markup it then parsed and framed. Those values cannot close the
+  doctype, so no markup was injected, but the flow was real. A `srcdoc` document is never laid out in quirks mode, so
+  the doctype changes nothing in the frame, and the card now writes `<!DOCTYPE html>` for any doctype. The alerts are
+  fixed at their source, not dismissed.
+- **A lost inbound run is logged** (`SSSB inbound email: <id> ran its handler, and its outcome was never recorded`),
+  once, by the delivery that marks the row `outcome-unknown`. Before, the changeset's "alert on the log line" covered
+  only a recording failure, and the commonest lost run (a function killed mid-handler) left only an audit row.
+- **The email card frames an email holding a declarative shadow root with no script.** The card's own parse keeps
+  `<template shadowrootmode>` inert while the frame attaches it, so the checks never saw its content.
+    - Kept, after weighing it: `sandbox="allow-scripts"` with the policy by nonce, over `sandbox="allow-same-origin"`
+      with no scripts. The security reviewer drove both in Chromium with 30 hostile payloads. The shipped frame ran
+      none of the email's scripts and sent no cookies. The same-origin frame sent every image, stylesheet and nested
+      frame to the app's host with the session's cookies, Strict ones included, and would be one attribute from a
+      full escape.
+- **Changesets:** the fence change is Action `required` (lint that newly fails an app breaks one that does nothing, as
+  the copy check is filed); the inbound one names `insertInboundEmail`'s new argument and answer. The theme change
+  stays Kind and Action `none`, since `.changeset/README.md` pairs them, and its text already says whom it affects.
+- **Tests:** the #760 lifecycle test that jumped fake time once now advances until the wait it needs has registered;
+  the #785 tests assert the state they waited for; the nested-transaction test proves the wait by state.
+- **Left, with issues:**
+    - a slug shaped like another org's id, on a fresh instance (#797);
+    - two tour-card e2e assertions weaker than their titles (#798);
+    - setup hooks timing out on a cold fake database under local load (#796);
+    - `@sssb/kit/testing/session-org` importable outside tests (#782, already filed);
+    - the refusal of preferences for a mandatory kind living in each app's route rather than in `setPref`.
+- **For the release PR into `main`:** no PR on the branch ran the release rehearsal, since each one's base was
+  `int-p2-noise`. The `release-dry-run` jobs on that PR are its first rehearsal of 0.30.0. They are not required
+  checks, so read them before approving.

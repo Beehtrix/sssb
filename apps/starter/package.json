@@ -20,6 +20,7 @@
         "e2e:demo-static": "playwright test --config playwright.demo.config.ts"
     },
     "dependencies": {
+        "@electric-sql/pglite": "^0.6.3",
         "@mantine/core": "^9.8.2",
         "@sssb/kit": "workspace:*",
         "kysely": "^0.29.7",

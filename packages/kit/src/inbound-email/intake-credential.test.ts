@@ -35,7 +35,12 @@ describe('intakeInboundEmail: the received row records the credential the handle
         await fakeDb.ready()
 
         const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
-            to: formatInboundRecipient('depot', 'synthetic', DEMO_INBOUND_DOMAIN),
+            to: formatInboundRecipient({
+                tenantSlug: 'harbor',
+                orgSlug: 'depot',
+                handler: 'synthetic',
+                domain: DEMO_INBOUND_DOMAIN,
+            }),
             from: 'anyone@nowhere.test',
             senderVerdict: SIGNED,
             subject: 'hello',

@@ -383,7 +383,7 @@ export interface DemoWorld {
     }
     inbound: InboundEmailRow[]
     inboundDomain: string
-    /** Every team an inbound address can name — org slugs are globally unique, so the compose form
+    /** Every team an inbound address can name, with its tenant (the address names both): the compose form
      *  offers the whole world, cross-tenant, exactly like a real MX would accept. */
     inboundOrgs: { slug: string; name: string; tenantSlug: string }[]
     /** The handler slugs the compose form suggests — the registry's own keys, so a newly registered

@@ -2552,3 +2552,18 @@ now say so in their `AUTHORED — CUTOVER` headers. Their rows stay open.
   and repaints nothing in system colors. Test forced-colors rules by their selectors.
 - Mantine sets a combobox option's `data-combobox-selected` when the keyboard moves (it reads `event.nativeEvent.code`,
   so a synthetic `keydown` needs `code` as well as `key`), not when `defaultDropdownOpened` renders it open.
+
+## pglite as a peer over two majors (2026-12-15, `feat/pglite-peer-range`)
+
+- **`knip.json` ignores the root's `pglite-0.5` devDependency.** It is `npm:@electric-sql/pglite@^0.5.11`, reached
+  only through the `kit-pglite-0.5` Vitest project's alias (`vitest.config.ts`), a string knip does not follow.
+- **The root declares `@electric-sql/pglite` beside the apps.** SSSB's root takes `@sssb/kit` (the kit's own tests run
+  from it), so `sssb doctor` holds it to one copy of every kit peer like an app. A generated workspace's root takes no
+  kit and needs none.
+- **A cold pglite costs seconds, so nothing asks one for its version on the way to opening a world.** `new PGlite()`
+  plus one query took 2-6 s (0.5.17 and 0.6.3 alike, 2026-12-15, a loaded laptop; 3.2-3.4 s at a lighter load): pglite
+  runs initdb. The engine
+  check probes only after a world fails to open.
+- **Under a load average near 60, pglite suites time out at the 20 s default**, `migrate.test.ts` among them (seen on
+  0.6; a cold 0.5 costs the same). `--testTimeout=300000` passed them all: when a pglite suite times out locally, look at
+  `uptime` first.

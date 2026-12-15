@@ -190,7 +190,8 @@ export function mailgunSenderVerdict(
  * if the form carries one (which of the two a live route posts is the `email-inbound` cutover row's to confirm). Null when neither names exactly one non-blank value, and intake then files every delivery.
  *
  * Not an identity: the sender writes it. It only keeps one message from running its handler twice, and a sender who
- * reuses one has a later message to the same address taken for a redelivery (`inboundMessageKey`).
+ * reuses one has a later message to the same address taken for a redelivery (`inboundMessageKey`, which adds the
+ * claimed sender and the DKIM verdict, so a forged copy is another message).
  */
 export function mailgunMessageId(form: FormData): string | null {
     const fields = form.getAll('message-headers')

@@ -76,13 +76,14 @@ function framePolicy(nonce: string): string {
     ].join('; ')
 }
 
-/** The doctype a parsed document had, written out again, or nothing. */
+/**
+ * A doctype for a parsed document that had one, or nothing. Always the plain one: a `srcdoc` document is never laid out
+ * in quirks or limited-quirks mode, whatever its doctype says (HTML's "initial" insertion mode exempts an iframe srcdoc
+ * document from both), so the email's own changes nothing in the frame; and its name and identifiers are text the
+ * email wrote, which is never written back into markup.
+ */
 function doctypeOf(document: Document): string {
-    const type = document.doctype
-    if (!type) return ''
-    const publicId = type.publicId ? ` PUBLIC "${type.publicId}"` : ''
-    const systemId = type.systemId ? `${type.publicId ? '' : ' SYSTEM'} "${type.systemId}"` : ''
-    return `<!DOCTYPE ${type.name}${publicId}${systemId}>`
+    return document.doctype ? '<!DOCTYPE html>' : ''
 }
 
 /** What a parsed email holds that the frame must not get: each `<meta http-equiv="refresh">` and `<noscript>`. */
@@ -121,8 +122,9 @@ function scrubbed(html: string): string {
  * does not hold the card at its own height.
  *
  * Null when the document, read exactly as the frame would get it, does not open its head with the policy and the card's
- * script, or still holds a refresh or a `<noscript>` (markup that writing it out again turned into one): the card then
- * frames the email with no script at all, as before. Whether a parser runs scripts changes how it reads a `<noscript>`
+ * script, or still holds a refresh or a `<noscript>` (markup that writing it out again turned into one), or holds a
+ * declarative shadow root, whose content the card's parse never reads: the card then frames the email with no script
+ * at all, as before. Whether a parser runs scripts changes how it reads a `<noscript>`
  * and nothing else, so a document with none has the same head and the same refreshes in the card's parse and the
  * frame's.
  */
@@ -161,7 +163,11 @@ export function emailFrameDocument(html: string, nonce: string): string | null {
             first.getAttribute('content') === framePolicy(nonce) &&
             second?.tagName === 'SCRIPT' &&
             second.getAttribute('nonce') === nonce
-        return leads && left.refresh.length === 0 && left.noscript.length === 0 ? framed : null
+        // A declarative shadow root (`<template shadowrootmode>`) is markup the card's parse keeps inert, as a template's
+        // content, and the frame's parser attaches as a live tree: what it holds the checks above never see, so such an
+        // email is framed with no script, as one the card cannot check.
+        const shadowRoot = parsed.querySelector('template[shadowrootmode], template[shadowroot]') !== null
+        return leads && !shadowRoot && left.refresh.length === 0 && left.noscript.length === 0 ? framed : null
     } catch {
         return null
     }

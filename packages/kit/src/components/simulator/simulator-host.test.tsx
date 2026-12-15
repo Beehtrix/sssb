@@ -402,7 +402,14 @@ describe('SimulatorHost: the subsystem tabs', () => {
         expect(posts).toEqual([
             {
                 path: 'inbound/compose',
-                body: { from: 'ada.keeper@example.test', orgSlug: 'depot', handler: 'note', subject: '', body: '' },
+                body: {
+                    from: 'ada.keeper@example.test',
+                    tenantSlug: 'harbor',
+                    orgSlug: 'depot',
+                    handler: 'note',
+                    subject: '',
+                    body: '',
+                },
             },
         ])
         expect(notices(container)).toHaveLength(1)

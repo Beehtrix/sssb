@@ -42,49 +42,86 @@ describe('normalizeEmailAddress', () => {
 })
 
 describe('parseInboundRecipient', () => {
-    it('parses <org-slug>+<handler>@domain', () => {
+    it('parses <tenant-slug>.<org-slug>+<handler>@domain', () => {
+        expect(parseInboundRecipient('harbor.depot+support@mg.example.com')).toEqual({
+            tenantSlug: 'harbor',
+            orgSlug: 'depot',
+            handler: 'support',
+        })
+    })
+
+    it('parses the single-tenant shape <org-slug>+<handler>@domain with no tenant', () => {
         expect(parseInboundRecipient('depot+support@mg.example.com')).toEqual({
+            tenantSlug: null,
             orgSlug: 'depot',
             handler: 'support',
         })
     })
 
     it('is case-insensitive and strips a display name', () => {
-        expect(parseInboundRecipient('"Team" <Depot+Support@MG.Example.COM>')).toEqual({
+        expect(parseInboundRecipient('"Team" <Harbor.Depot+Support@MG.Example.COM>')).toEqual({
+            tenantSlug: 'harbor',
             orgSlug: 'depot',
             handler: 'support',
         })
     })
 
-    it('accepts hyphenated slugs on both halves', () => {
-        expect(parseInboundRecipient('wharf+email-to-ticket@x.test')).toEqual({
-            orgSlug: 'wharf',
+    it('accepts hyphenated slugs in every part', () => {
+        expect(parseInboundRecipient('lake-side.wharf-two+email-to-ticket@x.test')).toEqual({
+            tenantSlug: 'lake-side',
+            orgSlug: 'wharf-two',
             handler: 'email-to-ticket',
         })
     })
 
     it('returns null without a plus tag', () => {
         expect(parseInboundRecipient('depot@mg.example.com')).toBeNull()
+        expect(parseInboundRecipient('harbor.depot@mg.example.com')).toBeNull()
     })
 
-    it('returns null for an empty half', () => {
+    it('returns null for an empty part', () => {
         expect(parseInboundRecipient('+support@x.test')).toBeNull()
         expect(parseInboundRecipient('depot+@x.test')).toBeNull()
+        expect(parseInboundRecipient('.depot+support@x.test')).toBeNull()
+        expect(parseInboundRecipient('harbor.+support@x.test')).toBeNull()
     })
 
-    it('returns null for a non-slug half', () => {
+    it('returns null for a non-slug part', () => {
         expect(parseInboundRecipient('depot+sup_port@x.test')).toBeNull()
         expect(parseInboundRecipient('-depot+support@x.test')).toBeNull()
+        expect(parseInboundRecipient('har_bor.depot+support@x.test')).toBeNull()
+    })
+
+    it('returns null for more than one dot before the plus, rather than guessing which is the tenant', () => {
+        expect(parseInboundRecipient('a.harbor.depot+support@x.test')).toBeNull()
+        expect(parseInboundRecipient('harbor..depot+support@x.test')).toBeNull()
+    })
+
+    it('returns null for a dot in the handler', () => {
+        expect(parseInboundRecipient('harbor.depot+sup.port@x.test')).toBeNull()
     })
 
     it('returns null for a non-address', () => {
         expect(parseInboundRecipient('garbage')).toBeNull()
     })
 
-    it('round-trips with formatInboundRecipient', () => {
-        const address = formatInboundRecipient('depot', 'support', 'mg.example.com')
-        expect(address).toBe('depot+support@mg.example.com')
-        expect(parseInboundRecipient(address)).toEqual({ orgSlug: 'depot', handler: 'support' })
+    it('round-trips with formatInboundRecipient, the tenant-qualified shape and the single-tenant one', () => {
+        const address = formatInboundRecipient({
+            tenantSlug: 'harbor',
+            orgSlug: 'depot',
+            handler: 'support',
+            domain: 'mg.example.com',
+        })
+        expect(address).toBe('harbor.depot+support@mg.example.com')
+        expect(parseInboundRecipient(address)).toEqual({ tenantSlug: 'harbor', orgSlug: 'depot', handler: 'support' })
+        const single = formatInboundRecipient({
+            tenantSlug: null,
+            orgSlug: 'depot',
+            handler: 'support',
+            domain: 'mg.example.com',
+        })
+        expect(single).toBe('depot+support@mg.example.com')
+        expect(parseInboundRecipient(single)).toEqual({ tenantSlug: null, orgSlug: 'depot', handler: 'support' })
     })
 })
 

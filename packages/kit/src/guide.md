@@ -61,6 +61,15 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   writes. `sssb/no-raw-request-origin` flags a direct read, its origin read anywhere, and, in a route handler, a
   redirect to the request's URL (`const u = request.nextUrl.clone(); u.pathname = '/x'; Response.redirect(u)`), which
   in the proxy Next keeps on the visitor's host.
+- SSSB delivers an outbound webhook only to a public address: a host that is, or resolves to, a loopback, private,
+  shared (`100.64.0.0/10`), link-local (the cloud metadata service's `169.254.169.254`), unique-local, multicast or
+  reserved address, or an IPv6 form of one, is refused at every delivery, which connects only to the addresses it checked and
+  follows no redirect. A route that registers an endpoint calls `checkWebhookTarget(url)` from
+  `@sssb/kit/server-lib/webhook-dispatch` after it authorizes, and answers its refusal (`'invalid-url'`,
+  `'no-public-address'`, which a name that does not resolve gets too) with a 400. Nothing allows a private target: a
+  receiver inside your network is reached through a public address of its own. A delivery's recorded error, which the
+  endpoint's admins read, names no address or socket error: `refused: no public address`, `connection failed`,
+  `timed out`, an HTTP status.
 - Declare which of SSSB's optional ports the app uses in `config/params.ts`'s `ports` (`llm`, `email`, `inboundEmail`,
   `jobs`, `storage`). A port the app does not use is `none`, never configured with placeholder values.
 - A job handler never reads the seed (`@sssb/app-config/seed`), which a deployment does not have: it finds people with
@@ -145,6 +154,18 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   that isolates another way (through a join) is named with its reason in `rlsPolicyExceptions`, exported from
   `src/app-config/db/rls-proofs.ts` (`RlsPolicyExceptions`, `@sssb/kit/db/rls-proofs`), and proved there. Never grant
   a partition to `app_user`: query its parent, whose policies apply.
+- A `SECURITY DEFINER` function runs as its owner, past row-level security, and EXECUTE on a new function goes to
+  PUBLIC. So a migration that defines one revokes it (`REVOKE EXECUTE ON FUNCTION public.note_change() FROM PUBLIC`;
+  a trigger still fires), or the RLS coverage check fails it, whatever schema it is in and whatever role passes
+  `app_user` the EXECUTE. It fails one under an aggregate, a type or an operator family even when revoked, since
+  Postgres calls those without asking the caller; and an invoker function whose settings carry `SET role`, which
+  switches role as it runs. Where a route must call one, grant EXECUTE to `app_user` alone, name the function by its
+  signature as the failure prints it, with its reason, in `rlsDefinerExceptions` beside `rlsPolicyExceptions`
+  (`RlsDefinerExceptions`, `@sssb/kit/db/rls-proofs`), and prove there that it keeps to the request's tenant. An eraser
+  `createPersonEraser` writes needs no entry: `provePersonEraser` proves it, and the check fails one nothing proves.
+  Any other `SECURITY INVOKER` function runs as `app_user`, and the check does not read it. Never switch role in a
+  function's body or a route (`SET ROLE`, `RESET ROLE`): inside `withTenant` that leaves `app_user` for the
+  connection's own role, and no check can see it.
 - A role is cluster-wide, so a migration that creates one of the app's own creates it only where it does not exist
   yet: a `DO` block that runs `CREATE ROLE reviewer NOLOGIN` only when
   `NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'reviewer')`. Keep it an ordinary role, before and after every
@@ -318,9 +339,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - The org of `authorize(user, orgId, action, subject)` and `abilityActorFromUser(user, orgId)` is the session's
   active org, since the person is judged with the role they hold there: `user.orgSlug`, or the id the kit's lookups
   resolve for it (`orgIdForSlug(db, tenantId, user.orgSlug)` from `@sssb/kit/db/org-lookup`, after
-  `tenantIdForSlug(db, user.tenantSlug)` from `@sssb/kit/db/tenant-lookup`; `orgIdentityForSlug` too). For a person
-  with standing anything else is refused with a 403 when it runs: another org's slug or id, and an id you read with a
-  query of your own. (A person without standing, role `none`, is in no org for any rule, so their org decides nothing.) The check
+  `tenantIdForSlug(db, user.tenantSlug)` from `@sssb/kit/db/tenant-lookup`; `orgIdentityForSlug` too). Both lookups
+  are the kit's, on each request, before `authorize`: they note in the process which row the session's slugs name, and
+  the id is checked against that. For a person with standing anything else is refused with a 403 when it runs: another
+  org's slug or id, and an id, or a tenant id, read with a query of your own or taken from a lookup cached across
+  requests (`unstable_cache`, `'use cache'`). Such an id passes while another request has read the same rows in that
+  process, so it can work in development and fail on a fresh server instance: the server's log then says that a row
+  was never read (`SSSB authorize: refused an org…`). (A person without standing, role `none`, is in no org for any rule,
+  so their org decides nothing.) The check
   fails an org taken from the request (a body, a path segment, the query string, an id looked up for a slug the body
   names). To act in another org a person switches to it, and a person who must be judged in an org their session is
   not in (a token bound to it) is built with `abilityActorFromCredential`, which reads their standing there. A unit
@@ -548,9 +574,16 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   first delivery's row and runs no handler; without one, every delivery runs the handler again. A handler runs at most
   once per message, so `ctx.emailId` is the key for any side effect it must not repeat. Answer
   `InboundRunInFlightError` (`@sssb/kit/inbound-email/intake`), a delivery that arrived while another runs the
-  handler, with a 503, so the provider comes back later. A handler whose run was never recorded is filed `failed`, and
-  a person decides whether its work happened. Keep a handler's run inside `INBOUND_RUN_IN_FLIGHT_MS` (two minutes):
+  handler, with a 503, so the provider comes back later. A handler whose run was never recorded is filed `failed`, with
+  a line in the server's log (`SSSB inbound email: <id> ran its handler, and its outcome was never recorded`) to alert
+  on, and a person decides whether its work happened. Keep a handler's run inside `INBOUND_RUN_IN_FLIGHT_MS` (two minutes):
   past it, a redelivery takes the run for lost.
+- An inbound address names the team's tenant, `<tenant-slug>.<org-slug>+<handler>@<domain>`: build the addresses you
+  hand out with `formatInboundRecipient({ tenantSlug, orgSlug, handler, domain })` (`@sssb/kit/core/inbound-email`),
+  `tenantSlug` the team's (`user.tenantSlug`). Intake looks the team up in that tenant alone. The single-tenant shape,
+  `<org-slug>+<handler>@`, names the tenant a fixed tenancy configures, else the deployment's only tenant, and nothing
+  once a multi tenancy has two, so never hand it out where a second tenant may come. Your mail provider's route matches both (`.*\+.*@<domain>`, or every
+  address of the domain).
 - Anything granted by email address, such as a role an admin pre-authorized for an address and a person takes up when
   they sign in, is granted only when `user.emailVerified` is `true` (`AuthUser`, from `auth.getCurrentUser()` or
   `requireUser()`): an unverified address is whatever the person who signed up typed, and a provider that lets one sign
@@ -773,6 +806,12 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 
 ## The dev loop
 
+- The simulated world's database is pglite, which `@sssb/kit` takes as a peer, `@electric-sql/pglite`
+  `^0.5.11 || ^0.6.0`: the app declares it in its `dependencies` (a generated app starts on 0.6) and moves between the
+  two when it chooses. Each pglite major runs its own PostgreSQL major (0.5 runs 18, 0.6 runs 19), and neither opens a
+  world the other wrote: after a move, delete `.data/pglite` (or all of `.data`), or reset the world from the
+  Simulator. The dev server says so if you forget, and a snapshot taken under the other is refused. A later pglite major
+  joins the range only once SSSB has tested it, in a release that says so: never install one outside the range.
 - Scheduled work runs in dev only when something ticks it: the app's `pnpm tick` calls the running dev server's cron
   route once, and `DEV_TICK_SECONDS=<n> pnpm dev` ticks it every n seconds. The ticker is off by default and stays off
   under e2e. The cron route (`src/app/api/webhooks/cron/route.ts`) stays behind `withWebhookSecret`: never add a
