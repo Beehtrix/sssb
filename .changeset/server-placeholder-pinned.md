@@ -14,7 +14,7 @@ build. Its S3 key was the placeholder's content fingerprint, so a release that c
 key is now fixed (a custom asset hash), so the placeholder's bytes no longer move it, and SSSB pins it in a release
 snapshot.
 
-**To adopt.** The key changes once, in this release: on a deployed stack, deploy the stack, then ship the app's code at
-once (run the Migrator and update the server function's code with the zip you last shipped). Run `cdk diff` before each
+**To adopt.** The key changes once, in this release: on a deployed stack, deploy the stack, then at once update the
+server function's code with the zip you last shipped (`aws lambda update-function-code`). Run `cdk diff` before each
 later stack deploy; a change to the `Server` function's `Code` (your own override, or another bootstrap qualifier)
 needs the same order. SSSB's deploy runbook (`docs/runbooks/deploy.md`) gives it.

@@ -78,8 +78,10 @@ export const SERVER_PLACEHOLDER_DIR = path.join(HERE, 'assets/placeholder-lambda
  * no change to the placeholder makes a stack deploy touch the server's code (a change to the stack's own `Code` or its
  * bootstrap bucket still would: docs/runbooks/deploy.md). The key is pinned in
  * `packages/cdk/release-snapshots/server-placeholder.json`: changing this string changes it, which is that outage.
- * Since the key never changes, an account that already holds the object keeps it (CDK uploads an asset only when its
- * key is missing): the placeholder only has to let a first deploy create the function, which any of its versions does.
+ * Since the key never changes, a newer placeholder reaches neither a `cdk.out` that already staged one under it nor an
+ * account whose bootstrap bucket already holds the object (CDK stages and uploads an asset only where it is missing:
+ * `stageAsset` in aws-cdk-lib's `core/lib/asset-staging.js`). That is enough: the placeholder only has to let a first
+ * deploy create the function, which any of its versions does.
  */
 const SERVER_PLACEHOLDER_ASSET_HASH = 'sssb-server-placeholder-v1'
 

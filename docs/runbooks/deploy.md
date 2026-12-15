@@ -55,8 +55,8 @@ beside it), and step 4 replaces it with the app's build. CloudFormation sees onl
 deploy puts the placeholder back on the live function whenever that property changes, and every request then fails
 until step 4 runs again. The placeholder's S3 key is fixed, not its content's fingerprint (safeinsights/sssb#334), so
 a release that changes its bytes does not change it, and SSSB pins the key
-(`packages/cdk/release-snapshots/server-placeholder.json`). It changes only when your stack changes the server's
-`Code` itself (an escape hatch on `sssbApp.server`), when the bootstrap bucket it names changes (another qualifier or
+(`packages/cdk/release-snapshots/server-placeholder.json`). The `Code` changes only when your stack changes it
+itself (an escape hatch on `sssbApp.server`), when the bootstrap bucket it names changes (another qualifier or
 synthesizer), or in a release whose notes say so. `cdk diff` shows each as a change to the `Server` function's `Code`:
 then order the deploy as step 0 says, or, if a stack deploy already put the placeholder back, run step 4 with the zip
 you last shipped.
@@ -66,7 +66,7 @@ you last shipped.
 `SssbApp` gives the Aurora cluster a cluster parameter group of its own (`DbParameters…`) with `rds.force_ssl` set to 1,
 on both transports (safeinsights/sssb#207; Aurora PostgreSQL 16 defaults it to 0, 17 and later to 1: Aurora's guide,
 "Security with Amazon Aurora PostgreSQL"). A new cluster has it from the start. A cluster created by a release before
-it gets the group at its next `cdk deploy`, which CloudFormation applies without an interruption, and the setting once
+it gets the group at its next `cdk deploy`, which CloudFormation lists as needing no interruption, and the setting once
 its writer is rebooted (AWS's "Overview of parameter groups"; `DBClusterParameterGroupStatus` reads `pending-reboot`
 until then): a short outage, and from then on any client without TLS is refused. The `db-tls` cutover row proves it.
 

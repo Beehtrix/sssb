@@ -14,6 +14,6 @@ client of the cluster but SSSB's own Lambdas (a `psql` from a bastion, a tool, a
 TLS. The group's logical id is pinned in the stateful snapshot, and it has the cluster's removal policy.
 
 **To adopt.** A new deployment needs nothing. Upgrading a deployed stack: move every other client of the cluster to TLS,
-then `cdk deploy`, which attaches the group without an interruption; the setting applies once you reboot the writer
+then `cdk deploy`, which attaches the group (CloudFormation lists that as no interruption); the setting applies once you reboot the writer
 (`aws rds reboot-db-instance`), a short outage, or at its next restart. Then prove the `db-tls` cutover row, on
 `data-api` too: AWS's Data API guide does not say how the Data API connects to the cluster.

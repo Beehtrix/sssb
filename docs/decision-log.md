@@ -16392,5 +16392,5 @@ choose the cleanest end state, not the gentlest upgrade of a stack.
   interruption" but warns the instances might need a reboot, with an outage while they restart; AWS's parameter group
   guide says to reboot the instances after a cluster's group changes. Neither page says whether `rds.force_ssl` itself is
   applied without the reboot, so the runbook and changeset tell operators to reboot the writer deliberately. AWS's Data
-  API pages do not say how the Data API connects to the cluster; that it serves Aurora PostgreSQL 17, whose default
-  forces TLS, suggests it is unaffected, and the `db-tls` row now asks for that proof on `data-api` too.
+  API pages do not say how the Data API connects to the cluster, so the `db-tls` row now asks for the proof on
+  `data-api` too.

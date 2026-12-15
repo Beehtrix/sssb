@@ -35,8 +35,8 @@ const APP_DIR = path.join(REPO, 'apps/starter')
  * - `AWS::RDS::DBInstance`: Aurora's writer. It holds no data of its own (the cluster volume does), but a new one is
  *   an outage while it is created (the server connects through the cluster's endpoint, which stays).
  * - `AWS::RDS::DBClusterParameterGroup`: the cluster's own (`DbParameters`, which forces TLS). It holds no data, but a
- *   new one is attached to the cluster in its place, and a newly attached group takes effect only once the cluster's
- *   instances are rebooted: until then the cluster runs on the old settings.
+ *   new one is attached to the cluster in its place, and AWS says to reboot the cluster's instances for a newly
+ *   attached group to apply ("Overview of parameter groups", Aurora User Guide).
  * - `AWS::RDS::DBSubnetGroup`: a new one has a new name, and the cluster names it in `DBSubnetGroupName`, a property
  *   CloudFormation's `AWS::RDS::DBCluster` reference lists as "Update requires: Replacement". Replacing the subnet
  *   group would replace the cluster.
