@@ -42,10 +42,16 @@ import { type InboundHandlerResult, inboundHandlers } from './handlers'
  * response it never saw. So once the handler has been called, nothing here rejects: a failure to record its outcome is
  * logged and the outcome returned (the caller 200s), since a retry would run the handler again. And a delivery that
  * carries the message's `Message-Id` (`IntakeInput.messageId`) is filed once per recipient (`inboundMessageKey`,
- * migration 0032): a redelivery finds the first delivery's row and runs no handler. It answers the outcome that row
- * recorded; a row with none recorded (`received`) is failed for a person (`outcome-unknown`), since the first
- * delivery's handler may have run; a row whose address has no handler is recorded `unmatched`, as the first would
- * have. A delivery with no `Message-Id` is filed, and its handler run, every time, as before.
+ * migration 0032), and the handler is called only by the delivery that claims the run (`claimInboundRun`, stamping
+ * `handler_started_at`) just before calling it. A redelivery finds the first delivery's row and answers:
+ *  - the outcome it recorded, running nothing;
+ *  - for an address with no handler, `unmatched`, recorded if the first delivery had not;
+ *  - for an unclaimed row (the first delivery died, or lost its answer, after filing it), the run, claimed and made
+ *    here, since no handler has been called;
+ *  - for a run claimed under `INBOUND_RUN_IN_FLIGHT_MS` ago and not recorded, `InboundRunInFlightError`: it may be
+ *    running now, so the provider is to come back later;
+ *  - for one claimed longer ago and never recorded, `failed` (`outcome-unknown`), for a person: the handler may have run.
+ * A delivery with no `Message-Id` is filed, and its handler run, every time, as before.
  *
  * UNRESOLVED TENANT. If the recipient doesn't parse, or its org slug resolves to zero/multiple orgs,
  * there is no tenant to anchor an RLS row under — the single-domain template has no domain→tenant map —
@@ -104,8 +110,9 @@ export interface IntakeOutcome {
     /** On 'handled': the row the handler created, when its result named one (InboundHandlerResult). */
     subjectId?: string | null
     /**
-     * A redelivery: the message was already filed (same recipient, same `Message-Id`), and no handler ran this time.
-     * `id`, `status`, `handler` and `reason` are that row's; `subjectId` is not kept, so a redelivery has none.
+     * This delivery ran no handler because another delivery of the message (same recipient, same `Message-Id`) filed or
+     * ran it: usually a redelivery, or a delivery that lost the run's claim to one. `id`, `status`, `handler` and
+     * `reason` are that row's as it stood; `subjectId` is not kept, so there is none.
      */
     duplicate?: true
 }
@@ -152,11 +159,13 @@ function outcomeStatus(status: string): IntakeOutcome['status'] {
 }
 
 const OUTCOME_UNKNOWN =
-    'outcome unknown: redelivered before its first delivery recorded one; the handler was not run again'
+    'outcome unknown: its handler was called and no outcome was recorded; a redelivery did not run it again'
 
 /**
- * How long after a delivery claimed a handler's run another delivery takes it to be still running: past the server
- * function's 30 seconds, with room for the clocks of the server and the database to differ.
+ * How long after a delivery claimed a handler's run another delivery takes it to be still running: past the 30 seconds
+ * a server function has behind `SssbApp`, with room for the clocks of the server and the database to differ. A
+ * handler that runs longer (on a host with no such limit) can be failed `outcome-unknown` by a redelivery while it
+ * runs, and then record its own outcome over that, leaving both audit rows: keep handlers inside it.
  */
 export const INBOUND_RUN_IN_FLIGHT_MS = 120_000
 
@@ -294,14 +303,15 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
     }
 
     // The run is claimed just before the handler is called, so of two deliveries only one calls it. One that loses the
-    // claim is answered as a redelivery whose handler may have run.
+    // claim runs nothing, and is answered by `heldElsewhere`.
     const claim = await claimInboundRun(db, org.tenantId, id)
     if (!claim.claimed) return heldElsewhere(claim.row, parsed.handler)
 
     // From here the handler has been called, so nothing rejects: a 5xx would have the provider deliver the message
     // again. A handler THROW is a poison message, recorded 'failed'; SSSB's own recording failing after the handler
     // returned is recorded too, and never blamed on the handler (`intake-threw`). If even that cannot be recorded, it is
-    // logged, and the row stays `received` for a redelivery to fail (`outcome-unknown`).
+    // logged, and the row stays `received`, claimed, until a redelivery past the in-flight window fails it
+    // (`outcome-unknown`).
     let result: InboundHandlerResult
     try {
         result = await handler({

@@ -2,7 +2,7 @@
 '@sssb/kit': minor
 ---
 
-### A redelivered inbound email runs its handler once
+### A redelivered inbound email runs its handler at most once
 
 **Kind.** seam
 
@@ -10,25 +10,36 @@
 
 **What changed.** Inbound intake now knows a message it has already filed. `IntakeInput` takes the message's
 `Message-Id` as `messageId`, and `mailgunMessageId(form)` (`@sssb/kit/service-auth/mailgun`) reads it from Mailgun's
-form. A delivery of a message already filed to the same address runs no handler: it answers the first delivery's
-outcome, with `duplicate: true` on `IntakeOutcome`. When that first delivery recorded no outcome (its handler may have
-run), the row is filed `failed`, audited `inbound-email.received` with the new cause `outcome-unknown`, for a person to
-look at. And once a handler has been called, intake no longer rejects: if its outcome cannot be recorded, it logs
-`SSSB inbound email: <id> ran its handler, and its outcome could not be recorded`, and the route answers 200 rather
-than a 5xx the provider would retry. A delivery with no `Message-Id` is filed and run every time, as before.
+form. One message to one address is filed once, and its handler is called only by the delivery that claims the run,
+just before calling it. Another delivery of the message runs no handler: it answers the outcome recorded, with
+`duplicate: true` on `IntakeOutcome`; runs the handler itself if the first delivery died before calling it; throws
+`InboundRunInFlightError` if another delivery's run started under two minutes ago and has not recorded its outcome;
+and, for a run older than that and never recorded, files the row `failed`, audited `inbound-email.received` with the
+new cause `outcome-unknown`, for a person. Once a handler has been called, intake no longer rejects: if its outcome
+cannot be recorded, it logs `SSSB inbound email: <id> ran its handler, and its outcome could not be recorded`, and the
+route answers 200 rather than a 5xx the provider would retry. A delivery with no `Message-Id` is filed and run every
+time, as before.
 
-**To adopt.** In a route of yours that feeds intake, pass the `Message-Id`:
+**To adopt.** In a route of yours that feeds intake, pass the `Message-Id` and answer a run in flight with a 503:
 
 ```ts
-import { mailgunMessageId, mailgunSenderVerdict } from '@sssb/kit/service-auth/mailgun'
+import { InboundRunInFlightError, intakeInboundEmail } from '@sssb/kit/inbound-email/intake'
+import { mailgunMessageId } from '@sssb/kit/service-auth/mailgun'
 
-const outcome = await intakeInboundEmail(db, auth, {
-    // ...to, from, senderVerdict, subject, bodyText, bodyHtml as before
-    messageId: mailgunMessageId(form),
-})
+try {
+    const outcome = await intakeInboundEmail(db, auth, {
+        // ...to, from, senderVerdict, subject, bodyText, bodyHtml as before
+        messageId: mailgunMessageId(form),
+    })
+    // ...answer 200 as before
+} catch (error) {
+    if (error instanceof InboundRunInFlightError) return Response.json({ error: 'in-flight' }, { status: 503 })
+    throw error
+}
 ```
 
-Code of yours that switches over `InboundReceivedDetail`'s `cause` gains `outcome-unknown`. Alert on the log line
-above: the row it names stays `received` until a redelivery or a person settles it.
+A route that does not catch it answers a 500, which the provider also retries. Keep each handler's run under two
+minutes (`INBOUND_RUN_IN_FLIGHT_MS`). Code of yours that switches over `InboundReceivedDetail`'s `cause` gains
+`outcome-unknown`. Alert on the log line above.
 
 **Now deletable.** A check of your own, in an inbound handler, for a ticket or record the same email already made.

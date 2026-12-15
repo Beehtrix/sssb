@@ -180,8 +180,9 @@ export async function claimInboundRun(
 /**
  * `setInboundStatus`, only on a row whose outcome was never recorded (still `received`); `alongside` runs in the same
  * transaction only when it did. Returns the row as it then stands, `changed` saying whether this call recorded it: a row
- * another delivery has recorded meanwhile is left as it is. A redelivery calls it (`intakeInboundEmail`), so that it and
- * the first delivery never both record an outcome they decided apart.
+ * another delivery has recorded meanwhile is left as it is. Intake records with it every outcome that a delivery
+ * decides without running the handler (no handler for the address; `outcome-unknown`), so two deliveries never both
+ * record one. The outcome of a handler's run is recorded unconditionally (`setInboundStatus`), over such a mark.
  */
 export async function setInboundStatusIfReceived(
     db: DbPort,

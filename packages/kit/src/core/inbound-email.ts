@@ -123,9 +123,10 @@ export type InboundReceivedDetail =
     /**
      * `handler-threw`: the handler did. `intake-threw`: the handler returned, and SSSB's own recording of
      * its result then threw, so whatever the handler did may already have happened. `outcome-unknown`: the provider
-     * redelivered a message whose first delivery filed it and recorded no outcome (its handler may have run, may still
-     * be running, or never started), so intake did not run the handler again; a person decides. If the first delivery
-     * then records its outcome, that row follows this one.
+     * redelivered a message whose handler a delivery had called (it claimed the run) more than
+     * `INBOUND_RUN_IN_FLIGHT_MS` before, with no outcome recorded, so intake did not run the handler again; whatever
+     * the handler did may have happened, and a person decides. A run still going past that window records its own
+     * outcome after this row.
      */
     | { outcome: 'failed'; cause: 'handler-threw' | 'intake-threw' | 'outcome-unknown' }
 
