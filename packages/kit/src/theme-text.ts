@@ -145,11 +145,24 @@ export function themeContrastCss(theme: Pick<MantineTheme, 'other' | 'primaryCol
 }
 
 /**
- * Under forced colours the browser replaces every fill with the system's, so a state Mantine shows by its fill alone
- * disappears: a combobox's highlighted option, a segmented control's chosen segment, a checked chip. Each gets an
- * outline in the system's highlight colour.
+ * Under forced colours the browser paints every background in the system's colour, so a state Mantine shows by a fill
+ * alone disappears, and Mantine's stylesheet has no `forced-colors` rule. These are the ones SSSB renders: a combobox's
+ * highlighted option (a select's), a segmented control's chosen segment (an indicator with a fill and no border), and
+ * a switch, whose track and thumb are fills with no border, so neither it nor its position would show. Each gets a
+ * border or an outline in a system colour, by Mantine's static class names (`withStaticClasses`, on by default).
  */
+export const FORCED_COLORS_SELECTORS = {
+    option: '[data-combobox-selected]',
+    segment: '.mantine-SegmentedControl-indicator',
+    track: '.mantine-Switch-track',
+    thumb: '.mantine-Switch-thumb',
+    checkedThumb: '.mantine-Switch-input:checked + * .mantine-Switch-thumb',
+} as const
+
 const FORCED_COLORS_CSS =
     '@media (forced-colors: active){' +
-    '[data-combobox-selected],[data-combobox-active]{outline:2px solid Highlight;outline-offset:-2px}' +
+    `${FORCED_COLORS_SELECTORS.option},${FORCED_COLORS_SELECTORS.segment}{outline:2px solid Highlight;outline-offset:-2px}` +
+    `${FORCED_COLORS_SELECTORS.track}{border:1px solid CanvasText}` +
+    `${FORCED_COLORS_SELECTORS.thumb}{border:2px solid CanvasText}` +
+    `${FORCED_COLORS_SELECTORS.checkedThumb}{forced-color-adjust:none;background-color:Highlight;border-color:Highlight}` +
     '}'

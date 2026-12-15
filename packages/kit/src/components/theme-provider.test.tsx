@@ -1,8 +1,9 @@
-import { Anchor } from '@mantine/core'
+import { Anchor, SegmentedControl, Select, Switch } from '@mantine/core'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { getTenantTheme } from '../theme'
+import { FORCED_COLORS_SELECTORS } from '../theme-text'
 import { ThemeProvider } from './theme-provider'
 
 const deployment = vi.hoisted(() => ({ themeTokens: undefined as unknown }))
@@ -77,5 +78,36 @@ describe('ThemeProvider (safeinsights/sssb#787)', () => {
         const order = (selector: string) => styles.findIndex((style) => style.matches(selector))
         expect(order('[data-sssb-contrast]')).toBeGreaterThan(order('[data-mantine-styles]'))
         await page.unmount()
+    })
+
+    // Headless Chromium turns the forced-colors query on but does not repaint in system colours, so the rules are held
+    // to the elements they must reach: each selector matches what Mantine renders for the state.
+    it('aims every forced-colours rule at an element Mantine renders for that state', async () => {
+        deployment.themeTokens = { primaryColor: 'green' }
+        const host = document.createElement('div')
+        document.body.append(host)
+        const root = createRoot(host)
+        const combobox = { withinPortal: false, transitionProps: { duration: 0 } }
+        await act(async () =>
+            root.render(
+                <ThemeProvider theme={getTenantTheme('no-such-tenant')}>
+                    <Select data={['a', 'b']} defaultValue="a" comboboxProps={combobox} />
+                    <SegmentedControl data={['x', 'y']} defaultValue="y" transitionDuration={0} />
+                    <Switch defaultChecked aria-label="s" />
+                </ThemeProvider>,
+            ),
+        )
+        // A select highlights an option as the keyboard moves through its open dropdown.
+        const input = host.querySelector<HTMLInputElement>('input[aria-haspopup="listbox"]')!
+        await act(async () => input.click())
+        await act(async () => {
+            input.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', code: 'ArrowDown', bubbles: true }))
+            await new Promise((resolve) => setTimeout(resolve, 0))
+        })
+        for (const [state, selector] of Object.entries(FORCED_COLORS_SELECTORS)) {
+            expect(host.querySelector(selector), `${state}: ${selector}`).not.toBeNull()
+        }
+        await act(async () => root.unmount())
+        host.remove()
     })
 })
