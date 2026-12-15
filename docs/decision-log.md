@@ -16105,6 +16105,7 @@ missing message. The new unit check `notification-copy` asks each locale's compo
 - **Probes, each seen red then restored:** the fixture's Spanish `kindDocketFlagged` removed (the kit's run of the suite
   fails the label test); the showcase's English `smsTicketAssigned` removed (its suite fails the copy test); the kit's
   Spanish `bodyJobFailedAfterAttempts` removed (the framework test fails).
+
 ## A test that seeds hundreds of invitations writes the fake's store once (2026-12-15, `fix/unit-flake-752`)
 
 `account-methods.test.ts`'s "revokes every pending invitation ... past one page" timed out at 30 s once on CI
