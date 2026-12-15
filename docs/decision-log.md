@@ -16395,6 +16395,7 @@ stays readable by the server's role alone.
   for an hour (fixed: marked `refused`); the token waived the secrets under any jobs runner (fixed: `codebuild` only);
   the bucket reach above (filed). Round 2 (round 1's fixes only): a blank `WEBHOOK_SECRET` still started a build
   (fixed). The rounds stopped there.
+
 ## The server's placeholder has a fixed S3 key, and the cluster forces TLS in a group of its own (2026-12-15, `fix/cdk-placeholder-and-force-ssl`)
 
 safeinsights/sssb#334: a release that changed a byte of `SssbApp`'s server placeholder changed the template's `Server`
