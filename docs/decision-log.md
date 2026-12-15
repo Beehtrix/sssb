@@ -16356,3 +16356,39 @@ the most I/O, crossed its limit.
     - Rejected: keeping a longer per-test timeout. The test was not near its limit on any green run; the I/O was the
       exposure, not the limit.
     - Rejected: a batch method on the fake adapter. It ships, and nothing but this test needs one.
+
+## The server's placeholder is pinned, and the cluster forces TLS in a group of its own (2026-12-15, `fix/cdk-placeholder-and-force-ssl`)
+
+safeinsights/sssb#334: a release that changes a byte of `SssbApp`'s server placeholder changes the template's `Server`
+`Code` (its S3 key is the directory's content fingerprint), and the next `cdk deploy` puts the placeholder back on the
+live function. safeinsights/sssb#207: the Aurora cluster had no parameter group of its own, so `rds.force_ssl` was
+Aurora PostgreSQL 16's default, 0.
+
+- **The placeholder's fingerprint is pinned** in `packages/cdk/release-snapshots/server-placeholder.json` and held by
+  `sssb-app.test.js`, so changing it takes a `minor` changeset through the existing release-snapshot gate. The deploy
+  runbook says when a stack deploy replaces the server's code and how to order the deploy then (`cdk diff` first).
+  The fingerprint depends on the file's path and content, not its mode or time (checked, and pinned by the test), so
+  the packed tarball deploys the same key.
+    - Rejected: letting the adopter pass the server's `code` or a pipeline-owned S3 location (the issue's option 2).
+      It cannot be the default: the first synth and deploy run before any pipeline has a bucket or a zip, so the
+      placeholder stays for every adopter who does not opt in, and the pin is needed anyway. It also adds a public
+      prop and a second deploy order to document. An adopter who wants it can already override the `Server`'s `Code`
+      through `sssbApp.server`; it can be added later without breaking anyone.
+    - Rejected: a custom asset hash, so the key never depends on the bytes. CDK hashes a custom hash again
+      (`AssetStaging.calculateSourceHash`), so the key would change once, on the very upgrade that introduced it, which
+      is the outage the issue describes.
+- **`rds.force_ssl` is set by a `ParameterGroup` the construct creates itself (`DbParameters`) and passes as the
+  cluster's `parameterGroup`, with the cluster's removal policy.** The cluster's logical id is unchanged. With the
+  cluster's `parameters` prop CDK creates the group itself but leaves it `Delete` in production, where the cluster is
+  `Retain`: deleting a production stack would then try to delete a group the kept cluster still uses. Being retained in
+  production puts its logical id into the stateful snapshot for the production shapes, hence the `minor`.
+    - Rejected: also adding `AWS::RDS::DBClusterParameterGroup` to the snapshot's stateful types, which would pin it on
+      the staging shapes too. Replacing the group loses no data; the production entry follows from its removal policy,
+      as the snapshot's rule already says.
+- **What AWS says about the upgrade, read 2026-12-15:** Aurora PostgreSQL 16 defaults `rds.force_ssl` to 0 and 17 and
+  later to 1 ("Security with Amazon Aurora PostgreSQL"). CloudFormation lists `DBClusterParameterGroupName` as "No
+  interruption" but warns the instances might need a reboot, with an outage while they restart; AWS's parameter group
+  guide says to reboot the instances after a cluster's group changes. Neither page says whether `rds.force_ssl` itself is
+  applied without the reboot, so the runbook and changeset tell operators to reboot the writer deliberately. AWS's Data
+  API pages do not say how the Data API connects to the cluster; that it serves Aurora PostgreSQL 17, whose default
+  forces TLS, suggests it is unaffected, and the `db-tls` row now asks for that proof on `data-api` too.

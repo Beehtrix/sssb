@@ -27,7 +27,9 @@
    any step below ships new code: the server's environment comes from the stack and its code from this pipeline, and a
    new release's code may need a setting only its stack sets. A release that needs this order says so in its notes
    (0.10.0's pg TLS: new code under the old stack's environment verifies the database's certificate against Node's own
-   roots and every connection fails).
+   roots and every connection fails). Run `cdk diff` first: a stack deploy leaves the server's live code alone unless it
+   lists a change to the `Server` function's `Code` (next section). When it does, build and upload first (steps 1
+   and 2), deploy the stack, then run steps 3 and 4 at once.
 1. ⛔ Pipeline builds `pnpm build` (real mode env), zips the app's `.next/standalone` + static assets
    (build outputs live under the app — `apps/showcase/` today). Monorepo caveat: Next nests the
    standalone output under the app's path relative to the workspace root, so `server.js` is NOT at the
@@ -45,6 +47,44 @@
 6. Record cold-start p50/p95 after the FIRST staging deploy in `docs/build-notes.md`, and size the
    function from the measurement rather than from a guess. It is not a cutover row — nothing is gated on
    it — but it is the number every later performance question starts from.
+
+## When a stack deploy replaces the server's code
+
+`SssbApp` creates the server function with a placeholder (a `run.sh` that runs `node server.js`, with no `server.js`
+beside it), and step 4 replaces it with the app's build. CloudFormation sees only the template's `Code`, so a stack
+deploy puts the placeholder back on the live function whenever that property changes, and every request then fails
+until step 4 runs again. The property is the placeholder's S3 location: the CDK bootstrap bucket, and a key that is the
+fingerprint of the placeholder's files. So it changes when:
+
+- a release changes the placeholder. SSSB pins its fingerprint (`packages/cdk/release-snapshots/server-placeholder.json`),
+  so that release says so in its notes, as an operator action;
+- your stack changes the server's `Code` itself (an escape hatch on `sssbApp.server`), or the bootstrap bucket it
+  names (another qualifier or synthesizer);
+- an `aws-cdk-lib` upgrade fingerprints assets differently.
+
+`cdk diff` shows each case as a change to the `Server` function's `Code`. Order the deploy as step 0 says, or, if a stack
+deploy already put the placeholder back, run step 4 with the zip you last shipped.
+
+## Upgrading a deployed stack: the database refuses connections without TLS
+
+From the release that added it (safeinsights/sssb#207), `SssbApp` gives the Aurora cluster a cluster parameter group of
+its own (`DbParameters…`) with `rds.force_ssl` set to 1, on both transports. A new cluster refuses a connection without
+TLS from the start. On a cluster that already exists:
+
+1. `cdk deploy` attaches the group. CloudFormation lists the change as "No interruption", and the cluster keeps serving.
+2. The setting applies once the instances are rebooted: AWS's guide says to reboot the cluster's instances after its
+   cluster parameter group changes ("Overview of parameter groups", Aurora User Guide), and CloudFormation warns that
+   the instances might need a reboot, with an outage while they restart (`AWS::RDS::DBCluster`,
+   `DBClusterParameterGroupName`). `aws rds describe-db-clusters` shows `DBClusterParameterGroupStatus` as
+   `pending-reboot` on the writer until then. Reboot the writer in a quiet window (`aws rds reboot-db-instance`): the
+   database is unavailable while it restarts. A deployment that skips this gets the setting at the instance's next
+   restart (maintenance or a patch), so do it deliberately rather than leave it to that.
+3. Before the reboot, move every other client of the cluster (a `psql` from a bastion, a tool, another service) to
+   TLS: after it, a client without TLS is refused. SSSB's own Lambdas already connect with TLS on `pg`.
+4. Prove it with the `db-tls` row of the cutover checklist.
+
+Aurora PostgreSQL 16, the engine `SssbApp` deploys, defaults `rds.force_ssl` to 0; versions 17 and later default it
+to 1 (Aurora's guide, "Security with Amazon Aurora PostgreSQL").
 
 ## Teardown
 
