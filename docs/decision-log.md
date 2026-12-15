@@ -15865,6 +15865,7 @@ an org from the request judged a team's admin as an admin of any team they named
   as low: `noteSessionOrg` is not fenced to tests (filed as safeinsights/sssb#782), and a slug that is another org's
   id is refused only once that org's row has been read in the process. Refusing every uuid-shaped slug instead would
   throw in `canInActiveOrg` for an org whose slug is one, a page's 500 for its members.
+
 ## A release rehearsal that did not run is never green, and a release page publishes only the tag's text (2026-12-14, `ci/release-honesty`)
 
 safeinsights/sssb#591, #549 and #753.
