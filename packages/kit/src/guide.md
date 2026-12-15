@@ -704,7 +704,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   the subject and the link's label for email, `smsKey` for SMS), in the catalog's `appNotifications` namespace. The label is `kind<Name>`, the kind in
   PascalCase (`ticket.assigned` is `kindTicketAssigned`; `kindLabelKey`, `@sssb/kit/core/notifications`, derives it as
   the grid does). The conformance suite's `notification-copy` check reads the copy's keys by calling it with a stand-in
-  payload, whose every field reads as the text `sample` and compares equal to nothing (a method called on it returns it
+  payload, whose every field reads as the text `sample` and is strictly equal to no string or number (a method called on it returns it
   again, which is truthy), so name the keys without reading the payload: a copy that picks a key by a value
   (`p.status === 'failed'`) is checked for the branch the stand-in takes, the other branches are your own tests', and a
   key built from a value (`` `title${p.status}` ``) is asked for as `titlesample`. A copy that throws for it fails the
