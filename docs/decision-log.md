@@ -15836,3 +15836,17 @@ an org from the request judged a team's admin as an admin of any team they named
 - **A minor, Action required,** though no signature changed: an adopter whose route resolves the org id with its own
   query, or whose tests call `authorize` with an org that is not the test user's `orgSlug` (as the showcase's did), is
   refused after upgrading.
+- **After review (Fable, round 1).** Both apps' route tests mock the kit's lookups, so no row was noted and every
+  route answered 403: an adopter's route tests, which the generated app's teach, would do the same. A new published
+  subpath, `@sssb/kit/testing/session-org` (`noteSessionOrg`), notes the row a mocked lookup stands for. Rejected:
+  accepting an id no lookup has read (the attack's id is often one this process never read, so that would refuse only
+  by luck), and detecting a test runner in the kit. App code could call the helper; doing so states a row no database
+  checked, as a cast to `OrgIdentity` would, which is outside ADR-0012's threat model.
+    - **Accepted as a limit:** a route that writes the request into the session's own user
+      (`user.orgSlug = body.orgId`, `Object.assign(user, body)`) is judged by what it wrote, as the scan already says of
+      a write through a property for the actor (#364). Freezing the `AuthUser` the auth port hands out would close it;
+      filed as safeinsights/sssb#773, since it changes the port's output for every adapter.
+    - A slug that is also another org's row id (a slug is free text) no longer passes as the slug when that row has
+      been read. The scan now reads a callback in the org's data flow (`orgs.find((o) => …)`, a `withTenant`
+      callback) with its parameters bound to nothing of the request, judges the org before a later spread
+      (`authorize(user, org, ...rest)`), and stops after ACTOR_STEPS functions read for one org.

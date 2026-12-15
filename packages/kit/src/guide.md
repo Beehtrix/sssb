@@ -319,7 +319,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   is refused with a 403 when it runs: another org's slug or id, and an id you read with a query of your own. The check
   fails an org taken from the request (a body, a path segment, the query string, an id looked up for a slug the body
   names). To act in another org a person switches to it, and a person who must be judged in an org their session is
-  not in (a token bound to it) is built with `abilityActorFromCredential`, which reads their standing there.
+  not in (a token bound to it) is built with `abilityActorFromCredential`, which reads their standing there. A unit
+  test that mocks those lookups tells the kit which row the session's org is with `noteSessionOrg` from
+  `@sssb/kit/testing/session-org`, passing the ids the mocks answer; never call it outside a test.
 - A route a person may call with a token of your own in a header (a command-line tool's personal API token) as well as
   with the session resolves the caller with `requirePersonCaller(request, verifier)` from
   `@sssb/kit/server-lib/person-caller`, inside `withPortErrors`, and authorizes its `actor`:
