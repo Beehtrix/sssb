@@ -16400,6 +16400,7 @@ a later pglite major joins the range only once tested.
   and RLS proofs run on real Postgres in `pnpm test:contract` (16 on CI) for every app, which is the gate on anything
   version-specific, and a feature newer than 16 that a migration used would fail there. An app that wants its dev
   engine nearer production stays on 0.5.
+
 ## The RLS coverage check reads SECURITY DEFINER functions (2026-12-15, `fix/rls-coverage-security-definer`)
 
 safeinsights/sssb#538: a `SECURITY DEFINER` function `app_user` may execute runs as its owner, past every policy and
