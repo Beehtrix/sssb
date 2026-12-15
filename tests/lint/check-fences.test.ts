@@ -119,7 +119,7 @@ describe('an app config that composes the preset with blocks of its own', () => 
         let warnings: unknown[][]
         try {
             problems = await problemsOf(scratchApp('', { 'src/lib/eslint.config.mjs': 'export default []\n' }))
-            warnings = warn.mock.calls.filter(([, type]) => type === 'ESLintEmptyConfigWarning')
+            warnings = warn.mock.calls.filter((call: unknown[]) => call[1] === 'ESLintEmptyConfigWarning')
         } finally {
             warn.mockRestore()
         }

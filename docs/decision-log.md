@@ -15793,3 +15793,46 @@ safeinsights/sssb#767 and #768. An app reported a miss on Back with the engine's
   the app's motion covers.
 - **Sizes.** The showcase's demo 1,161,552 of 1,194,000 (was 1,159,982, +1,570); the starter's 970,343 of 1,070,000,
   unchanged (it has no tours). Both budgets stand.
+
+## Test and build output: each source fixed where it is made (2026-12-14, `chore/quiet-test-output`)
+
+A green CI unit run printed about 480 lines no test labels, and `pnpm jscpd` about 1,960 (safeinsights/sssb#718). Each
+source is fixed where it is made, never by a blanket filter: the test that causes output keeps it, and what a release or
+a deployment prints is unchanged unless it said nothing anyone acts on.
+
+- **`claude plugin validate`'s Advice block is no finding** (safeinsights/sssb#368, #639, #729): `plugin.test.ts` counts
+  a `❯` line only under a heading that is not `Advice`, and its rule is held by cases on fixed output, which run where
+  no `claude` binary is (CI).
+    - **The README does not take the install line the advice asks for** (`/plugin install sssb --marketplace
+safeinsights/sssb`). That line installs the plugin at the marketplace's default branch, unpinned, while
+      `docs/adopting.md` installs it at the commit the workspace's `.claude/settings.json` pins, which `sssb pin` moves
+      with each release and `sssb doctor` compares with the kit's stamp. Rejected: adding it, which would hand a reader
+      a plugin out of step with their kit.
+- **`scripts/release.mjs`'s `prepare` takes `changesetOutput`**: fd 2 in a release, as before; the tests pass `'pipe'`,
+  so Changesets' banner and pre mode's notice stay in the test, and a failure's error still carries them. Rejected:
+  quieting `changeset version` everywhere, which would change what a release's log says.
+- **`SssbApp` bundles the migrator with esbuild's `logLevel` at `warning`.** Its default printed the bundle's path, size
+  and time on every synth, three lines per stack that no check reads; warnings and errors still print. CDK's own
+  "Bundling asset" line, which it writes itself and offers no switch for, is kept by `sssb-app.test.js`'s hooks, which
+  take that one line and pass any other through, and one test asserts it. Rejected: a construct prop or environment
+  variable to quiet the bundling for tests alone.
+- **The scheduled tick's Lambda logs through a `log` it is handed**, `console.log` by default: it imports `console` from
+  `node:console`, which Vitest's capture does not see, so its retry lines reached the unit log unlabelled.
+- **Tests that wrote to the process directly now capture and assert it**: `runNpm`'s pass-through (`release.test.ts`),
+  ESLint's empty-config process warning (`check-fences.test.ts`, which now reads it as the proof that ESLint met the
+  empty config).
+- **The DOM tests load no frame and no page from a URL.** happy-dom refuses to load a frame with no `src` (about:blank)
+  and logs the refusal outside any test, so the test frames carry `srcdoc=""`; and a `target="_blank"` link the tour
+  driver presses opened a page that fetched `http://localhost:3000/elsewhere`, a request to whatever a developer runs
+  there, which `driver.test.ts` stops with happy-dom's `disableChildPageNavigation` around the press.
+- **The root `package.json` is `"type": "module"`**, as the generated workspace's is: Vite warned, on every Vitest run,
+  that `vitest.config.ts` was ESM loaded as CommonJS. Nothing at the root is CommonJS.
+- **jscpd reports with `console`, not `consoleFull`**, here and in the workspace `@sssb/create` writes: the clone's two
+  places and the summary, without both copies' code on every run, passing or not (1,960 lines to 192 here).
+    - Rejected: `threshold` alone (the `silent` reporter), which would hide where a duplication is until it fails.
+- **Left, and filed:** the apps' `vite.demo.config.ts` warning (the apps are CommonJS-typed packages, and their configs
+  use `__dirname`), Rolldown's `IMPORT_IS_UNDEFINED` for the seam's optional exports the kit reads through a namespace,
+  Turbopack's whole-project trace from `adapters/fake/data-dir.ts` (which the build notes of 2026-11-27 already name),
+  and pnpm's "v10 installation layout" warning in every CI job. **Left as intended:** the fake-adapter banner of an
+  `E2E_BUILD` build (a safety warning, once per build worker), `sssb doctor`'s and `sssb check-e2e`'s labelled lines,
+  and the coverage summary.
