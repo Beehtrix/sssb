@@ -142,10 +142,12 @@ function recordingAuth() {
     const accounts = new Map<string, Account>()
     const failures = { removeFromOrgs: 0, listMembers: 0 }
     // How long each of step 3's provider calls takes, in milliseconds, and the most of them in flight at once.
-    const step3 = { delayMs: 0, inFlight: 0, mostInFlight: 0 }
+    // `onCall` runs as each call starts: a test that drives the run's clock itself moves it there.
+    const step3 = { delayMs: 0, inFlight: 0, mostInFlight: 0, onCall: null as (() => void) | null }
     const slow = async <T>(fn: () => T): Promise<T> => {
         step3.inFlight += 1
         step3.mostInFlight = Math.max(step3.mostInFlight, step3.inFlight)
+        step3.onCall?.()
         try {
             if (step3.delayMs > 0) await new Promise((resolve) => setTimeout(resolve, step3.delayMs))
             return fn()
@@ -1313,16 +1315,23 @@ describe('runPersonalDataRequest', () => {
             const email = `p${counter}@example.test`
             const teams = ['annex', 'depot', ...extra, 'steward']
             const revoked = () => auth.calls.filter((call) => call.startsWith('revoke:'))
-            auth.step3.delayMs = 20
+            // The run's deadline is read from `Date.now()`, so the test moves that clock itself: each of step 3's calls
+            // adds 20 ms to it as it starts, and a run has 100 ms. Real time never reaches it, however loaded the machine
+            // (safeinsights/sssb#547).
+            let clock = Date.now()
+            const stub = vi.spyOn(Date, 'now').mockImplementation(() => clock)
+            auth.step3.onCall = () => {
+                clock += 20
+            }
             let when = T0
             const perRun: number[] = []
-            for (let run = 0; run < 12; run += 1) {
+            for (let run = 0; run < 24; run += 1) {
                 const before = revoked().length
                 const outcome = await runPersonalDataRequest(
                     port,
                     harbor,
                     request.id,
-                    { ...deps(zero), eraseDeadline: Date.now() + 100 },
+                    { ...deps(zero), eraseDeadline: clock + 100 },
                     when,
                 )
                 perRun.push(revoked().length - before)
@@ -1343,13 +1352,15 @@ describe('runPersonalDataRequest', () => {
             expect(await dockets(person)).toHaveLength(0)
             expect(await reread(request.id)).toMatchObject({ state: 'settling', step3Done: null })
             // The settle pass asks every team again, and ends with nothing of step 3 kept on the row.
-            auth.step3.delayMs = 0
+            auth.step3.onCall = null
+            stub.mockRestore()
             const firstPass = revoked().length
             const settle = new Date(when.getTime() + PERSONAL_DATA_SETTLE_MS)
             expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), settle)).outcome).toBe('done')
             expect(revoked().slice(firstPass).sort()).toEqual(teams.map((team) => `revoke:${email}@${team}`).sort())
             expect(await reread(request.id)).toMatchObject({ state: 'done', step3Done: null })
         } finally {
+            vi.mocked(Date.now).mockRestore?.()
             await db
                 .deleteFrom('organizations')
                 .where(

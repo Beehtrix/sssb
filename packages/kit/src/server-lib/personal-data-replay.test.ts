@@ -252,12 +252,12 @@ function watched(world: World, onQuery: (sql: string) => void): DbPort {
  * `world`'s database through a Kysely handle whose first `count` writes of a `-replayed` event throw, as a connection
  * lost on that write would: inside its transaction, so whatever else that transaction wrote is rolled back with it.
  */
-function failingReplayedEvents(world: World, count: number): DbPort {
+function failingReplayedEvents(world: World, count: number, verb = 'personal-data.erasure-replayed'): DbPort {
     let left = count
     const db = new Kysely<DB>({ dialect: new PGliteDialect(world.client) }).withPlugin({
         transformQuery(args) {
             const write = args.node.kind === 'InsertQueryNode' ? JSON.stringify(args.node) : ''
-            if (left > 0 && write.includes('personal-data.erasure-replayed')) {
+            if (left > 0 && write.includes(verb)) {
                 left -= 1
                 throw new Error('connection reset')
             }
@@ -3229,5 +3229,69 @@ describe('a slow erasure leaves the rest of the tick its windows (safeinsights/s
         expect(result.erasureReplay).toMatchObject({ failed: 0, stoppedBy: null })
         expect(result.exports).toMatchObject({ ran: 1, failed: 0 })
         expect(await getPersonalDataRequest(world.port, harbor, copy.id)).toMatchObject({ state: 'done' })
+    })
+})
+
+// The replay reopens a request with its `-requested` event in one transaction (safeinsights/sssb#683): one whose event
+// fails leaves no request, and a later tick reopens it with the event, as the replay's. Before, the run took the reopened
+// request without it for one an operator had started.
+describe("the replay's reopening commits with its event", () => {
+    const requestedOf = (world: World, requestId: string) =>
+        world.db
+            .selectFrom('audit_events')
+            .select(['actor_user_id', 'detail'])
+            .where('subject_id', '=', requestId)
+            .where('action', '=', 'personal-data.erasure-requested')
+            .execute()
+
+    it('a reopening to run again', async () => {
+        const original = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth } = provider()
+        accounts.set('fixture-gone-683', { id: 'fixture-gone-683', name: 'Gone', emails: ['r683@example.test'] })
+        await givePersonRows(original, 'fixture-gone-683', 'r683@example.test')
+        const backup = await original.client.dumpDataDir('none')
+        const { request } = await eraseFully(depsOf(original, auth, log), 'fixture-gone-683', 0)
+
+        const restored = await restore(backup)
+        const port = failingReplayedEvents(restored, 1, 'personal-data.erasure-requested')
+        const deps = { erasureLog: log, inventory: personalData, auth: nobody }
+        expect(await runErasureReplay(port, at(DAY_MS), deps)).toMatchObject({ reopened: 0, failed: 1 })
+        expect(await getPersonalDataRequest(restored.port, harbor, request.id)).toBeNull()
+        expect(await requestedOf(restored, request.id)).toEqual([])
+
+        expect(await runErasureReplay(port, at(DAY_MS + 60_000), deps)).toMatchObject({ reopened: 1, failed: 0 })
+        expect(await getPersonalDataRequest(restored.port, harbor, request.id)).toMatchObject({
+            state: 'running',
+            requestedBy: ERASURE_REPLAY_ACTOR,
+        })
+        expect(await requestedOf(restored, request.id)).toMatchObject([
+            { actor_user_id: ERASURE_REPLAY_ACTOR, detail: { by: 'replay', matched: true } },
+        ])
+    })
+
+    it('a reopening closed at once, its person never held', async () => {
+        const original = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth } = provider()
+        const backup = await original.client.dumpDataDir('none')
+        accounts.set('fixture-gone-684', { id: 'fixture-gone-684', name: 'Gone', emails: ['r684@example.test'] })
+        await givePersonRows(original, 'fixture-gone-684', 'r684@example.test')
+        const { request } = await eraseFully(depsOf(original, auth, log), 'fixture-gone-684', 0)
+
+        const restored = await restore(backup)
+        const port = failingReplayedEvents(restored, 1, 'personal-data.erasure-requested')
+        const deps = { erasureLog: log, inventory: personalData, auth: nobody }
+        expect(await runErasureReplay(port, at(DAY_MS), deps)).toMatchObject({ reconciled: 0, failed: 1 })
+        expect(await getPersonalDataRequest(restored.port, harbor, request.id)).toBeNull()
+        expect(await requestedOf(restored, request.id)).toEqual([])
+
+        expect(await runErasureReplay(port, at(DAY_MS + 60_000), deps)).toMatchObject({ reconciled: 1, failed: 0 })
+        expect((await getPersonalDataRequest(restored.port, harbor, request.id))?.state).toBe('done')
+        expect(await requestedOf(restored, request.id)).toMatchObject([
+            { actor_user_id: ERASURE_REPLAY_ACTOR, detail: { by: 'replay', matched: false } },
+        ])
     })
 })
