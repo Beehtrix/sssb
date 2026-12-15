@@ -12,7 +12,12 @@ import { makeTestTmpDir } from '../testing/tmp-dir'
 const SIGNED = { dkimPass: ['example.test'] }
 const ADA = 'ada.keeper@example.test' // seed admin of the `depot` org (tenant `harbor`)
 const SLUG = 'claimed'
-const TO = formatInboundRecipient('depot', SLUG, DEMO_INBOUND_DOMAIN)
+const TO = formatInboundRecipient({
+    tenantSlug: 'harbor',
+    orgSlug: 'depot',
+    handler: SLUG,
+    domain: DEMO_INBOUND_DOMAIN,
+})
 
 const rival = vi.hoisted(() => ({
     before: null as null | ((tenantId: string, id: string) => Promise<void>),
@@ -201,7 +206,12 @@ describe('intakeInboundEmail: another delivery wins the claim', () => {
                 error: 'no handler: nobody-here',
             })
         }
-        const to = formatInboundRecipient('depot', 'nobody-here', DEMO_INBOUND_DOMAIN)
+        const to = formatInboundRecipient({
+            tenantSlug: 'harbor',
+            orgSlug: 'depot',
+            handler: 'nobody-here',
+            domain: DEMO_INBOUND_DOMAIN,
+        })
         const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
             to,
             from: ADA,

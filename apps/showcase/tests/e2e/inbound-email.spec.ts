@@ -31,7 +31,7 @@ test('compose inbound email → ticket appears in the queue → audit trail show
     await openSimulatorPanel(page)
     await page.getByTestId('simulator-tab-mail').click()
 
-    // 1) The demo story: an email to frontline+support@… from a known member opens a ticket.
+    // 1) The demo story: an email to northwind.frontline+support@… from a known member opens a ticket.
     await composeInbound(page, {
         from: DANA,
         org: 'frontline',

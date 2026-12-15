@@ -490,7 +490,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 197 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 177 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 179 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -568,7 +568,7 @@ a lint fence enforces the direction. Each module there is the app-side half of o
 | `preset-operations.ts`                        | server halves of your own preset operation kinds (`/sssb:new-preset-operation`)                                     | `{}`                                                |
 | `tours.ts`                                    | scripted Simulator walkthroughs of your product                                                                     | `tours = []` (no Tours tab)                         |
 | `notifications.ts`, `webhooks.ts`, `audit.ts` | your event vocabularies                                                                                             | `[] as const` / `never`                             |
-| `inbound-email.ts`                            | your `<org>+<slug>@domain` email handlers                                                                           | `{}`                                                |
+| `inbound-email.ts`                            | your `<tenant>.<org>+<slug>@domain` email handlers                                                                  | `{}`                                                |
 | `assistant.ts`                                | your LLM tools + system prompt                                                                                      | omit the module and its route                       |
 | `messages.ts`                                 | your i18n namespaces + catalog loader (partitioned)                                                                 | (every app registers some)                          |
 | `identity.ts`                                 | `APP_SLUG`, re-exported from the app's app config; optionally `themeTokens` ("The deployment's theme")              | (every app registers it)                            |
@@ -822,7 +822,12 @@ the tenant for the transaction; each tenant table's policy compares the row's `t
       applies its own policies. A table of yours is held to that once a migration grants `app_user` access to it,
       whether or not you wrote proofs for it. A policy that isolates another way is named, with its reason, in
       `rlsPolicyExceptions` beside `appRlsProofs` (`RlsPolicyExceptions` from `@sssb/kit/db/rls-proofs`), and is then
-      held only to reading the setting: its proof is yours.
+      held only to reading the setting: its proof is yours. Every `SECURITY DEFINER` function or procedure `app_user`
+      may execute fails too, since it runs as its owner, past all of that, and so does one Postgres calls without
+      asking (under an aggregate, a type or an operator family) and an invoker function whose settings carry
+      `SET role`: revoke its EXECUTE from PUBLIC where that closes it, or name it, with its reason, in
+      `rlsDefinerExceptions` (`RlsDefinerExceptions`) and prove it. SSSB's own eraser passes, and one
+      `createPersonEraser` writes passes once `provePersonEraser` proves it.
     - **SSSB's proofs** show its own tables isolate, by reading and writing across two tenants.
     - **Your proofs** (`apps/<app>/src/app-config/db/rls-proofs.ts`, a section per table) are the only thing that shows
       your tables isolate. A table without one is covered, not proven.
@@ -1412,6 +1417,13 @@ a fixed org source, every user the provider signs in is placed in your home org.
 the session's org alone (`orgIdForSlug(db, tenantId, user.orgSlug)` and a query) shows it to all of them. Authorize every
 org-scoped read, as the starter's `apps/starter/src/app/api/items/route.ts` GET does (`authorize(user, orgId, 'read', …)`),
 and check yours before you switch to a fixed org source.
+
+**The org a route authorizes in is the session's, resolved by the kit on each request.** `authorize` accepts the
+session's org slug, or the id `orgIdForSlug` read for it after `tenantIdForSlug` read the session's tenant, both on
+the request in hand: an id from a query of your own, or from a lookup cached across requests, is refused once the
+process holds no such read, which on a fresh server instance means every person (the guide's "Authorization" section).
+A route test that mocks the two lookups says which row they stand for with `noteSessionOrg` from
+`@sssb/kit/testing/session-org`.
 
 **An identity-provider instance shared with another product admits all its users.** Everyone who can sign in to the
 instance is a signed-in person of your app. With a fixed org source, each of them is placed in your home org with the
