@@ -2689,7 +2689,7 @@ describe('an erasure of a person the identity provider does not hold', () => {
     it("is refused for an active member's address the lookup misses, and not for a pending invitee's", async () => {
         expect(auth.accounts.has('fixture-crew')).toBe(false)
         await expect(eraseWithout(['fixture-crew@example.test'])).rejects.toBeInstanceOf(PreconditionFailedError)
-        auth.roster['annex']!.push({ ...member('fixture-pending-400', 'member'), status: 'pending' })
+        auth.roster['annex']!.push({ ...member('fixture-pending-400', 'member'), status: 'invited' })
         const { created } = await eraseWithout(['fixture-pending-400@example.test'])
         expect(created).toBe(true)
     })
