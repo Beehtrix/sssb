@@ -3,42 +3,46 @@
  * lint-enforced): no framework, no node builtins. The SAME parser runs on the server intake AND inside
  * the file:// static-demo twin, so an inbound-email demo works with no server at all.
  *
- * ## Address scheme — plus (sub-addressing) convention: `<org-slug>+<handler>@<domain>`
+ * ## Address scheme — plus (sub-addressing) convention: `<tenant-slug>.<org-slug>+<handler>@<domain>`
  *
- * e.g. `sales+support@mg.example.com`. The base local part is the ORG slug, the `+tag` is the HANDLER
- * slug. Chosen over the subdomain form (`support@sales.example.com`) because it needs a SINGLE Mailgun
- * domain and a SINGLE catch-all route — no per-org DNS/MX. The plus sign is RFC-5321-valid in a local
- * part and Mailgun routes match it with a regex (`match_recipient(".*\\+.*@domain")`); the classic
- * client-side worry that a mail client strips `+tag` only bites addresses a HUMAN types as their own
- * From/To — this is an intake address the app HANDS OUT for the world to send to, so stripping never
- * applies. See the decision log.
+ * e.g. `acme.sales+support@mg.example.com`. The base local part names the TENANT and the ORG, joined by a dot (no
+ * slug holds one), and the `+tag` names the HANDLER. Chosen over the subdomain form (`support@sales.example.com`)
+ * because it needs a SINGLE mail domain and a SINGLE catch-all route — no per-org or per-tenant DNS/MX. The plus sign
+ * and the dot are RFC-5321-valid in a local part, and a Mailgun route matches the address with a regex
+ * (`match_recipient(".*\\+.*@domain")`, or a catch-all on the domain); the classic client-side worry that a mail
+ * client strips `+tag` only bites addresses a HUMAN types as their own From/To — this is an intake address the app
+ * HANDS OUT for the world to send to, so stripping never applies. See the decision log.
+ *
+ * The single-tenant shape, `<org-slug>+<handler>@<domain>` (no tenant part), is still read: it names the deployment's
+ * only tenant, and nothing while the deployment has two or more (safeinsights/sssb#211).
  *
  * ## Org resolution
  *
- * The address names only the org slug (no tenant). Org slugs are unique per tenant in the schema, so a
- * caller resolves the org GLOBALLY by slug (unique across the seed) which yields the tenant too; an
- * ambiguous slug across tenants can't be disambiguated from the address alone and is treated as
- * unresolved. A real MULTI-domain instance maps the recipient DOMAIN to the tenant first — documented
- * as the single-domain simplification in the decision log. This module owns only the pure PARSE; the
- * DB resolution lives in packages/kit/src/inbound-email/intake.ts.
+ * A team's slug is unique only within its tenant, so the tenant comes from the address, never from the slug: the
+ * address's tenant part, or the deployment's one tenant for the single-tenant shape. The slug is then looked up in
+ * that tenant alone, so another tenant's teams can neither receive the mail nor make it ambiguous. This module owns
+ * only the pure PARSE; the DB resolution is `resolveInboundOrg` (packages/kit/src/db/inbound-email.ts), called by
+ * the intake (packages/kit/src/inbound-email/intake.ts).
  */
 
 /**
  * The fake-world display domain the Simulator "compose inbound" flow and the static twin build intake
- * addresses under (`sales+support@inbound.example.test`). It is a SIMULATED-WORLD value, not a
+ * addresses under (`acme.sales+support@inbound.example.test`). It is a SIMULATED-WORLD value, not a
  * deployment parameter — the real inbound domain is Mailgun's (`config/params.ts` mailgun.domain), and
  * the real webhook only ever PARSES the domain a message arrives on, never constructs one. Matches the
  * seed's `@example.test` person convention.
  */
 export const DEMO_INBOUND_DOMAIN = 'inbound.example.test'
 
-/** A parsed recipient: which org's which handler the message is addressed to. */
+/** A parsed recipient: which tenant's org's handler the message is addressed to. */
 export interface InboundRecipient {
+    /** The tenant the address names; null for the single-tenant shape, which names the deployment's only tenant. */
+    tenantSlug: string | null
     orgSlug: string
     handler: string
 }
 
-/** Slug shape shared by org slugs and handler slugs: lowercase alnum, internal hyphens. */
+/** Slug shape shared by tenant, org and handler slugs: lowercase alnum, internal hyphens (never a dot or a plus). */
 const SLUG = /^[a-z0-9]+(?:-[a-z0-9]+)*$/
 
 /**
@@ -92,10 +96,11 @@ export function normalizeEmailAddress(raw: string): string {
 }
 
 /**
- * Parse a recipient address into `{ orgSlug, handler }`, or null when it doesn't fit the scheme. The
- * local part must be `<org-slug>+<handler>`; both halves must be non-empty slugs. Everything is
- * lowercased first (see normalizeEmailAddress). A recipient with no `+`, an empty half, or a
- * non-slug half returns null (→ the message is filed 'unmatched' with no handler).
+ * Parse a recipient address into `{ tenantSlug, orgSlug, handler }`, or null when it doesn't fit the scheme. The
+ * local part must be `<tenant-slug>.<org-slug>+<handler>`, or `<org-slug>+<handler>` (the single-tenant shape,
+ * `tenantSlug` null); every part must be a non-empty slug. Everything is lowercased first (see
+ * normalizeEmailAddress). A recipient with no `+`, an empty part, more than one dot before the `+`, or a non-slug part
+ * returns null (→ intake files nothing: there is no tenant to file it in).
  */
 export function parseInboundRecipient(rawRecipient: string): InboundRecipient | null {
     const address = normalizeEmailAddress(rawRecipient)
@@ -103,10 +108,14 @@ export function parseInboundRecipient(rawRecipient: string): InboundRecipient | 
     const localPart = address.slice(0, address.indexOf('@'))
     const plus = localPart.indexOf('+')
     if (plus <= 0 || plus === localPart.length - 1) return null
-    const orgSlug = localPart.slice(0, plus)
+    const base = localPart.slice(0, plus)
     const handler = localPart.slice(plus + 1)
+    const dot = base.indexOf('.')
+    const tenantSlug = dot === -1 ? null : base.slice(0, dot)
+    const orgSlug = dot === -1 ? base : base.slice(dot + 1)
+    if (tenantSlug !== null && !SLUG.test(tenantSlug)) return null
     if (!SLUG.test(orgSlug) || !SLUG.test(handler)) return null
-    return { orgSlug, handler }
+    return { tenantSlug, orgSlug, handler }
 }
 
 /**
@@ -213,9 +222,15 @@ function canonicalDomain(raw: string): string {
     return labels.length >= 2 && labels.every((label) => /^[a-z0-9-]+$/.test(label)) ? domain : ''
 }
 
-/** Build the intake address for an org+handler under a domain — the inverse of parseInboundRecipient. */
-export function formatInboundRecipient(orgSlug: string, handler: string, domain: string): string {
-    return `${orgSlug}+${handler}@${domain}`
+/**
+ * Build the intake address for a tenant's org's handler under a domain — the inverse of parseInboundRecipient. Hand
+ * out the tenant-qualified address (`tenantSlug` set): it names the same team however many tenants the deployment
+ * has. A null `tenantSlug` builds the single-tenant shape, which reaches a team only while the deployment has one
+ * tenant. A local part is at most 64 characters (RFC 5321), so long slugs make an address some senders refuse.
+ */
+export function formatInboundRecipient(recipient: InboundRecipient & { domain: string }): string {
+    const base = recipient.tenantSlug === null ? recipient.orgSlug : `${recipient.tenantSlug}.${recipient.orgSlug}`
+    return `${base}+${recipient.handler}@${recipient.domain}`
 }
 
 // Reply-chain boundaries we recognize. Deliberately conservative (see normalizeInboundBody): only the

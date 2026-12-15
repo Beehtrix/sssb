@@ -1430,8 +1430,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
 
     /**
      * Twin of intakeInboundEmail (../inbound-email/intake.ts): the world emails the app. Parse the
-     * recipient with the SAME pure core parser, resolve the org from the seed (org slugs are globally
-     * unique), then dispatch to the registered handler twin — an unregistered slug lands an 'unmatched'
+     * recipient with the SAME pure core parser, resolve the org from the seed in the tenant the address names
+     * (the single-tenant shape only in a world of one tenant, as `resolveInboundOrg`), then dispatch to the registered handler twin — an unregistered slug lands an 'unmatched'
      * row, exactly like a missing entry in the real registry. Genuine parity (pure logic), no physics
      * degrade. Audit is written for the RESOLVED org/actor (not the signed-in viewpoint), so inbound
      * mail into a team you're not looking at is still attributed correctly.
@@ -1443,9 +1443,17 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     /** composeInbound's body: answers what the handler twin created (`subjectId`, when it created
      *  something), or null when no row was filed at all — an address naming no team. */
     function intakeInbound(input: InboundComposeInput): { subjectId?: string } | null {
-        const to = formatInboundRecipient(input.orgSlug, input.handler, DEMO_INBOUND_DOMAIN)
+        const to = formatInboundRecipient({
+            tenantSlug: input.tenantSlug,
+            orgSlug: input.orgSlug,
+            handler: input.handler,
+            domain: DEMO_INBOUND_DOMAIN,
+        })
         const parsed = parseInboundRecipient(to)
-        const seedOrg = parsed ? organizations.find((o) => o.slug === parsed.orgSlug) : null
+        const tenantSlug = parsed?.tenantSlug ?? (tenants.length === 1 ? tenants[0]!.slug : null)
+        const seedOrg = parsed
+            ? organizations.find((o) => o.tenantSlug === tenantSlug && o.slug === parsed.orgSlug)
+            : null
         if (!parsed || !seedOrg) {
             pushNotice(tSimulator('noticeInboundSent', { status: tSimulator('inboundStatus_unmatched') }))
             return null
@@ -2090,9 +2098,11 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             return inviter !== undefined && inviteInto(inviter, args.org, args.email, args.role) ? {} : false
         }) satisfies StaticPresetOperationHandler<InviteArgs>,
         inbound: ((args) => {
-            if (!findOrg(args.org)) return false
+            const org = findOrg(args.org)
+            if (!org) return false
             const filed = intakeInbound({
                 from: args.from,
+                tenantSlug: org.tenantSlug,
                 orgSlug: args.org,
                 handler: args.handler,
                 subject: args.subject,

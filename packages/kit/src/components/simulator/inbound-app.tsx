@@ -6,6 +6,7 @@ import { useState } from 'react'
 import { chipStyle } from './people-app'
 import { formatWhen } from './format-when'
 import { useDisplayTimeZone } from '../time-zone'
+import { formatInboundRecipient } from '../../core/inbound-email'
 
 /** One inbound message as the Simulator world view sees it (packages/kit/src/db/inbound-email.ts WorldInboundEmail). */
 export interface InboundEmailRow {
@@ -23,6 +24,8 @@ export interface InboundEmailRow {
 
 export interface InboundComposeInput {
     from: string
+    /** The team's tenant: an inbound address names it (`<tenant>.<org>+<handler>@`, @sssb/kit/core/inbound-email). */
+    tenantSlug: string
     orgSlug: string
     handler: string
     subject: string
@@ -72,12 +75,17 @@ export function InboundApp({ inbound, orgs, people, handlers, domain, onCompose 
 
     const effectiveFrom = from || people[0]?.email || ''
     const effectiveOrg = orgSlug || orgs[0]?.slug || ''
-    const address = effectiveOrg && handler ? `${effectiveOrg}+${handler}@${domain}` : ''
-    const canSend = Boolean(effectiveFrom && effectiveOrg && handler.trim())
+    // The world's team slugs are unique across its tenants (the seed's), so the slug picks the team and its tenant.
+    const tenantSlug = orgs.find((org) => org.slug === effectiveOrg)?.tenantSlug ?? ''
+    const address =
+        tenantSlug && effectiveOrg && handler
+            ? formatInboundRecipient({ tenantSlug, orgSlug: effectiveOrg, handler, domain })
+            : ''
+    const canSend = Boolean(effectiveFrom && tenantSlug && effectiveOrg && handler.trim())
 
     function send() {
         if (!canSend) return
-        onCompose({ from: effectiveFrom, orgSlug: effectiveOrg, handler: handler.trim(), subject, body })
+        onCompose({ from: effectiveFrom, tenantSlug, orgSlug: effectiveOrg, handler: handler.trim(), subject, body })
         setSubject('')
         setBody('')
     }

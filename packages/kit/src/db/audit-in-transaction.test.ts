@@ -405,7 +405,12 @@ describe("SSSB's own writes record their event in the same transaction", () => {
         const { fakeAuth } = await import('../adapters/fake/auth')
         const send = () =>
             intakeInboundEmail(db, fakeAuth, {
-                to: formatInboundRecipient('depot', 'nobody-home', DEMO_INBOUND_DOMAIN),
+                to: formatInboundRecipient({
+                    tenantSlug: 'harbor',
+                    orgSlug: 'depot',
+                    handler: 'nobody-home',
+                    domain: DEMO_INBOUND_DOMAIN,
+                }),
                 from: 'ada.keeper@example.test',
                 senderVerdict: null,
                 subject: 'hi',
