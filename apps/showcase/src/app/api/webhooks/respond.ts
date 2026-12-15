@@ -34,7 +34,9 @@ export function withWebhookSecret<P = Record<string, string>>(
  * signature + freshness + single-use token (verifyMailgunWebhook), then hands the parsed FormData to the
  * handler. A missing/invalid signature is the same opaque 401 as the shared-secret path; an unparseable body is
  * a 400. When the handler then throws or answers 5xx, the token is forgotten (forgetMailgunToken), so
- * Mailgun's retry of the unprocessed message is processed rather than refused as a replay. Sits under the `webhooks/` authorize()-exemption (a machine caller, not a user session — the
+ * Mailgun's retry of the unprocessed message is processed rather than refused as a replay. Intake throws only before it
+ * runs an app's handler (once it has, it answers), so the message a retry brings back is one no handler ran for; a
+ * retry that comes anyway is answered from the first delivery's row (`messageId`, ./email/route.ts). Sits under the `webhooks/` authorize()-exemption (a machine caller, not a user session — the
  * exemption's mustMatch accepts this wrapper as well as withWebhookSecret). Ships in REAL builds; keep
  * the node runtime upstream for consistency with the shared-secret wrapper (the Mailgun compare itself is the
  * pure-TS timingSafeHexEqual from core, not node:crypto).

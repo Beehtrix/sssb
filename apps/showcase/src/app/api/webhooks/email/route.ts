@@ -1,6 +1,6 @@
 import { auth, db } from '@sssb/kit/adapters/index'
 import { intakeInboundEmail } from '@sssb/kit/inbound-email/intake'
-import { mailgunSenderVerdict } from '@sssb/kit/service-auth/mailgun'
+import { mailgunMessageId, mailgunSenderVerdict } from '@sssb/kit/service-auth/mailgun'
 import { withMailgunSignature } from '../respond'
 
 /**
@@ -22,7 +22,12 @@ import { withMailgunSignature } from '../respond'
  *
  * ALWAYS 200 after verification (poison-safe): intake catches handler failures internally and records
  * them, so a verified-but-unhandleable message returns 200 and Mailgun never retries it. Only an
- * infrastructure failure inside intake propagates → a real 500 → an appropriate Mailgun retry.
+ * infrastructure failure inside intake BEFORE the handler runs propagates → a real 500 → an appropriate Mailgun retry;
+ * once the handler has been called, intake answers whatever happens next.
+ *
+ * REDELIVERY. `Message-Id` (`mailgunMessageId`) is how intake knows a message it has filed: a retry Mailgun sends
+ * anyway (a timeout, a response it never saw) is answered from the first delivery's row, `duplicate: true`, and runs
+ * no handler. A message with no `Message-Id` is filed on every delivery.
  *
  * DELIVERABILITY (bounce/complaint). A real Mailgun instance routes bounce/complaint events to a webhook
  * too; they'd enter through this same seam (a `deliverability` handler slug, or a sibling route sharing
@@ -38,6 +43,13 @@ export const POST = withMailgunSignature(async ({ form }) => {
         subject: field('subject'),
         bodyText: field('stripped-text') || field('body-plain'),
         bodyHtml: field('body-html') || null,
+        messageId: mailgunMessageId(form),
     })
-    return Response.json({ ok: true, status: outcome.status, handler: outcome.handler, id: outcome.id })
+    return Response.json({
+        ok: true,
+        status: outcome.status,
+        handler: outcome.handler,
+        id: outcome.id,
+        ...(outcome.duplicate ? { duplicate: true } : {}),
+    })
 })

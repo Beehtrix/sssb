@@ -183,6 +183,44 @@ export function mailgunSenderVerdict(
     return dkimPassDomains(ours[1], signatures)
 }
 
+/**
+ * The `Message-Id` of a message Mailgun's inbound route forwarded, read from the form it posted, for intake to tell a
+ * redelivery from a new message (`IntakeInput.messageId`, @sssb/kit/inbound-email/intake): the one `Message-Id` header
+ * in `message-headers` (the `[name, value]` pairs `mailgunSenderVerdict` reads), else the one `Message-Id` field Mailgun
+ * posts beside them. Null when neither names exactly one non-blank value, and intake then files every delivery.
+ *
+ * Not an identity: the sender writes it. It only keeps one message from running its handler twice, and a sender who
+ * reuses one has a later message to the same address taken for a redelivery (`inboundMessageKey`).
+ */
+export function mailgunMessageId(form: FormData): string | null {
+    const fields = form.getAll('message-headers')
+    const [raw] = fields
+    if (fields.length === 1 && typeof raw === 'string') {
+        let parsed: unknown = null
+        try {
+            parsed = JSON.parse(raw)
+        } catch {
+            // Unreadable headers: fall back to the field.
+        }
+        if (Array.isArray(parsed)) {
+            const ids = parsed.filter(
+                (header): header is [string, string] =>
+                    Array.isArray(header) &&
+                    typeof header[0] === 'string' &&
+                    typeof header[1] === 'string' &&
+                    header[0].trim().toLowerCase() === 'message-id',
+            )
+            if (ids.length > 1) return null
+            const id = ids[0]?.[1].trim()
+            if (id) return id
+        }
+    }
+    const posted = [...form.getAll('Message-Id'), ...form.getAll('message-id')]
+    const [only] = posted
+    if (posted.length !== 1 || typeof only !== 'string') return null
+    return only.trim() || null
+}
+
 /** The headers a message may carry once only (beside `From`), each one a signature commonly covers. */
 const REPEAT_REFUSED = [
     'subject',

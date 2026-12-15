@@ -26,6 +26,7 @@ const HEADERS = JSON.stringify([
     ['Received', 'from mail.example.test by mxa.mailgun.org'],
     ['From', 'Ada <ada@example.test>'],
     ['DKIM-Signature', 'v=1; a=rsa-sha256; d=example.test; s=s1; h=from; b=abc'],
+    ['Message-Id', '<m1@example.test>'],
 ])
 
 beforeEach(() => {
@@ -50,11 +51,28 @@ describe('the inbound email route', () => {
         expect(h.intake.mock.calls[0]![2]).toMatchObject({
             from: 'Ada <ada@example.test>',
             senderVerdict: { dkimPass: ['example.test'] },
+            messageId: '<m1@example.test>',
+        })
+        expect(await response.json()).toEqual({ ok: true, status: 'handled', handler: 'support', id: 'x' })
+    })
+
+    test('says a redelivery is one, answering 200 so Mailgun stops', async () => {
+        h.intake.mockResolvedValue({ stored: true, id: 'x', status: 'handled', handler: 'support', duplicate: true })
+        const response = await POST(
+            delivery({ recipient: 'depot+support@inbound.example.test', 'message-headers': HEADERS }),
+        )
+        expect(response.status).toBe(200)
+        expect(await response.json()).toEqual({
+            ok: true,
+            status: 'handled',
+            handler: 'support',
+            id: 'x',
+            duplicate: true,
         })
     })
 
     test('hands intake no verdict when Mailgun posted no headers, and no From when only the envelope has one', async () => {
         await POST(delivery({ recipient: 'depot+support@inbound.example.test', sender: 'ada@example.test' }))
-        expect(h.intake.mock.calls[0]![2]).toMatchObject({ from: '', senderVerdict: null })
+        expect(h.intake.mock.calls[0]![2]).toMatchObject({ from: '', senderVerdict: null, messageId: null })
     })
 })

@@ -543,7 +543,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   actor of your own, never to a person found by `ctx.claimedFrom`, which anyone can write. A provider's webhook
   signature proves only that the provider posted the message. A route that feeds intake passes the `From` header as
   `from` and the provider's verdict as `senderVerdict` (for Mailgun, `mailgunSenderVerdict(form)` from
-  `@sssb/kit/service-auth/mailgun`), never the envelope sender, which no signature covers.
+  `@sssb/kit/service-auth/mailgun`), never the envelope sender, which no signature covers. It passes the message's
+  `Message-Id` as `messageId` (for Mailgun, `mailgunMessageId(form)`), so a provider's redelivery is answered from the
+  first delivery's row and runs no handler; without one, every delivery runs the handler again. A handler runs once per
+  message, so `ctx.emailId` is the key for any side effect it must not repeat. A redelivery whose first delivery
+  recorded no outcome is filed `failed`, and a person decides whether its handler's work happened.
 - Anything granted by email address, such as a role an admin pre-authorized for an address and a person takes up when
   they sign in, is granted only when `user.emailVerified` is `true` (`AuthUser`, from `auth.getCurrentUser()` or
   `requireUser()`): an unverified address is whatever the person who signed up typed, and a provider that lets one sign

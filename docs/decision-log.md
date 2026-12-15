@@ -16070,3 +16070,50 @@ safeinsights/sssb#591, #549 and #753.
 - **#753**: the comments in `release.yml`, `.changeset/README.md` and `scripts/release.mjs` say four jobs, on pull
   requests into `main`, and name `release-dry-run-pack` for the publish dry run; `docs/runbooks/release-app.md` says
   what a skipped rehearsal shows.
+
+## A redelivered inbound email is filed once and never runs its handler twice (2026-12-15, `fix/inbound-intake-idempotent`)
+
+safeinsights/sssb#324. A provider redelivers what it thinks failed, and each delivery filed a new row and ran the
+handler again: when intake's recording failed after the handler returned, the rejection became a 503, the route forgot
+the replay token, and Mailgun's retry opened a second ticket. Decided overnight under the maintainer's standing rule;
+reversible (one nullable column and its index).
+
+- **Once the handler has been called, intake never rejects.** A failure to record the outcome is recorded as
+  `intake-threw` when it can be, and logged (`SSSB inbound email: <id> ran its handler, and its outcome could not be
+recorded (<error name>)`, the id and the error's name only, since a handler's message may name the sender) when it
+  cannot; the route answers 200. Failures before the handler still reject, so the route's token forgetting (forget on a
+  throw or a 5xx) stays right: a retry brings back only a message no handler ran for.
+- **The key is the provider's `Message-Id`, per recipient, as a digest.** `message_key` (migration 0032) is the
+  SHA-256 of the recipient intake files the message under and the trimmed `Message-Id`, unique per tenant.
+    - The recipient is in it because a provider posts one message once per address it was sent to, each with the same
+      `Message-Id`: two of a team's handlers copied on one email are two deliveries, each run once.
+    - Rejected: storing the header itself as `message_id`, as the issue proposed. It is text the sender wrote, which may
+      name their mailbox, so it would be personal data the erasure function (`sssb_erase_person`, rewritten whole in
+      0023, 0024 and 0028) must unlink, and a unique index on `(tenant_id, to_email, message_id)` would make the
+      erasure itself collide when two of a person's addresses are unlinked to one token. A digest names no one, fits
+      the index whatever its length, and survives the erasure, so a redelivery after one is still known.
+    - Rejected: a key without the recipient. It would take the second recipient's delivery for a redelivery and never
+      run its handler.
+    - The limit: the `Message-Id` is the sender's to write, so a sender who reuses one, or someone who learns one
+      before the message arrives, has the later message to the same address answered as a redelivery and not run. It
+      is a dedupe key, not an identity; the handler's `fromEmail` still rests on DKIM alone.
+- **A redelivery runs no handler, whatever the first delivery's row says.** `handled`, `unmatched` and `failed` are
+  answered as recorded, `duplicate: true` (no `subjectId`: it is not kept). A `received` row (filed, no outcome
+  recorded: the handler may have run, may still be running, or never started) is filed `failed`, audited with the new
+  cause `outcome-unknown`, for a person, and only while it is still `received`, so a first delivery that records its
+  outcome meanwhile wins, and its audit row follows. An address with no handler is recorded `unmatched` as the first
+  delivery would have, since no handler could have run.
+    - Rejected: running the handler again on a `received` row. Safe only for an idempotent handler, and SSSB cannot
+      know which handlers are; a ticket opened twice is worse than one a person reopens by hand.
+    - Rejected: waiting a while before judging a `received` row (it may still be running). The answer would be the
+      same, no second run, at the cost of holding the request open.
+- **No new idempotency field for handlers.** With a `Message-Id`, a message is one row and one run, so `ctx.emailId`
+  is already the per-message key a handler can key a side effect on (documented on `InboundContext`), as a job's
+  `ctx.firstJobId` is.
+    - Rejected: a `ctx.messageId`. It would hand handlers sender-written text to key on, the same for every recipient.
+- **A delivery with no `Message-Id` keeps today's behaviour**: filed, and its handler run, every time. Nothing can
+  tell its redelivery from a new message. The Simulator's compose and the demo presets pass none, so each composed
+  message is new.
+- **`mailgunMessageId(form)`** reads the one `Message-Id` in `message-headers` (name in any case), else the one
+  `Message-Id` field Mailgun posts beside it; two, or none, is null. The cutover row `email-inbound` now checks that a
+  live route's form carries it and that a redelivery answers `duplicate: true`.

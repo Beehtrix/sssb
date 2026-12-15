@@ -1172,6 +1172,37 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     )
     expect(afterStatus.status).toBe('handled')
 
+    // message_key (0032): unique per TENANT. The same message filed in each tenant is two rows, and neither tenant's
+    // insert can tell the other holds it; a second delivery in one tenant files nothing (intake's ON CONFLICT path),
+    // and rows with no key never collide.
+    const fileKeyed = (tenantId: string, orgId: string, messageKey: string | null) =>
+        runWithTenant(appDb, tenantId, (trx) =>
+            trx
+                .insertInto('inbound_emails')
+                .values({
+                    tenant_id: tenantId,
+                    org_id: orgId,
+                    from_email: 'ada@example.test',
+                    to_email: 'hook+proof@mail.test',
+                    subject: 'keyed',
+                    body_text: 'x',
+                    message_key: messageKey,
+                })
+                .onConflict((conflict) => conflict.columns(['tenant_id', 'message_key']).doNothing())
+                .returning('id')
+                .execute(),
+        )
+    const sharedKey = 'f'.repeat(64)
+    expect(await fileKeyed(alphaTenantId, hookOrgAlpha!.id, sharedKey)).toHaveLength(1)
+    expect(await fileKeyed(demoTenantId, hookOrgDemo!.id, sharedKey)).toHaveLength(1)
+    expect(await fileKeyed(alphaTenantId, hookOrgAlpha!.id, sharedKey)).toHaveLength(0)
+    expect(await fileKeyed(alphaTenantId, hookOrgAlpha!.id, null)).toHaveLength(1)
+    expect(await fileKeyed(alphaTenantId, hookOrgAlpha!.id, null)).toHaveLength(1)
+    const keyedInDemo = await runWithTenant(appDb, demoTenantId, (trx) =>
+        trx.selectFrom('inbound_emails').select('tenant_id').where('message_key', '=', sharedKey).execute(),
+    )
+    expect(keyedInDemo).toEqual([{ tenant_id: demoTenantId }])
+
     // ---- agreements + agreement_acceptances: TENANT-scoped RLS ----
     //
     // The access-gate worked example. Agreements are TENANT-level, NOT org-scoped (no org_id at all) —
