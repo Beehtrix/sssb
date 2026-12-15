@@ -15865,6 +15865,7 @@ an org from the request judged a team's admin as an admin of any team they named
   as low: `noteSessionOrg` is not fenced to tests (filed as safeinsights/sssb#782), and a slug that is another org's
   id is refused only once that org's row has been read in the process. Refusing every uuid-shaped slug instead would
   throw in `canInActiveOrg` for an org whose slug is one, a page's 500 for its members.
+
 ## The framework's erasure notices go out in-app whatever the declaration, and an approval is recorded with its move (2026-12-14, `fix/framework-notices-delivery`)
 
 safeinsights/sssb#568 (with its two comments) and safeinsights/sssb#644. The maintainer's standing word for overnight work:
