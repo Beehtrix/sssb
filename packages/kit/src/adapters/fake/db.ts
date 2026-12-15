@@ -8,7 +8,7 @@ import type { DbPort } from '../../ports/db'
 import { worldNow } from './clock'
 import { dataDir } from './data-dir'
 import { fakeEmail } from './email'
-import { openPglite, PGliteDialect } from './pglite-dialect'
+import { openPglite, PGliteDialect, pgliteReady } from './pglite-dialect'
 import { fakeStorage } from './storage'
 
 // Survive Next dev hot-reload: keep the single pglite instance on globalThis. The raw client is
@@ -20,14 +20,18 @@ const globalStore = globalThis as unknown as {
 
 function instance() {
     if (!globalStore.__appFakeDb) {
-        // Persisted under .data so dev data survives restarts; delete .data/pglite to reset.
-        const client = openPglite(dataDir('pglite'))
+        // Persisted under .data so dev data survives restarts; delete .data/pglite to reset. A directory another
+        // PostgreSQL major wrote fails here with what to do (`pgliteReady`).
+        const directory = dataDir('pglite')
+        const client = openPglite(directory)
         const dialect = new PGliteDialect(client)
         const db = new Kysely<DB>({ dialect })
         // Seeding is a FAKE-mode concern (real deployments migrate but never seed), so the fake
         // adapters are the natural place to hand the seeder the storage and email it needs to furnish
         // a world: an app's seeded attachments need bytes, and its opening state may include mail.
-        const ready = migrateToLatest(db).then(() => seedDb(db, { storage: fakeStorage, email: fakeEmail }))
+        const ready = pgliteReady(client, directory)
+            .then(() => migrateToLatest(db))
+            .then(() => seedDb(db, { storage: fakeStorage, email: fakeEmail }))
         globalStore.__appFakeDb = { db, ready, client, dialect }
     }
     return globalStore.__appFakeDb

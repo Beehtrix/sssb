@@ -16424,6 +16424,116 @@ fix; the shape is decided here under the standing rule. Reversible in code; the 
   world's slugs are unique across its tenants, the seed's). Presets keep naming a team by slug; their server half
   takes the tenant from the seed.
 
+## pglite is a peer over two majors, and a world another major wrote is explained (2026-12-15, `feat/pglite-peer-range`)
+
+safeinsights/sssb#328. pglite 0.6 moves the simulated world's engine to PostgreSQL 19, and cannot open a data
+directory 0.5 (PostgreSQL 18) wrote. The maintainer decided on 2026-12-15: `@sssb/kit` takes `@electric-sql/pglite`
+`^0.5.11 || ^0.6.0` as a peer, the app picks the version and moves when it chooses, a generated app starts on 0.6, and
+a later pglite major joins the range only once tested.
+
+- **A peer, not a dependency.** The kit moves it from `dependencies` to `peerDependencies` (required, not optional:
+  every app runs `pnpm dev` simulated, and the conformance suite's RLS check runs on pglite), with 0.6 in its own
+  `devDependencies` for its tests. Both apps declare `^0.6.3`, so the generator's template does. `sssb doctor` reads
+  the peer list from the kit's manifest, so it holds pglite to one copy with no change.
+    - Rejected: keeping it a dependency with the wider range. The kit's install would then pick the version, not the
+      app, and an app could not stay on 0.5 while a newer kit resolves 0.6 under it.
+- **The engine is checked when a persisted world fails to open, not before it opens.** `pgliteReady`
+  (`packages/kit/src/adapters/fake/pglite-dialect.ts`) waits for the open; when it fails, it reads the directory's
+  `PG_VERSION` and the installed engine's major, and throws `PgliteEngineMismatchError` naming the directory, both
+  majors and the fix, in place of pglite's "PGlite failed to initialize properly". A snapshot restore checks before it
+  wipes anything (`assertSnapshotEngine`), since a refusal there must leave the live world alone.
+    - Rejected: comparing the majors before every open. pglite exposes no version, and asking a throwaway in-memory
+      pglite costs an initdb: 2-6 s measured on a loaded laptop (2026-12-15, `docs/build-notes.md`), on every dev
+      server start. A failed open
+      costs nothing: pglite 0.6.3 on a directory 0.5.17 wrote fails and leaves it byte for byte as it was (measured),
+      and 0.5.17 reopens it with its rows. So the probe runs only after a failure, and the first world that opens
+      remembers its major for a later restore.
+    - Rejected: reading pglite's `package.json` and mapping its version to a PostgreSQL major. pglite's `exports` map
+      leaves the file out, so the kit would have to find it on disk from code a bundler compiles, and the table would
+      go stale with the next major.
+- **The range's floor is tested by a Vitest project of its own**, `kit-pglite-0.5`: the kit project with
+  `@electric-sql/pglite` aliased to the root's `pglite-0.5` (`npm:@electric-sql/pglite@^0.5.11`), over the suites
+  that drive pglite (the dialect's engine check, the fake db, every migration, RLS coverage, transactions). Each
+  project names the PostgreSQL major its engine must run (`PGLITE_POSTGRES_MAJOR`), so an alias that stopped applying
+  fails `pglite-engine.test.ts`.
+    - Rejected: a CI job that installs 0.5 over the lockfile. It would need an install of its own, and a local
+      `pnpm test:unit` would not run it.
+- **Dependabot sends every pglite update in a PR of its own**: it is excluded from the minor-and-patch group, since a
+  0.x minor of pglite is a new PostgreSQL major.
+- **Dev on PostgreSQL 19, production on 16: accepted.** A deployment runs Aurora 16 (ADR-0004's "Postgres 16 or later
+  is keel's minimum" section; CI's contract job runs postgres:16), and the simulated world now runs 19 by default, 18
+  on 0.5. The gap was already two engines wide (pglite 18, embedded Postgres 18.4 locally) and is one major wider. It
+  is accepted because what the simulated world proves is shape, not the server's version: the framework's migrations
+  and RLS proofs run on real Postgres in `pnpm test:contract` (16 on CI) for every app, which is the gate on anything
+  version-specific, and a feature newer than 16 that a migration used would fail there. An app that wants its dev
+  engine nearer production stays on 0.5.
+
+## The RLS coverage check reads SECURITY DEFINER functions (2026-12-15, `fix/rls-coverage-security-definer`)
+
+safeinsights/sssb#538: a `SECURITY DEFINER` function `app_user` may execute runs as its owner, past every policy and
+grant the coverage check reads, and EXECUTE goes to PUBLIC by default. Shown on pglite on 2026-12-11 (the issue), and
+again here: the fixture with a migration adding `docket_peek()`, a definer `SELECT` over `dockets` with nothing
+revoked, passed the old check and fails the new one, and passes once the migration revokes EXECUTE from PUBLIC.
+
+- **Every definer function or procedure `app_user` can reach fails.** Every schema but `information_schema` and the
+  `pg_` ones is read, as relations are.
+    - Rejected: reading only `public`. The relation half was once shown to leak through another schema.
+- **"Can reach" is read two ways.** It may EXECUTE the function: read from the ACL (PUBLIC, or a grantee `app_user` is a
+  MEMBER of, as relations are read), so a membership granted WITH INHERIT FALSE counts, which `has_function_privilege`
+  alone missed and `SET ROLE` still opens (round 1 of the review, shown on pglite). Or Postgres calls it for
+  `app_user` without checking EXECUTE, so revoking does not close it: an aggregate's support functions (checked against
+  the aggregate's owner; round 1 showed a tenant reading every tenant's rows through an aggregate over a revoked definer
+  step function), an operator family's support functions and its operators' functions (an exclusion constraint;
+  rounds 2 and 3, shown on pglite), and type, range, operator-estimator and planner support. A cast, a column default,
+  a CHECK constraint, a policy, an index expression, a view and an operator named in a query check the caller's
+  EXECUTE (each refused on pglite).
+- **A trigger's definer function passes once its EXECUTE is revoked**: a trigger fires whoever may execute its
+  function (the new test inserts as `app_user` after the revoke and sees it run), and its body is fixed by the
+  migration that attached it. An event trigger the same (shown on pglite: `app_user`'s
+  `CREATE TEMP TABLE` fired a revoked definer event-trigger function, which ran as its owner). The due hints' trigger function (migration 0022, on
+  `int-due-hints`, not in this tree) already revokes its EXECUTE, so it would pass.
+    - Rejected: passing every function that returns `trigger` without the revoke. It would put a category of definer
+      functions outside the check on an argument about how Postgres calls them, where a REVOKE costs nothing.
+- **A `SECURITY INVOKER` function is not read** (the issue's first open question), but for one whose settings carry
+  `SET role` or `session_authorization`: that one switches role as it runs, allowed because Postgres checks the switch
+  against the session user, the privileged connection (round 2, shown on pglite emptying another tenant's row), so it is
+  held as a definer one is. Any other runs as `app_user`, under the grants and policies the rest of the check holds.
+    - Rejected: holding every invoker function. Nothing they do escapes the relation half, and an app's ordinary
+      helpers would each need an entry.
+- **A function BODY that switches role is outside the check, and said so** (round 3: an invoker plpgsql body with
+  `SET LOCAL ROLE`, and `set_config('role', ...)`, each left the transaction as the owner). Inside `withTenant` any
+  statement may do that: `RESET ROLE` after `SET LOCAL ROLE app_user` returned the session's role on pglite, under a
+  superuser session and under a non-superuser owner's. So the guarantee holds for code that does not switch role, which
+  the guide now says, and a body that does is the app's own code doing what a route's statement could.
+    - Rejected: matching `role` or `set_config` in the source text of every function `app_user` reaches. It would
+      misfire on any function that mentions a role, and would still miss a dynamic `EXECUTE` of the same statement.
+- **Procedures are held the same** (the second open question): a definer procedure runs as its owner just as a
+  function does; the failure line says PROCEDURE in its REVOKE.
+- **An app names its own in `rlsDefinerExceptions`, keyed by signature**, each name as `quote_ident` writes it and the
+  argument types as `oidvectortypes` renders them (`public.audit_digest(uuid, integer)`, `"Odd.S"."Odd Name"(integer)`),
+  which is what the failure line prints. It sits beside `rlsPolicyExceptions` in the same seam module, read the same
+  way. An entry that excuses nothing, or names SSSB's eraser, fails as stale.
+    - Rejected: keying by name alone. Overloads are separate functions with separate privileges.
+- **An eraser `createPersonEraser` writes passes by its name and arguments (`public.sssb_erase_from_<table>(text,
+text[], text, text)`), and then on its proof**: coverage returns those it let through, each `provePersonEraser`
+  records the eraser it proved on the proof context (a `Symbol.for` key, so a spread of the context or a second copy of
+  the module records into the same set), and `runRlsProofs` fails, after the app's proofs, any it let through that
+  nothing proved. Probed: with the fixture's `provePersonEraser` for `docket_watches` removed, the suite fails naming
+  `sssb_erase_from_docket_watches`. An app's exception is read first, so an eraser the app proves another way (one
+  whose table `provePersonEraser` cannot seed) takes an entry instead (round 1).
+    - Rejected: comparing the function's body with what the generator writes. A database migrated under an earlier
+      SSSB keeps the body that release wrote (`person-eraser.ts` says so), and a contract database may be reused, so an
+      upgrade that changes the generator would fail a correct eraser. The proof reads its definition from the catalog
+      and its behaviour across two tenants, which is the property that matters.
+    - Rejected: a fixed list of the fixture's erasers. An app's own would each need an exception, which is the work
+      the generator exists to spare.
+- **SSSB's own definer functions are a fixed list, `FRAMEWORK_DEFINERS`, today `sssb_erase_person`**, proved by
+  SSSB's proofs. Each must be found executable, which is the definer half's shape floor (the relation half's
+  `MUST_APPEAR`).
+- **No migrate-time check.** `refuseUnordinaryAppUser` reads ownership, not the coverage check's catalog reading, and
+  a REVOKE belongs in the migration that defines the function; the conformance suite and the contract runner are where
+  coverage fails an app already.
+
 ## Outbound webhooks reach only public addresses (2026-12-15, `fix/webhook-ssrf-private-addresses`)
 
 safeinsights/sssb#330. Corrects "SSRF posture: accept-with-note at template level" (2026-07-23), whose reason was false
@@ -16476,3 +16586,69 @@ back as a map of what it reaches.
   and connect to any port (mail, shell, IRC).
 - **A cutover row, `webhook-egress`,** holds the proof that the deployed server refuses an internal address, a
   rebinding name and a redirect, and still reaches a public receiver over verified TLS.
+
+## The whole-branch review of `int-p2-noise` (2026-12-15, `fix/p2-noise-branch-review`)
+
+Four Fable reviewers read the whole branch against `main` (security; correctness across slices; the adopter surface;
+tests and noise). None found a HIGH. What was fixed, and the calls made:
+
+- **A session's org id is checked against the latest read of its slug** (`packages/kit/src/db/session-org.ts`). The
+  noted facts were keyed by org id and never dropped, so after `app_user` deleted an org and created another under its
+  slug (it holds INSERT and DELETE on `organizations`, migration 0018), or an operator renamed one, the dead org's id
+  still counted for the slug for as long as the process lived. Now the id each slug was last read as is kept by tenant
+  and slug, overwritten on every read and dropped when a lookup by slug finds no row; the session's own route reads its
+  slug before it authorizes, so a stale id stops counting there. A row read under a new slug (renamed) also drops its
+  old slug's entry, so an org that later takes the old slug cannot reach it before that slug is read.
+    - Rejected: dropping the process-wide facts for a per-request record (AsyncLocalStorage). It would make the check
+      deterministic (an id read another way fails every time, not only on a fresh instance), but it changes how every
+      route and test supplies the fact, on the night of the release.
+- **The refusal says why in the server's log when the cause is a row the process never read** (`SSSB authorize:
+refused an org…`, once per tenant or id, at most 100 of each per process; only a value shaped as an org id is
+  written, since anything else a route hands `authorize` may be text a request sent). An app that resolves its org with a query of its
+  own, or caches the kit's lookup across requests (`unstable_cache`, `'use cache'`), passes wherever another request
+  has read the same rows and refuses every person on a fresh instance: an outage that a bare 403 does not explain. The
+  403's body is unchanged. The guide, the changeset and `docs/adopting-reference.md` now say that the tenant id must
+  come from `tenantIdForSlug` too, that the failure can come only on a fresh instance, and to search for such code
+  rather than wait for it.
+    - Checked first, and disproved: that Next's per-layer bundling could give the lookups and `authorize` separate
+      copies of the module. CI's e2e runs a production build served standalone, and it reaches `authorize` with a
+      looked-up id from a route handler (the starter's items, read and write; the showcase's tickets) and from a page
+      (the showcase's ticket page). Neither app has a Server Action.
+- **The inbound redelivery key also takes the claimed sender and the DKIM verdict**
+  (`inboundMessageKey`, `packages/kit/src/inbound-email/intake.ts`). With the recipient and `Message-Id` alone, anyone
+  copied on a message could send a forged copy that reached intake first, and the authenticated message would be
+  answered as its redelivery and never run. A delivery from another sender was likewise answered with the first's
+  outcome. A provider's retry posts the same message, so it keeps its key. Migration 0032 is not released, so no stored
+  key changes.
+    - Rejected: comparing the stored `from_email` on a conflict and treating a mismatch as a new message. It needs a
+      second row under a key the unique index forbids.
+- **The email card writes back no text of the email's doctype** (CodeQL `js/xss-through-dom`, alerts 100 to 102 on the
+  pull request into `main`). When the card rewrote an email (to drop a refresh or unwrap a `<noscript>`), it wrote the
+  parsed doctype's name and identifiers back into the markup it then parsed and framed. Those values cannot close the
+  doctype, so no markup was injected, but the flow was real. A `srcdoc` document is never laid out in quirks mode, so
+  the doctype changes nothing in the frame, and the card now writes `<!DOCTYPE html>` for any doctype. The alerts are
+  fixed at their source, not dismissed.
+- **A lost inbound run is logged** (`SSSB inbound email: <id> ran its handler, and its outcome was never recorded`),
+  once, by the delivery that marks the row `outcome-unknown`. Before, the changeset's "alert on the log line" covered
+  only a recording failure, and the commonest lost run (a function killed mid-handler) left only an audit row.
+- **The email card frames an email holding a declarative shadow root with no script.** The card's own parse keeps
+  `<template shadowrootmode>` inert while the frame attaches it, so the checks never saw its content.
+    - Kept, after weighing it: `sandbox="allow-scripts"` with the policy by nonce, over `sandbox="allow-same-origin"`
+      with no scripts. The security reviewer drove both in Chromium with 30 hostile payloads. The shipped frame ran
+      none of the email's scripts and sent no cookies. The same-origin frame sent every image, stylesheet and nested
+      frame to the app's host with the session's cookies, Strict ones included, and would be one attribute from a
+      full escape.
+- **Changesets:** the fence change is Action `required` (lint that newly fails an app breaks one that does nothing, as
+  the copy check is filed); the inbound one names `insertInboundEmail`'s new argument and answer. The theme change
+  stays Kind and Action `none`, since `.changeset/README.md` pairs them, and its text already says whom it affects.
+- **Tests:** the #760 lifecycle test that jumped fake time once now advances until the wait it needs has registered;
+  the #785 tests assert the state they waited for; the nested-transaction test proves the wait by state.
+- **Left, with issues:**
+    - a slug shaped like another org's id, on a fresh instance (#797);
+    - two tour-card e2e assertions weaker than their titles (#798);
+    - setup hooks timing out on a cold fake database under local load (#796);
+    - `@sssb/kit/testing/session-org` importable outside tests (#782, already filed);
+    - the refusal of preferences for a mandatory kind living in each app's route rather than in `setPref`.
+- **For the release PR into `main`:** no PR on the branch ran the release rehearsal, since each one's base was
+  `int-p2-noise`. The `release-dry-run` jobs on that PR are its first rehearsal of 0.30.0. They are not required
+  checks, so read them before approving.

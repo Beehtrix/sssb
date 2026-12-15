@@ -127,17 +127,28 @@ export interface IntakeOutcome {
 
 /**
  * What names one message to one address across deliveries (`inbound_emails.message_key`, migration 0032): the SHA-256,
- * in hex, of the recipient as intake files it and the `Message-Id` trimmed. Null when there is no `Message-Id`. A
- * digest, so the column names no one and fits the index whatever the sender wrote; the recipient is in it because a
- * delivery to each of two intake addresses an email was sent to can carry the same `Message-Id`.
+ * in hex, of the recipient as intake files it, the `Message-Id` trimmed, the sender's address as the message claims it
+ * (normalized, as intake files it) and whether the provider authenticated that sender. Null when there is no
+ * `Message-Id`. A provider's redelivery posts the same message, so it carries the same four. The recipient is in it
+ * because a delivery to each of two intake addresses an email was sent to can carry the same `Message-Id`; the sender
+ * and the verdict because anyone can write a `Message-Id`: a forged copy (unauthenticated) never takes the key of the
+ * authenticated message it copies, so it cannot have that message taken for its redelivery and not run, and a message
+ * from another sender is never answered with a first delivery's outcome.
  *
- * The `Message-Id` is the sender's to write: a sender who reuses one (or someone who learns one before the message
- * arrives) has the later message to the same address taken for a redelivery and not run. Unique per tenant only.
+ * A digest, so the column holds no address and fits the index whatever the sender wrote; it is not salted, so whoever
+ * holds the original email can compute it. A sender who reuses a `Message-Id` (or someone who can send as them) still
+ * has the later message to the same address taken for a redelivery and not run. Unique per tenant only.
  */
-export function inboundMessageKey(toEmail: string, messageId: string | null | undefined): string | null {
+export function inboundMessageKey(
+    toEmail: string,
+    messageId: string | null | undefined,
+    sender: { from: string; authenticated: boolean },
+): string | null {
     const id = messageId?.trim()
     if (!id) return null
-    return createHash('sha256').update(`${toEmail}\n${id}`).digest('hex')
+    return createHash('sha256')
+        .update(`${toEmail}\n${id}\n${sender.from}\n${sender.authenticated ? 'authenticated' : 'unauthenticated'}`)
+        .digest('hex')
 }
 
 /** A redelivery's answer: what its first delivery recorded, the handler not run. */
@@ -275,7 +286,10 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
         subject,
         bodyText,
         bodyHtml: input.bodyHtml ?? null,
-        messageKey: inboundMessageKey(toEmail, input.messageId),
+        messageKey: inboundMessageKey(toEmail, input.messageId, {
+            from: claimedFrom,
+            authenticated: senderAuthenticated,
+        }),
     })
 
     // Another delivery holds the run (it claimed it) and this one runs nothing. Recorded: answer that. Claimed moments
@@ -293,6 +307,13 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
             { status: 'failed', handler: handlerSlug, error: OUTCOME_UNKNOWN },
             auditReceived(db, org, SYSTEM_ACTOR, { outcome: 'failed', cause: 'outcome-unknown' }),
         )
+        // The run that was lost may have done its work or none of it, and nothing tells a person but the row: say so
+        // where an operator alerts, once (only the delivery that marked it).
+        if (marked.changed) {
+            console.error(
+                `SSSB inbound email: ${row.id} ran its handler, and its outcome was never recorded (outcome-unknown)`,
+            )
+        }
         return redelivered(marked.row, outcomeStatus(marked.row.status))
     }
 

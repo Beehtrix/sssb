@@ -44,7 +44,12 @@ the interesting reports are about that shape being wrong:
     directly to `app_user` — a table granted to a role `app_user` merely belongs to was demonstrated
     to leak while an earlier, direct-grant version of this same check stayed green. A view or
     materialized view cannot carry RLS at all, so a reachable one must be named as a deliberate
-    exemption. The check runs on both engines.
+    exemption. A `SECURITY DEFINER` function runs as its owner, past row-level security, so every one
+    `app_user` can reach fails too: one it may execute (EXECUTE goes to PUBLIC unless a migration
+    revokes it), one Postgres calls for it without checking EXECUTE (an aggregate's, a type's or an
+    operator family's support), and an invoker function whose settings switch its role. SSSB's own
+    person eraser, an app's eraser written by `createPersonEraser` and proved in the same run, and one
+    the app names with its reason and proves, pass. The check runs on both engines.
 
     It exists because it was needed: a tenant-scoped table created without its six-line RLS block
     previously passed every gate while permitting cross-tenant reads and writes.

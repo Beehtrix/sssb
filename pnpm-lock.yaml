@@ -8,6 +8,9 @@ importers:
 
   .:
     dependencies:
+      '@electric-sql/pglite':
+        specifier: ^0.6.3
+        version: 0.6.3
       '@mantine/core':
         specifier: ^9.8.2
         version: 9.8.3(@mantine/hooks@9.8.3(react@19.3.1))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -126,6 +129,9 @@ importers:
       lint-staged:
         specifier: ^17.6.2
         version: 17.6.3
+      pglite-0.5:
+        specifier: npm:@electric-sql/pglite@^0.5.11
+        version: '@electric-sql/pglite@0.5.17'
       postcss:
         specifier: ^8.5.34
         version: 8.5.34
@@ -156,6 +162,9 @@ importers:
       '@app/seed':
         specifier: workspace:*
         version: link:../../packages/seed
+      '@electric-sql/pglite':
+        specifier: ^0.6.3
+        version: 0.6.3
       '@mantine/core':
         specifier: ^9.8.2
         version: 9.8.3(@mantine/hooks@9.8.3(react@19.3.1))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -242,6 +251,9 @@ importers:
 
   apps/starter:
     dependencies:
+      '@electric-sql/pglite':
+        specifier: ^0.6.3
+        version: 0.6.3
       '@mantine/core':
         specifier: ^9.8.2
         version: 9.8.3(@mantine/hooks@9.8.3(react@19.3.1))(@types/react@19.3.3)(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
@@ -372,9 +384,6 @@ importers:
       '@clerk/nextjs':
         specifier: ^7.10.10
         version: 7.10.10(next@16.4.6(@babel/core@7.29.7)(@opentelemetry/api@1.10.0)(@playwright/test@1.65.1)(@types/node@26.6.11)(react-dom@19.3.1(react@19.3.1))(react@19.3.1))(react-dom@19.3.1(react@19.3.1))(react@19.3.1)
-      '@electric-sql/pglite':
-        specifier: ^0.5.11
-        version: 0.5.17
       '@formatjs/icu-messageformat-parser':
         specifier: ^3.5.23
         version: 3.5.23
@@ -439,6 +448,9 @@ importers:
         specifier: ^1.5.0
         version: 1.5.0(typescript@6.0.3)
     devDependencies:
+      '@electric-sql/pglite':
+        specifier: ^0.6.3
+        version: 0.6.3
       embedded-postgres:
         specifier: 18.4.0-beta.17
         version: 18.4.0-beta.17
@@ -911,6 +923,9 @@ packages:
 
   '@electric-sql/pglite@0.5.17':
     resolution: {integrity: sha512-8SvKjiUjaU+0O0dbxjOfN+jXz14TEqDWbwDkYOW1aQ11y/ph2JvFVI27ABBo5nfw+ZfSqy4hKCNlbnbB1TDE+g==}
+
+  '@electric-sql/pglite@0.6.3':
+    resolution: {integrity: sha512-iTCYXXUbH81ZxLZ2A79/pOSpVfPlP2lzxmWSCKTfvI6C6MoXuouHPl/PJwSPbvdq9YzJX+Vqp0SmsmykrUAYOQ==}
 
   '@eloqnt/config@0.1.2':
     resolution: {integrity: sha512-0pdjiCFur3M1fxuoPIoLS/ElTNerOdmkjToiLi399ITOLE/HRvHxJ5OjuOPQqPIZcbYXr2+WAWu3dnXMjt/WZg==}
@@ -5652,6 +5667,7 @@ packages:
 
   po-parser@2.2.0:
     resolution: {integrity: sha512-NdTrKgh0oO7+y+RFX8KKhOB438x/j94UGXEFzl/7pHH0JjWSn42iJ9tgmPksIO6n1JKDHmNDcejPJfKspljB9g==}
+    deprecated: Moved to @eloqnt/po-parser, which continues from 2.2.1 with the same API
 
   possible-typed-array-names@1.1.0:
     resolution: {integrity: sha512-/+5VFTchJDoVj3bhoqi6UeymcD00DAwb1nJwamzPvHEszJ4FpF6SNNbUbOS8yI56qHzdV8eK0qEfOSiodkTdxg==}
@@ -7367,6 +7383,8 @@ snapshots:
   '@conventional-changelog/template@1.2.1': {}
 
   '@electric-sql/pglite@0.5.17': {}
+
+  '@electric-sql/pglite@0.6.3': {}
 
   '@eloqnt/config@0.1.2': {}
 

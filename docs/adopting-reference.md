@@ -822,7 +822,12 @@ the tenant for the transaction; each tenant table's policy compares the row's `t
       applies its own policies. A table of yours is held to that once a migration grants `app_user` access to it,
       whether or not you wrote proofs for it. A policy that isolates another way is named, with its reason, in
       `rlsPolicyExceptions` beside `appRlsProofs` (`RlsPolicyExceptions` from `@sssb/kit/db/rls-proofs`), and is then
-      held only to reading the setting: its proof is yours.
+      held only to reading the setting: its proof is yours. Every `SECURITY DEFINER` function or procedure `app_user`
+      may execute fails too, since it runs as its owner, past all of that, and so does one Postgres calls without
+      asking (under an aggregate, a type or an operator family) and an invoker function whose settings carry
+      `SET role`: revoke its EXECUTE from PUBLIC where that closes it, or name it, with its reason, in
+      `rlsDefinerExceptions` (`RlsDefinerExceptions`) and prove it. SSSB's own eraser passes, and one
+      `createPersonEraser` writes passes once `provePersonEraser` proves it.
     - **SSSB's proofs** show its own tables isolate, by reading and writing across two tenants.
     - **Your proofs** (`apps/<app>/src/app-config/db/rls-proofs.ts`, a section per table) are the only thing that shows
       your tables isolate. A table without one is covered, not proven.
@@ -1412,6 +1417,13 @@ a fixed org source, every user the provider signs in is placed in your home org.
 the session's org alone (`orgIdForSlug(db, tenantId, user.orgSlug)` and a query) shows it to all of them. Authorize every
 org-scoped read, as the starter's `apps/starter/src/app/api/items/route.ts` GET does (`authorize(user, orgId, 'read', …)`),
 and check yours before you switch to a fixed org source.
+
+**The org a route authorizes in is the session's, resolved by the kit on each request.** `authorize` accepts the
+session's org slug, or the id `orgIdForSlug` read for it after `tenantIdForSlug` read the session's tenant, both on
+the request in hand: an id from a query of your own, or from a lookup cached across requests, is refused once the
+process holds no such read, which on a fresh server instance means every person (the guide's "Authorization" section).
+A route test that mocks the two lookups says which row they stand for with `noteSessionOrg` from
+`@sssb/kit/testing/session-org`.
 
 **An identity-provider instance shared with another product admits all its users.** Everyone who can sign in to the
 instance is a signed-in person of your app. With a fixed org source, each of them is placed in your home org with the
