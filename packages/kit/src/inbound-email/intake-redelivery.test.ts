@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'vitest'
-import { DEMO_INBOUND_DOMAIN, formatInboundRecipient } from '../core/inbound-email'
+import { DEMO_INBOUND_DOMAIN, formatInboundRecipient, normalizeEmailAddress } from '../core/inbound-email'
 import { DatabaseUnavailableError } from '../ports/errors'
 import type { DbPort } from '../ports/db'
 import { makeTestTmpDir } from '../testing/tmp-dir'
@@ -89,6 +89,36 @@ async function trailFor(tenantId: string, id: string) {
             .orderBy('at')
             .execute(),
     )
+}
+
+/**
+ * Files a message as a first delivery that died, or lost its answer, after filing it and before claiming the run: a
+ * `received` row with the message's key and no handler started.
+ */
+async function fileUnclaimed(tenantId: string, to: string, id: string): Promise<string> {
+    const { fakeDb } = await import('../adapters/fake/db')
+    const { insertInboundEmail } = await import('../db/inbound-email')
+    const { inboundMessageKey } = await import('./intake')
+    const org = await fakeDb
+        .getDb()
+        .selectFrom('organizations')
+        .select('id')
+        .where('tenant_id', '=', tenantId)
+        .where('slug', '=', 'depot')
+        .executeTakeFirstOrThrow()
+    const toEmail = normalizeEmailAddress(to)
+    const filed = await insertInboundEmail(fakeDb, {
+        tenantId,
+        orgId: org.id,
+        fromEmail: ADA,
+        toEmail,
+        subject: 's',
+        bodyText: 'b',
+        bodyHtml: null,
+        messageKey: inboundMessageKey(toEmail, id),
+    })
+    if (!filed.filed) throw new Error('the message was already filed')
+    return filed.id
 }
 
 describe('intakeInboundEmail: a redelivered message', () => {
@@ -296,9 +326,82 @@ describe('intakeInboundEmail: a redelivered message', () => {
         expect(done.status).toBe('handled')
         const [row] = await rowsFor(tenantId, [done.id!])
         expect(row).toMatchObject({ status: 'handled', error: null })
-        expect((await trailFor(tenantId, done.id!)).map((event) => event.detail)).toEqual([
-            { outcome: 'failed', cause: 'outcome-unknown' },
-            { outcome: 'handled' },
+        // Both are recorded; two rows written this close together may share an instant, so their order is not asserted.
+        const details = (await trailFor(tenantId, done.id!)).map((event) => event.detail as { outcome: string })
+        details.sort((a, b) => a.outcome.localeCompare(b.outcome))
+        expect(details).toEqual([{ outcome: 'failed', cause: 'outcome-unknown' }, { outcome: 'handled' }])
+    })
+
+    test('a first delivery that filed the message and never called its handler: the redelivery runs it, once', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { fakeAuth } = await import('../adapters/fake/auth')
+        const { intakeInboundEmail } = await import('./intake')
+        const tenantId = await harbor()
+
+        let runs = 0
+        await register(SLUG, async () => {
+            runs += 1
+            return { status: 'handled', actorUserId: 'fixture-lead' }
+        })
+        const id = messageId()
+        const rowId = await fileUnclaimed(tenantId, TO, id)
+        const input = { to: TO, from: ADA, senderVerdict: SIGNED, subject: 's', bodyText: 'b', messageId: id }
+
+        const redelivery = await intakeInboundEmail(fakeDb, fakeAuth, input)
+        expect(redelivery).toMatchObject({ stored: true, id: rowId, status: 'handled', handler: SLUG })
+        expect(redelivery.duplicate).toBeUndefined()
+        const again = await intakeInboundEmail(fakeDb, fakeAuth, input)
+        expect(again).toMatchObject({ id: rowId, status: 'handled', duplicate: true })
+        expect(runs).toBe(1)
+        expect((await trailFor(tenantId, rowId)).map((event) => event.detail)).toEqual([{ outcome: 'handled' }])
+    })
+
+    test('a redelivery to an address with no handler records what the first delivery would have', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { fakeAuth } = await import('../adapters/fake/auth')
+        const { intakeInboundEmail } = await import('./intake')
+        const tenantId = await harbor()
+
+        const to = formatInboundRecipient('depot', 'nobody-here', DEMO_INBOUND_DOMAIN)
+        const id = messageId()
+        const rowId = await fileUnclaimed(tenantId, to, id)
+        const input = { to, from: ADA, senderVerdict: SIGNED, subject: 's', bodyText: 'b', messageId: id }
+
+        const redelivery = await intakeInboundEmail(fakeDb, fakeAuth, input)
+        expect(redelivery).toEqual({
+            stored: true,
+            id: rowId,
+            status: 'unmatched',
+            handler: null,
+            reason: 'no handler: nobody-here',
+            duplicate: true,
+        })
+        await intakeInboundEmail(fakeDb, fakeAuth, input)
+        const [row] = await rowsFor(tenantId, [rowId])
+        expect(row).toMatchObject({ status: 'unmatched', handler: null })
+        expect((await trailFor(tenantId, rowId)).map((event) => event.detail)).toEqual([
+            { outcome: 'unmatched', cause: 'no-handler' },
         ])
+    })
+
+    test('a handler that throws something unprintable, with the database gone: intake still answers', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { fakeAuth } = await import('../adapters/fake/auth')
+        const { intakeInboundEmail } = await import('./intake')
+        const db = flakyDb(fakeDb)
+
+        await register(SLUG, async () => {
+            db.down = true
+            throw Object.create(null) as unknown
+        })
+        const outcome = await intakeInboundEmail(db, fakeAuth, {
+            to: TO,
+            from: ADA,
+            senderVerdict: SIGNED,
+            subject: 's',
+            bodyText: 'b',
+            messageId: messageId(),
+        })
+        expect(outcome).toMatchObject({ stored: true, status: 'failed', handler: SLUG, reason: 'unprintable error' })
     })
 })

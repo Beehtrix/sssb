@@ -1,4 +1,5 @@
 import type { Alongside, DbPort } from '../ports/db'
+import { family } from './family'
 
 /**
  * DB access for inbound email: the row writes intake performs (insert 'received', update the
@@ -67,6 +68,24 @@ export interface FiledInboundEmail {
     status: string
     handler: string | null
     error: string | null
+    /** When a delivery called the handler; null while none has (migration 0032). */
+    handlerStartedAt: string | null
+}
+
+function filedRow(row: {
+    id: string
+    status: string
+    handler: string | null
+    error: string | null
+    handler_started_at: unknown
+}): FiledInboundEmail {
+    return {
+        id: row.id,
+        status: row.status,
+        handler: row.handler,
+        error: row.error,
+        handlerStartedAt: row.handler_started_at === null ? null : iso(row.handler_started_at),
+    }
 }
 
 /**
@@ -98,11 +117,11 @@ export async function insertInboundEmail(
         // Only a key can conflict: a row with none is always filed (NULLs are distinct in the unique index).
         const existing = await trx
             .selectFrom('inbound_emails')
-            .select(['id', 'status', 'handler', 'error'])
+            .select(['id', 'status', 'handler', 'error', 'handler_started_at'])
             .where('tenant_id', '=', input.tenantId)
             .where('message_key', '=', input.messageKey)
             .executeTakeFirstOrThrow()
-        return { filed: false as const, ...existing }
+        return { filed: false as const, ...filedRow(existing) }
     })
 }
 
@@ -128,6 +147,26 @@ export async function setInboundStatus(
 }
 
 /**
+ * Claims the right to call a filed message's handler: stamps `handler_started_at` on a row still `received` that no
+ * delivery has claimed, and answers whether this call did. Intake calls it just before the handler, so of two
+ * deliveries only one runs it, and a row left `received` and unclaimed (its delivery died, or lost its answer, after
+ * filing it) is one whose handler never ran, which a redelivery may run.
+ */
+export async function claimInboundRun(db: DbPort, tenantId: string, id: string): Promise<boolean> {
+    const claimed = await db.withTenant(tenantId, (trx) =>
+        trx
+            .updateTable('inbound_emails')
+            .set({ handler_started_at: family.currentTime() })
+            .where('id', '=', id)
+            .where('status', '=', 'received')
+            .where('handler_started_at', 'is', null)
+            .returning('id')
+            .executeTakeFirst(),
+    )
+    return claimed !== undefined
+}
+
+/**
  * `setInboundStatus`, only on a row whose outcome was never recorded (still `received`); `alongside` runs in the same
  * transaction only when it did. Returns the row as it then stands, `changed` saying whether this call recorded it: a row
  * another delivery has recorded meanwhile is left as it is. A redelivery calls it (`intakeInboundEmail`), so that it and
@@ -146,18 +185,18 @@ export async function setInboundStatusIfReceived(
             .set({ status: update.status, handler: update.handler, error: update.error })
             .where('id', '=', id)
             .where('status', '=', 'received')
-            .returning(['id', 'status', 'handler', 'error'])
+            .returning(['id', 'status', 'handler', 'error', 'handler_started_at'])
             .executeTakeFirst()
         if (changed) {
             await alongside?.(trx, { id })
-            return { changed: true, row: changed }
+            return { changed: true, row: filedRow(changed) }
         }
         const row = await trx
             .selectFrom('inbound_emails')
-            .select(['id', 'status', 'handler', 'error'])
+            .select(['id', 'status', 'handler', 'error', 'handler_started_at'])
             .where('id', '=', id)
             .executeTakeFirstOrThrow()
-        return { changed: false, row }
+        return { changed: false, row: filedRow(row) }
     })
 }
 

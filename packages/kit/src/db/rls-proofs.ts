@@ -1204,6 +1204,28 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     expect(keyedInDemo.length).toBe(1)
     expect(keyedInDemo[0]?.tenant_id).toBe(demoTenantId)
 
+    // handler_started_at (0032): intake claims the run with a compare-and-set just before calling a handler, so of two
+    // deliveries claiming at once exactly one wins (`claimInboundRun`). On a real server, as two connections.
+    const [unclaimed] = await fileKeyed(alphaTenantId, hookOrgAlpha!.id, 'e'.repeat(64))
+    const claim = () =>
+        runWithTenant(appDb, alphaTenantId, (trx) =>
+            trx
+                .updateTable('inbound_emails')
+                .set({ handler_started_at: new Date().toISOString() })
+                .where('id', '=', unclaimed!.id)
+                .where('status', '=', 'received')
+                .where('handler_started_at', 'is', null)
+                .returning('id')
+                .execute(),
+        )
+    const claims = await Promise.all([claim(), claim()])
+    expect(
+        claims
+            .map((rows) => rows.length)
+            .sort()
+            .join(','),
+    ).toBe('0,1')
+
     // ---- agreements + agreement_acceptances: TENANT-scoped RLS ----
     //
     // The access-gate worked example. Agreements are TENANT-level, NOT org-scoped (no org_id at all) —

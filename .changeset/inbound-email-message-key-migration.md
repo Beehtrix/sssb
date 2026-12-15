@@ -8,7 +8,7 @@
 
 **Action.** required
 
-**What changed.** Framework migration `0032_inbound_email_message_key` adds a nullable text column, `message_key`, to
+**What changed.** Framework migration `0032_inbound_email_redelivery` adds a nullable text column, `message_key`, to
 `inbound_emails`, with a unique index on `(tenant_id, message_key)`. Existing rows keep NULL, which never collides. The
 column holds a SHA-256 digest of the recipient and the `Message-Id`, which names no one, so the erasure leaves it and a
 person's copy of their data leaves it out. The table's grants cover it. The new server writes the column on every

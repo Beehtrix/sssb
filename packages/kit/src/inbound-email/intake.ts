@@ -11,6 +11,7 @@ import {
 import { recordAuditEventIn } from '../db/audit'
 import { orgIdentityForSlug } from '../db/org-lookup'
 import {
+    claimInboundRun,
     type FiledInboundEmail,
     insertInboundEmail,
     resolveOrgBySlugGlobally,
@@ -136,6 +137,15 @@ function redelivered(row: FiledInboundEmail, status: IntakeOutcome['status']): I
     }
 }
 
+/** A thrown value as text, without throwing itself (an object with no `toString`, or one that throws). */
+function describeThrown(error: unknown): string {
+    try {
+        return error instanceof Error ? String(error.message) : String(error)
+    } catch {
+        return 'unprintable error'
+    }
+}
+
 /** A recorded row's status as an outcome: `handled` and `unmatched` as they are, anything else `failed`. */
 function outcomeStatus(status: string): IntakeOutcome['status'] {
     return status === 'handled' || status === 'unmatched' ? status : 'failed'
@@ -216,22 +226,36 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
         messageKey: inboundMessageKey(toEmail, input.messageId),
     })
 
-    if (!filed.filed) {
-        // A redelivery. Its handler is never run again; a failure from here on runs none either, so it may propagate.
-        if (filed.status !== 'received') return redelivered(filed, outcomeStatus(filed.status))
-        // Its outcome was never recorded. With no handler for the address, none ran: record what the first delivery
-        // would have. Otherwise the first delivery's handler may have run: fail it for a person. Either way, unless the
-        // first delivery recorded its outcome meanwhile, which is then the answer.
-        const marked = handler
-            ? await setInboundStatusIfReceived(
-                  db,
-                  org.tenantId,
-                  filed.id,
-                  { status: 'failed', handler: parsed.handler, error: OUTCOME_UNKNOWN },
-                  auditReceived(db, org, SYSTEM_ACTOR, { outcome: 'failed', cause: 'outcome-unknown' }),
-              )
-            : await setInboundStatusIfReceived(db, org.tenantId, filed.id, noHandler.update, noHandler.audit)
+    // A redelivery whose first delivery's handler may have run (it claimed the run): never run it again. Fail the row
+    // for a person, unless that delivery has recorded its outcome meanwhile, which is then the answer.
+    const outcomeUnknown = async (rowId: string, handlerSlug: string) => {
+        const marked = await setInboundStatusIfReceived(
+            db,
+            org.tenantId,
+            rowId,
+            { status: 'failed', handler: handlerSlug, error: OUTCOME_UNKNOWN },
+            auditReceived(db, org, SYSTEM_ACTOR, { outcome: 'failed', cause: 'outcome-unknown' }),
+        )
         return redelivered(marked.row, outcomeStatus(marked.row.status))
+    }
+
+    if (!filed.filed) {
+        // A redelivery. A failure from here on, before a handler is called, may propagate: none has run.
+        if (filed.status !== 'received') return redelivered(filed, outcomeStatus(filed.status))
+        if (!handler) {
+            // No handler to have run: record what the first delivery would have, unless it has meanwhile.
+            const marked = await setInboundStatusIfReceived(
+                db,
+                org.tenantId,
+                filed.id,
+                noHandler.update,
+                noHandler.audit,
+            )
+            return redelivered(marked.row, outcomeStatus(marked.row.status))
+        }
+        if (filed.handlerStartedAt !== null) return outcomeUnknown(filed.id, parsed.handler)
+        // Filed, and no delivery has called its handler (the first died, or lost its answer, after filing it): this one
+        // may run it, if it wins the claim below.
     }
 
     const { id } = filed
@@ -239,6 +263,10 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
         await setInboundStatus(db, org.tenantId, id, noHandler.update, noHandler.audit)
         return { stored: true, id, status: 'unmatched', handler: null, reason: `no handler: ${parsed.handler}` }
     }
+
+    // The run is claimed just before the handler is called, so of two deliveries only one calls it. One that loses the
+    // claim is answered as a redelivery whose handler may have run.
+    if (!(await claimInboundRun(db, org.tenantId, id))) return outcomeUnknown(id, parsed.handler)
 
     // From here the handler has been called, so nothing rejects: a 5xx would have the provider deliver the message
     // again. A handler THROW is a poison message, recorded 'failed'; SSSB's own recording failing after the handler
@@ -300,7 +328,7 @@ async function recordFailure(
     error: unknown,
     cause: 'handler-threw' | 'intake-threw',
 ): Promise<IntakeOutcome> {
-    const message = error instanceof Error ? error.message : String(error)
+    const message = describeThrown(error)
     try {
         await setInboundStatus(
             db,
@@ -311,7 +339,8 @@ async function recordFailure(
         )
     } catch (recording) {
         // The row id and the error's name only: a handler's message may name the sender.
-        const name = recording instanceof Error ? recording.name : typeof recording
+        const name =
+            recording instanceof Error && typeof recording.name === 'string' ? recording.name : typeof recording
         console.error(
             `SSSB inbound email: ${id} ran its handler, and its outcome could not be recorded (${name}); it stays received`,
         )

@@ -202,6 +202,8 @@ interface InboundEmailsTable {
      * delivery carried none. Unique per tenant (0032).
      */
     message_key: string | null
+    /** When intake called the handler (a compare-and-set just before the call); NULL while none has been (0032). */
+    handler_started_at: string | null
     created_at: Generated<string>
 }
 
