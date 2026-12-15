@@ -16395,6 +16395,7 @@ stays readable by the server's role alone.
   for an hour (fixed: marked `refused`); the token waived the secrets under any jobs runner (fixed: `codebuild` only);
   the bucket reach above (filed). Round 2 (round 1's fixes only): a blank `WEBHOOK_SECRET` still started a build
   (fixed). The rounds stopped there.
+
 ## Outbound webhooks reach only public addresses (2026-12-15, `fix/webhook-ssrf-private-addresses`)
 
 safeinsights/sssb#330. Corrects "SSRF posture: accept-with-note at template level" (2026-07-23), whose reason was false
