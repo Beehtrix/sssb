@@ -859,8 +859,9 @@ const pathIntoKit = {
 // other specifier is resolved with the app's own TypeScript and tsconfig (its `paths`, `baseUrl` and package.json
 // `imports`), and the app's `@/` alias is its src/ where that does not resolve. The app is the nearest directory above
 // the file with a package.json and a src/ beside it. With `{ scope: 'package' }` (the package preset) the module is
-// in a workspace package, the nearest directory above it with a package.json, and the whole package is fenced: a path
-// that lands beside the package, and a relay, are the findings.
+// in a workspace package, the workspace member it is in (memberOf), and the whole package is fenced but for its tests,
+// stories and tool configs, and its `dist/` and `coverage/`: a path beside the package or into those, a relay, and a
+// name or alias that lands where no fence holds (unfencedMember) are the findings.
 const FENCED_APP_DIRS = ['src', 'config']
 const NOT_CODE =
     /\.(?:json|css|scss|sass|less|svg|png|jpe?g|gif|webp|avif|ico|bmp|woff2?|ttf|otf|eot|txt|ya?ml|csv|xml|pdf|mp[34]|webm|ogg|wav|m4a|mov)$/i
@@ -1007,7 +1008,7 @@ const unfencedImport = {
                 'outside them, none beside the app, and no test or story.',
         },
         // `{ scope: 'package' }` (the package preset, ./package-config.js): the fenced module is in a workspace package
-        // of the adopter's own, the nearest directory above it with a package.json, all of which is fenced.
+        // of the adopter's own, the workspace member it is in (memberOf).
         schema: [
             {
                 type: 'object',
@@ -1017,12 +1018,12 @@ const unfencedImport = {
         ],
         messages: {
             unfencedMember:
-                '`{{specifier}}` loads {{landing}}, which no fence holds: {{why}}. A workspace package loads, by a ' +
-                'name or an alias, only another package of the workspace that the package preset fences.',
+                '`{{specifier}}` loads {{landing}}, which no fence holds: {{why}}. What it does would reach this module ' +
+                'unchecked: load code the fences hold instead (another workspace package, or a module of your own).',
             unresolvedAlias:
-                "`{{specifier}}` does not resolve from this package's tsconfig, and a workspace package has no `@/` of " +
-                "its own: a bundler would read it through an app's `paths`, landing where no fence can see. Give the " +
-                'package a tsconfig whose `paths` name it, or import by a relative path.',
+                "`{{specifier}}`: this package's tsconfig `paths` do not map `@/*`, so `@/` is no alias of the package's " +
+                "own, and a bundler would read it through an app's `paths`, landing where no fence can see. Map `@/*` " +
+                "in the package's tsconfig, or import by a relative path.",
             outsidePackage:
                 '`{{specifier}}` loads {{landing}}, code beside this workspace package. The fences hold in the ' +
                 "package and in each app's src/ and config/, not beside them, so what it does reaches this module " +
@@ -1036,7 +1037,7 @@ const unfencedImport = {
                 'config/ loads code only by a specifier written out in full; one chosen at run time may load only ' +
                 "data files (a template of a catalog's `.json` names).",
             relay:
-                '`{{specifier}}` loads {{landing}}, a test, a story or an instrumentation hook, which the fences ' +
+                '`{{specifier}}` loads {{landing}}, a test, a story, an instrumentation hook or a package tool config, which the fences ' +
                 'exempt: what it does reaches ' +
                 'this module unchecked. Move what this module needs into a module of its own.',
         },
@@ -1077,7 +1078,7 @@ const unfencedImport = {
             }
         })()
         if (app === undefined) return {}
-        // In a workspace package the whole package is fenced (its tests and stories aside), so only a landing beside
+        // In a workspace package the whole package is fenced (its tests, stories and tool configs aside), so only a landing beside
         // it, or a relay, is a finding.
         const fenced = inPackage ? [app.real] : FENCED_APP_DIRS.map((dir) => join(app.real, dir))
         // ...but for its build and test output, which the preset ignores, and its tool configs (packageEdgeOf).
@@ -1100,10 +1101,10 @@ const unfencedImport = {
         })()
         /**
          * Why a module loaded by a name or an alias, outside the importer's own package or app, is held by no fence, or
-         * undefined. From an app, only a member the workspace root names unfenced (`sssb.unfencedPackages`). From a
-         * package, also anything else the package preset does not fence: an app's code (its infra/ included, which the
-         * app's fences spare) and the workspace root's own files. A landing outside the workspace is an installed
-         * package's (node_modules never reaches here).
+         * undefined. From an app or a package: a member the workspace root names unfenced (`sssb.unfencedPackages`), a
+         * package's `coverage/`, and a package's tool config. From a package, also anything in an app (its src/ too,
+         * whose carve-outs the package preset does not know) and the workspace root's own files. A landing outside the
+         * workspace is an installed package's (node_modules never reaches here).
          */
         const unfencedMember = (at) => {
             if (workspaceReal === undefined || !isUnderDir(at, workspaceReal)) return undefined

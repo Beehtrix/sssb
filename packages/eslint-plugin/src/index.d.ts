@@ -23,7 +23,7 @@ export interface SssbPlugin extends ESLint.Plugin {
     configs: {
         /** The base config and every app-side fence, each block anchored (`basePath`) at `root`, or at its parent directory when `root`'s last segment is `*`. */
         app(options: AppConfigOptions): Promise<Linter.Config[]>
-        /** The base config and the fences for a workspace's own packages, over every file of each package but its tests and stories, each block anchored (`basePath`) at `root`, or at its parent directory when `root`'s last segment is `*`. */
+        /** The base config and the fences for a workspace's own packages, over every file of each package (its tests spared as an app's are), each block anchored (`basePath`) at `root`, or at its parent directory when `root`'s last segment is `*`. */
         package(options: PackageConfigOptions): Promise<Linter.Config[]>
     }
 }

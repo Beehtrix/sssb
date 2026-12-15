@@ -16365,11 +16365,12 @@ package shared by two apps could read `process.env`, take the raw db handle or i
 import it, with lint and `sssb check-fences` green.
 
 - **`configs.package({ root })` in `@sssb/eslint-plugin`, composed by the generated root `eslint.config.mjs` over
-  `packages/*`.** It fences EVERY file of the package but its tests (`*.test.{ts,tsx}`) and stories, not a `src/` and a
-  `config/`: an app is reached through Next's routes, under `src/`, but a package through its `main` or `exports`,
-  which may name any file. `sssb/no-unfenced-import` takes `{ scope: 'package' }` there: the package is the nearest
-  directory with a package.json, all of it fenced, so a path beside it and a module that loads its own test are the
-  findings. The copy rules and Next's are left out: the issue is what reaches a request.
+  `packages/*`.** It fences EVERY file of the package, not a `src/` and a `config/` (its tests, `*.test.{ts,tsx}`, are
+  spared the db handle, `process.env` and the origin, and its stories the import edge, as an app's are): an app is reached through Next's routes, under `src/`, but a package through its `main` or `exports`,
+  which may name any file. `sssb/no-unfenced-import` takes `{ scope: 'package' }` there: the package is the
+  workspace member the file is in (the outermost directory with a package.json below the workspace root, so a nested
+  `{ "type": "module" }` marker or a fixture's manifest does not split it), all of it fenced. The copy rules and
+  Next's are left out: the issue is what reaches a request.
     - Rejected: the app preset's blocks over `packages/*/src` (the issue's alternative). A package whose entry is
       `index.ts` at its root, or a `lib/` it exports, would be unfenced where an app imports it.
 - **A package owns no real adapters** (the issue's first open question): the vendor ban holds under its
@@ -16382,8 +16383,7 @@ import it, with lint and `sssb check-fences` green.
   ignored. What needs the raw db handle stays in an app, named in the app's own file.
 - **`sssb check-fences --packages`, run by `sssb ci lint-typecheck-unit` and the generated `check:fences`** (the
   issue's second question: check-fences, not doctor). It checks every package pnpm-workspace.yaml names that is not an
-  app (the root's `sssb.apps`, or a package with a `src/app-config`) or inside one (an app's `infra/`, its seam),
-  against `configs.package({ root: <package> })`, through the config that lints it: the same four questions as for an
+  app or inside one (an app's `infra/`, its seam), nor named unfenced (below), against `configs.package({ root: <package> })`, through the config that lints it: the same four questions as for an
   app, with the package's probes. So a package outside `packages/` (a `libs/*`) fails until the root config fences it.
   In SSSB's own repository (a workspace that holds `@sssb/kit`) the packages are SSSB's, fenced by its own blocks, and
   none is checked.
@@ -16392,19 +16392,28 @@ import it, with lint and `sssb check-fences` green.
     - Rejected: only the packages an app depends on. pnpm links a root dependency where every app resolves it, and a
       package an app reaches through another package would need the whole graph; every package is simpler and stricter.
 - The generated root takes `@sssb/eslint-plugin` as a devDependency, since its config imports the plugin.
-- **What a package loads is judged where it lands**, by a path, a name or an alias. A path beside the package, or into
-  its root's `dist/` or `coverage/` (which the preset ignores), is refused. A name or alias that lands in an app (its
-  `infra/` included, which the app's fences spare), in the workspace root's own files, or in a member the root names
-  unfenced, is refused; one that lands in another workspace package passes, since `--packages` holds that one to the
-  preset. A tool config at the package's root (`vitest.config.ts`) may read `process.env`, and no module loads one. A
-  `{ "type": "module" }` marker deeper in the package does not split it: the package is the nearest named package.json.
+- **What a package loads is judged where it lands**, by a path, a name or an alias. Refused: a path beside the
+  package, or into a `dist/` or `coverage/` beside one of its package.json files (which the preset ignores); a name or
+  alias that lands anywhere in an app, the workspace root's own files, a member the root names unfenced, a package's
+  `coverage/`, or a package's tool config. One that lands in another workspace package passes, since `--packages` holds
+  that one to the preset. A tool config beside a package.json (`vitest.config.ts`, `<name>.config.<ext>`) may read
+  `process.env`, and no module of a package loads one. `@/` is what the package's tsconfig `paths` make it, data files
+  included, and is refused where they do not name it: a bundler would read it through an app's `paths`. Names and
+  aliases resolve through the package's own tsconfig, else the nearest one above it in the workspace.
+    - Rejected: passing a landing in an app's `src/` as fenced. The app preset spares there what the package preset
+      does not know (instrumentation hooks, real adapters, the files the app's `lint-exceptions.mjs` names), so a
+      package could reach `process.env` through one.
+- Residual: another package's `dist/`, reached by its name, passes. A built package's `main` names its `dist/`, which
+  holds what its fenced source compiles to; a hand-written file there is not linted.
 - **A member no fence should hold is named, with its reason, in the root's `sssb.unfencedPackages`** (a documentation
   site, a scripts package beside the apps). `--packages` leaves it out and refuses an entry with no reason or no
   package; `sssb/no-unfenced-import` refuses to load it from an app or a package.
     - Rejected: no opt-out. Every workspace member that is not an app would have to pass the package preset, and a
       documentation site's config reading `process.env` would have no way through.
-- An app is a member the root's `sssb.apps` names, or one that takes `@sssb/kit` and has a `src/app-config` (as
-  `sssb doctor` finds apps), not any directory holding a `src/app-config`, which would let a package skip the check.
+- An app is a member the root's `sssb.apps` names (with no list, an `apps/<name>` package), or one that takes
+  `@sssb/kit` and has a `src/app-config` (as `sssb doctor` finds apps), not any directory holding a `src/app-config`,
+  which would let a package skip the check. The rule and `--packages` read it alike. `--packages` fails an app of the
+  latter kind that `sssb.apps` does not list, since `sssb ci` checks the fences only of the apps the list names.
 - Residual: an APP that imports another app's unfenced code (its `infra/`, its `lib/`) by that app's package name
   passes `sssb/no-unfenced-import`, which judges an app's names only against `sssb.unfencedPackages`
   (safeinsights/sssb#813).

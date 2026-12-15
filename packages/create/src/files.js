@@ -228,10 +228,11 @@ export default [
         },
     },
     // A package of your own under packages/ is on an app's module graph once the app imports it by its name, so it
-    // keeps the fences an app's src/ keeps (no raw db handle, no process.env, no vendor SDK, ...), in every file but
-    // its tests. Its own vendor SDKs go in its package.json (\`"sssb": { "vendors": [...] }\`). Add your own blocks
-    // after it; \`pnpm exec sssb check-fences --packages\` fails when one of them switches a fence off, and when a
-    // package elsewhere in the workspace is linted without the preset.
+    // keeps the fences an app's src/ keeps (no raw db handle, no process.env, no vendor SDK, ...) in every file, its
+    // tests spared as an app's are and its root tool configs free to read process.env. Its own vendor SDKs go in its package.json (\`"sssb": { "vendors": [...] }\`).
+    // Add your own blocks after it; \`pnpm exec sssb check-fences --packages\` fails when one of them switches a fence
+    // off, and when a workspace member that is not an app is linted without the preset (name one no fence should
+    // hold, with its reason, in package.json's \`"sssb": { "unfencedPackages": { ... } }\`).
     ...(await sssb.configs.package({ root: join(import.meta.dirname, 'packages/*') })),
 ]
 `

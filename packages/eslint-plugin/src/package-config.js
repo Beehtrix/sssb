@@ -16,9 +16,10 @@
 //    src/, but a package is reached through its `main` or `exports`, which may name any of its files. Its tests
 //    (`*.test.{ts,tsx}`, what Vitest picks up) and stories are spared what an app's are spared, and so are its root's
 //    tool configs (`vitest.config.ts`) the process.env fence. A module of the package that loads one of those is
-//    refused (`sssb/no-unfenced-import`, `{ scope: 'package' }`), as is a path beside the package or into its root's
-//    `dist/` or `coverage/`, which are ignored, and a name or alias that lands where no fence holds (an app's code, the
-//    workspace root's files, a member the root names in `sssb.unfencedPackages`).
+//    refused (`sssb/no-unfenced-import`, `{ scope: 'package' }`), as is a path beside the package or into a `dist/` or
+//    `coverage/` beside one of its package.json files (its root's are ignored), and a name or alias that lands where no
+//    fence holds (anywhere in an app, the workspace root's files, a member the root names in `sssb.unfencedPackages`,
+//    a package's `coverage/` or tool config).
 //  - NO real adapters: the vendor ban holds in every file, `src/adapters/real/` included. A vendor SDK is wrapped by
 //    an app's own adapter, behind the app's registry, which picks the fake in simulated mode; a package has no run
 //    mode of its own to pick with. A shared package holds the port (the interface) and the fakes, never the SDK.
@@ -110,8 +111,9 @@ export async function packageConfig(plugin, options = /** @type {any} */ ({})) {
             plugins: sssb,
             rules: { 'sssb/no-raw-request-origin': 'error' },
         }),
-        // THE FENCES' EDGE: no module of the package loads code beside it by a path, or a test or story of its own.
-        // A workspace package it imports by name is fenced in its own right.
+        // THE FENCES' EDGE: no module of the package loads code beside it by a path, a test, story or tool config of its
+        // own, or by a name or alias that lands where no fence holds. A workspace package it imports by name is fenced in its own
+        // right.
         at('unfenced-import', {
             files: all,
             ignores: [TEST_FILES, STORY_FILES, TOOL_CONFIGS],

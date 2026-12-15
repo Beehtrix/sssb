@@ -14,7 +14,8 @@
 //                                     package pnpm-workspace.yaml names that is not an app (ownWorkspacePackages says
 //                                     which are), inside one (an app's infra/, its seam), or named unfenced, with a
 //                                     reason, in the root's `sssb.unfencedPackages`. An app imports one by its name, so
-//                                     it is fenced as an app's src/ is. In SSSB's own repository (a workspace that holds
+//                                     it is fenced as an app's src/ is. It fails an app the root's list leaves out, which
+//                                     nothing else would check. In SSSB's own repository (a workspace that holds
 //                                     @sssb/kit) the packages are SSSB's, which its own config fences, and none is
 //                                     checked.
 import { existsSync } from 'node:fs'
@@ -175,7 +176,7 @@ export async function run(args) {
         for (const dir of found.unlisted) {
             console.error(
                 `sssb check-fences: ${path.relative(root, dir)} takes @sssb/kit and has a src/app-config, an app the ` +
-                    "root's sssb.apps does not list: list it there, so its fences are checked",
+                    "root's sssb.apps (or, with none, apps/*) does not name: list it in sssb.apps, so its fences are checked",
             )
             status = 1
         }

@@ -49,7 +49,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   under `src/`. Type-only imports, data files (a catalog's `.json`, a stylesheet, an image), packages, and a test's or a
   story's own helpers are fine.
 - A package of your own in the workspace (a shared package an app imports by its name, `@acme/shared`) keeps the same fences in
-  every file but its tests and stories: no raw db handle, no `process.env`, no request origin, no vendor SDK, and no
+  every file (its tests spared as an app's are): no raw db handle, no `process.env`, no request origin, no vendor SDK, and no
   path out of it. The workspace root's `eslint.config.mjs` applies them, `configs.package({ root })` from
   `@sssb/eslint-plugin` over each directory of packages, and `pnpm exec sssb check-fences --packages` fails a package
   linted without them. A package owns no real adapters and takes no lint exceptions: an SDK is wrapped by an app's
