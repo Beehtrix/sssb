@@ -230,7 +230,8 @@ export async function askForErasure(
 /**
  * Opens an operator's erasure of a person the identity provider does not hold (`requestErasureWithoutAccount`), after
  * the route has authorized `manageAll`'s `approve`. A recent second factor is asked for as `askForErasure` asks it. An
- * address two accounts hold is a 409 (`ambiguous`), and one the provider holds a 409 (`conflict`): the normal path then.
+ * address two accounts hold is a 409 (`ambiguous`); one the provider holds, or another person's open erasure holds, a
+ * 409 (`conflict`): the normal path then.
  */
 export async function askForErasureWithoutAccount(
     user: AuthUser,

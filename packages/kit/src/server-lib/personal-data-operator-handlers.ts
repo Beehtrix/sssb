@@ -290,10 +290,11 @@ export async function eraseForPersonPOST(request: Request): Promise<Response> {
  * An operator erases a person the identity provider does not hold (mount as `POST` at
  * `src/app/api/personal-data/people/erase-without-account/route.ts`, safeinsights/sssb#400): an invitee who never signed
  * up, an outside sender of inbound mail, an account deleted at the provider. The body names the person's address
- * (`email`) and a reason from `PERSONAL_DATA_NO_ACCOUNT_REASONS`. The operators' act alone (`approve` on a request, `manageAll`'s), asked before the
- * body is read, so anyone else hears 403 whatever it names. 409 where the provider holds the person (`conflict`: erase
- * them by their account) or two accounts share the address (`ambiguous`). Whether the address is the requester's is for
- * the operator to establish first, outside the app.
+ * (`email`) and a reason from `PERSONAL_DATA_NO_ACCOUNT_REASONS`; anything else is 400. The operators' act alone
+ * (`approve` on a request, `manageAll`'s), asked before the body is read, so anyone else hears 403 whatever it names. 409
+ * where the provider holds the person or another person's open erasure holds the address (`conflict`: erase them by
+ * their account), or two accounts share the address (`ambiguous`). Whether the address is the requester's is for the
+ * operator to establish first, outside the app.
  */
 export async function eraseWithoutAccountPOST(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {

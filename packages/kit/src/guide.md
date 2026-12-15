@@ -267,7 +267,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `onRequestEraseWithoutAccount` and it offers this when a search finds nobody. It is refused (409) where the provider
   holds the person, or another person's open erasure holds the address: erase them by their account. The erasure runs
   as any other, held first, but asks the provider nothing about a person it does not hold beyond revoking their
-  address's invitations; if an account comes to hold the address before it runs, it is blocked (`account-exists`) for
+  address's invitations; if someone comes to hold the address before it starts erasing, it is blocked (`account-exists`) for
   an operator to cancel. Whether the address is the person's who asked is for the operator to establish first, outside
   the app; only operators may do this, never a team admin.
   The copy's ready email links to `/<locale>/profile` (`personalDataPagePath`), and carries no

@@ -127,7 +127,7 @@ export async function notifiedOfRequest(
 }
 
 /**
- * The tenant's open erase requests, each with its subject and addresses, oldest first and with no cap: the few an
+ * The tenant's open erase requests, each with its subject and addresses, oldest first and with no cap: those an
  * erasure without an account converges on or is refused beside (`requestErasureWithoutAccount`). Matched by address in
  * TypeScript, as an array overlap in SQL would be engine SQL.
  */

@@ -863,10 +863,10 @@ async function memberAddresses(
 }
 
 /**
- * The subject id of an erasure of a person the identity provider does not hold (`requestErasureWithoutAccount`), when
- * the operator names no id: this prefix and a fresh token. The run never asks the provider about such an id (it would be
- * asked of an id the provider never issued): no teams to leave, no account to look up or delete. Provider ids never take
- * this form (Clerk's start with `user_`).
+ * The subject id of an erasure of a person the identity provider does not hold (`requestErasureWithoutAccount`): this
+ * prefix and a fresh token. The run never asks the provider about such an id (it would be asked of an id the provider
+ * never issued): no teams to leave, no account to look up or delete. Clerk's ids start with `user_`, and `requestErasure`
+ * refuses an account whose id takes this form, so only a stand-in carries it.
  */
 const NO_ACCOUNT_PREFIX = 'no-account-'
 
@@ -896,8 +896,9 @@ export interface RequestErasureWithoutAccountInput {
  * restore does, and the person's rows are erased by the addresses given. Never by an id: the erasers match an id against
  * records as well as people, and only an id the provider vouches for is known to be a person's.
  *
- * Refused (PreconditionFailedError, a 409) where the provider holds an account in the tenant for any of the addresses:
- * that person is erased through `requestErasure`, which takes their account and every address it has. An address two
+ * Refused (PreconditionFailedError, a 409) where the provider holds an account in the tenant for any of the addresses,
+ * or an active member of one of the tenant's teams goes by one (`memberAddresses`: an account the lookup does not place
+ * in the tenant): that person is erased through `requestErasure`, which takes their account and every address it has. An address two
  * accounts hold throws the port's AmbiguousAccountError. A reason that is not a code, an address that is not one, and no
  * address at all are refused (ForbiddenError), as a pause's bad reason is.
  *
@@ -1580,7 +1581,11 @@ function accountOutcomeAfter(before: ErasureAccountOutcome | null, answer: Accou
  * from a request authenticated just before the erasure), checks the stored entry is this key's (it never replaces
  * one), and ends `done`, with the `personal-data.erased` event. A run that replays a logged erasure after a backup
  * restore (`replaysLoggedErasure`) skips the provider's half, steps 3 and 6 and the account's present addresses, and on
- * its first pass keeps every stored address its entry holds the hash of (`keptLoggedAddresses`). A request the backup
+ * its first pass keeps every stored address its entry holds the hash of (`keptLoggedAddresses`). An erasure of a person
+ * the provider does not hold (a `no-account-` stand-in, `requestErasureWithoutAccount`) asks the provider nothing about
+ * its id (no team removal in step 3, no step 6: `absent`) and still revokes its addresses' invitations; where someone
+ * holds one of its addresses, it is blocked (`account-exists`) before step 2, or its run fails (`subject`) after. A
+ * request the backup
  * held from before its first pass, whose own entry is stored and which the replay has not resumed yet, is not run at
  * all: released untouched for the replay to resume, the attempt given back, due at once, `last_error` `erase.replay`
  * (`skipped`, reason `erase.replay`), before anything is recorded or repaired. A step that
