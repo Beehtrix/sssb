@@ -229,7 +229,7 @@ interface DefinerRow {
     executable: boolean
     /** Where Postgres calls it without checking the caller's EXECUTE (an aggregate's step, say); null for nowhere. */
     called_by: string | null
-    /** It is SECURITY DEFINER; when false, it is an invoker function that switches role (`SET role` in its config). */
+    /** SECURITY DEFINER; when false, an invoker function whose config switches role (`SET role`, `session_authorization`). */
     definer: boolean
 }
 
@@ -570,9 +570,9 @@ export async function proveRlsCoverage(
  * functions of its member operators, which an exclusion constraint calls (each shown on pglite), and type, range and
  * operator estimator support and a function's planner support, are read the same way. A cast, a column default, a
  * CHECK constraint, a policy, an index expression, a view and an operator named in a query check the caller's EXECUTE
- * (each refused on pglite once revoked). A trigger fires whoever may EXECUTE its function and so does an event trigger (each
- * shown on pglite, the event trigger by `app_user`'s `CREATE TEMP TABLE`): a definer one passes once its EXECUTE is revoked, its body fixed by the
- * migration that attached it.
+ * (each refused on pglite once revoked). A trigger fires whoever may EXECUTE its function, and so does an event
+ * trigger (each shown on pglite, the event trigger by `app_user`'s `CREATE TEMP TABLE`): a definer one passes once its
+ * EXECUTE is revoked, its body fixed by the migration that attached it.
  *
  * What the catalog cannot show is a function whose BODY switches role (`SET LOCAL ROLE`, `set_config('role', ...)`).
  * Under `withTenant` any statement can do that, since Postgres checks a switch against the session user, the
