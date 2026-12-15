@@ -16104,6 +16104,7 @@ safeinsights/sssb#683, #684, #685 and #547.
       version 20 passed; the previous one 14 passed and 6 failed, each with the issue's `expected undefined to be +0`.
       With 10 such processes (load 20 to 23) both passed 20 of 20. A real 150 ms delay added to the provider's first
       call fails the previous version every time and leaves this one passing.
+
 ## A test that seeds hundreds of invitations writes the fake's store once (2026-12-15, `fix/unit-flake-752`)
 
 `account-methods.test.ts`'s "revokes every pending invitation ... past one page" timed out at 30 s once on CI
