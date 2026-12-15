@@ -16357,6 +16357,50 @@ the most I/O, crossed its limit.
       exposure, not the limit.
     - Rejected: a batch method on the fake adapter. It ships, and nothing but this test needs one.
 
+## pglite is a peer over two majors, and a world another major wrote is explained (2026-12-15, `feat/pglite-peer-range`)
+
+safeinsights/sssb#328. pglite 0.6 moves the simulated world's engine to PostgreSQL 19, and cannot open a data
+directory 0.5 (PostgreSQL 18) wrote. The maintainer decided on 2026-12-15: `@sssb/kit` takes `@electric-sql/pglite`
+`^0.5.11 || ^0.6.0` as a peer, the app picks the version and moves when it chooses, a generated app starts on 0.6, and
+a later pglite major joins the range only once tested.
+
+- **A peer, not a dependency.** The kit moves it from `dependencies` to `peerDependencies` (required, not optional:
+  every app runs `pnpm dev` simulated, and the conformance suite's RLS check runs on pglite), with 0.6 in its own
+  `devDependencies` for its tests. Both apps declare `^0.6.3`, so the generator's template does. `sssb doctor` reads
+  the peer list from the kit's manifest, so it holds pglite to one copy with no change.
+    - Rejected: keeping it a dependency with the wider range. The kit's install would then pick the version, not the
+      app, and an app could not stay on 0.5 while a newer kit resolves 0.6 under it.
+- **The engine is checked when a persisted world fails to open, not before it opens.** `pgliteReady`
+  (`packages/kit/src/adapters/fake/pglite-dialect.ts`) waits for the open; when it fails, it reads the directory's
+  `PG_VERSION` and the installed engine's major, and throws `PgliteEngineMismatchError` naming the directory, both
+  majors and the fix, in place of pglite's "PGlite failed to initialize properly". A snapshot restore checks before it
+  wipes anything (`assertSnapshotEngine`), since a refusal there must leave the live world alone.
+    - Rejected: comparing the majors before every open. pglite exposes no version, and asking a throwaway in-memory
+      pglite costs an initdb: 2-6 s measured on a loaded laptop (2026-12-15, `docs/build-notes.md`), on every dev
+      server start. A failed open
+      costs nothing: pglite 0.6.3 on a directory 0.5.17 wrote fails and leaves it byte for byte as it was (measured),
+      and 0.5.17 reopens it with its rows. So the probe runs only after a failure, and the first world that opens
+      remembers its major for a later restore.
+    - Rejected: reading pglite's `package.json` and mapping its version to a PostgreSQL major. pglite's `exports` map
+      leaves the file out, so the kit would have to find it on disk from code a bundler compiles, and the table would
+      go stale with the next major.
+- **The range's floor is tested by a Vitest project of its own**, `kit-pglite-0.5`: the kit project with
+  `@electric-sql/pglite` aliased to the root's `pglite-0.5` (`npm:@electric-sql/pglite@^0.5.11`), over the suites
+  that drive pglite (the dialect's engine check, the fake db, every migration, RLS coverage, transactions). Each
+  project names the PostgreSQL major its engine must run (`PGLITE_POSTGRES_MAJOR`), so an alias that stopped applying
+  fails `pglite-engine.test.ts`.
+    - Rejected: a CI job that installs 0.5 over the lockfile. It would need an install of its own, and a local
+      `pnpm test:unit` would not run it.
+- **Dependabot sends every pglite update in a PR of its own**: it is excluded from the minor-and-patch group, since a
+  0.x minor of pglite is a new PostgreSQL major.
+- **Dev on PostgreSQL 19, production on 16: accepted.** A deployment runs Aurora 16 (ADR-0004's "Postgres 16 or later
+  is keel's minimum" section; CI's contract job runs postgres:16), and the simulated world now runs 19 by default, 18
+  on 0.5. The gap was already two engines wide (pglite 18, embedded Postgres 18.4 locally) and is one major wider. It
+  is accepted because what the simulated world proves is shape, not the server's version: the framework's migrations
+  and RLS proofs run on real Postgres in `pnpm test:contract` (16 on CI) for every app, which is the gate on anything
+  version-specific, and a feature newer than 16 that a migration used would fail there. An app that wants its dev
+  engine nearer production stays on 0.5.
+
 ## The RLS coverage check reads SECURITY DEFINER functions (2026-12-15, `fix/rls-coverage-security-definer`)
 
 safeinsights/sssb#538: a `SECURITY DEFINER` function `app_user` may execute runs as its owner, past every policy and

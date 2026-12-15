@@ -794,6 +794,12 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 
 ## The dev loop
 
+- The simulated world's database is pglite, which `@sssb/kit` takes as a peer, `@electric-sql/pglite`
+  `^0.5.11 || ^0.6.0`: the app declares it in its `dependencies` (a generated app starts on 0.6) and moves between the
+  two when it chooses. Each pglite major runs its own PostgreSQL major (0.5 runs 18, 0.6 runs 19), and neither opens a
+  world the other wrote: after a move, delete `.data/pglite` (or all of `.data`), or reset the world from the
+  Simulator. The dev server says so if you forget, and a snapshot taken under the other is refused. A later pglite major
+  joins the range only once SSSB has tested it, in a release that says so: never install one outside the range.
 - Scheduled work runs in dev only when something ticks it: the app's `pnpm tick` calls the running dev server's cron
   route once, and `DEV_TICK_SECONDS=<n> pnpm dev` ticks it every n seconds. The ticker is off by default and stays off
   under e2e. The cron route (`src/app/api/webhooks/cron/route.ts`) stays behind `withWebhookSecret`: never add a

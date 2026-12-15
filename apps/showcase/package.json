@@ -27,6 +27,7 @@
     },
     "dependencies": {
         "@app/seed": "workspace:*",
+        "@electric-sql/pglite": "^0.6.3",
         "@mantine/core": "^9.8.2",
         "@mantine/form": "^9.8.2",
         "@sentry/nextjs": "^11.20.0",
