@@ -261,6 +261,9 @@ describe('the driver and the Simulator panel', () => {
     })
 })
 
+/** happy-dom's handle on the test DOM's browser, which Vitest's environment puts on the global object. */
+type HappyDomGlobal = { happyDOM: { settings: { navigation: { disableChildPageNavigation: boolean } } } }
+
 describe('the driver and a press that loads another document', () => {
     async function pressLink(attrs: Record<string, string>, prevent = false) {
         setUp()
@@ -272,14 +275,22 @@ describe('the driver and a press that loads another document', () => {
         const after = vi.fn()
         placed(() => rectOf(360), { id: 'after' }).addEventListener('click', after)
         const presses: Array<[number, boolean]> = []
-        await runScript(
-            [
-                ['click', '#go'],
-                ['click', '#after'],
-            ],
-            () => undefined,
-            { onPress: (index, navigates) => presses.push([index, navigates]) },
-        )
+        // The test DOM follows a link the page does not take over, and loads a `target="_blank"` one's page in a new
+        // one, over the network (http://localhost:3000/elsewhere). The driver only judges whether this page is left.
+        const { navigation } = (globalThis as unknown as HappyDomGlobal).happyDOM.settings
+        navigation.disableChildPageNavigation = true
+        try {
+            await runScript(
+                [
+                    ['click', '#go'],
+                    ['click', '#after'],
+                ],
+                () => undefined,
+                { onPress: (index, navigates) => presses.push([index, navigates]) },
+            )
+        } finally {
+            navigation.disableChildPageNavigation = false
+        }
         return { presses, after }
     }
 

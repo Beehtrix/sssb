@@ -485,6 +485,8 @@ async function mount(
                         <iframe
                             title="frame"
                             data-testid="app-frame"
+                            // srcDoc: happy-dom refuses to load a frame from a URL (about:blank too), with an unlabelled error
+                            srcDoc=""
                             {...(options.frame === 'app-inert' ? { inert: true } : {})}
                         />
                     ) : null}
