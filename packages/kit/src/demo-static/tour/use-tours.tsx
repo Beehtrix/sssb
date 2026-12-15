@@ -2118,9 +2118,6 @@ export function useTours(
                 if (!alive()) return
             }
             if (advance) {
-                // What the script set moving (a menu opening, a dialog) comes to rest before the Next acts on it.
-                await pageAtRest()
-                if (!alive()) return
                 await runScript(advance, (miss) => addMiss(miss, at), {
                     phase: 'advance',
                     stage: bridgeFor(target, at, 'advance'),

@@ -168,14 +168,20 @@ export function nextLook(also?: Promise<unknown>): Promise<void> {
     })
 }
 
-const noop = () => undefined
-
 /** How long, in real time, a replay waits for the app's own motion to end at a step's edge (`pageAtRest`). */
 export const PAGE_REST_CAP_MS = 500
 
 /**
- * The app's own motions still running: CSS transitions and animations and Web Animations on the app's elements that
- * end (never one that repeats for ever, a spinner's), and never the tour's own layers (the cursor's ring, the veil).
+ * How many looks in a row, a frame apart, must find nothing of the app's moving before the page counts as at rest. A
+ * Mantine transition starts two frames after its change (one to set its start state, one to move off it), so a look
+ * made at once, or a frame later, can find a dialog that is closing and not yet moving.
+ */
+export const STILL_LOOKS = 4
+
+/**
+ * The app's own motions still running that can end within `PAGE_REST_CAP_MS`: CSS transitions and animations and Web
+ * Animations on the app's elements, never one that repeats for ever (a spinner's) or has longer to run (a progress
+ * bar's: nothing waits that long for it), and never the tour's own layers (the cursor's ring, the veil).
  */
 export function appMotions(): Animation[] {
     if (typeof document.getAnimations !== 'function') return []
@@ -183,22 +189,32 @@ export function appMotions(): Animation[] {
         if (animation.playState !== 'running') return false
         const effect = animation.effect as KeyframeEffect | null
         const target = effect?.target ?? null
-        if (!target || isTourLayer(target)) return false
-        return effect?.getComputedTiming().endTime !== Infinity
+        if (!effect || !target || isTourLayer(target)) return false
+        const { endTime, localTime } = effect.getComputedTiming()
+        return Number(endTime) - Number(localTime ?? 0) <= PAGE_REST_CAP_MS
     })
 }
+
+/** The next frame, or a frame's time where there are none. */
+export const nextFrame = () =>
+    new Promise<void>((resolve) => {
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => resolve())
+        else setTimeout(resolve, 16)
+    })
 
 /**
  * Wait, `capMs` at most, until the app's own motions have ended (safeinsights/sssb#768): a Back replay runs a step's
  * actions within a few ms of the Next before it, inside the app's own transitions, which the replay does not speed up (a
  * dialog the Next closed stays in the page through its exit, a couple of hundred ms). At a viewer's pace the tour's own
- * waits outlast them; a replay waits for them at each step's edge instead. It answers at once when nothing moves.
+ * waits outlast them; a replay waits for them at each step's edge instead: `STILL_LOOKS` looks in a row, a frame apart,
+ * that find nothing moving, which is three frames when nothing does.
  */
 export async function pageAtRest(capMs: number = PAGE_REST_CAP_MS): Promise<void> {
     const until = Date.now() + capMs
-    for (let moving = appMotions(); moving.length > 0 && Date.now() < until; moving = appMotions()) {
-        const ends = moving.map((animation) => animation.finished.then(noop, noop))
-        await Promise.race([nextLook(), ...ends, realSleep(Math.max(0, until - Date.now()))])
+    for (let still = 0; ;) {
+        still = appMotions().length > 0 ? 0 : still + 1
+        if (still >= STILL_LOOKS || Date.now() >= until) return
+        await nextFrame()
     }
 }
 

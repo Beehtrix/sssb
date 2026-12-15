@@ -3,7 +3,7 @@
 import { Box } from '@mantine/core'
 import { useEffect, useRef, useState } from 'react'
 import type { TourMiss } from './contracts'
-import { appMotions, cancellable, PAGE_REST_CAP_MS } from './driver'
+import { appMotions, cancellable, nextFrame, PAGE_REST_CAP_MS, STILL_LOOKS } from './driver'
 import { motionMs, prefersReducedMotion, tourPace } from './pace'
 import { coveredMiss, holeFoot, isRevealed, isTourLayer, type RevealCover, reveal } from './reveal'
 import { colorAlpha, resolvedTourToken, tourToken } from './tokens'
@@ -79,6 +79,9 @@ function found(element: Element, selector: string): boolean {
 }
 
 function setRequest(next: LightRequest | null) {
+    // A light put out or moved on while it was still looking at a covered target is judged now, before whatever put it
+    // out (Next's advance) changes the page under it.
+    for (const look of [...looking]) if (look.asked !== next) look.judge()
     request = next
     for (const listener of listeners) listener()
 }
@@ -319,12 +322,12 @@ const frame = () =>
     })
 
 /** The looks still under way at covered targets (`lookAgain`), which `judgeLooks` ends at once. */
-const looking = new Set<{ judge: () => void }>()
+const looking = new Set<{ asked: LightRequest; judge: () => void }>()
 
 /**
- * End every look still under way at a covered target, now (safeinsights/sssb#767): a target still covered, with nothing
- * of the app's moving, is its step's miss. The engine calls it as a run ends or another starts, before it takes the
- * report or clears the misses: the light goes with the tour, and a look cut short there would leave its miss out.
+ * End every look still under way at a covered target, now (safeinsights/sssb#767), by `lookAgain`'s rule. The engine
+ * calls it as a run ends, before it takes the report, and as another starts, before it clears the misses: the light goes
+ * with the tour, and a look cut short there would otherwise end with no verdict.
  */
 export function judgeLooks() {
     for (const look of [...looking]) look.judge()
@@ -333,19 +336,19 @@ export function judgeLooks() {
 /**
  * A lit target that something of the app's covers: is the cover on its way out (safeinsights/sssb#767)? A dialog the
  * Next before closed keeps its overlay over the page through its exit (a Mantine Modal's, about 230 ms), and a Back
- * replay reaches the next step's light within it. So while the app's own motion runs (`appMotions`, what a replay's
- * `pageAtRest` waits for), `PAGE_REST_CAP_MS` at most, and for two frames after it stops (a dialog leaves the page once
- * its exit has run), the light looks again every frame; a target still covered then is the miss. With nothing moving,
- * that is three frames. A light put out or moved on meanwhile (Next, Back, another light) has no verdict, as one put out
- * before its check never had; one the run's end cuts short is judged then (`judgeLooks`).
+ * replay reaches the next step's light within it. So the light looks again every frame until `STILL_LOOKS` looks in a row
+ * find nothing of the app's moving (`appMotions`, what a replay's `pageAtRest` waits for), `PAGE_REST_CAP_MS` at most,
+ * and a target still covered then is the miss. A look cut short (the light put out or moved on, the run ending) is
+ * judged at that moment, and counts the target covered only if nothing of the app's moves then. One whose cover is
+ * still moving at the cap is reported: an exit that long is not waited for.
  */
 async function lookAgain(asked: LightRequest, alive: () => boolean): Promise<void> {
     let over = false
     const look = {
+        asked,
         judge: () => {
             if (over) return
             over = true
-            // A cover the app is still moving is on its way out: no verdict.
             if (isCovered(asked.target) && appMotions().length === 0) asked.report('covered')
         },
     }
@@ -355,13 +358,13 @@ async function lookAgain(asked: LightRequest, alive: () => boolean): Promise<voi
     try {
         for (;;) {
             still = appMotions().length > 0 ? 0 : still + 1
-            if (still > 2 || performance.now() >= until) {
+            if (still >= STILL_LOOKS || performance.now() >= until) {
                 over = true
                 asked.report('covered')
                 return
             }
-            await frame()
-            if (over || !alive() || request !== asked || !isCovered(asked.target)) return
+            await nextFrame()
+            if (over || !alive() || !isCovered(asked.target)) return
         }
     } finally {
         over = true

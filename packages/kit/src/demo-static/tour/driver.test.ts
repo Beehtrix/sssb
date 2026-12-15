@@ -656,22 +656,51 @@ describe("a replay's step edges wait for the app's motion (safeinsights/sssb#768
         await sleep(100)
         expect(rested).toBe(false)
         exit.end()
-        await sleep(20)
+        // Four still looks, a frame apart.
+        await sleep(150)
         expect(rested).toBe(true)
         await rest
     })
 
-    it("does not wait for the tour's own motion, a motion that never ends, or past its cap", async () => {
+    it('does not take a page for at rest before a closing dialog has started to move', async () => {
+        // A Mantine exit starts its transition two frames after the close: the looks span them.
+        setDriverSpeed(0.001)
+        const dialog = placed(() => rectOf(0), {}, 'div')
+        const exit = motion(dialog)
+        let started = false
+        document.getAnimations = () => (started ? [exit.animation].filter((each) => each.playState === 'running') : [])
+        requestAnimationFrame(() => requestAnimationFrame(() => (started = true)))
+        let rested = false
+        void pageAtRest(2_000).then(() => {
+            rested = true
+        })
+        await sleep(150)
+        expect(started).toBe(true)
+        expect(rested).toBe(false)
+        exit.end()
+        await sleep(150)
+        expect(rested).toBe(true)
+    })
+
+    it("does not wait for the tour's own motion, one that never ends or has long to run, or past its cap", async () => {
         setDriverSpeed(0.001)
         const ring = placed(() => rectOf(0), { id: CURSOR_ID }, 'div')
         const spinner = placed(() => rectOf(0), {}, 'div')
         document.getAnimations = () => [motion(ring).animation, motion(spinner, Infinity).animation]
         const started = Date.now()
         await pageAtRest(2_000)
-        expect(Date.now() - started).toBeLessThan(50)
+        expect(Date.now() - started).toBeLessThan(150)
 
+        // A motion with longer to run than the cap (a progress bar's) is not waited for either.
+        const progress = placed(() => rectOf(0), {}, 'div')
+        document.getAnimations = () => [motion(progress, 10_000).animation]
+        const begun = Date.now()
+        await pageAtRest(2_000)
+        expect(Date.now() - begun).toBeLessThan(150)
+
+        // One the app starts again and again (each short) is waited for up to the cap.
         const stuck = placed(() => rectOf(0), {}, 'div')
-        document.getAnimations = () => [motion(stuck, 10_000).animation]
+        document.getAnimations = () => [motion(stuck, 200).animation]
         const from = Date.now()
         await pageAtRest(150)
         expect(Date.now() - from).toBeGreaterThanOrEqual(140)

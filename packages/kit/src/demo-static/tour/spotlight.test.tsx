@@ -517,6 +517,26 @@ describe('the covered check', () => {
         expect(report).not.toHaveBeenCalled()
     })
 
+    it('judges a light put out mid-look at once, and reports a target still covered with nothing moving', async () => {
+        // Next pressed while the light still looks: its advance must not change the page before the verdict.
+        setDriverSpeed(0.001)
+        await mountScrim()
+        const target = placed(() => rectOf(120, 60))
+        const cover = placed(() => rectOf(0, 0, 768, 1024))
+        document.elementsFromPoint = () => [cover, target]
+        let moving = true
+        moves(cover, () => moving)
+        const report = vi.fn()
+        const asked = lightTarget(target, report)
+        await act(() => sleep(100))
+        expect(report).not.toHaveBeenCalled()
+        moving = false
+        releaseLight(asked)
+        expect(report).toHaveBeenCalledWith('covered')
+        await act(() => sleep(200))
+        expect(report).toHaveBeenCalledTimes(1)
+    })
+
     it('judges a look under way when asked (a run ending), once, and never while the app still moves', async () => {
         setDriverSpeed(0.001)
         await mountScrim()
