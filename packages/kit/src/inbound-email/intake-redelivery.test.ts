@@ -121,13 +121,14 @@ async function fileUnclaimed(tenantId: string, to: string, id: string): Promise<
     return filed.id
 }
 
-/** Moves a row's claim ten minutes back, well past `INBOUND_RUN_IN_FLIGHT_MS`: as a provider's later retry finds it. */
+/** Moves a row's claim well past `INBOUND_RUN_IN_FLIGHT_MS`, as a provider's later retry finds it. */
 async function ageClaim(tenantId: string, id: string): Promise<void> {
     const { fakeDb } = await import('../adapters/fake/db')
+    const { INBOUND_RUN_IN_FLIGHT_MS } = await import('./intake')
     await fakeDb.withTenant(tenantId, (trx) =>
         trx
             .updateTable('inbound_emails')
-            .set({ handler_started_at: new Date(Date.now() - 10 * 60_000).toISOString() })
+            .set({ handler_started_at: new Date(Date.now() - 5 * INBOUND_RUN_IN_FLIGHT_MS).toISOString() })
             .where('id', '=', id)
             .execute(),
     )
