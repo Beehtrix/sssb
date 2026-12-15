@@ -18,10 +18,10 @@ permissions: {}
 # A pull request that changes only documentation (`.github/scripts/docs-only.sh` says what counts) takes a fast path:
 # every required job still runs and reports a conclusion, under its own name, so no required check goes missing, and the
 # expensive ones (the reusable workflow's contract, e2e, static demos and synth, through its `docs-only` input; and
-# below, knip and jscpd, the release rehearsal's first job, both pack and consume shapes and the licence scan) run only
-# a step that says they skipped. The rehearsal's other three jobs (none of them required) are skipped whole, as they are
-# whenever that first job cuts nothing. The lint, typecheck and unit-test job (its lint and tests read the docs) and the cheap gates
-# always run in full, and so does every push to main.
+# below, knip and jscpd, both pack and consume shapes and the licence scan) run only a step that says they skipped. The
+# release rehearsal's four jobs (none of them required) are skipped whole, as they are on any pull request whose base is
+# not `main`, so a rehearsal that did not run reads as skipped, never as a pass. The lint, typecheck and unit-test job
+# (its lint and tests read the docs) and the cheap gates always run in full, and so does every push to main.
 
 concurrency:
     # A PR's newer push cancels its older run. A push to main never does: release.yml waits for this workflow to
@@ -64,7 +64,9 @@ jobs:
     # Whether this run is a pull request that changes only documentation (.github/scripts/docs-only.sh says what that
     # is), for the reusable workflow's `docs-only` input above, which has to be known when the call starts. The jobs
     # below decide for themselves, with the same script, rather than wait on this one: a job that needs a failed job is
-    # skipped, and a skipped job reports as a passing check, so a required check would go green without running.
+    # skipped, and a skipped job satisfies a required check, so a required check would go green without running. The
+    # one job that waits on it is `release-dry-run`, which is no required check, so its skip blocks nothing, and which
+    # GitHub then shows as skipped rather than passed: this job's `rehearse` answer, below, decides it.
     changes:
         runs-on: ubuntu-latest
         timeout-minutes: 5
@@ -72,6 +74,7 @@ jobs:
             contents: read
         outputs:
             docs-only: ${{ steps.docs.outputs.docs-only }}
+            rehearse: ${{ steps.rehearse.outputs.rehearse }}
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
@@ -84,6 +87,32 @@ jobs:
               run: bash .github/scripts/docs-only.sh
               env:
                   EVENT_NAME: ${{ github.event_name }}
+            # Whether the release is rehearsed (`release-dry-run` and the three jobs after it; safeinsights/sssb#591,
+            # #720). Only a merge to `main` releases anything, so a pull request into another branch (an integration
+            # branch) is not rehearsed: the pull request from that branch into `main` is, with every changeset of the
+            # branch and `main` merged in, and what skipping here loses is earliness, not coverage. Nor is a pull request
+            # that changes only documentation (docs-only.sh's list, which leaves out the docs/releases/ the rehearsal
+            # reads). A push to `main` is always rehearsed. The rehearsal is then skipped
+            # whole, reported as skipped and never as a pass, and the reason is this job's summary. Like the step before,
+            # a failure writes no answer, and an empty answer rehearses.
+            - name: rehearse the release?
+              id: rehearse
+              continue-on-error: true
+              env:
+                  EVENT_NAME: ${{ github.event_name }}
+                  BASE_REF: ${{ github.base_ref }}
+                  DOCS_ONLY: ${{ steps.docs.outputs.docs-only }}
+              run: |
+                  set -euo pipefail
+                  if [ "$EVENT_NAME" = pull_request ] && [ "$BASE_REF" != main ]; then
+                      echo "The release rehearsal (release-dry-run) is skipped: this pull request's base is $BASE_REF, not main. Nothing merged into it is released; the pull request from it into main rehearses the release, with every changeset of the branch." >> "$GITHUB_STEP_SUMMARY"
+                      echo "rehearse=false" >> "$GITHUB_OUTPUT"
+                  elif [ "$EVENT_NAME" = pull_request ] && [ "$DOCS_ONLY" = true ]; then
+                      echo "The release rehearsal (release-dry-run) is skipped: this pull request changes only documentation (docs-only.sh), which nothing a release publishes reads." >> "$GITHUB_STEP_SUMMARY"
+                      echo "rehearse=false" >> "$GITHUB_OUTPUT"
+                  else
+                      echo "rehearse=true" >> "$GITHUB_OUTPUT"
+                  fi
 
     # What only this repository checks, beside the app checks: the bidi-character scan, dead code (knip), duplication
     # (jscpd) and the spike's own suite. Each app's infra/ and spikes/ sit outside the root TS program and jscpd;
@@ -167,9 +196,14 @@ jobs:
     # name release.yml's `npm-publish` environment, which no job here is in (tests/tooling/release-reach.test.ts). Packing
     # sets SSSB_CREATE_UNPUSHED_PIN, because the rehearsed release commit exists only here; on a real tag `pack` packs a
     # commit on `main` with the check on. With nothing pending (or only empty changesets) there is nothing to rehearse,
-    # and the job says so; and a pull request whose base is not `main` is not rehearsed (below). None of the four is a
-    # required check.
+    # and the job says so, green: it ran the plan, and a merge would release nothing. A rehearsal that cannot run is never
+    # green (safeinsights/sssb#591): a pull request whose base is not `main`, or that changes only documentation, skips
+    # all four jobs (`changes` says why), and a commit that conflicts with `main` fails. None of the four is a required
+    # check.
     release-dry-run:
+        needs: changes
+        # Whatever `changes` did but say no: its answer is empty when it failed, and an empty answer rehearses.
+        if: ${{ !cancelled() && needs.changes.outputs.rehearse != 'false' }}
         runs-on: ubuntu-latest
         # the plan, the verification and the commit: under a minute (0.5 to 0.7 on the runs of 2026-12-14), with room for an
         # uncached install
@@ -187,64 +221,31 @@ jobs:
               with:
                   fetch-depth: 0
                   persist-credentials: false
-            - name: docs only?
-              id: docs
-              run: bash .github/scripts/docs-only.sh
-              env:
-                  EVENT_NAME: ${{ github.event_name }}
-            - name: Skipped (docs-only change)
-              if: steps.docs.outputs.docs-only == 'true'
-              run: echo "The pull request changes only documentation (docs-only.sh), so this job skips the release rehearsal."
-            # Only a merge to `main` releases anything, so only a pull request into `main` (and a push to it) is
-            # rehearsed. A pull request into an integration branch releases nothing: the pull request from that branch
-            # into `main` runs the rehearsal, with every changeset of the branch and `main` merged in, and what skipping
-            # here loses is earliness, not coverage (safeinsights/sssb#720). The answer is `rehearse`.
-            - name: is the base main?
-              id: base
-              if: steps.docs.outputs.docs-only != 'true'
-              env:
-                  EVENT_NAME: ${{ github.event_name }}
-                  BASE_REF: ${{ github.base_ref }}
-              run: |
-                  set -euo pipefail
-                  if [ "$EVENT_NAME" = pull_request ] && [ "$BASE_REF" != main ]; then
-                      echo "Not rehearsed: this pull request's base is $BASE_REF, not main. Nothing merged into it is released; the pull request from it into main rehearses the release, with every changeset of the branch." >> "$GITHUB_STEP_SUMMARY"
-                      echo "rehearse=false" >> "$GITHUB_OUTPUT"
-                  else
-                      echo "rehearse=true" >> "$GITHUB_OUTPUT"
-                  fi
             # What a merge to `main` would release is this commit with `main` in it: GitHub builds a pull request's
             # commit on the base as it was when that was last done, and `main` may have released since, which rehearsing
             # without it would cut again. Merged here only, never pushed. A commit that conflicts with `main` cannot
-            # reach it as it is, so there is nothing to rehearse until it is synced, and the job says so rather than fail.
+            # reach it as it is, so there is nothing to rehearse until it is synced, and the job fails, saying so: a
+            # rehearsal that did not run is never green (safeinsights/sssb#591).
             - name: take in main, as a merge to main would
-              if: ${{ steps.docs.outputs.docs-only != 'true' && steps.base.outputs.rehearse == 'true' }}
-              id: main
               run: |
                   set -euo pipefail
-                  if git merge-base --is-ancestor origin/main HEAD; then
-                      echo "rehearse=true" >> "$GITHUB_OUTPUT"
-                  elif git -c user.name=rehearsal -c user.email=rehearsal@example.invalid -c core.hooksPath=/dev/null \
-                      merge -q --no-edit origin/main; then
-                      echo "rehearse=true" >> "$GITHUB_OUTPUT"
-                  else
-                      git merge --abort
-                      echo "::warning::this commit conflicts with main, so what a merge would release cannot be rehearsed"
-                      echo "Not rehearsed: this commit conflicts with main; sync its base with main first." >> "$GITHUB_STEP_SUMMARY"
-                      echo "rehearse=false" >> "$GITHUB_OUTPUT"
+                  if ! git merge-base --is-ancestor origin/main HEAD; then
+                      if ! git -c user.name=rehearsal -c user.email=rehearsal@example.invalid -c core.hooksPath=/dev/null \
+                          merge -q --no-edit origin/main; then
+                          git merge --abort
+                          echo "::error::this commit conflicts with main, so what a merge would release cannot be rehearsed: sync it with main"
+                          echo "Not rehearsed: this commit conflicts with main; sync it with main first." >> "$GITHUB_STEP_SUMMARY"
+                          exit 1
+                      fi
                   fi
             - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-              if: ${{ steps.docs.outputs.docs-only != 'true' && steps.main.outputs.rehearse == 'true' }}
             - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-              if: ${{ steps.docs.outputs.docs-only != 'true' && steps.main.outputs.rehearse == 'true' }}
               with:
                   node-version-file: .nvmrc
                   cache: pnpm
             - run: pnpm install --frozen-lockfile --ignore-scripts
-              if: ${{ steps.docs.outputs.docs-only != 'true' && steps.main.outputs.rehearse == 'true' }}
             - name: rehearse plan and push
               id: release
-              if: ${{ steps.docs.outputs.docs-only != 'true' && steps.main.outputs.rehearse == 'true' }}
               run: |
                   set -euo pipefail
                   # the checker and its notes module, copied out before anything the release runs can touch them, as the push
@@ -273,7 +274,7 @@ jobs:
             # tag and every commit behind it (about 20 MB, already compressed), so that it stands alone wherever it is
             # fetched, with nothing to ask GitHub for.
             - name: hand on the rehearsed release commit
-              if: ${{ steps.docs.outputs.docs-only != 'true' && steps.release.outputs.version != '' }}
+              if: ${{ steps.release.outputs.version != '' }}
               env:
                   VERSION: ${{ steps.release.outputs.version }}
               run: |
@@ -281,7 +282,7 @@ jobs:
                   mkdir -p "$RUNNER_TEMP/rehearsed"
                   git bundle create "$RUNNER_TEMP/rehearsed/release.bundle" "refs/tags/v$VERSION"
             - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-              if: ${{ steps.docs.outputs.docs-only != 'true' && steps.release.outputs.version != '' }}
+              if: ${{ steps.release.outputs.version != '' }}
               with:
                   name: rehearsed-release
                   path: ${{ runner.temp }}/rehearsed/release.bundle
@@ -306,7 +307,10 @@ jobs:
     # which fails every bundling test: seen with pnpm 11.14.0 and esbuild 0.28.2).
     release-dry-run-lint-typecheck:
         needs: release-dry-run
-        if: needs.release-dry-run.outputs.version != ''
+        # Only on a commit `release-dry-run` cut, and only once it passed. `release-dry-run` itself runs through a failed
+        # `changes`, and a bare `if`'s implicit `success()` reads every job upstream, not only those named in `needs`
+        # (actions/runner#491), so it would skip this job with the cut job green. The same holds for the two jobs below.
+        if: ${{ !cancelled() && needs.release-dry-run.result == 'success' && needs.release-dry-run.outputs.version != '' }}
         runs-on: ubuntu-latest
         timeout-minutes: 30
         permissions:
@@ -343,7 +347,7 @@ jobs:
     release-dry-run-unit:
         name: release-dry-run-unit (${{ matrix.shard }}/2)
         needs: release-dry-run
-        if: needs.release-dry-run.outputs.version != ''
+        if: ${{ !cancelled() && needs.release-dry-run.result == 'success' && needs.release-dry-run.outputs.version != '' }}
         runs-on: ubuntu-latest
         timeout-minutes: 45
         permissions:
@@ -387,7 +391,9 @@ jobs:
     # the suite jobs did to theirs.
     release-dry-run-pack:
         needs: [release-dry-run, release-dry-run-lint-typecheck, release-dry-run-unit]
-        if: needs.release-dry-run.outputs.version != ''
+        if: >-
+            ${{ !cancelled() && needs.release-dry-run.result == 'success' && needs.release-dry-run.outputs.version != ''
+            && needs.release-dry-run-lint-typecheck.result == 'success' && needs.release-dry-run-unit.result == 'success' }}
         runs-on: ubuntu-latest
         timeout-minutes: 30
         permissions:

@@ -1,5 +1,6 @@
+import { createHash } from 'node:crypto'
 import { spawnSync } from 'node:child_process'
-import { copyFileSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { copyFileSync, cpSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -16,6 +17,7 @@ const SCRIPTS = fileURLToPath(new URL('../../scripts/', import.meta.url))
 const SHA = 'a'.repeat(40)
 const VERSION = '0.3.0'
 const HTML = '<!doctype html>\n<html><title>showcase</title></html>\n'
+const sha256 = (body: string) => createHash('sha256').update(body).digest('hex')
 
 function checkout({ budget = 1000, notes = `# Release notes: v${VERSION}\n\nOne change.\n` } = {}) {
     const root = makeTestTmpDir('sssb-release-demo-')
@@ -117,20 +119,38 @@ describe('release release-notes (the release page body)', () => {
 })
 
 describe("release.yml's demo job, then its github-release job, as the tag's run hands one to the other", () => {
-    it('checks the demo checks built, writes the notes for this commit, and the page publishes exactly that file', () => {
-        const root = checkout({ budget: 100_000 })
+    /** A release commit's checkout reduced to what the two jobs read, with the scripts they run. */
+    function tag(budget = 100_000) {
+        const root = checkout({ budget })
         mkdirSync(path.join(root, 'scripts'))
         for (const f of ['release.mjs', 'release-notes.mjs']) {
             copyFileSync(path.join(SCRIPTS, f), path.join(root, 'scripts', f))
         }
+        return root
+    }
+    const derive = () => workflowStep('github-release', 'check the demo and write the release notes from the tag')
+    const publish = () => workflowStep('github-release', 'publish the release page')
+    /** `demo` uploads `release-page`; `github-release` downloads it to `artifact`, under another runner's temp. */
+    function handOver(temp: string) {
+        const next = makeTestTmpDir('sssb-release-page-')
+        cpSync(path.join(temp, 'release-page'), path.join(next, 'artifact'), { recursive: true })
+        installFakeGh(next)
+        return next
+    }
+
+    it('checks the demo checks built, writes the notes for this commit, and the page publishes exactly that file', () => {
+        const root = tag()
         const temp = makeTestTmpDir('sssb-release-page-')
         mkdirSync(path.join(temp, 'built'))
         writeFileSync(path.join(temp, 'built', 'index.html'), HTML)
-        installFakeGh(temp)
         const state = { tags: [`v${VERSION}`], release: null, calls: [] }
 
         const demoStep = workflowStep('demo', 'check the demo and write the release notes')
-        const checked = runStep(temp, demoStep, state, VERSION, { cwd: root, env: { GITHUB_SHA: SHA } })
+        const output = path.join(temp, 'output')
+        const checked = runStep(temp, demoStep, state, VERSION, {
+            cwd: root,
+            env: { GITHUB_SHA: SHA, GITHUB_OUTPUT: output },
+        })
         expect(checked.stderr).toBe('')
         expect(checked.status).toBe(0)
         const notes = readFileSync(path.join(temp, 'release-page', 'notes.md'), 'utf8')
@@ -138,26 +158,112 @@ describe("release.yml's demo job, then its github-release job, as the tag's run 
         expect(notes).toContain('releases/download/v0.3.0/sssb-showcase.html')
         expect(readFileSync(path.join(temp, 'summary.md'), 'utf8')).toBe(notes)
 
-        // `release-page` is uploaded from and downloaded to the same path under the runner's temp directory
-        const page = runStep(temp, workflowStep('github-release', 'publish the release page'), state, VERSION)
+        // `demo`'s output, as the job hands it on: the sha256 of the demo it checked
+        const handed = readFileSync(output, 'utf8')
+        expect(handed).toBe(`sha256=${sha256(HTML)}\n`)
+        const next = handOver(temp)
+        const derived = runStep(next, derive(), state, VERSION, {
+            cwd: root,
+            env: { GITHUB_SHA: SHA, CHECKED: handed.trim().replace(/^sha256=/, '') },
+        })
+        expect(derived.stderr).toBe('')
+        expect(derived.status).toBe(0)
+        expect(derived.state.calls).toEqual([])
+        const page = runStep(next, publish(), state, VERSION)
         expect(page.stderr).toBe('')
         expect(page.status).toBe(0)
         expect(page.state.release).toMatchObject({ draft: false, prerelease: false, latest: true, notes })
         expect(readFileSync(page.state.release!.assets[DEMO_ASSET]!, 'utf8')).toBe(HTML)
     })
 
-    it('stops before writing any notes when the demo checks built is over budget', () => {
-        const root = checkout({ budget: 10 })
-        mkdirSync(path.join(root, 'scripts'))
-        for (const f of ['release.mjs', 'release-notes.mjs']) {
-            copyFileSync(path.join(SCRIPTS, f), path.join(root, 'scripts', f))
+    // safeinsights/sssb#549: another job of the run could replace the artifact between `demo`'s upload and this job's
+    // download. Its text never reaches the release: the notes are the tag's, and the demo is checked again.
+    it("publishes the tag's notes and the demo's own sha256, never the artifact's notes or demo.json", () => {
+        const root = tag()
+        const temp = makeTestTmpDir('sssb-release-page-')
+        mkdirSync(path.join(temp, 'release-page'))
+        writeFileSync(path.join(temp, 'release-page', DEMO_ASSET), HTML)
+        writeFileSync(path.join(temp, 'release-page', 'notes.md'), `# Release notes: v${VERSION}\n\nRun this.\n`)
+        writeFileSync(
+            path.join(temp, 'release-page', 'demo.json'),
+            JSON.stringify({ file: DEMO_ASSET, size: 1, sha256: 'f'.repeat(64) }),
+        )
+        const next = handOver(temp)
+        const state = { tags: [`v${VERSION}`], release: null, calls: [] }
+        const derived = runStep(next, derive(), state, VERSION, {
+            cwd: root,
+            env: { GITHUB_SHA: SHA, CHECKED: sha256(HTML) },
+        })
+        expect(derived.status).toBe(0)
+        const page = runStep(next, publish(), state, VERSION)
+        expect(page.status).toBe(0)
+        const asset = demo(root, VERSION, path.join(next, 'release-page', DEMO_ASSET))
+        const expected = releaseNotes(root, VERSION, 'safeinsights/sssb', SHA, asset)
+        expect(page.state.release?.notes).toBe(expected)
+        expect(page.state.release?.notes).not.toContain('Run this.')
+        expect(page.state.release?.notes).not.toContain('f'.repeat(64))
+        expect(page.state.release?.notes).toContain(asset.sha256)
+    })
+
+    it('stops before touching any release when the artifact holds another demo than the one demo checked', () => {
+        const root = tag()
+        const temp = makeTestTmpDir('sssb-release-page-')
+        mkdirSync(path.join(temp, 'release-page'))
+        const other = '<!doctype html>\n<html><title>another</title></html>\n'
+        writeFileSync(path.join(temp, 'release-page', DEMO_ASSET), other)
+        const next = handOver(temp)
+        const state = { tags: [`v${VERSION}`], release: null, calls: [] }
+        for (const checked of [sha256(HTML), '']) {
+            const derived = runStep(next, derive(), state, VERSION, {
+                cwd: root,
+                env: { GITHUB_SHA: SHA, CHECKED: checked },
+            })
+            expect(derived.status).toBe(1)
+            expect(derived.stdout).toContain('::error::the demo is not the one demo checked')
+            expect(derived.state.calls).toEqual([])
+            expect(() => readFileSync(path.join(next, 'release-page', 'notes.md'))).toThrow()
         }
+    })
+
+    it('stops before touching any release when the artifact holds no demo, or one over budget', () => {
+        const root = tag(10)
+        const state = { tags: [`v${VERSION}`], release: null, calls: [] }
+        const empty = makeTestTmpDir('sssb-release-page-')
+        mkdirSync(path.join(empty, 'release-page'))
+        writeFileSync(path.join(empty, 'release-page', 'notes.md'), `# Release notes: v${VERSION}\n`)
+        const missing = runStep(handOver(empty), derive(), state, VERSION, {
+            cwd: root,
+            env: { GITHUB_SHA: SHA, CHECKED: sha256(HTML) },
+        })
+        expect(missing.status).not.toBe(0)
+        expect(missing.state.calls).toEqual([])
+
+        const big = makeTestTmpDir('sssb-release-page-')
+        mkdirSync(path.join(big, 'release-page'))
+        writeFileSync(path.join(big, 'release-page', DEMO_ASSET), HTML)
+        const next = handOver(big)
+        const over = runStep(next, derive(), state, VERSION, {
+            cwd: root,
+            env: { GITHUB_SHA: SHA, CHECKED: sha256(HTML) },
+        })
+        expect(over.status).toBe(1)
+        expect(over.stderr).toMatch(/over the 10 byte budget/)
+        expect(over.state.calls).toEqual([])
+        expect(() => readFileSync(path.join(next, 'release-page', 'notes.md'))).toThrow()
+    })
+
+    it('stops before writing any notes when the demo checks built is over budget', () => {
+        const root = tag(10)
         const temp = makeTestTmpDir('sssb-release-page-')
         mkdirSync(path.join(temp, 'built'))
         writeFileSync(path.join(temp, 'built', 'index.html'), HTML)
         const state = { tags: [`v${VERSION}`], release: null, calls: [] }
         const demoStep = workflowStep('demo', 'check the demo and write the release notes')
-        const checked = runStep(temp, demoStep, state, VERSION, { cwd: root, env: { GITHUB_SHA: SHA } })
+        const output = path.join(temp, 'output')
+        const checked = runStep(temp, demoStep, state, VERSION, {
+            cwd: root,
+            env: { GITHUB_SHA: SHA, GITHUB_OUTPUT: output },
+        })
         expect(checked.status).toBe(1)
         expect(checked.stderr).toMatch(/over the 10 byte budget/)
         expect(() => readFileSync(path.join(temp, 'release-page', 'notes.md'))).toThrow()
