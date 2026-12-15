@@ -2,6 +2,7 @@
 // happy-dom (the default here) drops the forbidden `sec-*` request headers the cross-site guard reads.
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
+import { noteSessionOrg } from '@sssb/kit/testing/session-org'
 import { GET as getRequests } from './requests/route'
 import { GET as getHeldNotice } from './requests/[id]/route'
 import { POST as postApprove } from './requests/[id]/approve/route'
@@ -43,7 +44,10 @@ vi.mock('@sssb/kit/adapters/index', () => ({
     isSimulated: false,
 }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: async () => 'tenant-northwind' }))
-vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: async () => 'org-frontline' }))
+vi.mock('@sssb/kit/db/org-lookup', () => ({
+    orgIdForSlug: async (_db: unknown, _tenantId: string, slug: string) =>
+        ({ frontline: 'org-frontline', 'desk-ops': 'org-desk-ops' })[slug] ?? null,
+}))
 vi.mock('@sssb/kit/db/personal-data', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@sssb/kit/db/personal-data')>()),
     getPersonalDataRequest: h.getPersonalDataRequest,
@@ -138,6 +142,18 @@ const ROUTES: [string, () => Promise<Response>, { team: boolean; calls?: (typeof
 ]
 
 beforeEach(() => {
+    noteSessionOrg({
+        tenantSlug: 'northwind',
+        tenantId: 'tenant-northwind',
+        orgSlug: 'frontline',
+        orgId: 'org-frontline',
+    })
+    noteSessionOrg({
+        tenantSlug: 'northwind',
+        tenantId: 'tenant-northwind',
+        orgSlug: 'desk-ops',
+        orgId: 'org-desk-ops',
+    })
     for (const fn of Object.values(h)) fn.mockReset()
     h.listMembers.mockResolvedValue([
         { id: 'user-bea', name: 'Bea', email: 'bea.team@example.test', role: 'member', status: 'active' },

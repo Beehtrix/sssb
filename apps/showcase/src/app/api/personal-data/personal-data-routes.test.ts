@@ -2,6 +2,7 @@
 // happy-dom (the default here) drops the forbidden `sec-*` request headers the cross-site guard reads.
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
+import { noteSessionOrg } from '@sssb/kit/testing/session-org'
 import { GET as getView } from './route'
 import { POST as postErase } from './erase/route'
 import { POST as postExport } from './export/route'
@@ -28,7 +29,10 @@ vi.mock('@sssb/kit/adapters/index', () => ({
     isSimulated: false,
 }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: async () => 'tenant-northwind' }))
-vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: async () => 'org-frontline' }))
+vi.mock('@sssb/kit/db/org-lookup', () => ({
+    orgIdForSlug: async (_db: unknown, _tenantId: string, slug: string) =>
+        ({ frontline: 'org-frontline', 'desk-ops': 'org-desk-ops' })[slug] ?? null,
+}))
 vi.mock('@sssb/kit/db/personal-data', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@sssb/kit/db/personal-data')>()),
     getPersonalDataRequest: h.getPersonalDataRequest,
@@ -71,6 +75,18 @@ const row = (kind: 'erase' | 'export', subjectUserId = user.id) => ({
 })
 
 beforeEach(() => {
+    noteSessionOrg({
+        tenantSlug: 'northwind',
+        tenantId: 'tenant-northwind',
+        orgSlug: 'frontline',
+        orgId: 'org-frontline',
+    })
+    noteSessionOrg({
+        tenantSlug: 'northwind',
+        tenantId: 'tenant-northwind',
+        orgSlug: 'desk-ops',
+        orgId: 'org-desk-ops',
+    })
     for (const fn of Object.values(h)) fn.mockReset()
     h.requireUser.mockResolvedValue(user)
     h.listPersonalDataRequestsOfPerson.mockResolvedValue([])

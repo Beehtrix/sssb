@@ -315,6 +315,17 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   body, `headers()` or `cookies()`), or a module-level value. Never `auth.pendingSecondFactor()`, whose person has not
   passed a required second factor. Never a parameter of the handler or of another wrapper's
   function, a value read from the request (`(await request.json()).user`), or one captured from an enclosing function.
+- The org of `authorize(user, orgId, action, subject)` and `abilityActorFromUser(user, orgId)` is the session's
+  active org, since the person is judged with the role they hold there: `user.orgSlug`, or the id the kit's lookups
+  resolve for it (`orgIdForSlug(db, tenantId, user.orgSlug)` from `@sssb/kit/db/org-lookup`, after
+  `tenantIdForSlug(db, user.tenantSlug)` from `@sssb/kit/db/tenant-lookup`; `orgIdentityForSlug` too). For a person
+  with standing anything else is refused with a 403 when it runs: another org's slug or id, and an id you read with a
+  query of your own. (A person without standing, role `none`, is in no org for any rule, so their org decides nothing.) The check
+  fails an org taken from the request (a body, a path segment, the query string, an id looked up for a slug the body
+  names). To act in another org a person switches to it, and a person who must be judged in an org their session is
+  not in (a token bound to it) is built with `abilityActorFromCredential`, which reads their standing there. A unit
+  test that mocks those lookups tells the kit which row the session's org is with `noteSessionOrg` from
+  `@sssb/kit/testing/session-org`, passing the ids the mocks answer; never call it outside a test.
 - A route a person may call with a token of your own in a header (a command-line tool's personal API token) as well as
   with the session resolves the caller with `requirePersonCaller(request, verifier)` from
   `@sssb/kit/server-lib/person-caller`, inside `withPortErrors`, and authorizes its `actor`:

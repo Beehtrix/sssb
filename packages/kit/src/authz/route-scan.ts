@@ -177,6 +177,22 @@ import { parentDomainProblem } from '../server-lib/cross-site'
  * `actor` and a module-level value are taken on trust, and a write through a property (`Object.assign(user, body)`,
  * `session.user = body.user`) is not seen.
  *
+ * WHOSE ORG (safeinsights/sssb#377). A person from a session is judged with the role they hold in their session's
+ * active org, so the session form `authorize(user, activeOrgId, action, subject)` (four arguments) and
+ * `abilityActorFromUser(user, activeOrgId)` count only when `activeOrgId` brings in nothing of the request
+ * (`orgRefusal`, by `clientInput`, which here reads a call to a function of this file by what the call hands it). So
+ * `user.orgSlug`, an id the kit's lookups resolve from it, a literal, or the field of a scope an imported helper (or a
+ * function of this file) resolves from the session's user count, and `body.orgId`, a query string's org, and the id
+ * looked up for a slug the body names do not. A callback in the org's data flow (`orgs.find((o) => …)`) is read with
+ * its parameters bound to nothing of the request, since the call it is handed is read where it stands. The org is
+ * judged before a spread that follows it (`authorize(user, org, ...rest)`), and a spread in its place is refused; one
+ * that hides it among a wrapper's arguments (`authorize(user, ...rest)`) is out of sight. The
+ * kit itself refuses any org but the session's for a person with standing when it runs (`isSessionOrg`,
+ * ../db/session-org.ts, from `abilityActorFromUser`), which is the
+ * enforcement: this check names a request-derived org where it is written, and does not prove that an org the request
+ * did not supply is the session's (a module-level value, an imported helper's result taken on trust, or a spread an
+ * app's own wrapper of `authorize` hands on is not judged for its org).
+ *
  * WHAT COUNTS AS A GATE'S NAME: the same rule, by binding (`gateName`). A gate's call counts wherever it RUNS on the
  * handler's path, whatever a `try` around it does with its failure (a `calls` gate says what the route's mutation is,
  * so what matters is that it runs). One in a function that never runs, or runs only later and not for the handler (a
@@ -867,7 +883,12 @@ function actorNote(facts: HandlerFacts): string {
         `(\`@sssb/kit/server-lib/person-caller\`), its verifier imported from another module. Never authorize a parameter of the ` +
         `handler or the action (the client supplies it), another wrapper's parameter, a value read from the request, or ` +
         `one captured from an enclosing function: an inline 'use server' function that closes over the page's \`user\` ` +
-        `replays the person as they were when the page rendered.`
+        `replays the person as they were when the page rendered.` +
+        (refusals.some((refusal) => refusal.includes(ORG_REFUSAL))
+            ? ` Judge a session's person in their session's active org, \`user.orgSlug\` or the id the kit's lookups ` +
+              `resolve for it (\`orgIdForSlug(db, tenantId, user.orgSlug)\`), never an org the request names: their role ` +
+              `is the one they hold in that org (safeinsights/sssb#377).`
+            : '')
     )
 }
 
@@ -2107,6 +2128,13 @@ class Reach {
     private inputDepth = 0
     /** Functions of this file whose `return`s are being judged as an actor (`resolverRefusal`): their locals are in scope. */
     private readonly resolving = new Set<ts.Node>()
+    /**
+     * Set while an org is judged (`orgRefusal`): `clientInput` then reads a call to a function of this file by what the
+     * call hands it (`localCallInput`), rather than taking every parameter of the function for input.
+     */
+    private followLocalCalls = false
+    /** How many calls and callbacks the org being judged has been read through (ACTOR_STEPS). */
+    private orgSteps = 0
 
     private readonly src: Source
     private readonly authorizeModules: readonly string[]
@@ -2470,7 +2498,39 @@ class Reach {
         if (actor === undefined) return `${where} is handed no actor`
         if (ts.isSpreadElement(actor)) return `${where} spreads its arguments, so its actor is out of sight`
         const why = this.actorRefusal(actor, new Set())
-        return why === undefined ? undefined : `${where}: ${why}`
+        if (why !== undefined) return `${where}: ${why}`
+        // The session form, `authorize(user, activeOrgId, action, subject)`: the person is judged with their session's
+        // role in the org it is handed, so that org is the session's too (the header's "WHOSE ORG").
+        // With a spread after it (`authorize(user, org, ...rest)`), the second argument may be the org too, so it is judged
+        // as one. One the spread hides (`authorize(user, ...rest)`) is out of sight here; the kit refuses it when it runs.
+        const args = node.arguments ?? []
+        const spreadAfter = args.slice(2).some((argument) => ts.isSpreadElement(argument))
+        if (args.length >= 2 && (args.length === 4 || spreadAfter) && !(spreadAfter && ts.isSpreadElement(args[1]!))) {
+            const org = this.orgRefusal(args[1]!)
+            if (org !== undefined) return `${where}: ${org}`
+        }
+        return undefined
+    }
+
+    /**
+     * Why the org a session's person is judged in (`authorize`'s second argument of four, `abilityActorFromUser`'s
+     * second) is not one the handler resolved from the session, or undefined when it brings in nothing of the request
+     * (`clientInput`): the header's "WHOSE ORG". The kit refuses any org but the session's when it runs; this names a
+     * request-derived one where it is written.
+     */
+    private orgRefusal(org: ts.Expression): string | undefined {
+        if (ts.isSpreadElement(org)) return 'its org is spread, so it is out of sight'
+        const saved = this.followLocalCalls
+        this.followLocalCalls = true
+        this.orgSteps = 0
+        let input: string | undefined
+        try {
+            input = this.clientInput(org, new Set())
+        } finally {
+            this.followLocalCalls = saved
+        }
+        if (input === undefined) return undefined
+        return `its org \`${this.snippet(org)}\` is taken from \`${input}\`, ${ORG_REFUSAL}`
     }
 
     /**
@@ -2656,7 +2716,13 @@ class Reach {
             if (imported?.kind === 'named' && FIRST_ARGUMENT_BUILDERS.has(imported.name)) {
                 const first = call.arguments[0]
                 if (first === undefined || ts.isSpreadElement(first)) return `${text} is handed no actor to build from`
-                return this.actorRefusal(first, seen)
+                const why = this.actorRefusal(first, seen)
+                if (why !== undefined || imported.name !== 'abilityActorFromUser') return why
+                // The org the session's person is built to act in (the header's "WHOSE ORG").
+                const org = call.arguments[1]
+                if (org === undefined) return `${text} is handed no org`
+                const refused = this.orgRefusal(org)
+                return refused === undefined ? undefined : `${text}: ${refused}`
             }
             // A function of this file: read, every return judged, its parameters bound to what this call hands them.
             const local = imported === undefined ? this.localFunction(callee) : undefined
@@ -2887,6 +2953,27 @@ class Reach {
                 found = 'require(…)'
                 return
             }
+            // `activeTeam(user)`, a function of this file: what it is handed, and its body with each parameter bound
+            // to that (only while an org is judged).
+            if (this.followLocalCalls && ts.isCallExpression(n)) {
+                const local = this.localFunction(unwrap(n.expression))
+                if (local !== undefined) {
+                    found = this.localCallInput(local, n, seen)
+                    return
+                }
+            }
+            // `orgs.find((o) => …)`, `db.withTenant(id, (trx) => …)`: a callback's parameters hold what the call it is
+            // handed gives it, and that call's callee and other arguments are read where they stand, so only its body
+            // is read here, its parameters bound to nothing of the request (only while an org is judged).
+            if (
+                this.followLocalCalls &&
+                isFunctionLiteral(n) &&
+                ts.isCallExpression(n.parent) &&
+                n.parent.arguments.some((argument) => argument === n)
+            ) {
+                found = this.boundFunctionInput(n, seen)
+                return
+            }
             if (ts.isIdentifier(n) && isReference(n) && this.suppliesInput(n, seen)) {
                 found = n.text
                 return
@@ -2895,6 +2982,62 @@ class Reach {
         }
         visit(node)
         return found
+    }
+
+    /**
+     * The first name a call of a function of this file brings in from the request (`clientInput`), reading the call by
+     * what it hands the function: each argument, then the function (its parameters' defaults and its body) with every
+     * parameter bound to its argument, none of which brings in anything. A spread argument, and a call of a function
+     * already being read (recursion, or one whose `return`s are being judged as an actor), are out of sight, and so
+     * taken for input.
+     */
+    private localCallInput(
+        fn: ts.FunctionLikeDeclaration,
+        call: ts.CallExpression,
+        seen: Set<ts.Node>,
+    ): string | undefined {
+        for (const argument of call.arguments) {
+            if (ts.isSpreadElement(argument)) return '...'
+            const input = this.clientInput(argument, seen)
+            if (input !== undefined) return input
+        }
+        // Already being read, under bindings of its own: out of sight here, so taken for input.
+        if (this.resolving.has(fn) || seen.has(fn)) return `${this.snippet(call.expression)}(…)`
+        return this.boundFunctionInput(fn, seen)
+    }
+
+    /**
+     * The first name `fn` (its parameters' defaults and its body) brings in from the request, with every parameter
+     * bound to nothing of the request: for a call or a callback whose arguments are read elsewhere. Past ACTOR_STEPS
+     * functions read for one org, taken for input, so no shape of the file can run the scan out of time.
+     */
+    private boundFunctionInput(fn: ts.FunctionLikeDeclaration, seen: Set<ts.Node>): string | undefined {
+        if (++this.orgSteps > ACTOR_STEPS) return 'more calls than the scan follows'
+        if (this.resolving.has(fn) || seen.has(fn)) return `${this.snippet(fn)}`
+        const saved = fn.parameters.map((parameter): [ts.ParameterDeclaration, boolean, string | undefined] => [
+            parameter,
+            this.bound.has(parameter),
+            this.bound.get(parameter),
+        ])
+        for (const parameter of fn.parameters) this.bound.set(parameter, undefined)
+        this.resolving.add(fn)
+        seen.add(fn)
+        try {
+            // Its parts, not the function itself, which as a callback would be read here again: each parameter whole (a
+            // default, and a destructuring pattern's own defaults and computed keys), then the body.
+            for (const parameter of fn.parameters) {
+                const input = this.clientInput(parameter, seen)
+                if (input !== undefined) return input
+            }
+            return fn.body === undefined ? undefined : this.clientInput(fn.body, seen)
+        } finally {
+            seen.delete(fn)
+            this.resolving.delete(fn)
+            for (const [parameter, had, why] of saved) {
+                if (had) this.bound.set(parameter, why)
+                else this.bound.delete(parameter)
+            }
+        }
     }
 
     private suppliesInput(id: ts.Identifier, seen: Set<ts.Node>): boolean {
@@ -3063,6 +3206,9 @@ const SESSION_METHODS: ReadonlySet<string> = new Set(['requireUser', 'getCurrent
  * as `authorize` is: an app's function of the same name is a helper handed the request.
  */
 const PERSON_CALLER = { module: '@sssb/kit/server-lib/person-caller', name: 'requirePersonCaller' } as const
+
+/** What every refusal of a session's org says (`orgRefusal`), and what `actorNote` knows one by. */
+const ORG_REFUSAL = 'which the request, the client or an enclosing function supplied, not the session'
 
 /** SSSB's actor builders whose actor is the user or verified identity they are first handed, by exported name. */
 const FIRST_ARGUMENT_BUILDERS: ReadonlySet<string> = new Set(['abilityActorFromUser', 'abilityActorFromService'])
