@@ -1502,16 +1502,19 @@ take, naming the tenant (safeinsights/sssb#466).
 
 - on a filled control, white where white passes and black otherwise (green, lime, yellow and orange), with cyan and
   teal filled one shade darker, at rest and on hover;
-- as a link, `c="<color>"`, and an outline, light or subtle control, where Mantine's own shade falls short, a darker
-  one (`theme.other.sssbText`), which `ThemeProvider` (`@sssb/kit/components/theme-provider`) writes over Mantine's
-  CSS variables in the light scheme;
+- as a link, `c="<color>"`, an input's error message, and an outline, light or subtle control, where Mantine's own
+  shade falls short, a darker one (`theme.other.sssbText`), which `ThemeProvider`
+  (`@sssb/kit/components/theme-provider`) writes over Mantine's CSS variables in the light scheme. A color written with
+  its shade (`c="green.8"`) takes none of it;
 - at 7:1 as text where the reader's system asks for more contrast (`prefers-contrast: more`), or the most any text
   reaches on its background where that is less (Mantine's mid-gray hover for a light `dark` control, 5.46:1);
 - under forced colors, with an outline or border in a system color where Mantine shows a state by its fill alone (a
   select's highlighted option, a segmented control's chosen segment, a switch).
 
-The layout and the static demo render `ThemeProvider` where an app would render Mantine's `MantineProvider`; the
-`theme-provider` check fails a module of `src` that renders Mantine's instead. An app changes the rest of the theme
+The layout and the static demo render `ThemeProvider` where an app would render Mantine's `MantineProvider`, and an
+app's own `cssVariablesResolver` is passed to it, which merges it over SSSB's; the `theme-provider` check fails a module
+of `src` that names Mantine's provider, and an app that imports SSSB's nowhere. The dark scheme is neither derived nor
+checked. An app changes the rest of the theme
 through the identity seam's optional `themeOverride` (`apps/<app>/src/app-config/identity.ts`), a Mantine theme override
 in plain data that `getTenantTheme` merges over SSSB's, then derives the text colors from the result unless the
 override sets its own `other.sssbText`. The `theme-contrast` check computes every pair above for the theme with no

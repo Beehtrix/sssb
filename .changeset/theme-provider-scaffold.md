@@ -20,4 +20,5 @@ forced colors.
 <ThemeProvider theme={theme}>…</ThemeProvider>
 ```
 
-The conformance suite's `theme-provider` check fails until every module of `src` does.
+The conformance suite's `theme-provider` check fails while any module of `src` names `MantineProvider`. If your layout
+passed Mantine's provider a `cssVariablesResolver`, pass it to `ThemeProvider` instead.

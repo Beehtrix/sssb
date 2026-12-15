@@ -20,8 +20,11 @@
 - Three conformance checks are new or grow:
     - `theme-contrast` computes every one of those pairs for the theme with no tenant and each seed tenant's, and names
       each control below its minimum;
-    - `theme-provider` fails a module of `src` that renders Mantine's `MantineProvider`;
+    - `theme-provider` fails a module of `src` that names Mantine's `MantineProvider`, and an app that imports SSSB's
+      provider nowhere;
     - `theme-tokens` now also fails a seed tenant's `themePrimaryColor` or `themeRadius` that SSSB does not take.
+- An input's error message is red's text color, and SSSB's screens' saved messages and notification times are darker.
+- `ThemeProvider` takes your own `cssVariablesResolver` and merges it over SSSB's.
 - The identity seam takes an optional `themeOverride`, your own Mantine theme settings in plain data, which
   `getTenantTheme` merges over SSSB's and the check reads.
 

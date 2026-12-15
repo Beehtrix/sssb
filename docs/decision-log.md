@@ -16368,20 +16368,26 @@ yellow and orange as text were 2.48 to 4.37 on white.
   `c="<color>"` and an outline's text from the filled shade (8), and light and subtle text from shade 9, on the page,
   on shade 1 and on the hover's shade 2. For each color, each of those three variables that falls below 4.5:1 on its
   backgrounds is replaced with shade 9 darkened in steps of 0.05 until it clears them (`packages/kit/src/theme-text.ts`).
-  `getTenantTheme` writes the result on the theme as plain data, `theme.other.sssbText`, from the final palette. The
-  computation also replaced what it found short that #787 did not name: light and subtle hover text in red, violet,
-  indigo and blue (shade 9 on shade 2), and red's outline on its 5% hover tint (4.51 on white, under 4.5 tinted).
+  `getTenantTheme` writes the result on the theme as plain data, `theme.other.sssbText`, from the palette, filled shade
+  and white of the theme Mantine builds. The computation also replaced what it found short that #787 did not name:
+  light and subtle hover text in red, violet, indigo and blue (shade 9 on shade 2), and red's outline on its 5% hover
+  tint (4.51 on white, under 4.5 tinted). A virtual color takes its light scheme's palette, through a chain of them; a
+  palette Mantine cannot measure (a color outside its grammar, which it reads as black) gets nothing.
     - Rejected: a palette change (an extra shade, a shifted shade 8 or 9). The text variables share their shade with
       the fill and its hover, so any palette change that darkens the text darkens a fill #458 settled.
     - Rejected: per-component inline variables, as #458 did for a combobox's option. Every component that shows a
-      color as text reads these variables (`Anchor`, `Text`, `Button`, `Badge`, `ActionIcon`, `Alert`, ...), and a list
-      would miss the next one.
+      theme color as text reads these variables (`Anchor`, `Text`, `Button`, `Badge`, `ActionIcon`, `Alert`, ...), and
+      a list would miss the next one.
+- **An input's error text** (`--mantine-color-error`, Mantine's red shade 6, 3.28:1) is red's text color.
 - **`ThemeProvider` (`@sssb/kit/components/theme-provider`) writes them**: Mantine's provider with a
   `cssVariablesResolver` that replaces those variables in the light scheme, and a stylesheet after Mantine's. The app's
   layout and static demo render it where they rendered `MantineProvider`: a resolver is a function, which cannot cross
   from a server layout to the client, and a media query needs a stylesheet, which no theme setting writes. That one
-  line per host is a scaffold change for adopters. The `theme-provider` check fails a module of the app's `src` that
-  renders Mantine's provider; SSSB's fixture, which has no `src`, opts out, and the check runs on scratch apps.
+  line per host is a scaffold change for adopters. An app's own `cssVariablesResolver`, passed to it, is merged over
+  SSSB's, and a variable it sets is left out of the more-contrast stylesheet, so the app's wins there too (found in
+  review). The `theme-provider` check reads each script module of the app's `src` with its comments dropped (strings
+  kept, found in review) and fails one that names `MantineProvider` at all, and an app none of whose modules imports
+  SSSB's. SSSB's fixture, which has no `src`, opts out, and the check runs on scratch apps.
     - Rejected: leaving the layout as it was. No theme setting reaches Mantine's CSS variables or a media query.
 - **More contrast is 7:1 for text**, every color: the same derivation at AAA, written under
   `@media (prefers-contrast: more)`. Where no text reaches 7:1 on its background, the minimum is the most any text
@@ -16400,14 +16406,27 @@ yellow and orange as text were 2.48 to 4.37 on white.
     - Rejected: a theme option on `conformanceSuite`. It would be a second place to declare the theme, free to drift
       from what the app renders.
 - **The `theme-contrast` check** computes, for the theme with no tenant and each seed tenant's, every pair SSSB's own
-  test computes: filled controls in every color at rest and on hover, Mantine's contrast color, a link, `c="<color>"`,
-  and outline, light and subtle controls at rest and on hover, at 4.5:1, and the text again at 7:1 with the more-contrast
-  colors. Mantine's own resolver and CSS variables and SSSB's resolver give the colors. It lives in
+  test computes: filled controls in every color at rest and on hover, Mantine's contrast color, a link, error text,
+  `c="<color>"`, and outline, light and subtle controls at rest and on hover, at 4.5:1, and the text again at 7:1 with
+  the more-contrast colors. Mantine's own resolver and CSS variables and SSSB's resolver give the colors; a color it
+  cannot measure fails the check by name rather than scoring as black. It lives in
   `packages/kit/src/testing/conformance/theme-contrast.ts`, which SSSB's test imports, and names each control below its
   minimum. An override that turns `autoContrast` off over a light palette fails it, filled control by filled control.
 - **Seed tenants' tokens** (safeinsights/sssb#466): `theme-tokens` gains a test that holds each seed tenant's
   `themePrimaryColor` and `themeRadius` to the tokens SSSB takes, naming the tenant.
-- **The profile screen's saved message** is `c="green"`, which takes SSSB's green text (it was `green.8`, 3.45:1).
+- **A color written with its shade takes no theme text color**, so SSSB's screens were swept (found in review): the
+  profile, team and time-zone screens' saved messages are `c="green"` (they were `green.8`, 3.45:1), the notification
+  bell's empty line and times `gray.7` (`gray.6` 3.32, `gray.5`), and the showcase's error lines `red.8` (`red.7`,
+  3.84). A test scores every `c="<color>.<shade>"` in the kit's screens and static demo on white; the Simulator's sit
+  on its dark surface and are left out.
+- **Left** (each found in review):
+    - `red.8`, the screens' alert text and now the error text, is 4.51:1 on white and below 4.5:1 on a gray.0 or
+      gray.1 tint. No SSSB screen shows it on a tint; an app that embeds the screens in a tinted frame would.
+    - The dark scheme is not derived or checked, and the more-contrast stylesheet assumes Mantine's `:root` selector:
+      an app that passes `cssVariablesSelector`, or turns the dark scheme on, gets neither. Both apps are light only.
+    - `variant="white"` (a color's filled shade on white) is not scored; no SSSB screen uses it.
+    - The `theme-provider` check is satisfied by any import of the module, and reads a regular-expression literal
+      holding a quote or `//` as a string or comment.
 
 ## The server's placeholder has a fixed S3 key, and the cluster forces TLS in a group of its own (2026-12-15, `fix/cdk-placeholder-and-force-ssl`)
 

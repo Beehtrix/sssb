@@ -155,7 +155,8 @@ function asVariables(text: ThemeTextColors['light'], primaryColor: string): Reco
 
 /**
  * Mantine's error text (an input's error message) is red's shade 6 in the light scheme, 3.28:1 on white. SSSB's is red's
- * text colour, which clears 4.5:1 here and 7:1 where more contrast is asked for.
+ * text colour: Mantine's shade 8, 4.51:1 on white, or the replacement where a palette needs one, and 7:1 where more
+ * contrast is asked for.
  */
 const ERROR_TEXT = { '--mantine-color-error': 'var(--mantine-color-red-text)' } as const
 

@@ -7,8 +7,10 @@ import type { CheckImpl } from './types'
  * `theme-provider`: the app renders its theme through `ThemeProvider` (`@sssb/kit/components/theme-provider`), which
  * writes the text colours `getTenantTheme` derives and the stylesheet for more contrast and forced colours
  * (safeinsights/sssb#787). Mantine's own provider renders the same theme without them, so its links and outline,
- * light and subtle text fall back to Mantine's colours, below 4.5:1 for four of them. A module is read as text: one
- * that renders `<MantineProvider` (a test or a story aside) fails, wherever it sits under `src`.
+ * light and subtle text fall back to Mantine's colours, below 4.5:1 for four of them. Each script module of `src` (a
+ * test, a story or a declaration file aside) is read as text with its comments dropped: one that names
+ * `MantineProvider` at all (an import, an alias, `createElement`, a namespace's member) fails, and so does an app none
+ * of whose modules imports SSSB's.
  */
 
 /** The script modules under `dir` that ship: not a test, a spec, a story or a declaration file. */

@@ -15,7 +15,7 @@ import { AA_TEXT, AAA_TEXT, contrastRatio, isParsableColour, themeTextOf, themeT
 import type { CheckImpl } from './types'
 
 /**
- * `theme-contrast`: text in every theme the app renders clears WCAG AA's 4.5:1 (safeinsights/sssb#458, #787), on a
+ * `theme-contrast`: text in every theme the app renders clears WCAG AA's 4.5:1 in the light scheme (safeinsights/sssb#458, #787), on a
  * filled control and as a link, an outline, light or subtle text, and AAA's 7:1 as text where the reader's system asks
  * for more contrast. The themes are `getTenantTheme`'s: the deployment's (`params.ui.theme`) and each seed tenant's,
  * with the app's own `themeOverride` merged in. The colours are the ones Mantine paints: its variant resolver and the

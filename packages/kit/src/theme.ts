@@ -71,10 +71,13 @@ const PRIMARY_FILLED_OPTIONS: Readonly<Record<string, readonly string[]>> = {
  * tenant's own seed value; the deployment's (`themeTokens`, the identity seam's optional export of
  * `params.ui.theme`); for a tenant with no seed record, or none, the first seeded tenant's; SSSB's default.
  *
- * The rest is SSSB's, and keeps text on a filled control at WCAG AA's 4.5:1, at rest and on hover, in the primary
- * colour and in any of Mantine's colours named on the control without a shade: a filled button, badge or action icon,
- * Mantine's contrast colour (a checkbox's mark, a stepper's), and a select's highlighted option
- * (safeinsights/sssb#458). The theme is plain data, so a server layout can hand it to `MantineProvider`.
+ * The rest is SSSB's, and keeps text at WCAG AA's 4.5:1 in the light scheme, in the primary colour and in any of
+ * Mantine's colours named without a shade: on a filled control at rest and on hover (a filled button, badge or action
+ * icon, Mantine's contrast colour on a checkbox's mark or a stepper's, a select's highlighted option;
+ * safeinsights/sssb#458), and as a link or an outline, light or subtle control's text, from the colours it writes as
+ * `other.sssbText` (#787), which `ThemeProvider` (`@sssb/kit/components/theme-provider`) applies. Last, the identity
+ * seam's optional `themeOverride` is merged over all of it, its own `primaryColor` beating a tenant's, before the text
+ * colours are derived. The theme is plain data, so a server layout can hand it to the client provider.
  */
 export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
     const deployment = parseThemeTokens(seamThemeTokens())

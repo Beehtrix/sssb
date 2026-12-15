@@ -676,9 +676,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   contrast. Render it through `ThemeProvider` (`@sssb/kit/components/theme-provider`), never Mantine's provider, which
   writes none of SSSB's text colors (the `theme-provider` check). Anything else of your own (a palette, the text colors
   in `other.sssbText`, Mantine's other settings) goes in the identity seam's optional `themeOverride` export, plain data
-  `getTenantTheme` merges over SSSB's, never in the layout: the `theme-contrast` check holds every theme the app renders
-  (the deployment's and each seed tenant's, with your override) to those minimums, and names the control that falls
-  short. Opt out of it only with a reason.
+  `getTenantTheme` merges over SSSB's, never in the layout (a `cssVariablesResolver` of your own is passed to
+  `ThemeProvider`, which merges it over SSSB's): the `theme-contrast` check holds every theme the app renders (the
+  deployment's and each seed tenant's, with your override, in the light scheme) to those minimums, and names the control
+  that falls short. Opt out of it only with a reason.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
 - The signed-in page frame (the header, a sidebar, whatever surrounds the page) is one component,
