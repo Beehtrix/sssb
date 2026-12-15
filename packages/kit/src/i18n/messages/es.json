@@ -654,6 +654,11 @@
         "findEraseDismiss": "Ahora no",
         "findOpenExport": "Ya hay una solicitud de copia abierta.",
         "findOpenErase": "Ya hay un borrado abierto.",
+        "findNoAccountHint": "Aun así puede haber datos suyos aquí: una invitación que nunca aceptó, correo que envió. Si lo pidió y ha confirmado que la dirección es suya, puede borrarlos.",
+        "findNoAccountReasonLabel": "Por qué no hay cuenta",
+        "findNoAccountReasonPlaceholder": "Elija un motivo",
+        "findNoAccountErase": "Borrar lo que guarda esta dirección",
+        "findNoAccountEraseConfirm": "Confirmar",
         "requestsHeading": "Solicitudes abiertas",
         "requestsEmpty": "No hay solicitudes abiertas.",
         "colKind": "Tipo",
@@ -691,6 +696,12 @@
             "handover": "Entrega de su trabajo",
             "legal-hold": "Retención legal",
             "dispute": "Disputa",
+            "other": "Otro"
+        },
+        "noAccountReasons": {
+            "invitee": "Invitado, y nunca se registró",
+            "inbound-sender": "Envió correo, sin cuenta",
+            "account-deleted": "Cuenta borrada en el proveedor de identidad",
             "other": "Otro"
         },
         "acceptancesHeading": "Buscar la aceptación de un acuerdo",

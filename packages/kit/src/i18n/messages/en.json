@@ -654,6 +654,11 @@
         "findEraseDismiss": "Not now",
         "findOpenExport": "A copy request is already open.",
         "findOpenErase": "An erasure is already open.",
+        "findNoAccountHint": "They may have data here all the same: an invitation never taken up, mail they sent in. If they asked for it, and you have confirmed the address is theirs, you can erase it.",
+        "findNoAccountReasonLabel": "Why there is no account",
+        "findNoAccountReasonPlaceholder": "Choose a reason",
+        "findNoAccountErase": "Erase what this address holds",
+        "findNoAccountEraseConfirm": "Confirm",
         "requestsHeading": "Open requests",
         "requestsEmpty": "There are no open requests.",
         "colKind": "Kind",
@@ -691,6 +696,12 @@
             "handover": "Handing over their work",
             "legal-hold": "Legal hold",
             "dispute": "Dispute",
+            "other": "Other"
+        },
+        "noAccountReasons": {
+            "invitee": "Invited, and never signed up",
+            "inbound-sender": "Sent mail in, with no account",
+            "account-deleted": "Account deleted at the identity provider",
             "other": "Other"
         },
         "acceptancesHeading": "Find an agreement acceptance",

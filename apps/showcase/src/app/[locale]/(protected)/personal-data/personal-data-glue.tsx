@@ -94,6 +94,10 @@ export function PersonalDataGlue({ simulated, locale }: { simulated: boolean; lo
                     await post(run, '/api/personal-data/people/erase', { userId })
                     await afterStart()
                 }}
+                onRequestEraseWithoutAccount={async (email, reason) => {
+                    await post(run, '/api/personal-data/people/erase-without-account', { email, reason })
+                    await afterStart()
+                }}
                 onFindAcceptances={async (email) => {
                     const response = await post(run, '/api/personal-data/acceptances', { email }, true)
                     setAcceptanceHits(

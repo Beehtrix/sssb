@@ -18,6 +18,7 @@ import {
     type ErasureAccountOutcome,
     erasePersonRows,
     getPersonalDataRequest,
+    listOpenPersonalDataRequests,
     newErasureToken,
     OPEN_PERSONAL_DATA_REQUEST_STATES,
     openPersonalDataRequest,
@@ -829,6 +830,130 @@ export async function requestErasure(
     return { request: moved, created: false }
 }
 
+/**
+ * The subject id of an erasure of a person the identity provider does not hold (`requestErasureWithoutAccount`), when
+ * the operator names no id: this prefix and a fresh token. The run never asks the provider about such an id (it would be
+ * asked of an id the provider never issued): no teams to leave, no account to look up or delete. Provider ids never take
+ * this form (Clerk's start with `user_`).
+ */
+const NO_ACCOUNT_PREFIX = 'no-account-'
+
+/** Whether `userId` is a stand-in `requestErasureWithoutAccount` minted, for a person with no account. */
+const isNoAccountSubject = (userId: string): boolean => userId.startsWith(NO_ACCOUNT_PREFIX)
+
+/** An address as the service takes it: trimmed, lower-cased, one `@` with something either side, at most 254 long. */
+const ADDRESS = /^[^\s@]+@[^\s@]+$/
+
+/** The input of {@link requestErasureWithoutAccount}. */
+export interface RequestErasureWithoutAccountInput {
+    /** The tenant: the auth port is asked by its slug, read from the tenant's own row. */
+    tenantId: string
+    /** The acting session's active org, one of the tenant's: the org the request's events are recorded in. */
+    orgId: string
+    /** The operator, already authorized for `manageAll` by the caller (the route authorizes `approve`). */
+    actor: PersonalDataActor
+    /** The person's addresses: their rows are erased by these. At least one, unless `subjectUserId` is given. */
+    emails: readonly string[]
+    /** The id the app's rows name the person by, where the operator knows one (an account deleted at the provider). */
+    subjectUserId?: string | undefined
+    /** Why: a code (`^[a-z0-9._-]{1,64}$`, `PERSONAL_DATA_NO_ACCOUNT_REASONS` on SSSB's screen), on the `-requested` event. */
+    reason: string
+    /** The request's time: the hold is counted from it. Now unless a test passes its own. */
+    now?: Date | undefined
+}
+
+/**
+ * Opens an operator's erasure of a person the identity provider does not hold in the tenant (safeinsights/sssb#400): an
+ * invitee who never signed up, an outside sender of inbound mail, an account deleted at the provider directly. The
+ * person's rows are erased by the addresses given, and by `subjectUserId` where given; without one, the request names a
+ * stand-in id no row holds (`no-account-<token>`), as the replay after a backup restore does.
+ *
+ * Refused (PreconditionFailedError, a 409) where the provider does hold an account in the tenant for the id or for any
+ * of the addresses: such a person is erased through `requestErasure`, which takes their account and every address it
+ * has. An address two accounts hold throws the port's AmbiguousAccountError. A reason that is not a code is refused
+ * (ForbiddenError), as a pause's is; an address that is not one, or no address and no id, too.
+ *
+ * Converges on an open erasure (`created: false`, unchanged, nothing recorded or sent): of the same id, or, without one,
+ * one that already holds any of the addresses (a double click; the person's own erasure, opened before their account
+ * went). Otherwise the request opens `held` for `holdDays`, its `-requested` event (detail `by: 'operator'`,
+ * `account: 'none'` and the `reason`) committed with it, then the hold's notices and `-held`, as an operator's
+ * `requestErasure` does.
+ *
+ * Its run is the ordinary one (`runPersonalDataRequest`), but for the provider's half: for a stand-in it asks nothing of
+ * the provider about the person's id (no teams, no account: `-erased` says `account: absent`), while each address's
+ * invitations are still revoked in every team of the tenant (an invitee's are the provider's copy of them). For an id the
+ * operator gave, the provider answers as it does for any id it does not hold. An address another account comes to hold
+ * before the run is left out, as on every run. The caller authorizes: only an operator (`manageAll`) may open one.
+ * Whether an address is the requester's is for the operator to establish before, outside the app.
+ */
+export async function requestErasureWithoutAccount(
+    deps: PersonalDataDeps,
+    input: RequestErasureWithoutAccountInput,
+): Promise<{ request: PersonalDataRequest; created: boolean }> {
+    if (!CODE.test(input.reason)) throw new ForbiddenError('a reason is a short code: a-z, 0-9, ".", "_", "-"')
+    const emails = [
+        ...new Set(input.emails.map((email) => (typeof email === 'string' ? email.trim().toLowerCase() : ''))),
+    ]
+    if (emails.some((email) => email.length > 254 || !ADDRESS.test(email))) {
+        throw new ForbiddenError('each address must be one address')
+    }
+    const givenId = input.subjectUserId
+    if (
+        givenId !== undefined &&
+        (typeof givenId !== 'string' || givenId.trim() === '' || isNoAccountSubject(givenId))
+    ) {
+        throw new ForbiddenError('the id must be one the app holds the person by')
+    }
+    if (emails.length === 0 && givenId === undefined) throw new ForbiddenError('an address or an id is required')
+    const now = input.now ?? new Date()
+    const inventory = inventoryOf(deps)
+    const tenantSlug = await tenantSlugForId(deps.db, input.tenantId)
+    if (!tenantSlug) throw new NotFoundError('no such tenant')
+    if (!(await tenantOrgs(deps.db, input.tenantId)).some((org) => org.id === input.orgId)) {
+        throw new ForbiddenError("the org is not one of the tenant's")
+    }
+    const held = new PreconditionFailedError(
+        'SSSB personal data: the identity provider holds this person in the tenant: erase them by their account',
+    )
+    if (givenId !== undefined && (await deps.auth.findAccount(tenantSlug, { id: givenId }))) throw held
+    for (const email of emails) {
+        if (await deps.auth.findAccount(tenantSlug, { email })) throw held
+    }
+    if (givenId === undefined) {
+        // An erase request names one person and the open index admits one per subject, which a fresh stand-in never
+        // meets: an open one holding any of the addresses is converged on here instead.
+        const open = (await listOpenPersonalDataRequests(deps.db, input.tenantId, 1000)).find(
+            (request) =>
+                request.kind === 'erase' && (request.subjectEmails ?? []).some((email) => emails.includes(email)),
+        )
+        if (open) return { request: open, created: false }
+    }
+    const holdUntil = holdEnd(inventory, now)
+    const { request, created } = await openPersonalDataRequest(
+        deps.db,
+        input.tenantId,
+        {
+            kind: 'erase',
+            subjectUserId: givenId ?? `${NO_ACCOUNT_PREFIX}${randomUUID()}`,
+            subjectEmails: emails,
+            requestedBy: input.actor.userId,
+            state: 'held',
+            pseudonym: newErasureToken(),
+            unlinked: newErasureToken(),
+            createdAt: now,
+            holdUntil,
+            nextRunAt: holdUntil,
+        },
+        (trx, opened) =>
+            auditIn(deps.db, trx, input.tenantId, opened, VERB.requested, input.actor, {
+                orgId: input.orgId,
+                detail: { by: 'operator', account: 'none', reason: input.reason },
+            }),
+    )
+    if (created) await announceHold(deps, input.tenantId, request, input.actor, input.orgId)
+    return { request, created }
+}
+
 /** The input every later move takes. */
 export interface PersonalDataMoveInput {
     tenantId: string
@@ -1271,9 +1396,9 @@ async function runAddresses(
     tenantSlug: string,
     userId: string,
     stored: readonly string[],
-    options: { logged: (email: string) => boolean; present: boolean; beforeDeadline: () => void },
+    options: { logged: (email: string) => boolean; present: boolean; account: boolean; beforeDeadline: () => void },
 ): Promise<{ emails: string[]; revocable: string[] }> {
-    const { logged, present, beforeDeadline } = options
+    const { logged, present, account: held, beforeDeadline } = options
     const distinct = (list: readonly string[]) => [...new Set(list.map((email) => email.toLowerCase()))]
     const kept: string[] = []
     const theirs: string[] = []
@@ -1298,6 +1423,8 @@ async function runAddresses(
         if (placed || fromLog) kept.push(email)
     }
     if (!present) return { emails: distinct(kept), revocable: [] }
+    // A stand-in for a person with no account (`requestErasureWithoutAccount`): nothing of the provider's to add.
+    if (!held) return { emails: distinct(kept), revocable: distinct(theirs) }
     beforeDeadline()
     const account = await auth.findAccount(tenantSlug, { id: userId })
     const own = account?.emails ?? []
@@ -1594,9 +1721,13 @@ export async function runPersonalDataRequest(
                 detail: { from: request.state, logged: requestId, found: replay.found },
             })
         const replayed = replay !== null
+        // A person the provider does not hold, under a stand-in id (`requestErasureWithoutAccount`): the provider is
+        // asked about their addresses only, never about the id.
+        const noAccount = isNoAccountSubject(userId)
         const { emails, revocable } = await runAddresses(deps.auth, tenantSlug, userId, stored, {
             logged: await keptLoggedAddresses(db, tenantId, request, replay, deps.erasureLog, settle),
             present: !replayed,
+            account: !noAccount,
             beforeDeadline,
         })
         if (emails.length !== stored.length || emails.some((email, i) => email !== stored[i])) {
@@ -1643,7 +1774,7 @@ export async function runPersonalDataRequest(
             // of many teams cannot carry a call far past the deadline), a few at once; the deadline checked before
             // each call, none cut short. Clerk's adapter looks each team's id up by its slug in every call: as many
             // lookups as when one call took every team, so nothing is cached across calls.
-            const theirs = await deps.auth.memberOrgs(tenantSlug, userId, orgSlugs)
+            const theirs = noAccount ? [] : await deps.auth.memberOrgs(tenantSlug, userId, orgSlugs)
             beforeDeadline()
             if (theirs.length > 0) {
                 await deps.auth.removeFromOrgs(tenantSlug, userId, theirs)
@@ -1685,7 +1816,14 @@ export async function runPersonalDataRequest(
         if (!settle) {
             beforeDeadline()
             step = 'step-6.account'
-            if (!replayed) {
+            if (!replayed && noAccount) {
+                // No account to delete, and none asked about: recorded as the provider would answer for one it lacks.
+                if (request.accountOutcome !== 'absent') {
+                    const marked = await update(request.state, { accountOutcome: 'absent' })
+                    if (!marked) return { outcome: 'skipped', state: request.state }
+                    request = marked
+                }
+            } else if (!replayed) {
                 // Kept for the settle pass's `-erased` event, never stated wrongly: `unknown` before a call that may
                 // delete the account (one that fails or is cut off may still have), so before every call while nothing
                 // or `kept` is stored, then the answer, as far as it says more than what is stored

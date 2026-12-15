@@ -15,7 +15,7 @@ import { orgIdForSlug } from '../db/org-lookup'
 import { tenantOrgs } from '../db/personal-data-lookups'
 import { tenantIdForSlug } from '../db/tenant-lookup'
 import type { AuthUser } from '../ports/auth'
-import { ForbiddenError, NotFoundError } from '../ports/errors'
+import { AmbiguousAccountError, ForbiddenError, NotFoundError } from '../ports/errors'
 import {
     approveRequest,
     cancelRequest,
@@ -24,6 +24,7 @@ import {
     type PersonalDataDeps,
     PersonalDataExportUnavailableError,
     requestErasure,
+    requestErasureWithoutAccount,
     requestExport,
     resumeRequest,
 } from './personal-data'
@@ -224,6 +225,31 @@ export async function askForErasure(
         ...input,
     })
     return moved(request)
+}
+
+/**
+ * Opens an operator's erasure of a person the identity provider does not hold (`requestErasureWithoutAccount`), after
+ * the route has authorized `manageAll`'s `approve`. A recent second factor is asked for as `askForErasure` asks it. An
+ * address two accounts hold is a 409 (`ambiguous`), and one the provider holds a 409 (`conflict`): the normal path then.
+ */
+export async function askForErasureWithoutAccount(
+    user: AuthUser,
+    scope: { tenantId: string; orgId: string },
+    input: { emails: readonly string[]; subjectUserId?: string | undefined; reason: string },
+): Promise<Response> {
+    await stepUpForPersonalData(user)
+    try {
+        const { request } = await requestErasureWithoutAccount(personalDataDeps(), {
+            ...scope,
+            actor: sessionActor(user),
+            now: routeNow(),
+            ...input,
+        })
+        return moved(request)
+    } catch (error) {
+        if (error instanceof AmbiguousAccountError) return Response.json({ error: 'ambiguous' }, { status: 409 })
+        throw error
+    }
 }
 
 /**
