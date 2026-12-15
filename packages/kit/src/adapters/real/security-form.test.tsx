@@ -39,6 +39,9 @@ const URI = `otpauth://totp/Example:ada%40example.test?secret=${SECRET}&issuer=E
 const GOOD_CODE = '123456'
 const GOOD_BACKUP = 'abcdefghjk'
 const GOOD_PASSWORD = 'correct horse'
+/** The code Clerk texts to the person's phone, and the id of the number it texts. */
+const GOOD_TEXT = '654321'
+const PHONE_ID = 'idn_phone_one'
 const NEW_CODES = ['newcode001', 'newcode002']
 const ENROL_CODES = ['enrolcode1', 'enrolcode2']
 
@@ -100,7 +103,7 @@ const session = {
     startVerification: vi.fn(async ({ level }: { level: Level }) => {
         // A second-factor check for a person with no second factor asks for the first one instead (assumed of Clerk,
         // to be confirmed at cutover).
-        const second = level === 'second_factor' && user.totpEnabled === true
+        const second = level === 'second_factor' && (user.totpEnabled === true || holdsPhone())
         session.current = { level, status: second ? 'needs_second_factor' : 'needs_first_factor' }
         return verification()
     }),
@@ -109,8 +112,12 @@ const session = {
         session.current!.status = session.current!.level === 'multi_factor' ? 'needs_second_factor' : 'complete'
         return verification()
     }),
+    /** Texts a code to the phone (Clerk's `prepareSecondFactorVerification`): the verification, unchanged. */
+    prepareSecondFactorVerification: vi.fn<
+        (params: { strategy: string; phoneNumberId?: string }) => Promise<ReturnType<typeof verification>>
+    >(async () => verification()),
     attemptSecondFactorVerification: vi.fn(async ({ strategy, code }: { strategy: string; code: string }) => {
-        const good = strategy === 'backup_code' ? GOOD_BACKUP : GOOD_CODE
+        const good = strategy === 'backup_code' ? GOOD_BACKUP : strategy === 'phone_code' ? GOOD_TEXT : GOOD_CODE
         if (code !== good) throw apiError('form_code_incorrect')
         session.current!.status = 'complete'
         return verification()
@@ -123,8 +130,19 @@ function verification() {
         status: session.current!.status,
         level: session.current!.level,
         supportedFirstFactors: session.firstFactors.map((strategy) => ({ strategy })),
-        supportedSecondFactors: session.secondFactors.map((strategy) => ({ strategy })),
+        supportedSecondFactors: session.secondFactors.map((strategy) =>
+            strategy === 'phone_code' ? { strategy, phoneNumberId: PHONE_ID } : { strategy },
+        ),
     }
+}
+
+/** Whether the user holds a phone number reserved for their second factor. */
+function holdsPhone(): boolean {
+    const phones: unknown = user.phoneNumbers
+    return (
+        Array.isArray(phones) &&
+        phones.some((phone: { reservedForSecondFactor?: unknown }) => phone.reservedForSecondFactor === true)
+    )
 }
 
 /**
@@ -195,6 +213,7 @@ beforeEach(() => {
         user.reload,
         session.startVerification,
         session.attemptFirstFactorVerification,
+        session.prepareSecondFactorVerification,
         session.attemptSecondFactorVerification,
         session.getToken,
         reverification.complete,
@@ -333,6 +352,7 @@ describe('setting up an authenticator', () => {
         await c.startAuthenticator()
         expect(await c.confirmAuthenticator(GOOD_CODE)).toEqual({ status: 'refused', reason: 'failed' })
         // The person leaves the set-up and begins another (say, after removing the app again).
+        user.totpEnabled = false
         await c.startAuthenticator()
         expect(await c.confirmAuthenticator(GOOD_CODE)).toEqual({ status: 'done', value: { backupCodes: NEW_CODES } })
         expect(user.verifyTOTP).toHaveBeenCalledTimes(2)
@@ -659,6 +679,8 @@ describe("Clerk's reverification becomes the screen's confirm step, never Clerk'
     })
 
     it('refuses a wrong password as invalid-code and takes the same confirm again', async () => {
+        // A person with no second factor, whom setting up asks for nothing of its own: Clerk's check is what is tested.
+        user.totpEnabled = false
         const c = await client()
         asks.createTOTP = ['first_factor']
         const step = confirming(await c.startAuthenticator())
@@ -671,6 +693,8 @@ describe("Clerk's reverification becomes the screen's confirm step, never Clerk'
     })
 
     it("cancelling the step cancels Clerk's reverification, and the call is not made", async () => {
+        // A person with no second factor, whom setting up asks for nothing of its own: Clerk's check is what is tested.
+        user.totpEnabled = false
         const c = await client()
         asks.createTOTP = ['second_factor']
         const step = confirming(await c.startAuthenticator())
@@ -711,6 +735,8 @@ describe("Clerk's reverification becomes the screen's confirm step, never Clerk'
     })
 
     it('cancels and fails a level it does not know, and a check it cannot answer, rather than show anything', async () => {
+        // A person with no second factor, whom setting up asks for nothing of its own: Clerk's check is what is tested.
+        user.totpEnabled = false
         const c = await client()
         user.createTOTP.mockImplementationOnce(async () => {
             throw new NeedsCheck('strict' as never)
@@ -761,6 +787,8 @@ describe("Clerk's reverification becomes the screen's confirm step, never Clerk'
     })
 
     it('runs any other call again after a fresh proof, never blaming that proof for the call refusing', async () => {
+        // A person with no second factor, whom setting up asks for nothing of its own: Clerk's check is what is tested.
+        user.totpEnabled = false
         const c = await client()
         user.createTOTP
             .mockImplementationOnce(async () => {
@@ -792,19 +820,24 @@ describe("Clerk's reverification becomes the screen's confirm step, never Clerk'
     })
 
     it("fails a retry Clerk answers with its hint, and never asks Clerk's UI for more", async () => {
+        // A person with no second factor, whom setting up asks for nothing of its own: Clerk's check is what is tested.
+        user.totpEnabled = false
         const c = await client()
         user.createTOTP
             .mockImplementationOnce(async () => {
-                throw new NeedsCheck('second_factor')
+                throw new NeedsCheck('first_factor')
             })
             .mockImplementationOnce(async () => {
-                throw new NeedsCheck('second_factor')
+                throw new NeedsCheck('first_factor')
             })
         const step = confirming(await c.startAuthenticator())
-        expect(await step.confirm({ code: GOOD_CODE })).toEqual({ status: 'refused', reason: 'failed' })
+        expect(await step.confirm({ password: GOOD_PASSWORD })).toEqual({ status: 'refused', reason: 'failed' })
+        expect(user.createTOTP).toHaveBeenCalledTimes(2)
     })
 
     it('asks for the password again when a multi-factor check had to start over after the password was taken', async () => {
+        // A person with no second factor, whom setting up asks for nothing of its own: Clerk's check is what is tested.
+        user.totpEnabled = false
         const c = await client()
         asks.createTOTP = ['multi_factor']
         const step = confirming(await c.startAuthenticator())
@@ -845,16 +878,143 @@ describe("Clerk's reverification becomes the screen's confirm step, never Clerk'
     })
 
     it('runs the whole call again when its confirm is called after Clerk already retried it and it failed', async () => {
+        // A person with no second factor, whom setting up asks for nothing of its own: Clerk's check is what is tested.
+        user.totpEnabled = false
         const c = await client()
         user.createTOTP
             .mockImplementationOnce(async () => {
-                throw new NeedsCheck('second_factor')
+                throw new NeedsCheck('first_factor')
             })
             .mockImplementationOnce(async () => ({}))
         const step = confirming(await c.startAuthenticator())
         // Clerk retried the call and it came back with nothing: a failure the person may try again from the step.
-        expect(await step.confirm({ code: GOOD_CODE })).toEqual({ status: 'refused', reason: 'failed' })
-        expect(await step.confirm({ code: GOOD_CODE })).toEqual({ status: 'done', value: { secret: SECRET, uri: URI } })
+        expect(await step.confirm({ password: GOOD_PASSWORD })).toEqual({ status: 'refused', reason: 'failed' })
+        expect(await step.confirm({ password: GOOD_PASSWORD })).toEqual({
+            status: 'done',
+            value: { secret: SECRET, uri: URI },
+        })
+        expect(reverification.complete).toHaveBeenCalledTimes(1)
+    })
+})
+
+describe('setting up an app asks a person who holds a second factor to prove it first (safeinsights/sssb#448)', () => {
+    /** A person whose only factor is their phone: Clerk takes a texted code, and a backup code if they hold any. */
+    function phoneOnly({ backupCodes = false }: { backupCodes?: boolean } = {}) {
+        user.totpEnabled = false
+        user.phoneNumbers = [{ reservedForSecondFactor: true }]
+        user.backupCodeEnabled = backupCodes
+        session.secondFactors = backupCodes ? ['phone_code', 'backup_code'] : ['phone_code']
+    }
+
+    it('texts a phone-only person a code and creates nothing until it is taken', async () => {
+        phoneOnly()
+        const c = await client()
+        const step = confirming(await c.startAuthenticator())
+        expect(step.needs).toEqual(['phone-code'])
+        expect(session.startVerification).toHaveBeenCalledWith({ level: 'second_factor' })
+        expect(session.prepareSecondFactorVerification).toHaveBeenCalledWith({
+            strategy: 'phone_code',
+            phoneNumberId: PHONE_ID,
+        })
+        expect(user.createTOTP).not.toHaveBeenCalled()
+        expect(await step.confirm({ code: '000000', kind: 'phone' })).toEqual({
+            status: 'refused',
+            reason: 'invalid-code',
+        })
+        expect(user.createTOTP).not.toHaveBeenCalled()
+        expect(await step.confirm({ code: GOOD_TEXT, kind: 'phone' })).toEqual({
+            status: 'done',
+            value: { secret: SECRET, uri: URI },
+        })
+        expect(session.attemptSecondFactorVerification).toHaveBeenLastCalledWith({
+            strategy: 'phone_code',
+            code: GOOD_TEXT,
+        })
+        expect(user.createTOTP).toHaveBeenCalledTimes(1)
+    })
+
+    it('asks every time, whatever the session: a second set-up texts a new code', async () => {
+        phoneOnly()
+        const c = await client()
+        const first = confirming(await c.startAuthenticator())
+        expect(await first.confirm({ code: GOOD_TEXT, kind: 'phone' })).toMatchObject({ status: 'done' })
+        const second = confirming(await c.startAuthenticator())
+        expect(second.needs).toEqual(['phone-code'])
+        expect(session.prepareSecondFactorVerification).toHaveBeenCalledTimes(2)
+        expect(user.createTOTP).toHaveBeenCalledTimes(1)
+    })
+
+    it('offers a backup code beside the texted one to a person who holds both', async () => {
+        phoneOnly({ backupCodes: true })
+        const c = await client()
+        const step = confirming(await c.startAuthenticator())
+        expect(step.needs).toEqual(['phone-code', 'code'])
+        expect(await step.confirm({ code: GOOD_BACKUP, kind: 'backup' })).toMatchObject({ status: 'done' })
+        expect(session.attemptSecondFactorVerification).toHaveBeenLastCalledWith({
+            strategy: 'backup_code',
+            code: GOOD_BACKUP,
+        })
+    })
+
+    it('asks a person with an authenticator for its code before a new secret', async () => {
+        user.totpEnabled = true
+        const c = await client()
+        const step = confirming(await c.startAuthenticator())
+        expect(step.needs).toEqual(['code'])
+        expect(session.prepareSecondFactorVerification).not.toHaveBeenCalled()
+        expect(user.createTOTP).not.toHaveBeenCalled()
+        expect(await step.confirm({ code: GOOD_CODE })).toMatchObject({ status: 'done' })
+    })
+
+    it('asks a person with no second factor for nothing of its own', async () => {
+        const c = await client()
+        expect(await c.startAuthenticator()).toEqual({ status: 'done', value: { secret: SECRET, uri: URI } })
+        expect(session.startVerification).not.toHaveBeenCalled()
+    })
+
+    it('counts a user it cannot read again as holding a factor: a check, never a secret on the session alone', async () => {
+        const c = await client()
+        user.reload.mockRejectedValueOnce(new Error('network down'))
+        // No factor to check: the check cannot be answered, and nothing is created.
+        expect(await c.startAuthenticator()).toEqual({ status: 'refused', reason: 'failed' })
+        expect(user.createTOTP).not.toHaveBeenCalled()
+    })
+
+    it('cancelling the check creates nothing, and a texted code is refused where only an app or backup code counts', async () => {
+        phoneOnly()
+        const c = await client()
+        const step = confirming(await c.startAuthenticator())
+        step.cancel()
+        expect(await step.confirm({ code: GOOD_TEXT, kind: 'phone' })).toEqual({ status: 'refused', reason: 'failed' })
+        expect(user.createTOTP).not.toHaveBeenCalled()
+        // A step-up is answered with an app or backup code alone: a phone-only person is not offered a text.
+        expect(await c.verify()).toEqual({ status: 'refused', reason: 'failed' })
+    })
+
+    it('a removal stays code-only for a person who holds an app and a phone, and refuses a texted code', async () => {
+        user.totpEnabled = true
+        user.phoneNumbers = [{ reservedForSecondFactor: true }]
+        session.secondFactors = ['totp', 'backup_code', 'phone_code']
+        const c = await client()
+        const step = confirming(await c.removeAuthenticator())
+        expect(step.needs).toEqual(['code'])
+        expect(session.prepareSecondFactorVerification).not.toHaveBeenCalled()
+        expect(await step.confirm({ code: GOOD_TEXT, kind: 'phone' })).toEqual({ status: 'refused', reason: 'failed' })
+        expect(user.totpEnabled).toBe(true)
+    })
+
+    it("answers Clerk's own request to reverify the set-up with a texted code, so a phone-only person is never stuck", async () => {
+        phoneOnly()
+        asks.createTOTP = ['second_factor']
+        const c = await client()
+        const gate = confirming(await c.startAuthenticator())
+        // SSSB's check, then Clerk's own: both by text.
+        const clerks = confirming(await gate.confirm({ code: GOOD_TEXT, kind: 'phone' }))
+        expect(clerks.needs).toEqual(['phone-code'])
+        expect(await clerks.confirm({ code: GOOD_TEXT, kind: 'phone' })).toEqual({
+            status: 'done',
+            value: { secret: SECRET, uri: URI },
+        })
         expect(reverification.complete).toHaveBeenCalledTimes(1)
     })
 })

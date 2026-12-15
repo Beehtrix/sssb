@@ -128,8 +128,11 @@ async function challenge<T>(
     return first.status === 'done' ? FAILED : first
 }
 
-/** What of a proof the routes read: the code and its kind, never a password (the fake has none). */
-function proofBody(proof: SecondFactorProof): { code: string; kind?: 'authenticator' | 'backup' } {
+/**
+ * What of a proof the routes read: the code and its kind, never a password (the fake has none). The fake offers no
+ * phone factor, so a `phone` kind is sent as it is and refused there.
+ */
+function proofBody(proof: SecondFactorProof): { code: string; kind?: 'authenticator' | 'backup' | 'phone' } {
     const code = proof.code ?? ''
     return proof.kind === undefined ? { code } : { code, kind: proof.kind }
 }

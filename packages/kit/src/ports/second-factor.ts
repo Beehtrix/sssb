@@ -35,17 +35,23 @@ export interface AuthenticatorKey {
 export interface SecondFactorProof {
     /** The account's password, when `needs` includes `'password'`. */
     password?: string
-    /** A one-time code, when `needs` includes `'code'`: from the authenticator app, or a backup code. */
+    /**
+     * A one-time code, when `needs` includes `'code'` (from the authenticator app, or a backup code) or `'phone-code'`
+     * (the code just texted to the person's phone).
+     */
     code?: string
     /**
-     * Which kind `code` is: `'authenticator'` (the default) or `'backup'`, for an implementation that cannot tell them
-     * apart by their shape.
+     * Which kind `code` is: `'authenticator'` (the default), `'backup'`, or `'phone'` (a texted code, only where `needs`
+     * includes `'phone-code'`), for an implementation that cannot tell them apart by their shape.
      */
-    kind?: 'authenticator' | 'backup'
+    kind?: 'authenticator' | 'backup' | 'phone'
 }
 
-/** One thing a person may be asked to prove again. */
-export type ProofNeeded = 'password' | 'code'
+/**
+ * One thing a person may be asked to prove again: their password, a code from their authenticator app or a backup code
+ * (`code`), or a code the implementation has just texted to the phone they hold as a second factor (`phone-code`).
+ */
+export type ProofNeeded = 'password' | 'code' | 'phone-code'
 
 /**
  * How a call ends. `done` carries its result. `confirm` says the change needs the person to prove it is them first:
@@ -77,7 +83,12 @@ export type SecondFactorChallenge<T> =
 export interface SecondFactorClient {
     /** What the person has set up now. */
     read(): Promise<SecondFactorState>
-    /** Begins adding an authenticator: a new secret, which is not set up until `confirmAuthenticator` accepts a code. */
+    /**
+     * Begins adding an authenticator: a new secret, which is not set up until `confirmAuthenticator` accepts a code. A
+     * person who already holds a second factor (a phone) is asked to prove it first, every time (`confirm`): a code from
+     * it, texted now, or an authenticator or backup code, so a session alone never adds an app that a later step-up
+     * would take (safeinsights/sssb#448). A person who holds none has nothing more to prove than their session.
+     */
     startAuthenticator(): Promise<SecondFactorOutcome<AuthenticatorKey>>
     /**
      * Finishes adding it with a code from the person's app, which proves the app holds the secret. The backup codes
