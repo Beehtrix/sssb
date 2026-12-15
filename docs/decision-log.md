@@ -15837,6 +15837,7 @@ a deployment prints is unchanged unless it said nothing anyone acts on.
   warning in every CI job (safeinsights/sssb#777). **Left as intended:** the fake-adapter banner of an `E2E_BUILD`
   build (a safety warning, printed each time the build loads `@sssb/kit/adapters/index`, 24 times in the starter's),
   `sssb doctor`'s and `sssb check-e2e`'s labelled lines, and the coverage summary.
+
 ## The framework's erasure notices go out in-app whatever the declaration, and an approval is recorded with its move (2026-12-14, `fix/framework-notices-delivery`)
 
 safeinsights/sssb#568 (with its two comments) and safeinsights/sssb#644. The maintainer's standing word for overnight work:
