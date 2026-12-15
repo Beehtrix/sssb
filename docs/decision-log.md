@@ -15793,3 +15793,40 @@ safeinsights/sssb#767 and #768. An app reported a miss on Back with the engine's
   the app's motion covers.
 - **Sizes.** The showcase's demo 1,161,552 of 1,194,000 (was 1,159,982, +1,570); the starter's 970,343 of 1,070,000,
   unchanged (it has no tours). Both budgets stand.
+
+## The fences follow a destructured request URL and a require under another name (2026-12-14, `fix/fence-destructured-url-and-require`)
+
+safeinsights/sssb#588 and #589, two holes the int-hardening release review's security reviewer found in
+`@sssb/eslint-plugin`.
+
+- **`sssb/no-raw-request-origin` takes a `url` or `nextUrl` destructured from the request as a source**: from a `const`
+  (or a `let` never written again) whose value is the request, under its own name or another (`{ url: u }`), past a
+  default (`{ url = '' }`), and from a route handler's first parameter (`export function GET({ nextUrl }: NextRequest)`),
+  on the same terms as a named first parameter (a verb the route file exports; not a wrapper's function, not outside a
+  route file). The binding is followed as `const u = request.nextUrl` is: every reference's sinks judged together, so a
+  host written over on one clears them all, and an `href` read off it is followed as a string, not read as its origin.
+  A `nextUrl` destructured in place (`{ nextUrl: { origin } }`) is read for its parts.
+    - Rejected: treating `nextUrl.href` off a destructured binding as its origin, as `request.nextUrl.href` is. That
+      reading exists for compatibility with the first cut of the rule; a destructure is an alias, and an alias's `href`
+      is followed.
+    - Left uncaught, and named in the rule's header: the rest of a destructure (`{ ...rest } = request; rest.url`), a
+      computed key, a destructuring assignment, and a helper's `({ url }: Request) => …` outside a route handler's
+      parameters.
+- **Every import fence follows a require held under another name**, not only `sssb/no-unfenced-import`: the shared
+  `declarationlessVisitors` (`packages/eslint-plugin/src/import-ban.js`, `isRequireLike`) reads `require`,
+  `module.require(…)`, `createRequire(…)` called in place (also `module.createRequire`, and `createRequire` imported from
+  `module` under another name) and a `const` bound to any of those, through a chain of them. So the vendor ban, the
+  framework/app fence, core's framework ban, the package-edge and path rules, `sssb/public-surface` and
+  `sssb/no-bare-kit-import` see `const load = createRequire(import.meta.url); load('pg')` too, and
+  `sssb/no-path-into-kit`'s module resolvers include `load.resolve(…)`.
+    - Rejected: following the alias in `sssb/no-unfenced-import` alone. A vendor SDK loaded through it is the same slip,
+      and the fences reading one shared notion of "a require" is what keeps them from drifting apart again.
+- **A bare `const r = require` is followed too.** The issue asked whether it is worth it, since it is an evasion and
+  ADR-0012's fences guard against slips, not a hostile author. It costs nothing (the `createRequire` alias needs the
+  same `const` walk) and reports nothing that is not a load. A `let`, a parameter or a property holding a require is not
+  followed: the `const` walk is what the folds in `sssb/no-unfenced-import` already trust.
+    - Rejected: leaving `const r = require` out as outside the threat model. It would make the fence's reach depend on
+      which of two equally short spellings an author picked.
+- **Probes**: eight single-form probes in `packages/eslint-plugin/src/probes.js`, one form to a virtual file, so a rule
+  that stops catching one form fails `sssb check-fences` on its own. Each was seen red with its rule half broken
+  (`isRequestPattern` returning false; `isRequireLike` knowing only `require`), and green again restored.
