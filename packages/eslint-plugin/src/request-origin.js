@@ -35,7 +35,8 @@
 //   read off the source itself (`request.nextUrl.href`) for anything but a redirect in a route's file or the proxy;
 // - `baseUrl: it`, the argument SSSB's `sendOrgInvite` and `applyDemoPreset` take, anywhere;
 // - `new URL(path, it)`, reported where it is made, but in the proxy, where only its origin or a `baseUrl` of it is.
-// Nothing at all once its host, hostname or `href` is written over (`u.host = publicHost`); a protocol or a port written
+// Nothing at all once its host, hostname or `href` is written over (`u.host = publicHost`), on it or an alias of it; one
+// written over on a clone or a copy clears only that object's sinks, never the source's. A protocol or a port written
 // leaves the server's host in it. Not reported: a whole URL's path and search parameters, read or written; a string of
 // it handed to `console.*` or anything but a sink above; the URL handed to a function of the app's own. Still uncaught,
 // as any alias the rule cannot see: a URL returned, stored in an object, an array or a class field, a default

@@ -15805,20 +15805,37 @@ safeinsights/sssb#588 and #589, two holes the int-hardening release review's sec
   on the same terms as a named first parameter (a verb the route file exports; not a wrapper's function, not outside a
   route file). The binding is followed as `const u = request.nextUrl` is: every reference's sinks judged together, so a
   host written over on one clears them all, and an `href` read off it is followed as a string, not read as its origin.
-  A `nextUrl` destructured in place (`{ nextUrl: { origin } }`) is read for its parts.
+  Its clones and copies are judged with it, never as sources of their own (round 1 of the review found
+  `const { nextUrl: n } = request; n.host = publicHost; return NextResponse.redirect(n.clone())` reported). A `nextUrl`
+  destructured in place (`{ nextUrl: { origin } }`) is read for its parts.
+- **A copy, `new URL(it)`, is followed as the same URL, for every source**, as a `clone()` already was, so
+  `const u = request.nextUrl; new URL(u).origin` is now reported. **A clone or a copy is an object of its own**: a host
+  written over on it clears its own sinks, never those of what it was made from (round 2 found
+  `const t = new URL(url); t.host = upstream; …; return NextResponse.redirect(new URL('/done', url))` silenced). That
+  changes a clone's old behaviour too: `const t = u.clone(); t.host = h; return NextResponse.redirect(u)` was silent and
+  is now reported in a route.
+    - Rejected: keeping a copy unfollowed, as the rule's header had it uncaught. A destructured `url` reaches its origin
+      only through `new URL(url)`, so the destructure needed the copy followed, and following it for one source and not
+      for another would leave aliases and destructures disagreeing.
+    - Accepted from round 1: a `let` destructure written again is not followed (base's shorthand `nextUrl` was, since
+      it ignored writes), as no reassigned alias is.
     - Rejected: treating `nextUrl.href` off a destructured binding as its origin, as `request.nextUrl.href` is. That
       reading exists for compatibility with the first cut of the rule; a destructure is an alias, and an alias's `href`
       is followed.
     - Left uncaught, and named in the rule's header: the rest of a destructure (`{ ...rest } = request; rest.url`), a
       computed key, a destructuring assignment, and a helper's `({ url }: Request) => …` outside a route handler's
       parameters.
-- **Every import fence follows a require held under another name**, not only `sssb/no-unfenced-import`: the shared
+- **Every import fence that reads `require(…)` follows a require held under another name**, not only
+  `sssb/no-unfenced-import`: the shared
   `declarationlessVisitors` (`packages/eslint-plugin/src/import-ban.js`, `isRequireLike`) reads `require`,
   `module.require(…)`, `createRequire(…)` called in place (also `module.createRequire`, and `createRequire` imported from
   `module` under another name) and a `const` bound to any of those, through a chain of them. So the vendor ban, the
   framework/app fence, core's framework ban, the package-edge and path rules, `sssb/public-surface` and
   `sssb/no-bare-kit-import` see `const load = createRequire(import.meta.url); load('pg')` too, and
-  `sssb/no-path-into-kit`'s module resolvers include `load.resolve(…)`.
+  `sssb/no-path-into-kit`'s module resolvers include `load.resolve(…)`. `sssb/no-dynamic-real-adapter-import` reads
+  `import()` alone, no `require()` at all, and is left as it was (safeinsights/sssb#779).
+    - Left uncaught, and named in `import-ban.js`'s header: a require reached through another object
+      (`require.main.require`, `globalThis.require`, `(0, require)`), and one held by a `let`, a parameter or a property.
     - Rejected: following the alias in `sssb/no-unfenced-import` alone. A vendor SDK loaded through it is the same slip,
       and the fences reading one shared notion of "a require" is what keeps them from drifting apart again.
 - **A bare `const r = require` is followed too.** The issue asked whether it is worth it, since it is an evasion and
@@ -15829,4 +15846,9 @@ safeinsights/sssb#588 and #589, two holes the int-hardening release review's sec
       which of two equally short spellings an author picked.
 - **Probes**: eight single-form probes in `packages/eslint-plugin/src/probes.js`, one form to a virtual file, so a rule
   that stops catching one form fails `sssb check-fences` on its own. Each was seen red with its rule half broken
-  (`isRequestPattern` returning false; `isRequireLike` knowing only `require`), and green again restored.
+  (`isRequestPattern` returning false: the four #588 probes and 21 rule tests; `isRequireLike` knowing only `require`:
+  the four #589 probes and the alias tests in four suites), on the branch's final code, and green again restored.
+- **Review**: two Fable rounds, code only. Round 1 (original work) found the destructured clone false positive (MEDIUM),
+  a `const` holding `createRequire` unfollowed (LOW, fixed), the reassigned `let` and `require.main.require` (LOW,
+  accepted above). Round 2 found only defects in round 1's fixes: the rebased copy (MEDIUM) and a stack overflow on a
+  require/createRequire cycle in dead code (LOW), both fixed; the rounds stopped there.
