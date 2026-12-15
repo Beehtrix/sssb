@@ -839,7 +839,7 @@ describe('sssb ci, the reusable workflow’s jobs', () => {
     // This tiny workspace installs no kit, so every check fails; what is pinned is that each one ran, in order:
     // check-fences in each app, ONE doctor run (it checks the whole workspace) for the first app, then check-e2e in
     // each app.
-    it('`lint-typecheck-unit` then runs sssb doctor once and sssb check-e2e in each app', () => {
+    it('`lint-typecheck-unit` then runs sssb check-fences over the packages, doctor once and check-e2e in each app', () => {
         const { root } = scripted('ci-ltu-doctor', { lint: 0, typecheck: 0, 'test:unit': 0 })
         app(root, 'apps/alpha', { name: 'alpha' })
         app(root, 'apps/beta', { name: 'beta' })
@@ -849,6 +849,7 @@ describe('sssb ci, the reusable workflow’s jobs', () => {
         expect(ran).toEqual([
             'check-fences --app apps/alpha',
             'check-fences --app apps/beta',
+            'check-fences --packages',
             'doctor --app apps/alpha',
             'check-e2e --app apps/alpha',
             'check-e2e --app apps/beta',
@@ -914,7 +915,8 @@ describe('sssb ci, the reusable workflow’s jobs', () => {
         const result = sssb(root, ['ci', 'lint-typecheck-unit', '--only', 'lint-typecheck'])
         expect(result.status).toBe(3)
         expect(ran()).toEqual(['lint', 'typecheck'])
-        expect(checksRan(result.stdout)).toEqual(['check-fences', 'doctor', 'check-e2e'])
+        // check-fences in each app, then over the workspace's own packages.
+        expect(checksRan(result.stdout)).toEqual(['check-fences', 'check-fences', 'doctor', 'check-e2e'])
     })
 
     // The unit half: the unit run alone, its status the job's, with no lint or typecheck script needed and no check.

@@ -48,6 +48,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   catalog for a locale, as `src/app-config/messages.ts` loads it by a template). Code a route uses lives
   under `src/`. Type-only imports, data files (a catalog's `.json`, a stylesheet, an image), packages, and a test's or a
   story's own helpers are fine.
+- A package of your own in the workspace (a shared package an app imports by its name, `@acme/shared`) keeps the same fences in
+  every file (its tests spared as an app's are): no raw db handle, no `process.env`, no request origin, no vendor SDK, and no
+  path out of it. The workspace root's `eslint.config.mjs` applies them, `configs.package({ root })` from
+  `@sssb/eslint-plugin` over each directory of packages, and `pnpm exec sssb check-fences --packages` fails a package
+  linted without them. A package owns no real adapters and takes no lint exceptions: an SDK is wrapped by an app's
+  adapter, and what needs the raw db handle stays in an app. A package's own vendors go in its `package.json`
+  (`sssb.vendors`), as an app's do. A workspace member no fence should hold (a documentation site no app imports) is
+  named with its reason in the root `package.json`'s `sssb.unfencedPackages`, and nothing may load it.
 - Deployment and service parameters exist only in `config/params.ts`. Secret values never enter the repository.
 - A real-mode production build needs `CLERK_AUTHORIZED_PARTIES`, the origins the app is served from (cutover row
   `auth-dev`): unset, Clerk would accept a session token minted for any origin its instance serves. Without it the
