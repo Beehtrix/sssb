@@ -16392,5 +16392,18 @@ import it, with lint and `sssb check-fences` green.
     - Rejected: only the packages an app depends on. pnpm links a root dependency where every app resolves it, and a
       package an app reaches through another package would need the whole graph; every package is simpler and stricter.
 - The generated root takes `@sssb/eslint-plugin` as a devDependency, since its config imports the plugin.
-- Residual, unchanged: a package that imports an APP's unfenced module (its `lib/`) by the app's package name passes
-  `sssb/no-unfenced-import`, which passes every bare specifier that resolves out of the importer.
+- **What a package loads is judged where it lands**, by a path, a name or an alias. A path beside the package, or into
+  its root's `dist/` or `coverage/` (which the preset ignores), is refused. A name or alias that lands in an app (its
+  `infra/` included, which the app's fences spare), in the workspace root's own files, or in a member the root names
+  unfenced, is refused; one that lands in another workspace package passes, since `--packages` holds that one to the
+  preset. A tool config at the package's root (`vitest.config.ts`) may read `process.env`, and no module loads one. A
+  `{ "type": "module" }` marker deeper in the package does not split it: the package is the nearest named package.json.
+- **A member no fence should hold is named, with its reason, in the root's `sssb.unfencedPackages`** (a documentation
+  site, a scripts package beside the apps). `--packages` leaves it out and refuses an entry with no reason or no
+  package; `sssb/no-unfenced-import` refuses to load it from an app or a package.
+    - Rejected: no opt-out. Every workspace member that is not an app would have to pass the package preset, and a
+      documentation site's config reading `process.env` would have no way through.
+- An app is a member the root's `sssb.apps` names, or one that takes `@sssb/kit` and has a `src/app-config` (as
+  `sssb doctor` finds apps), not any directory holding a `src/app-config`, which would let a package skip the check.
+- Residual: an APP that imports another app's unfenced code (its `infra/`, its `lib/`) by that app's package name
+  passes `sssb/no-unfenced-import`, which judges an app's names only against `sssb.unfencedPackages`.
