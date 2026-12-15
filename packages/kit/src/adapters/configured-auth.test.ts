@@ -229,7 +229,9 @@ describe.each([
                 tenantSlug: 'harbor',
             })
             const user = await auth.requireUser()
-            expect(abilityActorFromUser(user, 'row-staff').manageAll).toBe(false)
+            // In no org, the person can be judged in no org at all, the operator org's row least of all.
+            expect(() => abilityActorFromUser(user, 'row-staff')).toThrow(ForbiddenError)
+            expect(abilityActorFromUser(user, user.orgSlug).manageAll).toBe(false)
             expect(user.orgSlug).toBe('')
         })
 
@@ -450,20 +452,21 @@ describe('a fixed org source: everyone in the home org, with the configured role
         const { auth } = setup(settings)
         await expect(auth.requireRole('member', 'guest', 'restricted')).rejects.toBeInstanceOf(ForbiddenError)
         const user = await auth.requireUser()
-        const ability = defineAbilitiesFor(abilityActorFromUser(user, 'org-depot'))
+        const ability = defineAbilitiesFor(abilityActorFromUser(user, user.orgSlug))
         for (const type of ['Job', 'Membership', 'Org', 'WebhookEndpoint'] as const) {
             for (const action of ['create', 'read', 'update', 'delete', 'manage'] as const) {
-                expect(ability.can(action, { type, orgId: 'org-depot' }), `${action} ${type}`).toBe(false)
+                expect(ability.can(action, { type, orgId: user.orgSlug }), `${action} ${type}`).toBe(false)
             }
         }
     })
 
     it('with role restricted, reads what a restricted member reads and writes nothing org-scoped', async () => {
         const { auth } = setup({ tenancy: SINGLE, orgSource: { ...FIXED, role: 'restricted' } })
-        const ability = defineAbilitiesFor(abilityActorFromUser(await auth.requireUser(), 'org-depot'))
-        expect(ability.can('read', { type: 'Job', orgId: 'org-depot' })).toBe(true)
-        expect(ability.can('create', { type: 'Job', orgId: 'org-depot' })).toBe(false)
-        expect(ability.can('create', { type: 'Membership', orgId: 'org-depot' })).toBe(false)
+        const user = await auth.requireUser()
+        const ability = defineAbilitiesFor(abilityActorFromUser(user, user.orgSlug))
+        expect(ability.can('read', { type: 'Job', orgId: user.orgSlug })).toBe(true)
+        expect(ability.can('create', { type: 'Job', orgId: user.orgSlug })).toBe(false)
+        expect(ability.can('create', { type: 'Membership', orgId: user.orgSlug })).toBe(false)
     })
 
     it('judges a credential as a session, and says how to reach the person: nothing elsewhere', async () => {
@@ -560,7 +563,7 @@ describe('a fixed org source: everyone in the home org, with the configured role
     it('with role none in the staff org, never wields manage-all', async () => {
         const { auth } = setup({ tenancy: SINGLE, orgSource: { kind: 'fixed', homeOrgSlug: STAFF_ORG, role: 'none' } })
         const user = await auth.requireUser()
-        expect(abilityActorFromUser(user, 'org-staff').manageAll).toBe(false)
+        expect(abilityActorFromUser(user, user.orgSlug).manageAll).toBe(false)
     })
 })
 

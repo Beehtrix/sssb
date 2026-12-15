@@ -12,6 +12,7 @@ import {
 } from '../core/abilities'
 import { hasStanding } from '../core/roles'
 import type { OrgIdentity } from '../db/org-lookup'
+import { isSessionOrg } from '../db/session-org'
 import type { AuthPort, AuthUser } from '../ports/auth'
 import { ForbiddenError } from '../ports/errors'
 import type { ServiceIdentity } from '../service-auth/verify'
@@ -40,8 +41,23 @@ import type { ServiceIdentity } from '../service-auth/verify'
  * passes a uuid activeOrgId (routes) or the slug anchor (canInActiveOrg). NEVER crosses tenants:
  * manageAll only short-circuits the per-subject rules, which are already tenant-bounded, and every
  * product query still runs inside withTenant — see the decision log.
+ *
+ * `activeOrgId` is the session's ACTIVE org, bound to the session (safeinsights/sssb#377): `user.orgSlug` itself, or
+ * the id of that org's row in the session's tenant as the kit's lookups resolve it (`orgIdForSlug`,
+ * `orgIdentityForSlug`, `tenantIdForSlug`, from `@sssb/kit/db/*`, or a helper of the kit's built on them). The role is
+ * the one the person holds in that org, so judging them in any other would carry it there. A person who must be judged
+ * in another org has no session role there: read their standing in it through the auth port
+ * ({@link abilityActorFromCredential} does, for a credential bound to that org).
+ *
+ * @throws ForbiddenError (a 403 through withPortErrors) when `activeOrgId` is anything else: another org's slug or id
+ *   (one the request named, say), or an id no kit lookup resolved, such as one an app read with a query of its own.
  */
 export function abilityActorFromUser(user: AuthUser, activeOrgId: string): AbilityActor {
+    if (!isSessionOrg(user, activeOrgId)) {
+        throw new ForbiddenError(
+            `not the session's active org: a person is judged only in the org their session acts in`,
+        )
+    }
     return {
         kind: 'person',
         credential: { kind: 'session', id: null },
@@ -178,7 +194,8 @@ export function abilityActorFromService(identity: ServiceIdentity): MachineActor
  *   another credential (from {@link abilityActorFromCredential}).
  * - `authorize(user, activeOrgId, action, subject)` — a signed-in person; shorthand for
  *   `authorize(abilityActorFromUser(user, activeOrgId), action, subject)`, and what every session route
- *   calls.
+ *   calls. `activeOrgId` is the session's active org, `user.orgSlug` or the id the kit's lookups resolve for it, and
+ *   any other is refused with the same ForbiddenError (see {@link abilityActorFromUser}).
  */
 export function authorize(actor: Actor, action: AbilityAction, subject: AbilitySubject): void
 export function authorize(user: AuthUser, activeOrgId: string, action: AbilityAction, subject: AbilitySubject): void
