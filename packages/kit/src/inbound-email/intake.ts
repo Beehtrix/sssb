@@ -81,6 +81,9 @@ import { type InboundHandlerResult, inboundHandlers } from './handlers'
 
 const SYSTEM_ACTOR = 'system:inbound-email'
 
+/** Whether this process has logged an address with no tenant part that named no team (once is enough to act on). */
+let warnedTenantless = false
+
 export interface IntakeInput {
     to: string
     /**
@@ -235,12 +238,14 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
     // tenant just resolved: a second indexed read, so no code here pairs an id with a slug by hand.
     const identity = org ? await orgIdentityForSlug(db, org.tenantId, org.orgSlug) : null
     if (!org || !identity) {
-        if (parsed.tenantSlug === null) {
-            // Said once per message, without the address: an operator who handed out the single-tenant shape learns that
-            // its mail is reaching no one (a second tenant, or a team that does not exist).
+        if (parsed.tenantSlug === null && !warnedTenantless) {
+            // Said once per process, without the address, since anyone can mail one: an operator who handed out the
+            // single-tenant shape learns that such mail can reach no one (a second tenant, or a team that does not exist).
+            warnedTenantless = true
             console.warn(
-                'SSSB inbound email: an address with no tenant part (<org>+<handler>@) named no team; ' +
-                    'hand out <tenant>.<org>+<handler>@ addresses (formatInboundRecipient)',
+                'SSSB inbound email: an address with no tenant part (<org>+<handler>@) named no team, because the ' +
+                    'deployment has two or more tenants or the team does not exist; addresses that name the tenant ' +
+                    '(<tenant>.<org>+<handler>@, formatInboundRecipient) reach their team however many tenants there are',
             )
         }
         return {

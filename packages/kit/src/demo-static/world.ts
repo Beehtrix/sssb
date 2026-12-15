@@ -1485,7 +1485,11 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             try {
                 const result = handler({
                     org: seedOrg,
-                    members: allPeople.filter((p) => p.memberships.some((m) => m.orgSlug === seedOrg.slug)),
+                    members: allPeople.filter(
+                        (p) =>
+                            p.tenantSlug === seedOrg.tenantSlug &&
+                            p.memberships.some((m) => m.orgSlug === seedOrg.slug),
+                    ),
                     fromEmail,
                     subject: input.subject,
                     bodyText,

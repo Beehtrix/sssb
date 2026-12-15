@@ -28,7 +28,8 @@ export interface ResolvedInboundOrg {
  * `tenantSlug` null is the single-tenant shape (`<org-slug>+<handler>@…`, @sssb/kit/core/inbound-email): it names
  * `fixedTenantSlug`, the tenant a fixed tenancy configures (`AUTH_TENANCY=single`), whatever else the table holds;
  * without one, the deployment's only tenant, and nothing while it has two or more, since nothing in the address says
- * which. Null for an unknown tenant or team. Reads the `organizations`/`tenants` infra tables, readable across
+ * which. Under a fixed tenancy an address naming any other tenant reaches nothing: the deployment serves that tenant
+ * alone, so no session could see what such mail filed. Null for an unknown tenant or team. Reads the `organizations`/`tenants` infra tables, readable across
  * tenants (the org-lookup precedent): there is no tenant context yet, since this is what finds it.
  */
 export async function resolveInboundOrg(
@@ -37,7 +38,9 @@ export async function resolveInboundOrg(
     deployment: { fixedTenantSlug: string | null } = { fixedTenantSlug: null },
 ): Promise<ResolvedInboundOrg | null> {
     await db.ready()
-    let tenantSlug = recipient.tenantSlug ?? deployment.fixedTenantSlug
+    const fixed = deployment.fixedTenantSlug
+    if (fixed !== null && recipient.tenantSlug !== null && recipient.tenantSlug !== fixed) return null
+    let tenantSlug = recipient.tenantSlug ?? fixed
     if (tenantSlug === null) {
         const tenants = await db.getDb().selectFrom('tenants').select('slug').limit(2).execute()
         if (tenants.length !== 1) return null

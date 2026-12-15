@@ -164,8 +164,10 @@ describe('resolveInboundOrg and intake, by tenant', () => {
         try {
             const outcome = await send(address(null, 'depot'))
             expect(await filedAt(outcome.id!)).toEqual({ tenant_id: lakeside, org_id: ids['lakeside.depot'] })
-            // A team only another tenant holds is not the configured tenant's.
+            // lakeside's own team, by either shape; any other tenant's name reaches nothing, even for a team it holds
             expect(await send(address(null, 'ferry'))).toMatchObject({ stored: true })
+            expect(await send(address('lakeside', 'ferry'))).toMatchObject({ stored: true })
+            expect(await send(address('harbor', 'depot'))).toMatchObject({ stored: false, status: 'unmatched' })
             expect(await send(address(null, 'nowhere-team'))).toMatchObject({ stored: false, status: 'unmatched' })
             await team(ids['harbor']!, 'harbor-only')
             expect(await send(address(null, 'harbor-only'))).toMatchObject({ stored: false, status: 'unmatched' })
