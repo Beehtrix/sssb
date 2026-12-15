@@ -2537,3 +2537,6 @@ now say so in their `AUTHORED — CUTOVER` headers. Their rows stay open.
 - **A hover is a second fill.** Mantine's filled hover is the next shade darker (shade 8 to 9, but 9 to 8), with the
   same text color as at rest, so a color just above the threshold (cyan, teal) can pass at rest and fail on hover.
   Check both.
+- **`autoContrast` does not reach Mantine's stylesheet.** A combobox's highlighted option and a cascader's active
+  column option are painted `color: var(--mantine-color-white)` on the primary fill by CSS, whatever the theme says.
+  Grep `@mantine/core/styles/*.css` for that pairing after a Mantine upgrade; `theme-contrast.test.tsx` does.

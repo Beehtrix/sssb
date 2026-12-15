@@ -23,9 +23,10 @@ export const DEFAULT_TENANT_SLUG = tenants[0]?.slug ?? ''
 const AA_WHITE_TEXT_MAX_LUMINANCE = 1.05 / 4.5 - 0.05
 
 /**
- * Cyan and teal take black text on their shade 8, and their hover, shade 9, is too dark for black text and still too
- * light for white. So their dark end moves one step: shade 8 is Mantine's 9, which carries white text, and shade 9,
- * the hover, is that darkened as Mantine darkens a hover itself. Every other colour keeps Mantine's palette.
+ * Cyan and teal take black text on their shade 8, and Mantine keeps the text colour on the hover, shade 9, which is too
+ * dark for black. So their dark end moves one step: shade 8 is Mantine's 9, which carries white text, and shade 9, the
+ * hover, is that darkened by 0.1, as Mantine darkens the hover of a colour outside its palette. Every other colour
+ * keeps Mantine's palette.
  */
 function shiftedDarkEnd(color: 'cyan' | 'teal'): MantineColorsTuple {
     const palette = DEFAULT_THEME.colors[color]
@@ -33,8 +34,9 @@ function shiftedDarkEnd(color: 'cyan' | 'teal'): MantineColorsTuple {
 }
 
 /**
- * The filled controls `autoContrast` misses: Mantine's stylesheet paints a combobox's highlighted option (a select's,
- * an autocomplete's) and a cascader's active column option the primary fill with `color: var(--mantine-color-white)`.
+ * Two filled controls `autoContrast` does not reach: Mantine's stylesheet paints a combobox's highlighted option (a
+ * select's, an autocomplete's) and a cascader's active column option the primary fill with
+ * `color: var(--mantine-color-white)`.
  * On those elements alone, "white" is the primary's contrast colour, which `autoContrast` sets. A style object, not a
  * class, so the theme stays plain data. `theme-contrast.test.tsx` holds this list to Mantine's stylesheet.
  */
@@ -59,9 +61,10 @@ const PRIMARY_FILLED_OPTIONS: Readonly<Record<string, readonly string[]>> = {
  * tenant's own seed value; the deployment's (`themeTokens`, the identity seam's optional export of
  * `params.ui.theme`); for a tenant with no seed record, or none, the first seeded tenant's; SSSB's default.
  *
- * The rest is SSSB's, and keeps text on a filled control (a filled button, badge or action icon, and Mantine's own
- * contrast colour on a checkbox, and a select's highlighted option) at WCAG AA's 4.5:1 in every colour Mantine names,
- * primary or named on the control, at rest and on hover (safeinsights/sssb#458). The theme is plain data, so a server layout can hand it to `MantineProvider`.
+ * The rest is SSSB's, and keeps text on a filled control at WCAG AA's 4.5:1, at rest and on hover, in the primary
+ * colour and in any of Mantine's colours named on the control without a shade: a filled button, badge or action icon,
+ * Mantine's contrast colour (a checkbox's mark, a stepper's), and a select's highlighted option
+ * (safeinsights/sssb#458). The theme is plain data, so a server layout can hand it to `MantineProvider`.
  */
 export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
     const deployment = parseThemeTokens(seamThemeTokens())
@@ -69,8 +72,8 @@ export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
     const standIn = own ? undefined : tenants[0]
     return createTheme({
         primaryColor: own?.themePrimaryColor ?? deployment.primaryColor ?? standIn?.themePrimaryColor ?? 'indigo',
-        // White on Mantine's default shade 6 fails AA for most hues; at 8 it passes for all but the light ones, which
-        // the two settings after it give black text.
+        // White on Mantine's default shade 6 fails AA for all but dark and violet; at 8 it fails six (cyan, teal,
+        // green, lime, yellow, orange), which the settings below fix.
         primaryShade: 8,
         autoContrast: true,
         luminanceThreshold: AA_WHITE_TEXT_MAX_LUMINANCE,

@@ -22,7 +22,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { THEME_PRIMARY_COLOR_CHOICES } from './core/theme-tokens'
 import { getTenantTheme } from './theme'
 
-// safeinsights/sssb#458: text on every filled control SSSB's theme renders clears WCAG AA's 4.5:1, for every primary
+// safeinsights/sssb#458: text on the filled controls below clears WCAG AA's 4.5:1 under SSSB's theme, for every primary
 // colour a tenant or a deployment may set. The colours are the ones Mantine renders: its own variant resolver and the
 // CSS variables its provider writes, resolved here to the values a browser would paint.
 
@@ -77,14 +77,14 @@ function filled(theme: MantineTheme, color: string, control: string): Pair[] {
 }
 
 /** Every filled control in the primary colour: the variant resolver's, and Mantine's contrast colour, which Checkbox,
- *  Radio, Stepper, Pagination, Chip and SegmentedControl put on it. */
+ *  Radio, Stepper, Pagination, SegmentedControl, Tabs and others put on it (`getContrastColor`). */
 function primaryPairs(theme: MantineTheme): Pair[] {
     const resolve = resolver(theme)
     const fill = resolve('var(--mantine-primary-color-filled)')
     return [
         ...filled(theme, theme.primaryColor, 'filled'),
         { control: 'contrast colour', text: resolve(getContrastColor({ color: theme.primaryColor, theme })), fill },
-        // A select's highlighted option: the theme makes its "white" this variable (the last test).
+        // A select's highlighted option: the theme makes its "white" this variable (the combobox tests below).
         { control: 'primary contrast variable', text: resolve('var(--mantine-primary-color-contrast)'), fill },
     ]
 }
