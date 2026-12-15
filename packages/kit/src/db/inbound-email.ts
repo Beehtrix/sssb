@@ -148,22 +148,33 @@ export async function setInboundStatus(
 
 /**
  * Claims the right to call a filed message's handler: stamps `handler_started_at` on a row still `received` that no
- * delivery has claimed, and answers whether this call did. Intake calls it just before the handler, so of two
- * deliveries only one runs it, and a row left `received` and unclaimed (its delivery died, or lost its answer, after
- * filing it) is one whose handler never ran, which a redelivery may run.
+ * delivery has claimed. Intake calls it just before the handler, so of two deliveries only one runs it, and a row left
+ * `received` and unclaimed (its delivery died, or lost its answer, after filing it) is one whose handler never ran,
+ * which a redelivery may run. Answers `claimed: true`, or the row as it stands when another delivery holds the claim
+ * or has recorded the outcome.
  */
-export async function claimInboundRun(db: DbPort, tenantId: string, id: string): Promise<boolean> {
-    const claimed = await db.withTenant(tenantId, (trx) =>
-        trx
+export async function claimInboundRun(
+    db: DbPort,
+    tenantId: string,
+    id: string,
+): Promise<{ claimed: true } | { claimed: false; row: FiledInboundEmail }> {
+    return db.withTenant(tenantId, async (trx) => {
+        const claimed = await trx
             .updateTable('inbound_emails')
             .set({ handler_started_at: family.currentTime() })
             .where('id', '=', id)
             .where('status', '=', 'received')
             .where('handler_started_at', 'is', null)
             .returning('id')
-            .executeTakeFirst(),
-    )
-    return claimed !== undefined
+            .executeTakeFirst()
+        if (claimed) return { claimed: true as const }
+        const row = await trx
+            .selectFrom('inbound_emails')
+            .select(['id', 'status', 'handler', 'error', 'handler_started_at'])
+            .where('id', '=', id)
+            .executeTakeFirstOrThrow()
+        return { claimed: false as const, row: filedRow(row) }
+    })
 }
 
 /**

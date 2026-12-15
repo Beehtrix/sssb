@@ -154,6 +154,28 @@ function outcomeStatus(status: string): IntakeOutcome['status'] {
 const OUTCOME_UNKNOWN =
     'outcome unknown: redelivered before its first delivery recorded one; the handler was not run again'
 
+/**
+ * How long after a delivery claimed a handler's run another delivery takes it to be still running: past the server
+ * function's 30 seconds, with room for the clocks of the server and the database to differ.
+ */
+export const INBOUND_RUN_IN_FLIGHT_MS = 120_000
+
+/**
+ * Thrown by `intakeInboundEmail` for a delivery that finds another delivery of the same message running its handler
+ * now (claimed under `INBOUND_RUN_IN_FLIGHT_MS` ago, its outcome not yet recorded). It ran nothing and recorded nothing:
+ * answer it with a 503, so the provider delivers the message again later and finds its outcome recorded, or the run
+ * lost (then filed `failed`, `outcome-unknown`, for a person). Answering it 200 would leave a row whose run then dies
+ * `received` with no one told.
+ */
+export class InboundRunInFlightError extends Error {
+    readonly emailId: string
+    constructor(emailId: string) {
+        super(`inbound email ${emailId}: another delivery is running its handler`)
+        this.name = 'InboundRunInFlightError'
+        this.emailId = emailId
+    }
+}
+
 /** The `inbound-email.received` event, written alongside the row's final status (`setInboundStatus`). */
 function auditReceived(
     db: DbPort,
@@ -226,13 +248,18 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
         messageKey: inboundMessageKey(toEmail, input.messageId),
     })
 
-    // A redelivery whose first delivery's handler may have run (it claimed the run): never run it again. Fail the row
-    // for a person, unless that delivery has recorded its outcome meanwhile, which is then the answer.
-    const outcomeUnknown = async (rowId: string, handlerSlug: string) => {
+    // Another delivery holds the run (it claimed it) and this one runs nothing. Recorded: answer that. Claimed moments
+    // ago: it is running now, so come back later (`InboundRunInFlightError`). Claimed longer ago and never recorded:
+    // its handler may have run and its delivery is gone, so fail the row for a person (`outcome-unknown`), unless it has
+    // been recorded meanwhile, which is then the answer.
+    const heldElsewhere = async (row: FiledInboundEmail, handlerSlug: string): Promise<IntakeOutcome> => {
+        if (row.status !== 'received') return redelivered(row, outcomeStatus(row.status))
+        const startedAt = row.handlerStartedAt === null ? Number.NaN : Date.parse(row.handlerStartedAt)
+        if (Date.now() - startedAt < INBOUND_RUN_IN_FLIGHT_MS) throw new InboundRunInFlightError(row.id)
         const marked = await setInboundStatusIfReceived(
             db,
             org.tenantId,
-            rowId,
+            row.id,
             { status: 'failed', handler: handlerSlug, error: OUTCOME_UNKNOWN },
             auditReceived(db, org, SYSTEM_ACTOR, { outcome: 'failed', cause: 'outcome-unknown' }),
         )
@@ -253,20 +280,23 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
             )
             return redelivered(marked.row, outcomeStatus(marked.row.status))
         }
-        if (filed.handlerStartedAt !== null) return outcomeUnknown(filed.id, parsed.handler)
+        if (filed.handlerStartedAt !== null) return heldElsewhere(filed, parsed.handler)
         // Filed, and no delivery has called its handler (the first died, or lost its answer, after filing it): this one
         // may run it, if it wins the claim below.
     }
 
     const { id } = filed
     if (!handler) {
-        await setInboundStatus(db, org.tenantId, id, noHandler.update, noHandler.audit)
+        // Conditional, as a redelivery's is, so the two never both record it.
+        const marked = await setInboundStatusIfReceived(db, org.tenantId, id, noHandler.update, noHandler.audit)
+        if (!marked.changed) return redelivered(marked.row, outcomeStatus(marked.row.status))
         return { stored: true, id, status: 'unmatched', handler: null, reason: `no handler: ${parsed.handler}` }
     }
 
     // The run is claimed just before the handler is called, so of two deliveries only one calls it. One that loses the
     // claim is answered as a redelivery whose handler may have run.
-    if (!(await claimInboundRun(db, org.tenantId, id))) return outcomeUnknown(id, parsed.handler)
+    const claim = await claimInboundRun(db, org.tenantId, id)
+    if (!claim.claimed) return heldElsewhere(claim.row, parsed.handler)
 
     // From here the handler has been called, so nothing rejects: a 5xx would have the provider deliver the message
     // again. A handler THROW is a poison message, recorded 'failed'; SSSB's own recording failing after the handler

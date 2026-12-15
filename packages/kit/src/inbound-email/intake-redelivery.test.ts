@@ -121,6 +121,18 @@ async function fileUnclaimed(tenantId: string, to: string, id: string): Promise<
     return filed.id
 }
 
+/** Moves a row's claim ten minutes back: Mailgun's first retry comes about that long after a failed delivery. */
+async function ageClaim(tenantId: string, id: string): Promise<void> {
+    const { fakeDb } = await import('../adapters/fake/db')
+    await fakeDb.withTenant(tenantId, (trx) =>
+        trx
+            .updateTable('inbound_emails')
+            .set({ handler_started_at: new Date(Date.now() - 10 * 60_000).toISOString() })
+            .where('id', '=', id)
+            .execute(),
+    )
+}
+
 describe('intakeInboundEmail: a redelivered message', () => {
     test('the recording failing after the handler returned, then a redelivery: the handler ran once', async () => {
         const { fakeDb } = await import('../adapters/fake/db')
@@ -143,8 +155,14 @@ describe('intakeInboundEmail: a redelivered message', () => {
         expect(first).toMatchObject({ stored: true, status: 'failed' })
         expect(runs).toBe(1)
 
-        // The provider redelivers anyway (a timeout, a response it never saw), once the database is back.
+        // The provider redelivers anyway (a timeout, a response it never saw), once the database is back. Straight
+        // away, the claim is too fresh to tell from a run still going: come back later, nothing run or recorded.
         db.down = false
+        const { InboundRunInFlightError } = await import('./intake')
+        await expect(intakeInboundEmail(db, fakeAuth, input)).rejects.toBeInstanceOf(InboundRunInFlightError)
+        expect(await trailFor(tenantId, first.id!)).toEqual([])
+        // Minutes later, as the provider's retry comes: the run is lost, and a person decides.
+        await ageClaim(tenantId, first.id!)
         const second = await intakeInboundEmail(db, fakeAuth, input)
         expect(runs).toBe(1)
         expect(second).toMatchObject({ stored: true, id: first.id, status: 'failed', duplicate: true })
@@ -293,7 +311,7 @@ describe('intakeInboundEmail: a redelivered message', () => {
         expect(inboundMessageKey(TO, null)).toBeNull()
     })
 
-    test('a redelivery while the first delivery still runs does not run the handler; the first one’s outcome stands', async () => {
+    test('a redelivery while the first delivery still runs is told to come back, and records nothing', async () => {
         const { fakeDb } = await import('../adapters/fake/db')
         const { fakeAuth } = await import('../adapters/fake/auth')
         const { intakeInboundEmail } = await import('./intake')
@@ -318,18 +336,15 @@ describe('intakeInboundEmail: a redelivered message', () => {
 
         const first = intakeInboundEmail(fakeDb, fakeAuth, input)
         await running
-        const second = await intakeInboundEmail(fakeDb, fakeAuth, input)
-        expect(second).toMatchObject({ status: 'failed', duplicate: true })
+        const { InboundRunInFlightError } = await import('./intake')
+        await expect(intakeInboundEmail(fakeDb, fakeAuth, input)).rejects.toBeInstanceOf(InboundRunInFlightError)
         release()
         const done = await first
         expect(runs).toBe(1)
         expect(done.status).toBe('handled')
         const [row] = await rowsFor(tenantId, [done.id!])
         expect(row).toMatchObject({ status: 'handled', error: null })
-        // Both are recorded; two rows written this close together may share an instant, so their order is not asserted.
-        const details = (await trailFor(tenantId, done.id!)).map((event) => event.detail as { outcome: string })
-        details.sort((a, b) => a.outcome.localeCompare(b.outcome))
-        expect(details).toEqual([{ outcome: 'failed', cause: 'outcome-unknown' }, { outcome: 'handled' }])
+        expect((await trailFor(tenantId, done.id!)).map((event) => event.detail)).toEqual([{ outcome: 'handled' }])
     })
 
     test('a first delivery that filed the message and never called its handler: the redelivery runs it, once', async () => {

@@ -1,6 +1,7 @@
 import { sql, type Kysely } from 'kysely'
 import { KEYSET_MAX_LIMIT, encodeKeysetCursor } from '../core/keyset'
 import { recordAuditEventIn } from './audit'
+import { claimInboundRun } from './inbound-email'
 import { auditListProofs } from './audit-list-proofs'
 import type { DbPort } from '../ports/db'
 import { jsonb } from './jsonb'
@@ -1207,24 +1208,11 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // handler_started_at (0032): intake claims the run with a compare-and-set just before calling a handler, so of two
     // deliveries claiming at once exactly one wins (`claimInboundRun`). On a real server, as two connections.
     const [unclaimed] = await fileKeyed(alphaTenantId, hookOrgAlpha!.id, 'e'.repeat(64))
-    const claim = () =>
-        runWithTenant(appDb, alphaTenantId, (trx) =>
-            trx
-                .updateTable('inbound_emails')
-                .set({ handler_started_at: new Date().toISOString() })
-                .where('id', '=', unclaimed!.id)
-                .where('status', '=', 'received')
-                .where('handler_started_at', 'is', null)
-                .returning('id')
-                .execute(),
-        )
-    const claims = await Promise.all([claim(), claim()])
-    expect(
-        claims
-            .map((rows) => rows.length)
-            .sort()
-            .join(','),
-    ).toBe('0,1')
+    const claims = await Promise.all([
+        claimInboundRun(dbPort, alphaTenantId, unclaimed!.id),
+        claimInboundRun(dbPort, alphaTenantId, unclaimed!.id),
+    ])
+    expect(claims.filter((claim) => claim.claimed).length).toBe(1)
 
     // ---- agreements + agreement_acceptances: TENANT-scoped RLS ----
     //

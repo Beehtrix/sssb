@@ -1,5 +1,5 @@
 import { auth, db } from '@sssb/kit/adapters/index'
-import { intakeInboundEmail } from '@sssb/kit/inbound-email/intake'
+import { InboundRunInFlightError, intakeInboundEmail } from '@sssb/kit/inbound-email/intake'
 import { mailgunMessageId, mailgunSenderVerdict } from '@sssb/kit/service-auth/mailgun'
 import { withMailgunSignature } from '../respond'
 
@@ -27,7 +27,9 @@ import { withMailgunSignature } from '../respond'
  *
  * REDELIVERY. `Message-Id` (`mailgunMessageId`) is how intake knows a message it has filed: a retry Mailgun sends
  * anyway (a timeout, a response it never saw) is answered from the first delivery's row, `duplicate: true`, and runs
- * no handler. A message with no `Message-Id` is filed on every delivery.
+ * no handler. One that arrives while another delivery of it is running its handler is answered 503
+ * (`InboundRunInFlightError`), and Mailgun's later retry finds the outcome. A message with no `Message-Id` is filed on
+ * every delivery.
  *
  * DELIVERABILITY (bounce/complaint). A real Mailgun instance routes bounce/complaint events to a webhook
  * too; they'd enter through this same seam (a `deliverability` handler slug, or a sibling route sharing
@@ -36,15 +38,24 @@ import { withMailgunSignature } from '../respond'
  */
 export const POST = withMailgunSignature(async ({ form }) => {
     const field = (name: string): string => String(form.get(name) ?? '')
-    const outcome = await intakeInboundEmail(db, auth, {
-        to: field('recipient'),
-        from: field('from'),
-        senderVerdict: mailgunSenderVerdict(form),
-        subject: field('subject'),
-        bodyText: field('stripped-text') || field('body-plain'),
-        bodyHtml: field('body-html') || null,
-        messageId: mailgunMessageId(form),
-    })
+    let outcome
+    try {
+        outcome = await intakeInboundEmail(db, auth, {
+            to: field('recipient'),
+            from: field('from'),
+            senderVerdict: mailgunSenderVerdict(form),
+            subject: field('subject'),
+            bodyText: field('stripped-text') || field('body-plain'),
+            bodyHtml: field('body-html') || null,
+            messageId: mailgunMessageId(form),
+        })
+    } catch (error) {
+        // Another delivery of this message is running its handler now: nothing ran here, so have Mailgun retry later.
+        if (error instanceof InboundRunInFlightError) {
+            return Response.json({ error: 'in-flight' }, { status: 503, headers: { 'Retry-After': '120' } })
+        }
+        throw error
+    }
     return Response.json({
         ok: true,
         status: outcome.status,

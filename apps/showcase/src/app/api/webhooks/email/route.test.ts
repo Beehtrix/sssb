@@ -4,7 +4,10 @@ import { beforeEach, describe, expect, test, vi } from 'vitest'
 // @sssb/kit/inbound-email/intake's, tested there; the signature check is withMailgunSignature's (../respond.test.ts).
 const h = vi.hoisted(() => ({ intake: vi.fn() }))
 vi.mock('@sssb/kit/adapters/index', () => ({ auth: {}, db: {}, isSimulated: true }))
-vi.mock('@sssb/kit/inbound-email/intake', () => ({ intakeInboundEmail: h.intake }))
+vi.mock('@sssb/kit/inbound-email/intake', async (importOriginal) => ({
+    ...(await importOriginal<typeof import('@sssb/kit/inbound-email/intake')>()),
+    intakeInboundEmail: h.intake,
+}))
 vi.mock('@sssb/kit/service-auth/mailgun', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@sssb/kit/service-auth/mailgun')>()),
     verifyMailgunWebhook: () => undefined,
@@ -74,5 +77,15 @@ describe('the inbound email route', () => {
     test('hands intake no verdict when Mailgun posted no headers, and no From when only the envelope has one', async () => {
         await POST(delivery({ recipient: 'depot+support@inbound.example.test', sender: 'ada@example.test' }))
         expect(h.intake.mock.calls[0]![2]).toMatchObject({ from: '', senderVerdict: null, messageId: null })
+    })
+
+    test('answers 503 while another delivery of the message is running its handler, so Mailgun retries later', async () => {
+        const { InboundRunInFlightError } = await import('@sssb/kit/inbound-email/intake')
+        h.intake.mockRejectedValue(new InboundRunInFlightError('x'))
+        const response = await POST(
+            delivery({ recipient: 'depot+support@inbound.example.test', 'message-headers': HEADERS }),
+        )
+        expect(response.status).toBe(503)
+        expect(await response.json()).toEqual({ error: 'in-flight' })
     })
 })
