@@ -16401,7 +16401,10 @@ yellow and orange as text were 2.48 to 4.37 on white.
   contrast theme is safeinsights/sssb#807.
 - **An app's own theme goes in the identity seam's optional `themeOverride`**, plain data `getTenantTheme` merges over
   SSSB's before it derives the text colors (unless the override sets `other.sssbText` itself), so the static demo, the
-  layout and the check all see it.
+  layout and the check all see it. The merge is SSSB's own plain-object merge: Mantine's `mergeThemeOverrides` and
+  `getPrimaryShade` are client modules, which the server layout `getTenantTheme` runs in cannot call (every page
+  answered with an error in e2e). `packages/kit/src/theme-server.test.ts` reads each value the theme modules import
+  from Mantine back to its module and fails a `"use client"` one.
     - Rejected: reading the theme the layout passes. A check cannot see a layout's runtime value.
     - Rejected: a theme option on `conformanceSuite`. It would be a second place to declare the theme, free to drift
       from what the app renders.

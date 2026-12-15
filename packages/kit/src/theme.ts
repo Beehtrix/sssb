@@ -2,9 +2,7 @@ import {
     createTheme,
     darken,
     DEFAULT_THEME,
-    getPrimaryShade,
     mergeMantineTheme,
-    mergeThemeOverrides,
     type MantineColorsTuple,
     type MantineThemeOverride,
 } from '@mantine/core'
@@ -102,8 +100,8 @@ export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
         // broken seam.
         defaultRadius: own?.themeRadius ?? deployment.radius ?? standIn?.themeRadius ?? 'md',
     })
-    const theme = mergeThemeOverrides(sssb, (seamThemeOverride() ?? {}) as MantineThemeOverride)
-    return mergeThemeOverrides(theme, { other: { sssbText: themeTextFor(theme) } })
+    const theme = mergeOverride(sssb, (seamThemeOverride() ?? {}) as MantineThemeOverride)
+    return mergeOverride(theme, { other: { sssbText: themeTextFor(theme) } })
 }
 
 /**
@@ -115,9 +113,24 @@ function themeTextFor(theme: MantineThemeOverride): unknown {
     if (own !== undefined) return own
     // The theme Mantine builds from it, so an override's partial `primaryShade` or `white` reads as Mantine reads it.
     const built = mergeMantineTheme(DEFAULT_THEME, theme)
-    return deriveThemeText(
-        built.colors as Record<string, readonly string[]>,
-        getPrimaryShade(built, 'light'),
-        built.white,
-    )
+    const shade = typeof built.primaryShade === 'number' ? built.primaryShade : built.primaryShade.light
+    return deriveThemeText(built.colors as Record<string, readonly string[]>, shade, built.white)
+}
+
+/**
+ * `override` merged over `base` as Mantine merges theme overrides: plain objects key by key, anything else (an array, a
+ * palette, a string) replaced. Written here because Mantine's own `mergeThemeOverrides` and `getPrimaryShade` are
+ * client modules (`"use client"`), which a server layout, where `getTenantTheme` runs, cannot call.
+ */
+function mergeOverride(base: MantineThemeOverride, override: MantineThemeOverride): MantineThemeOverride {
+    const isPlain = (value: unknown): value is Record<string, unknown> =>
+        typeof value === 'object' && value !== null && !Array.isArray(value)
+    const merge = (into: Record<string, unknown>, from: Record<string, unknown>): Record<string, unknown> => {
+        const out: Record<string, unknown> = { ...into }
+        for (const [key, value] of Object.entries(from)) {
+            out[key] = isPlain(value) && isPlain(out[key]) ? merge(out[key], value) : value
+        }
+        return out
+    }
+    return merge(base as Record<string, unknown>, override as Record<string, unknown>) as MantineThemeOverride
 }

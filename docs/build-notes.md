@@ -2567,3 +2567,7 @@ now say so in their `AUTHORED — CUTOVER` headers. Their rows stay open.
 - **Under a load average near 60, pglite suites time out at the 20 s default**, `migrate.test.ts` among them (seen on
   0.6; a cold 0.5 costs the same). `--testTimeout=300000` passed them all: when a pglite suite times out locally, look at
   `uptime` first.
+- **Some of Mantine's theme helpers are client modules.** `mergeThemeOverrides` and `getPrimaryShade` start with
+  `"use client"`; called from a server component they are client references, and the page fails. `createTheme`,
+  `mergeMantineTheme`, `darken`, `luminance`, `toRgba` and `isVirtualColor` are not. Unit tests run them as plain code
+  and pass either way: only e2e, or `packages/kit/src/theme-server.test.ts`, sees it.
