@@ -16,7 +16,12 @@ afterAll(() => {
 })
 
 const ADA = 'ada.keeper@example.test' // seed admin of the `depot` org (tenant `harbor`)
-const DEPOT_SUPPORT = formatInboundRecipient('depot', 'support', DEMO_INBOUND_DOMAIN)
+const DEPOT_SUPPORT = formatInboundRecipient({
+    tenantSlug: 'harbor',
+    orgSlug: 'depot',
+    handler: 'support',
+    domain: DEMO_INBOUND_DOMAIN,
+})
 
 async function depotIds(): Promise<{ tenantId: string; orgId: string }> {
     const { fakeDb } = await import('../adapters/fake/db')
@@ -200,7 +205,12 @@ describe('intakeInboundEmail', () => {
         )
 
         const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
-            to: formatInboundRecipient('wharf', 'support', DEMO_INBOUND_DOMAIN),
+            to: formatInboundRecipient({
+                tenantSlug: 'lakeside',
+                orgSlug: 'wharf',
+                handler: 'support',
+                domain: DEMO_INBOUND_DOMAIN,
+            }),
             from: 'eli.landsman@example.test',
             senderVerdict: SIGNED,
             subject: 'sneaking one in',
@@ -221,7 +231,12 @@ describe('intakeInboundEmail', () => {
         const { tenantId } = await depotIds()
 
         const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
-            to: formatInboundRecipient('depot', 'bogus', DEMO_INBOUND_DOMAIN),
+            to: formatInboundRecipient({
+                tenantSlug: 'harbor',
+                orgSlug: 'depot',
+                handler: 'bogus',
+                domain: DEMO_INBOUND_DOMAIN,
+            }),
             from: `<${ADA}>`,
             senderVerdict: SIGNED,
             subject: 'hi',
@@ -264,7 +279,12 @@ describe('intakeInboundEmail', () => {
         inboundHandlers['explodes'] = () => Promise.reject(new Error(`cannot parse mail from ${ADA}`))
         try {
             const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
-                to: formatInboundRecipient('depot', 'explodes', DEMO_INBOUND_DOMAIN),
+                to: formatInboundRecipient({
+                    tenantSlug: 'harbor',
+                    orgSlug: 'depot',
+                    handler: 'explodes',
+                    domain: DEMO_INBOUND_DOMAIN,
+                }),
                 from: ADA,
                 senderVerdict: SIGNED,
                 subject: 'hi',
@@ -309,7 +329,12 @@ describe('intakeInboundEmail', () => {
             })
         try {
             const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
-                to: formatInboundRecipient('depot', 'unrecordable', DEMO_INBOUND_DOMAIN),
+                to: formatInboundRecipient({
+                    tenantSlug: 'harbor',
+                    orgSlug: 'depot',
+                    handler: 'unrecordable',
+                    domain: DEMO_INBOUND_DOMAIN,
+                }),
                 from: ADA,
                 senderVerdict: SIGNED,
                 subject: 'hi',
@@ -344,7 +369,12 @@ describe('intakeInboundEmail', () => {
         const { tenantId } = await depotIds()
 
         const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
-            to: formatInboundRecipient('depot', slug, DEMO_INBOUND_DOMAIN),
+            to: formatInboundRecipient({
+                tenantSlug: 'harbor',
+                orgSlug: 'depot',
+                handler: slug,
+                domain: DEMO_INBOUND_DOMAIN,
+            }),
             from: ADA,
             senderVerdict: SIGNED,
             subject: 'hi',
@@ -367,7 +397,12 @@ describe('intakeInboundEmail', () => {
         const { intakeInboundEmail } = await import('./intake')
 
         const outcome = await intakeInboundEmail(fakeDb, fakeAuth, {
-            to: formatInboundRecipient('no-such-org', 'support', DEMO_INBOUND_DOMAIN),
+            to: formatInboundRecipient({
+                tenantSlug: 'harbor',
+                orgSlug: 'no-such-org',
+                handler: 'support',
+                domain: DEMO_INBOUND_DOMAIN,
+            }),
             from: ADA,
             senderVerdict: SIGNED,
             subject: 'hi',

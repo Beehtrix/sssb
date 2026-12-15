@@ -44,7 +44,12 @@ the interesting reports are about that shape being wrong:
     directly to `app_user` — a table granted to a role `app_user` merely belongs to was demonstrated
     to leak while an earlier, direct-grant version of this same check stayed green. A view or
     materialized view cannot carry RLS at all, so a reachable one must be named as a deliberate
-    exemption. The check runs on both engines.
+    exemption. A `SECURITY DEFINER` function runs as its owner, past row-level security, so every one
+    `app_user` can reach fails too: one it may execute (EXECUTE goes to PUBLIC unless a migration
+    revokes it), one Postgres calls for it without checking EXECUTE (an aggregate's, a type's or an
+    operator family's support), and an invoker function whose settings switch its role. SSSB's own
+    person eraser, an app's eraser written by `createPersonEraser` and proved in the same run, and one
+    the app names with its reason and proves, pass. The check runs on both engines.
 
     It exists because it was needed: a tenant-scoped table created without its six-line RLS block
     previously passed every gate while permitting cross-tenant reads and writes.
@@ -84,9 +89,9 @@ the interesting reports are about that shape being wrong:
     organization: the owner does), so a request can create, rename and delete teams
     (`packages/kit/src/db/migrations/0018_organizations_write.ts`) and set a team's zone (0027), and those writes are
     NOT exempt: row-level security confines each to the request's own tenant (a write with no tenant
-    context lands nowhere), a new team may not take a slug another tenant's team holds (a team's slug
-    is its inbound mail address, resolved across tenants; the gaps that remain are
-    safeinsights/sssb#211), and `TRUNCATE`, which ignores row-level security, is not granted. Which person may write which team of their tenant is
+    context lands nowhere), a team may not be created with, or renamed onto, a slug another tenant's team
+    holds (0018, 0033; the inbound mail address names the tenant as well as the slug, so where mail is filed never
+    depends on it, safeinsights/sssb#211), and `TRUNCATE`, which ignores row-level security, is not granted. Which person may write which team of their tenant is
     `authorize()`'s decision (below). The table's owner is not held to those policies (RLS is enabled,
     not forced): it is the privileged path that seeds teams, and a request never writes as it.
 

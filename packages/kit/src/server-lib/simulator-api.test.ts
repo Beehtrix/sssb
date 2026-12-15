@@ -90,8 +90,11 @@ describe('dispatch', () => {
         expect((await call('events')).status).toBe(404)
         expect((await call('error-scenario')).status).toBe(404)
         expect(
-            (await call('inbound/compose', { json: { from: 'a@b.test', orgSlug: 'depot', handler: 'support' } }))
-                .status,
+            (
+                await call('inbound/compose', {
+                    json: { from: 'a@b.test', tenantSlug: 'harbor', orgSlug: 'depot', handler: 'support' },
+                })
+            ).status,
         ).toBe(404)
         expect(cookieStore.size).toBe(0)
     })
@@ -487,12 +490,13 @@ describe('the subsystem tabs', () => {
     test('inbound offers the fixture handler, and compose takes mail in through it', async () => {
         const offered = (await (await call('inbound')).json()) as SimulatorInbound
         expect(offered.handlers).toEqual(['support'])
-        expect(offered.orgs.map((org) => org.slug)).toContain('depot')
+        expect(offered.orgs).toContainEqual(expect.objectContaining({ slug: 'depot', tenantSlug: 'harbor' }))
         expect(offered.domain).toEqual(expect.any(String))
 
         const response = await call('inbound/compose', {
             json: {
                 from: 'bo.deckhand@example.test',
+                tenantSlug: 'harbor',
                 orgSlug: 'depot',
                 handler: 'support',
                 subject: 'Bollard seven is loose',
@@ -506,19 +510,40 @@ describe('the subsystem tabs', () => {
 
         // A handler the app does not register is intake's to judge: kept, unmatched, never a server error.
         const unknown = await call('inbound/compose', {
-            json: { from: 'bo.deckhand@example.test', orgSlug: 'depot', handler: 'nobody', subject: 'Hi', body: '' },
+            json: {
+                from: 'bo.deckhand@example.test',
+                tenantSlug: 'harbor',
+                orgSlug: 'depot',
+                handler: 'nobody',
+                subject: 'Hi',
+                body: '',
+            },
         })
         expect(await unknown.json()).toMatchObject({ outcome: { status: 'unmatched' } })
+
+        // The address names the team's tenant: the same slug under another tenant reaches no team, and files nothing.
+        const elsewhere = await call('inbound/compose', {
+            json: {
+                from: 'bo.deckhand@example.test',
+                tenantSlug: 'lakeside',
+                orgSlug: 'depot',
+                handler: 'support',
+                subject: 'Wrong harbour',
+                body: '',
+            },
+        })
+        expect(await elsewhere.json()).toMatchObject({ outcome: { status: 'unmatched', stored: false } })
     })
 
     test.each([
         [{}],
-        [{ from: 'a@b.test', orgSlug: 'depot' }],
-        [{ from: '  ', orgSlug: 'depot', handler: 'support' }],
+        [{ from: 'a@b.test', tenantSlug: 'harbor', orgSlug: 'depot' }],
+        [{ from: 'a@b.test', orgSlug: 'depot', handler: 'support' }],
+        [{ from: '  ', tenantSlug: 'harbor', orgSlug: 'depot', handler: 'support' }],
         [[]],
-        [{ from: 'a@b.test', orgSlug: 'depot', handler: 'support', body: 'x'.repeat(100_001) }],
-        [{ from: 'a@b.test', orgSlug: 'depot', handler: 'support', subject: 'x'.repeat(1_001) }],
-        [{ from: `${'x'.repeat(320)}@b.test`, orgSlug: 'depot', handler: 'support' }],
+        [{ from: 'a@b.test', tenantSlug: 'harbor', orgSlug: 'depot', handler: 'support', body: 'x'.repeat(100_001) }],
+        [{ from: 'a@b.test', tenantSlug: 'harbor', orgSlug: 'depot', handler: 'support', subject: 'x'.repeat(1_001) }],
+        [{ from: `${'x'.repeat(320)}@b.test`, tenantSlug: 'harbor', orgSlug: 'depot', handler: 'support' }],
     ])('compose refuses %j', async (json) => {
         expect((await call('inbound/compose', { json })).status).toBe(400)
     })

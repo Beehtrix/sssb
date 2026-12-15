@@ -1,5 +1,5 @@
 import { sql, type Kysely } from 'kysely'
-import type { ProofExpectation, RlsPolicyExceptions } from './rls-proofs'
+import type { ProofExpectation, RlsDefinerExceptions, RlsPolicyExceptions } from './rls-proofs'
 import type { DB } from './schema'
 
 /**
@@ -59,6 +59,18 @@ import type { DB } from './schema'
  * policies; a query naming one of its partitions applies the partition's, and with `GRANT SELECT ON p, p1` tenant A
  * read tenant B's row through `p1`. So a partition `app_user` can reach is held to everything a table is, and one
  * it reaches only through its parent is not reachable here at all.
+ *
+ * A SECURITY DEFINER FUNCTION IS A DOOR PAST ALL OF THE ABOVE. It runs as its owner, so it reaches what the owner
+ * reaches: a superuser owner skips row-level security altogether, and any owner may TRUNCATE what it owns. EXECUTE goes
+ * to PUBLIC by default, so a migration that defines one and revokes nothing hands it to every `withTenant` transaction
+ * (shown on pglite, this check green: a definer `SELECT` returned another tenant's row, a definer `TRUNCATE` emptied
+ * every tenant's: safeinsights/sssb#538). An invoker function whose own settings say `SET role` is the same door. So
+ * every such function or procedure `app_user` can reach fails, whether it may EXECUTE it or Postgres calls it without
+ * asking (`exposedDefiners` lists the ways), but for three kinds: SSSB's own (`FRAMEWORK_DEFINERS`, proved by SSSB's
+ * proofs), one the app names, with its reason, in `rlsDefinerExceptions` (`RlsDefinerExceptions`, ./rls-proofs.ts),
+ * whose proof is the app's, and an eraser `createPersonEraser` writes, by its name and arguments, which the runner then
+ * holds to a `provePersonEraser` in the same run (`erasersToProve`). Any other SECURITY INVOKER function runs as
+ * `app_user`, so everything above already holds it; it is not read.
  *
  * It runs inside `runRlsProofs`, so it runs on BOTH engines — pglite in the unit suite and real
  * Postgres in `pnpm test:contract` — against whatever the registered migrations actually created.
@@ -188,6 +200,39 @@ const FRAMEWORK_RELATIONS = new Set(
     ].map((table) => `public.${table}`),
 )
 
+/** A person eraser's arguments, as `oidvectortypes` renders them: `(p_user_id, p_emails, p_pseudonym, p_unlinked)`. */
+const ERASER_ARGUMENTS = 'text, text[], text, text'
+
+/**
+ * SSSB's own SECURITY DEFINER functions that `app_user` may execute, by signature (`schema.name(argument types)`), each
+ * with its reason. Each must be present, which is also this half's shape floor: a catalog query that stopped seeing
+ * functions would pass every one below.
+ */
+const FRAMEWORK_DEFINERS: Record<string, string> = {
+    [`public.sssb_erase_person(${ERASER_ARGUMENTS})`]:
+        "erases a person from SSSB's append-only tables for a running erase request of the tenant (migration 0023; " +
+        'ADR-0004, 2026-12-01), proved by frameworkRlsProofs (./personal-data-proofs.ts)',
+}
+
+/** The name `createPersonEraser` gives an eraser (`personEraserName`, ./person-eraser.ts), whose table follows. */
+const GENERATED_ERASER = /^sssb_erase_from_[a-z_][a-z0-9_]*$/
+
+interface DefinerRow {
+    /** `schema.name(argument types)`, each name as `quote_ident` writes it. */
+    signature: string
+    schema_name: string
+    function_name: string
+    arguments: string
+    /** `pg_proc.prokind`: f function, p procedure. */
+    kind: string
+    /** `app_user` may call it: PUBLIC's EXECUTE, its own, a role's it belongs to (inheriting or not), or ownership. */
+    executable: boolean
+    /** Where Postgres calls it without checking the caller's EXECUTE (an aggregate's step, say); null for nowhere. */
+    called_by: string | null
+    /** SECURITY DEFINER; when false, an invoker function whose config switches role (`SET role`, `session_authorization`). */
+    definer: boolean
+}
+
 /** The table privileges a reachable relation may grant `app_user`, each one row-level security narrows. */
 const ROW_PRIVILEGES = new Set(['SELECT', 'INSERT', 'UPDATE', 'DELETE'])
 
@@ -254,14 +299,24 @@ interface PrivilegeRow {
  * the catalog query has stopped seeing the schema, if an exempt relation has grown a write grant
  * at table OR column level that its entry does not declare, if a declared write is not held or not
  * confined to the request's tenant by row-level security, if `app_user` holds a privilege beyond a
- * row's anywhere, or if a policy exception is stale.
+ * row's anywhere, if a policy exception is stale, if `app_user` can reach a function that runs as another role and is
+ * not SSSB's, a generated eraser or a named exception (`exposedDefiners`), or if a definer exception is stale.
+ *
+ * Returns the generated person erasers it let through on their name alone (`erasersToProve`, function names): the
+ * caller holds each to a `provePersonEraser` in the same run (`unprovedErasers`), as `runRlsProofs` does.
  */
 export async function proveRlsCoverage(
     db: Kysely<DB>,
     expect: (actual: unknown) => ProofExpectation,
-    /** `policyExceptions`: the app's `rlsPolicyExceptions` (`policyExceptionsOf`), checked already. */
-    { policyExceptions = {} }: { policyExceptions?: RlsPolicyExceptions } = {},
-): Promise<void> {
+    /**
+     * `policyExceptions`: the app's `rlsPolicyExceptions` (`policyExceptionsOf`); `definerExceptions`: its
+     * `rlsDefinerExceptions` (`definerExceptionsOf`); each checked already.
+     */
+    {
+        policyExceptions = {},
+        definerExceptions = {},
+    }: { policyExceptions?: RlsPolicyExceptions; definerExceptions?: RlsDefinerExceptions } = {},
+): Promise<{ erasersToProve: readonly string[] }> {
     // Every relation on which app_user — or PUBLIC, which app_user is a member of — holds any
     // privilege, at table or column level. Column ACLs are included because a column-level grant is
     // invisible to has_table_privilege, and one was demonstrated to allow UPDATEing every row of the
@@ -493,7 +548,201 @@ export async function proveRlsCoverage(
     }
 
     failures.push(...judge.stale())
+    const definers = await exposedDefiners(db, definerExceptions)
+    failures.push(...definers.failures)
     expect(failures.join('\n')).toBe('')
+    return { erasersToProve: definers.erasersToProve }
+}
+
+/**
+ * The functions and procedures that run as another role (SECURITY DEFINER, or an invoker one whose settings carry
+ * `SET role` or `session_authorization`) that `app_user` can reach, judged: SSSB's own pass (and must be there), an
+ * app's named exception passes, a generated eraser passes pending its proof, and anything else fails. Every schema but
+ * `information_schema` and the `pg_` ones is read, as relations are. Any other SECURITY INVOKER function is not read:
+ * it runs as `app_user`, whose grants and policies hold it.
+ *
+ * `app_user` reaches one in two ways. It may EXECUTE it: through PUBLIC (the default for a new function), directly, or
+ * through a role it is a member of, read from the ACL with `pg_has_role(..., 'MEMBER')` as relations are, so a
+ * membership granted WITH INHERIT FALSE, which `SET ROLE` still opens, counts. Or Postgres calls it on `app_user`'s
+ * behalf without checking EXECUTE: an aggregate's support functions are checked against the AGGREGATE's owner, so a
+ * revoked definer step function under an aggregate anyone may call still runs as its owner (shown on pglite: a
+ * tenant's `SELECT` of the aggregate read every tenant's rows). An operator family's support functions, and the
+ * functions of its member operators, which an exclusion constraint calls (each shown on pglite), and type, range and
+ * operator estimator support and a function's planner support, are read the same way. A cast, a column default, a
+ * CHECK constraint, a policy, an index expression, a view and an operator named in a query check the caller's EXECUTE
+ * (each refused on pglite once revoked). A trigger fires whoever may EXECUTE its function, and so does an event
+ * trigger (each shown on pglite, the event trigger by `app_user`'s `CREATE TEMP TABLE`): a definer one passes once its
+ * EXECUTE is revoked, its body fixed by the migration that attached it.
+ *
+ * What the catalog cannot show is a function whose BODY switches role (`SET LOCAL ROLE`, `set_config('role', ...)`).
+ * Under `withTenant` any statement can do that, since Postgres checks a switch against the session user, the
+ * privileged connection (shown on pglite: `RESET ROLE` after `SET LOCAL ROLE app_user` gave the session's role back), so
+ * such a body is the app's own code choosing to leave `app_user`, as a route's statement could, and not something this
+ * check reads.
+ */
+async function exposedDefiners(
+    db: Kysely<DB>,
+    exceptions: RlsDefinerExceptions,
+): Promise<{ failures: string[]; erasersToProve: string[] }> {
+    const { rows } = await sql<DefinerRow>`
+        WITH called_unchecked(oid, route) AS (
+            SELECT f.oid, 'the support of the aggregate ' || a.aggfnoid::regprocedure::text
+            FROM pg_catalog.pg_aggregate a
+            CROSS JOIN LATERAL unnest(ARRAY[a.aggtransfn, a.aggfinalfn, a.aggcombinefn, a.aggserialfn,
+                                            a.aggdeserialfn, a.aggmtransfn, a.aggminvtransfn, a.aggmfinalfn]::oid[]) AS f(oid)
+            UNION ALL
+            SELECT f.oid, 'the support of the type ' || t.oid::regtype::text
+            FROM pg_catalog.pg_type t
+            CROSS JOIN LATERAL unnest(ARRAY[t.typinput, t.typoutput, t.typreceive, t.typsend, t.typmodin,
+                                            t.typmodout, t.typanalyze, t.typsubscript]::oid[]) AS f(oid)
+            UNION ALL
+            SELECT f.oid, 'the support of the range type ' || r.rngtypid::regtype::text
+            FROM pg_catalog.pg_range r
+            CROSS JOIN LATERAL unnest(ARRAY[r.rngcanonical, r.rngsubdiff]::oid[]) AS f(oid)
+            UNION ALL
+            SELECT f.oid, 'the estimator of the operator ' || o.oid::regoperator::text
+            FROM pg_catalog.pg_operator o
+            CROSS JOIN LATERAL unnest(ARRAY[o.oprrest, o.oprjoin]::oid[]) AS f(oid)
+            UNION ALL
+            SELECT s.prosupport::oid, 'the planner support of ' || s.oid::regprocedure::text
+            FROM pg_catalog.pg_proc s
+            UNION ALL
+            SELECT ap.amproc::oid, 'the support of the operator family ' || f.opfname::text
+            FROM pg_catalog.pg_amproc ap
+            JOIN pg_catalog.pg_opfamily f ON f.oid = ap.amprocfamily
+            UNION ALL
+            SELECT o.oprcode::oid, 'the operator ' || o.oid::regoperator::text || ' of the operator family ' || f.opfname::text
+            FROM pg_catalog.pg_amop am
+            JOIN pg_catalog.pg_operator o ON o.oid = am.amopopr
+            JOIN pg_catalog.pg_opfamily f ON f.oid = am.amopfamily
+        ),
+        definers AS (
+            SELECT p.oid, n.nspname, p.proname, p.prokind, p.prosecdef AS definer,
+                   EXISTS (SELECT FROM pg_catalog.aclexplode(COALESCE(p.proacl, pg_catalog.acldefault('f', p.proowner))) e
+                           WHERE e.privilege_type = 'EXECUTE'
+                             AND (e.grantee = 0 OR pg_catalog.pg_has_role('app_user', e.grantee, 'MEMBER')))
+                     OR pg_catalog.pg_has_role('app_user', p.proowner, 'MEMBER')
+                     OR pg_catalog.has_function_privilege('app_user', p.oid, 'EXECUTE')                 AS executable,
+                   (SELECT min(c.route) FROM called_unchecked c WHERE c.oid = p.oid)                    AS called_by
+            FROM pg_catalog.pg_proc p
+            JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
+            -- A function's own SET role (or session_authorization) switches to that role as it runs, whatever
+            -- SECURITY says: Postgres checks the switch against the SESSION user, the privileged connection under
+            -- withTenant, so it is allowed. Such a function is as much a door as a definer one.
+            WHERE (p.prosecdef
+                   OR EXISTS (SELECT FROM unnest(p.proconfig) AS setting(value)
+                              WHERE starts_with(lower(setting.value), 'role=')
+                                 OR starts_with(lower(setting.value), 'session_authorization=')))
+              AND n.nspname <> 'information_schema' AND NOT starts_with(n.nspname, 'pg_')
+        )
+        SELECT pg_catalog.quote_ident(d.nspname) || '.' || pg_catalog.quote_ident(d.proname)
+                   || '(' || pg_catalog.oidvectortypes(p.proargtypes) || ')'                           AS signature,
+               d.nspname                                                                                AS schema_name,
+               d.proname                                                                                AS function_name,
+               pg_catalog.oidvectortypes(p.proargtypes)                                                 AS arguments,
+               d.prokind::text                                                                          AS kind,
+               d.executable                                                                             AS executable,
+               d.called_by                                                                              AS called_by,
+               d.definer                                                                                AS definer
+        FROM definers d
+        JOIN pg_catalog.pg_proc p ON p.oid = d.oid
+        WHERE d.executable OR d.called_by IS NOT NULL
+        ORDER BY 1
+    `.execute(db)
+
+    const failures: string[] = []
+    const erasersToProve: string[] = []
+    const used = new Set<string>()
+    const seen = new Set(rows.filter((row) => row.executable).map((row) => row.signature))
+    for (const required of Object.keys(FRAMEWORK_DEFINERS)) {
+        if (!seen.has(required)) {
+            failures.push(
+                `the definer query did not find \`${required}\`, which app_user executes; it is not seeing functions`,
+            )
+        }
+    }
+    for (const row of rows) {
+        if (Object.hasOwn(FRAMEWORK_DEFINERS, row.signature) && row.called_by === null) continue
+        // An app's named exception comes first, so an eraser it proves its own way (or cannot prove with
+        // `provePersonEraser`) still has a way through.
+        if (Object.hasOwn(exceptions, row.signature)) {
+            used.add(row.signature)
+            continue
+        }
+        if (
+            row.called_by === null &&
+            row.schema_name === 'public' &&
+            row.kind === 'f' &&
+            row.definer &&
+            GENERATED_ERASER.test(row.function_name) &&
+            row.arguments === ERASER_ARGUMENTS
+        ) {
+            erasersToProve.push(row.function_name)
+            continue
+        }
+        const what = row.kind === 'p' ? 'procedure' : 'function'
+        const kind = row.definer
+            ? `SECURITY DEFINER ${what}`
+            : `${what} whose settings switch its role (SET role or session_authorization)`
+        const owner = row.definer ? 'its owner' : 'that role'
+        const passed = ` so it runs as ${owner}, past row-level security and the grants app_user holds.`
+        const instead = row.definer ? 'make it SECURITY INVOKER' : 'drop that setting'
+        if (row.called_by !== null) {
+            failures.push(
+                `${row.signature} is a ${kind} that Postgres calls as ${row.called_by} without ` +
+                    `checking the caller's EXECUTE,${passed} Revoking its EXECUTE does not close that: ` +
+                    `${instead}, or ${DEFINER_EXCEPTIONS_HOME}, with its reason, and prove it in appRlsProofs`,
+            )
+            continue
+        }
+        failures.push(
+            `${row.signature} is a ${kind} app_user may execute (EXECUTE goes to PUBLIC unless ` +
+                `revoked),${passed} REVOKE EXECUTE ON ${what.toUpperCase()} ${row.signature} FROM PUBLIC (and from ` +
+                `app_user, and any role it belongs to; a trigger still fires), ${instead}, or ` +
+                `${DEFINER_EXCEPTIONS_HOME}, with its reason, and prove it in appRlsProofs`,
+        )
+    }
+    for (const signature of Object.keys(exceptions)) {
+        if (used.has(signature)) continue
+        failures.push(
+            `rlsDefinerExceptions names ${signature}, which excuses nothing here: no function of that signature that ` +
+                "runs as another role is one app_user can reach, or it is SSSB's own, which SSSB's proofs prove — stale exception",
+        )
+    }
+    return { failures, erasersToProve }
+}
+
+/**
+ * The key under which `provePersonEraser` records, on the proof context, each eraser it proved; `Symbol.for` so that a
+ * spread of the context, or a second copy of this module, records into the same set.
+ */
+const PROVED_ERASERS: unique symbol = Symbol.for('@sssb/kit/db/rls-coverage:proved-person-erasers')
+
+/** A proof context that records the person erasers proved through it. */
+export type RecordingProofContext<T extends object> = T & { readonly [PROVED_ERASERS]: Set<string> }
+
+/** `context`, with a fresh record of the person erasers proved through it. */
+export function recordingProvedErasers<T extends object>(context: T): RecordingProofContext<T> {
+    return { ...context, [PROVED_ERASERS]: new Set<string>() }
+}
+
+/** Records that `name`, a generated person eraser, was proved through `context`. A context that records nothing is left as it is. */
+export function noteProvedEraser(context: object, name: string): void {
+    ;(context as { [PROVED_ERASERS]?: Set<string> })[PROVED_ERASERS]?.add(name)
+}
+
+/** The erasers coverage let through that no `provePersonEraser` proved through `context`, as failure lines. */
+export function unprovedErasers(context: RecordingProofContext<object>, erasersToProve: readonly string[]): string[] {
+    return erasersToProve
+        .filter((name) => !context[PROVED_ERASERS].has(name))
+        .map(
+            (name) =>
+                `public.${name}(${ERASER_ARGUMENTS}) is a SECURITY DEFINER function app_user may execute, named as ` +
+                '`createPersonEraser` names one, and no `provePersonEraser` (`@sssb/kit/db/person-eraser-proofs`) ' +
+                'proved it in appRlsProofs: prove it there with the spec its migration wrote, handing it the context ' +
+                'appRlsProofs was given (or a spread of it: a context built field by field records nothing), name it ' +
+                `in rlsDefinerExceptions with its reason and your own proof, or revoke its EXECUTE`,
+        )
 }
 
 function declares(exemption: Exemption, privilege: string): boolean {
@@ -685,6 +934,48 @@ export function policyExceptionsOf(seam: object): RlsPolicyExceptions {
             }
             checked[relation][policy] = reason
         }
+    }
+    return checked
+}
+
+/** Where an app names its definer exceptions, as every message says it. */
+const DEFINER_EXCEPTIONS_HOME =
+    'name it in `rlsDefinerExceptions` (`RlsDefinerExceptions` from `@sssb/kit/db/rls-proofs`), exported from ' +
+    '`src/app-config/db/rls-proofs.ts`'
+
+/**
+ * Whether `signature` is shaped `schema.name(argument types)`: a dot before the first parenthesis, which is not the first
+ * character, and a closing one last. Each name may be quoted (`"Odd Name"`), as the failure line prints it, so the
+ * check is no stricter than that; a key that names nothing fails later as stale.
+ */
+function isDefinerSignature(signature: string): boolean {
+    const open = signature.indexOf('(')
+    return open > 0 && signature.endsWith(')') && signature.slice(0, open).includes('.')
+}
+
+/**
+ * The definer exceptions an app's `@sssb/app-config/db/rls-proofs` module names: its `rlsDefinerExceptions`, checked,
+ * or none when it exports none (read as `policyExceptionsOf` reads its sibling). Each entry is a function's signature,
+ * `public.audit_digest(uuid, integer)`, then the reason.
+ */
+export function definerExceptionsOf(seam: object): RlsDefinerExceptions {
+    if (!('rlsDefinerExceptions' in seam)) return {}
+    const raw = seam.rlsDefinerExceptions
+    if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+        throw new Error(`rlsDefinerExceptions must be an object (${DEFINER_EXCEPTIONS_HOME})`)
+    }
+    const checked: Record<string, string> = {}
+    for (const [signature, reason] of Object.entries(raw)) {
+        if (!isDefinerSignature(signature)) {
+            throw new Error(
+                `rlsDefinerExceptions: ${JSON.stringify(signature)} is not a schema-qualified function with its ` +
+                    'argument types ("public.audit_digest(uuid, integer)")',
+            )
+        }
+        if (typeof reason !== 'string' || reason.trim() === '') {
+            throw new Error(`rlsDefinerExceptions: ${signature} needs its reason`)
+        }
+        checked[signature] = reason
     }
     return checked
 }

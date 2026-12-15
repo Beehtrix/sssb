@@ -1169,6 +1169,7 @@ describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () =
             mounted.handle.current.tab!.onStart('linking')
         })
         await until(() => marker()?.ran?.navigated === true)
+        expect(marker()?.ran?.navigated).toBe(true)
         await act(() => sleep(300))
         mounted.unmount()
         // A test environment torn down, as a file's end does: an update React is asked for now reads a window that is gone.
@@ -1189,8 +1190,11 @@ describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () =
         const mounted = await mount()
         await start(mounted, 'advance-leaving')
         await until(() => step() === '1' && !driver.isDriving())
+        expect(step()).toBe('1')
+        expect(driver.isDriving()).toBe(false)
         await press('tour-next')
         await until(() => step() === '2')
+        expect(step()).toBe('2')
         mounted.unmount()
         vi.stubGlobal('window', undefined)
         try {
@@ -2121,10 +2125,16 @@ describe("useTours, the browser's Back, Forward and address bar (safeinsights/ss
         await act(() => sleep(200))
         expect(mounted.counts.check).toBe(0)
         // A 204 or a download: the page stays, and the step is entered on it once the wait for the unload is out.
-        await act(async () => {
-            vi.advanceTimersByTime(15_000)
-        })
+        // The unload wait may register only after the first jump on a slow runner: keep advancing until the step is entered.
+        const deadline = Date.now() + 20_000
+        while (mounted.counts.check !== 1 && Date.now() < deadline) {
+            await act(async () => {
+                vi.advanceTimersByTime(15_000)
+            })
+            await act(() => sleep(50))
+        }
         await until(() => mounted.counts.check === 1 && !driver.isDriving())
+        expect(mounted.counts.check).toBe(1)
         expect(step()).toBe('2')
         expect(byTestId('tour-derailed')).toBeNull()
     }, 30_000)

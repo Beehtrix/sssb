@@ -223,7 +223,7 @@ test('static shell: an audit event recorded after the world clock advanced is da
     await page.getByTestId('simulator-clock-advance-week').click()
     await expect(page.getByTestId('simulator-clock-offset')).toContainText('+168h')
 
-    // Then make the world write an audit event: inbound mail to frontline+support, as the sibling test does.
+    // Then make the world write an audit event: inbound mail to northwind.frontline+support, as the sibling test does.
     await page.getByTestId('simulator-tab-mail').click()
     await page.getByTestId('inbound-compose-from').selectOption('dana.okoye@example.test')
     await page.getByTestId('inbound-compose-org').selectOption('frontline')
@@ -245,7 +245,7 @@ test('static shell: an audit event recorded after the world clock advanced is da
     await expect(auditList).not.toContainText(day(0))
 })
 
-test('static shell: composing an inbound email to frontline+support opens a ticket + audit (twin parity)', async ({
+test('static shell: composing an inbound email to northwind.frontline+support opens a ticket + audit (twin parity)', async ({
     page,
 }) => {
     await page.goto(indexUrl)
@@ -253,7 +253,7 @@ test('static shell: composing an inbound email to frontline+support opens a tick
     await page.getByTestId('person-person-admin').click()
     await expect(page.getByTestId('signed-in-as')).toContainText('Dana Okoye')
 
-    // The world emails the app: compose to frontline+support as Dana (a frontline member). The twin runs the
+    // The world emails the app: compose to northwind.frontline+support as Dana (a frontline member). The twin runs the
     // SAME pure parser + a ticket-append mirroring intakeInboundEmail (ADR-0006 parity, no server).
     const subject = `twin-inbound-${Date.now()}`
     await page.getByTestId('simulator-pill').click()

@@ -622,28 +622,29 @@ function trimmed(body: Record<string, unknown> | null, key: string): string {
 }
 
 /**
- * POST `inbound/compose` `{ from, orgSlug, handler, subject, body }`: the world emails the app. It is addressed to the
- * org's handler on the demo domain and taken in by `intakeInboundEmail`, the same intake the real inbound webhook calls,
+ * POST `inbound/compose` `{ from, tenantSlug, orgSlug, handler, subject, body }`: the world emails the app. It is
+ * addressed to the tenant's org's handler on the demo domain and taken in by `intakeInboundEmail`, the same intake the real inbound webhook calls,
  * so it reaches the app's registered handlers through their registry and no other way. The outcome says what intake did
  * with it (`handled`, `unmatched` or `failed`); a reply the handler sends lands in the Mail tab.
  */
 async function inboundCompose(request: Request): Promise<Response> {
     const body = await jsonObject(request)
     const from = trimmed(body, 'from')
+    const tenantSlug = trimmed(body, 'tenantSlug')
     const orgSlug = trimmed(body, 'orgSlug')
     const handler = trimmed(body, 'handler')
-    if (!from || !orgSlug || !handler) return badRequest('invalid-payload')
+    if (!from || !tenantSlug || !orgSlug || !handler) return badRequest('invalid-payload')
     const subject = body?.['subject']
     const text = body?.['body']
     // A demo's message, not a mailbox's: bounded, since each one is a row, a handler run and often a reply.
     const oversized =
         from.length > COMPOSE_LIMITS.address ||
-        orgSlug.length + handler.length > COMPOSE_LIMITS.address ||
+        tenantSlug.length + orgSlug.length + handler.length > COMPOSE_LIMITS.address ||
         (typeof subject === 'string' && subject.length > COMPOSE_LIMITS.subject) ||
         (typeof text === 'string' && text.length > COMPOSE_LIMITS.body)
     if (oversized) return badRequest('too-large')
     const outcome = await intakeInboundEmail(db, auth, {
-        to: formatInboundRecipient(orgSlug, handler, DEMO_INBOUND_DOMAIN),
+        to: formatInboundRecipient({ tenantSlug, orgSlug, handler, domain: DEMO_INBOUND_DOMAIN }),
         from,
         // The simulated world's mail is signed by its sender's domain: the same intake, verdict and all.
         senderVerdict: simulatedSenderVerdict(from),
