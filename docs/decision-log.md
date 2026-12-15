@@ -16357,6 +16357,72 @@ the most I/O, crossed its limit.
       exposure, not the limit.
     - Rejected: a batch method on the fake adapter. It ships, and nothing but this test needs one.
 
+## The RLS coverage check reads SECURITY DEFINER functions (2026-12-15, `fix/rls-coverage-security-definer`)
+
+safeinsights/sssb#538: a `SECURITY DEFINER` function `app_user` may execute runs as its owner, past every policy and
+grant the coverage check reads, and EXECUTE goes to PUBLIC by default. Shown on pglite on 2026-12-11 (the issue), and
+again here: the fixture with a migration adding `docket_peek()`, a definer `SELECT` over `dockets` with nothing
+revoked, passed the old check and fails the new one, and passes once the migration revokes EXECUTE from PUBLIC.
+
+- **Every definer function or procedure `app_user` can reach fails.** Every schema but `information_schema` and the
+  `pg_` ones is read, as relations are.
+    - Rejected: reading only `public`. The relation half was once shown to leak through another schema.
+- **"Can reach" is read two ways.** It may EXECUTE the function: read from the ACL (PUBLIC, or a grantee `app_user` is a
+  MEMBER of, as relations are read), so a membership granted WITH INHERIT FALSE counts, which `has_function_privilege`
+  alone missed and `SET ROLE` still opens (round 1 of the review, shown on pglite). Or Postgres calls it for
+  `app_user` without checking EXECUTE, so revoking does not close it: an aggregate's support functions (checked against
+  the aggregate's owner; round 1 showed a tenant reading every tenant's rows through an aggregate over a revoked definer
+  step function), an operator family's support functions and its operators' functions (an exclusion constraint;
+  rounds 2 and 3, shown on pglite), and type, range, operator-estimator and planner support. A cast, a column default,
+  a CHECK constraint, a policy, an index expression, a view and an operator named in a query check the caller's
+  EXECUTE (each refused on pglite).
+- **A trigger's definer function passes once its EXECUTE is revoked**: a trigger fires whoever may execute its
+  function (the new test inserts as `app_user` after the revoke and sees it run), and its body is fixed by the
+  migration that attached it. An event trigger the same (shown on pglite: `app_user`'s
+  `CREATE TEMP TABLE` fired a revoked definer event-trigger function, which ran as its owner). The due hints' trigger function (migration 0022, on
+  `int-due-hints`, not in this tree) already revokes its EXECUTE, so it would pass.
+    - Rejected: passing every function that returns `trigger` without the revoke. It would put a category of definer
+      functions outside the check on an argument about how Postgres calls them, where a REVOKE costs nothing.
+- **A `SECURITY INVOKER` function is not read** (the issue's first open question), but for one whose settings carry
+  `SET role` or `session_authorization`: that one switches role as it runs, allowed because Postgres checks the switch
+  against the session user, the privileged connection (round 2, shown on pglite emptying another tenant's row), so it is
+  held as a definer one is. Any other runs as `app_user`, under the grants and policies the rest of the check holds.
+    - Rejected: holding every invoker function. Nothing they do escapes the relation half, and an app's ordinary
+      helpers would each need an entry.
+- **A function BODY that switches role is outside the check, and said so** (round 3: an invoker plpgsql body with
+  `SET LOCAL ROLE`, and `set_config('role', ...)`, each left the transaction as the owner). Inside `withTenant` any
+  statement may do that: `RESET ROLE` after `SET LOCAL ROLE app_user` returned the session's role on pglite, under a
+  superuser session and under a non-superuser owner's. So the guarantee holds for code that does not switch role, which
+  the guide now says, and a body that does is the app's own code doing what a route's statement could.
+    - Rejected: matching `role` or `set_config` in the source text of every function `app_user` reaches. It would
+      misfire on any function that mentions a role, and would still miss a dynamic `EXECUTE` of the same statement.
+- **Procedures are held the same** (the second open question): a definer procedure runs as its owner just as a
+  function does; the failure line says PROCEDURE in its REVOKE.
+- **An app names its own in `rlsDefinerExceptions`, keyed by signature**, each name as `quote_ident` writes it and the
+  argument types as `oidvectortypes` renders them (`public.audit_digest(uuid, integer)`, `"Odd.S"."Odd Name"(integer)`),
+  which is what the failure line prints. It sits beside `rlsPolicyExceptions` in the same seam module, read the same
+  way. An entry that excuses nothing, or names SSSB's eraser, fails as stale.
+    - Rejected: keying by name alone. Overloads are separate functions with separate privileges.
+- **An eraser `createPersonEraser` writes passes by its name and arguments (`public.sssb_erase_from_<table>(text,
+text[], text, text)`), and then on its proof**: coverage returns those it let through, each `provePersonEraser`
+  records the eraser it proved on the proof context (a `Symbol.for` key, so a spread of the context or a second copy of
+  the module records into the same set), and `runRlsProofs` fails, after the app's proofs, any it let through that
+  nothing proved. Probed: with the fixture's `provePersonEraser` for `docket_watches` removed, the suite fails naming
+  `sssb_erase_from_docket_watches`. An app's exception is read first, so an eraser the app proves another way (one
+  whose table `provePersonEraser` cannot seed) takes an entry instead (round 1).
+    - Rejected: comparing the function's body with what the generator writes. A database migrated under an earlier
+      SSSB keeps the body that release wrote (`person-eraser.ts` says so), and a contract database may be reused, so an
+      upgrade that changes the generator would fail a correct eraser. The proof reads its definition from the catalog
+      and its behaviour across two tenants, which is the property that matters.
+    - Rejected: a fixed list of the fixture's erasers. An app's own would each need an exception, which is the work
+      the generator exists to spare.
+- **SSSB's own definer functions are a fixed list, `FRAMEWORK_DEFINERS`, today `sssb_erase_person`**, proved by
+  SSSB's proofs. Each must be found executable, which is the definer half's shape floor (the relation half's
+  `MUST_APPEAR`).
+- **No migrate-time check.** `refuseUnordinaryAppUser` reads ownership, not the coverage check's catalog reading, and
+  a REVOKE belongs in the migration that defines the function; the conformance suite and the contract runner are where
+  coverage fails an app already.
+
 ## Outbound webhooks reach only public addresses (2026-12-15, `fix/webhook-ssrf-private-addresses`)
 
 safeinsights/sssb#330. Corrects "SSRF posture: accept-with-note at template level" (2026-07-23), whose reason was false

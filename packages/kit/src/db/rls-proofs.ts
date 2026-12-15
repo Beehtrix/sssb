@@ -87,6 +87,24 @@ export type RlsProofSuite = (context: RlsProofContext) => Promise<void>
  */
 export type RlsPolicyExceptions = Readonly<Record<string, Readonly<Record<string, string>>>>
 
+/**
+ * The app's named exceptions to the coverage check's rule on SECURITY DEFINER functions (`./rls-coverage.ts`,
+ * safeinsights/sssb#538): an OPTIONAL export of the app's `@sssb/app-config/db/rls-proofs` module, beside
+ * `appRlsProofs`, keyed by the function's signature as the check's failure prints it (each name as `quote_ident` writes
+ * it, then the argument types as `oidvectortypes` lists them), each with the reason `app_user` may reach it:
+ *
+ *     export const rlsDefinerExceptions: RlsDefinerExceptions = {
+ *         'public.audit_digest(uuid, integer)': 'reads one tenant, the one app.current_tenant names, and refuses none',
+ *     }
+ *
+ * A definer function runs as its owner, past row-level security, so its proof that it keeps to the request's tenant
+ * belongs beside it in `appRlsProofs`. An eraser `createPersonEraser` wrote needs no entry (`provePersonEraser` proves
+ * it), and one the app need not let `app_user` call needs none either: revoke its EXECUTE from PUBLIC, which closes
+ * every way but the ones Postgres takes without asking (an aggregate's, a type's or an operator family's support), where
+ * the failure says so. An entry the check never needed fails as stale.
+ */
+export type RlsDefinerExceptions = Readonly<Record<string, string>>
+
 export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     const { db, appDb, dbPort, expect, alphaTenantId, demoTenantId, alphaOrgId, demoOrgId } = context
     // ---- jobs + job_status_changes: tenant isolation, plus an append-only history ----
