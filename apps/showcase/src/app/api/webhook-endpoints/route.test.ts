@@ -14,11 +14,13 @@ const h = vi.hoisted(() => ({
     tenantIdForSlug: vi.fn(),
     orgIdForSlug: vi.fn(),
     listEndpointsForOrg: vi.fn(),
+    checkWebhookTarget: vi.fn(),
 }))
 vi.mock('@sssb/kit/adapters/index', () => ({
     auth: { requireUser: h.requireUser, secondFactorCoversPerson: h.covers },
     db: {},
 }))
+vi.mock('@sssb/kit/server-lib/webhook-dispatch', () => ({ checkWebhookTarget: h.checkWebhookTarget }))
 vi.mock('@sssb/kit/db/audit', () => ({ recordAuditEventIn: h.recordAuditEventIn }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: h.tenantIdForSlug }))
 vi.mock('@sssb/kit/db/org-lookup', () => ({ orgIdForSlug: h.orgIdForSlug }))
@@ -56,6 +58,7 @@ beforeEach(() => {
     h.listEndpointsForOrg.mockResolvedValue([])
     h.covers.mockResolvedValue(false)
     h.createEndpoint.mockImplementation(commits({ id: 'endpoint-new' }))
+    h.checkWebhookTarget.mockResolvedValue(null)
 })
 
 describe('GET /api/webhook-endpoints (list)', () => {
@@ -138,5 +141,32 @@ describe('POST /api/webhook-endpoints (create): a step-up, the worked example (s
         const refused = await create()
         expect(refused.status).toBe(403)
         expect(await refused.json()).toEqual({ error: 'forbidden' })
+    })
+})
+
+describe('POST /api/webhook-endpoints (create): a private target is refused (safeinsights/sssb#330)', () => {
+    const create = (url: string) =>
+        POST(
+            new Request('http://localhost/api/webhook-endpoints', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ url, eventKinds: ['job.status_changed'] }),
+            }),
+        )
+
+    test('a host that is, or resolves to, a private address is a 400 and creates nothing', async () => {
+        h.requireUser.mockResolvedValue(user({ role: 'admin' }))
+        h.checkWebhookTarget.mockResolvedValue('private-address')
+        const refused = await create('http://169.254.169.254/latest/meta-data')
+        expect(refused.status).toBe(400)
+        expect(await refused.json()).toEqual({ error: 'private-address' })
+        expect(h.checkWebhookTarget).toHaveBeenCalledWith('http://169.254.169.254/latest/meta-data')
+        expect(h.createEndpoint).not.toHaveBeenCalled()
+    })
+
+    test('the host is resolved only after authorize: a member who may not create one never makes it resolve', async () => {
+        h.requireUser.mockResolvedValue(user({ role: 'member' }))
+        expect((await create('https://hooks.example.test/a')).status).toBe(403)
+        expect(h.checkWebhookTarget).not.toHaveBeenCalled()
     })
 })

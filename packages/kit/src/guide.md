@@ -61,6 +61,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   writes. `sssb/no-raw-request-origin` flags a direct read, its origin read anywhere, and, in a route handler, a
   redirect to the request's URL (`const u = request.nextUrl.clone(); u.pathname = '/x'; Response.redirect(u)`), which
   in the proxy Next keeps on the visitor's host.
+- SSSB delivers an outbound webhook only to a public address: a host that is, or resolves to, a loopback, private,
+  shared (`100.64.0.0/10`), link-local (the cloud metadata service's `169.254.169.254`), unique-local, multicast or
+  reserved address, or an IPv6 form of one, is refused at every delivery, which connects to the address it checked and
+  follows no redirect. A route that registers an endpoint calls `checkWebhookTarget(url)` from
+  `@sssb/kit/server-lib/webhook-dispatch` after it authorizes, and answers its refusal (`'invalid-url'`,
+  `'private-address'`) with a 400. Nothing allows a private target: a receiver inside your network is reached through
+  a public address of its own. A delivery's recorded error, which the endpoint's admins read, names no address or
+  socket error: `refused: private address`, `dns lookup failed`, `connection failed`, `timed out`, an HTTP status.
 - Declare which of SSSB's optional ports the app uses in `config/params.ts`'s `ports` (`llm`, `email`, `inboundEmail`,
   `jobs`, `storage`). A port the app does not use is `none`, never configured with placeholder values.
 - A job handler never reads the seed (`@sssb/app-config/seed`), which a deployment does not have: it finds people with

@@ -5,6 +5,7 @@ import { requireRecentSecondFactor } from '@sssb/kit/server-lib/second-factor'
 import { isWebhookEventKind, type WebhookEventKind } from '@sssb/kit/core/webhook-events'
 import { recordAuditEventIn } from '@sssb/kit/db/audit'
 import { createEndpoint, listEndpointsForOrg } from '@sssb/kit/db/webhooks'
+import { checkWebhookTarget } from '@sssb/kit/server-lib/webhook-dispatch'
 import { resolveOrgContext } from '../org-context'
 import { readJsonObject, withPortErrors } from '../respond'
 
@@ -50,6 +51,11 @@ export async function POST(request: Request): Promise<Response> {
         // The worked example of a step-up (safeinsights/sssb#421): this mints a signing secret, and an egress URL, that
         // outlive the session, so where the deployment requires a second factor of this person it asks for a recent one.
         if (await auth.secondFactorCoversPerson?.()) requireRecentSecondFactor(user, { maxAgeMinutes: 10 })
+        // A delivery goes only to a public address (safeinsights/sssb#330): a host that is, or resolves to, a private,
+        // loopback or link-local one is refused here, and again at every delivery. After authorize, since resolving
+        // the host is a lookup keyed by the request's input.
+        const refusedTarget = await checkWebhookTarget(url)
+        if (refusedTarget) return Response.json({ error: refusedTarget }, { status: 400 })
 
         // Server-generated shared secret, shown once. node:crypto is a node builtin (not a vendor SDK),
         // so it's allowed outside packages/kit/src/adapters — the service-auth/storage precedent.
