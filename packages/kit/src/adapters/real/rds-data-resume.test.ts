@@ -614,6 +614,34 @@ describe('what is sent again, and what never is', () => {
         expect(h.at('commit')).toHaveLength(1)
     })
 
+    it.each([
+        ['a throttle', throttled],
+        ['a timeout that may not have reached the server', () => named('TimeoutError', 'timed out')],
+    ])('a rollback is sent again after %s, and the transaction ends', async (_label, error) => {
+        const h = harness(failOnce('rollback', error))
+        const mine = new Error('mine')
+        const done = outcome(h.db.transaction().execute(() => Promise.reject(mine)))
+        await vi.advanceTimersByTimeAsync(5000)
+        const { error: caught } = await done
+        expect(caught).toBe(mine)
+        expect(h.at('rollback')).toEqual([0, 1000])
+    })
+
+    it('a rollback resent after a throttle is done when the transaction is gone', async () => {
+        let rollbacks = 0
+        const h = harness((call) => {
+            if (call.kind !== 'rollback') return undefined
+            rollbacks += 1
+            return rollbacks === 1 ? throttled() : named('TransactionNotFoundException')
+        })
+        const mine = new Error('mine')
+        const done = outcome(h.db.transaction().execute(() => Promise.reject(mine)))
+        await vi.advanceTimersByTimeAsync(5000)
+        const { error: caught } = await done
+        expect(caught).toBe(mine)
+        expect(h.at('rollback')).toEqual([0, 1000])
+    })
+
     it('a call in an open transaction does not wait for another call’s resume', async () => {
         const h = harness((call) => (call.sql === 'select 9' || call.kind === 'probe' ? resuming() : undefined))
         const done = h.db.transaction().execute(async (trx) => {
@@ -642,11 +670,8 @@ describe('a rollback that fails after the work threw', () => {
     const tenant = (h: ReturnType<typeof harness>, fn: Parameters<typeof runWithTenant>[2]) =>
         outcome(runWithTenant(h.db as unknown as Kysely<DB>, 'tenant-1', fn))
 
-    it.each([
-        ['a throttled', throttled, 'throttled'],
-        ['a timed-out', timedOut, 'timed-out'],
-    ])("keeps the work's error through %s rollback, and the rollback's beside it", async (_label, failure, reason) => {
-        const h = failingRollback(failure)
+    it("keeps the work's error through a timed-out rollback, and the rollback's beside it", async () => {
+        const h = failingRollback(timedOut)
         const forbidden = new ForbiddenError('not yours')
         const done = tenant(h, () => Promise.reject(forbidden))
         await vi.advanceTimersByTimeAsync(60_000)
@@ -655,7 +680,23 @@ describe('a rollback that fails after the work threw', () => {
         expect(h.at('rollback')).toHaveLength(1)
         expect(Object.getOwnPropertyDescriptor(error, 'rollbackError')).toMatchObject({ enumerable: false })
         expect((error as { rollbackError: unknown }).rollbackError).toBeInstanceOf(DatabaseUnavailableError)
-        expect((error as { rollbackError: DatabaseUnavailableError }).rollbackError.reason).toBe(reason)
+        expect((error as { rollbackError: DatabaseUnavailableError }).rollbackError.reason).toBe('timed-out')
+        expect(warn).toHaveBeenCalledWith(
+            expect.stringMatching(/rollback failed after its work threw ForbiddenError.*work's error/),
+        )
+    })
+
+    it("retries a rollback that stays throttled and keeps the work's error, with the rollback's beside it", async () => {
+        const h = failingRollback(throttled)
+        const forbidden = new ForbiddenError('not yours')
+        const done = tenant(h, () => Promise.reject(forbidden))
+        await vi.advanceTimersByTimeAsync(60_000)
+        const { error } = await done
+        expect(error).toBe(forbidden)
+        expect(h.at('rollback').length).toBeGreaterThan(1)
+        expect(Object.getOwnPropertyDescriptor(error, 'rollbackError')).toMatchObject({ enumerable: false })
+        expect((error as { rollbackError: unknown }).rollbackError).toBeInstanceOf(DatabaseUnavailableError)
+        expect((error as { rollbackError: DatabaseUnavailableError }).rollbackError.reason).toBe('throttled')
         expect(warn).toHaveBeenCalledWith(
             expect.stringMatching(/rollback failed after its work threw ForbiddenError.*work's error/),
         )
