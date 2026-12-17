@@ -576,12 +576,16 @@ class RdsDataDriver implements Driver {
      *   pages do not say that a throttled statement did not run, so a throttled one is not sent again.
      * - In a transaction, only until a statement has succeeded in it. After that the session existed, and a pause has
      *   ended it and the work in it: there is no transaction left to go on with.
-     * - A commit or a rollback, never.
+     * - A rollback after a throttle or a timeout that may not have reached the server: a rollback is idempotent, and a
+     *   "gone" answer to the resend already counts as done. A commit, never.
      */
     private mayResend(command: RdsDataCommand, error: unknown): boolean {
         if (command instanceof BeginTransactionCommand) {
             const reason = unavailableReason(error)
             return reason === 'resuming' || reason === 'throttled'
+        }
+        if (command instanceof RollbackTransactionCommand) {
+            return unavailableReason(error) === 'throttled' || timedOutBeforeServer(error)
         }
         if (!(command instanceof ExecuteStatementCommand) || !wasCancelledUnrun(error)) return false
         const { transactionId } = command.input
@@ -633,6 +637,16 @@ class RdsDataConnection implements DatabaseConnection {
 function asConnection(connection: DatabaseConnection): RdsDataConnection {
     if (!(connection instanceof RdsDataConnection)) throw new Error('not an RDS Data API connection')
     return connection
+}
+
+/** A timeout raised before the server answered: the request may not have reached the server. */
+function timedOutBeforeServer(error: unknown): boolean {
+    const seen = new Set<unknown>()
+    for (let link = error; link instanceof Error && !seen.has(link); link = link.cause) {
+        seen.add(link)
+        if (link.name === 'TimeoutError') return true
+    }
+    return false
 }
 
 /** TransactionNotFoundException by name, or by the message older Data API versions sent in a BadRequest. */
