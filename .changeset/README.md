@@ -120,7 +120,7 @@ adopter's tree.
 
 ## Before a release
 
-Before the integration branch's pull request into `main`, run `/adoption-probe` (`.claude/commands/adoption-probe.md`)
+Before an integration branch's pull request into `main` (`integration` or an `int-*` branch), run `/adoption-probe` (`.claude/commands/adoption-probe.md`)
 on its head. It generates a workspace from the packed packages, lets coding agents adopt it as an adopter's agent would,
 and records a tally in `docs/adoption-probes/` beside the previous one. A measure that got worse (more files an agent
 read outside the workspace, a gate failure whose message did not name the fix, a change that would ship broken) is a

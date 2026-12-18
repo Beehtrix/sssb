@@ -18018,3 +18018,9 @@ safeinsights/sssb#863. The 2026-12-17 adoption probe found two ship-to-productio
   assembled from changesets.
 - The feature the agents build rotates (an entity with a job and a notice, a webhook, a page on an existing entity, an
   upgrade by the release notes alone), with a first-day agent every time, so the probe does not keep measuring one path.
+- **The adopter agents run as sessions of their own**, in the workspace, with the plugin loaded from a copy: a subagent
+  of a session in this repository loads the maintainer `CLAUDE.md` and returns to this checkout between commands, so it
+  would neither see only what an adopter's agent sees nor show whether the plugin's commands are found. The first probe
+  ran them as subagents, told to ignore the maintainer rules; its numbers carry that caveat.
+- **#863 stays open** until a probe runs on a release candidate's head, which its Done when asks: the first probe ran on
+  a commit between releases. The tallies are records, exempt from the doc-path gate.
