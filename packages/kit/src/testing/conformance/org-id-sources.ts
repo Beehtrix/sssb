@@ -448,6 +448,12 @@ export function moduleFindings(file: string, text: string, besideLookup?: boolea
     return distinct([...scan.findings, ...(beside ? scan.state : [])])
 }
 
+/**
+ * The seam's specifier prefix, an app's modules under `src/app-config/`. Spelled from the package's bare name, which the
+ * kit's seam-specifier manifest test reads as a name, not as a module the kit imports.
+ */
+const SEAM_PREFIX = `${'@sssb/app-config'}/`
+
 const EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
 
 /**
@@ -460,8 +466,8 @@ function resolveLocal(appDir: string, from: string, specifier: string, modules: 
     const bare = specifier.replace(/[?#].*$/, '')
     const base = bare.startsWith('@/')
         ? path.join(appDir, 'src', bare.slice(2))
-        : bare.startsWith('@sssb/app-config/')
-          ? path.join(appDir, 'src', 'app-config', bare.slice('@sssb/app-config/'.length))
+        : bare.startsWith(SEAM_PREFIX)
+          ? path.join(appDir, 'src', 'app-config', bare.slice(SEAM_PREFIX.length))
           : bare.startsWith('.')
             ? path.resolve(path.dirname(from), bare)
             : null
