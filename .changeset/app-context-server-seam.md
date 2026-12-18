@@ -12,8 +12,9 @@
 **What changed.** The server-only seam (`src/app-config/server.ts`) takes an optional `appContext` export: the app's
 own server-side services, such as its ports' registry or an outside tool's client. SSSB hands it to the app's
 personal-data hooks (`precheck`, `erase`, `export`: `PersonalDataHookContext.app`) and to its job handlers
-(`JobContext.app`), typed from the export itself. A seam that fails to load leaves `app` absent, with a warning in the
-server's log, rather than failing every job and erasure; a hook or handler that needs it fails at its own step. The
+(`JobContext.app`), typed from the export itself. A seam that fails to load fails an erasure's or an export's step (`app-context`, the error in the server's log),
+since a hook must not run without what it erases through; a job runs without `app`, with the same warning, since most
+handlers never read it. The
 conformance suite takes a matching `appContext` option, which its `personal-data` check hands the app's hooks in place
 of the seam, since an app's seam imports its registry and so `server-only`, which refuses to load under Vitest. The simulated and `in-process` job runners set it; under the
 `codebuild` runner the app's build harness sets it from the seam, as it sets `notify`. Before this, nothing let a hook

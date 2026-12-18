@@ -11,9 +11,8 @@ Read this before adding a table, a column that names a person, storage objects, 
   through `context.app`: what the server-only seam, `src/app-config/server.ts`, exports as `appContext`
   (`export const appContext = { crm }`, importing your registry there), which SSSB's runner hands every hook. Never
   import it in the hook, not even with `await import()`: Next refuses the build (the module is in the browser's graph),
-  and the static demo inlines the whole server graph (measured at about 52 MB against a budget near 1 MB). A seam that
-  fails to load leaves `context.app` absent, with a warning in the server's log, so a hook that needs it throws, naming
-  what it lacked. Under Vitest your seam cannot load (your registry imports SSSB's, which imports `server-only`): give
+  and the static demo inlines the whole server graph (measured at about 52 MB against a budget near 1 MB). A seam that fails to load fails the erasure's or the export's step (`app-context`), with the error in the
+  server's log, so no hook runs without it; the step is retried, and an erasure stuck on it is reported. Under Vitest your seam cannot load (your registry imports SSSB's, which imports `server-only`): give
   the conformance suite your fakes, `conformanceSuite({ appDir, appContext: { crm: fakeCrm } })`, and a test that
   calls a hook passes its own `app`.
 - An entry says which columns name the person (`match`: `id` or `email`), what each column of a kept row becomes
