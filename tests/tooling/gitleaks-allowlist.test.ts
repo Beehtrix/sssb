@@ -144,6 +144,7 @@ describe('readCases', () => {
         expect(readCases(one({ ...good, allowed: ['ab', 'cd'] })).cases[0]?.allowed).toBe('abcd')
         expect(readCases(one({ ...good, allowed: 'line one\nline two' })).problems).toEqual([])
         expect(readCases(one({ ...good, allowed: 'tab\there' })).problems.join('\n')).toMatch(/control character/)
+        expect(readCases(one({ ...good, allowed: 'a\r\nb' })).problems.join('\n')).toMatch(/control character/)
         expect(readCases(one({ ...good, allowed: ['ab', 1] })).problems.join('\n')).toMatch(/not empty/)
     })
 

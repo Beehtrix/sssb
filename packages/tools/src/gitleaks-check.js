@@ -17,7 +17,8 @@
 //     two cases share a rule and a file;
 //   - the cases file itself (`readCases`): a JSON object `{ "cases": [...] }`, each case exactly `file` (a relative
 //     path, no `..`), `rule`, `allowed` (holding a letter or digit, for its near-miss) and `line` (holding `{value}`
-//     once), none holding a control character; a workspace with no entries needs no cases file;
+//     once), none holding a control character but a line break in `allowed` (a value a rule matches across lines,
+//     which may also be given as a list of strings, joined); a workspace with no entries needs no cases file;
 //   - no `.gitleaksignore` at the workspace's root (`ignoreFileProblems`), whose fingerprints skip findings whatever
 //     the config says;
 //   - gitleaks itself (`runProbe`), unless `--no-scan`: a canary, a Stripe-shaped value made up for this run, must be
@@ -155,10 +156,10 @@ export function readCases(text, name = CASES_FILE) {
             continue
         }
         const c = /** @type {ProbeCase} */ ({ file, rule, allowed, line })
-        // Each field is printed in the check's messages, where a line break would start a line of its own (one a CI
-        // runner may read as a command).
-         
-        // A value may span lines (a key a rule matches across them); nothing else may hold a control character.
+        // `file`, `rule` and `line` are printed in the check's messages, where a line break would start a line of its own
+        // (one a CI runner may read as a command); `allowed` is never printed, and may span lines (a key a rule matches
+        // across them), so a line break is the one control character it may hold.
+        // eslint-disable-next-line no-control-regex -- a control character is what this refuses
         if ([c.file, c.rule, c.allowed.replaceAll('\n', ' '), c.line].some((v) => /[\u0000-\u001f\u007f]/.test(v))) {
             problems.push(`${where}: a field holds a control character (a line break, a tab)`)
             continue
