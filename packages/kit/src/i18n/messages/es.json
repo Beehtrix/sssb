@@ -275,6 +275,8 @@
         "noticeSnapshotSaved": "Instantánea «{name}» guardada.",
         "noticeSnapshotRestored": "Instantánea «{name}» restaurada.",
         "noticeSnapshotDeleted": "Instantánea «{name}» eliminada.",
+        "noticeSnapshotLimit": "Este mundo ya guarda {limit} instantáneas. Elimina una antes de guardar otra.",
+        "noticeSnapshotsHostedDemo": "Esta demo alojada conserva las instantáneas con las que vino: guardarlas y eliminarlas está desactivado.",
         "noticeJobsRan": "Se ejecutaron {count} trabajos pendientes.",
         "noticeAgreementBumped": "Se subió el acuerdo a la v{version}.",
         "agreementsHeading": "Acuerdos",

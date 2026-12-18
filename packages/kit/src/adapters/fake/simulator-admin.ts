@@ -201,6 +201,22 @@ interface SnapshotMeta {
     at: string
 }
 
+/**
+ * The most snapshots a world keeps. Each one copies every live directory (the database and the store included), so a
+ * simulated server that anyone can reach (a hosted demo, a dev server on a shared network) must not let a caller fill
+ * its disk by saving under new names (safeinsights/sssb#203). Overwriting a saved name is always allowed.
+ */
+export const MAX_SNAPSHOTS = 20
+
+/** A save under a new name while {@link MAX_SNAPSHOTS} are kept: delete one first. */
+export class SnapshotLimitError extends Error {
+    readonly limit = MAX_SNAPSHOTS
+    constructor() {
+        super(`a world keeps at most ${MAX_SNAPSHOTS} snapshots: delete one before saving another`)
+        this.name = 'SnapshotLimitError'
+    }
+}
+
 function readSnapshotMeta(name: string): SnapshotMeta | null {
     const file = path.join(snapshotPath(name), 'meta.json')
     return existsSync(file) ? (JSON.parse(readFileSync(file, 'utf8')) as SnapshotMeta) : null
@@ -211,18 +227,26 @@ function readSnapshotMeta(name: string): SnapshotMeta | null {
  *  `saveSnapshot` has finished writing it) is never touched except by a later save of the same name
  *  or a restore's read. */
 export function listSnapshots(): { name: string; at: string }[] {
-    const dir = snapshotsRoot()
-    return readdirSync(dir, { withFileTypes: true })
-        .filter((entry) => entry.isDirectory())
-        .map((entry) => ({ name: entry.name, at: readSnapshotMeta(entry.name)?.at ?? '' }))
+    return savedSnapshotNames()
+        .map((name) => ({ name, at: readSnapshotMeta(name)?.at ?? '' }))
         .sort((a, b) => (a.at < b.at ? 1 : -1))
 }
 
+function savedSnapshotNames(): string[] {
+    return readdirSync(snapshotsRoot(), { withFileTypes: true })
+        .filter((entry) => entry.isDirectory())
+        .map((entry) => entry.name)
+}
+
 /** Saves (or overwrites) a named snapshot: closes pglite, then copies every LIVE_DIR that
- *  currently exists into `.data/snapshots/<name>/`, plus a small `meta.json` recording when. */
+ *  currently exists into `.data/snapshots/<name>/`, plus a small `meta.json` recording when. A new name while
+ *  {@link MAX_SNAPSHOTS} are kept throws {@link SnapshotLimitError}, counted inside the queue so two saves at once
+ *  cannot both pass it. */
 export async function saveSnapshot(name: string): Promise<void> {
     assertSavableSnapshotName(name)
     return serialize(async () => {
+        const kept = savedSnapshotNames()
+        if (!kept.includes(name) && kept.length >= MAX_SNAPSHOTS) throw new SnapshotLimitError()
         await closeFakeDb()
         const dest = snapshotPath(name)
         rmSync(dest, { force: true, recursive: true })

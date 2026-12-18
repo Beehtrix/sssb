@@ -275,6 +275,8 @@
         "noticeSnapshotSaved": "Saved snapshot “{name}”.",
         "noticeSnapshotRestored": "Restored snapshot “{name}”.",
         "noticeSnapshotDeleted": "Deleted snapshot “{name}”.",
+        "noticeSnapshotLimit": "This world already keeps {limit} snapshots. Delete one before saving another.",
+        "noticeSnapshotsHostedDemo": "This hosted demo keeps the snapshots it came with: saving and deleting them is turned off.",
         "noticeJobsRan": "Ran {count} pending jobs.",
         "noticeAgreementBumped": "Bumped agreement to v{version}.",
         "agreementsHeading": "Agreements",

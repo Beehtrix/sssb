@@ -716,11 +716,18 @@ export function SimulatorHost({
         )
     }
 
+    /** Says why the server kept a save or a delete from happening, where it says why: the cap, or a hosted demo. */
+    async function noticeSnapshotRefusal(response: Response) {
+        const body = (await response.json().catch(() => null)) as { error?: unknown; limit?: unknown } | null
+        if (body?.error === 'snapshot-limit') pushNotice(t('noticeSnapshotLimit', { limit: Number(body.limit) }))
+        else if (body?.error === 'hosted-demo') pushNotice(t('noticeSnapshotsHostedDemo'))
+    }
+
     function handleSaveSnapshot(name: string) {
         setSnapshotsBusy(true)
         void post('snapshots', { name })
-            .then((response) => {
-                if (!response.ok) return
+            .then(async (response) => {
+                if (!response.ok) return noticeSnapshotRefusal(response)
                 pushNotice(t('noticeSnapshotSaved', { name }))
                 void refreshSnapshots()
             })
@@ -732,8 +739,8 @@ export function SimulatorHost({
     function handleDeleteSnapshot(name: string) {
         setBusySnapshot(name)
         void post('snapshots/delete', { name })
-            .then((response) => {
-                if (!response.ok) return
+            .then(async (response) => {
+                if (!response.ok) return noticeSnapshotRefusal(response)
                 pushNotice(t('noticeSnapshotDeleted', { name }))
                 void refreshSnapshots()
             })

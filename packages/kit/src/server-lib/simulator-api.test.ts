@@ -1,4 +1,6 @@
 // @vitest-environment node
+import { existsSync, mkdirSync, rmSync } from 'node:fs'
+import path from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type {
@@ -26,7 +28,7 @@ afterAll(() => {
     delete process.env['APP_DATA_DIR']
 })
 
-const mode = vi.hoisted(() => ({ simulated: true }))
+const mode = vi.hoisted(() => ({ simulated: true, devServer: false, demo: false }))
 const cookieStore = new Map<string, { value: string }>()
 vi.mock('next/headers', () => ({
     cookies: async () => ({
@@ -38,6 +40,12 @@ vi.mock('next/headers', () => ({
 vi.mock('../adapters/index', async () => ({
     get isSimulated() {
         return mode.simulated
+    },
+    get isSimulatedDevServer() {
+        return mode.devServer
+    },
+    get isDemoMode() {
+        return mode.demo
     },
     auth: (await import('../adapters/fake/auth')).fakeAuth,
     db: (await import('../adapters/fake/db')).fakeDb,
@@ -76,6 +84,8 @@ beforeAll(async () => {
 
 beforeEach(() => {
     mode.simulated = true
+    mode.devServer = false
+    mode.demo = false
     cookieStore.clear()
 })
 
@@ -626,6 +636,96 @@ describe('the subsystem tabs', () => {
 })
 
 // Last, because a reset, a restore and a preset each rewrite the whole world under the tests above.
+describe('bounds (safeinsights/sssb#203)', () => {
+    test.each(['ticker', 'webhook-secret', 'service-token', 'actors/builds'])(
+        'never serves %s, which only a route of the app may, behind gates of its own',
+        async (path) => {
+            expect((await call(path)).status).toBe(404)
+            expect((await call(path, { json: { action: 'start', seconds: 5 } })).status).toBe(404)
+        },
+    )
+
+    describe("on a developer's own next dev", () => {
+        beforeEach(() => {
+            mode.devServer = true
+        })
+
+        test.each(['rebound.example', 'devbox.local', 'localhost.rebound.example'])(
+            'refuses every call addressed to %s, a read and a POST alike, before it runs',
+            async (host) => {
+                const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+                const read = await call('mail?all=1', { headers: { host: `${host}:3000` } })
+                expect(read.status).toBe(403)
+                expect(await read.json()).toEqual({ error: 'dev-host' })
+                const viewpoint = await call('viewpoint', {
+                    method: 'POST',
+                    headers: {
+                        host: `${host}:3000`,
+                        'content-type': 'application/json',
+                        origin: `http://${host}:3000`,
+                    },
+                    body: JSON.stringify({ person: 'person:fixture-lead', locale: 'en' }),
+                })
+                expect(viewpoint.status).toBe(403)
+                expect(cookieStore.size).toBe(0)
+                warn.mockRestore()
+            },
+        )
+
+        test.each([
+            'localhost:3000',
+            'showcase.app.localhost:3000',
+            '127.0.0.1:3000',
+            '[::1]:3000',
+            '192.168.1.20:3000',
+        ])('answers a call addressed to %s', async (host) => {
+            expect((await call('snapshots', { headers: { host } })).status).toBe(200)
+        })
+    })
+
+    test('elsewhere (a hosted demo, e2e) the host is not asked', async () => {
+        expect((await call('snapshots', { headers: { host: 'demo.example.org' } })).status).toBe(200)
+    })
+
+    test.each(['http://evil.example', 'null', 'not a url'])(
+        'a POST whose Origin is %s is refused before it runs',
+        async (origin) => {
+            const response = await call('viewpoint', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', origin },
+                body: JSON.stringify({ person: 'person:fixture-lead', locale: 'en' }),
+            })
+            expect(response.status).toBe(403)
+            expect(await response.json()).toEqual({ error: 'cross-origin' })
+            expect(cookieStore.size).toBe(0)
+        },
+    )
+
+    test('a POST from its own origin, or with none, runs', async () => {
+        for (const headers of [{ origin: 'http://localhost:3000' }, {}]) {
+            const response = await call('mail/clear', {
+                method: 'POST',
+                headers: { 'content-type': 'application/json', ...headers },
+                body: '{}',
+            })
+            expect(response.status).toBeLessThan(300)
+        }
+    })
+
+    test("a POST's Origin is matched against the Host it was addressed to", async () => {
+        const response = await call('mail/clear', {
+            method: 'POST',
+            headers: {
+                'content-type': 'application/json',
+                host: 'demo.example.org',
+                origin: 'https://demo.example.org',
+            },
+            body: '{}',
+        })
+        expect(response.status).toBeLessThan(300)
+    })
+})
+
 describe('snapshots, flags, agreements and presets', () => {
     beforeAll(async () => {
         const { fakeDb } = await import('../adapters/fake/db')
@@ -695,6 +795,40 @@ describe('snapshots, flags, agreements and presets', () => {
     ])('saving a snapshot as %j is refused with %i', async (json, status) => {
         expect((await call('snapshots', { json })).status).toBe(status)
         expect(((await (await call('snapshots')).json()) as SimulatorSnapshots).snapshots).toEqual([])
+    })
+
+    test('a hosted demo saves and deletes no snapshot, and still restores one and resets', async () => {
+        expect((await call('snapshots', { json: { name: 'kept-start' } })).status).toBe(204)
+        mode.demo = true
+        const save = await call('snapshots', { json: { name: 'visitor-made' } })
+        expect(save.status).toBe(403)
+        expect(await save.json()).toEqual({ error: 'hosted-demo' })
+        expect((await call('snapshots', { json: { name: 'kept-start' } })).status).toBe(403)
+        expect((await call('snapshots/delete', { json: { name: 'kept-start' } })).status).toBe(403)
+        expect(((await (await call('snapshots')).json()) as SimulatorSnapshots).snapshots.map((s) => s.name)).toEqual([
+            'kept-start',
+        ])
+        expect((await call('snapshots/restore', { json: { name: 'kept-start' } })).status).toBe(204)
+        expect((await call('reset', { json: {} })).status).toBe(204)
+        mode.demo = false
+        expect((await call('snapshots/delete', { json: { name: 'kept-start' } })).status).toBe(204)
+    })
+
+    test('a save under a new name past the cap is 409 and writes nothing; an overwrite is not', async () => {
+        const { MAX_SNAPSHOTS } = await import('../adapters/fake/simulator-admin')
+        // Directories stand in for saved snapshots: the cap counts what the store holds, however it got there.
+        const root = path.join(tmp, 'snapshots')
+        const fillers = Array.from({ length: MAX_SNAPSHOTS }, (_, i) => `filler-${i}`)
+        for (const name of fillers) mkdirSync(path.join(root, name), { recursive: true })
+        try {
+            const refused = await call('snapshots', { json: { name: 'one-more' } })
+            expect(refused.status).toBe(409)
+            expect(await refused.json()).toEqual({ error: 'snapshot-limit', limit: MAX_SNAPSHOTS })
+            expect(existsSync(path.join(root, 'one-more'))).toBe(false)
+            expect((await call('snapshots', { json: { name: 'filler-0' } })).status).toBe(204)
+        } finally {
+            for (const name of fillers) rmSync(path.join(root, name), { recursive: true, force: true })
+        }
     })
 
     test("agreements lists every tenant's, and a bump moves one to its next version", async () => {

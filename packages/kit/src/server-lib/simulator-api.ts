@@ -1,7 +1,8 @@
 import { findOrg } from '@sssb/app-config/seed'
 import { authSettings } from '../adapters/auth-tenancy'
-import { publicOrigin } from '../adapters/edge-headers'
-import { auth, db, isSimulated, jobs } from '../adapters/index'
+import { refuseNonLocalDevHost } from '../adapters/dev-host'
+import { addressedHost, publicOrigin } from '../adapters/edge-headers'
+import { auth, db, isDemoMode, isSimulated, isSimulatedDevServer, jobs } from '../adapters/index'
 import { bumpWorldAgreement, listWorldAgreements } from '../adapters/fake/agreements'
 import { KNOWN_FLAGS, listCapturedEvents, readFlags, setFlag } from '../adapters/fake/analytics'
 import { listWorldAuditEvents } from '../adapters/fake/audit'
@@ -24,6 +25,7 @@ import {
     resetWorld,
     restoreSnapshot,
     saveSnapshot,
+    SnapshotLimitError,
 } from '../adapters/fake/simulator-admin'
 import { listCaughtWebhooks, readFailingEndpoints, setEndpointFailing } from '../adapters/fake/webhooks'
 import { signInAsWorldControl } from '../adapters/fake/world-sign-in'
@@ -86,6 +88,15 @@ import { dispatchWebhook } from './webhook-dispatch'
  * fails the scan) and import this module only after it, as SSSB's starter does; and this handler opens with the same
  * check, so in a real build it answers 404 however it is reached. Inside a simulated world it is a mode gate, never a
  * role gate: every path works signed out, so switching to a low-privilege person can never strand the operator.
+ *
+ * BOUNDS (safeinsights/sssb#203). On a developer's own `next dev` (`isSimulatedDevServer`) every call, a read too, must
+ * be addressed to `localhost`, a name under it or an IP address (`refuseNonLocalDevHost`, @sssb/kit/adapters/dev-host),
+ * as the request proxy also asks of every page and route there: a page on a rebound DNS name is same-origin to the
+ * browser, so nothing else here would stop it from resetting the world or reading its mail. A POST whose `Origin`
+ * names a host other than the one it was addressed to (or `PUBLIC_ORIGIN`'s) is refused 403 `cross-origin`. A world
+ * keeps at most `MAX_SNAPSHOTS` snapshots (a save under a new name past it is 409 `snapshot-limit`), and a hosted
+ * demo (`DEMO_MODE=1`), which anyone who reaches it drives, saves and deletes none (403 `hosted-demo`): it still
+ * resets, restores and loads presets, which its tours start from, and the rest of the world's knobs.
  *
  * Every POST passes the cross-site guard (`refuseCrossSite`, ./cross-site.ts) first: it must say
  * `content-type: application/json`, and a browser's `Sec-Fetch-Site`, when sent, must be `same-origin` or `none`. These
@@ -225,6 +236,10 @@ const ROUTES: Readonly<Record<string, Readonly<{ GET?: Handler; POST?: Handler }
 /** The one handler behind `src/app/api/simulator/[...path]/route.ts`: GET and POST both call it. */
 export async function simulatorApi(request: Request, context: SimulatorRouteContext): Promise<Response> {
     if (!isSimulated) return new Response(null, { status: 404 })
+    if (isSimulatedDevServer) {
+        const refusedHost = refuseNonLocalDevHost(request)
+        if (refusedHost) return refusedHost
+    }
     const { path } = await context.params
     const key = path.join('/')
     const route = Object.hasOwn(ROUTES, key) ? ROUTES[key] : undefined
@@ -234,11 +249,14 @@ export async function simulatorApi(request: Request, context: SimulatorRouteCont
     if (!handler) {
         return new Response(null, { status: 405, headers: { allow: Object.keys(route).join(', ') } })
     }
-    const refused = refuseCrossSite(request)
+    const refused = refuseCrossSite(request) ?? (method === 'POST' ? refuseForeignOrigin(request) : null)
     if (refused) return refused
     try {
         return await handler(request)
     } catch (error) {
+        if (error instanceof SnapshotLimitError) {
+            return Response.json({ error: 'snapshot-limit', limit: error.limit }, { status: 409 })
+        }
         // Before AuthRequiredError, which it extends: a client sends this person to the security page, not to sign in.
         if (error instanceof SecondFactorRequiredError) {
             return Response.json({ error: 'second-factor-required' }, { status: 401 })
@@ -256,6 +274,44 @@ export async function simulatorApi(request: Request, context: SimulatorRouteCont
         if (error instanceof NotFoundError) return Response.json({ error: 'not found' }, { status: 404 })
         throw error
     }
+}
+
+/**
+ * A POST whose `Origin` names another host: 403 `cross-origin`. The browser writes `Origin`, and the host always calls
+ * from its own page, so its host is the one the call was addressed to (`addressedHost`), or `PUBLIC_ORIGIN`'s behind a
+ * proxy that does not pass the visitor's `Host` on. `Origin: null` (a sandboxed frame, a `data:` page) names no host,
+ * and is refused too. A call with no `Origin` (curl, a test's request) passes: the cross-site guard has already asked a
+ * browser what it can. This holds where `Sec-Fetch-Site` is not sent (plain HTTP to a host other than localhost, an
+ * older browser), and costs the host nothing.
+ */
+function refuseForeignOrigin(request: Request): Response | null {
+    const origin = request.headers.get('origin')
+    if (origin === null) return null
+    const from = hostnameOf(origin)
+    if (from !== null && (from === addressedHost(request) || from === publicHostname(request))) return null
+    return Response.json({ error: 'cross-origin' }, { status: 403 })
+}
+
+function hostnameOf(origin: string): string | null {
+    try {
+        return origin === 'null' ? null : new URL(origin).hostname
+    } catch {
+        return null
+    }
+}
+
+/** The hostname `publicOrigin` names for this request, or null where it cannot say (a malformed setting). */
+function publicHostname(request: Request): string | null {
+    try {
+        return new URL(publicOrigin(request)).hostname
+    } catch {
+        return null
+    }
+}
+
+/** A hosted demo (`DEMO_MODE=1`) keeps the snapshots it was deployed with: none saved, none deleted, by anyone. */
+function refuseOnHostedDemo(): Response | null {
+    return isDemoMode ? Response.json({ error: 'hosted-demo' }, { status: 403 }) : null
 }
 
 /** The body as a plain object, or null when it is not one (absent, not JSON, an array, a scalar). */
@@ -510,9 +566,12 @@ async function snapshotName(request: Request): Promise<string | null> {
 
 /**
  * POST `snapshots` `{ name }`: saves (or overwrites) a named snapshot of the world. A name the store refuses, one
- * outside the world-start pattern or one a reset or a registered preset already means, answers 403.
+ * outside the world-start pattern or one a reset or a registered preset already means, answers 403; so does every save
+ * on a hosted demo (`hosted-demo`). A new name while the world keeps `MAX_SNAPSHOTS` answers 409 `snapshot-limit`.
  */
 async function snapshotSave(request: Request): Promise<Response> {
+    const refused = refuseOnHostedDemo()
+    if (refused) return refused
     const name = await snapshotName(request)
     if (name === null) return badRequest('name is required')
     await saveSnapshot(name)
@@ -527,8 +586,10 @@ async function snapshotRestore(request: Request): Promise<Response> {
     return new Response(null, { status: 204 })
 }
 
-/** POST `snapshots/delete` `{ name }`: 404 when there is no snapshot of that name. */
+/** POST `snapshots/delete` `{ name }`: 404 when there is no snapshot of that name; 403 on a hosted demo. */
 async function snapshotDelete(request: Request): Promise<Response> {
+    const refused = refuseOnHostedDemo()
+    if (refused) return refused
     const name = await snapshotName(request)
     if (name === null) return badRequest('name is required')
     await deleteSnapshot(name)
