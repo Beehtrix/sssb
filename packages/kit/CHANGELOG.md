@@ -1,5 +1,25 @@
 # @sssb/kit
 
+## 0.31.0
+
+### Minor Changes
+
+- An operator can erase a person the identity provider does not hold
+- A workspace's own packages keep an app's fences: `configs.package` and `sssb check-fences --packages`
+- An inbound email address names its tenant, and mail is filed only in that tenant
+- A framework migration holds a team's slug change to the rule its creation follows
+- `@electric-sql/pglite` is a peer, 0.5 or 0.6
+- The RLS coverage check fails a SECURITY DEFINER function `app_user` may execute
+- Setting up an authenticator app asks a person who holds a phone factor for a texted code first
+- Text in every theme color clears 4.5:1, and the conformance suite checks your app's themes
+- Outbound webhooks are delivered only to public addresses
+
+### Patch Changes
+
+- A CodeBuild job build boots without the erasure log's key and `WEBHOOK_SECRET`
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.31.0/docs/releases/v0.31.0.md
+
 ## 0.30.0
 
 ### Minor Changes
