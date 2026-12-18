@@ -1,5 +1,24 @@
 # @sssb/create
 
+## 0.33.0
+
+### Minor Changes
+
+- The secret scan reads the paths gitleaks' default rules skip
+- The secret scan reads text stored as UTF-16, and a pull request from the default branch
+
+### Patch Changes
+
+- Hooks and job handlers reach the app's own ports through `context.app`
+- `sssb check-gitleaks` proves a value that spans lines, and checks its own cases file
+- The generated app's locale layout passes the request's CSP nonce on
+- The generated secret scan survives a slow github.com
+- The doc steward writes a decision or a build note where the repository keeps them
+- The generated app's glue calls its routes through the kit's client fetch
+- Theme functions on both hosts, and an overlays slot in the static demo
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.33.0/docs/releases/v0.33.0.md
+
 ## 0.32.0
 
 ### Minor Changes

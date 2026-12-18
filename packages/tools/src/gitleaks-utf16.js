@@ -184,9 +184,19 @@ const CHUNK = 90_000
 const OVERLAP = 4_096
 
 /**
- * Writes `runs` under `dir`, in files of at most CHUNK bytes each, at `<segment>-<n>/<file>`: one line per run, in
- * order, and a run longer than a chunk cut with OVERLAP. The path keeps its ASCII (which is what the default path
- * allowlist's patterns read) and has each other byte replaced, and each part cut to 200 bytes.
+ * The neutral name each entry's wide text is also written under. `gitleaks dir` skips a file by its name (an archive's
+ * extension, `.zip`, `.tar`, `.gz`, `.7z`, whatever the config says), so wide text read from `fixtures/w.tar` and
+ * written only under that name would never be read. A few of gitleaks' default rules fire only on a name of their own
+ * (`hashicorp-tf-password` on `.tf`, `kubernetes-secret-yaml` on `.yaml`, `nuget-config-password`,
+ * `freemius-secret-key` on `.php`), so it is written under its own path too, and a finding of either copy counts. A
+ * finding is mapped back to its commit and path by the directory's index.
+ */
+const SCRATCH_NAME = 'wide.txt'
+
+/**
+ * Writes `runs` under `dir`, in files of at most CHUNK bytes each, twice: at `<segment>-<n>/wide.txt`, and at
+ * `<segment>-<n>-path/<file>`, its path kept to its printable ASCII, each other byte replaced and each part cut to 200
+ * bytes. One line per run, in order, and a run longer than a chunk cut with OVERLAP.
  *
  * @param {string} dir
  * @param {string} segment the entry's index, or `canary`
@@ -200,12 +210,15 @@ function writeWide(dir, segment, file, runs) {
         .map((part) => (part === '..' || part === '.' || part === '' ? '_' : part.slice(0, 200)))
         .join('/')
     for (const [n, chunk] of wideChunks(runs).entries()) {
-        const target = path.join(dir, `${segment}-${n}`, safe)
-        if (!target.startsWith(path.join(dir, `${segment}-${n}`) + path.sep)) {
+        const neutral = path.join(dir, `${segment}-${n}`, SCRATCH_NAME)
+        const named = path.join(dir, `${segment}-${n}-path`, safe)
+        if (!named.startsWith(path.join(dir, `${segment}-${n}-path`) + path.sep)) {
             throw new CheckError('a path git printed leaves the scratch directory')
         }
-        mkdirSync(path.dirname(target), { recursive: true })
-        writeFileSync(target, chunk, 'latin1')
+        for (const target of [neutral, named]) {
+            mkdirSync(path.dirname(target), { recursive: true })
+            writeFileSync(target, chunk, 'latin1')
+        }
     }
 }
 
@@ -239,8 +252,9 @@ export function wideChunks(runs) {
 
 /**
  * What a secret in the range's wide text leaves unseen by the scan, one line each; empty when nothing. Each commit's
- * path is written under a directory of its own in `workDir` (the default path allowlist applies to it as to the scan),
- * beside the canary's, and one `gitleaks dir` run reads them all with the workspace's config.
+ * path is written under directories of its own in `workDir`, numbered by its place in the range's list, beside the
+ * canary's, under a neutral name and its own (`writeWide`), and one `gitleaks dir` run reads them all with the config
+ * it is given. A finding in both copies is said once.
  *
  * @param {{ gitleaks: string, config: string, root: string, range: string, workDir: string }} options
  * @returns {{ problems: string[], files: number }}
@@ -275,7 +289,7 @@ export function wideTextProblems({ gitleaks, config, root, range, workDir }) {
     for (const finding of findings) {
         const file = (typeof finding?.File === 'string' ? finding.File : '').replace(/^\.\//, '')
         const rule = typeof finding?.RuleID === 'string' ? finding.RuleID : 'a rule'
-        if (file.startsWith('canary-') && file.endsWith(`/${canary.file}`)) {
+        if (file.startsWith('canary-')) {
             canarySeen ||= rule === canary.rule
             continue
         }
@@ -293,5 +307,5 @@ export function wideTextProblems({ gitleaks, config, root, range, workDir }) {
                 'reported, so the pass cannot see a secret in wide text at all',
         )
     }
-    return { problems, files: entries.length }
+    return { problems: [...new Set(problems)], files: entries.length }
 }

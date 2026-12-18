@@ -1,5 +1,18 @@
 # @sssb/cdk
 
+## 0.33.0
+
+### Minor Changes
+
+- `SssbApp` alarms on the kit's warning lines, alerts where `alerts` says, and keeps its logs for `logRetention`
+- A cron tick's database alarm fires on a failed tick, and the stateful snapshot covers `serverCode`
+
+### Patch Changes
+
+- `SssbApp` takes a cron tick with retries, extra tick rules, a domain, a web ACL and the server's code as props
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.33.0/docs/releases/v0.33.0.md
+
 ## 0.32.0
 
 ### Minor Changes
