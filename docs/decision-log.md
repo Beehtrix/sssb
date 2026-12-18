@@ -17927,6 +17927,52 @@ resolves, and nothing noticed until an audit list rendered the bare verb.
 - Seen red: a flat `ticket.created` in the showcase's `es` catalog, and a template literal member in the fixture's
   `AppAuditAction`, each failed their app's run; both apps and the fixture pass as they stand (their verbs are labelled
   nested). About 0.3 to 0.4 s per app for the TypeScript program.
+## Personal data's provider operations act only on the tenant's bound orgs (2026-12-18, `fix/personal-data-twin-slugs`)
+
+safeinsights/sssb#839, found in review of #802. An erasure handed the provider the tenant's org slugs as they were:
+`memberOrgs`, `removeFromOrgs`, `revokeInvites` and `deleteAccount`'s list of the tenant's orgs. Under a multi
+tenancy, a tenant holding an unbound twin of another tenant's team slug could revoke that team's invitations to an
+address, and its `deleteAccount` read a provider membership of the other team as one of its own, so `delete` erased an
+account it should have kept.
+
+- **The configured port filters the slugs, once, for every caller** (`boundSlugs` in
+  `packages/kit/src/adapters/configured-auth.ts`): a slug stays only when the tenant's row for it is bound to the
+  provider organization holding the slug, which is the binding check `listMembers` and team management already make.
+- **Only the person's own teams are checked.** `memberOrgs` and `deleteAccount` first ask the provider which of the
+  tenant's teams the account belongs to (the one `orgsOf` call `memberOrgs` always made; `deleteAccount` makes it as well now), then read those teams' rows and ask the
+  provider for each bound one's organization. The first version checked every team of the tenant, one provider call each,
+  before step 3's first deadline check; review found that a tenant of a few hundred teams would run the erasure past its
+  window on every retry. `removeFromOrgs` is handed that short list, and `revokeInvites` one team per call (a row read,
+  and a provider lookup Clerk's adapter remembers for 10 s).
+    - In the port, not the personal-data service: the binding is the port's knowledge, and a later caller of these methods
+      gets it without knowing.
+    - An org left out of `deleteAccount`'s list counts as outside the tenant, so a membership there keeps the account.
+      Keeping is what the tenant's operator would want for an account another tenant's team also holds.
+    - The same list goes to `clearAppData`, less the unbound teams the person belongs to, so the remembered team is
+      cleared over the tenant's other teams as before. A team the person is in whose row is not bound is left out, so
+      its value stays.
+- **A team of the tenant that is not bound yet is skipped too, with a line in the server's log.** The filter cannot tell
+  the tenant's own team awaiting an operator's binding (cutover row `auth-org-binding`) from another tenant's twin, or
+  another product's organization on a shared instance that took the slug. So an erasure run before the binding leaves
+  the person's membership and invitations there, and under `delete` keeps the account. The log line names the tenant and
+  the team, never the person, so an operator can check that team's members before binding it.
+    - Rejected: acting on an unbound row's slug when no other row is bound to the provider organization holding it. It
+      would remove the person from, and revoke their invitations in, an organization nobody has shown is the tenant's,
+      and `deleteAccount` would read another product's membership as the tenant's and delete an account that product's
+      people hold.
+- **Left as it is:** `deleteAccount` now reads the account and its teams at the provider in the port's check, then the
+  adapter reads the account again, and under `delete` its teams again: two calls more on each erasure's step 6, and a
+  team the person joins between the two reads is counted as before the change. Closing it needs the adapter's decision to take the port's list, which the port's
+  shape does not carry.
+- **Left as it is:** the configured port checks the binding against the organization id Clerk's adapter remembers for
+  10 s, and the adapter then acts on the slug looked up afresh. Acting on another tenant's team would need that slug's organization deleted, recreated and
+  rebound within those seconds, and nothing an operator controls brings that about.
+- **`revokeInvites` takes the tenant**, as an optional third argument (the others already take it), and the erasure
+  passes it. Without it, under a multi tenancy, a slug two tenants hold is skipped, as #802's calls are.
+- **Under a fixed org source nothing changes:** those methods act on no provider organization already.
+- **Proof:** `configured-auth.test.ts` (each operation under a multi tenancy, `revokeInvites` under a single one, a look-alike provider organization) and
+  `packages/kit/src/adapters/twin-org-slug.test.ts` (an invitation to `harbor`'s team survives `lakeside`'s revocation
+  and falls to `harbor`'s). Both go red with the filter removed.
 
 ## A job handler notifies through `ctx.notify` (2026-12-18, `fix/notify-from-job`)
 

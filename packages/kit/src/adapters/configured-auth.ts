@@ -127,7 +127,9 @@ function normalEmail(email: string): string {
  * `memberOrgs` none.
  *
  * **`removeFromOrgs` and `memberOrgs` are confined by the orgs they are given**, the tenant's own, so they also reach
- * an account that claims no tenant (an invitee whose claim was never written), never one that claims another.
+ * an account that claims no tenant (an invitee whose claim was never written), never one that claims another. The
+ * configured port hands `removeFromOrgs` only the tenant's teams bound to the provider's organizations, and keeps only
+ * those of `memberOrgs`'s answer (`boundSlugs` in `configuredAuth`, safeinsights/sssb#839).
  *
  * **`accountErasure`.** `delete` deletes the account, unless it belongs to an org outside the tenant's, which deleting it
  * would take from that org too, or (a fixed org source) its claim does not name the tenant, which on a shared instance
@@ -290,7 +292,7 @@ interface RowScope {
 function adapterAccountMethods(base: AuthPort): AccountMethods {
     return {
         findAccount: (tenantSlug, lookup) => base.findAccount(tenantSlug, lookup),
-        revokeInvites: (email, orgSlugs) => base.revokeInvites(email, orgSlugs),
+        revokeInvites: (email, orgSlugs, tenantSlug) => base.revokeInvites(email, orgSlugs, tenantSlug),
         removeFromOrgs: (tenantSlug, userId, orgSlugs) => base.removeFromOrgs(tenantSlug, userId, orgSlugs),
         memberOrgs: (tenantSlug, userId, orgSlugs) => base.memberOrgs(tenantSlug, userId, orgSlugs),
         deleteAccount: (tenantSlug, userId, orgSlugs) => base.deleteAccount(tenantSlug, userId, orgSlugs),
@@ -501,6 +503,89 @@ export function configuredAuth(
         if (!row?.providerOrgId) return false
         return bindingHolds(row.providerOrgId, await source.orgId(orgSlug))
     }
+
+    /**
+     * Of `orgSlugs`, in their order, those whose org row in `scope` is bound to the provider organization holding the
+     * slug now (safeinsights/sssb#839): what a personal-data request's provider operations may act on. The rows are read
+     * once per call, then the provider once per slug with a bound row, one after another: SSSB's erasure hands it a few slugs
+     * (the person's own teams, or one team per revocation), never every team of the tenant. A slug the tenant holds unbound (a twin
+     * of another tenant's team, which the provider organization stands for) is left out, so an erasure in one tenant
+     * never revokes, removes or deletes through another tenant's team.
+     */
+    const boundSlugs = async (orgSlugs: readonly string[], scope: RowScope | null): Promise<string[]> => {
+        if (scope === null || orgSlugs.length === 0) return []
+        const unique = [...new Set(orgSlugs)]
+        const held = (await rows.bindings(unique, scope.tenantSlug)).filter(
+            (row) => scope.tenantId === undefined || row.tenantId === scope.tenantId,
+        )
+        const bound = new Set<string>()
+        for (const slug of unique) {
+            const rowsOfSlug = held.filter((row) => row.slug === slug)
+            const row = rowsOfSlug.length === 1 ? rowsOfSlug[0]! : null
+            if (row?.providerOrgId && bindingHolds(row.providerOrgId, await source.orgId(slug))) bound.add(slug)
+        }
+        return orgSlugs.filter((slug) => bound.has(slug))
+    }
+
+    /**
+     * The tenant's teams the account belongs to at the provider (one `memberOrgs` call), split by whether the row is bound
+     * to the provider organization holding the slug: only those are checked, so an erasure asks the provider about the
+     * person's few teams, never about every team of the tenant. When `say` is set (step 3's `memberOrgs`, not
+     * `deleteAccount`), a team left out is said in the server's log, by slug and tenant only: the erasure leaves that membership at the provider (a twin of another tenant's team, or a team of the
+     * tenant an operator has not bound yet, which an operator then checks before binding it).
+     */
+    const membershipsOf = async (
+        methods: AccountMethods,
+        tenantSlug: string,
+        userId: string,
+        orgSlugs: readonly string[],
+        say: boolean,
+    ): Promise<{ bound: string[]; unbound: string[] }> => {
+        const theirs = await methods.memberOrgs(tenantSlug, userId, orgSlugs)
+        const bound = await boundSlugs(theirs, scopeOf({ tenantSlug }))
+        const unbound = theirs.filter((slug) => !bound.includes(slug))
+        for (const slug of say ? unbound : []) {
+            console.warn(
+                `SSSB personal data: an erasure in tenant ${tenantSlug} leaves a membership of team ${slug} at the ` +
+                    'identity provider, whose organization its row is not bound to (safeinsights/sssb#839)',
+            )
+        }
+        return { bound, unbound }
+    }
+
+    /**
+     * The personal-data methods over the tenant's bound orgs only (`boundSlugs`). Under a fixed org source the methods
+     * already act on no provider organization, so they are left as they are.
+     */
+    const boundAccountMethods = (methods: AccountMethods): AccountMethods =>
+        fixed
+            ? methods
+            : {
+                  findAccount: (tenantSlug, lookup) => methods.findAccount(tenantSlug, lookup),
+                  revokeInvites: async (email, orgSlugs, tenantSlug) =>
+                      methods.revokeInvites(
+                          email,
+                          await boundSlugs(orgSlugs, scopeOf(tenantSlug === undefined ? undefined : { tenantSlug })),
+                          tenantSlug,
+                      ),
+                  // Its callers pass the teams `memberOrgs` answered: a few.
+                  removeFromOrgs: async (tenantSlug, userId, orgSlugs) =>
+                      methods.removeFromOrgs(tenantSlug, userId, await boundSlugs(orgSlugs, scopeOf({ tenantSlug }))),
+                  memberOrgs: async (tenantSlug, userId, orgSlugs) =>
+                      (await membershipsOf(methods, tenantSlug, userId, orgSlugs, true)).bound,
+                  // A team the account belongs to whose row is unbound counts as outside the tenant: membership there
+                  // keeps the account, never deletes it. The tenant's teams it does not belong to stay in the list, so the
+                  // remembered team is cleared as before.
+                  deleteAccount: async (tenantSlug, userId, orgSlugs) => {
+                      // Said once, by step 3's `memberOrgs`, not again here.
+                      const { unbound } = await membershipsOf(methods, tenantSlug, userId, orgSlugs, false)
+                      return methods.deleteAccount(
+                          tenantSlug,
+                          userId,
+                          orgSlugs.filter((slug) => !unbound.includes(slug)),
+                      )
+                  },
+              }
 
     /** The person, acting in no org: what a session whose active org is not bound to its provider organization gets. */
     const inNoOrg = (user: AuthUser): AuthUser => {
@@ -900,9 +985,11 @@ export function configuredAuth(
         // Personal-data requests: the provider's operations, confined to the tenant as these settings place people. On
         // the defaults the adapter's own, which are the same confinement over the same operations (each adapter builds
         // them with `accountMethods`), plus whatever the adapter adds (the fake finishes an erasure it finds cut off).
-        ...(tenancy.kind === 'multi' && !fixed
-            ? adapterAccountMethods(base)
-            : accountMethods(source.accounts, settings)),
+        ...boundAccountMethods(
+            tenancy.kind === 'multi' && !fixed
+                ? adapterAccountMethods(base)
+                : accountMethods(source.accounts, settings),
+        ),
     }
     return port
 }
