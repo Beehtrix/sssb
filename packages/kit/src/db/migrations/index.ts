@@ -30,6 +30,7 @@ import * as m0031 from './0031_service_key_no_audience'
 import * as m0032 from './0032_inbound_email_redelivery'
 import * as m0033 from './0033_organizations_update_slug'
 import * as m0034 from './0034_personal_data_replay_progress'
+import * as m0035 from './0035_webhook_replay_claims'
 
 /**
  * Static migration registry (no filesystem scanning — bundles cleanly into the Lambda migrator and
@@ -78,6 +79,7 @@ export const frameworkMigrations: Record<string, Migration> = {
     '0032_inbound_email_redelivery': m0032,
     '0033_organizations_update_slug': m0033,
     '0034_personal_data_replay_progress': m0034,
+    '0035_webhook_replay_claims': m0035,
 }
 
 export const migrations: Record<string, Migration> = { ...frameworkMigrations, ...appMigrations }
