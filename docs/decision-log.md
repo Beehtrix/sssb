@@ -17456,17 +17456,26 @@ safeinsights/sssb#130: both recipes predated app-owned ports and placed port, fa
   `docs/recipes/app-owned-adapter.md` lays out, under `apps/<app>/src/`, with its variables in the app's own
   `real/index.ts`. The fake keeps its state in memory (or the app's tables), never under `.data/`, which an app cannot
   reach (safeinsights/sssb#168). The "real backend in an otherwise simulated app" override moved to a module of its own
-  under `real/`, since the app's registry may not read `process.env`. The `erase` hook loads the registry with
-  `import()`, as the personal-data recipe loads its outside tool, because the inventory module imports types only.
+  under `real/`, since the app's registry may not read `process.env`, and the recipe names the two rules it breaks
+  while set. **Erasure is queued, not called**: the `erase` hook is in client code and is handed only SSSB's `db` and
+  `storage`, so an `import()` of the app's registry there would pull a server-only graph into the browser bundle (as
+  would a job handler, whose seam is in client code too). The hook writes a row per address to an app table and
+  answers `pending`; a route of the app's under `webhooks/`, behind `withWebhookSecret` and called by its scheduler,
+  imports the registry and works the queue. The seam gap is safeinsights/sssb#885.
 - **E-sign**: the issue asked whether the gate's place beside SSSB's agreement gates in `evaluateGates` makes it SSSB's
   port. It does not: the evaluator is a pure function the app's own protected layout calls, with the gates the app
-  hands it, and nothing of SSSB's calls the vendor. The rider moves to `apps/<app>/src/domain/`. SSSB's `GateFacts`
-  names only SSSB's keys and an app cannot add one, so the rider takes the actor's pending ids as an argument instead
-  of a new fact key, and SSSB's gates module is unchanged. The webhook secret is readable only in `adapters/real/`, so
-  the port gains `verifyWebhook`, which the route calls and its authorization exemption names (`calls`); the route sits
-  outside SSSB's `webhooks/` prefix, whose exemption admits only SSSB's three wrappers, and opens with the cross-site
-  guard. The signed PDF is a storage object keyed on the app's row (the old text named the showcase's `attachments`
-  table, which an adopter's app does not have), and the new tables are classified in the personal-data inventory.
+  hands it, and nothing of SSSB's calls the vendor. The rider moves to `apps/<app>/src/domain/`. Widening SSSB's
+  `GateFacts` from an app would take a module augmentation of the kit's type, global to the program, so the rider takes
+  the actor's pending ids as an argument instead, and SSSB's gates module is unchanged. The launcher page sits outside
+  `(protected)` (whose layout would cover it with the gate it resolves), and the layout branches on the blocker's id
+  prefix with agreements listed first. The webhook secret is readable only in `adapters/real/`, so the port gains
+  `verifyWebhook`, which the route calls and its authorization exemption names (`calls`); the route sits outside SSSB's
+  `webhooks/` prefix, whose exemption admits only SSSB's three wrappers, and opens with the cross-site guard, so the
+  vendor must post JSON. The signed PDF is a storage object keyed on the app's row (the old text named the showcase's
+  `attachments` table, which an adopter's app does not have), kept as evidence unless purely the person's own, and the
+  new tables are classified in the personal-data inventory, the append-only one with a proved generated eraser.
+- **Reviewed** by one Opus round over what an adopter following the recipes would build (the layout gate, the
+  launcher's place, the webhook's path in the cutover row and the hook's import were found then and fixed).
 - **Not done:** neither recipe was built; they stay plans, checked by the doc-path gate. Whether the
   `@/adapters`-inside-a-hook pattern keeps a static demo under its size budget is unmeasured (the single-file build
-  inlines dynamic imports): safeinsights/sssb#884.
+  inlines dynamic imports): safeinsights/sssb#884, which also asks it of Next's client graph.

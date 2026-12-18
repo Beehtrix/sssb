@@ -163,9 +163,10 @@ Like every other port: SSSB's run mode decides. Your registry imports `isSimulat
 export const workspace: WorkspacePort = real?.workspace ?? fakeWorkspace
 ```
 
-Simulated mode serves the fake, always; that is what keeps `pnpm dev` and the e2e suite hermetic. The static demo
-never runs the registry: its twin simulates workspaces in memory, and screens take workspace state as props rather
-than importing `@/adapters` (§7 of the same recipe says what bundling it costs). `process.env` is read only in
+Simulated mode serves the fake (but for the override below); that is what keeps `pnpm dev` and the e2e suite
+hermetic. The static demo never runs the registry: its twin simulates workspaces in memory, and screens take workspace
+state as props rather than importing `@/adapters` (`docs/recipes/app-owned-adapter.md`, §7, says what bundling it
+costs). `process.env` is read only in
 `apps/<app>/src/adapters/real/`, so config reaches the adapter there and nowhere else.
 
 The temptation is a demo that is _simulated everywhere except workspaces_ — a real backend proving
@@ -175,7 +176,10 @@ as the real adapter turning itself on whenever its env vars happen to be present
 under `apps/<app>/src/adapters/real/` (an `override.ts` that reads that one variable and, when it is set, builds the
 real adapter), which the registry loads with `import()` in simulated mode too and composes in place of the fake. Be
 honest about what that costs: you now have a second run-mode axis, so "simulated" no longer means "no network", and
-the registry loads code from `real/` in every mode; the override must fail closed (set but unconfigured →
+the registry loads code from `real/` in every mode. While it is set, the app breaks two of SSSB's rules on purpose:
+the app guide's "`pnpm dev` stays hermetic", and the app-owned recipe's one answer to "is this simulated?"
+(`docs/recipes/app-owned-adapter.md`, §6). For most proofs the real half of the contract test (§7) is the better
+place; the override must fail closed (set but unconfigured →
 `CutoverPendingError`, never a quiet fall back to the fake); tests and the static demo must never set it; and SSSB's
 fail-closed production guard knows nothing about it. Reach for it only for a deliberately-run proof against a real
 instance, never as a default, and write down in the file header why it exists.
@@ -222,28 +226,32 @@ backend's source rather than observed, it says so — your first cutover run is 
 
 ## Erasure: `deleteOwner(email)`
 
-A person's erasure (`docs/recipes/personal-data.md`, ADR-0016) has to tear down what this seam provisioned for them. Add one
-operation to the port, `deleteOwner(email): Promise<'done' | 'pending'>`, and call it from the app's `erase` hook
-(`apps/<app>/src/app-config/personal-data.ts`) for each of `context.subject.emails`. That module imports types only,
-so the hook loads the registry with `import()` inside itself, as `docs/recipes/personal-data.md` loads its outside
-tool's client, and gets the fake in simulated mode:
+A person's erasure (`docs/recipes/personal-data.md`, ADR-0016) has to tear down what this seam provisioned for them. Add
+one operation to the port, `deleteOwner(email): Promise<'done' | 'pending'>`.
 
-```ts
-erase: async (context) => {
-    const { workspace } = await import('@/adapters')
-    for (const email of context.subject.emails) {
-        if ((await workspace.deleteOwner(email)) === 'pending') return 'pending'
-    }
-    return 'done'
-},
-```
+The `erase` hook cannot call it itself. `apps/<app>/src/app-config/personal-data.ts` is bundled into client code (the
+policy is read in the browser, and the static demo imports it), and a hook is handed only SSSB's `db` and `storage`, so
+an `import()` of your registry there would pull its server-only graph into the client bundle (safeinsights/sssb#884;
+the same holds for a job handler, safeinsights/sssb#885). So the work is split:
 
-`deleteOwner` runs the steps of gotcha 3, but answers `pending` where gotcha 3 polls to a deadline, and is **idempotent**, since every run of the erasure calls the hook again: it
-finds the owner by exact email (gotcha 4), lists their workspaces, posts a `delete` transition for each that is not already
-going, and answers `pending` while any is still there, or the user delete has not yet gone through. It answers `done` only
-when the owner is gone (a lookup that finds no account is `done`: a second run, or an account never made). It never
-polls to a deadline inside the hook: the erasure is resumed after a backoff, which is the wait. Name the cutover row
-`workspace-erasure` in §8's table.
+- **The hook queues and waits.** Inside `context.db.withTenant(context.subject.tenantId, …)` it inserts a row per
+  address into a tenant table of your app's (`workspace_teardowns`: tenant, request id, address, done-at), unless one
+  is there, and answers `pending` until every row of the request is done; then it deletes the request's rows and
+  answers `done`. Classify the table in the inventory under `covers` (the hook takes care of it).
+- **A server-only route of your app's works the queue**: one under `webhooks/`, wrapped in `withWebhookSecret`
+  (`@sssb/kit/service-auth/webhook`) so it passes SSSB's machine-route gate, that imports the registry, calls
+  `deleteOwner` for each row not done, and marks a row done when it answers `done`. Your deployment's scheduler calls it
+  as it calls SSSB's cron route; in dev, call it the way `pnpm tick` calls the cron route.
+
+`deleteOwner` runs the steps of gotcha 3, but answers `pending` where gotcha 3 polls to a deadline, and is
+**idempotent**, since every run calls it again: it finds the owner by exact email (gotcha 4), lists their workspaces,
+posts a `delete` transition for each that is not already going, and answers `pending` while any is still there, or the
+user delete has not yet gone through. It answers `done` only when the owner is gone (a lookup that finds no account is
+`done`: a second run, or an account never made). It never polls to a deadline: the next call is the wait.
+
+A Coder deployment's owners are deployment-wide, while an erasure is a tenant's. If one deployment serves several of
+your tenants, name each owner per tenant (the tenant's slug in the username), so erasing a person in one tenant removes
+only that tenant's owner. Name the cutover row `workspace-erasure` in §8's table.
 
 ## 7. Testing
 
@@ -267,10 +275,10 @@ username throws the typed conflict; `mintAccess` returns a token whose `expiresA
 Add to `docs/cutover-checklist.md`, copying the existing rows' format; the `workspace-backend` comment in
 `apps/<app>/config/params.ts` points here:
 
-| Status | Item                | What it is                                                                                         | What unlocks it                                 | Deferred verification                                                                                                                                                                                                  |
-| ------ | ------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ⬜     | `workspace-backend` | Coder deployment URL, admin token (name in `apps/<app>/config/params.ts`), template name/version   | you provision a Coder deployment and a template | A real `ensure` → `running` with the readiness gates observed; `mintAccess` token accepted for its owner's workspace and rejected after expiry; the shared contract suite green against the real adapter               |
-| ⬜     | `workspace-erasure` | Account deletion removes the owner and every workspace they own (only if you built that operation) | the row above, plus a throwaway owner to delete | Delete sequence run live: workspaces deleted and awaited (by `pending` and a later run, not a poll) before the user; 410 vs 404 observed on a finished delete; the user delete succeeds on the first try, not by retry |
+| Status | Item                | What it is                                                                                         | What unlocks it                                 | Deferred verification                                                                                                                                                                                                                       |
+| ------ | ------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ⬜     | `workspace-backend` | Coder deployment URL, admin token (name in `apps/<app>/config/params.ts`), template name/version   | you provision a Coder deployment and a template | A real `ensure` → `running` with the readiness gates observed; `mintAccess` token accepted for its owner's workspace and rejected after expiry; the shared contract suite green against the real adapter                                    |
+| ⬜     | `workspace-erasure` | Account deletion removes the owner and every workspace they own (only if you built that operation) | the row above, plus a throwaway owner to delete | Delete sequence run live: workspaces deleted and awaited (by `pending` and a later run of the queue's route, not a poll) before the user; 410 vs 404 observed on a finished delete; the user delete succeeds on the first try, not by retry |
 
 Secret values never enter the repo — only the secret-store entry name does, as with `mailgun.apiKeyName`.
 Until both rows close, the real adapter is authored but unverified and should carry the
