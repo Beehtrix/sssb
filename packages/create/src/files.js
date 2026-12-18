@@ -344,7 +344,15 @@ export const JSCPD = formatJson({
 })
 
 export const GITLEAKS = `# gitleaks' default rules (the secret-scan job in .github/workflows/checks.yml). Add an allowlist entry only with a
-# justification, scoped to one file AND one string (\`condition = "AND"\`), so a real leak elsewhere is still caught.
+# justification, scoped to the one value it allows and the rule that flags it, so any other value is still caught:
+#
+#   [[allowlists]]
+#   description = "why this value is not a credential"
+#   targetRules = ["generic-api-key"]
+#   regexes = ['''^the-whole-flagged-value$''']
+#
+# Never \`paths\`: under gitleaks 8.30.1 an entry with \`paths\` skips every finding in those files, whatever its
+# \`regexes\` say, with \`condition = "AND"\` or without it.
 [extend]
 useDefault = true
 `
@@ -509,6 +517,8 @@ jobs:
               # The range is captured on its own line, so a failure of the script stops the step: inside the gitleaks
               # command's arguments it would not, and gitleaks would run with no range, which is \`--all\`.
               # The digest is the one gitleaks publishes for this asset; the binary runs only if the download matches it.
+              # \`--ignore-gitleaks-allow\`: a \`gitleaks:allow\` comment on a line would skip its finding whatever
+              # .gitleaks.toml says, so a value is allowed only there.
               env:
                   EVENT_NAME: \${{ github.event_name }}
                   BASE_SHA: \${{ github.event.pull_request.base.sha }}
@@ -518,7 +528,7 @@ jobs:
                   echo "${c.meta.gitleaksSha256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
                   tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
                   range=$(bash .github/scripts/secret-scan-range.sh)
-                  ./gitleaks git --redact --config .gitleaks.toml --log-opts="\${range:?}"
+                  ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="\${range:?}"
 `
 }
 
