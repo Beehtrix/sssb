@@ -17883,6 +17883,13 @@ to fill the host's disk until a reset. Decided overnight without the maintainer,
       under a `SELECT`, or raw SQL, is not seen, and none of the kit's or SSSB's apps' request paths writes that way.
     - Accepted: the database's indexes, dead rows and write-ahead log are counted only at its next reading, so a burst
       overshoots by those.
+    - **A refusal reads the stores again first**, at most once a minute (round 2's finding): the count only overstates,
+      since a delete is never credited back, and without this a long-lived demo's beacons alone would one day read as
+      full. An append to a file that exists (the analytics log) is charged its bytes, not a block. The same re-reading
+      counts a write a reset raced, which the fresh count had missed.
+    - Accepted, with keys only the server builds: a write that partly landed before it failed (a body without its
+      sidecar) is credited back in full, and a `copy` is charged its source's size as read before it is staged. Neither
+      is reachable where a visitor chooses no storage key, as in SSSB's apps.
 - **Observers drop rather than refuse**: a page view's analytics event and the Hooks tab's record of a delivery are
   not written on a full world, and the request or delivery that made them stands.
 - **#891's LLM tab is not served on a hosted demo** (`GET llm` answers 404, the panel asks once and stops, as it does
