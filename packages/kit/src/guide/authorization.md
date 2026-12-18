@@ -83,8 +83,9 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   identical answers.
 - A request that names a person a record will point at (an assignee, a reviewer) is checked after `authorize`, so a
   refused caller learns nothing about who is a member: the person must be a member of the session's team with standing,
-  `const standing = await auth.getMember(user.orgSlug, personId, { tenantSlug: user.tenantSlug })` and
-  `hasStanding(standing.role)` (`@sssb/kit/core/roles`), or the request is a 400. An id from the body is otherwise
+  `const standing = await auth.getMember(user.orgSlug, personId, { tenantSlug: user.tenantSlug })`, then
+  `if (!standing || !hasStanding(standing.role))` (`@sssb/kit/core/roles`) the request is a 400: `getMember` answers null
+  for anyone who is not a member. An id from the body is otherwise
   anyone's, and a notice to them would show them the team's data.
 - A Server Action is a POST endpoint: every export of a `'use server'` file, and every function whose body opens
   with `'use server'`, calls `authorize(...)` by the same rules, lives under `src`, and can match no exemption. It
