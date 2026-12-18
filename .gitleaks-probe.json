@@ -1,0 +1,34 @@
+{
+    "cases": [
+        {
+            "file": "packages/kit/src/service-auth/webhook.test.ts",
+            "rule": "generic-api-key",
+            "allowed": "env-secret-abcdef0123456789",
+            "line": "process.env.WEBHOOK_SECRET = '{value}'"
+        },
+        {
+            "file": "packages/kit/src/db/audit.test.ts",
+            "rule": "stripe-access-token",
+            "allowed": "sk_live_51HxYzAbCdEfGh0123",
+            "line": "const detail = { authorization: 'Bearer {value}' }"
+        },
+        {
+            "file": "packages/kit/src/db/audit.test.ts",
+            "rule": "generic-api-key",
+            "allowed": "sk_live_51HxYz",
+            "line": "const detail = { sessionToken: '{value}' }"
+        },
+        {
+            "file": "packages/kit/src/service-auth/standard-webhooks.test.ts",
+            "rule": "generic-api-key",
+            "allowed": "whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw",
+            "line": "const spec = { secret: '{value}' }"
+        },
+        {
+            "file": "packages/cdk/release-snapshots/server-placeholder.json",
+            "rule": "generic-api-key",
+            "allowed": "88669851e542be62d0b5f94321b4fb2ca48dfbc6e7de1d183af9d2b1a51259fd",
+            "line": "{ \"s3Key\": \"{value}\" }"
+        }
+    ]
+}
