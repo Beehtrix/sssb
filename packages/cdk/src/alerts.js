@@ -168,7 +168,8 @@ export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail,
  * How a warning line's alarm counts it: over 15 minutes, at its threshold. The tick's database line is said at most
  * twice by one tick (its two attempts), so its threshold of three lines in 15 minutes means two ticks failing only for
  * a tick that runs every 7.5 minutes or more often. A slower tick's alarm asks instead for a line in each of two periods
- * in a row, each period one of the tick's intervals (at least 15 minutes, at most a day, CloudWatch's longest for this):
+ * in a row, each period one of the tick's intervals (at least 15 minutes, at most a day, so two periods stay well inside
+ * CloudWatch's seven-day evaluation range):
  * two ticks failing in a row. A tick slower than a day alarms on any line.
  * @param {string} name
  * @param {number} threshold

@@ -41,7 +41,7 @@ budget's subscriber and its log groups through escape hatches over internal ids.
   #348 asked for. The upgrade replaces the budget, which holds no state. Its cost filter (#348's third item) needs a
   cost-allocation tag the account activates, so it stays open there.
 - **The construct makes a log group per function and points the function at it** (Lambda's logging config), rather than
-  adopting `/aws/lambda/<name>`, which Lambda has already created on every deployed stack, so a group of that name in
-  the template would fail to deploy. The old groups are left for the adopter to delete. Retention is three months by
+  adopting `/aws/lambda/<name>`, which Lambda has already created for any deployed function that has run, so a group of
+  that name in the template would fail to deploy there. The old groups are left for the adopter to delete. Retention is three months by
   default: SSSB's lines carry ids of people and requests, and a deployment that wants more says so. The groups take the
   stack's removal policy. The server's and the migrator's are in the stateful snapshot, hence the minor.
