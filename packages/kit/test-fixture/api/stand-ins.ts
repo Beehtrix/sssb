@@ -15,25 +15,25 @@ import type { ServiceCallerOptions, ServiceIdentity } from '@sssb/kit/service-au
  * routes import their stand-ins from here, as an app's routes import the real ones.
  *
  * Why stand-ins at all: the real ones cannot be imported into this tree. `isSimulated`, `auth`, `llm` and
- * `analytics` come from @sssb/kit/adapters, which pulls the whole adapter registry and `server-only`;
- * `acceptInvite` is the fake auth adapter's own entry point; and the wrappers are app-side machinery, each
- * app composing them over its own respond helpers. `auth`, `llm` and `analytics` are typed against the
- * ports they stand for, so a port rename breaks the build here instead of leaving an exemption's gate pointed at a
- * call that no longer exists.
+ * `analytics` come from @sssb/kit/adapters, which pulls the whole adapter registry and `server-only`; and the
+ * wrappers are app-side machinery, each app composing them over its own respond helpers. `auth`, `llm` and `analytics`
+ * are typed against the ports they stand for, so a port rename breaks the build here instead of leaving an exemption's
+ * gate pointed at a call that no longer exists.
+ *
+ * A route that only re-exports a handler the kit declares needs none, since the scan judges the kit's own body: the
+ * personal-data routes, and the session's and the Simulator's (./auth/*, ./simulator/[...path]).
  */
 
 /** Annotated `boolean` so `if (!isSimulated)` is not narrowed away. */
 export const isSimulated: boolean = true
 
-export const auth: Pick<AuthPort, 'requireUser' | 'updateProfile' | 'setActiveOrg' | 'signOut'> = {
+export const auth: Pick<AuthPort, 'requireUser' | 'updateProfile'> = {
     requireUser: async () => {
         throw new Error('fixture route — never served')
     },
     updateProfile: async () => {
         throw new Error('fixture route — never served')
     },
-    setActiveOrg: async () => {},
-    signOut: async () => {},
 }
 
 export const llm: Pick<LlmPort, 'complete'> = { complete: async () => ({ text: '' }) }
@@ -53,12 +53,6 @@ export const listDockets = async (orgId: string): Promise<Array<{ id: string; or
 
 /** The simulated world's state, as a Simulator route reads it. */
 export const readSimulatedWorld = async (): Promise<{ orgs: string[] }> => ({ orgs: ['depot', 'annex'] })
-
-/**
- * Not typed against a port, because it is not on one: redeeming an invite token is the fake auth adapter's
- * own entry point (@sssb/kit/adapters/fake/auth), which real mode replaces with the provider's hosted ticket flow.
- */
-export const acceptInvite = async (inviteId: string): Promise<{ id: string }> => ({ id: inviteId })
 
 /**
  * The fixture's person-credential verifier: a `fixture-badge` (the fixture's `AppPersonCredentialKind`) in the

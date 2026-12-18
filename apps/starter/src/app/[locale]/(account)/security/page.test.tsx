@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import SecurityPage from './page'
-import { SecurityGlue } from './security-glue'
+import { SimulatedSecurityScreen } from '@sssb/kit/components/auth/simulated-security-screen'
 
 const h = vi.hoisted(() => ({
     getCurrentUser: vi.fn(),
@@ -54,7 +54,7 @@ describe('the security page', () => {
     test('shows a signed-in person their own state, and offers Continue to a path on this origin they arrived with', async () => {
         h.getCurrentUser.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
         const shown = await page('/en/profile?tab=1')
-        expect(shown.type).toBe(SecurityGlue)
+        expect(shown.type).toBe(SimulatedSecurityScreen)
         expect(shown.props).toMatchObject({ initial: FACTOR, continueTo: '/en/profile?tab=1' })
         // Not pending: nothing says they are on the way anywhere, so no `returnTo`, which is a pending person's.
         expect(shown.props.returnTo).toBeUndefined()

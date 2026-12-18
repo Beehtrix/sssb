@@ -1,8 +1,8 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { POST } from './route'
+import { signOutPOST as POST } from './session-handlers'
 
 const h = vi.hoisted(() => ({ signOut: vi.fn() }))
-vi.mock('@sssb/kit/adapters/index', () => ({ auth: { signOut: h.signOut } }))
+vi.mock('../adapters/index', () => ({ auth: { signOut: h.signOut } }))
 
 beforeEach(() => {
     h.signOut.mockReset()

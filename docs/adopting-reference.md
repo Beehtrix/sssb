@@ -496,7 +496,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 199 subpaths your app may
+lists the 206 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
 other 194 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
@@ -1432,7 +1432,9 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
 
 The auth port's `findAccount`, `memberOrgs`, `removeFromOrgs` and `deleteAccount` are what an erasure calls for the
 account, and `revokeInvites` for its addresses; each is confined to the tenant it is given, so an account whose tenant
-claim names another tenant is never found, removed or deleted, and only the tenant's own orgs are touched. Only
+claim names another tenant is never found, removed or deleted, and only the tenant's own orgs are touched: of those, only
+the ones whose row is bound to the identity provider's organization holding the slug, so a team of the same slug in
+another tenant is never reached (safeinsights/sssb#839). Only
 addresses the provider has verified count. None of them authorizes anything: the route that starts an erasure does.
 Under a single tenancy an account that claims no tenant is found too, so on a shared instance your operators, finding a
 person by address or id, see the name and verified addresses of any such account, another product's users included,
@@ -1623,7 +1625,7 @@ its own link back to the app (`homeHref`), for a session pending a second factor
   on. It has run only with Clerk faked; cutover row `auth-dev` lists the live walk and what to note.
 - **To adopt it in an app generated before it existed**, copy the starter's `(account)/` directory, its
   `(protected)/frame-glue-props.tsx` with its test (the `(account)` layout imports it, and the `(protected)` layout uses
-  it too), the `[locale]/layout.tsx` entry of its `authz-exemptions.mjs`, and the two link lines described above. In simulated mode, apply the release's dev sign-in route and picker-glue change first (its release notes, "Scaffold changes to apply by hand"): without it, a person who sets up an app on the page is sent on still signed out at every later sign-in.
+  it too), the `[locale]/layout.tsx` entry of its `authz-exemptions.mjs`, and the two link lines described above. In simulated mode, mount the dev sign-in route and the sign-in picker from SSSB first (`devSignInPOST`, `@sssb/kit/server-lib/simulated-session-handlers`, and `SimulatedSignInPicker`, `@sssb/kit/components/auth/simulated-sign-in`, as the starter does): without it, a person who sets up an app on the page is sent on still signed out at every later sign-in.
   An app with a profile page passes `onSecurity` and the person's `secondFactor` to `ProfileScreen`.
 - **Requiring one** is the deployment's choice, `params.auth.secondFactor` (below), enforced in the auth port from the
   session itself; `hasSecondFactor(user)` (`@sssb/kit/core/second-factor`) says only that a person has one set up, never

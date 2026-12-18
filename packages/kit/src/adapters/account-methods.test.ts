@@ -845,19 +845,26 @@ describe('accountMethods', () => {
         const source = {
             current: async () => null,
             account: async () => null,
-            orgId: async () => null,
+            orgId: async (slug: string) => `org_${slug}`,
             accounts: provider,
         }
+        // `depot` bound to the provider organization holding its slug; `annex` unbound. The account belongs to neither,
+        // so neither is a membership to check, and the remembered team is cleared over both, as before
+        // (safeinsights/sssb#839).
+        const rows = [
+            { id: 'row-depot', tenantId: 'tenant-harbor', slug: 'depot', providerOrgId: 'org_depot' },
+            { id: 'row-annex', tenantId: 'tenant-harbor', slug: 'annex', providerOrgId: null },
+        ]
         const auth = configuredAuth(
             {} as AuthPort,
             settings({ tenancy: { kind: 'single', tenantSlug: 'harbor' } }),
             source,
             'staff',
-            { bindings: async () => [] },
+            { bindings: async (slugs: readonly string[]) => rows.filter((row) => slugs.includes(row.slug)) },
         )
         expect((await auth.findAccount('harbor', { id: 'u1' }))?.id).toBe('u1')
-        expect(await auth.deleteAccount('harbor', 'u1', ['depot'])).toBe('kept')
-        expect(provider.calls).toEqual(['clearAppData:depot'])
+        expect(await auth.deleteAccount('harbor', 'u1', ['depot', 'annex'])).toBe('kept')
+        expect(provider.calls).toEqual(['clearAppData:depot,annex'])
     })
 
     it('refuses an empty address, rather than matching every account with none', async () => {

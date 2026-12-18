@@ -28,6 +28,15 @@ export async function expectHomeLink(page: Page, { href, arrived }: { href: stri
     await arrived()
 }
 
+/** One try at opening the user menu: a press only while the trigger says it is closed, then up to 2 s for the menu. */
+async function openUserMenuOnce(page: Page) {
+    const trigger = page.getByTestId('user-menu')
+    const menu = page.getByRole('menu').filter({ has: page.getByTestId('menu-signout') })
+    if (await menu.isVisible()) return
+    if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click({ timeout: 2_000 })
+    await expect(menu).toBeVisible({ timeout: 2_000 })
+}
+
 /**
  * Opens the user menu once React has hydrated the header. A press before hydration reaches no handler and opens
  * nothing, and `next dev` compiles a page on its first visit, which under load takes seconds: so it presses again until
@@ -35,11 +44,17 @@ export async function expectHomeLink(page: Page, { href, arrived }: { href: stri
  * (`aria-expanded`), since a press on an opening menu closes it, and it waits as long as the test allows.
  */
 export async function openUserMenu(page: Page) {
-    const trigger = page.getByTestId('user-menu')
-    const menu = page.getByRole('menu').filter({ has: page.getByTestId('menu-signout') })
+    await expect(() => openUserMenuOnce(page)).toPass()
+}
+
+/**
+ * Opens the user menu and presses one of its entries (`menu-signout`, `menu-security`), as one step that is tried again
+ * whole: the menu can close between the two (the frame mounts again when the session changes, as it does after a
+ * second factor is set up), and pressing an entry of a menu that has closed waits for it forever.
+ */
+export async function clickUserMenuItem(page: Page, testId: string) {
     await expect(async () => {
-        if (await menu.isVisible()) return
-        if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click({ timeout: 2_000 })
-        await expect(menu).toBeVisible({ timeout: 2_000 })
+        await openUserMenuOnce(page)
+        await page.getByTestId(testId).click({ timeout: 5_000 })
     }).toPass()
 }
