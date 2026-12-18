@@ -48,9 +48,19 @@ export function entryProblems(name, text) {
     if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== date) {
         problems.push(`${name}: ${date} is not a date`)
     }
-    const lines = text.split('\n')
+    if (text.startsWith('\uFEFF')) problems.push(`${name}: it starts with a byte-order mark; save it without one`)
+    const lines = text.replace(/^\uFEFF/, '').split(/\r?\n/)
     if (!/^# \S/.test(lines[0] ?? '')) problems.push(`${name}: its first line is not its \`# Title\``)
-    if (lines.slice(1).some((line) => /^# /.test(line))) problems.push(`${name}: it has a second \`# \` heading`)
+    // A `# ` line inside a fenced code block (a shell comment) is code, not a heading.
+    let fence = ''
+    for (const line of lines.slice(1)) {
+        const opens = /^(```|~~~)/.exec(line)?.[1]
+        if (opens && (fence === '' || fence === opens)) fence = fence === '' ? opens : ''
+        else if (fence === '' && /^# /.test(line)) {
+            problems.push(`${name}: it has a second \`# \` heading`)
+            break
+        }
+    }
     return problems
 }
 

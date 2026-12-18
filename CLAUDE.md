@@ -318,7 +318,7 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   release: `.changeset/README.md`, "Before a release").
 - Record important lessons and unplanned decisions as a file each: `docs/build-notes/<yyyy-mm-dd>-<slug>.md` and
   `docs/decisions/<yyyy-mm-dd>-<slug>.md`, opening with the entry's `# Title`, then a line with its date, branch and
-  issue (`tests/docs/records.test.ts` checks the shape). Never append to `docs/build-notes.md` or `docs/decision-log.md`:
+  issue (`tests/docs/records.test.ts` checks the name and the one heading). Never append to `docs/build-notes.md` or `docs/decision-log.md`:
   they are frozen (safeinsights/sssb#932), and `pnpm notes [term]` and `pnpm decisions [term]` list both homes, newest
   first. Designed-but-unbuilt work goes in a GitHub issue (below). Amend an ADR by appending a dated addendum — never by editing
   what its body said.

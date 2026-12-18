@@ -17,8 +17,11 @@ time. The maintainer decided the shape: one file per entry, a generated index, t
   directory listing reads in order too.
 - **The old files are frozen, not split**: each keeps every entry written before, unchanged, under a header naming the
   new home, and `tests/docs/records.test.ts` pins their content (line endings normalised). Citations of an old entry by
-  its section title ("docs/decision-log.md, "Licence scan"") stay true. A branch cut before the freeze that appends
-  to an old file fails that test when it merges, and moves its entry into a file. Rejected: splitting the old entries
+  its section title (`docs/decision-log.md`, "Licence scan") stay true. A branch cut before the freeze that appends
+  to an old file merges without a conflict (the header is at the top, the entry at the end) and then fails that test,
+  on the base it merged into where the base's ruleset does not require a branch to be current (the `int-*`
+  branches): the next pull request there moves the entry into a file of its own. The test's message says so and how
+  to find the entry. Rejected: splitting the old entries
   into files (hundreds of moved sections, every citation rewritten, for no gain the index does not give).
 - **The build notes get the same treatment**, since they churned the same way and the mechanism is shared.
 - **`.gitattributes` drops the union driver**: nothing appends to the old files any more, and the union merge's one

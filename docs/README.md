@@ -39,7 +39,7 @@ By task. The list under Doctrine is by document.
 | Judging whether a local green covers CI      | [ci-checks.md](ci-checks.md): every CI job, what it runs, and what `pnpm verify` covers of it                        |
 | Releasing                                    | `.changeset/README.md`, and [runbooks/release-app.md](runbooks/release-app.md) (setting up the release App)          |
 | Looking for what was decided without a plan  | `pnpm decisions [term]`: [decisions/](decisions/), then the frozen [decision-log.md](decision-log.md)                |
-| Debugging something that behaves strangely   | [build-notes.md](build-notes.md)                                                                                     |
+| Debugging something that behaves strangely   | `pnpm notes [term]`: [build-notes/](build-notes/), then the frozen [build-notes.md](build-notes.md)                  |
 | Looking for designed-but-unbuilt work        | [the issues](https://github.com/safeinsights/sssb/issues)                                                            |
 
 ## Doctrine

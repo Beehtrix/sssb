@@ -28,12 +28,13 @@ const sha256 = (text: string) => createHash('sha256').update(text.replace(/\r\n/
 describe("SSSB's dated records", () => {
     it('keeps the frozen logs as they were frozen: a new entry is a file of its own', () => {
         for (const [file, pinned] of Object.entries(FROZEN)) {
-            const text = readFileSync(path.join(ROOT, file), 'utf8')
+            const text = readFileSync(path.join(ROOT, file), 'utf8').replace(/\r\n/g, '\n')
             expect(text, `${file} is frozen`).toMatch(/^# [^\n]+\n\n> \*\*Frozen on 2026-12-18\*\*/)
             expect(
                 sha256(text),
-                `${file} changed: move the entry appended to it into a file of its own, ${RECORDS.decisions.dir}/ or ` +
-                    `${RECORDS.notes.dir}/<yyyy-mm-dd>-<slug>.md`,
+                `${file} changed since it was frozen (\`git log -p -- ${file}\` shows what was added): move an entry ` +
+                    `appended to it into a file of its own, ${RECORDS.decisions.dir}/ or ${RECORDS.notes.dir}/` +
+                    '<yyyy-mm-dd>-<slug>.md, and leave the frozen file as it was',
             ).toBe(pinned)
         }
     })
@@ -42,9 +43,9 @@ describe("SSSB's dated records", () => {
         for (const { dir } of Object.values(RECORDS)) {
             const at = path.join(ROOT, dir)
             if (!existsSync(at)) continue
-            const problems = readdirSync(at).flatMap((name) =>
-                entryProblems(name, readFileSync(path.join(at, name), 'utf8')),
-            )
+            // The files git would hold: a dotfile a desktop leaves (`.DS_Store`) and a directory are not entries.
+            const files = readdirSync(at, { withFileTypes: true }).filter((e) => e.isFile() && !e.name.startsWith('.'))
+            const problems = files.flatMap(({ name }) => entryProblems(name, readFileSync(path.join(at, name), 'utf8')))
             expect(problems, dir).toEqual([])
         }
     })
@@ -103,5 +104,17 @@ describe('scripts/records.mjs', () => {
             '2026-12-18-slug.md: it has a second `# ` heading',
         ])
         expect(ENTRY_NAME.test('2026-12-18-a.md')).toBe(true)
+    })
+
+    it('reads a `# ` line in a fenced code block as code, and names a byte-order mark', () => {
+        const fenced = '# Title\n\n```sh\n# a shell comment\n```\n\n~~~\n# another\n~~~\n'
+        expect(entryProblems('2026-12-18-slug.md', fenced)).toEqual([])
+        expect(entryProblems('2026-12-18-slug.md', '# Title\r\n\r\nText\r\n')).toEqual([])
+        expect(entryProblems('2026-12-18-slug.md', '\uFEFF# Title\n')).toEqual([
+            '2026-12-18-slug.md: it starts with a byte-order mark; save it without one',
+        ])
+        expect(entryProblems('2026-12-18-slug.md', '# Title\n\n```\ncode\n```\n# Again\n')).toEqual([
+            '2026-12-18-slug.md: it has a second `# ` heading',
+        ])
     })
 })

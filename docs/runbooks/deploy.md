@@ -44,7 +44,7 @@
    version or alias: its Function URL, which CloudFront calls, is on the unqualified function, so the code update is
    the traffic shift.
 5. Verify: `GET /api/health` returns `{ ok: true, mode: "real" }`; smoke the sign-in page.
-6. Record cold-start p50/p95 after the FIRST staging deploy in `docs/build-notes.md`, and size the
+6. Record cold-start p50/p95 after the FIRST staging deploy in a build note (`docs/build-notes/`), and size the
    function from the measurement rather than from a guess. It is not a cutover row — nothing is gated on
    it — but it is the number every later performance question starts from.
 
