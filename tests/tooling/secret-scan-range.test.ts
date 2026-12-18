@@ -175,8 +175,7 @@ describe('the secret-scan step of checks.yml', () => {
         expect(captured).toBeGreaterThanOrEqual(0)
         expect(scan).toBeGreaterThan(captured)
         expect(lines.slice(scan).filter((line) => line !== '')).toEqual([
-            './gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --diff-merges=remerge ${range:?}"',
-            './gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --diff-merges=separate --min-parents=3 ${range:?}"',
+            './gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --no-renames --diff-merges=first-parent ${range:?}"',
         ])
         expect(found.env).toEqual({
             EVENT_NAME: '${{ github.event_name }}',
@@ -238,13 +237,15 @@ describe.skipIf(!gitleaks)(`the secret-scan line, running gitleaks ${GITLEAKS_VE
     }
 
     /**
-     * A repository whose pull request range holds a secret under `-diff`, one added while resolving a merge, and one
-     * added while resolving a merge of three parents (an octopus, for which git skips remerge).
+     * A repository whose pull request range holds a secret in each place `git log -p` did not show: under `-diff`, added
+     * while resolving a merge, added while resolving a merge of three parents (an octopus), renamed into source from a
+     * path gitleaks skips (a lockfile), and moved out of such a path by git's own merge (a directory rename).
      */
     function blindSpots(): { dir: string; range: string } {
         const dir = makeTestTmpDir('scan-blind-')
         git(dir, 'init', '-q', '-b', 'main')
         writeFileSync(path.join(dir, '.gitleaks.toml'), readFileSync(path.join(ROOT, '.gitleaks.toml')))
+        commit(dir, 'a vendored directory', 'node_modules/keep.js', 'keep\n')
         const base = commit(dir, 'base', 'README.md', 'base\n')
         git(dir, 'switch', '-q', '-c', 'feature')
         writeFileSync(path.join(dir, '.gitattributes'), 'hidden.ts -diff\n')
@@ -266,15 +267,31 @@ describe.skipIf(!gitleaks)(`the secret-scan line, running gitleaks ${GITLEAKS_VE
         writeFileSync(path.join(dir, 'octopus.ts'), `const key = '${secret()}'\n`)
         git(dir, 'add', 'octopus.ts')
         git(dir, 'commit', '-q', '-m', 'merge one and two into feature')
+        // a value committed in a lockfile, which gitleaks skips, then renamed into source
+        commit(dir, 'a lockfile', 'pnpm-lock.yaml', `token: '${secret()}'\n`)
+        git(dir, 'mv', 'pnpm-lock.yaml', 'config.ts')
+        git(dir, 'commit', '-q', '-m', 'rename it')
+        // a value added under node_modules on one side, moved into src by the merge's directory-rename detection
+        git(dir, 'switch', '-q', '-c', 'side', base)
+        commit(dir, 'add under node_modules', 'node_modules/cfg.ts', `const key = '${secret()}'\n`)
+        git(dir, 'switch', '-q', 'feature')
+        git(dir, 'mv', 'node_modules', 'src')
+        git(dir, 'commit', '-q', '-m', 'node_modules becomes src')
+        spawnSync('git', ['merge', '-q', '--no-commit', 'side'], { cwd: dir, env: GIT_ENV })
+        git(dir, 'add', '-A')
+        git(dir, 'commit', '-q', '-m', 'merge side into feature')
+        if (!readFileSync(path.join(dir, 'src/cfg.ts'), 'utf8').includes('sk_live_'))
+            throw new Error('no directory rename')
         return { dir, range: `${base}..${git(dir, 'rev-parse', 'HEAD')}` }
     }
 
-    it('reads a file marked -diff and a merge commit’s own changes, an octopus’s included', () => {
+    it('reads a file marked -diff, a merge’s own changes (an octopus’s included), and a value renamed or moved out of a skipped path', () => {
         const { dir, range } = blindSpots()
-        expect(scanLines).toHaveLength(2)
-        expect(reported(dir, scanLines, range)).toEqual(['evil.ts', 'hidden.ts', 'octopus.ts'])
+        const all = ['config.ts', 'evil.ts', 'hidden.ts', 'octopus.ts', 'src/cfg.ts']
+        expect(scanLines).toHaveLength(1)
+        expect(reported(dir, scanLines, range)).toEqual(all)
         // and the whole history, as a push to main scans it
-        expect(reported(dir, scanLines, 'HEAD')).toEqual(['evil.ts', 'hidden.ts', 'octopus.ts'])
+        expect(reported(dir, scanLines, 'HEAD')).toEqual(all)
     })
 
     it('read none of them with the range alone, as the line was before #902', () => {
