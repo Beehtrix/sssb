@@ -6,20 +6,14 @@ import {
     DEFAULT_DRAIN_MAX_ITEMS,
     DEFAULT_ERASURE_REPLAY_MAX_ITEMS,
     DELIVERIES_WINDOW_MS,
-    ERASURE_REPLAY_WINDOW_MS,
-    PERSONAL_DATA_ERASE_DEADLINE_MS,
-    PERSONAL_DATA_EXPORT_DEADLINE_MS,
     PERSONAL_DATA_EXPORT_MIN_START_MS,
-    PERSONAL_DATA_EXPORTS_WINDOW_MS,
     PERSONAL_DATA_MAX_SHIFT_MS,
     PERSONAL_DATA_WINDOW_MS,
-    RETRIES_WINDOW_MS,
-    SCHEDULES_WINDOW_MS,
-    SECOND_FACTOR_SWEEP_WINDOW_MS,
     START_LEEWAY_MS,
-    SWEEP_WINDOW_MS,
     resolveDrainBudget,
+    tickWindowsFor,
 } from '../db/drain-budget'
+import { deploymentServerTimeoutMs } from '../adapters/server-timeout'
 import { runDueRetries } from '../db/jobs'
 import type { PersonalDataDrainResult } from '../db/personal-data-drain'
 import { runDueSchedules } from '../db/schedules'
@@ -187,8 +181,9 @@ const PERSONAL_DATA_ERASURES_KEPT_MS = PERSONAL_DATA_WINDOW_MS - DELIVERIES_WIND
 const MAX_TIMER_MS = 2_147_483_647
 
 /**
- * How much one tick may start (../db/drain-budget.ts, safeinsights/sssb#97). The defaults suit SSSB's deployment, a
- * server with a 30-second limit: change them only for a server whose limit differs, or to drain less per tick.
+ * How much one tick may start (../db/drain-budget.ts, safeinsights/sssb#97). The default windows are derived from the
+ * server's time limit, 30 seconds unless the deployment declares a longer one (`params.server.timeoutSeconds`, which
+ * `SssbApp` passes as `SERVER_TIMEOUT_SECONDS`; safeinsights/sssb#951): change them only to drain less per tick.
  */
 export interface TickBudget {
     /** The most lost jobs one tick's sweep fails (safeinsights/sssb#252); optional, so a full budget written before it still is one. */
@@ -213,9 +208,9 @@ export interface TickBudget {
     retriesWindowMs: number
     /**
      * Milliseconds from the tick's start, the request's, after which no delivery is attempted: what follows the last
-     * delivery (its POST's 10 seconds) has to fit in the server's limit however long the wake took. A server whose limit
-     * differs sets this to its limit less 14 seconds, and the latest start of the sweep, the schedules and the retries
-     * (`START_LEEWAY_MS` after it) moves with it.
+     * delivery (its POST's 10 seconds) has to fit in the server's limit however long the wake took. By default the
+     * server's limit less 14 seconds (16 under a 30-second limit); the latest start of the sweep, the schedules and the
+     * retries (`START_LEEWAY_MS` after it) moves with it.
      */
     deliveriesWindowMs: number
     /** The most due personal-data erasures one tick runs (safeinsights/sssb#101); optional, as `maxSweep`. */
@@ -242,21 +237,29 @@ export interface TickBudget {
     erasureReplayWindowMs?: number
 }
 
-const DEFAULT_TICK_BUDGET: Required<TickBudget> = {
-    maxSweep: DEFAULT_DRAIN_MAX_ITEMS,
-    sweepWindowMs: SWEEP_WINDOW_MS,
-    maxSchedules: DEFAULT_DRAIN_MAX_ITEMS,
-    maxRetries: DEFAULT_DRAIN_MAX_ITEMS,
-    maxDeliveries: DEFAULT_DRAIN_MAX_ITEMS,
-    schedulesWindowMs: SCHEDULES_WINDOW_MS,
-    retriesWindowMs: RETRIES_WINDOW_MS,
-    deliveriesWindowMs: DELIVERIES_WINDOW_MS,
-    maxPersonalData: DEFAULT_DRAIN_MAX_ITEMS,
-    personalDataWindowMs: PERSONAL_DATA_WINDOW_MS,
-    maxPersonalDataExports: DEFAULT_DRAIN_MAX_ITEMS,
-    personalDataExportsWindowMs: PERSONAL_DATA_EXPORTS_WINDOW_MS,
-    maxErasureReplay: DEFAULT_ERASURE_REPLAY_MAX_ITEMS,
-    erasureReplayWindowMs: ERASURE_REPLAY_WINDOW_MS,
+/**
+ * The tick's default budget for a server whose time limit is `serverTimeoutMs` (safeinsights/sssb#951): the windows of
+ * `tickWindowsFor` (../db/drain-budget.ts), the same as SSSB's constants at 30 seconds, and the item bounds, which a
+ * longer limit does not raise (a drain's bound on what it starts is about one tick's share of the work, not its time).
+ */
+export function defaultTickBudget(serverTimeoutMs: number): Required<TickBudget> {
+    const windows = tickWindowsFor(serverTimeoutMs)
+    return {
+        maxSweep: DEFAULT_DRAIN_MAX_ITEMS,
+        sweepWindowMs: windows.sweepWindowMs,
+        maxSchedules: DEFAULT_DRAIN_MAX_ITEMS,
+        maxRetries: DEFAULT_DRAIN_MAX_ITEMS,
+        maxDeliveries: DEFAULT_DRAIN_MAX_ITEMS,
+        schedulesWindowMs: windows.schedulesWindowMs,
+        retriesWindowMs: windows.retriesWindowMs,
+        deliveriesWindowMs: windows.deliveriesWindowMs,
+        maxPersonalData: DEFAULT_DRAIN_MAX_ITEMS,
+        personalDataWindowMs: windows.personalDataWindowMs,
+        maxPersonalDataExports: DEFAULT_DRAIN_MAX_ITEMS,
+        personalDataExportsWindowMs: windows.personalDataExportsWindowMs,
+        maxErasureReplay: DEFAULT_ERASURE_REPLAY_MAX_ITEMS,
+        erasureReplayWindowMs: windows.erasureReplayWindowMs,
+    }
 }
 
 /** The options `runScheduledTick` and `scheduledTickResponse` take. */
@@ -267,6 +270,13 @@ export interface ScheduledTickOptions {
     clock?: () => number
     /** The draws that shuffle the tenants and their rows: `Math.random` unless a test passes its own. */
     random?: () => number
+    /**
+     * The server's time limit in milliseconds, which the default windows and the personal-data work's deadlines are
+     * derived from (safeinsights/sssb#951): the deployment's `SERVER_TIMEOUT_SECONDS` (30 seconds when unset) unless a
+     * test passes its own. A whole number of seconds from 30 to 180, or the tick throws a RangeError before the
+     * database is touched.
+     */
+    serverTimeoutMs?: number
 }
 
 /**
@@ -288,24 +298,27 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
     const wallStart = Date.now()
     const clock = options.clock ?? Date.now
     const startedAt = clock()
+    // The server's limit, and what it sets: the default windows and the deadlines no budget field names.
+    const serverTimeoutMs = options.serverTimeoutMs ?? deploymentServerTimeoutMs()
+    const windows = tickWindowsFor(serverTimeoutMs)
+    const defaults = defaultTickBudget(serverTimeoutMs)
     // Field by field, so a field given as `undefined` (an unset environment value, say) means the default, never a hole.
     const given = options.budget ?? {}
     const budget: Required<TickBudget> = {
-        maxSweep: given.maxSweep ?? DEFAULT_TICK_BUDGET.maxSweep,
-        sweepWindowMs: given.sweepWindowMs ?? DEFAULT_TICK_BUDGET.sweepWindowMs,
-        maxSchedules: given.maxSchedules ?? DEFAULT_TICK_BUDGET.maxSchedules,
-        maxRetries: given.maxRetries ?? DEFAULT_TICK_BUDGET.maxRetries,
-        maxDeliveries: given.maxDeliveries ?? DEFAULT_TICK_BUDGET.maxDeliveries,
-        schedulesWindowMs: given.schedulesWindowMs ?? DEFAULT_TICK_BUDGET.schedulesWindowMs,
-        retriesWindowMs: given.retriesWindowMs ?? DEFAULT_TICK_BUDGET.retriesWindowMs,
-        deliveriesWindowMs: given.deliveriesWindowMs ?? DEFAULT_TICK_BUDGET.deliveriesWindowMs,
-        maxPersonalData: given.maxPersonalData ?? DEFAULT_TICK_BUDGET.maxPersonalData,
-        personalDataWindowMs: given.personalDataWindowMs ?? DEFAULT_TICK_BUDGET.personalDataWindowMs,
-        maxPersonalDataExports: given.maxPersonalDataExports ?? DEFAULT_TICK_BUDGET.maxPersonalDataExports,
-        personalDataExportsWindowMs:
-            given.personalDataExportsWindowMs ?? DEFAULT_TICK_BUDGET.personalDataExportsWindowMs,
-        maxErasureReplay: given.maxErasureReplay ?? DEFAULT_TICK_BUDGET.maxErasureReplay,
-        erasureReplayWindowMs: given.erasureReplayWindowMs ?? DEFAULT_TICK_BUDGET.erasureReplayWindowMs,
+        maxSweep: given.maxSweep ?? defaults.maxSweep,
+        sweepWindowMs: given.sweepWindowMs ?? defaults.sweepWindowMs,
+        maxSchedules: given.maxSchedules ?? defaults.maxSchedules,
+        maxRetries: given.maxRetries ?? defaults.maxRetries,
+        maxDeliveries: given.maxDeliveries ?? defaults.maxDeliveries,
+        schedulesWindowMs: given.schedulesWindowMs ?? defaults.schedulesWindowMs,
+        retriesWindowMs: given.retriesWindowMs ?? defaults.retriesWindowMs,
+        deliveriesWindowMs: given.deliveriesWindowMs ?? defaults.deliveriesWindowMs,
+        maxPersonalData: given.maxPersonalData ?? defaults.maxPersonalData,
+        personalDataWindowMs: given.personalDataWindowMs ?? defaults.personalDataWindowMs,
+        maxPersonalDataExports: given.maxPersonalDataExports ?? defaults.maxPersonalDataExports,
+        personalDataExportsWindowMs: given.personalDataExportsWindowMs ?? defaults.personalDataExportsWindowMs,
+        maxErasureReplay: given.maxErasureReplay ?? defaults.maxErasureReplay,
+        erasureReplayWindowMs: given.erasureReplayWindowMs ?? defaults.erasureReplayWindowMs,
     }
     const random = options.random && { random: options.random }
     // Every bound is checked before the database is touched, so a malformed one (NaN, 0) throws rather than unbounding a
@@ -406,8 +419,8 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         db,
         now,
         tickPersonalDataDeps(
-            wallStart + PERSONAL_DATA_EXPORT_DEADLINE_MS,
-            wallStart + PERSONAL_DATA_ERASE_DEADLINE_MS + shift,
+            wallStart + windows.personalDataExportDeadlineMs,
+            wallStart + windows.personalDataEraseDeadlineMs + shift,
             // Only where the windows moved: an unmoved tick's exports run as they always did, with a second's floor.
             shift > 0 ? PERSONAL_DATA_EXPORT_MIN_START_MS : undefined,
         ),
@@ -420,7 +433,7 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
     // Last, on whatever time the rest left: the one-time second-factor sweep (safeinsights/sssb#956). Under a provider
     // without it, or once it is done, it reads nothing of the provider; a failure stops it until a later tick and is only
     // a warning here, since until it reaches an account that account is stamped when first read, as before it existed.
-    const sweepDeadline = startedAt + SECOND_FACTOR_SWEEP_WINDOW_MS
+    const sweepDeadline = startedAt + windows.secondFactorSweepWindowMs
     let secondFactorSweep: SecondFactorSweepResult | null = null
     const sweeping = authForSweep()
     if (sweeping?.sweepSecondFactorsSeen && clock() < sweepDeadline) {

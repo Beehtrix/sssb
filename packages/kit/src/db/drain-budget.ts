@@ -1,3 +1,5 @@
+import { checkServerTimeoutMs, SERVER_TIMEOUT_DEFAULT_MS } from '../core/server-timeout'
+
 /**
  * How much one drain of the scheduled tick may start, and the order it starts it in (safeinsights/sssb#97). Every
  * drain, `runDueSchedules` (./schedules.ts), `runDueRetries` (./jobs.ts), `runDueDeliveries` (./webhooks.ts) and
@@ -76,9 +78,12 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
 export const DEFAULT_ERASURE_REPLAY_MAX_ITEMS = 1_000
 
 /*
- * The default windows in which each drain may START work. They are sized to the server's 30-second limit (@sssb/cdk's
- * `SssbApp`, the server function's `timeout` in `packages/cdk/src/sssb-app.js` in SSSB's repository; the tick runs
- * inside the cron route's request): the jobs port's sweep first (`SWEEP_WINDOW_MS`, its first 2 seconds,
+ * The default windows in which each drain may START work. The numbers below are for a server with a 30-second limit
+ * (@sssb/cdk's `SssbApp`'s default; the tick runs inside the cron route's request). For a longer limit the deployment
+ * declares (`params.server.timeoutSeconds`, 30 to 180, ../core/server-timeout.ts; safeinsights/sssb#951), every window
+ * and deadline but the sweep's moves later by as much as the limit exceeds 30 seconds (`tickWindowsFor`, below), so each
+ * keeps its distance from the end of the server's time, which is what has to hold what follows its last start, and the
+ * time gained goes to what a job a schedule or a retry runs inline may take. The jobs port's sweep first (`SWEEP_WINDOW_MS`, its first 2 seconds,
  * safeinsights/sssb#252), then schedules, then job retries, then deliveries, then personal-data erasures, then the replay
  * after a backup restore, then exports, so schedules may start work until 6 seconds, retries until 10, deliveries until
  * 16, erasures until 18, the replay until 20 and exports until 21. A delivery started at 16 seconds may take the POST's 10 (`WEBHOOK_TIMEOUT_MS`, ../server-lib/webhook-dispatch.ts) plus
@@ -134,8 +139,10 @@ export const DEFAULT_ERASURE_REPLAY_MAX_ITEMS = 1_000
  * schedule's spawn and a retry's start under the in-process jobs runner run the job itself (`jobs.start`), which no
  * window can bound: a job that runs past a later drain's window leaves that drain nothing on that tick (the retries'
  * and the deliveries' windows do not move; safeinsights/sssb#475), and one that ends after about 20 seconds leaves the
- * personal-data work less than its windows: after 21 it starts no copy, after 22 no erasure, after 25 nothing. Such work belongs on a runner with compute of its own (the
- * app guide's job rules, safeinsights/sssb#356). A change to the server's timeout has to change these too.
+ * personal-data work less than its windows: after 21 it starts no copy, after 22 no erasure, after 25 nothing (each
+ * that much before the server's limit less 30 seconds, under a longer limit). Such work belongs on a runner with
+ * compute of its own (the app guide's job rules, safeinsights/sssb#356). A longer server limit moves every window but
+ * the sweep's with it (`tickWindowsFor`), so nothing here is re-derived by hand.
  */
 /**
  * How long after the wake the jobs port's sweep may judge lost jobs (safeinsights/sssb#252): two seconds, the first part
@@ -213,13 +220,13 @@ const PERSONAL_DATA_EXPORT_FINISH_MS = 3_000
 
 /**
  * How long after the tick's start, on the wall clock, an export's run may still be making its copy: the server's 30
- * seconds less `PERSONAL_DATA_EXPORT_FINISH_MS`, so 27 (the tick passes it as the runs' `exportDeadline`,
+ * seconds less `PERSONAL_DATA_EXPORT_FINISH_MS`, so 27 (under a longer limit, that limit less 3: `tickWindowsFor`) (the tick passes it as the runs' `exportDeadline`,
  * ../server-lib/personal-data.ts). A run's time for its copy is the lesser of its `exportBudgetMs`, counted from the
  * end of its replay of its tenant's erasure log, and what is left until then; with under a second left (or, in a tick
  * whose windows moved, under `PERSONAL_DATA_EXPORT_MIN_START_MS` at its start) it does not start its build, and the
  * export stays due for a later tick.
  */
-export const PERSONAL_DATA_EXPORT_DEADLINE_MS = 30_000 - PERSONAL_DATA_EXPORT_FINISH_MS
+export const PERSONAL_DATA_EXPORT_DEADLINE_MS = SERVER_TIMEOUT_DEFAULT_MS - PERSONAL_DATA_EXPORT_FINISH_MS
 
 /**
  * The least time an export's run started by the tick must have left before `PERSONAL_DATA_EXPORT_DEADLINE_MS`, at its
@@ -242,6 +249,48 @@ export const PERSONAL_DATA_EXPORT_MIN_START_MS = PERSONAL_DATA_EXPORT_DEADLINE_M
  * only (it is saved after each page).
  */
 export const SECOND_FACTOR_SWEEP_WINDOW_MS = 24_000
+
+/**
+ * The scheduled tick's windows and deadlines for a server whose time limit is `serverTimeoutMs` (safeinsights/sssb#951),
+ * in milliseconds: the sweep's, the schedules' and the retries' from the wake's end, the rest from the tick's start.
+ */
+export interface TickWindows {
+    sweepWindowMs: number
+    schedulesWindowMs: number
+    retriesWindowMs: number
+    deliveriesWindowMs: number
+    personalDataWindowMs: number
+    personalDataEraseDeadlineMs: number
+    erasureReplayWindowMs: number
+    personalDataExportsWindowMs: number
+    personalDataExportDeadlineMs: number
+    secondFactorSweepWindowMs: number
+}
+
+/**
+ * The tick's windows for a server whose time limit is `serverTimeoutMs` (safeinsights/sssb#951): at 30 seconds exactly
+ * the constants above; under a longer limit every one but the sweep's later by as much as the limit exceeds 30 seconds,
+ * so each keeps its distance from the end of the server's time (a delivery's window closes 14 seconds before it, an
+ * export's copy stops 3 before it). The sweep keeps its 2 seconds after the wake: it is the small first part of the
+ * schedules' window, and a longer limit gives it nothing more to do. `START_LEEWAY_MS`, `PERSONAL_DATA_MAX_SHIFT_MS`
+ * and `PERSONAL_DATA_EXPORT_MIN_START_MS` are lengths, not instants, and do not move. A limit that is not a whole
+ * number of seconds from 30 to 180 (../core/server-timeout.ts) throws a RangeError.
+ */
+export function tickWindowsFor(serverTimeoutMs: number): TickWindows {
+    const later = checkServerTimeoutMs(serverTimeoutMs) - SERVER_TIMEOUT_DEFAULT_MS
+    return {
+        sweepWindowMs: SWEEP_WINDOW_MS,
+        schedulesWindowMs: SCHEDULES_WINDOW_MS + later,
+        retriesWindowMs: RETRIES_WINDOW_MS + later,
+        deliveriesWindowMs: DELIVERIES_WINDOW_MS + later,
+        personalDataWindowMs: PERSONAL_DATA_WINDOW_MS + later,
+        personalDataEraseDeadlineMs: PERSONAL_DATA_ERASE_DEADLINE_MS + later,
+        erasureReplayWindowMs: ERASURE_REPLAY_WINDOW_MS + later,
+        personalDataExportsWindowMs: PERSONAL_DATA_EXPORTS_WINDOW_MS + later,
+        personalDataExportDeadlineMs: PERSONAL_DATA_EXPORT_DEADLINE_MS + later,
+        secondFactorSweepWindowMs: SECOND_FACTOR_SWEEP_WINDOW_MS + later,
+    }
+}
 
 /**
  * The share of a bounded drain's window, from the moment it starts to its deadline, in which it may list tenants: half.
