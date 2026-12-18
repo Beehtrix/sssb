@@ -1615,6 +1615,13 @@ describe("the tick's schedule, retries and extra rules (safeinsights/sssb#950)",
         expect(tickOf({ schedule: daily, every: cdk.Duration.minutes(5) })).toThrow(/every or schedule, not both/)
         expect(tickOf({ schedule: 'cron(0 3 * * ? *)' })).toThrow(/schedule must be an EventBridge schedule/)
         expect(tickOf({ extraSchedules: ['cron(0 3 * * ? *)'] })).toThrow(/extraSchedules must be a list/)
+        expect(
+            tickOf({
+                schedule: daily,
+                retries: 1,
+                extraSchedules: [cdk.aws_events.Schedule.rate(cdk.Duration.minutes(5))],
+            }),
+        ).toThrow(/no extra schedule may be a rate with it/)
     })
 })
 

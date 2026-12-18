@@ -803,10 +803,19 @@ export class SssbApp extends Construct {
                 memorySize: 256,
                 // The Migrator's 5 minutes, and the invoke around it.
                 timeout: cdk.Duration.minutes(7),
+                logGroup: logGroup('MigrateBeforeServerLogs'),
             })
             migrator.grantInvoke(migrateHandler)
+            // Whether the stack is rolling back: this stack's status, and nothing else's.
+            migrateHandler.addToRolePolicy(
+                new cdk.aws_iam.PolicyStatement({
+                    actions: ['cloudformation:DescribeStacks'],
+                    resources: [cdk.Aws.STACK_ID],
+                }),
+            )
             const provider = new custom_resources.Provider(this, 'MigrateBeforeServerProvider', {
                 onEventHandler: migrateHandler,
+                logGroup: logGroup('MigrateBeforeServerProviderLogs'),
             })
             const migrate = new cdk.CustomResource(this, 'MigrateBeforeServer', {
                 serviceToken: provider.serviceToken,
@@ -996,6 +1005,7 @@ export class SssbApp extends Construct {
                 prune: false,
                 // A Next build's static files run to thousands; 128 MB, the default, is short of what the copy needs.
                 memoryLimit: 512,
+                logGroup: logGroup('StaticAssetsLogs'),
             })
             serverFunction.node.addDependency(staticAssets)
         }

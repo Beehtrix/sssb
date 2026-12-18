@@ -7,8 +7,9 @@
 //
 // A rollback is an update back to the OLD version: the database has already run the newer Migrator's migrations, and
 // an older bundle refuses a database ahead of it ("previously executed migration ... is missing"), which would leave
-// the stack stuck in UPDATE_ROLLBACK_FAILED. So an update to a lower version, and a delete, run nothing. The AWS SDK
-// is the one the Node.js runtime includes, loaded when the handler runs.
+// the stack stuck in UPDATE_ROLLBACK_FAILED. So nothing runs while the stack rolls back (its status, read from
+// CloudFormation), nor on an update to a lower version of the same function (where the status cannot be read), nor on
+// a delete. The AWS SDK is the one the Node.js runtime includes, loaded when the handler runs.
 import { createRequire } from 'node:module'
 import { TextDecoder, TextEncoder } from 'node:util'
 
@@ -27,29 +28,68 @@ export function versionOf(arn) {
     return /^\d+$/.test(last) ? Number(last) : Number.NaN
 }
 
+/** The function an ARN names, without its version (`…:function:Migrator:7` → `…:function:Migrator`). */
+const functionOf = (/** @type {unknown} */ arn) => String(arn ?? '').replace(/:\d+$/, '')
+
 /**
- * Whether the event asks for the Migrator to run: a create, or an update to a version no lower than the one before.
+ * Whether the event asks for the Migrator to run, from the event alone: a create, or an update unless it goes to a lower
+ * version of the same function (a rollback). A replaced Migrator's versions start again at 1, so versions of two
+ * functions are not compared.
  * @param {{ RequestType?: string, ResourceProperties?: { HandlerArn?: unknown }, OldResourceProperties?: { HandlerArn?: unknown } }} event
  */
 export function shouldMigrate(event) {
     if (event.RequestType === 'Delete') return false
     if (event.RequestType === 'Update') {
-        const now = versionOf(event.ResourceProperties?.HandlerArn)
-        const was = versionOf(event.OldResourceProperties?.HandlerArn)
-        if (now < was) return false
+        const now = event.ResourceProperties?.HandlerArn
+        const was = event.OldResourceProperties?.HandlerArn
+        if (functionOf(now) === functionOf(was) && versionOf(now) < versionOf(was)) return false
     }
     return true
+}
+
+/**
+ * Whether the stack is rolling back, by its status (`UPDATE_ROLLBACK_IN_PROGRESS`, …); `undefined` when it cannot be
+ * read.
+ * @param {string | undefined} stackId
+ * @param {(name: string) => Promise<any>} sdk
+ */
+async function rollingBack(stackId, sdk) {
+    if (!stackId) return undefined
+    try {
+        const { CloudFormationClient, DescribeStacksCommand } = await sdk('@aws-sdk/client-cloudformation')
+        const answer = await new CloudFormationClient({}).send(new DescribeStacksCommand({ StackName: stackId }))
+        const status = answer?.Stacks?.[0]?.StackStatus
+        return typeof status === 'string' ? status.includes('ROLLBACK') : undefined
+    } catch {
+        return undefined
+    }
+}
+
+/**
+ * The Migrator's failure, as a deploy's reason may hold it: its error type and message, never its stack trace, since a
+ * custom resource's whole response must fit CloudFormation's 4 KB.
+ * @param {string} text the Migrator's response payload
+ */
+export function failureOf(text) {
+    try {
+        const { errorType, errorMessage } = JSON.parse(text)
+        return `${String(errorType ?? 'Error')}: ${String(errorMessage ?? '')}`.slice(0, 1000)
+    } catch {
+        return text.slice(0, 1000)
+    }
 }
 
 /** @param {string} name */
 const runtimeSdk = async (name) => createRequire(import.meta.url)(name)
 
 /**
- * @param {{ RequestType?: string, PhysicalResourceId?: string, ResourceProperties?: { HandlerArn?: unknown }, OldResourceProperties?: { HandlerArn?: unknown } }} event
+ * @param {{ RequestType?: string, StackId?: string, PhysicalResourceId?: string, ResourceProperties?: { HandlerArn?: unknown }, OldResourceProperties?: { HandlerArn?: unknown } }} event
  * @param {{ sdk?: (name: string) => Promise<any> }} [options]
  */
 export async function onEvent(event, { sdk = runtimeSdk } = {}) {
-    if (!shouldMigrate(event)) return { PhysicalResourceId: event.PhysicalResourceId ?? PHYSICAL_ID }
+    const skip = { PhysicalResourceId: event.PhysicalResourceId ?? PHYSICAL_ID }
+    if (!shouldMigrate(event)) return skip
+    if (event.RequestType === 'Update' && (await rollingBack(event.StackId, sdk)) === true) return skip
     const { LambdaClient, InvokeCommand } = await sdk('@aws-sdk/client-lambda')
     const result = await new LambdaClient({}).send(
         new InvokeCommand({
@@ -59,6 +99,6 @@ export async function onEvent(event, { sdk = runtimeSdk } = {}) {
         }),
     )
     const text = result.Payload ? new TextDecoder().decode(result.Payload) : ''
-    if (result.FunctionError) throw new Error(`the Migrator failed (${result.FunctionError}): ${text}`)
+    if (result.FunctionError) throw new Error(`the Migrator failed (${result.FunctionError}): ${failureOf(text)}`)
     return { PhysicalResourceId: PHYSICAL_ID }
 }

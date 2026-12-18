@@ -99,6 +99,15 @@ export function addScheduledTick(
     if (extraSchedules !== undefined && (!Array.isArray(extraSchedules) || !extraSchedules.every(isSchedule))) {
         throw new Error('SssbApp: scheduledTick.extraSchedules must be a list of EventBridge schedules')
     }
+    // Lambda's retries are the function's, so every rule's ticks take them: an extra rule on a rate would retry too.
+    if (
+        (retries ?? 0) > 0 &&
+        (extraSchedules ?? []).some((extra) => rateMinutes(extra.expressionString) !== undefined)
+    ) {
+        throw new Error(
+            'SssbApp: scheduledTick.retries applies to every rule of the tick, so no extra schedule may be a rate with it',
+        )
+    }
     const ticker = new aws_lambda.Function(scope, 'ScheduledTick', {
         description: "Ticks the app's cron route (/api/webhooks/cron) with the shared webhook secret",
         runtime: aws_lambda.Runtime.NODEJS_22_X,

@@ -1,29 +1,44 @@
 // @ts-check
 import { TextEncoder } from 'node:util'
 import { describe, expect, it } from 'vitest'
-import { onEvent, PHYSICAL_ID, shouldMigrate, versionOf } from './assets/migrate-before-server/index.mjs'
+import { failureOf, onEvent, PHYSICAL_ID, shouldMigrate, versionOf } from './assets/migrate-before-server/index.mjs'
 
 const ARN = (/** @type {number} */ n) => `arn:aws:lambda:us-east-1:111111111111:function:app-Migrator-AbC:${n}`
 
-/** A fake of the runtime's SDK: records each invoke, and answers as told. */
-function fakeSdk(/** @type {{ FunctionError?: string, Payload?: Uint8Array }} */ answer = {}) {
+/** A fake of the runtime's SDK: records each invoke, answers as told, and says the stack's status. */
+function fakeSdk(
+    /** @type {{ FunctionError?: string, Payload?: Uint8Array }} */ answer = {},
+    /** @type {string | Error} */ stackStatus = 'UPDATE_IN_PROGRESS',
+) {
     /** @type {any[]} */
     const invoked = []
-    const sdk = async () => ({
-        LambdaClient: class {
-            /** @param {any} command */
-            async send(command) {
-                invoked.push(command.input)
-                return answer
-            }
-        },
-        InvokeCommand: class {
-            /** @param {any} input */
-            constructor(input) {
-                this.input = input
-            }
-        },
-    })
+    class Command {
+        /** @param {any} input */
+        constructor(input) {
+            this.input = input
+        }
+    }
+    const sdk = async (/** @type {string} */ name) =>
+        name === '@aws-sdk/client-cloudformation'
+            ? {
+                  CloudFormationClient: class {
+                      async send() {
+                          if (stackStatus instanceof Error) throw stackStatus
+                          return { Stacks: [{ StackStatus: stackStatus }] }
+                      }
+                  },
+                  DescribeStacksCommand: Command,
+              }
+            : {
+                  LambdaClient: class {
+                      /** @param {any} command */
+                      async send(command) {
+                          invoked.push(command.input)
+                          return answer
+                      }
+                  },
+                  InvokeCommand: Command,
+              }
     return { sdk, invoked }
 }
 
@@ -68,6 +83,37 @@ describe("the migrate-before-server step's handler", () => {
             PhysicalResourceId: PHYSICAL_ID,
         })
         expect(invoked).toEqual([])
+    })
+
+    it('runs nothing while the stack rolls back, whatever the versions say', async () => {
+        const { sdk, invoked } = fakeSdk({}, 'UPDATE_ROLLBACK_IN_PROGRESS')
+        const event = {
+            RequestType: 'Update',
+            StackId: 'arn:aws:cloudformation:us-east-1:111111111111:stack/app/1',
+            ResourceProperties: { HandlerArn: ARN(4) },
+            OldResourceProperties: { HandlerArn: ARN(3) },
+        }
+        expect(await onEvent(event, { sdk })).toEqual({ PhysicalResourceId: PHYSICAL_ID })
+        expect(invoked).toEqual([])
+    })
+
+    it('runs a replaced Migrator, whose versions start again at 1, and runs where the status cannot be read', async () => {
+        const replaced = {
+            RequestType: 'Update',
+            StackId: 'arn:aws:cloudformation:us-east-1:111111111111:stack/app/1',
+            ResourceProperties: { HandlerArn: 'arn:aws:lambda:us-east-1:111111111111:function:app-Migrator2-XyZ:1' },
+            OldResourceProperties: { HandlerArn: ARN(9) },
+        }
+        expect(shouldMigrate(replaced)).toBe(true)
+        const { sdk, invoked } = fakeSdk({}, new Error('AccessDenied'))
+        await onEvent(replaced, { sdk })
+        expect(invoked).toHaveLength(1)
+    })
+
+    it("gives the deploy the Migrator's error type and message, never its stack trace", () => {
+        const payload = JSON.stringify({ errorType: 'Error', errorMessage: 'boom', trace: ['x'.repeat(5000)] })
+        expect(failureOf(payload)).toBe('Error: boom')
+        expect(failureOf('y'.repeat(5000))).toHaveLength(1000)
     })
 
     it('fails, failing the deploy, when the Migrator fails', async () => {

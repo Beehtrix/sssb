@@ -8,7 +8,8 @@ job meanwhile (D4).
 
 - **`scheduledTick.schedule`** takes an EventBridge `Schedule`, a rate or a cron, beside `every`, which stays (not
   both).
-- **`retries` only on a cron.**
+- **`retries` only on a cron, and with no extra rule on a rate:** Lambda's retries are the function's, so every rule's
+  ticks take them.
     - A tick on a rate is covered by the next one, and a retry could overlap it: the default stays `retryAttempts: 0`.
     - A daily tick that fails loses a day, so a cron schedule may take 1 or 2. These are Lambda's own retries of the
       asynchronous invocation, a minute and then two after the failure. EventBridge's own retries stay 0: they retry
@@ -35,8 +36,13 @@ job meanwhile (D4).
       deploy.
     - **The custom resource, rather than CDK's `triggers.Trigger`** (round 1 of the branch's review). A rollback is an
       update back to the old version, and the Trigger runs it. The older bundle then refuses the database it left ahead
-      of it, and the stack sticks in UPDATE_ROLLBACK_FAILED. The construct's handler runs nothing on an update to a
-      lower version, nor on a delete.
+      of it, and the stack sticks in UPDATE_ROLLBACK_FAILED. The construct's handler runs nothing while the stack's
+      status (read from CloudFormation, on this stack only) is a rollback, nor on a delete. Where the status cannot be
+      read, it runs nothing on an update to a lower version of the same function. A replaced Migrator's versions start
+      again at 1, so versions of two functions are never compared (round 2).
+    - **Its logs, the Provider's and the static-files copy's** go to log groups of the construct's own, with
+      `logRetention`, like the other functions'. The Migrator's failure reaches the deploy as its error type and message
+      only: a custom resource's response must fit CloudFormation's 4 KB.
     - **It waits for the whole cluster, writer included.** On a first deploy the cluster is complete before its
       writer exists.
     - **The server's function waits for it and for the static files.** The dependency is on the function alone: its
