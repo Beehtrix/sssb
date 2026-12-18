@@ -4,7 +4,7 @@ import { sql } from 'kysely'
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { CONTRACT_SSL, startContractServer, type ContractServer } from '../adapters/real/contract-postgres'
 import { createRealDb } from '../adapters/real/db'
-import { DEFAULT_DRAIN_MAX_ITEMS } from '../db/drain-budget'
+import { DEFAULT_ERASURE_REPLAY_MAX_ITEMS } from '../db/drain-budget'
 import { ERASURE_REPLAY_WINDOW_MS, PERSONAL_DATA_ERASE_DEADLINE_MS } from '../db/drain-budget'
 import type { DbPort } from '../ports/db'
 import type { StoragePort } from '../ports/storage'
@@ -148,7 +148,7 @@ describe('the replay after a restore, at size (contract, real Postgres)', () => 
                 port,
                 now,
                 { erasureLog: log, inventory: personalData, auth },
-                { maxItems: DEFAULT_DRAIN_MAX_ITEMS, deadline: started + WINDOW_MS },
+                { maxItems: DEFAULT_ERASURE_REPLAY_MAX_ITEMS, deadline: started + WINDOW_MS },
             )
             expect(result.failed).toBe(0)
             reopened += result.reopened

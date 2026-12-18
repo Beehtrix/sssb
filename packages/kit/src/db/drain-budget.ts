@@ -65,6 +65,14 @@ export interface TenantQueue<T> {
 /** The most due rows of each kind one tick starts, unless the caller says otherwise. */
 export const DEFAULT_DRAIN_MAX_ITEMS = 100
 
+/**
+ * The most erasure-log entries one tick's replay after a backup restore takes, unless the caller says otherwise
+ * (safeinsights/sssb#842). Higher than the other drains': the replay reopens its common case in batches of 25, one
+ * transaction each (`replayBatch`, ../server-lib/personal-data-replay.ts), a few milliseconds an entry, so its window
+ * bounds it long before 100 would, and a thousand erasures a restore undid would otherwise take ten ticks at the least.
+ */
+export const DEFAULT_ERASURE_REPLAY_MAX_ITEMS = 1_000
+
 /*
  * The default windows in which each drain may START work. They are sized to the server's 30-second limit (@sssb/cdk's
  * `SssbApp`, the server function's `timeout` in `packages/cdk/src/sssb-app.js` in SSSB's repository; the tick runs
