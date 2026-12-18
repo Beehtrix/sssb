@@ -12,6 +12,17 @@ import { slowerOnDev } from '../support/budgets'
  * finished, never in parallel with it.
  */
 
+// A reset keeps saved snapshots, and a world keeps only twenty: a local run shares the developer's world, so the
+// snapshot this file saves is deleted after it (a 404 when the test never got as far as saving it).
+test.afterAll(async ({ browser, baseURL }) => {
+    const context = await browser.newContext({ baseURL })
+    try {
+        await context.request.post('/api/simulator/snapshots/delete', { data: { name: 'demo-checkpoint' } })
+    } finally {
+        await context.close()
+    }
+})
+
 async function signInAs(page: Page, personId: string) {
     await page.goto('/en/signin')
     await page.getByTestId(`person-${personId}`).click()
