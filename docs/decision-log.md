@@ -17519,6 +17519,7 @@ framework.
   locale with the default; the framework's own en/es parity stays). `ProfileScreen` hides its language field whenever
   it is handed fewer than two locales, and the Simulator panel its language switch when `LOCALES` has one.
 - **Both apps register `['en', 'es']` with `en` explicitly**, so the generated app shows where the setting lives.
+
 ## SSSB's emails take the deployment's theme (2026-12-18, `fix/email-theme`)
 
 safeinsights/sssb#119, as rescoped on 2026-12-17: the invitation and notification emails, and the static demo's twins
