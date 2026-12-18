@@ -834,6 +834,61 @@ describe('the replay after a backup restore', () => {
         ])
     })
 
+    // Not a restore: the first pass of an erasure without an account wrote its own entry and then failed. Its retry
+    // (`found: 'log'`) still asks whether someone holds the address now, since rows written since are the holder's.
+    it('keeps asking on a retry of an erasure without an account that wrote its entry, and erases no new member’s rows', async () => {
+        const world = await restore(base)
+        const store = memoryStore()
+        // The entry is stored, and the write still answers an error: the run fails after its log step.
+        let failAfterPut = true
+        const storage: StoragePort = {
+            ...store.storage,
+            async put(key, body, contentType) {
+                await store.storage.put(key, body, contentType)
+                if (failAfterPut && key.startsWith(ERASURE_LOG_PREFIX)) {
+                    failAfterPut = false
+                    throw new Error('connection reset after the write')
+                }
+            },
+        }
+        const log = { storage, key: async () => KEY }
+        const { auth } = provider()
+        const members: Record<string, Membership[]> = {}
+        const withMembers = { ...auth, listMembers: async (slug: string) => members[slug] ?? [] }
+        const address = 'invitee-log@example.test'
+        const deps = depsOf(world, withMembers, log)
+        const { request } = await requestErasureWithoutAccount(deps, {
+            tenantId: harbor,
+            orgId: orgs['steward']!,
+            actor: OPERATOR,
+            emails: [address],
+            reason: 'invitee',
+            now: T0,
+        })
+        const end = at(personalData.policy.holdDays * DAY_MS)
+        expect(await runPersonalDataRequest(world.port, harbor, request.id, deps, end)).toMatchObject({
+            outcome: 'failed',
+            state: 'running',
+        })
+        expect([...store.objects.keys()].filter((key) => key.startsWith(ERASURE_LOG_PREFIX))).toHaveLength(1)
+
+        // A member of a team goes by the address now (the provider's lookup does not place them), and mails in.
+        members['depot'] = [{ id: 'fixture-joined', name: 'Joined', email: address, role: 'member', status: 'active' }]
+        await world.db
+            .insertInto('inbound_emails')
+            .values({ tenant_id: harbor, org_id: orgs['depot']!, from_email: address, to_email: 'desk@example.test' })
+            .execute()
+        const retry = new Date((await getPersonalDataRequest(world.port, harbor, request.id))!.nextRunAt!)
+        expect(await runPersonalDataRequest(world.port, harbor, request.id, deps, retry)).toEqual({
+            outcome: 'failed',
+            state: 'running',
+            code: 'subject',
+        })
+        expect(await world.db.selectFrom('inbound_emails').select('from_email').execute()).toEqual([
+            { from_email: address },
+        ])
+    })
+
     it('closes an entry whose person the restored database never held, and reads it no more', async () => {
         const original = await restore(base)
         const store = memoryStore()
