@@ -18,7 +18,13 @@ the limits; accept the range script; trial the second pass."
   SSSB's history holds no wide text. The first version decoded only the blobs git counts as binary and guessed the
   encoding from the first 1 KB; the Opus and Fable reviews got a secret past it seven ways (a `gitleaks:allow` comment,
   a `diff` attribute, a long CJK prefix, Cyrillic text without a byte-order mark, UTF-32, one blob also committed at a
-  skipped path, and a file name holding `\x01`), each now a case in `tests/tooling/gitleaks-allowlist.test.ts`. SSSB's
+  skipped path, and a file name holding `\x01`), each now a case in `tests/tooling/gitleaks-allowlist.test.ts`. A second Fable review then got four more past how `gitleaks dir` reads the scratch files, each now a case too: a
+  first run that reads as a file type (`MZ`, `%PDF`), which makes it skip the file (every scratch file now opens with
+  plain text longer than the 512 bytes it sniffs); a secret across the 100 KB at which it cuts a file (each scratch
+  file is now under 90 KB, a longer run cut with an overlap); a decoy END line, which deduplicating runs across lines
+  removed from a key (runs now keep their order); and a key wrapped in short lines, which the 8-character minimum
+  dropped (a line that is mostly wide text now keeps every run). The whole diff is still read into memory before it is
+  parsed (221 MB for SSSB's history), which a much larger history would outgrow; that is on safeinsights/sssb#902. SSSB's
   whole history takes the pass about 21 s. The range reaches the check through `$GITHUB_ENV` (`SCAN_RANGE`, which the
   range script prints as one token); `--range` takes only `HEAD` or `<commit id>..<commit id>`, so it can never carry a
   git option.

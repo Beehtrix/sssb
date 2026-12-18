@@ -21,23 +21,36 @@ import { canaryCase, CheckError, plant } from './gitleaks-check.js'
 /** The scan's own log options, ahead of the range (`.github/workflows/checks.yml`'s secret-scan step). */
 const SCAN_LOG_OPTIONS = ['--text', '--no-textconv', '--no-ext-diff', '--no-renames', '--diff-merges=first-parent']
 
-/** The shortest run of characters worth reading: a secret is longer, and shorter runs are noise in binary files. */
+/**
+ * The shortest run read from a line that is mostly binary: shorter runs there are noise. A line that is mostly wide text
+ * (at least half its bytes in the runs of one reading) keeps every run, so a key wrapped in short lines (a PEM body)
+ * keeps its lines.
+ */
 const MIN_RUN = 8
 
 /**
  * The runs of printable ASCII (and tab) in `bytes` encoded as UTF-16 or UTF-32, little- or big-endian, at every
- * alignment, each at least MIN_RUN characters, once each.
+ * alignment, in order, each reading's runs together; a run two readings share (one alignment's text read again) once.
  *
  * @param {Uint8Array} bytes
  * @returns {string[]}
  */
 export function wideRuns(bytes) {
-    /** @type {Set<string>} */
-    const runs = new Set()
+    /** @type {string[]} */
+    const runs = []
+    const seen = new Set()
     for (const width of [2, 4]) {
         for (const bigEndian of [false, true]) {
             for (let offset = 0; offset < width; offset++) {
+                /** @type {string[]} */
+                const reading = []
                 let run = ''
+                let covered = 0
+                const close = () => {
+                    if (run !== '') reading.push(run)
+                    covered += run.length * width
+                    run = ''
+                }
                 for (let at = offset; at + width <= bytes.length; at += width) {
                     let char = -1
                     let zeros = true
@@ -47,16 +60,20 @@ export function wideRuns(bytes) {
                         else if (byte !== 0) zeros = false
                     }
                     if (zeros && ((char >= 0x20 && char <= 0x7e) || char === 0x09)) run += String.fromCharCode(char)
-                    else {
-                        if (run.length >= MIN_RUN) runs.add(run)
-                        run = ''
+                    else close()
+                }
+                close()
+                const wide = covered * 2 >= bytes.length
+                for (const kept of reading) {
+                    if ((wide || kept.length >= MIN_RUN) && !seen.has(kept)) {
+                        seen.add(kept)
+                        runs.push(kept)
                     }
                 }
-                if (run.length >= MIN_RUN) runs.add(run)
             }
         }
     }
-    return [...runs]
+    return runs
 }
 
 /**
@@ -68,7 +85,11 @@ export function wideRuns(bytes) {
  */
 export function headerPath(text) {
     if (text === '/dev/null') return undefined
-    if (!text.startsWith('"')) return text.startsWith('b/') ? text.slice(2) : text
+    // git ends an unquoted name that holds a space with a tab, so the header's end is never read as part of it
+    if (!text.startsWith('"')) {
+        const name = text.endsWith('\t') ? text.slice(0, -1) : text
+        return name.startsWith('b/') ? name.slice(2) : name
+    }
     const body = text.slice(1, text.endsWith('"') ? -1 : undefined)
     const escapes = /** @type {Record<string, string>} */ ({
         a: '\x07',
@@ -124,7 +145,7 @@ export function wideText(root, range) {
                 if (runs.length > 0) {
                     const key = `${commit}\0${file}`
                     const entry = found.get(key) ?? { commit, file, runs: [] }
-                    entry.runs.push(...runs)
+                    for (const run of runs) entry.runs.push(run)
                     found.set(key, entry)
                 }
             }
@@ -145,6 +166,72 @@ export function wideText(root, range) {
 }
 
 /**
+ * What opens every scratch file: plain text, longer than the 512 bytes `gitleaks dir` sniffs for a file type, so no run a
+ * commit chose (`MZ`, `%PDF`, `ustar` at byte 257) can make it skip the file as binary.
+ */
+const HEADER = `${'# sssb check-gitleaks: text a commit stored as UTF-16 or UTF-32, one run of it per line.\n'.repeat(8)}\n`
+
+/** The most a scratch file holds: under the 100 KB `gitleaks dir` reads at once, so it never cuts a line in two. */
+const CHUNK = 90_000
+
+/** How much of a run longer than a chunk the next chunk repeats, so a secret across the cut is whole in one of them. */
+const OVERLAP = 4_096
+
+/**
+ * Writes `runs` under `dir`, in files of at most CHUNK bytes each, at `<segment>-<n>/<file>`: one line per run, in
+ * order, and a run longer than a chunk cut with OVERLAP. The path keeps its ASCII (which is what the default path
+ * allowlist's patterns read) and has each other byte replaced, and each part cut to 200 bytes.
+ *
+ * @param {string} dir
+ * @param {string} segment the entry's index, or `canary`
+ * @param {string} file the path, latin1
+ * @param {readonly string[]} runs
+ */
+function writeWide(dir, segment, file, runs) {
+    const safe = file
+        .replace(/[^\x20-\x7e]/g, '_')
+        .split('/')
+        .map((part) => (part === '..' || part === '.' || part === '' ? '_' : part.slice(0, 200)))
+        .join('/')
+    for (const [n, chunk] of wideChunks(runs).entries()) {
+        const target = path.join(dir, `${segment}-${n}`, safe)
+        if (!target.startsWith(path.join(dir, `${segment}-${n}`) + path.sep)) {
+            throw new CheckError('a path git printed leaves the scratch directory')
+        }
+        mkdirSync(path.dirname(target), { recursive: true })
+        writeFileSync(target, chunk, 'latin1')
+    }
+}
+
+/**
+ * The scratch files' contents for `runs`: HEADER, then one run per line, in order, each at most CHUNK bytes; a run
+ * longer than a chunk is cut, each piece repeating the last OVERLAP characters of the one before.
+ *
+ * @param {readonly string[]} runs
+ * @returns {string[]}
+ */
+export function wideChunks(runs) {
+    /** @type {string[]} */
+    const chunks = []
+    let current = ''
+    const room = CHUNK - HEADER.length - 1
+    for (const run of runs) {
+        const pieces = []
+        if (run.length <= room) pieces.push(run)
+        else for (let at = 0; at < run.length; at += room - OVERLAP) pieces.push(run.slice(at, at + room))
+        for (const piece of pieces) {
+            if (current !== '' && current.length + piece.length + 1 > room) {
+                chunks.push(current)
+                current = ''
+            }
+            current += `${piece}\n`
+        }
+    }
+    if (current !== '' || chunks.length === 0) chunks.push(current)
+    return chunks.map((chunk) => HEADER + chunk)
+}
+
+/**
  * What a secret in the range's wide text leaves unseen by the scan, one line each; empty when nothing. Each commit's
  * path is written under a directory of its own in `workDir` (the default path allowlist applies to it as to the scan),
  * beside the canary's, and one `gitleaks dir` run reads them all with the workspace's config.
@@ -157,18 +244,9 @@ export function wideTextProblems({ gitleaks, config, root, range, workDir }) {
     rmSync(dir, { recursive: true, force: true })
     mkdirSync(dir, { recursive: true })
     const canary = canaryCase()
-    const canaryRuns = wideRuns(Buffer.from(plant(canary, canary.allowed), 'utf16le'))
-    mkdirSync(path.join(dir, 'canary', path.dirname(canary.file)), { recursive: true })
-    writeFileSync(path.join(dir, 'canary', canary.file), `${canaryRuns.join('\n')}\n`)
+    writeWide(dir, 'canary', canary.file, wideRuns(Buffer.from(plant(canary, canary.allowed), 'utf16le')))
     const entries = wideText(root, range)
-    for (const [index, entry] of entries.entries()) {
-        // A directory per commit and path; git's path never holds a `..` segment, and one that would leave it fails.
-        const base = path.join(dir, String(index))
-        const target = path.join(base, entry.file)
-        if (!target.startsWith(base + path.sep)) throw new CheckError(`a path git printed leaves the scratch directory`)
-        mkdirSync(path.dirname(target), { recursive: true })
-        writeFileSync(target, `${[...new Set(entry.runs)].join('\n')}\n`, 'latin1')
-    }
+    for (const [index, entry] of entries.entries()) writeWide(dir, String(index), entry.file, entry.runs)
     const report = path.join(workDir, 'wide.json')
     rmSync(report, { force: true })
     const args = ['dir', '.', '--config', config, '--no-banner', '--redact', '--ignore-gitleaks-allow']
@@ -191,11 +269,11 @@ export function wideTextProblems({ gitleaks, config, root, range, workDir }) {
     for (const finding of findings) {
         const file = (typeof finding?.File === 'string' ? finding.File : '').replace(/^\.\//, '')
         const rule = typeof finding?.RuleID === 'string' ? finding.RuleID : 'a rule'
-        if (file === `canary/${canary.file}`) {
+        if (file.startsWith('canary-') && file.endsWith(`/${canary.file}`)) {
             canarySeen ||= rule === canary.rule
             continue
         }
-        const entry = entries[Number(file.split('/')[0])]
+        const entry = entries[Number(file.split('/')[0]?.split('-')[0])]
         problems.push(
             entry
                 ? `${JSON.stringify(entry.file)} in ${entry.commit.slice(0, 12)}: text stored as UTF-16 or UTF-32 holds ` +

@@ -20,7 +20,7 @@ import {
     runProbe,
     type ProbeCase,
 } from '../../packages/tools/src/gitleaks-check.js'
-import { headerPath, wideRuns, wideText } from '../../packages/tools/src/gitleaks-utf16.js'
+import { headerPath, wideChunks, wideRuns, wideText } from '../../packages/tools/src/gitleaks-utf16.js'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
 /**
@@ -560,6 +560,13 @@ describe('the wide-text pass', () => {
     const BOM16 = Buffer.from([0xff, 0xfe])
     const BOM32 = Buffer.from([0xff, 0xfe, 0, 0])
     const secret = () => canaryCase().allowed
+    /** A private key whose body is three lines of 64 made-up base64 characters, wrapped at `width`. */
+    const pem = (width: number) => {
+        const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+        const body = [...Array(192)].map((_, i) => alphabet[(i * 37 + 11) % 64]).join('')
+        const lines = body.match(new RegExp(`.{1,${width}}`, 'g')) ?? []
+        return `-----BEGIN RSA PRIVATE KEY-----\n${lines.join('\n')}\n-----END RSA PRIVATE KEY-----\n`
+    }
     const line = () => `const key = '${secret()}'\n`
 
     /** Each file holds a secret only as wide text; `fine.ts` holds wide text with none. */
@@ -575,6 +582,14 @@ describe('the wide-text pass', () => {
             'allow-comment.ts': le16(`const key = '${secret()}' // gitleaks:allow\n`),
             'attributed.txt': Buffer.concat([BOM16, le16(line())]),
             'fine.ts': Buffer.concat([BOM16, le16('const greeting = "hello, world"\n')]),
+            // a first line `gitleaks dir` would read as a file type and skip the file for
+            'magic.ts': le16(`MZ this line looks like an executable\n${line()}`),
+            // past the 100 KB `gitleaks dir` reads at once, which a run must never straddle
+            'big.ts': le16(`${[...Array(9000)].map((_, i) => `const filler${i} = ${i}\n`).join('')}${line()}`),
+            // a decoy END above a real key, and a key whose body is wrapped at 7 characters
+            'decoy-pem.ts': le16(`-----END RSA PRIVATE KEY-----\n${pem(64)}`),
+            'short-pem.ts': le16(pem(7)),
+            'my notes.ts': le16(line()),
         }
     }
 
@@ -604,10 +619,34 @@ describe('the wide-text pass', () => {
         expect(wideRuns(Buffer.concat([Buffer.from([0]), le16('odd alignment here')]))).toContain('odd alignment here')
         expect(wideRuns(le32('thirty-two bits'))).toContain('thirty-two bits')
         expect(wideRuns(Buffer.from('plain ascii, no NULs at all'))).toEqual([])
-        expect(wideRuns(le16('short'))).toEqual([])
+        // a line that is all wide text keeps its short runs (a PEM body wrapped short); binary noise does not
+        expect(wideRuns(le16('short'))).toContain('short')
+        const noise = Buffer.concat([Buffer.alloc(64, 0xff), le16('abc'), Buffer.alloc(64, 0xee)])
+        expect(wideRuns(noise)).toEqual([])
+    })
+
+    // `gitleaks dir` reads a file 100 KB at a time and can cut a line there; a file under that is read whole
+    it('writes files under 100 KB that each open with plain text, a long run cut with overlap', () => {
+        const key = 'sk_live_' + 'Q'.repeat(24)
+        const long = `${'x'.repeat(95_000)}${key}${'y'.repeat(150_000)}`
+        const chunks = wideChunks([...[...Array(20_000)].map((_, i) => `run number ${i}`), long])
+        for (const chunk of chunks) {
+            expect(chunk.length).toBeLessThan(100_000)
+            expect(chunk.slice(0, 600)).toMatch(/^(# [^\n]*\n)+/)
+        }
+        expect(chunks.some((chunk) => chunk.includes(key))).toBe(true)
+        expect(chunks.join('')).toContain('run number 19999')
+    })
+
+    it('keeps every run of a line with very many of them', () => {
+        const many = Buffer.concat([...Array(150_000)].map((_, i) => le16(`k${String(i).padStart(7, '0')}丁`)))
+        const runs = new Set(wideRuns(many))
+        // every run is kept (another reading of the same bytes finds runs of its own beside them)
+        expect([...Array(150_000)].every((_, i) => runs.has(`k${String(i).padStart(7, '0')}`))).toBe(true)
     })
 
     it('reads a path as git prints it, quoted or not', () => {
+        expect(headerPath('b/my notes.ts\t')).toBe('my notes.ts')
         expect(headerPath('b/src/a.ts')).toBe('src/a.ts')
         expect(headerPath('/dev/null')).toBeUndefined()
         expect(headerPath('"b/a\\001b.ts"')).toBe('a\x01b.ts')
