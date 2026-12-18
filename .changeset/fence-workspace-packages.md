@@ -1,4 +1,5 @@
 ---
+'@sssb/kit': minor
 '@sssb/eslint-plugin': minor
 '@sssb/tools': minor
 '@sssb/create': minor
@@ -33,21 +34,23 @@ with no SSSB fence, so it could read `process.env`, take the raw db handle or im
 
 **To adopt.** If your workspace has packages beside its apps, SSSB's reusable workflow fails `lint-typecheck-unit` on
 this release until your root config fences them. Add the plugin to the root's devDependencies, at the version your apps
-take:
+take (every `@sssb` package shares one version, so `<version>` is your apps' `@sssb/kit`'s):
 
 ```sh
-pnpm add -D -w @sssb/eslint-plugin
+pnpm add -D -w @sssb/eslint-plugin@<version>
 ```
 
-Then compose the preset last in the root's `eslint.config.mjs`, over each directory that holds packages:
+Then compose the preset in the root's `eslint.config.mjs`, over each directory that holds packages, and put your own
+blocks after it (`sssb check-fences --packages` fails one that switches a fence off):
 
 ```js
 import { join } from 'node:path'
 import sssb from '@sssb/eslint-plugin'
 
 export default [
-    // ...your root's blocks
+    // ...your root's own configs (ignores, recommended sets)
     ...(await sssb.configs.package({ root: join(import.meta.dirname, 'packages/*') })),
+    // ...your own blocks for packages/*
 ]
 ```
 

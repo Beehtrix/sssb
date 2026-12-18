@@ -566,7 +566,9 @@ describe('eraseWithoutAccountPOST', () => {
         ['no reason', { email: 'outside@example.test' }],
         ['a reason not on the list', { email: 'outside@example.test', reason: 'because' }],
         ['nothing to erase by', { reason: 'other' }],
-        ['an id instead of an address', { userId: 'fixture-gone', reason: 'account-deleted' }],
+        ['an id instead of an address', { userId: 'fixture-gone', reason: 'other' }],
+        // Until an erasure by the old id exists (safeinsights/sssb#804): by address alone it would leave what the id keys.
+        ['an account deleted at the provider', { email: 'outside@example.test', reason: 'account-deleted' }],
         ['an address that is not one', { email: 'outside', reason: 'other' }],
         ['an address with a space in it', { email: 'a@b c', reason: 'other' }],
     ])('answers 400 to %s, and opens nothing', async (_n, body) => {
