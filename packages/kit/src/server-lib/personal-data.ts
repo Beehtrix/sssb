@@ -1861,11 +1861,12 @@ export async function runPersonalDataRequest(
         const orgSlugs = (await tenantOrgs(db, tenantId)).map((org) => org.slug)
         if (!replayed) {
             // Off the tenant's teams the person is in, asked of the provider once (not a membership list per team of
-            // the tenant); then every invitation to each address the provider places with them (`revocable`: not one
-            // the log alone kept), a call per address and team (each call lists one team's invitations, so a tenant
-            // of many teams cannot carry a call far past the deadline), a few at once; the deadline checked before
-            // each call, none cut short. Clerk's adapter looks each team's id up by its slug in every call: as many
-            // lookups as when one call took every team, so nothing is cached across calls.
+            // the tenant), then those few teams' bindings checked by the configured port (safeinsights/sssb#839); then
+            // every invitation to each address the provider places with them (`revocable`: not one the log alone
+            // kept), a call per address and team (each call lists one team's invitations, so a tenant of many teams
+            // cannot carry a call far past the deadline), a few at once; the deadline checked before each call, none
+            // cut short. Each call reads its team's row for the binding check, and Clerk's adapter looks the team's id
+            // up by its slug in it: as many lookups as when one call took every team.
             const theirs = noAccount ? [] : await deps.auth.memberOrgs(tenantSlug, userId, orgSlugs)
             beforeDeadline()
             if (theirs.length > 0) {

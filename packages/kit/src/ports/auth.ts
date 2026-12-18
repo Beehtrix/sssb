@@ -392,14 +392,17 @@ export interface AuthPort {
      * case-insensitively; an org the provider does not have is skipped. Returns how many it revoked. Under a fixed org
      * source there are no invitations: 0. SSSB's configured port acts only on an org whose row in `tenantSlug` is bound
      * to the provider organization holding its slug (safeinsights/sssb#839), so the revocation never reaches another
-     * tenant's team of the same slug; without `tenantSlug`, under a multi tenancy, a slug two tenants hold is skipped.
+     * tenant's team of the same slug. A slug whose row in the tenant is unbound, or bound to another organization, is
+     * skipped, and without `tenantSlug`, under a multi tenancy, so is a slug two tenants hold.
      */
     revokeInvites(email: string, orgSlugs: readonly string[], tenantSlug?: string): Promise<number>
     /**
      * Which of `orgSlugs` (the tenant's orgs, as for `revokeInvites`) the account belongs to, in their order: what an
      * erasure takes the person off (`removeFromOrgs`), asked of the provider once rather than once per org of the
      * tenant. Confined as `removeFromOrgs` is: none for an account that claims another tenant, and none under a fixed
-     * org source.
+     * org source. SSSB's configured port answers only the teams whose rows are bound to the provider organization
+     * holding the slug (safeinsights/sssb#839), and `removeFromOrgs` and `deleteAccount` act the same way: a team it
+     * leaves out counts as outside the tenant, so `deleteAccount` keeps an account that belongs to it.
      */
     memberOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<string[]>
     /**

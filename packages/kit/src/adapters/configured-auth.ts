@@ -127,7 +127,9 @@ function normalEmail(email: string): string {
  * `memberOrgs` none.
  *
  * **`removeFromOrgs` and `memberOrgs` are confined by the orgs they are given**, the tenant's own, so they also reach
- * an account that claims no tenant (an invitee whose claim was never written), never one that claims another.
+ * an account that claims no tenant (an invitee whose claim was never written), never one that claims another. The
+ * configured port hands these methods only the tenant's teams bound to the provider's organizations (`boundSlugs` in
+ * `configuredAuth`, safeinsights/sssb#839).
  *
  * **`accountErasure`.** `delete` deletes the account, unless it belongs to an org outside the tenant's, which deleting it
  * would take from that org too, or (a fixed org source) its claim does not name the tenant, which on a shared instance
@@ -505,7 +507,8 @@ export function configuredAuth(
     /**
      * Of `orgSlugs`, in their order, those whose org row in `scope` is bound to the provider organization holding the
      * slug now (safeinsights/sssb#839): what a personal-data request's provider operations may act on. The rows are read
-     * once, then the provider once per slug with a bound row, one after another. A slug the tenant holds unbound (a twin
+     * once per call, then the provider once per slug with a bound row, one after another: callers hand it a few slugs (the
+     * person's own teams, or one team per revocation), never every team of the tenant. A slug the tenant holds unbound (a twin
      * of another tenant's team, which the provider organization stands for) is left out, so an erasure in one tenant
      * never revokes, removes or deletes through another tenant's team.
      */
@@ -536,11 +539,12 @@ export function configuredAuth(
         tenantSlug: string,
         userId: string,
         orgSlugs: readonly string[],
+        say: boolean,
     ): Promise<{ bound: string[]; unbound: string[] }> => {
         const theirs = await methods.memberOrgs(tenantSlug, userId, orgSlugs)
         const bound = await boundSlugs(theirs, scopeOf({ tenantSlug }))
         const unbound = theirs.filter((slug) => !bound.includes(slug))
-        for (const slug of unbound) {
+        for (const slug of say ? unbound : []) {
             console.warn(
                 `SSSB personal data: an erasure in tenant ${tenantSlug} leaves a membership of team ${slug} at the ` +
                     'identity provider, whose organization its row is not bound to (safeinsights/sssb#839)',
@@ -568,12 +572,13 @@ export function configuredAuth(
                   removeFromOrgs: async (tenantSlug, userId, orgSlugs) =>
                       methods.removeFromOrgs(tenantSlug, userId, await boundSlugs(orgSlugs, scopeOf({ tenantSlug }))),
                   memberOrgs: async (tenantSlug, userId, orgSlugs) =>
-                      (await membershipsOf(methods, tenantSlug, userId, orgSlugs)).bound,
+                      (await membershipsOf(methods, tenantSlug, userId, orgSlugs, true)).bound,
                   // A team the account belongs to whose row is unbound counts as outside the tenant: membership there
                   // keeps the account, never deletes it. The tenant's teams it does not belong to stay in the list, so the
                   // remembered team is cleared as before.
                   deleteAccount: async (tenantSlug, userId, orgSlugs) => {
-                      const { unbound } = await membershipsOf(methods, tenantSlug, userId, orgSlugs)
+                      // Said once, by step 3's `memberOrgs`, not again here.
+                      const { unbound } = await membershipsOf(methods, tenantSlug, userId, orgSlugs, false)
                       return methods.deleteAccount(
                           tenantSlug,
                           userId,

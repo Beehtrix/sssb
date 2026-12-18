@@ -17881,6 +17881,10 @@ account it should have kept.
       would remove the person from, and revoke their invitations in, an organization nobody has shown is the tenant's,
       and `deleteAccount` would read another product's membership as the tenant's and delete an account that product's
       people hold.
+- **Left as it is:** `deleteAccount` asks the provider for the account's teams twice (the port's check, then the
+  adapter's own decision), a call more on each erasure's step 6, and a team the person joins between the two reads
+  is counted as before the change. Closing it needs the adapter's decision to take the port's list, which the port's
+  shape does not carry.
 - **Left as it is:** Clerk's adapter checks the binding against an organization id it remembers for 10 s, then acts on
   the slug looked up afresh. Acting on another tenant's team would need that slug's organization deleted, recreated and
   rebound within those seconds, and nothing an operator controls brings that about.
