@@ -5,8 +5,10 @@ import { usePathname, useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
 import { AppFrame } from '@/components/app-frame'
+import { AppMenuItems } from '@/components/app-menu-items'
 import { AppNav } from '@/components/app-nav'
 import { OrgSwitcher, type SwitcherOrg } from '@sssb/kit/components/auth/org-switcher'
+import { FrameControlsProvider } from '@sssb/kit/components/frame-controls'
 import { UserMenu, type MenuUser } from '@sssb/kit/components/auth/user-menu'
 import {
     NotificationBell,
@@ -62,49 +64,56 @@ export function FrameGlue({
 
     const nav = <AppNav showPersonalData={operator} hrefFor={(target) => `/${locale}/${target}`} />
 
+    // The app's own user-menu entries and the touch size, for SSSB's menu (the real one the server built included) and
+    // the bell: given around the frame, since the server writes its menu's props, and cannot write the nav's hrefFor.
     return (
-        <AppFrame
-            appName={t('appName')}
-            homeHref={`/${locale}/dashboard`}
-            // The kit hands back the address it was given; typed routes cannot know it is one of the app's.
-            onHome={(href) => router.push(href as Route)}
-            tenantName={tenantName}
-            nav={nav}
-            bell={<NotificationBell {...feed} hrefFor={(item) => notificationHref(item, locale)} />}
-            orgSwitcher={
-                <OrgSwitcher
-                    orgs={orgs}
-                    activeSlug={activeSlug}
-                    onSwitch={(orgSlug) => {
-                        void fetch('/api/auth/org', {
-                            method: 'POST',
-                            headers: { 'content-type': 'application/json' },
-                            body: JSON.stringify({ orgSlug }),
-                        }).then((response) => {
-                            if (response.ok) window.location.reload()
-                        })
-                    }}
-                />
-            }
-            userMenu={
-                userMenu ?? (
-                    <UserMenu
-                        user={user}
-                        onProfile={() => window.location.assign(`/${locale}/profile`)}
-                        onSecurity={() => window.location.assign(`/${locale}/security`)}
-                        onSignOut={() => {
-                            void fetch('/api/auth/signout', {
+        <FrameControlsProvider
+            userMenuItems={<AppMenuItems hrefFor={(target) => `/${locale}/${target}`} />}
+            size="touch"
+        >
+            <AppFrame
+                appName={t('appName')}
+                homeHref={`/${locale}/dashboard`}
+                // The kit hands back the address it was given; typed routes cannot know it is one of the app's.
+                onHome={(href) => router.push(href as Route)}
+                tenantName={tenantName}
+                nav={nav}
+                bell={<NotificationBell {...feed} hrefFor={(item) => notificationHref(item, locale)} />}
+                orgSwitcher={
+                    <OrgSwitcher
+                        orgs={orgs}
+                        activeSlug={activeSlug}
+                        onSwitch={(orgSlug) => {
+                            void fetch('/api/auth/org', {
                                 method: 'POST',
                                 headers: { 'content-type': 'application/json' },
+                                body: JSON.stringify({ orgSlug }),
                             }).then((response) => {
-                                if (response.ok) window.location.assign(`/${locale}`)
+                                if (response.ok) window.location.reload()
                             })
                         }}
                     />
-                )
-            }
-        >
-            {children}
-        </AppFrame>
+                }
+                userMenu={
+                    userMenu ?? (
+                        <UserMenu
+                            user={user}
+                            onProfile={() => window.location.assign(`/${locale}/profile`)}
+                            onSecurity={() => window.location.assign(`/${locale}/security`)}
+                            onSignOut={() => {
+                                void fetch('/api/auth/signout', {
+                                    method: 'POST',
+                                    headers: { 'content-type': 'application/json' },
+                                }).then((response) => {
+                                    if (response.ok) window.location.assign(`/${locale}`)
+                                })
+                            }}
+                        />
+                    )
+                }
+            >
+                {children}
+            </AppFrame>
+        </FrameControlsProvider>
     )
 }
