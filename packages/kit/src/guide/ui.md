@@ -82,3 +82,9 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   wherever you render `SignInScreen`, `AcceptInviteScreen`, `AcceptInviteShell` or `AcceptInvitationPage`, in every branch of the page, and to
   `DemoShell` in your static demo. Make it a `'use client'` component, since a page
   may render one without authorizing, with its copy and accessible names from your catalog. Nothing renders without it.
+- Client glue calls the app's routes through `useKitFetch()` (`@sssb/kit/components/kit-fetch`) in place of `fetch`,
+  and the frame glue renders its `WakingNotice` once. A 503 `database-unavailable` (a paused database resuming) is asked
+  again after its `Retry-After`, for up to 70 seconds, with the notice after 3: a GET or HEAD by itself, a write only
+  when the call says `{ repeatable: true }`, since a write that answered 503 may have happened. A 401 sends the person
+  to the security page (`second-factor-required`) or to sign in (any other), with `returnTo`. Every other answer, the
+  last 503 included, comes back to the caller as `fetch`'s would.

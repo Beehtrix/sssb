@@ -260,13 +260,14 @@ index f20afc2b..7e96bb76 100644
  /**
   * The app's catalog for one locale. Framework code (the next-intl request config, the parity tests)
 diff --git a/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx b/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
-index e8e99546..874f935a 100644
+index 7c140b5d..874f935a 100644
 --- a/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
 +++ b/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
-@@ -1,80 +1,7 @@
+@@ -1,89 +1,7 @@
  'use client'
  
 -import { useEffect, useRef, useState } from 'react'
+-import { useKitFetch } from '@sssb/kit/components/kit-fetch'
  import { DashboardScreen, type DashboardUser } from '@/components/dashboard-screen'
 -import { ItemsCard, type Item } from '@/components/items-card'
  
@@ -281,9 +282,14 @@ index e8e99546..874f935a 100644
 -}
 -
 -/** One page of items; no cursor is the first page. Null when the request failed, so a flaky network is a page that does not grow, not an unhandled rejection. */
--async function fetchItemsPage(after: string | null): Promise<{ items: Item[]; nextCursor: string | null } | null> {
+-async function fetchItemsPage(
+-    fetchJson: (input: string) => Promise<Response>,
+-    after: string | null,
+-): Promise<{ items: Item[]; nextCursor: string | null } | null> {
 -    try {
--        const response = await fetch(after === null ? '/api/items' : `/api/items?cursor=${encodeURIComponent(after)}`)
+-        const response = await fetchJson(
+-            after === null ? '/api/items' : `/api/items?cursor=${encodeURIComponent(after)}`,
+-        )
 -        return response.ok ? ((await response.json()) as { items: Item[]; nextCursor: string | null }) : null
 -    } catch {
 -        return null
@@ -291,6 +297,8 @@ index e8e99546..874f935a 100644
 -}
 -
 -export function DashboardGlue({ user, canCreateItem }: { user: DashboardUser; canCreateItem: boolean }) {
+-    // `fetch` that rides out a waking database and sends a refused session to sign in (`@sssb/kit/components/kit-fetch`).
+-    const fetchJson = useKitFetch()
 -    const [items, setItems] = useState<Item[]>([])
 -    // The cursor for the NEXT page, or null at the end. The glue owns fetching; the card stays a plain list.
 -    const [cursor, setCursor] = useState<string | null>(null)
@@ -300,16 +308,16 @@ index e8e99546..874f935a 100644
 -    useEffect(() => {
 -        // Sets state only once the response lands — the legitimate "sync with an external system"
 -        // case, so the react-hooks set-state-in-effect rule does not fire here.
--        void fetchItemsPage(null).then((page) => {
+-        void fetchItemsPage(fetchJson, null).then((page) => {
 -            if (!page) return
 -            setItems(withAdded(page.items, added.current))
 -            setCursor(page.nextCursor)
 -        })
--    }, [])
+-    }, [fetchJson])
 -
 -    /** "Show older items" APPENDS the next page, so what the reader has scrolled past stays put. */
 -    async function loadMore() {
--        const page = await fetchItemsPage(cursor)
+-        const page = await fetchItemsPage(fetchJson, cursor)
 -        if (!page) return
 -        // A row added on this page can come round again on an older page when many newer rows were written before the
 -        // first page was read, so a row already shown is not appended twice.
@@ -328,7 +336,8 @@ index e8e99546..874f935a 100644
 -                hasMore={cursor !== null}
 -                onLoadMore={loadMore}
 -                onAdd={async (title) => {
--                    const response = await fetch('/api/items', {
+-                    // A write is not asked again after a 503: the item may have been added.
+-                    const response = await fetchJson('/api/items', {
 -                        method: 'POST',
 -                        headers: { 'content-type': 'application/json' },
 -                        body: JSON.stringify({ title }),
