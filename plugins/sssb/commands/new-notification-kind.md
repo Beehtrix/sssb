@@ -15,7 +15,9 @@ register:
 
 1. **Register** in `src/app-config/notifications.ts`: add the kind to `appNotificationKinds` (`<entity>.<event>`
    naming), its payload shape to `AppNotificationPayloadMap` (small + jsonb-serializable), and its copy to
-   `appNotificationCopy` (composed from payload fields). The keys it returns resolve in the APP catalog's
+   `appNotificationCopy` (composed from payload fields; an app with no kinds yet has no such export, so write it,
+   typed `AppNotificationCopy` from `@sssb/kit/core/notifications`, with a `switch` over the kind: the build requires
+   it once a kind is registered). The keys it returns resolve in the APP catalog's
    `appNotifications` namespace (`notificationCopy` stamps the namespace, so app copy never goes near SSSB's
    catalog). Add the keys to BOTH `messages/en.json` and `messages/es.json`, and list the namespace in
    `APP_NAMESPACES` (`src/app-config/messages.ts`) if it is not there yet. The conformance suite's

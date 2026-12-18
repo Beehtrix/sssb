@@ -1424,3 +1424,17 @@ written for any app; the demonstration app's developer-facing sign-in subtitle i
 every app would have to wire and every load site to read, where the app's catalog already reaches each one. Copy as
 screen props (a `subtitle` prop on `SignInScreen`): it reaches one screen and leaves every other framework string,
 the emails' included, fixed.
+
+## Addendum (2026-12-17): `appNotificationCopy` is optional where no kind is registered
+
+The 2026-07-31 exception ("`appNotificationCopy` must exist even for an app registering zero kinds") and the 2026-11-18
+addendum's last sentence no longer hold (safeinsights/sssb#115). The framework reads the copy through the seam's
+namespace, as it reads `notificationChannels` and `notificationEmailHtml`, so an app that registers no notification
+kinds exports no copy function, and every seam module's empty registration is its whole off switch.
+
+What the named import gave, the build still gives where it matters. The kit assigns the seam to a type that depends on
+the app's kinds (`NotificationsSeamCopy`, `@sssb/kit/core/notifications`): with no kinds the export is optional, and
+with one it is required and must take the app's kinds and payloads (`AppNotificationCopy`). An app that registers a
+kind and forgets its copy fails to build, the error naming the missing export. A seam no type checker saw (an untyped
+one, a test's mock) is told the same when the kind's copy is first asked for. The app's own copy function keeps its own
+exhaustive `switch`, which is where its kinds are checked one by one.

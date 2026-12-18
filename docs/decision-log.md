@@ -16971,6 +16971,108 @@ refused an org…`, once per tenant or id, at most 100 of each per process; only
   `int-p2-noise`. The `release-dry-run` jobs on that PR are its first rehearsal of 0.30.0. They are not required
   checks, so read them before approving.
 
+## An app with no notification kinds exports no copy function (2026-12-17, `fix/optional-notification-copy`)
+
+safeinsights/sssb#115. `appNotificationCopy` was the one seam export an empty registration still had to write: the
+framework imported it by name and called it from `copyKeys`'s `default:`, so the starter carried a function whose
+parameters were both `never`. The 2026-11-18 entry deferred this half because a named import has no "absent" form a
+type checker accepts.
+
+- **Read through the namespace, required by a type.** `core/notifications.ts` no longer imports the copy by name: it
+  reads it from the seam's namespace behind an `in` guard (as `notificationEmailHtml` is read, so a test's mock without
+  it does not throw), and assigns the namespace to `NotificationsSeamCopy`, which makes the export optional when
+  `AppNotificationKind` is `never` and required, typed `AppNotificationCopy`, otherwise. Seen to fail: with the
+  fixture's copy renamed away, `tsc -p packages/kit/tsconfig.strict.json` reports at the assignment that the property
+  `appNotificationCopy` is missing but required. The type carries `appNotificationKinds` too, since TypeScript refuses
+  to assign a module to a type whose properties are all optional.
+    - **Coverage of the kinds is checked on the parameter list as a tuple** (review round 1, Opus, LOW): assigning the
+      copy to `AppNotificationCopy` compares parameters bivariantly where an adopter compiles the kit with
+      `strictFunctionTypes` off (allowed beside `strict`), so a copy for fewer kinds than the seam registers passed,
+      where the named import's direct call had refused it under every option. `NotificationsSeamCopyCoversKinds` asks
+      that `[AppNotificationKind, AppNotificationPayloadMap[AppNotificationKind]]` extend the copy's `Parameters`, which
+      tuple assignability checks one way. Seen to fail: with the fixture given a second kind and a copy typed for the
+      first only, `tsc -p packages/kit/tsconfig.strict.json --strictFunctionTypes false` reports the copy, naming the
+      rule in the error. The review also compiled the seam under `exactOptionalPropertyTypes` off,
+      `verbatimModuleSyntax` and `isolatedModules`, with `export const`, a re-export under the name, and a generic copy,
+      all as expected.
+    - Rejected: a default copy the framework falls back to for an app kind with none (the issue's first sketch). It
+      would let an app with kinds forget its copy and render raw keys, which the conformance suite's
+      `notification-copy` check would then be the only thing to catch.
+    - Rejected: dropping the type check and relying on the runtime error alone. A forgotten copy should fail the build,
+      as the named import made it fail before.
+- **The runtime guard stays.** A seam no type checker saw that registers a kind and no copy throws, naming the kind and
+  the export, when the kind's copy is asked for.
+- **The starter** drops the function and its comment's "rough edge"; its header says the copy comes with the first kind.
+  `sssb remove-items`' diffs do not touch the file, and its prose names nothing of this repository's.
+- **Changeset:** Kind `scaffold`, Action `optional`, a `patch` naming `@sssb/kit` and `@sssb/create` (the plugin's
+  `/sssb:new-notification-kind` changed, which ships through the generator's pin). An existing app's placeholder still
+  type-checks: a function of `never` parameters is assignable to `AppNotificationCopy` when the app has no kinds.
+
+## A step-up refuses a session older than a second factor on the account (2026-12-17, `fix/stale-session-step-up`)
+
+safeinsights/sssb#806: someone holding a stolen session of a person whose only factor is a phone could add their own
+authenticator app through Clerk's Frontend API (`createTOTP`, `verifyTOTP`), skipping SSSB's security page, and pass
+every step-up with codes from it. Whether Clerk's own reverification stops that on a stale session has not been observed
+(cutover row `auth-second-factor`). The maintainer decided on 2026-12-17 to build the guard hermetically and fail
+closed, without waiting for that observation.
+
+- **Every second factor, not only the app.** The first build watched `totpEnabled` alone. The review's first round pointed
+  out the same thief adding their own phone, reserving it for second factor and passing the session's check by text: the
+  session token's `fva` says how long ago a factor was passed, not which. So the record is the set of factors Clerk
+  reports (`totp`, `backup`, and `phone:<id>` for each number reserved for second factor, by Clerk's id for it), and a
+  step-up refuses a predating session whatever its factors, a phone-only one included.
+- **Where it is kept: the account's private metadata in Clerk**, `sssbSecondFactorsSeen: { at, factors }`, written by
+  the real adapter when it reads an account whose factors are not the record's. A factor the record lacks sets `at` to
+  now; one the record has and the account no longer does is dropped and keeps `at`, so the same kind added later is new
+  again; no factor at all clears the record. `factors` is one comma-joined string, since Clerk deep-merges a metadata
+  update and a list might be merged into the old one. Only a server holding the secret key reads or writes it.
+    - Rejected: a table of SSSB's own, the issue's sketch. It needs a framework migration, a table keyed by a person
+      outside any tenant, a place in the erasure machinery and the contract proofs, for one record that belongs with the
+      account it describes. Clerk deletes it with the account; an erasure that keeps the account keeps it, as it keeps
+      `totpEnabled`.
+- **What is compared: the session's start (`sessions.getSession`'s `createdAt`) against `at`**, strictly earlier
+  refused. The start never changes, so each server keeps it per session id (1000 at most), and a person with a factor
+  costs one Backend API read per session per server, beside the membership read, plus the writes. A failed read or
+  write is tried again after a minute, refused meanwhile, so a call Clerk keeps refusing costs one a minute, not one a
+  request; concurrent requests make one write.
+    - Rejected: the session token's first-factor age (`fva[0]`), which costs nothing. It is in whole minutes, so a
+      session signed in within a minute after the moment stays ambiguous, and a fail-closed reading of it could refuse
+      a person who signed in again promptly for that session's whole life.
+    - Rejected: skipping the check where no second factor is required (`AUTH_SECOND_FACTOR` off). An app may call
+      `requireRecentSecondFactor` without that guard, which the guide offers as the stricter choice.
+- **The moment is the later of the server's clock and the account's `updatedAt`** (Clerk's clock, which adding a factor
+  is expected to move; the cutover row checks it), so a server whose clock is behind Clerk's lets through no session
+  Clerk created before the factor.
+- **Fail-closed everywhere it cannot tell:** a record it cannot write for a factor just seen, no session id, a session
+  it cannot read, one owned by another account or with no start, and a phone reserved for second factor with no usable
+  id are all read as predating. A clear it cannot write is only a warning: an account with no factor has nothing for a
+  step-up to take, and a later read tries again.
+- **Only the step-up reads it.** A required second factor (`AUTH_SECOND_FACTOR`) still counts the session: refusing
+  there would hold the person who just set up an app to the security page in the very session they set it up from.
+- **The refusal is `SecondFactorStepUpError` with `signInAgain`**, answered 403 with `signInAgain: true` added to the
+  body (only when true, so every other answer is unchanged), and checked before the check's age: no code gets such a
+  session past, so the dialog asks for none and says to sign out and sign in again.
+    - Rejected: a sign-out button or a link in the dialog. Signing out is the provider client's in real mode and a
+      route of the app's in simulated mode; the hook knows neither, and the sign-in page sends a signed-in person on to
+      where they were going.
+- **The cost, accepted:** every person signs in again once after adding a factor, and every person who already has one
+  once after the upgrade, before a step-up passes; that includes one whose first request after the upgrade is a fresh
+  sign-in, since the first sighting's moment is later than any session it sees.
+    - Rejected (round 1's suggestion): passing such a session when it passed a second factor at sign-in. A session made
+      before a thief added a factor may also have passed one at sign-in, with the person's own phone.
+- **The simulated adapter says nothing** (the field is absent, and passes): the Simulator's factors are set up only by
+  the person on its own page, and there is no stolen session to model.
+- **What it cannot see, left with the cutover row:**
+    - a factor removed and the same kind added again with no read of SSSB's between, so the record never drops it: an
+      authenticator app replaced (Clerk names no app), backup codes renewed, or an app removed elsewhere (another
+      product on a shared instance, Clerk's own pages) before a thief adds theirs. A phone added again is caught if Clerk gives
+      the number a new id, as it is expected to for each one it creates (the cutover row checks it). Clerk's
+      `user.updated` webhook may show every change; safeinsights/sssb#828 proposes reading it;
+    - a record written by a slow request after a concurrent clear, which a later read with no factor clears again;
+    - a "sign in again" that asks the thief for no password: if Clerk lets a stale session add a first factor (an
+      address of their own for an emailed code, a passkey, a linked account), they can sign in afresh with it and their
+      own second factor. The cutover row asks which of those Clerk's reverification stops.
+
 ## The gitleaks allowlist names values and rules, never paths, and CI probes it (2026-12-17, `fix/gitleaks-allowlist`)
 
 safeinsights/sssb#817: under gitleaks 8.30.1 the three `.gitleaks.toml` entries that paired `paths` with `regexes`
@@ -17097,3 +17199,51 @@ safeinsights/sssb#848. An adoption probe's agent built a nightly job the way `/s
   forever, so such a pair takes a fresh id.
 - **Changeset:** Kind `seam`, Action `required`, a `minor`: the new check fails an app whose recurring kind exists only
   in its seed, which is the bug it names.
+## An invitation finishes for an existing account that has a second factor (2026-12-17, `feat/accept-invite-second-factor`)
+
+safeinsights/sssb#194: the real accept-invite form signed an existing account in with the invitation's ticket and
+treated every status but `complete` as its error, so an account with a second factor (`needs_second_factor`), or a
+browser Clerk did not know (`needs_client_trust`), ended there with the ticket spent.
+
+- **One module for the step, both forms.** Clerk's statuses, its factors and the `signIn.mfa` calls moved from the
+  sign-in form into `packages/kit/src/adapters/real/sign-in-second-factor.tsx` (`stepFor`, `AttemptSecondFactorStep`,
+  `succeeds`). Each form keeps what follows a code: the password form its held session and reset, the invite form its
+  redirect. The sign-in form's tests pass unchanged. A code that moves the attempt to a status no step can finish leaves
+  the step for the unsupported message, in both forms (round 1 of the review found the invite form asking again for a
+  spent code there).
+    - Rejected: one hook owning the whole flow, the issue's sketch. The two forms differ in everything around the step
+      (a password, a held session the password form offers to sign out, a ticket the invite form must never send
+      twice), so a hook would carry both forms' cases.
+- **The ticket is never sent again from the step.** The step works on the attempt the ticket opened; a wrong code and
+  a failed `finalize` stay on that attempt, and a `finalize` that fails after a code is tried again without verifying the
+  spent code.
+- **Back goes to the sign-in page** (`signInHref`, `/<locale>/signin` from `AcceptInvitationPage`), since the ticket is
+  spent; a session Clerk created for the attempt (a failed `finalize`) is signed out first. The step says "Go to sign
+  in" and that the code comes before joining the team (`auth.secondFactorBackInvitation`,
+  `auth.secondFactorLeadInvitation`).
+- **Whether the invitation counts as accepted when the step is abandoned** is Clerk's to decide; the cutover row
+  `auth-dev` asks it, and whether a later password sign-in joins the team.
+
+## `pnpm verify` runs every check of its group to the end (2026-12-17, `fix/verify-every-failure`)
+
+safeinsights/sssb#111: `verify`'s parallel group ran under concurrently's `--kill-others-on-fail`, so the first check
+to fail stopped the rest, and a session fixed one failure, ran `verify` again, and only then saw the next.
+
+- **Dropped the flag**, in this repository's root `verify` and in the one `@sssb/create` writes, over the issue's
+  other option (fail-fast by default with a `verify:all` mode). `verify` is a gate that sessions run and read as the
+  list of what is broken, and a second, opt-in script is the one nobody runs. Measured with concurrently 10.0.7: without
+  the flag, two commands that fail and one that passes all report, and the exit code is 1; with it, of two that fail,
+  the slower ends `exited with code SIGTERM` and its output never prints. A red run now waits for the slowest
+  check, which already sets the wall clock of a green one. The `&&` steps after the group keep stopping at the first
+  red: they are the expensive ones, and would run against a tree known to be broken.
+- **The cost: a check that hangs now holds the run open.** With the flag, another check's failure stopped it; now the
+  run waits until it is stopped (Ctrl-C locally, the job's timeout on CI), and `--group` holds back the other checks'
+  output until then. Accepted: a hang is rare and visible, a hidden second failure was neither.
+- **Found beside it:** `verifyGateProblems` refused `--success first` but not its short form, `-s first`, which also
+  lets a failed check pass; it refuses both now.
+- **Held by tests.** `tests/tooling/verify-script.test.ts` holds the root's `verify`; the generated one is held by
+  `verifyGateProblems` (`scripts/pack-and-consume/checks.mjs`), which now refuses concurrently's `--kill-others` in a
+  script `verify` reaches beside the forms that let a gate pass unrun, and which `create-generate.test.ts` and pack
+  and consume apply. Both were seen red with the flag put back.
+- **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
+  that did not run, or a check that ends `SIGTERM`, as unknown, not passed.
