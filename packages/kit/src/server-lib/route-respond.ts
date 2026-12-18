@@ -6,6 +6,7 @@ import {
     LlmUnavailableError,
     NotFoundError,
     PreconditionFailedError,
+    DemoWorldFullError,
     SecondFactorRequiredError,
     SecondFactorStepUpError,
     stepUpBody,
@@ -101,6 +102,8 @@ const ANSWERS: readonly Answer[] = [
     // A request function that found the thing in another state than it needs (a race lost, a second click).
     answer(PreconditionFailedError, () => Response.json({ error: 'conflict' }, { status: 409 })),
     answer(InvalidPayloadError, () => Response.json({ error: 'invalid-payload' }, { status: 400 })),
+    // A hosted demo's world at its size bound (safeinsights/sssb#829): writes wait for a reset.
+    answer(DemoWorldFullError, () => Response.json({ error: 'demo-world-full' }, { status: 507 })),
     // It may serve soon (a paused database waking, say). Repeat a GET by itself; a write may have happened.
     answer(DatabaseUnavailableError, (error) => retryLater(error, 'database-unavailable')),
     // The model provider's rate limit, its overload, or a call that outran its deadline.

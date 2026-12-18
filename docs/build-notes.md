@@ -2625,3 +2625,13 @@ now say so in their `AUTHORED — CUTOVER` headers. Their rows stay open.
 - **`ON CONFLICT DO NOTHING` with no target** skips a row any unique index refuses, the partial open index included,
   and a second row of the same `INSERT` that conflicts with an earlier one. `DO UPDATE` would fail on the latter
   ("cannot affect row a second time").
+## A dynamic file walk in the kit ships the kit's source with a consumer's server (2026-12-18, `feat/demo-world-budget`)
+
+- **Mark every path a run-time walk builds, not only the `fs` call.** The demo world's size bound
+  (`packages/kit/src/adapters/fake/world-budget.ts`) walks `.data` with `statSync` and `readdirSync`. With the marks on
+  those calls alone, a consumer's `next build` traced the walk's `path.join(root, dir)` and shipped every file of the
+  kit's `src/adapters/fake/` as TypeScript in `.next/standalone`, which pack and consume refuses. Marking each
+  `path.join` argument `/*turbopackIgnore: true*/`, as `simulator-admin.ts` does, stopped it.
+- **Only a consumer shows it.** In this repository the kit is a workspace link, and a starter `next build` ships the
+  same 79 TypeScript files (the app's own) with the walk and without it: run pack and consume, or let CI's
+  `pack-and-consume` job judge a new `fs` walk.

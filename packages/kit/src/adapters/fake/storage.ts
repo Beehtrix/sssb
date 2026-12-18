@@ -14,6 +14,7 @@ import type {
 } from '../../ports/storage'
 import { stageCopy, writeFileAtomic, writeFileAtomicSync, type StagedCopy } from './atomic-write'
 import { dataDir } from './data-dir'
+import { reserveDemoWorldRoom } from './world-budget'
 
 const META_SUFFIX = '.meta.json'
 const UPLOAD_SECRET_FILE = 'upload-secret'
@@ -161,11 +162,20 @@ export const fakeStorage: StoragePort = {
     async put(key, body, contentType) {
         if (isReserved(key)) throw new Error(`invalid storage key: ${key} (reserved by the fake store)`)
         const file = resolveKey(key)
-        await mkdir(path.dirname(file), { recursive: true })
-        await writeFileAtomic(file, body)
-        // Not JSON.stringify(..., null, 2) — this sidecar has never been pretty-printed and nothing
-        // reads it by hand, so writeFileAtomic (not writeJsonAtomic) keeps the byte-for-byte format.
-        await writeFileAtomic(`${file}.meta.json`, JSON.stringify({ contentType }))
+        const bytes = typeof body === 'string' ? Buffer.byteLength(body) : body.byteLength
+        // A hosted demo's world has a size bound (./world-budget.ts): the body and its sidecar are charged before they
+        // land, and credited back if they do not.
+        const release = reserveDemoWorldRoom(bytes, 2)
+        try {
+            await mkdir(path.dirname(file), { recursive: true })
+            await writeFileAtomic(file, body)
+            // Not JSON.stringify(..., null, 2) — this sidecar has never been pretty-printed and nothing
+            // reads it by hand, so writeFileAtomic (not writeJsonAtomic) keeps the byte-for-byte format.
+            await writeFileAtomic(`${file}.meta.json`, JSON.stringify({ contentType }))
+        } catch (error) {
+            release()
+            throw error
+        }
     },
 
     async get(key): Promise<StoredObject | null> {
@@ -212,7 +222,14 @@ export const fakeStorage: StoragePort = {
         // adapter refuses it before any request and so cannot know whether the key exists.
         if (source === target) throw new Error(`storage copy: source and destination are the same key: ${from}`)
         if (isReserved(from) || !isFile(source)) throw new NotFoundError(`storage object not found: ${from}`)
-        await mkdir(path.dirname(target), { recursive: true })
+        const copied = statSync(/*turbopackIgnore: true*/ source, { throwIfNoEntry: false })?.size ?? 0
+        // Charged before it is staged, as `put` is, and credited back if it fails below (a sidecar already published
+        // stays, uncounted, as in `put`).
+        const release = reserveDemoWorldRoom(copied, 2)
+        await mkdir(path.dirname(target), { recursive: true }).catch((error: unknown) => {
+            release()
+            throw error
+        })
         // STAGE both files first, then publish. Nothing is visible at the destination until both copies exist
         // whole, so a failure while staging (a full disk, a source deleted mid-copy) leaves no orphan sidecar.
         const staged: StagedCopy[] = []
@@ -220,6 +237,7 @@ export const fakeStorage: StoragePort = {
             staged.push(await stageCopy(`${source}${META_SUFFIX}`, `${target}${META_SUFFIX}`))
             staged.push(await stageCopy(source, target))
         } catch (error) {
+            release()
             await Promise.all(staged.map((copy) => copy.discard()))
             // The source went away while it was being copied: it is a missing source, as it was a moment ago.
             if ((error as NodeJS.ErrnoException).code === 'ENOENT' && !isFile(source)) {
@@ -248,6 +266,7 @@ export const fakeStorage: StoragePort = {
             await sidecar.publish()
             await body.publish()
         } catch (error) {
+            release()
             await Promise.all(staged.map((copy) => copy.discard()))
             throw error
         }

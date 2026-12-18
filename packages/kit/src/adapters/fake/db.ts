@@ -10,6 +10,7 @@ import { dataDir } from './data-dir'
 import { fakeEmail } from './email'
 import { openPglite, PGliteDialect, pgliteReady } from './pglite-dialect'
 import { fakeStorage } from './storage'
+import { demoWorldBudgetPlugin, exemptFromDemoWorldBound } from './world-budget'
 
 // Survive Next dev hot-reload: keep the single pglite instance on globalThis. The raw client is
 // cached alongside db/ready (not just derivable from `db`) so closeFakeDb() below can actually
@@ -25,13 +26,15 @@ function instance() {
         const directory = dataDir('pglite')
         const client = openPglite(directory)
         const dialect = new PGliteDialect(client)
-        const db = new Kysely<DB>({ dialect })
+        // A hosted demo's world has a size bound (./world-budget.ts): a full one runs no INSERT, UPDATE or MERGE.
+        const db = new Kysely<DB>({ dialect, plugins: [demoWorldBudgetPlugin] })
         // Seeding is a FAKE-mode concern (real deployments migrate but never seed), so the fake
         // adapters are the natural place to hand the seeder the storage and email it needs to furnish
         // a world: an app's seeded attachments need bytes, and its opening state may include mail.
         const ready = pgliteReady(client, directory)
-            .then(() => migrateToLatest(db))
-            .then(() => seedDb(db, { storage: fakeStorage, email: fakeEmail }))
+            // A fresh world must always open: a hosted demo's size bound (./world-budget.ts) never refuses these.
+            .then(() => exemptFromDemoWorldBound(() => migrateToLatest(db)))
+            .then(() => exemptFromDemoWorldBound(() => seedDb(db, { storage: fakeStorage, email: fakeEmail })))
         globalStore.__appFakeDb = { db, ready, client, dialect }
     }
     return globalStore.__appFakeDb

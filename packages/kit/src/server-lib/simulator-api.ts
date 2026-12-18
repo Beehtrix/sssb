@@ -58,6 +58,7 @@ import { intakeInboundEmail } from '../inbound-email/intake'
 import { scrubEvent } from '../observability/scrub'
 import {
     AuthRequiredError,
+    DemoWorldFullError,
     ForbiddenError,
     NotFoundError,
     SecondFactorRequiredError,
@@ -271,6 +272,8 @@ export async function simulatorApi(request: Request, context: SimulatorRouteCont
     try {
         return await handler(request)
     } catch (error) {
+        // A hosted demo's world at its size bound (@sssb/kit/adapters/fake/world-budget), as `mapPortError` answers it.
+        if (error instanceof DemoWorldFullError) return Response.json({ error: 'demo-world-full' }, { status: 507 })
         if (error instanceof SnapshotLimitError) {
             return Response.json({ error: 'snapshot-limit', limit: error.limit }, { status: 409 })
         }
@@ -670,7 +673,13 @@ async function messages(): Promise<Response> {
     return Response.json(body)
 }
 
+/**
+ * GET `llm`: the newest caught calls and the app's fixtures. 404 on a hosted demo, which shows no LLM tab: its visitors
+ * are anyone, and what one asked the assistant is no other's to read (safeinsights/sssb#829; the fake adapter keeps no
+ * catch there either). The panel wires the tab only once this answers, so the 404 is how it stays absent.
+ */
 async function llm(): Promise<Response> {
+    if (isDemoMode) return new Response(null, { status: 404 })
     const now = Date.now()
     const calls = listRecentLlmRequests(LLM_CALLS_SHOWN).map((caught): LlmCallRow => ({
         id: caught.id,

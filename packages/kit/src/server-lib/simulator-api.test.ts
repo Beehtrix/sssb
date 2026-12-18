@@ -1011,3 +1011,79 @@ describe('a hosted demo composes a bounded number of inbound messages (safeinsig
         expect(await countInboundForWorld(fakeDb)).toBe(before + 1)
     })
 })
+
+describe("a hosted demo's world at its size bound (safeinsights/sssb#829)", () => {
+    test('shows no LLM tab: GET llm is 404 there', async () => {
+        mode.demo = true
+        expect((await call('llm')).status).toBe(404)
+    })
+
+    test("a Simulator write the database refuses is 507 demo-world-full, and the world's reads still answer", async () => {
+        const { forgetDemoWorldUsage } = await import('../adapters/fake/world-budget')
+        // The world is open and seeded before the bound is set: a fresh world's seed is its own first write.
+        await (await import('../adapters/fake/db')).fakeDb.ready()
+        const compose = { from: 'someone@outside.test', tenantSlug: 'harbor', orgSlug: 'depot', handler: 'support' }
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        // Any world is past a bound of one byte.
+        vi.stubEnv('DEMO_MODE', '1')
+        vi.stubEnv('DEMO_WORLD_MAX_BYTES', '1')
+        forgetDemoWorldUsage()
+        try {
+            const refused = await call('inbound/compose', { json: compose })
+            expect(refused.status).toBe(507)
+            expect(await refused.json()).toEqual({ error: 'demo-world-full' })
+            expect((await call('inbound')).status).toBe(200)
+        } finally {
+            vi.unstubAllEnvs()
+            forgetDemoWorldUsage()
+            warn.mockRestore()
+        }
+        expect((await call('inbound/compose', { json: compose })).status).toBe(200)
+    })
+
+    test('a reset empties a full world, and its writes run again', async () => {
+        const { demoWorldUsage, forgetDemoWorldUsage } = await import('../adapters/fake/world-budget')
+        const { dataDir } = await import('../adapters/fake/data-dir')
+        const { writeFileSync } = await import('node:fs')
+        await (await import('../adapters/fake/db')).fakeDb.ready()
+        const compose = { from: 'someone@outside.test', tenantSlug: 'harbor', orgSlug: 'depot', handler: 'support' }
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        forgetDemoWorldUsage()
+        vi.stubEnv('DEMO_MODE', '1')
+        // Room for the world as it is and a fresh one, not for an upload of 20 MB a visitor left in the store.
+        vi.stubEnv('DEMO_WORLD_MAX_BYTES', String(demoWorldUsage().bytes + 10_000_000))
+        writeFileSync(path.join(dataDir('storage'), 'filler'), Buffer.alloc(20_000_000))
+        forgetDemoWorldUsage()
+        try {
+            expect((await call('inbound/compose', { json: compose })).status).toBe(507)
+            expect((await call('reset', { json: {} })).status).toBe(204)
+            expect((await call('inbound/compose', { json: compose })).status).toBe(200)
+        } finally {
+            vi.unstubAllEnvs()
+            forgetDemoWorldUsage()
+            warn.mockRestore()
+        }
+    })
+
+    test("a full world's server that starts again still opens it: its reads answer, its writes are 507", async () => {
+        const { forgetDemoWorldUsage } = await import('../adapters/fake/world-budget')
+        const { closeFakeDb, fakeDb } = await import('../adapters/fake/db')
+        await fakeDb.ready()
+        const compose = { from: 'someone@outside.test', tenantSlug: 'harbor', orgSlug: 'depot', handler: 'support' }
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        vi.stubEnv('DEMO_MODE', '1')
+        vi.stubEnv('DEMO_WORLD_MAX_BYTES', '1')
+        forgetDemoWorldUsage()
+        // A new process: the database opens again, migrating and seeding as it does on every start.
+        await closeFakeDb()
+        try {
+            await fakeDb.ready()
+            expect((await call('inbound')).status).toBe(200)
+            expect((await call('inbound/compose', { json: compose })).status).toBe(507)
+        } finally {
+            vi.unstubAllEnvs()
+            forgetDemoWorldUsage()
+            warn.mockRestore()
+        }
+    })
+})
