@@ -343,6 +343,11 @@ async function replayTenants(
         { ...limit, maxItems: Number.POSITIVE_INFINITY },
         async (tenantId) => {
             try {
+                // The item bound spent (it counts entries, which the drain does not see): nothing more is listed.
+                if (Number.isFinite(limit.maxItems) && startedEntries >= limit.maxItems) {
+                    stoppedByItems = true
+                    return []
+                }
                 const listed = await staleEntriesWithin(db, deps.erasureLog, tenantId, limit)
                 if (listed === null) {
                     // Listed past the deadline: nothing of it runs now, and it is not clean (a later run lists it again).
@@ -423,9 +428,16 @@ async function replayTenants(
                 deps,
                 now,
                 tenant,
+                limit,
             )
             for (const result of results) {
                 const { requestId } = result
+                if ('unstarted' in result) {
+                    // Its turn came past the deadline: not started, so deferred, and still stale.
+                    startedEntries -= 1
+                    timedOut = true
+                    continue
+                }
                 if ('error' in result) {
                     const { error } = result
                     // The ids only: never a value of the entry, nor the error's message, which may quote one.
@@ -460,7 +472,7 @@ async function replayTenants(
         drained: {
             // Every listed entry not started, by the deadline or the item bound, and those of tenants not ready.
             deferred: queuedEntries - startedEntries + stopped,
-            stoppedBy: drained.stoppedBy ?? (stoppedByItems ? 'items' : timedOut ? 'time' : null),
+            stoppedBy: stoppedByItems ? 'items' : (drained.stoppedBy ?? (timedOut ? 'time' : null)),
         },
         left,
         failedIn,
@@ -896,8 +908,13 @@ function matchedEmails(entry: ErasureLogEntry, candidates: HashedCandidates): st
     ].sort()
 }
 
-/** How one entry of a batch ended: its outcome, or the error its replay threw. */
-type BatchResult = { requestId: string } & ({ outcome: ErasureReplayOutcome } | { error: unknown })
+/**
+ * How one entry of a batch ended: its outcome, the error its replay threw, or `unstarted` when the deadline had passed
+ * before its turn (it stays stale, and counts as deferred).
+ */
+type BatchResult = { requestId: string } & (
+    { outcome: ErasureReplayOutcome } | { error: unknown } | { unstarted: true }
+)
 
 /**
  * Replays a batch of a tenant's entries (safeinsights/sssb#842). The common case after a restore, an entry whose
@@ -905,7 +922,9 @@ type BatchResult = { requestId: string } & ({ outcome: ErasureReplayOutcome } | 
  * with the batch's others like it in ONE transaction (`reopenReplayedErasures`), each with its `-requested` event, as
  * `replayEntry` would reopen it. Every other entry, and any the batch's insert skipped (an id another tick took, a person
  * with another open erasure), is replayed on its own by `replayEntry`, which converges as it always did. Where the
- * batch's lookup or its transaction fails, nothing of it was written, and each entry is replayed on its own. Throws only
+ * batch's lookup or its transaction fails, nothing of it was written, and each entry is replayed on its own. The deadline
+ * is checked before each entry replayed on its own, as the drain checks it before each batch: one past it is left
+ * `unstarted`, so no more than the batch's transaction or one entry's replay starts after it. Throws only
  * `DatabaseUnavailableError`; each entry's own failure is in its result.
  */
 async function replayBatch(
@@ -915,6 +934,7 @@ async function replayBatch(
     deps: ErasureReplayDeps,
     now: Date,
     tenant: Pick<ReadyTenant, 'key' | 'candidates'>,
+    limit: DrainBudget,
 ): Promise<BatchResult[]> {
     const results: BatchResult[] = []
     const alone: ErasureLogEntry[] = []
@@ -966,6 +986,10 @@ async function replayBatch(
         }
     }
     for (const entry of alone) {
+        if (!beforeDeadline(limit)) {
+            results.push({ requestId: entry.requestId, unstarted: true })
+            continue
+        }
         try {
             results.push({
                 requestId: entry.requestId,
