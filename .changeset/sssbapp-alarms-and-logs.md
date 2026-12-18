@@ -6,7 +6,7 @@
 
 **Kind.** operator
 
-**Action.** optional
+**Action.** required
 
 **What changed.**
 
@@ -18,7 +18,9 @@
   (`@sssb/kit/core/log-terms`), read from your app's own kit at synth:
     - an erasure that keeps failing;
     - personal-data requests due for a day or more;
-    - the tick finding the database unavailable, when two ticks in a row meet it;
+    - the tick finding the database unavailable: on a rate, when two ticks in a row meet it; on a cron
+      (`scheduledTick.schedule`), when one tick's two attempts both meet it, since a cron tick that fails is a missed
+      run, never on the one line a database waking from a pause says;
     - where the app takes inbound email, an inbound email whose outcome was never recorded.
 - **Where they alert.** `alerts` (`{ emails: [...] }`, for which the construct makes a topic, or `{ topic }`, yours) is
   the action of every alarm: these, the server's errors and throttles, and the tick's errors. It is also where the
@@ -28,6 +30,11 @@
 
 **To adopt.**
 
+- **An override of the budget's subscriber, required.** 0.32.0 subscribed a placeholder address to the budget, so a
+  stack whose budget alert works overrides it (`addPropertyOverride('NotificationsWithSubscribers.0.Subscribers.0.Address', …)`).
+  The budget now has no notification at all without `alerts`, and an SNS subscriber with them, so that override makes
+  a template CloudFormation rejects (`cdk synth` only warns, `is not of type 'array'`). Remove it, and pass `alerts`
+  with the address it set: `alerts: { emails: ['ops@example.com'] }`.
 - **Alerts.** Pass `alerts: { emails: ['ops@example.com'] }` (at most 10; each address confirms its subscription by
   email), or a topic: `alerts: { topic }`.
     - The construct leaves your topic's policy as it is, and warns at synth: let `budgets.amazonaws.com` publish in it,
@@ -43,4 +50,4 @@
 - An escape hatch (`node.findChild`, `addPropertyOverride`) that sets the server's, the migrator's or the tick's log
   group or retention, or adds an action to `ServerErrorsAlarm`, `ServerThrottlesAlarm` or `ScheduledTickErrorsAlarm`.
 - CloudWatch metric filters and alarms of your own on SSSB's warning lines.
-- An override of the budget's subscriber.
+- An override of the budget's subscriber (which To adopt says you must remove).

@@ -18,7 +18,9 @@ everything SSSB renders a script with (safeinsights/sssb#453):
 - `SimulatorHost` takes `nonce` for its mail viewer, whose frame inherits the page's policy;
 - `isDevServer` (`@sssb/kit/adapters/proxy`) tells a proxy it runs on `next dev`.
 - `withAuthProxy` now deletes a client's `x-nonce` and `Content-Security-Policy` request headers before your proxy
-  runs, so a page reads only the nonce your proxy sets.
+  runs, so a page reads only the nonce your proxy sets where the proxy passes the request to next-intl, as the generated
+  app's does. One that answers a page request with a bare `NextResponse.next()` passes the headers the client sent
+  on, which only that client's own response reads.
 
 SSSB still sends no policy of its own; its recipe `docs/recipes/csp.md` gives one, with a production-build test.
 

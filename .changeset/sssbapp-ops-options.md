@@ -33,7 +33,9 @@
 - A daily tick: `scheduledTick: { webhookSecret, schedule: Schedule.cron({ hour: '3', minute: '0' }), retries: 2 }`.
 - A follow-up tick: `extraSchedules: [Schedule.cron({ hour: '3', minute: '3' })]`. Space overlapping ticks apart: two
   at once both run every drain (safeinsights/sssb#922).
-- A domain: `domain: { names: ['app.example.com'], certificate }`, and point DNS at the distribution yourself.
+- A domain: `domain: { names: ['app.example.com'], certificate }`, and point DNS at the distribution yourself. Name
+  the new origin in the server's `PUBLIC_ORIGIN` and `CLERK_AUTHORIZED_PARTIES` too: they are yours to set, and a
+  session minted for an origin `CLERK_AUTHORIZED_PARTIES` leaves out is refused.
 - Shipping code through the stack: `serverCode: { code: Code.fromAsset(bundleDir), staticAssets: [Source.asset(staticDir)] }`.
   Then stop running `update-function-code` against that stack.
 

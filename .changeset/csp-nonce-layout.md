@@ -1,5 +1,6 @@
 ---
 '@sssb/kit': patch
+'@sssb/create': patch
 ---
 
 ### The generated app's locale layout passes the request's CSP nonce on

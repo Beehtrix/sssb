@@ -25,7 +25,7 @@ a fresh server instance. Two checks now catch that, and each catches what the ot
       relative path, `@/` or `@sssb/app-config/`).
 
     A module you know is safe is named in `conformanceSuite`'s new `orgIdSources` option, by the kind of finding it
-    excuses, with its reason. Another kind of finding in that module still fails, and so does an entry with no reason
+    excuses (`own-query`, `cross-request-cache` or `module-state`, as the failure names it), with its reason. Another kind of finding in that module still fails, and so does an entry with no reason
     or for a kind the check finds none of there.
 
 - **`forgetSessionOrgFacts()`** (`@sssb/kit/testing/session-org`) forgets every row the kit's lookups noted, as a
