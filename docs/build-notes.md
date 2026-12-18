@@ -2571,3 +2571,16 @@ now say so in their `AUTHORED — CUTOVER` headers. Their rows stay open.
   `"use client"`; called from a server component they are client references, and the page fails. `createTheme`,
   `mergeMantineTheme`, `darken`, `luminance`, `toRgba` and `isVirtualColor` are not. Unit tests run them as plain code
   and pass either way: only e2e, or `packages/kit/src/theme-server.test.ts`, sees it.
+
+## A gitleaks allowlist entry with `paths` skips the whole file, AND or not (2026-12-17, `fix/gitleaks-allowlist`)
+
+- **The 2026-11-17 note above ("unless it says AND") was wrong.** Under gitleaks 8.30.1 an `[[allowlists]]` entry that
+  sets `paths` and `regexes` skips every finding in its paths with `condition = "AND"` too, and with
+  `regexTarget = "line"` (safeinsights/sssb#817). The note was believed because a scan said "no leaks found", which is
+  what a hole says as well. An entry now names the value (`^…$`) and the rule (`targetRules`), and
+  `scripts/secret-scan-probe.mjs` plants a near-miss of each value to prove the scan still reports it.
+- **`gitleaks dir` reproduces an allowlist question in a second**, against a scratch directory holding the file at the
+  path the entry names: the full-history `gitleaks git` takes about 40 s here.
+- **`knip.json` ignores the `gitleaks` binary at the root.** `tests/tooling/gitleaks-allowlist.test.ts` runs it when the
+  version CI pins is on the PATH, and skips those cases otherwise; no package provides it (CI's `secret-scan` job
+  downloads the release and checks its digest).

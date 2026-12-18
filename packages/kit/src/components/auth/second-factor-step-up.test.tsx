@@ -126,6 +126,24 @@ describe('the step-up dialog', () => {
         expect(client.verify).toHaveBeenCalledTimes(1)
     })
 
+    it('a session older than the authenticator app is told to sign in again, asked for no code, and not retried', async () => {
+        const client = verifier()
+        const { run } = await render(client)
+        const first = stepUp({ enrol: false, signInAgain: true })
+        const call = vi.fn<() => Promise<Response>>().mockResolvedValueOnce(first)
+        const answered = run(call)
+        await flush()
+        expect(byId('second-factor-step-up-sign-in-again')?.textContent).toBe(enFramework.auth.stepUpSignInAgainLead)
+        expect(client.verify).not.toHaveBeenCalled()
+        expect(byId('confirm-identity')).toBeNull()
+        const close = [...document.body.querySelectorAll('button')].find(
+            (button) => button.textContent === enFramework.auth.stepUpClose,
+        )!
+        await act(async () => close.click())
+        expect(await answered).toBe(first)
+        expect(call).toHaveBeenCalledTimes(1)
+    })
+
     it('a cancel ends it with the refusal, calls nothing again, and cancels the check', async () => {
         const client = verifier()
         const { run } = await render(client)
@@ -246,8 +264,11 @@ describe('the step-up dialog', () => {
 
 describe('stepUpOf', () => {
     it('reads only a 403 that names the step-up, and leaves the body readable', async () => {
-        expect(await stepUpOf(stepUp())).toEqual({ enrol: false })
-        expect(await stepUpOf(stepUp({ enrol: true }))).toEqual({ enrol: true })
+        expect(await stepUpOf(stepUp())).toEqual({ enrol: false, signInAgain: false })
+        expect(await stepUpOf(stepUp({ enrol: true }))).toEqual({ enrol: true, signInAgain: false })
+        expect(await stepUpOf(stepUp({ signInAgain: true }))).toEqual({ enrol: false, signInAgain: true })
+        // Only `true` itself: a string, a number or anything truthy is not the flag.
+        expect(await stepUpOf(stepUp({ signInAgain: 'true' }))).toEqual({ enrol: false, signInAgain: false })
         expect(await stepUpOf(Response.json(STEP_UP, { status: 401 }))).toBeNull()
         expect(await stepUpOf(Response.json({ error: 'forbidden' }, { status: 403 }))).toBeNull()
         expect(await stepUpOf(new Response('not json', { status: 403 }))).toBeNull()
