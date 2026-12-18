@@ -15,6 +15,13 @@ const DEFAULT_LOG_RETENTION = aws_logs.RetentionDays.THREE_MONTHS
 const KIT_LOG_TERMS = 'core/log-terms.json'
 
 /**
+ * An email address as far as an alert can use one: a local part, `@`, and a domain of dot-separated labels, none empty.
+ * Each label excludes the dot that ends it, so no character can go to two parts and an address of any length is read in
+ * one pass (a domain written as `[^\s@]+\.[^\s@]+` was tried once per dot and took seconds on a long run of them).
+ */
+const EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/
+
+/**
  * How each of the kit's warning lines is alarmed on: over 15 minutes, the number of lines that sets the alarm off. The
  * names are the kit's `LogTermName`s, released in lockstep with this construct (its version check): a name the kit's
  * terms lack fails synth, and one this table lacks is alarmed on at one line.
@@ -89,7 +96,7 @@ export function alertTarget(scope, alerts) {
     if (
         !Array.isArray(emails) ||
         emails.length === 0 ||
-        !emails.every((email) => typeof email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+        !emails.every((email) => typeof email === 'string' && EMAIL.test(email))
     ) {
         throw new Error(
             `SssbApp: alerts must be { topic } or { emails: [...] }, each an email address (got ${JSON.stringify(alerts)})`,

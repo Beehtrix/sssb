@@ -26,3 +26,7 @@ before 0.33.0, and nine small ones.
 - **The second-factor sweep's note is an operator's, optional.** It writes every user of a shared Clerk instance, with
   no switch; the note says so, and an off switch is filed.
 - The stateful-id snapshot gains a `serverCode` shape, so its three log groups are pinned.
+- **`alerts.emails`' address check reads in one pass** (CodeQL's `js/polynomial-redos` on the main pull request). The
+  domain was `[^\s@]+\.[^\s@]+`, where a dot can go to either side, so a long run of dots took seconds (20,000 in 1.3 s,
+  measured). Each label now excludes the dot that ends it. It refuses an empty label too (`a@b..com`, a trailing dot),
+  which no deliverable address has; `alerts` is new in this release, so no deployed stack passes one.

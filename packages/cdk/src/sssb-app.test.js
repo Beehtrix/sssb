@@ -1526,6 +1526,13 @@ describe("alarms on the kit's warning lines, and where they alert (safeinsights/
             })
         expect(build({ alerts: { emails: [] } })).toThrow(/alerts must be \{ topic \} or \{ emails/)
         expect(build({ alerts: { emails: ['not an address'] } })).toThrow(/each an email address/)
+        for (const email of ['a@b', 'a@.com', 'a@b..com', 'a b@c.d']) {
+            expect(build({ alerts: { emails: [email] } }), email).toThrow(/each an email address/)
+        }
+        // Read in one pass: a long run of dots after the @ is refused at once, not tried once per dot.
+        const started = Date.now()
+        expect(build({ alerts: { emails: [`a@${'.'.repeat(50_000)}@`] } })).toThrow(/each an email address/)
+        expect(Date.now() - started).toBeLessThan(1_000)
         expect(build({ alerts: { topic: 'arn:aws:sns:us-east-1:1:x' } })).toThrow(/alerts\.topic must be an SNS topic/)
         expect(
             build({
