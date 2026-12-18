@@ -90,13 +90,6 @@ describe('the second pass’s config', () => {
         expect(config).toContain(workspaceConfig.split('[[allowlists]]')[1]!.trim().split('\n')[0]!)
     })
 
-    it('skips the shipped defaults by their exact path where they are committed (in SSSB’s own checkout), and only there', () => {
-        const at = defaultsFreeConfig(workspaceConfig, shipped, 'packages/tools/src/defaults.gitleaks.toml')
-        expect(at.slice(shipped.trimEnd().length).match(/^paths = .*$/gm)).toEqual([
-            "paths = ['''^\\.gitleaks\\.toml$''', '''^packages/tools/src/defaults\\.gitleaks\\.toml$''']",
-        ])
-    })
-
     it.skipIf(!gitleaks)('loads in gitleaks', () => {
         const dir = makeTestTmpDir('sssb-defaults-')
         writeFileSync(path.join(dir, 'c.toml'), config)
@@ -162,6 +155,23 @@ describe.skipIf(!gitleaks)(`the second pass, running gitleaks ${PINNED}`, () => 
         const range = `${base}..${git(root, 'rev-parse', 'HEAD')}`
         const { problems } = defaultsFreeProblems({ ...options(root, range), workspaceConfig: own })
         expect(problems.map((p) => /"([^"]+)"/.exec(p)?.[1])).toEqual(['sub/.gitleaks.toml'])
+    })
+
+    // The shipped defaults are committed in this repository, where some rules match their own patterns: those findings
+    // are dropped as text of the shipped file, which CI holds to the binary; anything else there is still read.
+    it('passes the commit that added the shipped defaults to this repository', () => {
+        const added = git(
+            ROOT,
+            'log',
+            '--format=%H',
+            '--diff-filter=A',
+            '-1',
+            '--',
+            'packages/tools/src/defaults.gitleaks.toml',
+        )
+        if (!/^[0-9a-f]{40}$/.test(added)) return
+        const range = `${git(ROOT, 'rev-parse', `${added}^`)}..${added}`
+        expect(defaultsFreeProblems({ ...options(ROOT, range), workspaceConfig }).problems).toEqual([])
     })
 
     it('passes a range with none, its canary reported', () => {

@@ -42,10 +42,14 @@ history without the list: no finding, about 11% longer. The maintainer chose to 
   from the `@sssb/tools` it fetches, so it takes the pass with the release that ships it, and the vendored rules move
   with that release. A workspace that pins a newer gitleaks than its `@sssb/tools` was built for scans with the older
   rules in this pass, and with its own binary's in the first.
-- **The file is named `defaults.gitleaks.toml`**, so the first scan skips it by gitleaks' own pattern (`gitleaks\.toml`),
-  and the second pass skips it by its exact path where it is committed, which is SSSB's own checkout alone. Some rules'
-  patterns are matched by the rules themselves: `aws-amazon-bedrock-api-key-short-lived` is a fixed key prefix, so its
-  regex line is a finding. Allowlisting that value would allowlist every real short-lived Bedrock key, since the rule
-  reports exactly the prefix. SSSB's CI holds the file byte for byte to what the pinned binary embeds (`--check`), so it
-  can hold nothing else. In a workspace it sits under `node_modules/`, never committed.
+- **The file is named `defaults.gitleaks.toml`**, so the first scan skips it by gitleaks' own pattern (`gitleaks\.toml`).
+  Some rules' patterns are matched by the rules themselves: `aws-amazon-bedrock-api-key-short-lived` is a fixed key
+  prefix, so its regex line is a finding. Allowlisting that value would allowlist every real short-lived Bedrock key,
+  since the rule reports exactly the prefix. The second pass reads the file where it is committed (SSSB's own
+  checkout), and drops a finding there only when what it matched is text of the shipped file, which CI holds byte for
+  byte to what the pinned binary embeds (`--check`). A first version skipped the file's path outright; the second Fable
+  review got a value past it by adding it there and removing it in the next commit (the tip, which `--check` reads, was
+  unchanged), and in a workspace that commits a copy under `node_modules/`. Both are read now. To compare, that run keeps
+  the values in its report (no `--redact`), which is deleted with the scratch directory; none is printed. In a workspace
+  the file sits outside the checkout, under the runner's temp directory, so nothing is dropped.
 - `@sssb/tools` now ships one data file more; `toolsShippedFileProblems` names it.

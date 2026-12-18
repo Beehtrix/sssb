@@ -37,20 +37,14 @@ export const DEFAULTS_FILE = fileURLToPath(new URL('./defaults.gitleaks.toml', i
  *
  * @param {string} workspaceConfig the workspace's `.gitleaks.toml`, already held to its shape
  * @param {string} [defaults] the shipped defaults' text
- * @param {string} [shippedAt] where the shipped defaults sit in the scanned repository, `/`-separated, if they do
  * @returns {string}
  */
-export function defaultsFreeConfig(workspaceConfig, defaults = readFileSync(DEFAULTS_FILE, 'utf8'), shippedAt) {
+export function defaultsFreeConfig(workspaceConfig, defaults = readFileSync(DEFAULTS_FILE, 'utf8')) {
     const own = workspaceConfig
         .split('\n')
         .filter((line) => line.trim() !== '[extend]' && !/^\s*useDefault\s*=/.test(line))
         .join('\n')
-    // In SSSB's own checkout the shipped defaults are committed too, at `shippedAt`: their rules' patterns are matched
-    // by the rules themselves (a fixed key prefix), and CI holds that file to the pinned binary's, so it holds nothing
-    // else. The scan skips it by its name (`*gitleaks.toml`, gitleaks' own path allowlist); this pass by its exact path.
-    const escape = (/** @type {string} */ p) => p.replace(/[.*+?()[\]{}|^$\\]/g, '\\$&')
-    const skipped = ['^\\.gitleaks\\.toml$', ...(shippedAt ? [`^${escape(shippedAt)}$`] : [])]
-    const config = `[[allowlists]]\ndescription = "the workspace's own .gitleaks.toml, whose regexes are the values it allows"\npaths = [${skipped.map((p) => `'''${p}'''`).join(', ')}]`
+    const config = `[[allowlists]]\ndescription = "the workspace's own .gitleaks.toml, whose regexes are the values it allows"\npaths = ['''^\\.gitleaks\\.toml$''']`
     return `${defaults.trimEnd()}\n\n${config}\n\n# The workspace's own entries (.gitleaks.toml)\n${own.trim()}\n`
 }
 
@@ -61,11 +55,19 @@ export function defaultsFreeConfig(workspaceConfig, defaults = readFileSync(DEFA
  * @param {string[]} args
  * @param {string} cwd
  * @param {string} report
- * @returns {{ rule: string, file: string, commit: string }[]}
+ * @param {boolean} [redact] false only where the caller compares the values, which it never prints
+ * @returns {{ rule: string, file: string, commit: string, secret: string }[]}
  */
-function findings(gitleaks, args, cwd, report) {
+function findings(gitleaks, args, cwd, report, redact = true) {
     rmSync(report, { force: true })
-    const all = [...args, '--no-banner', '--redact', '--ignore-gitleaks-allow', '--report-format', 'json']
+    const all = [
+        ...args,
+        '--no-banner',
+        ...(redact ? ['--redact'] : []),
+        '--ignore-gitleaks-allow',
+        '--report-format',
+        'json',
+    ]
     all.push('--report-path', report, '--exit-code', '0')
     const result = spawnSync(gitleaks, all, { cwd, encoding: 'utf8' })
     if (result.status !== 0) {
@@ -83,6 +85,7 @@ function findings(gitleaks, args, cwd, report) {
         rule: typeof f?.RuleID === 'string' ? f.RuleID : 'a rule',
         file: typeof f?.File === 'string' ? f.File : '',
         commit: typeof f?.Commit === 'string' ? f.Commit : '',
+        secret: typeof f?.Secret === 'string' ? f.Secret : '',
     }))
 }
 
@@ -97,9 +100,7 @@ function findings(gitleaks, args, cwd, report) {
 export function defaultsFreeProblems({ gitleaks, workspaceConfig, root, range, workDir, defaults }) {
     mkdirSync(workDir, { recursive: true })
     const config = path.join(workDir, 'defaults-free.toml')
-    const relative = path.relative(root, DEFAULTS_FILE).split(path.sep).join('/')
-    const shippedAt = relative.startsWith('..') || path.isAbsolute(relative) ? undefined : relative
-    writeFileSync(config, defaultsFreeConfig(workspaceConfig, defaults, shippedAt))
+    writeFileSync(config, defaultsFreeConfig(workspaceConfig, defaults))
     const problems = []
 
     const canary = canaryCase()
@@ -121,7 +122,19 @@ export function defaultsFreeProblems({ gitleaks, workspaceConfig, root, range, w
 
     const logOptions = [...SCAN_LOG_OPTIONS, range].join(' ')
     const report = path.join(workDir, 'defaults-free.json')
-    for (const f of findings(gitleaks, ['git', '--config', config, `--log-opts=${logOptions}`], root, report)) {
+    // In SSSB's own checkout the shipped defaults are committed too, and some of their rules' patterns are matched by the
+    // rules themselves (`aws-amazon-bedrock-api-key-short-lived` is a fixed key prefix). A finding in that file is
+    // dropped only when what it matched is text of the shipped file, which CI holds byte for byte to the pinned binary's
+    // (scripts/gitleaks-defaults.mjs --check): a value added there and removed again is still read. This run keeps the
+    // values (no `--redact`) to compare them, in a report deleted with the scratch directory; none is ever printed.
+    const relative = path.relative(root, DEFAULTS_FILE).split(path.sep).join('/')
+    const shippedAt = relative.startsWith('..') || path.isAbsolute(relative) ? undefined : relative
+    const shippedText = shippedAt === undefined ? '' : readFileSync(DEFAULTS_FILE, 'utf8')
+    const git = findings(gitleaks, ['git', '--config', config, `--log-opts=${logOptions}`], root, report, false)
+    rmSync(report, { force: true })
+    for (const f of git) {
+        if (shippedAt !== undefined && f.file === shippedAt && f.secret !== '' && shippedText.includes(f.secret))
+            continue
         problems.push(
             `${f.rule} in ${JSON.stringify(f.file)} at ${f.commit.slice(0, 12)}: found by the second pass, gitleaks’ ` +
                 'default rules with no default path allowlist',
