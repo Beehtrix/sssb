@@ -18167,6 +18167,7 @@ reproduced with gitleaks 8.30.1 in a scratch repository.
   moves the same edit one file over and closes nothing, and a hash check in `sssb check-gitleaks` would be defeated by
   editing the step that runs the check. What guards both is review of `.github/`, which `CODEOWNERS` can require; the
   adopter reference says so.
+
 ## A package whose dist/ is committed, or unbuilt by fenced source, fails the check, and an unfenced member gets one line (2026-12-18, `fix/package-fences-dist`)
 
 safeinsights/sssb#837, from the whole-branch review of `int-p2-security`: the package preset ignores a package's root
