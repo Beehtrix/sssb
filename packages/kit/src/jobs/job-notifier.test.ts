@@ -86,11 +86,12 @@ async function flagged(jobId: string): Promise<string[]> {
         .map((row) => row.recipient_user_id)
 }
 
+// The first run migrates the simulated world's database, which takes more than the default hook timeout on a busy machine.
 beforeEach(async () => {
     told.reached.length = 0
     const { fakeAuth } = await world()
     vi.spyOn(fakeAuth, 'listMembers').mockResolvedValue(MEMBERS)
-})
+}, 60_000)
 
 describe("a job handler's ctx.notify (#851)", () => {
     test('the simulated runner hands it one that reaches the member', async () => {

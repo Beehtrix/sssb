@@ -17791,5 +17791,11 @@ workaround, an `await import()` and `NotifyDeps` built by hand, was in a kit com
   whose every read throws a not-yet-initialized `ReferenceError`; `jobs/job-notifier.test.ts` runs a fixture kind,
   its handler replaced by one that notifies through `ctx.notify`, through the simulated runner (its own notifier) and
   the in-process runner (handed one), and finds the in-app row.
+- **Review round 1 (Opus), two LOWs, both taken.** `ctx.notify` never throws: the registry's and the simulated
+  runner's notifiers catch a failure to load the fan-out and answer `false` (or `0`), as `notifyMember` and
+  `notifyAdmins` answer for a notice they could not deliver, so a notice never fails, or for a kind that retries repeats,
+  a job. And under the `codebuild` runner, where SSSB ships no code that runs a handler (the app's build harness does),
+  `ctx.notify` is the harness's to set: the guide's jobs topic and the changeset say how, from published modules.
+  Rejected: publishing a ready-made notifier for the harness, a new public subpath for a runner SSSB does not drive.
 - **Changeset:** Kind `seam` (the context's contract grows), Action `optional`, a `patch` naming `@sssb/create` too for
   the plugin's `/sssb:new-job`.

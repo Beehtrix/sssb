@@ -24,13 +24,6 @@ function isHeld(): boolean {
     return readFlags()[JOBS_HELD_FLAG] === true
 }
 
-/**
- * Notify the job's org admins that a user-facing job reached a terminal state. Best-effort:
- * a notification failure must never fail the job. The fan-out module is DYNAMICALLY imported so this
- * adapter never statically depends on @/server-lib/notify (which pulls @/adapters via defer/sms) — the
- * dispatchWebhook dynamic-import trick that keeps the fake off the @/adapters cycle. The seam filters
- * to user-facing kinds and resolves the org itself, so passing the three facts is enough.
- */
 /** The simulated world's notification deps, the request path's twin, with its people's locales and zones. */
 const fakeNotifyDeps = () => ({
     db: fakeDb,
@@ -46,15 +39,31 @@ const fakeNotifyDeps = () => ({
  */
 const fakeJobNotifier: JobNotifier = {
     async member(input) {
-        const { notifyMember } = await import('../../server-lib/notify')
-        return notifyMember(fakeNotifyDeps(), input)
+        try {
+            const { notifyMember } = await import('../../server-lib/notify')
+            return await notifyMember(fakeNotifyDeps(), input)
+        } catch {
+            // Never load-bearing for the job, as `notifyMember` itself is not: the notice was not delivered.
+            return false
+        }
     },
     async admins(input) {
-        const { notifyAdmins } = await import('../../server-lib/notify')
-        return notifyAdmins(fakeNotifyDeps(), input)
+        try {
+            const { notifyAdmins } = await import('../../server-lib/notify')
+            return await notifyAdmins(fakeNotifyDeps(), input)
+        } catch {
+            return 0
+        }
     },
 }
 
+/**
+ * Notify the job's org admins that a user-facing job reached a terminal state. Best-effort:
+ * a notification failure must never fail the job. The fan-out module is DYNAMICALLY imported so this
+ * adapter never statically depends on @/server-lib/notify (which pulls @/adapters via defer/sms) — the
+ * dispatchWebhook dynamic-import trick that keeps the fake off the @/adapters cycle. The seam filters
+ * to user-facing kinds and resolves the org itself, so passing the three facts is enough.
+ */
 async function notifyTerminal(job: SubmittedJob, status: 'completed' | 'failed'): Promise<void> {
     try {
         const { notifyJobTerminal } = await import('../../server-lib/notify')

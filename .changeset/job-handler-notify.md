@@ -18,7 +18,9 @@ static demo bundles. The notification module now reads the seam only when a job 
 notifies.
 
 **To adopt.** In a handler that notifies, call `await ctx.notify?.member({ members, tenantId: ctx.tenantId, orgId, recipientUserId, kind, payload })`
-(or `.admins`, without `recipientUserId`), with `members` from `ctx.auth.listMembers(orgSlug)`.
+(or `.admins`, without `recipientUserId`), with `members` from `ctx.auth.listMembers(orgSlug)`. Under the
+`codebuild` jobs runner your build harness builds the handler's context: set `notify` there, over `makeNotifyDeps()`
+(`@sssb/kit/server-lib/notify-deps`) with `notifyMember` and `notifyAdmins`, or the handler tells nobody.
 
 **Now deletable.** A handler's `await import('@sssb/kit/server-lib/notify')` and the `NotifyDeps` it built by hand to
 avoid the boot crash.

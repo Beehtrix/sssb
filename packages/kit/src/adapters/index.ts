@@ -173,12 +173,22 @@ async function buildInProcessJobs(
  */
 const jobNotifierFromRegistry: JobNotifier = {
     async member(input) {
-        const { notifyMember, deps } = await notifyFromRegistry()
-        return notifyMember(deps, input)
+        // Never load-bearing for the job, as `notifyMember` itself is not: a failure to load the fan-out is a notice not
+        // delivered, never a failed (and, for a kind that retries, repeated) job.
+        try {
+            const { notifyMember, deps } = await notifyFromRegistry()
+            return await notifyMember(deps, input)
+        } catch {
+            return false
+        }
     },
     async admins(input) {
-        const { notifyAdmins, deps } = await notifyFromRegistry()
-        return notifyAdmins(deps, input)
+        try {
+            const { notifyAdmins, deps } = await notifyFromRegistry()
+            return await notifyAdmins(deps, input)
+        } catch {
+            return 0
+        }
     },
 }
 
