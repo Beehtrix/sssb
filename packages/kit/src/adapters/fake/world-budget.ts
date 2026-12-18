@@ -46,6 +46,11 @@ export function demoWorldFull(bytes = 0): boolean {
     return usedBytes() + bytes > max
 }
 
+/** What the world's live directories hold, as the bound last read it (at most {@link MEASURE_INTERVAL_MS} ago). */
+export function demoWorldUsedBytes(): number {
+    return usedBytes()
+}
+
 /** Counts bytes just written, until the next reading of the disk sees them. */
 export function noteDemoWorldWrite(bytes: number): void {
     if (cache !== null) cache.bytes += bytes
