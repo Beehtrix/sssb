@@ -42,9 +42,8 @@ first read was refused again. The maintainer's session asked for it fixed as a P
   a contract run may reuse a live database. Once `done_at` is set, no tick reads the provider again.
 - **The sweep writes every user of the instance**, another product's on a shared Clerk instance included, under SSSB's
   namespaced key. Scoping it to the app's members would need a membership read per user, and a person of that product
-  who comes to this app later is then already recorded. A write that fails stops the page there: the next tick lists the
-  same page, skips the accounts already recorded, and tries that account again. Rejected: skipping the failing account,
-  since a run of rate-limit refusals would then skip many accounts at once.
+  who comes to this app later is then already recorded. A call that fails for a while (a rate limit, a timeout, Clerk's own error, no answer) stops the page there: the next tick lists the same page, skips the accounts already recorded, and tries that account again, so a run of rate-limit refusals skips nobody. One Clerk refuses for good (any other 4xx, the user gone included) is skipped with a warning, so one account, say another product's user whose metadata is full, cannot hold the sweep forever; a skipped account is recorded when first read, as before. (The branch's security review, on Fable, raised the stall.)
+- **A factor removed between the list and the write is not recorded**: an account the list says needs a record is read again, fresh, just before its write. Recorded from the list's copy, a factor removed meanwhile would stand in the record as seen, and a session begun after the sweep could later add its own of that kind and pass, unless a read with no factor cleared the record first (raised by the security review). The cost is one more read per account recorded, none per account skipped.
 - **Concurrent with a request's first read**: the request may write a record between the sweep's list and its write,
   and the sweep then overwrites it. Both records name factors the account had when each was read, with a moment after
   that read, so either keeps the guarantee. A factor the request saw and the sweep's list did not is missing from the

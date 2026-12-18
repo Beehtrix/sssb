@@ -253,11 +253,15 @@ export async function recordUnseenSecondFactors(
     account: SecondFactorAccount,
     deps: SecondFactorsSeenDeps,
 ): Promise<boolean> {
-    const factors = secondFactorsOf(account)
-    if (factors === null || factors.length === 0) return false
-    if (recordedSeen(account.privateMetadata) !== undefined) return false
-    await deps.writeSeen(account.id, { at: momentOf(account, deps), factors })
+    if (!needsSecondFactorsRecord(account)) return false
+    await deps.writeSeen(account.id, { at: momentOf(account, deps), factors: secondFactorsOf(account) ?? [] })
     return true
+}
+
+/** Whether the sweep would record `account`: it has factors, each told apart, and no record. */
+export function needsSecondFactorsRecord(account: SecondFactorAccount): boolean {
+    const factors = secondFactorsOf(account)
+    return factors !== null && factors.length > 0 && recordedSeen(account.privateMetadata) === undefined
 }
 
 /** The later of this server's clock and the account's `updatedAt`, in whole milliseconds. */
