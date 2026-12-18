@@ -180,6 +180,16 @@
             ]
         },
         {
+            "id": "org-id-sources",
+            "runner": "unit",
+            "title": "the org and tenant ids the app authorizes with come from the kit's lookups",
+            "tests": [
+                "the app's src is really walked",
+                "no module reads an org or tenant id past the kit's lookups, but those orgIdSources names",
+                "every orgIdSources entry names a module the check flags, with a reason"
+            ]
+        },
+        {
             "id": "contract-owner-pass",
             "runner": "contract",
             "title": "a non-superuser owner on real Postgres",
