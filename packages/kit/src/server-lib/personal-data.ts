@@ -913,9 +913,10 @@ export interface RequestErasureWithoutAccountInput {
  *
  * Its run is the ordinary one (`runPersonalDataRequest`), but for the provider's half: it asks the provider nothing about
  * the stand-in id (no teams, no account: `-erased` says `account: absent`), while each address's invitations are still
- * revoked in every team of the tenant (an invitee's are the provider's copy of them). An address another account comes
- * to hold before the run is left out, as on every run; where that leaves none, the request is blocked
- * (`last_error` `account-exists`) for an operator to cancel and erase the person by their account. The caller
+ * revoked in every team of the tenant (an invitee's are the provider's copy of them). Where an account or a team member
+ * holds any address it was opened by when it runs, it is blocked before it erases anything (`last_error`
+ * `account-exists`) for an operator to cancel and erase the person by their account, or fails at `subject` once it has
+ * started; a request the replay after a backup restore resumed is not asked. The caller
  * authorizes: only an operator (`manageAll`) may open one. Whether an address is the requester's is for the operator to
  * establish before, outside the app.
  */
@@ -1588,7 +1589,8 @@ function accountOutcomeAfter(before: ErasureAccountOutcome | null, answer: Accou
  * the provider does not hold (a `no-account-` stand-in, `requestErasureWithoutAccount`) asks the provider nothing about
  * its id (no team removal in step 3, no step 6: `absent`) and still revokes its addresses' invitations; where someone
  * holds one of its addresses, it is blocked (`account-exists`) before step 2, or its run fails (`subject`) after, but
- * for a request the replay resumed, which is not asked (its first pass was, before the backup it was restored from). A
+ * for a request the replay resumed, which is not asked (the erasure it replays passed it on its first pass, after the
+ * backup it was restored from). A
  * request the backup
  * held from before its first pass, whose own entry is stored and which the replay has not resumed yet, is not run at
  * all: released untouched for the replay to resume, the attempt given back, due at once, `last_error` `erase.replay`

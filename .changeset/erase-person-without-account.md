@@ -9,10 +9,11 @@
 **Action.** optional
 
 **What changed.** An operator can now erase what the app holds about a person with no account at the identity provider
-in the tenant: an invitee who never signed up, or an outside sender of inbound mail. `requestErasureWithoutAccount` (`@sssb/kit/server-lib/personal-data`) opens a held erasure by the person's
-address, with a reason code recorded on its first event. Its run is the ordinary one, but it asks the provider nothing
-about a person it does not hold, beyond revoking invitations to the address; if someone comes to hold the address
-before it starts erasing, it is blocked (`account-exists`) for an operator to cancel. It is refused where the provider does hold
+in the tenant: an invitee who never signed up, or an outside sender of inbound mail. `requestErasureWithoutAccount`
+(`@sssb/kit/server-lib/personal-data`) opens a held erasure by the person's address, with a reason code recorded on its
+first event. Its run is the ordinary one, but it asks the provider nothing about a person it does not hold, beyond
+revoking invitations to the address; if someone comes to hold the address before it starts erasing, it is blocked
+(`account-exists`) for an operator to cancel (one the replay after a backup restore resumes is not). It is refused where the provider does hold
 the person, or another person's open erasure holds the address (erase them by their account then).
 `eraseWithoutAccountPOST` (`@sssb/kit/server-lib/personal-data-operator-handlers`) is the operators' route for it,
 and `PersonalDataRequestsScreen` offers it when a search finds nobody, if its glue passes `onRequestEraseWithoutAccount`.

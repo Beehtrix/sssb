@@ -16991,7 +16991,8 @@ release notes on Opus). None found a HIGH. What was fixed before the branch's ma
   people-directory row with its name, its notifications and preferences, its audit actor, its acceptances, and every
   app `match: 'id'` row) while the request reads `done`, and the release notes named the case as covered. The code and
   its labels leave `PERSONAL_DATA_NO_ACCOUNT_REASONS` (`invitee`, `inbound-sender`, `other` remain); the route answers
-  400 to it; the changeset, the guide and the service's doc say the case waits for #804, which brings the reason back.
+  400 to it; the changeset and the service's doc say the case waits for #804, which brings the reason back, and the
+  guide says the erasure is not for that case.
     - Rejected: keeping the reason and saying the limit in the screen's copy. An operator who picks "account deleted"
       expects that person gone; a request that reads `done` and leaves their name in the directory is the false claim
       the review found.
@@ -17008,6 +17009,6 @@ release notes on Opus). None found a HIGH. What was fixed before the branch's ma
 - **Filed, not fixed:** the review's LOW and LOW-MEDIUM findings: safeinsights/sssb#832 (a started erasure without an
   account stuck at `subject`), #833 (old-shape inbound mail once a second tenant exists), #834 (the registration-time
   webhook target check is opt-in), #835 (the theme contrast check's gaps), #836 (the security page's second-factor
-  rough edges), #837 (a package shipped as committed `dist/`, and `check-fences --packages`'s output), and two
-  comments on #813 (another app's code reached by name or alias). The uncited AWS fact in `aurora-force-ssl` was
+  rough edges), #837 (a package shipped as committed `dist/`, and `check-fences --packages`'s output), and a
+  comment on #813 (another app's code reached by name or alias). The uncited AWS fact in `aurora-force-ssl` was
   checked against AWS's reference by the infra reviewer and holds, so it is left as it is.

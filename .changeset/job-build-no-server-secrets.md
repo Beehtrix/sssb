@@ -18,9 +18,10 @@ the job's row refused, as a build CodeBuild refuses is. This corrects the advice
 runner booting the registry needs the key too.
 
 **To adopt.** If your CodeBuild build project was given the erasure log's key or the right to read its secret, or
-`WEBHOOK_SECRET`, take them away: of the server's secrets, the build needs only its `JOB_COMPLETION_TOKEN`, and `@sssb/tools`' deployment check
-(`secretGrantProblems` from `@sssb/tools/assembly-checks`, run over your synthesized template) refuses a stack whose
-build project's role may read the key. Nothing else changes for the server.
+`WEBHOOK_SECRET`, take them away: the build needs neither (it reports its end with its own `JOB_COMPLETION_TOKEN`,
+which the runner hands it), and `@sssb/tools`' deployment check (`secretGrantProblems` from
+`@sssb/tools/assembly-checks`, run over your synthesized template) refuses a stack whose build project's role may read
+the key. Nothing else changes for the server.
 
 **Now deletable.** A grant of the erasure log's secret, or the key itself, on a job runner's build project, kept only so
 the registry would boot there.
