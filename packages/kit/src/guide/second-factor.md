@@ -63,10 +63,13 @@ Read this before touching sign-in, the security page, the second-factor setting,
 - A step-up refuses a session that began before a second factor now on the person's account was added, however recent
   its check (`signInAgain: true`; `AuthUser.sessionPredatesSecondFactor`): someone holding only a stolen session could
   have added that factor, an authenticator app or a phone, through the identity provider's own API. The dialog asks for
-  no code then and tells the person to sign out and sign in again. In real mode SSSB records the factors it sees on the
-  account, and when it first saw each, in the account's private metadata under `sssbSecondFactorsSeen`, so a person
-  signs in again once after adding a factor, and a person who already has one once after you upgrade, before a step-up
-  passes. Leave that key alone
+  no code then and tells the person to sign out and sign in again; given `signInAgain` (`useStepUp` gives it), it
+  offers a button that does, and brings them back to the screen once they have. In real mode SSSB records the factors
+  it sees on the account, and when it first saw each, in the account's private metadata under `sssbSecondFactorsSeen`,
+  so a person signs in again once after adding a factor before a step-up passes. A person who already had one when you
+  upgraded is recorded by a one-time sweep the scheduled tick runs over the identity provider's users, outside any
+  session; a session they begin after the sweep reaches their account passes, and one begun before it signs in again
+  once. Leave that key alone
   in your own Clerk code, and never replace a user's private metadata whole (`replaceUserMetadata`), which drops it and
   sends everyone with a factor to sign in again.
 - Turning the setting on revokes no token minted before, and credentials with no session, personal tokens and inbound

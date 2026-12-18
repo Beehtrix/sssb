@@ -8,7 +8,7 @@ import type { DbPort } from '../ports/db'
  * own, inside a session that was then refused however fresh: a person who had had an authenticator app for weeks and
  * signed in after the upgrade could not pass their first step-up. The sweep records every account that has factors and
  * no record, outside any session, so a session begun after it reached the account passes; what it does to one account,
- * and why that keeps #806's guarantee, is `recordUnseenSecondFactors` (@sssb/kit/adapters/real/second-factors-seen).
+ * and why that keeps #806's guarantee, is `recordUnseenSecondFactors` (../adapters/real/second-factors-seen).
  *
  * It reads the provider's users a page at a time, oldest first (`AuthPort.sweepSecondFactorsSeen`), and keeps how many it
  * has read in `second_factor_sweep` (migration 0036), through the raw handle, so the next tick goes on from there. Once a

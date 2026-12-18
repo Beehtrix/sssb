@@ -1,12 +1,9 @@
 'use client'
 
-import { useAuth, useClerk } from '@clerk/nextjs'
 import type { ReactNode } from 'react'
 import { UserMenu, type MenuUser } from '../../components/auth/user-menu'
 import type { ControlSize } from '../../components/control-size'
-
-/** The framework's sign-out route (`auth/signout`, exempted in ../../authz/route-policy.ts), which every app serves. */
-const SIGN_OUT_ROUTE = '/api/auth/signout'
+import { useRealSignOut } from './sign-out'
 
 /**
  * The header's user menu in real mode (`@sssb/kit/components/auth/user-menu`), signing out through Clerk's client
@@ -47,31 +44,14 @@ export function RealUserMenu({
     /** `'touch'` for a 44 px trigger and rows, as `UserMenu` takes it. */
     size?: ControlSize | undefined
 }) {
-    const { signOut } = useClerk()
-    const { isLoaded, sessionId } = useAuth()
-
-    async function signOutHere(): Promise<void> {
-        if (isLoaded && sessionId) {
-            try {
-                await signOut({ sessionId, redirectUrl: signedOutHref })
-                return
-            } catch {
-                // Clerk refused or could not be reached: the route below still revokes the session.
-            }
-        }
-        const response = await fetch(SIGN_OUT_ROUTE, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-        })
-        if (response.ok) window.location.assign(signedOutHref)
-    }
+    const signOut = useRealSignOut()
 
     return (
         <UserMenu
             user={user}
             {...(profileHref !== undefined && { onProfile: () => window.location.assign(profileHref) })}
             {...(securityHref !== undefined && { onSecurity: () => window.location.assign(securityHref) })}
-            onSignOut={() => void signOutHere()}
+            onSignOut={() => void signOut(signedOutHref)}
             items={items}
             size={size}
         />

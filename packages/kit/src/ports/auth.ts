@@ -394,7 +394,7 @@ export interface AuthPort {
      * One page of the one-time sweep (safeinsights/sssb#956) that records, outside any session, the second factors of
      * every account that has some and no record yet, so a session begun after it passes a step-up
      * (`AuthUser.sessionPredatesSecondFactor`). The scheduled tick calls it (`runSecondFactorSweep`,
-     * `@sssb/kit/server-lib/second-factor-sweep`) until a page says `last`, and keeps the offset. Only a provider that
+     * ../server-lib/second-factor-sweep.ts) until a page says `last`, and keeps the offset. Only a provider that
      * says `sessionPredatesSecondFactor` has it; the simulated one does not, and has nothing to sweep.
      */
     sweepSecondFactorsSeen?(page: SecondFactorSweepPage): Promise<SecondFactorSweepRead>

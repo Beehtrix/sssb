@@ -56,6 +56,7 @@
         "stepUpEnrolLead": "Esto requiere un código de una aplicación de autenticación y aún no has configurado ninguna. Configura una y vuelve a intentarlo.",
         "stepUpEnrolLink": "Configurar una aplicación de autenticación",
         "stepUpSignInAgainLead": "Tu sesión comenzó antes de que se añadiera un segundo factor a tu cuenta, así que no puede confirmar esto. Cierra la sesión, vuelve a iniciarla y vuelve a intentarlo.",
+        "stepUpSignInAgainAction": "Cerrar sesión e iniciarla de nuevo",
         "stepUpFailed": "No se pudo comprobar tu segundo factor. Vuelve a intentarlo más tarde.",
         "stepUpClose": "Cerrar",
         "securityTitle": "Seguridad",
