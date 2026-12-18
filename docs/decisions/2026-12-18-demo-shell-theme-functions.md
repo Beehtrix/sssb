@@ -1,6 +1,6 @@
 # The static demo takes an app's function-valued theme parts, and an overlays slot
 
-2026-12-18 · `feat/demo-theme-functions` · safeinsights/sssb#946
+2026-12-18 · `feat/demo-theme-functions` · safeinsights/sssb#946, safeinsights/sssb#944
 
 Since safeinsights/sssb#105 (0.32) `DemoShell` renders the theme provider itself, and an app's entry module no longer
 wraps the demo in one. Its `themeProvider` prop passed the provider's other props, but not `theme`, so the parts of an
@@ -26,4 +26,7 @@ cannot carry them: it is plain data, because the server's layout hands the theme
   layers at 100 to 400, the Simulator and the demo badge at 1000, a running tour at 1100 to 1300.
 - **Held by** `packages/kit/src/demo-static/shell-theme.test.tsx` (a resolver, a `vars` function and a class map reach a
   button; the tenant's tokens under the override; overlays inside the provider signed out and in, each seen red without
-  its line) and a test in each app's `src/demo-static/theme-override.test.tsx`, against the app's own world and tokens.
+  its line) and a test in each app's `src/demo-static/theme-override.test.tsx`, against the app's own world and tokens, where an
+  overlay with no provider of its own reads the shell's theme (#944's toast outlet).
+- **Next:** safeinsights/sssb#945 replaces `themeOverride` with an identity seam export that SSSB's `ThemeProvider`
+  merges on both hosts, before any release, so only one of the two ships.

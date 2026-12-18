@@ -1,4 +1,4 @@
-import { Button, type MantineThemeOverride } from '@mantine/core'
+import { Button, type MantineThemeOverride, useMantineTheme } from '@mantine/core'
 import { loadAppMessages } from '@sssb/app-config/messages'
 import { mergeMessages } from '@sssb/kit/i18n/messages'
 import enFramework from '@sssb/kit/i18n/messages/en.json'
@@ -30,6 +30,18 @@ const OVERRIDE: MantineThemeOverride = {
     },
 }
 
+/** An overlay with no provider of its own (a toast outlet, say): it reads the shell's theme. */
+function Outlet() {
+    const theme = useMantineTheme()
+    return (
+        <div
+            data-testid="app-overlay"
+            data-primary={theme.primaryColor}
+            data-has-resolver={String(!!theme.variantColorResolver)}
+        />
+    )
+}
+
 function Demo() {
     const world = useDemoWorld({})
     return (
@@ -43,7 +55,7 @@ function Demo() {
             extraTabs={[]}
             appName="App"
             themeOverride={OVERRIDE}
-            overlays={<div data-testid="app-overlay" />}
+            overlays={<Outlet />}
         />
     )
 }
@@ -54,7 +66,7 @@ afterEach(() => {
 })
 
 describe("the static demo's theme override", () => {
-    it("reaches the page, under the app's own tokens", async () => {
+    it("reaches the page and the app's overlays, under the app's own tokens", async () => {
         const messages = mergeMessages(enFramework, await loadAppMessages('en'))
         ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
         const container = document.createElement('div')
@@ -75,9 +87,11 @@ describe("the static demo's theme override", () => {
         expect(button.style.getPropertyValue('--button-bg')).toBe('rgb(10, 20, 30)')
         expect(button.style.getPropertyValue('--button-height')).toBe('44px')
         expect(button.classList.contains('app-button')).toBe(true)
-        // The overlays render once, and the app's primary color is the one it has without the override.
-        expect(container.querySelectorAll('[data-testid="app-overlay"]')).toHaveLength(1)
-        const css = [...document.querySelectorAll('style')].map((style) => style.textContent ?? '').join('\n')
-        expect(css).toContain(`--mantine-primary-color-filled: var(--mantine-color-${getTenantTheme().primaryColor}-`)
+        // The overlay renders once, inside the shell's theme: the app's own primary color, which the override leaves as it
+        // is, and the override's resolver.
+        const outlets = container.querySelectorAll<HTMLElement>('[data-testid="app-overlay"]')
+        expect(outlets).toHaveLength(1)
+        expect(outlets[0]!.dataset['primary']).toBe(getTenantTheme().primaryColor)
+        expect(outlets[0]!.dataset['hasResolver']).toBe('true')
     })
 })
