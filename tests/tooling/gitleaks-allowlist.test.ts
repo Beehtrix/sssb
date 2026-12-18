@@ -110,7 +110,14 @@ describe("the repository's .gitleaks.toml", () => {
         const steps = workflow.jobs['secret-scan'].steps
         const scan = steps.findIndex((s) => s.run?.includes('./gitleaks git'))
         const probe = steps.findIndex(
-            (s) => s.run?.trim() === 'node packages/tools/bin/sssb.js check-gitleaks ./gitleaks --range "$SCAN_RANGE"',
+            (s) =>
+                s.run
+                    ?.split('\n')
+                    .some(
+                        (line) =>
+                            line.trim() ===
+                            'node packages/tools/bin/sssb.js check-gitleaks ./gitleaks --range "$SCAN_RANGE"',
+                    ) ?? false,
         )
         expect(scan).toBeGreaterThanOrEqual(0)
         // A `gitleaks:allow` comment on a line would skip its finding whatever the allowlist says.
@@ -126,7 +133,11 @@ describe("the repository's .gitleaks.toml", () => {
             'packages/tools/src/app.js',
             'packages/tools/src/gitleaks-check.js',
         ]
-        files.push('packages/tools/src/commands/check-gitleaks.js', 'packages/tools/src/gitleaks-utf16.js')
+        files.push(
+            'packages/tools/src/commands/check-gitleaks.js',
+            'packages/tools/src/gitleaks-utf16.js',
+            'packages/tools/src/gitleaks-defaults.js',
+        )
         for (const file of files) {
             const text = readFileSync(path.join(ROOT, file), 'utf8')
             for (const [, specifier] of text.matchAll(/(?:\bfrom|\bimport\(?)\s*'([^']+)'/g)) {
@@ -702,7 +713,13 @@ describe('the wide-text pass', () => {
             .split('\n')
             .filter((text) => text.includes('holds a'))
             .map((text) => JSON.parse(/^check-gitleaks: ("(?:[^"\\]|\\.)*")/.exec(text)?.[1] ?? '""') as string)
-        const expected = [...Object.keys(files()).filter((name) => name !== 'fine.ts'), 'copied.ts', 'a\x01b.ts']
+        // decoy.pdf too: the wide-text pass reads under the second pass's config, which skips no path gitleaks' defaults do
+        const expected = [
+            ...Object.keys(files()).filter((name) => name !== 'fine.ts'),
+            'copied.ts',
+            'decoy.pdf',
+            'a\x01b.ts',
+        ]
         expect([...new Set(named)].sort()).toEqual(expected.sort())
         expect(out).not.toMatch(/sk_live_/)
         // without --range, as before #902, the same workspace passes

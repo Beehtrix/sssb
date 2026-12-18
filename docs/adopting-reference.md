@@ -161,12 +161,13 @@ ends as the signal asked.
   near-miss of it is reported. Each entry's value and rule needs a case in `.gitleaks-probe.json` (the generated
   `.gitleaks.toml`'s comment shows one); a workspace with no entries needs no file. The scan reads every changed line:
   a file `.gitattributes` marks `-diff` or `binary` (`--text`), a renamed file (`--no-renames`), and each merge against
-  its first parent (`--diff-merges=first-parent`). It does not read the paths gitleaks' default rules skip, which
-  include `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `poetry.lock`, `node_modules/` at any depth,
-  `.pdf`, `.svg`, `.png`, font and `.bin` files, and any path containing `gitleaks.toml` (gitleaks 8.30.1; SSSB's
-  allowlist shape cannot turn that list off), nor a compressed file (gzip; a stored zip or tar is read), nor a value in
-  a file name, a commit message or an author. Text stored as UTF-16 or UTF-32, which the scan cannot read as committed,
-  is pulled out of the same diff and read by `sssb check-gitleaks --range`. The range script and the
+  its first parent (`--diff-merges=first-parent`). The scan skips the paths gitleaks' default rules skip
+  (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `node_modules/` at any depth, `.pdf`, `.svg`, `.png`,
+  font and `.bin` files, and more), so `sssb check-gitleaks --range` reads the same range again with the same rules,
+  shipped in `@sssb/tools` without that path list, and your own entries: only your root `.gitleaks.toml` is skipped,
+  whose regexes are the values it allows. It also pulls text stored as UTF-16 or UTF-32, which the scan cannot read as
+  committed, out of the same diff and reads it. Neither reads a compressed file (gzip; a stored zip or tar is read) or
+  a value in a file name, a commit message or an author. The range script and the
   workflow run as the pull request writes them, so review a change under `.github/` as you would the workflow itself:
   `CODEOWNERS` is the place to require it.
 - **The owner files**, from `--repo` and `--owner`: `CODEOWNERS`, `SECURITY.md` (your own short policy, which
