@@ -220,9 +220,12 @@ export function mailgunSignature(signingKey: string, timestamp: string, token: s
 
 export type MailgunVerifyResult = { ok: true } | { ok: false; reason: 'malformed' | 'stale' | 'signature' }
 
+/** Whole Unix seconds, as Mailgun sends them; 15 digits keeps it an exact integer in a double. */
+const MAILGUN_TIMESTAMP = /^\d{1,15}$/
+
 /**
  * Verify a Mailgun inbound signature — the pure half (no replay state). Checks, in order: the fields
- * are structurally present and the timestamp is numeric (`malformed`); the timestamp is within
+ * are structurally present and the timestamp is whole seconds in digits alone (`malformed`); the timestamp is within
  * `toleranceMs` of `now` BOTH directions, so a stale OR future-dated request is rejected (`stale`);
  * and the recomputed HMAC matches in constant time (`signature`). `now` is injectable for tests. The
  * caller (service-auth) additionally rejects a re-used token within the window.
@@ -237,8 +240,11 @@ export function verifyMailgunSignature(params: {
 }): MailgunVerifyResult {
     const { signingKey, timestamp, token, signature } = params
     if (!timestamp || !token || !signature) return { ok: false, reason: 'malformed' }
+    // Digits alone: the signed string `${timestamp}${token}` has no separator, so a timestamp `Number()` reads loosely
+    // (`1700000000e0`, `1700000000.`) would let characters move from a captured token into its timestamp, under the same
+    // signature, and make a replay that names another token (safeinsights/sssb#205's review).
+    if (!MAILGUN_TIMESTAMP.test(timestamp)) return { ok: false, reason: 'malformed' }
     const tsSec = Number(timestamp)
-    if (!Number.isFinite(tsSec)) return { ok: false, reason: 'malformed' }
 
     const nowMs = params.now?.getTime() ?? Date.now()
     if (Math.abs(nowMs - tsSec * 1000) > params.toleranceMs) return { ok: false, reason: 'stale' }

@@ -201,6 +201,7 @@ const FRAMEWORK_RELATIONS = new Set(
         'tenants',
         'webhook_deliveries',
         'webhook_endpoints',
+        'webhook_replay_claims',
     ].map((table) => `public.${table}`),
 )
 
