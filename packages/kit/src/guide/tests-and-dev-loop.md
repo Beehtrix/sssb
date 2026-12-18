@@ -48,7 +48,10 @@ Read this before writing tests, running the app in development, ticking schedule
   on a DNS name its owner points at your machine is same-origin to the browser and no other guard stops it: reach the
   server by one of those, never by a `.local` name or a tunnel's. A world keeps at most 20 snapshots (a save under a
   new name past that is 409). A hosted demo (`DEMO_MODE=1`), which anyone who reaches it drives, saves and deletes no
-  snapshot and takes at most 200 inbound messages from the Simulator; it still resets, restores and loads presets. A
+  snapshot and takes at most 200 inbound messages from the Simulator; it still resets, restores and loads presets. Its
+  world also has a size bound, `DEMO_WORLD_MAX_BYTES` (512 MiB by default; set it below the host's free disk): past
+  it, an upload, a send, an invitation and every database insert or update answer 507 `demo-world-full` until the
+  world is reset, and the Simulator's LLM tab is not served there, so no visitor reads another's prompts. A
   simulated-only route of your own that hands out a secret every caller of a `webhooks/` route shares (a copy of a
   webhook-secret route) answers 404 on a hosted demo too, right after its simulated-mode 404:
   `if (isDemoMode) return new Response(null, { status: 404 })`, with `isDemoMode` from `@sssb/kit/adapters/index`.

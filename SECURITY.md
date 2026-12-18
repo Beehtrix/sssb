@@ -157,8 +157,13 @@ Inside a simulated world the surface is still bounded (safeinsights/sssb#203):
   not guarded, wherever it runs.
 - A world keeps at most 20 snapshots. A hosted demo saves and deletes none and takes at most 200 inbound messages from
   the Simulator, and the showcase's `webhook-secret` route, which hands out the cron route's credential, answers 404
-  there. What a visitor writes through the app itself, signed in as anyone, is not bounded yet
-  (safeinsights/sssb#829): a hosted demo's disk can still be filled that way until its world is reset.
+  there.
+- A hosted demo's world may hold at most `DEMO_WORLD_MAX_BYTES` (512 MiB by default) across its live directories, the
+  database's included (`packages/kit/src/adapters/fake/world-budget.ts`): past it, the writes that grow the world are
+  refused with 507 until the world is reset, so no visitor can fill the host's disk, whether through the Simulator or
+  through the app, signed in as anyone (safeinsights/sssb#829). The size is read at most every two seconds, so a burst
+  can overshoot by what the database takes in that time. A hosted demo also keeps no visitor's prompts to the
+  assistant, and shows no LLM tab.
 
 **In scope:** any way to reach a simulator route, or fake adapters generally, in a build that has not
 explicitly opted in, and any way past the bounds above. That is a real vulnerability and we want to hear about it.

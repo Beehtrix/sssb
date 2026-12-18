@@ -17847,3 +17847,34 @@ with, while the server's locale layout re-themes on every request.
   changes the painted primary color and default radius, and the first person brings them back. Seen red against the
   previous shell and entry module. `packages/kit/src/demo-static/shell-theme.test.tsx` holds the signed-out and
   pending-factor themes and the props passed through, each seen red without its line.
+
+## A hosted demo's world has a size bound (2026-12-18, `feat/demo-world-budget`)
+
+safeinsights/sssb#829, the follow-up #203's review filed: a hosted demo (`DEMO_MODE=1`) is driven by anyone, and
+through `viewpoint` every write of the app is theirs, so the Simulator's own bounds (#203) left the app's writes able
+to fill the host's disk until a reset. Decided overnight without the maintainer, as the batch's brief allows.
+
+- **One byte bound over the world's live directories, the database's included** (`world-budget.ts` beside the fakes),
+  512 MiB by default and set by `DEMO_WORLD_MAX_BYTES`. The directories are the ones a reset wipes (`WORLD_DIRS`, now
+  the one list `simulator-admin.ts` takes too), never `snapshots/`, which a hosted demo neither saves nor deletes.
+    - Rejected: a cap per store (uploads, mail, rows), which would need a number for each and still leave the database
+      unbounded; and a scheduled reset, which bounds nothing within its period and resets a tour under a visitor.
+- **Refused at the write, not at the request.** The fake store (`put`, `copy`), the mail and SMS sends, the fake
+  identity provider's invitations, and the fake database's `INSERT`, `UPDATE` and `MERGE` (a Kysely plugin on its one
+  instance) throw `DemoWorldFullError`; `mapPortError` answers 507 `demo-world-full`, so both apps' routes answer it
+  without a change of theirs, and the Simulator's host does too. Reads and `DELETE` run: a full demo can still be
+  browsed, and a reset (which wipes and reseeds) empties it, the bound reading the fresh world at once.
+    - Accepted: a write the database refuses is refused whatever it is, an erasure's or a tick's included, until a
+      reset; the reset removes every personal row anyway. Raw SQL is not seen by the plugin (the kit's writes go through
+      the query builder; an app's raw SQL write would pass).
+    - Accepted: the size is read from disk at most every two seconds; the store's and the sends' bytes are counted as
+      they go, the database's at the next reading, so a burst overshoots by what the database takes in two seconds.
+    - A fresh world's seed writes under the bound too: a `DEMO_WORLD_MAX_BYTES` below a fresh world's size leaves the
+      demo unable to seed, and the server's log says the world is full. The guide says to keep it above that.
+- **Observers drop rather than refuse**: a page view's analytics event and the Hooks tab's record of a delivery are
+  not written on a full world, and the request or delivery that made them stands.
+- **#891's LLM tab is not served on a hosted demo** (`GET llm` answers 404, so the panel never wires the tab), and the
+  fake llm adapter catches no request there. Reverses #891's "served on a hosted demo too", for a reason that PR did
+  not weigh: what a visitor types to an assistant is free text, more private than the app's own mail the demo already
+  shows, and a public demo's next visitor would read it. It also takes the catch store off a hosted demo's disk.
+  Fixtures, which are the app's own files, are no secret, but with no calls the tab has nothing a visitor needs.
