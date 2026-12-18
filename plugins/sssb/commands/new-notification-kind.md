@@ -37,12 +37,12 @@ register:
    catalogs too. The `notification-copy` check fails a kind without it.
 4. **Test**: assert produce → fan-out (the reference app's
    `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/app-config/notifications.test.ts`). That test
-   is the server's proof: a generated app's page frame has no bell (`src/components/app-frame.tsx` renders none, and
-   `src/app/[locale]/(protected)/frame-glue.tsx` passes none) and it has no profile screen with preferences, so on `pnpm dev` nothing displays a notification. To
-   show them, render `bell` in your frame and add the reference app's: its glue passes `bell` a `NotificationBell`
-   (`@sssb/kit/components/notifications/notification-bell`) fed by its notification routes
-   (`https://github.com/safeinsights/sssb/tree/<ref>/apps/showcase/src/app/api/notifications`), and its profile
-   screen lists preferences through `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/app/api/notification-prefs/route.ts`.
+   is the server's proof. On `pnpm dev` the generated app's bell shows the kind's in-app notice: its frame glue
+   (`src/app/[locale]/(protected)/frame-glue.tsx`) reads the feed from `src/app/api/notifications/` (SSSB's handlers)
+   and passes `bell` to `src/components/app-frame.tsx`. If the kind's notice leads somewhere, add its page to the
+   glue's `notificationHref`. The generated app has no preferences on its profile screen: to offer them, add the
+   reference app's route,
+   `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/app/api/notification-prefs/route.ts`.
    The static demo already hands your frame a bell and shows the profile screen's preferences: if the demo world
    produces the kind, mirror it in `src/demo-static/app.tsx` with `world.notifyMemberOf` or `world.notifyAdminsOf`
    and check it there. A kind whose copy has an `actionKey` (the email's button) takes its link as the twins' last
