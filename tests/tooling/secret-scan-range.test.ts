@@ -175,7 +175,7 @@ describe('the secret-scan step of checks.yml', () => {
         expect(captured).toBeGreaterThanOrEqual(0)
         expect(scan).toBeGreaterThan(captured)
         expect(lines[scan]).toBe(
-            './gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="${range:?}"',
+            './gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --diff-merges=remerge ${range:?}"',
         )
         expect(found.env).toEqual({
             EVENT_NAME: '${{ github.event_name }}',
@@ -189,5 +189,82 @@ describe('the secret-scan step of checks.yml', () => {
             on: Record<string, unknown>
         }
         expect(Object.keys(workflow.on).sort()).toEqual(['pull_request', 'push'])
+    })
+})
+
+/** The version CI's secret-scan job downloads; the cases below run only where that gitleaks is on the PATH. */
+const GITLEAKS_VERSION = /gitleaks\/releases\/download\/v(\d+\.\d+\.\d+)\//.exec(
+    readFileSync(path.join(ROOT, '.github/workflows/checks.yml'), 'utf8'),
+)?.[1]
+const gitleaksFound = spawnSync('gitleaks', ['version'], { encoding: 'utf8' })
+const gitleaks = gitleaksFound.status === 0 && gitleaksFound.stdout.trim() === GITLEAKS_VERSION ? 'gitleaks' : undefined
+
+/**
+ * What the scan line reads (safeinsights/sssb#902), run as the workflow writes it over a pull request's range. `git log
+ * -p` shows a file marked `-diff` in .gitattributes as "Binary files differ", and a merge commit's own changes not at
+ * all, so a secret in either passed the scan with "no leaks found". The values are made up here, never written into
+ * this repository.
+ */
+describe.skipIf(!gitleaks)(`the secret-scan line, running gitleaks ${GITLEAKS_VERSION}`, () => {
+    const secret = () =>
+        `sk_live_${[...Array(24)].map(() => 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 56)]).join('')}`
+    const scanLine = (() => {
+        const workflow = parseYaml(readFileSync(path.join(ROOT, '.github/workflows/checks.yml'), 'utf8')) as {
+            jobs: Record<string, { steps: { name?: string; run?: string }[] }>
+        }
+        const run = workflow.jobs['secret-scan']?.steps.find((s) => s.name?.startsWith('gitleaks'))?.run ?? ''
+        return (
+            run
+                .split('\n')
+                .map((line) => line.trim())
+                .find((line) => line.startsWith('./gitleaks git')) ?? ''
+        )
+    })()
+
+    /** The files gitleaks reports for `line` over `range` in `dir`, run as the step runs it. */
+    function reported(dir: string, line: string, range: string): string[] {
+        const report = path.join(makeTestTmpDir('scan-report-'), 'report.json')
+        const command = `${line.replace(/^\.\/gitleaks /, 'gitleaks ')} --report-format json --report-path '${report}' --exit-code 0`
+        const result = spawnSync('bash', ['-eo', 'pipefail', '-c', command], {
+            cwd: dir,
+            encoding: 'utf8',
+            env: { ...GIT_ENV, range },
+        })
+        if (result.status !== 0) throw new Error(`the scan line exited ${result.status}: ${result.stderr}`)
+        return (JSON.parse(readFileSync(report, 'utf8')) as { File: string }[]).map((f) => f.File).sort()
+    }
+
+    /** A repository whose pull request range holds a secret under `-diff` and one added while resolving a merge. */
+    function blindSpots(): { dir: string; range: string } {
+        const dir = makeTestTmpDir('scan-blind-')
+        git(dir, 'init', '-q', '-b', 'main')
+        writeFileSync(path.join(dir, '.gitleaks.toml'), readFileSync(path.join(ROOT, '.gitleaks.toml')))
+        const base = commit(dir, 'base', 'README.md', 'base\n')
+        git(dir, 'switch', '-q', '-c', 'feature')
+        writeFileSync(path.join(dir, '.gitattributes'), 'hidden.ts -diff\n')
+        git(dir, 'add', '.gitattributes')
+        commit(dir, 'hide a file from git log -p', 'hidden.ts', `const key = '${secret()}'\n`)
+        git(dir, 'switch', '-q', 'main')
+        commit(dir, 'main moves on', 'README.md', 'base\nmoved\n')
+        git(dir, 'switch', '-q', 'feature')
+        git(dir, 'merge', '-q', '--no-commit', 'main')
+        writeFileSync(path.join(dir, 'evil.ts'), `const key = '${secret()}'\n`)
+        git(dir, 'add', 'evil.ts')
+        git(dir, 'commit', '-q', '-m', 'merge main into feature')
+        return { dir, range: `${base}..${git(dir, 'rev-parse', 'HEAD')}` }
+    }
+
+    it('reads a file marked -diff and a merge commit’s own changes', () => {
+        const { dir, range } = blindSpots()
+        expect(reported(dir, scanLine, range)).toEqual(['evil.ts', 'hidden.ts'])
+        // and the whole history, as a push to main scans it
+        expect(reported(dir, scanLine, 'HEAD')).toEqual(['evil.ts', 'hidden.ts'])
+    })
+
+    it('read neither with the range alone, as the line was before #902', () => {
+        const { dir, range } = blindSpots()
+        const before = scanLine.replace(/--log-opts="[^"]*"/, '--log-opts="${range:?}"')
+        expect(before).not.toBe(scanLine)
+        expect(reported(dir, before, range)).toEqual([])
     })
 })

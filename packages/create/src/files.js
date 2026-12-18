@@ -530,6 +530,10 @@ jobs:
               # The digest is the one gitleaks publishes for this asset; the binary runs only if the download matches it.
               # \`--ignore-gitleaks-allow\`: a \`gitleaks:allow\` comment on a line would skip its finding whatever
               # .gitleaks.toml says, so a value is allowed only there.
+              # The log options ahead of the range: gitleaks reads \`git log -p\`, which shows a file marked \`-diff\` or
+              # \`binary\` in .gitattributes as "Binary files differ" and a merge commit's own changes not at all.
+              # \`--text\` (with no textconv or external diff driver) shows every file's lines, and
+              # \`--diff-merges=remerge\` shows what a merge changed beyond git's own merge of its parents.
               env:
                   EVENT_NAME: \${{ github.event_name }}
                   BASE_SHA: \${{ github.event.pull_request.base.sha }}
@@ -539,7 +543,7 @@ jobs:
                   echo "${c.meta.gitleaksSha256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
                   tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
                   range=$(bash .github/scripts/secret-scan-range.sh)
-                  ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="\${range:?}"
+                  ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --diff-merges=remerge \${range:?}"
             # "No leaks found" cannot tell a narrow allowlist from a hole: this fails a .gitleaks.toml entry not shaped to
             # skip exactly one value, a .gitleaksignore, and an entry whose near-miss gitleaks does not report. No pnpm
             # command runs in the checkout after the scan (an install, \`pnpm exec\` and setup-node's pnpm cache each run
