@@ -19,6 +19,10 @@ cannot carry them: it is plain data, because the server's layout hands the theme
   before: the same theme for function and class-map parts, which derive no colour, and the guide sends colours and
   shades to the seam's data. A glue calling `getTenantTheme` itself would put the seed in the browser's bundle in a real
   deployment, so the guide does not suggest it.
+- **A component's `styles` function is composed over SSSB's `styles` object**, not swapped for it: SSSB's base theme
+  styles the highlighted option of ten combobox components (`WHITE_IS_CONTRAST`), and a function replacing that object
+  would put white text back on a pale primary fill. What the function answers is merged over SSSB's, part by part.
+  Mantine's own `mergeThemeOverrides` replaces it, so the guide's server recipe says to keep the `option` style.
 - **The `theme-contrast` check does not see the override.** It holds the deployment's and each seed tenant's theme with
   the seam's data; a function cannot be evaluated without the component it styles. The guide says so.
 - **`overlays`**, one node rendered at the shell's root inside its provider, after the page and the Simulator, on every
