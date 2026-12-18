@@ -17538,6 +17538,7 @@ files; after: 47 clones, 778 of 101,145 (0.77%), 554 files.
 - **`SimulatedSecurityScreen` takes the screen's layout keys** (`headingId`, `embedded`, the parts), so the
   showcase's account page passes its heading's id as a literal from its server page, as it already did for the real
   screen; its page test pins both screens to `ACCOUNT_HEADING_ID`.
+
 ## The parallel e2e runner: one build, both projects at once, a world per worker (2026-12-18, `feat/e2e-shard-runner`)
 
 safeinsights/sssb#113 asked for a local runner that shards the showcase's e2e across production-build servers, each
