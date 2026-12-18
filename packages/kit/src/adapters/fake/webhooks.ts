@@ -2,7 +2,7 @@ import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { WebhookDispatchInput, WebhookDispatchResult } from '../../server-lib/webhook-dispatch'
 import { writeJsonAtomicSync } from './atomic-write'
-import { demoWorldFull, noteDemoWorldWrite } from './world-budget'
+import { tryReserveDemoWorldRoom } from './world-budget'
 import { dataDir } from './data-dir'
 
 /**
@@ -97,8 +97,7 @@ export function fakeDispatchWebhook(input: WebhookDispatchInput): WebhookDispatc
     // The Hooks tab's record of what was sent; a hosted demo whose world is full (./world-budget.ts) keeps none, and the
     // delivery's own outcome stands.
     const bytes = Buffer.byteLength(JSON.stringify(caught))
-    if (demoWorldFull(bytes)) return result
+    if (!tryReserveDemoWorldRoom(bytes)) return result
     writeJsonAtomicSync(catchFile(input.deliveryId), caught)
-    noteDemoWorldWrite(bytes)
     return result
 }

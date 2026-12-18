@@ -72,7 +72,9 @@ describe('a full hosted demo', () => {
         ).rejects.toBeInstanceOf(DemoWorldFullError)
         expect(files('emails')).toEqual([])
 
-        await expect(fakeSendSms({ to: '+15550100', body: 'b' })).rejects.toBeInstanceOf(DemoWorldFullError)
+        await expect(
+            fakeSendSms({ to: '+15550100', body: 'b' } as Parameters<typeof fakeSendSms>[0]),
+        ).rejects.toBeInstanceOf(DemoWorldFullError)
         expect(files('sms')).toEqual([])
 
         await expect(
@@ -85,18 +87,6 @@ describe('a full hosted demo', () => {
         ).rejects.toBeInstanceOf(DemoWorldFullError)
     })
 
-    it('refuses a copy whose bytes would not fit', async () => {
-        const { fakeStorage } = await import('./storage')
-        vi.stubEnv('DEMO_MODE', undefined)
-        await fakeStorage.put('dockets/source.txt', bytes('hello'), 'text/plain')
-        fullDemo()
-        forgetDemoWorldUsage()
-        await expect(fakeStorage.copy('dockets/source.txt', 'dockets/copy.txt')).rejects.toBeInstanceOf(
-            DemoWorldFullError,
-        )
-        expect(await fakeStorage.get('dockets/copy.txt')).toBeNull()
-    })
-
     it('keeps no page view and no webhook catch, and fails neither', async () => {
         const { fakeAnalytics } = await import('./analytics')
         const { fakeDispatchWebhook, readCaughtWebhook } = await import('./webhooks')
@@ -104,6 +94,41 @@ describe('a full hosted demo', () => {
         expect(files('analytics').filter((name) => name.startsWith('events'))).toEqual([])
         expect(fakeDispatchWebhook(webhook)).toMatchObject({ delivered: true })
         expect(readCaughtWebhook('delivery-1')).toBeNull()
+    })
+})
+
+describe('a hosted demo near its bound', () => {
+    it('refuses an upload or a copy by its own size, and takes a smaller one', async () => {
+        const { fakeStorage } = await import('./storage')
+        const { demoWorldUsage } = await import('./world-budget')
+        await fakeStorage.put('dockets/source.bin', new Uint8Array(2 * 1024 * 1024), 'application/octet-stream')
+        vi.stubEnv('DEMO_MODE', '1')
+        forgetDemoWorldUsage()
+        // Room for a megabyte more.
+        vi.stubEnv('DEMO_WORLD_MAX_BYTES', String(demoWorldUsage().bytes + 1024 * 1024))
+        await expect(
+            fakeStorage.put('dockets/big.bin', new Uint8Array(2 * 1024 * 1024), 'application/octet-stream'),
+        ).rejects.toBeInstanceOf(DemoWorldFullError)
+        await expect(fakeStorage.copy('dockets/source.bin', 'dockets/copy.bin')).rejects.toBeInstanceOf(
+            DemoWorldFullError,
+        )
+        expect(await fakeStorage.get('dockets/copy.bin')).toBeNull()
+        await fakeStorage.put('dockets/small.txt', bytes('hello'), 'text/plain')
+        expect(await fakeStorage.get('dockets/small.txt')).not.toBeNull()
+    })
+
+    it('a refused write is credited back: what it would have taken is still free', async () => {
+        const { fakeStorage } = await import('./storage')
+        const { demoWorldUsage } = await import('./world-budget')
+        vi.stubEnv('DEMO_MODE', '1')
+        vi.stubEnv('DEMO_WORLD_MAX_BYTES', String(512 * 1024 * 1024))
+        const before = demoWorldUsage().bytes
+        // A key the store refuses after its charge (a directory where the body would go) fails the write.
+        await fakeStorage.put('dockets/dir/inside.txt', bytes('x'), 'text/plain')
+        const after = demoWorldUsage().bytes
+        await expect(fakeStorage.put('dockets/dir', bytes('y'), 'text/plain')).rejects.toThrow()
+        expect(demoWorldUsage().bytes).toBe(after)
+        expect(after).toBeGreaterThan(before)
     })
 })
 

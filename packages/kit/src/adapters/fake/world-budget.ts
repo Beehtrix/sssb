@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { readdirSync, statSync } from 'node:fs'
 import path from 'node:path'
 import type {
@@ -18,47 +19,89 @@ import { dataRoot } from './data-dir'
  * from there every write of the app is theirs. Each write lands in the world's files under `.data/` (the database, the
  * store, caught mail), so without a bound a script could fill the server's disk until someone resets the world. This
  * module is that bound: the world's live directories ({@link WORLD_DIRS}: what a reset wipes, never `snapshots/`, which
- * a hosted demo neither saves nor deletes) may hold at most {@link demoWorldMaxBytes}, and a write that would grow them
- * past it is refused with `DemoWorldFullError`, which `mapPortError` (@sssb/kit/server-lib/route-respond) answers with
- * 507 `{ "error": "demo-world-full" }`. A reset or a restore replaces the world, and the count starts again.
+ * a hosted demo neither saves nor deletes) may take at most {@link demoWorldMaxBytes} of disk and hold at most
+ * {@link MAX_DEMO_WORLD_FILES} files, and a write past either is refused with `DemoWorldFullError`, which
+ * `mapPortError` (@sssb/kit/server-lib/route-respond) answers with 507 `{ "error": "demo-world-full" }`. A reset or a
+ * restore replaces the world, and the count starts again.
  *
- * Who asks: the fake store (`put`, `copy`), the caught mail, SMS and webhook deliveries, the fake identity provider's
- * invitations, and every `INSERT`, `UPDATE` and `MERGE` the fake database runs ({@link demoWorldBudgetPlugin}); a
- * `DELETE` always runs. A page view's analytics event and the Hooks tab's record of a delivery are dropped instead,
- * since a beacon or a record of a call must never fail the request that made it, and a hosted demo catches no LLM
- * request at all (./llm.ts). Nothing asks anywhere but a hosted demo: a
- * developer's `next dev`, an e2e build and every real build write as before.
+ * Who asks: the fake store (`put`, `copy`), the caught mail and SMS, the fake identity provider's invitations
+ * ({@link reserveDemoWorldRoom}), and every `INSERT`, `UPDATE` and `MERGE` the fake database runs
+ * ({@link demoWorldBudgetPlugin}); a read or a `DELETE` always runs. A page view's analytics event and the Hooks tab's
+ * record of a delivery are dropped instead ({@link tryReserveDemoWorldRoom}), since a beacon or a record of a call must
+ * never fail the request that made it, and a hosted demo catches no LLM request at all (./llm.ts). The database's
+ * migrations and its seed ({@link exemptFromDemoWorldBound}) are never refused: a fresh world must always be able to
+ * open. Nothing asks anywhere but a hosted demo: a developer's `next dev`, an e2e build and every real build write as
+ * before.
  *
- * Measured, not exact: the size is read from disk at most every {@link MEASURE_INTERVAL_MS}, and the bytes the store
- * and the catches write in between are added as they go; the database's growth shows at the next reading. A burst can
- * overshoot the bound by what the database takes in one interval, never more.
+ * How it counts, so that counting can never be the slow part of a request:
+ *
+ * - The stores (everything but `pglite/`) are read from disk once, when the bound is first asked after the process
+ *   starts or the world was replaced. From then on each write is charged when it is reserved, before it lands, so two
+ *   at once cannot both pass, and the stores are not read from disk again. A write is charged its bytes rounded up to a
+ *   disk block, and one block more for its sidecar or directory; a file read from disk is charged its allocated
+ *   blocks. A delete is not credited back: the count only overstates, until a reset.
+ * - The database (`pglite/`), whose files are as many as its tables and indexes whatever a visitor writes, is read from
+ *   disk again at most every {@link DB_MEASURE_INTERVAL_MS}, and between two readings each write is charged what its
+ *   values hold ({@link demoWorldBudgetPlugin}). The charge estimates: an index, a dead row an `UPDATE` leaves and the
+ *   write-ahead log are counted at the next reading, so that is what a burst can overshoot by.
+ * - The files a visitor can make are bounded too ({@link MAX_DEMO_WORLD_FILES}), since many small ones fill a disk's
+ *   inodes before its bytes, and a reading of the disk stops once it has counted past that many.
  */
-export function assertDemoWorldRoom(bytes = 0): void {
-    if (!demoWorldFull(bytes)) return
-    warnFull()
-    throw new DemoWorldFullError()
+export function reserveDemoWorldRoom(bytes = 0, files = 1): () => void {
+    if (!tryReserveDemoWorldRoom(bytes, files)) {
+        warnFull()
+        throw new DemoWorldFullError()
+    }
+    if (demoWorldMaxBytes() === null || exempt.getStore() === true) return () => {}
+    const charged = charge(bytes, files)
+    const counted = state.stores
+    let released = false
+    return () => {
+        // Credited back only to the count it was charged to: a reset meanwhile started a new one.
+        if (released || counted === null || counted !== state.stores) return
+        released = true
+        counted.bytes -= charged.bytes
+        counted.files -= charged.files
+    }
 }
 
-/** Whether a write of `bytes` would grow a hosted demo's world past its bound; never on any other server. */
-export function demoWorldFull(bytes = 0): boolean {
+/**
+ * Charges a write of `bytes` in `files` files to the world when it fits, and says whether it did; never refuses, and
+ * charges nothing, anywhere but a hosted demo.
+ */
+export function tryReserveDemoWorldRoom(bytes = 0, files = 1): boolean {
     const max = demoWorldMaxBytes()
-    if (max === null) return false
-    return usedBytes() + bytes > max
+    if (max === null || exempt.getStore() === true) return true
+    const used = usage()
+    const charged = charge(bytes, files)
+    if (used.bytes + charged.bytes > max || used.files + charged.files > MAX_DEMO_WORLD_FILES) return false
+    state.stores!.bytes += charged.bytes
+    state.stores!.files += charged.files
+    return true
 }
 
-/** What the world's live directories hold, as the bound last read it (at most {@link MEASURE_INTERVAL_MS} ago). */
-export function demoWorldUsedBytes(): number {
-    return usedBytes()
+/** Whether a hosted demo's world is past its bound already, for a write that charges nothing of its own (a row). */
+export function demoWorldFull(): boolean {
+    const max = demoWorldMaxBytes()
+    if (max === null || exempt.getStore() === true) return false
+    const used = usage()
+    return used.bytes > max || used.files > MAX_DEMO_WORLD_FILES
 }
 
-/** Counts bytes just written, until the next reading of the disk sees them. */
-export function noteDemoWorldWrite(bytes: number): void {
-    if (cache !== null) cache.bytes += bytes
+/** Runs `fn` with no bound: the database's migrations and seed, which a fresh world needs before anything else. */
+export function exemptFromDemoWorldBound<T>(fn: () => Promise<T>): Promise<T> {
+    return exempt.run(true, fn)
 }
 
-/** Forgets the last reading: a reset or a restore has just replaced the world. */
+/** Forgets what was counted: a reset or a restore has just replaced the world. */
 export function forgetDemoWorldUsage(): void {
-    cache = null
+    state.stores = null
+    state.db = null
+}
+
+/** What the world takes, as the bound counts it: its disk bytes and its files. */
+export function demoWorldUsage(): { bytes: number; files: number } {
+    return usage()
 }
 
 /** Whether this server is a hosted demo (`DEMO_MODE=1`), read here as the registry reads it (../index.ts). */
@@ -66,8 +109,11 @@ export function isHostedDemo(): boolean {
     return process.env['DEMO_MODE'] === '1'
 }
 
-/** The most a hosted demo's world may hold by default: 512 MiB. */
+/** The most disk a hosted demo's world may take by default: 512 MiB. */
 export const DEFAULT_DEMO_WORLD_MAX_BYTES = 512 * 1024 * 1024
+
+/** The most files a hosted demo's world may hold. */
+export const MAX_DEMO_WORLD_FILES = 50_000
 
 /**
  * The bound, or null where there is none (anything but a hosted demo). `DEMO_WORLD_MAX_BYTES`, a whole number of bytes,
@@ -96,62 +142,158 @@ export const WORLD_DIRS = [
     'sms',
 ] as const
 
-const MEASURE_INTERVAL_MS = 2_000
+const BLOCK = 4096
+const DB_MEASURE_INTERVAL_MS = 2_000
 
-let cache: { bytes: number; at: number } | null = null
+/**
+ * The count, kept on `globalThis` as ./db.ts keeps the database: a server build can carry this module in more than one
+ * chunk, and a reset in one must be seen by the writes of every other.
+ */
+interface BudgetState {
+    exempt: AsyncLocalStorage<true>
+    /** The stores' disk use, read once and then charged write by write; null until first asked. */
+    stores: { bytes: number; files: number } | null
+    /** The database's disk use as last read, and what its writes were charged since. */
+    db: { bytes: number; files: number; at: number; pending: number } | null
+    warnedAt: number
+}
+const globalBudget = globalThis as unknown as { __sssbDemoWorldBudget?: BudgetState }
+const state: BudgetState = (globalBudget.__sssbDemoWorldBudget ??= {
+    exempt: new AsyncLocalStorage<true>(),
+    stores: null,
+    db: null,
+    warnedAt: 0,
+})
+const exempt = state.exempt
 
-function usedBytes(): number {
-    const now = Date.now()
-    if (cache === null || now - cache.at >= MEASURE_INTERVAL_MS) {
-        const root = dataRoot()
-        cache = { bytes: WORLD_DIRS.reduce((sum, dir) => sum + sizeOf(path.join(root, dir)), 0), at: now }
-    }
-    return cache.bytes
+/** A write's charge: its bytes in whole blocks, and a block for each file's sidecar or directory. */
+function charge(bytes: number, files: number): { bytes: number; files: number } {
+    return { bytes: Math.ceil(Math.max(0, bytes) / BLOCK) * BLOCK + files * BLOCK, files }
 }
 
-/** The bytes under a path, its files' sizes summed; nothing for one a reset removed while it was read. */
-function sizeOf(target: string): number {
+function usage(): { bytes: number; files: number } {
+    const root = dataRoot()
+    if (state.stores === null) {
+        const counted = { bytes: 0, files: 0 }
+        for (const dir of WORLD_DIRS) if (dir !== 'pglite') walk(path.join(root, dir), counted)
+        state.stores = counted
+    }
+    if (state.db === null || Date.now() - state.db.at >= DB_MEASURE_INTERVAL_MS) {
+        const counted = { bytes: 0, files: 0 }
+        walk(path.join(root, 'pglite'), counted)
+        // Stamped after the walk, so a slow one is not read again at once; what the writes were charged is now on disk.
+        state.db = { ...counted, at: Date.now(), pending: 0 }
+    }
+    return {
+        bytes: state.stores.bytes + state.db.bytes + state.db.pending,
+        files: state.stores.files + state.db.files,
+    }
+}
+
+/**
+ * Adds a path's disk use to `counted`: each file's allocated blocks (its length where the file system reports none) and
+ * a block for each directory. It stops once past the file bound, which is already full; a path a reset removed while it
+ * was read counts nothing.
+ */
+function walk(target: string, counted: { bytes: number; files: number }): void {
+    if (counted.files > MAX_DEMO_WORLD_FILES) return
     let stat
     try {
         stat = statSync(/*turbopackIgnore: true*/ target)
     } catch {
-        return 0
+        return
     }
-    if (!stat.isDirectory()) return stat.size
+    if (!stat.isDirectory()) {
+        counted.files += 1
+        counted.bytes += stat.blocks > 0 ? stat.blocks * 512 : stat.size
+        return
+    }
+    counted.bytes += BLOCK
     let entries: string[]
     try {
         entries = readdirSync(/*turbopackIgnore: true*/ target)
     } catch {
-        return 0
+        return
     }
-    return entries.reduce((sum, entry) => sum + sizeOf(path.join(target, entry)), 0)
+    for (const entry of entries) walk(path.join(target, entry), counted)
 }
-
-let warnedAt = 0
 
 /** Says so in the server's log, at most once a minute: whoever runs the demo resets it, or raises the bound. */
 function warnFull(): void {
     const now = Date.now()
-    if (now - warnedAt < 60_000) return
-    warnedAt = now
+    if (now - state.warnedAt < 60_000 && now >= state.warnedAt) return
+    state.warnedAt = now
+    const used = usage()
     console.warn(
-        `SSSB demo: the world holds about ${usedBytes()} bytes, at its bound of ${demoWorldMaxBytes()} ` +
-            '(DEMO_WORLD_MAX_BYTES), so writes are refused until it is reset from the Simulator (safeinsights/sssb#829).',
+        `SSSB demo: the world takes about ${used.bytes} bytes in ${used.files} files, at its bound of ` +
+            `${demoWorldMaxBytes()} bytes (DEMO_WORLD_MAX_BYTES) or ${MAX_DEMO_WORLD_FILES} files, so writes are ` +
+            'refused until it is reset from the Simulator (safeinsights/sssb#829).',
     )
 }
 
 const GROWING = new Set(['InsertQueryNode', 'UpdateQueryNode', 'MergeQueryNode'])
 
+/** What a row costs beyond its values (its header, its share of an index), in the charge for a database write. */
+const ROW_OVERHEAD = 128
+
 /**
- * The fake database's half of the bound (./db.ts installs it): an `INSERT`, `UPDATE` or `MERGE` on a hosted demo whose
- * world is full is refused before it runs; a read or a `DELETE` always runs. A query written as raw SQL is not seen.
+ * The fake database's half of the bound (./db.ts installs it): an `INSERT`, `UPDATE` or `MERGE` on a hosted demo is
+ * charged what it writes (its values' bytes, and a row's overhead for each row) before it runs, and refused when that
+ * does not fit, so a burst of large rows cannot all pass between two readings of the database; a read or a `DELETE`
+ * always runs, and so do the migrations and the seed ({@link exemptFromDemoWorldBound}). It reads the root of a query
+ * only: a write inside a `WITH` under a `SELECT`, or one written as raw SQL, is not seen.
  */
 export const demoWorldBudgetPlugin: KyselyPlugin = {
     transformQuery(args: PluginTransformQueryArgs): RootOperationNode {
-        if (GROWING.has(args.node.kind)) assertDemoWorldRoom()
+        if (!GROWING.has(args.node.kind) || demoWorldMaxBytes() === null || exempt.getStore() === true) return args.node
+        const max = demoWorldMaxBytes()!
+        const used = usage()
+        const written = { bytes: 0, rows: 0 }
+        measureValues(args.node, written)
+        const charged = written.bytes + Math.max(1, written.rows) * ROW_OVERHEAD
+        if (used.bytes + charged > max || used.files > MAX_DEMO_WORLD_FILES) {
+            warnFull()
+            throw new DemoWorldFullError()
+        }
+        state.db!.pending += charged
         return args.node
     },
     transformResult(args: PluginTransformResultArgs): Promise<QueryResult<UnknownRow>> {
         return Promise.resolve(args.result)
     },
+}
+
+/** Adds the bytes of every value a query node carries, and counts its rows of values, to `written`. */
+function measureValues(node: unknown, written: { bytes: number; rows: number }): void {
+    if (node === null || typeof node !== 'object') return
+    if (Array.isArray(node)) {
+        for (const item of node) measureValues(item, written)
+        return
+    }
+    const kind = (node as { kind?: unknown }).kind
+    if (kind === 'ValueNode') {
+        written.bytes += valueBytes((node as { value: unknown }).value)
+        return
+    }
+    if (kind === 'PrimitiveValueListNode') {
+        written.rows += 1
+        for (const value of (node as { values: readonly unknown[] }).values) written.bytes += valueBytes(value)
+        return
+    }
+    if (kind === 'ValueListNode') written.rows += 1
+    for (const child of Object.values(node)) measureValues(child, written)
+}
+
+function valueBytes(value: unknown): number {
+    if (typeof value === 'string') return Buffer.byteLength(value)
+    if (value instanceof Uint8Array) return value.byteLength
+    if (value === null || value === undefined) return 0
+    if (typeof value === 'object') {
+        try {
+            return Buffer.byteLength(JSON.stringify(value) ?? '')
+        } catch {
+            return 0
+        }
+    }
+    return 8
 }
