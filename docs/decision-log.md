@@ -17538,6 +17538,7 @@ files; after: 47 clones, 778 of 101,145 (0.77%), 554 files.
 - **`SimulatedSecurityScreen` takes the screen's layout keys** (`headingId`, `embedded`, the parts), so the
   showcase's account page passes its heading's id as a literal from its server page, as it already did for the real
   screen; its page test pins both screens to `ACCOUNT_HEADING_ID`.
+
 ## The Simulator's LLM tab reads the fake adapter, not the `llm` port (2026-12-18, `feat/llm-fixtures-tab`)
 
 safeinsights/sssb#116 asked for a tab naming the fixture that answered the assistant's last call, the other fixtures,
