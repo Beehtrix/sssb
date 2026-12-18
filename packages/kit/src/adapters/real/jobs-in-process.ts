@@ -2,7 +2,7 @@ import { InvalidTransitionError } from '../../core/state-machine'
 import { shuffled } from '../../db/drain-budget'
 import { allTenantIds } from '../../db/tenant-lookup'
 import { recordJobStatus } from '../../db/jobs'
-import { jobNotifier, type JobRunPorts, runJobInProcess } from '../../jobs/run-in-process'
+import { type JobRunPorts, runJobInProcess } from '../../jobs/run-in-process'
 import { DatabaseUnavailableError } from '../../ports/errors'
 import type { JobsPort, SweepOutcome } from '../../ports/jobs'
 
@@ -59,14 +59,7 @@ export const IN_PROCESS_LOST_AFTER_MS = 5 * 60_000
  * registry passes in (the notification modules import the registry). Best effort: `notifyJobTerminal` swallows its
  * own failures, and anything else `notify` throws is logged; neither fails a job that already finished.
  */
-export function createInProcessJobs(given: JobRunPorts, notify: NotifyJobTerminal): JobsPort {
-    // A handler's `ctx.notify` (safeinsights/sssb#851) over the request path's deps, which import the adapter registry:
-    // loaded when a handler first notifies, as the job's own end notification is.
-    const ports: JobRunPorts = {
-        ...given,
-        notify:
-            given.notify ?? jobNotifier(async () => (await import('../../server-lib/notify-deps')).makeNotifyDeps()),
-    }
+export function createInProcessJobs(ports: JobRunPorts, notify: NotifyJobTerminal): JobsPort {
     const notifyBestEffort = async (tenantId: string, jobId: string, status: 'completed' | 'failed') => {
         try {
             await notify({ tenantId, jobId, status })

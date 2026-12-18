@@ -17780,14 +17780,16 @@ workaround, an `await import()` and `NotifyDeps` built by hand, was in a kit com
   `notifyAdmins` take (`NotifyMemberInput`, `NotifyAdminsInput`, now exported). Rejected: carrying `NotifyDeps` on the
   context, which would still have the handler import `notify.ts`. Rejected: binding the tenant and org for the handler,
   which would make the job's two calls differ from the request path's for no saving.
-- **Built lazily in every runner** (`jobNotifier` in `jobs/run-in-process.ts`, no new module): the notification modules
-  import the adapter registry, which a runner is loaded from, so they are imported when a handler first notifies. The
-  simulated runner binds the world's deps (its people's locales and zones); the in-process runner the request path's
-  (`makeNotifyDeps`). `notify` is optional in the type, so a test calling a handler directly need not build one, and
-  an adopter's tests that build a context by hand still compile.
+- **Built by whoever builds the runner, never by the runner** (`jobs/run-in-process.ts` passes `ports.notify` through):
+  the notification modules import the adapter registry, and no job path may reach it (`jobs/no-erasure-log.test.ts`,
+  which caught a first version that built the notifier in the shared runner). The registry gives the in-process runner
+  one over the request path's deps (`jobNotifierFromRegistry`, beside `notifyJobTerminalFromRegistry`), and the simulated
+  runner builds its own over the world's deps (its people's locales and zones); each imports the fan-out when a handler
+  first notifies. `notify` is optional in the type, so a test calling a handler directly need not build one, and an
+  adopter's tests that build a context by hand still compile.
 - **Tests, each seen red under its mutation:** `server-lib/notify-boot.test.ts` loads `notify.ts` against a seam
   whose every read throws a not-yet-initialized `ReferenceError`; `jobs/job-notifier.test.ts` runs a fixture kind,
-  its handler replaced by one that notifies through `ctx.notify`, through the simulated runner and the in-process
-  runner, and finds the in-app row.
+  its handler replaced by one that notifies through `ctx.notify`, through the simulated runner (its own notifier) and
+  the in-process runner (handed one), and finds the in-app row.
 - **Changeset:** Kind `seam` (the context's contract grows), Action `optional`, a `patch` naming `@sssb/create` too for
   the plugin's `/sssb:new-job`.

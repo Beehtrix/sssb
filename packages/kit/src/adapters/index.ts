@@ -4,7 +4,7 @@ import type { AnalyticsPort } from '../ports/analytics'
 import type { AuthPort } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import type { EmailPort } from '../ports/email'
-import type { JobsPort } from '../ports/jobs'
+import type { JobNotifier, JobsPort } from '../ports/jobs'
 import type { LlmPort } from '../ports/llm'
 import type { StoragePort } from '../ports/storage'
 import type { ErasureLogDeps } from '../server-lib/erasure-log'
@@ -160,8 +160,34 @@ async function buildInProcessJobs(
     ports: Parameters<typeof import('./real/jobs-in-process').createInProcessJobs>[0],
 ): Promise<JobsPort> {
     return lazyJobs(async () =>
-        (await import('./real/jobs-in-process')).createInProcessJobs(ports, notifyJobTerminalFromRegistry),
+        (await import('./real/jobs-in-process')).createInProcessJobs(
+            { ...ports, notify: jobNotifierFromRegistry },
+            notifyJobTerminalFromRegistry,
+        ),
     )
+}
+
+/**
+ * A job handler's `ctx.notify` under the in-process runner (safeinsights/sssb#851): `notifyMember` and `notifyAdmins`
+ * over the request path's deps, imported when a handler first notifies, as the job's own end notification is.
+ */
+const jobNotifierFromRegistry: JobNotifier = {
+    async member(input) {
+        const { notifyMember, deps } = await notifyFromRegistry()
+        return notifyMember(deps, input)
+    },
+    async admins(input) {
+        const { notifyAdmins, deps } = await notifyFromRegistry()
+        return notifyAdmins(deps, input)
+    },
+}
+
+async function notifyFromRegistry() {
+    const [{ notifyMember, notifyAdmins }, { makeNotifyDeps }] = await Promise.all([
+        import('../server-lib/notify'),
+        import('../server-lib/notify-deps'),
+    ])
+    return { notifyMember, notifyAdmins, deps: await makeNotifyDeps() }
 }
 
 /** The CodeBuild runner's sweep, failing a job whose build was lost: ./fail-lost-job.ts, with this registry's notifier. */

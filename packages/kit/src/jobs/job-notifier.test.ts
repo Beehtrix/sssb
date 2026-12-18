@@ -6,8 +6,10 @@ import type { JobHandler } from '../ports/jobs'
 /**
  * A job handler notifies through `ctx.notify` (safeinsights/sssb#851), which every runner hands it bound to its own
  * deps, so the handler imports nothing of the notification modules. The fixture's `quiet-dockets` handler is replaced by
- * one that tells a member of its team, and each runner is driven through it: the simulated runner (`fakeJobs.start`)
- * and the in-process runner (`createInProcessJobs`, with the request path's deps, `makeNotifyDeps`, stubbed).
+ * one that tells a member of its team, and each runner is driven through it: the simulated runner (`fakeJobs.start`),
+ * whose notifier it builds itself, and the in-process runner (`createInProcessJobs`), which hands the handler the
+ * notifier it is given (the adapter registry gives it one over the request path's deps, which load the registry, so it
+ * is stood in for here).
  */
 
 const told = vi.hoisted(() => ({ reached: [] as boolean[] }))
@@ -100,25 +102,28 @@ describe("a job handler's ctx.notify (#851)", () => {
         expect(await flagged(id)).toEqual(['admin-active'])
     })
 
-    test("the in-process runner hands it one over the request path's deps", async () => {
+    test('the in-process runner hands it the notifier it is given', async () => {
         const { fakeDb, fakeAuth, tenantId, orgId } = await world()
+        const { createInProcessJobs } = await import('../adapters/real/jobs-in-process')
+        const { notifyAdmins, notifyMember } = await import('../server-lib/notify')
+        const { fakeStorage } = await import('../adapters/fake/storage')
+        const { fakeEmail } = await import('../adapters/fake/email')
+        const { fakeLlm } = await import('../adapters/fake/llm')
+        const { submitJob } = await import('../db/jobs')
         const deps = { db: fakeDb, email: { send: async () => undefined }, sms: async () => undefined }
-        vi.doMock('../server-lib/notify-deps', () => ({ makeNotifyDeps: async () => deps }))
-        try {
-            const { createInProcessJobs } = await import('../adapters/real/jobs-in-process')
-            const { fakeStorage } = await import('../adapters/fake/storage')
-            const { fakeEmail } = await import('../adapters/fake/email')
-            const { fakeLlm } = await import('../adapters/fake/llm')
-            const { submitJob } = await import('../db/jobs')
-            const jobs = createInProcessJobs(
-                { db: fakeDb, storage: fakeStorage, email: fakeEmail, llm: fakeLlm, auth: fakeAuth },
-                async () => undefined,
-            )
-            const { id } = await submitJob(fakeDb, jobs, { tenantId, orgId, kind: 'quiet-dockets', payload: {} })
-            expect(told.reached).toEqual([true])
-            expect(await flagged(id)).toEqual(['admin-active'])
-        } finally {
-            vi.doUnmock('../server-lib/notify-deps')
-        }
+        const jobs = createInProcessJobs(
+            {
+                db: fakeDb,
+                storage: fakeStorage,
+                email: fakeEmail,
+                llm: fakeLlm,
+                auth: fakeAuth,
+                notify: { member: (input) => notifyMember(deps, input), admins: (input) => notifyAdmins(deps, input) },
+            },
+            async () => undefined,
+        )
+        const { id } = await submitJob(fakeDb, jobs, { tenantId, orgId, kind: 'quiet-dockets', payload: {} })
+        expect(told.reached).toEqual([true])
+        expect(await flagged(id)).toEqual(['admin-active'])
     })
 })
