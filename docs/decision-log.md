@@ -18109,6 +18109,7 @@ with no fence over it, while the guide said every file of a package is held. And
   entry), all closed by the directory rule; the summary's wording and quoting from its deferred prose.
 - Seen red: removing the output check fails the unbuilt-`dist/` cases (the engine's and the CLI's); ignoring what git
   tracks fails the committed-`dist/` case; reporting an unfenced member line by line fails the one-line case.
+
 ## The generated app shows its bell, through kit handlers and a kit hook (2026-12-18, `feat/notification-handlers-565`)
 
 safeinsights/sssb#565, with #594's first half. SSSB tells a person in-app when a copy of their data is ready, and the
