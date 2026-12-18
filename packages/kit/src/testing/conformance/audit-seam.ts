@@ -1,11 +1,13 @@
 import { existsSync } from 'node:fs'
 import path from 'node:path'
+import ts from 'typescript'
 import { expect } from 'vitest'
 import enFramework from '../../i18n/messages/en.json'
 import esFramework from '../../i18n/messages/es.json'
 import { authorize } from '../../authz/authorize'
 import type { AbilitySubject } from '../../core/abilities'
 import { LOCALES, type Locale } from '../../core/locale'
+import { isAuditVerb } from '../../core/audit'
 import { auditVerbGroupProblems, seamAuditVerbGroups } from '../../core/audit-list'
 import { composeMessages, type MessageTree } from '../../i18n/messages'
 import type { AuthUser } from '../../ports/auth'
@@ -19,6 +21,10 @@ import type { CheckImpl } from './types'
  *
  * - `auditVerbGroups`: group ids of the app's own (none of SSSB's), each listing audit verbs, each verb in one group;
  * - every group labelled `auditGroups.<id>`, as plain text, in every locale the app ships;
+ * - every verb of `AppAuditAction` labelled `auditActions.<verb>`, as plain text, in every locale the app ships, nested
+ *   by its dots as next-intl reads a key (`visit.created` is `{ "auditActions": { "visit": { "created": … } } }`; a
+ *   key with the dot in it never resolves), safeinsights/sssb#850. The verbs are read from the seam's type with
+ *   TypeScript, since the type is all the seam holds of them;
  * - `auditListSubject`: never one of SSSB's subjects but `AuditEvent`, and refusing a person with no grant of the app's:
  *   a person of role `none`, and a `restricted` one too unless the app's `params.auth.orgSource` is `provider` (so
  *   also when it is absent, mistyped or cannot be read), since a fixed org source places every person of the identity
@@ -37,20 +43,12 @@ export const auditSeam: CheckImpl = {
             )
         },
         'every group of the app’s has a plain label in every locale': async () => {
-            const { loadAppMessages } = await import('@sssb/app-config/messages')
-            const framework: Readonly<Record<Locale, MessageTree>> = { en: enFramework, es: esFramework }
-            const catalogs = Object.fromEntries(
-                await Promise.all(
-                    LOCALES.map(
-                        async (locale) =>
-                            [
-                                locale,
-                                composeMessages({ framework: framework[locale], app: await loadAppMessages(locale) }),
-                            ] as const,
-                    ),
-                ),
-            )
-            expect(auditGroupLabelProblems(seamAuditVerbGroups(), catalogs)).toEqual([])
+            expect(auditGroupLabelProblems(seamAuditVerbGroups(), await composedCatalogs())).toEqual([])
+        },
+        'every audit verb of the app’s has a plain label, nested by its dots, in every locale': async ({ appDir }) => {
+            const { verbs, problems } = appAuditVerbs(appDir)
+            expect(problems, "reading AppAuditAction from the app's audit seam").toEqual([])
+            expect(auditVerbLabelProblems(verbs, await composedCatalogs())).toEqual([])
         },
         "the app's auditListSubject admits no one the app has not granted": async ({ appDir }) => {
             const file = path.join(appDir, 'config/params.ts')
@@ -69,6 +67,114 @@ export const auditSeam: CheckImpl = {
             expect(outsiderAdmissions(auditListSubjectFor, roles, homes)).toEqual([])
         },
     },
+}
+
+/** Each locale the app ships, to its catalog merged over the framework's, as the list reads labels from it. */
+async function composedCatalogs(): Promise<Record<string, MessageTree>> {
+    const { loadAppMessages } = await import('@sssb/app-config/messages')
+    const framework: Readonly<Record<Locale, MessageTree>> = { en: enFramework, es: esFramework }
+    return Object.fromEntries(
+        await Promise.all(
+            LOCALES.map(
+                async (locale) =>
+                    [
+                        locale,
+                        composeMessages({ framework: framework[locale], app: await loadAppMessages(locale) }),
+                    ] as const,
+            ),
+        ),
+    )
+}
+
+/** Where an app keeps its audit seam: an app's `src/app-config`, or the `app-config` of SSSB's fixture. */
+const AUDIT_SEAM_FILES = ['src/app-config/audit.ts', 'app-config/audit.ts']
+
+/**
+ * The verbs of the app's `AppAuditAction`, read from its audit seam's type with TypeScript, and what kept any from
+ * being read: no seam file, no such export, or a type that is not `never` or a union of string literals (`string`, a
+ * template literal), whose verbs no check can list.
+ */
+export function appAuditVerbs(appDir: string): { verbs: string[]; problems: string[] } {
+    const relative = AUDIT_SEAM_FILES.find((file) => existsSync(path.join(appDir, file)))
+    if (relative === undefined) {
+        return { verbs: [], problems: [`no ${AUDIT_SEAM_FILES[0]}, which declares the app's AppAuditAction`] }
+    }
+    return auditVerbsOfFile(path.join(appDir, relative), relative)
+}
+
+/** `appAuditVerbs`, for one seam file; `shown` is how the file is named in a problem. */
+export function auditVerbsOfFile(file: string, shown: string = file): { verbs: string[]; problems: string[] } {
+    // The app's own module settings, so an alias (`@/…`) in an import of the seam resolves as it does in the app.
+    const config = ts.findConfigFile(path.dirname(file), ts.sys.fileExists)
+    const parsed = config
+        ? ts.getParsedCommandLineOfConfigFile(config, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} })
+        : undefined
+    const options: ts.CompilerOptions = {
+        ...(parsed?.options ?? { module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler }),
+        noEmit: true,
+        types: [],
+        skipLibCheck: true,
+    }
+    const program = ts.createProgram({ rootNames: [file], options })
+    const source = program.getSourceFile(file)
+    const checker = program.getTypeChecker()
+    const seam = source && checker.getSymbolAtLocation(source)
+    const exported = seam && checker.getExportsOfModule(seam).find((symbol) => symbol.name === 'AppAuditAction')
+    if (!exported) return { verbs: [], problems: [`${shown} exports no AppAuditAction`] }
+    const symbol = exported.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(exported) : exported
+    const type = checker.getDeclaredTypeOfSymbol(symbol)
+    if (type.flags & ts.TypeFlags.Never) return { verbs: [], problems: [] }
+    const members = type.isUnion() ? type.types : [type]
+    const verbs: string[] = []
+    const problems: string[] = []
+    for (const member of members) {
+        if (member.isStringLiteral()) verbs.push(member.value)
+        else {
+            problems.push(
+                `${shown}'s AppAuditAction holds ${checker.typeToString(member)}, not one verb: declare it as a union ` +
+                    "of string literals, so the app's verbs can be listed and labelled",
+            )
+        }
+    }
+    return { verbs: verbs.sort(), problems }
+}
+
+/**
+ * The app's verbs whose label is missing, or not plain text, in one of `catalogs` (locale to merged catalog). A label
+ * is read as next-intl reads `auditActions.<verb>`, each dot a level of nesting, so a key holding the whole dotted
+ * verb is named for what it is: one that never resolves.
+ */
+export function auditVerbLabelProblems(
+    verbs: readonly string[],
+    catalogs: Readonly<Record<string, MessageTree>>,
+): string[] {
+    const problems: string[] = []
+    for (const verb of verbs) {
+        if (!isAuditVerb(verb)) {
+            problems.push(`${verb} is not an audit verb (letters, digits and hyphens, in segments joined by dots)`)
+            continue
+        }
+        const segments = verb.split('.')
+        const nested = segments.reduceRight<unknown>((inner, segment) => ({ [segment]: inner }), '…')
+        const shape = JSON.stringify({ auditActions: nested })
+        for (const [locale, catalog] of Object.entries(catalogs)) {
+            let node: unknown = catalog['auditActions']
+            for (const segment of segments) {
+                node =
+                    typeof node === 'object' && node !== null ? (node as Record<string, unknown>)[segment] : undefined
+            }
+            const namespace = catalog['auditActions']
+            const flat = segments.length > 1 && typeof namespace === 'object' && namespace !== null && verb in namespace
+            if (typeof node !== 'string' || node.trim() === '') {
+                problems.push(
+                    `${locale}: auditActions.${verb} is missing; next-intl reads each dot as a level, so label it as ` +
+                        `${shape}` +
+                        (flat ? `, not as one key "${verb}", which never resolves` : ''),
+                )
+            } else if (NOT_PLAIN.test(node)) problems.push(`${locale}: auditActions.${verb} is not plain text`)
+        }
+    }
+    return problems
 }
 
 interface ParamsModule {

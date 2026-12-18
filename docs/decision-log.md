@@ -17760,3 +17760,24 @@ with, while the server's locale layout re-themes on every request.
   changes the painted primary color and default radius, and the first person brings them back. Seen red against the
   previous shell and entry module. `packages/kit/src/demo-static/shell-theme.test.tsx` holds the signed-out and
   pending-factor themes and the props passed through, each seen red without its line.
+
+## The audit-seam check reads the app's verbs from its type and fails an unlabelled one (2026-12-18, `feat/audit-label-check`)
+
+safeinsights/sssb#850: next-intl reads `auditActions.visit.created` as nesting, so a flat `"visit.created"` key never
+resolves, and nothing noticed until an audit list rendered the bare verb.
+
+- **A test in the existing `audit-seam` check, not a check of its own.** It is the audit list's seam doing what the
+  list needs, beside the group-label test it shares its catalogs with; an app that opts out of one has opted out of
+  the list's seam as a whole.
+- **The verbs come from `AppAuditAction`'s type, read with TypeScript** (a program rooted at the seam file, under the
+  app's own tsconfig so an alias in an import resolves), because the type is all the seam holds of them; an app's
+  `auditVerbGroups` is optional and need not list every verb. `never` passes; a union of string literals (written out,
+  re-exported, or `(typeof VERBS)[number]` over a const list) is listed; anything else (`string`, a template literal)
+  fails, naming the member, since its verbs cannot be listed and so cannot be held to labels. Rejected: a runtime list
+  the seam must export (one more thing to keep in step with the type), and checking only the grouped verbs.
+- **The failure names the nested form to write**, and says so when a flat key holding the whole verb is present.
+- **Group labels needed nothing new**: a group id has no dot (`GROUP_ID`), so `auditGroups.<id>` is one level and the
+  existing flat lookup is right.
+- Seen red: a flat `ticket.created` in the showcase's `es` catalog, and a template literal member in the fixture's
+  `AppAuditAction`, each failed their app's run; both apps and the fixture pass as they stand (their verbs are labelled
+  nested). About 0.3 to 0.4 s per app for the TypeScript program.
