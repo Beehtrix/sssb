@@ -140,6 +140,13 @@ describe('readCases', () => {
     const one = (c: Record<string, unknown>) => JSON.stringify({ cases: [c] })
     const good = { file: 'src/a.ts', rule: 'generic-api-key', allowed: 'x', line: "k = '{value}'" }
 
+    it('takes a value in parts, joined, and a value that spans lines', () => {
+        expect(readCases(one({ ...good, allowed: ['ab', 'cd'] })).cases[0]?.allowed).toBe('abcd')
+        expect(readCases(one({ ...good, allowed: 'line one\nline two' })).problems).toEqual([])
+        expect(readCases(one({ ...good, allowed: 'tab\there' })).problems.join('\n')).toMatch(/control character/)
+        expect(readCases(one({ ...good, allowed: ['ab', 1] })).problems.join('\n')).toMatch(/not empty/)
+    })
+
     it('reads a list of cases, and no file as no cases', () => {
         expect(readCases(one(good))).toEqual({ cases: [good], problems: [] })
         expect(readCases(undefined)).toEqual({ cases: [], problems: [] })
@@ -319,6 +326,8 @@ describe('anchoredLiteral', () => {
         ['^a\\$', undefined],
         ['^a\\d$', undefined],
         ['^$', undefined],
+        // a line break, for a value a rule matches across lines
+        ['^a\\nb$', 'a\nb'],
     ])('%s is %s', (regex, literal) => {
         expect(anchoredLiteral(regex)).toBe(literal)
     })
@@ -334,6 +343,11 @@ describe('nearMiss and the canary', () => {
         expect(nearMiss('dGhpcw==')).toBe('dGhpcx==')
         expect(nearMiss('abc-')).toBe('abd-')
         expect(() => nearMiss('--')).toThrow(/holds no letter or digit/)
+    })
+
+    it('changes the middle line of a value that spans lines, whose first and last lines are a rule’s markers', () => {
+        expect(nearMiss('BEGIN KEY\nbody of 1\nEND KEY')).toBe('BEGIN KEY\nbody of 2\nEND KEY')
+        expect(nearMiss('a\nb')).toBe('a\nc')
     })
 
     it('makes a new Stripe-shaped canary for each run', () => {

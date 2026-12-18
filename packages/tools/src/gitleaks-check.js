@@ -157,7 +157,7 @@ export function readCases(text, name = CASES_FILE) {
         const c = /** @type {ProbeCase} */ ({ file, rule, allowed, line })
         // Each field is printed in the check's messages, where a line break would start a line of its own (one a CI
         // runner may read as a command).
-        // eslint-disable-next-line no-control-regex -- a control character is what this refuses
+         
         // A value may span lines (a key a rule matches across them); nothing else may hold a control character.
         if ([c.file, c.rule, c.allowed.replaceAll('\n', ' '), c.line].some((v) => /[\u0000-\u001f\u007f]/.test(v))) {
             problems.push(`${where}: a field holds a control character (a line break, a tab)`)
