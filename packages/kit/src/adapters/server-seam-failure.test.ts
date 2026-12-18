@@ -1,0 +1,26 @@
+import { afterEach, expect, it, vi } from 'vitest'
+
+/**
+ * A server-only seam that cannot load (an app's registry imports `server-only`, which refuses to load under Vitest; a
+ * deployment's registry can throw for its missing environment): the runners hand no `context.app` and warn in the
+ * server's log, rather than failing every job and erasure (./server-seam.ts). `appContext` itself still throws.
+ */
+vi.mock('@sssb/app-config/server', () => {
+    throw new Error('This module cannot be imported from a Client Component module.')
+})
+
+afterEach(() => {
+    vi.restoreAllMocks()
+})
+
+it('gives no app context, with a warning naming the seam and its error, where the seam fails to load', async () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+    const { appContext, appContextOrNone } = await import('./server-seam')
+    expect(await appContextOrNone()).toBeUndefined()
+    expect(warn).toHaveBeenCalledTimes(1)
+    // Vitest wraps a mock factory's throw in a message of its own; a deployment's carries the seam's.
+    expect(String(warn.mock.calls[0]?.[0])).toMatch(
+        /^SSSB: the server-only seam \(src\/app-config\/server\.ts\) failed to load, so hooks and job handlers get no context\.app: ./,
+    )
+    await expect(appContext()).rejects.toThrow()
+})

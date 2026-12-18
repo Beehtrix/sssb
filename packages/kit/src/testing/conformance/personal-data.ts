@@ -1,4 +1,5 @@
 import { Kysely, type QueryExecutorProvider, type RawBuilder, sql } from 'kysely'
+import type { AppContext } from '../../core/app-context'
 import { expect } from 'vitest'
 import { openPglite, PGliteDialect } from '../../adapters/fake/pglite-dialect'
 import type {
@@ -744,7 +745,7 @@ function recordingHooks(inventory: AnyAppPersonalData, erasure: Erasure): AnyApp
     }
 }
 
-async function eraseOne(prepared: Prepared, person: SeedPerson): Promise<Erasure> {
+async function eraseOne(prepared: Prepared, person: SeedPerson, app: AppContextSource): Promise<Erasure> {
     const { requestErasure, runPersonalDataRequest } = await import('../../server-lib/personal-data')
     const { getPersonalDataRequest } = await import('../../db/personal-data')
     const erasure: Erasure = {
@@ -779,6 +780,7 @@ async function eraseOne(prepared: Prepared, person: SeedPerson): Promise<Erasure
             notify: null,
             erasureLog: null,
             inventory: recordingHooks(prepared.inventory, erasure),
+            ...app,
         }
         let now = new Date()
         let pseudonym: string | null = null
@@ -931,7 +933,7 @@ const someIds = (ids: readonly string[]) =>
  *   colleague: an assignee, a reviewer);
  * - `account.json` is there, and no file's name or contents names the framework.
  */
-async function exportOne(prepared: Prepared, person: SeedPerson): Promise<string[]> {
+async function exportOne(prepared: Prepared, person: SeedPerson, app: AppContextSource): Promise<string[]> {
     const { requestExport, runPersonalDataRequest } = await import('../../server-lib/personal-data')
     const { getPersonalDataRequest } = await import('../../db/personal-data')
     const { FRAMEWORK_EXPORT_SECTIONS } = await import('../../db/personal-data-export')
@@ -1006,6 +1008,7 @@ async function exportOne(prepared: Prepared, person: SeedPerson): Promise<string
             notify: null,
             erasureLog: null,
             inventory,
+            ...app,
         }
         let now = new Date()
         const runs: string[] = []
@@ -1212,7 +1215,14 @@ const listed = (heading: string, lines: readonly string[]) =>
         ? ''
         : `${heading}:\n  ${lines.slice(0, 40).join('\n  ')}${lines.length > 40 ? `\n  … and ${lines.length - 40} more` : ''}`
 
+/**
+ * Where the runs' hooks get `context.app`: the app's own, passed to the suite (`ConformanceOptions.appContext`), or,
+ * with none, the server seam as a deployment loads it (which gives none where the seam cannot load under Vitest).
+ */
+type AppContextSource = { appContext?: () => Promise<AppContext | undefined> }
+
 export const personalDataCheck: CheckImpl = (() => {
+    let app: AppContextSource = {}
     let prepared: Promise<Prepared> | undefined
     let erased: Promise<Erasure[]> | undefined
     const ready = () => (prepared ??= prepare())
@@ -1220,14 +1230,16 @@ export const personalDataCheck: CheckImpl = (() => {
         (erased ??= (async () => {
             const world = await ready()
             const results: Erasure[] = []
-            for (const person of world.people) results.push(await eraseOne(world, person))
+            for (const person of world.people) results.push(await eraseOne(world, person, app))
             return results
         })())
     return {
         // A fresh database for each file that registers the check, even where one worker runs several.
-        setup: () => {
+        setup: (context) => {
             prepared = undefined
             erased = undefined
+            const given = context.appContext
+            app = given ? { appContext: async () => given.value as AppContext | undefined } : {}
         },
         timeouts: {
             "every table the app's migrations create is in exactly one of tables, noPersonalData and covers, and every name listed is an app table": 60_000,
@@ -1441,7 +1453,8 @@ export const personalDataCheck: CheckImpl = (() => {
                     const world = await ready()
                     const problems: string[] = []
                     for (const person of world.people) {
-                        for (const problem of await exportOne(world, person)) problems.push(`${person.id}: ${problem}`)
+                        for (const problem of await exportOne(world, person, app))
+                            problems.push(`${person.id}: ${problem}`)
                     }
                     expect(problems, listed("copies of a person's data that fall short", problems)).toEqual([])
                 },

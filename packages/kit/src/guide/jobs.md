@@ -17,8 +17,9 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
   `src/app-config/server.ts`, exports as `appContext`. Never import them in a handler, not even with `await import()`:
   the jobs seam that registers it is in the browser's graph too (a client component that imports
   `@sssb/kit/core/jobs` brings it in), so Next refuses the build, and the static demo inlines the whole server graph.
-  SSSB's runners (simulated and `in-process`) set `ctx.app` whenever the seam exports one;
-  under the `codebuild` runner your build harness sets it, from the seam's `appContext`, as it sets `notify`.
+  SSSB's runners (simulated and `in-process`) set `ctx.app` whenever the seam exports one and loads (one that fails to
+  load leaves it absent, with a warning in the server's log); under the `codebuild` runner your build harness sets it,
+  from the seam's `appContext`, as it sets `notify`. A test that calls a handler directly passes its own `app`.
 - A recurring app job runs on a schedule that a deployment must have too, and a deployment has no seed. A kind every
   team runs is named in the seam's optional `teamSchedules` export in `src/app-config/jobs.ts`, with its timing:
   `export const teamSchedules: Partial<Record<AppJobKind, ScheduleSpec>> = { 'sweep-items': { type: 'daily', atUtcHour: 2, atUtcMinute: 0 } }`,

@@ -40,12 +40,13 @@ const STATIC =
 const EXPORT =
     "each seed person's copy holds exactly the app rows that name them, the hook's part for the tables it covers, and no other seed person's identifiers"
 
-/** Runs one of the check's tests on a fresh preparation, against `inventory`. */
-async function run(name: string, inventory: AnyAppPersonalData): Promise<string | null> {
+/** Runs one of the check's tests on a fresh preparation, against `inventory` (and the suite's `appContext`, if given). */
+async function run(name: string, inventory: AnyAppPersonalData, app?: { value: unknown }): Promise<string | null> {
     scratch.inventory = inventory
-    personalDataCheck.setup?.({ appDir: '' })
+    const context = { appDir: '', ...(app ? { appContext: app } : {}) }
+    personalDataCheck.setup?.(context)
     try {
-        await personalDataCheck.tests[name]!({ appDir: '' })
+        await personalDataCheck.tests[name]!(context)
         return null
     } catch (error) {
         return error instanceof Error ? error.message : String(error)
@@ -124,6 +125,24 @@ describe('the personal-data check, on scratch inventories', () => {
                 hooked((me) => [{ me, seen: 'eli.landsman@example.test' }]),
             ),
         ).toMatch(/fixture-lead: .*another tenant's.*fixture-limited/)
+    }, 120_000)
+})
+
+describe("the personal-data check hands the app's hooks context.app (safeinsights/sssb#885)", () => {
+    const ENDS_DONE = 'erasing each seed person through the request service, as an operator, ends done'
+    // The suite's option stands in for the server seam, which an app's registry keeps from loading under Vitest.
+    const given = { docketClerk: { stamp: (id: string) => `given:${id}` } }
+    const needsGiven: AnyAppPersonalData = {
+        ...fixture,
+        erase: async ({ app }) => (app === given ? 'done' : 'pending'),
+    }
+
+    it('hands them the appContext the suite is given, in place of the seam', async () => {
+        expect(await run(ENDS_DONE, needsGiven, { value: given })).toBeNull()
+    }, 120_000)
+
+    it("hands them the seam's own without it, which the scratch hook refuses", async () => {
+        expect(await run(ENDS_DONE, needsGiven)).not.toBeNull()
     }, 120_000)
 })
 

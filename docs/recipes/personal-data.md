@@ -70,7 +70,9 @@ outside tool's client, a vendor SDK) through `context.app`: what the server-only
 `apps/<app>/src/app-config/server.ts`, exports as `appContext`. That module is never bundled for the browser, so it may
 import your registry (`export const appContext = { crm }`, with `crm` from `@/adapters`). Never import it in the hook
 itself, not even with `await import()`: Next refuses the build, and the static demo inlines the whole server graph
-(safeinsights/sssb#885 measured both). SSSB's runner hands every hook `context.app` whenever the seam exports one:
+(safeinsights/sssb#885 measured both). SSSB's runner hands every hook `context.app` whenever the seam exports one and
+loads; under Vitest it cannot (your registry imports SSSB's, which imports `server-only`), so pass the conformance
+suite your fakes, `conformanceSuite({ appDir, appContext: { crm: fakeCrm } })`:
 
 ```ts
 erase: async (context) => {

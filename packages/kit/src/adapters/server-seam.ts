@@ -27,3 +27,21 @@ export async function appContext(): Promise<AppContext | undefined> {
     const seam = (await serverSeam()) as Record<string, unknown>
     return seam['appContext'] as AppContext | undefined
 }
+
+/**
+ * {@link appContext} as the runners hand it on: a seam that fails to load gives no `context.app`, with a warning in the
+ * server's log, rather than failing every job and every erasure, most of which never read it. A hook or a handler that
+ * needs it then fails at its own step, saying what it lacked. The seam's error stays in the log: it can name a module
+ * path or the missing environment of the app's registry, which nothing an admin reads should carry.
+ */
+export async function appContextOrNone(): Promise<AppContext | undefined> {
+    try {
+        return await appContext()
+    } catch (error) {
+        console.warn(
+            `SSSB: the server-only seam (src/app-config/server.ts) failed to load, so hooks and job handlers get no ` +
+                `context.app: ${error instanceof Error ? error.message : String(error)}`,
+        )
+        return undefined
+    }
+}

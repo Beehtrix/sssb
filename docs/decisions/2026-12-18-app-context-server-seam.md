@@ -24,8 +24,16 @@ the server-only seam (`src/app-config/server.ts`) only if needed.
   away: the seam imports the registry, and the registry builds strategies while it loads.
 - **Where it is handed on.** The personal-data runner sets `app` on its hooks' context, loading the seam only for an
   inventory with a hook. Both job runners set it on `JobContext` (`run-in-process.ts`, which the simulated runner also
-  uses, and the Simulator's `produceJobArtifact`). A seam that fails to load fails that step or that job, as a failing
-  people-directory rule already does.
+  uses, and the Simulator's `produceJobArtifact`).
+- **A seam that fails to load gives no `app`, with a warning in the server's log** (review round 1). It first failed
+  the step or the job, but then every job and every erasure of an app with a hook failed on a fault of the
+  deployment's, most of them never reading `app`, recorded under the wrong step (`subject`) and with the registry's
+  raw boot error (a module path, a missing environment) in a job's error, which team admins read. Now only a hook or
+  handler that needs it fails, at its own step and in its own words, and the boot error stays in the server's log.
+- **The conformance suite takes `appContext`** (review round 1). An app's seam imports its registry, and so SSSB's and
+  `server-only`, which refuses to load under Vitest: without the option, the `personal-data` check's hooks would get
+  no `app`, and one that needs it would fail every seed person's erasure. The runner's deps take the same source
+  (`appContext`), which the option feeds; it is asked only for an inventory with a hook.
 - **Typing.** The type is `core/app-context.ts`'s `AppContext`, the seam's export type read through a type-only import,
   so the client-bundled modules that name it load nothing. It is `undefined` for a seam that exports none.
 - **Optional on both contexts**, like `notify` and `attempt`, so a test that calls a hook or a handler directly need

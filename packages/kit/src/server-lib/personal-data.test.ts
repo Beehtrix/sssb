@@ -1094,6 +1094,36 @@ describe('runPersonalDataRequest', () => {
         expect(seen.every((app) => app === appContext)).toBe(true)
     })
 
+    it('asks for the app context only for an inventory with a hook, and hands on what a test passes', async () => {
+        const passed = { docketClerk: { stamp: (id: string) => `passed:${id}` } }
+        const asked = vi.fn(async () => passed as never)
+        // The fixture's inventory has hooks; this one has none.
+        const hookless: AppPersonalData = {
+            policy: zero.policy,
+            tables: zero.tables,
+            noPersonalData: zero.noPersonalData,
+            covers: zero.covers,
+        }
+        const { request } = await operatorRequest(person, hookless)
+        await runPersonalDataRequest(port, harbor, request.id, { ...deps(hookless), appContext: asked }, T0)
+        expect(asked).not.toHaveBeenCalled()
+
+        const seen: unknown[] = []
+        const hooked = withPolicy(
+            { holdDays: 0 },
+            {
+                erase: async ({ app }) => {
+                    seen.push(app)
+                    return 'done' as const
+                },
+            },
+        )
+        const other = await operatorRequest(await newPerson(), hooked)
+        await runPersonalDataRequest(port, harbor, other.request.id, { ...deps(hooked), appContext: asked }, T0)
+        expect(asked).toHaveBeenCalled()
+        expect(seen).toEqual([passed])
+    })
+
     it("leaves the request running, backed off, while the app's erase hook answers pending", async () => {
         let answer: 'pending' | 'done' = 'pending'
         const inventory = withPolicy({ holdDays: 0 }, { erase: async () => answer })

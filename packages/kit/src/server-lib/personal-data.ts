@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto'
 import type { Transaction } from 'kysely'
 import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
-import { appContext } from '../adapters/server-seam'
+import { appContextOrNone } from '../adapters/server-seam'
+import type { AppContext } from '../core/app-context'
 import type { Credential } from '../core/abilities'
 import { DEFAULT_LOCALE, isLocale, type Locale } from '../core/locale'
 import {
@@ -124,6 +125,12 @@ export interface PersonalDataRunDeps {
     /** The app's inventory; the seam's `personalData` (`@sssb/app-config/personal-data`) unless a test passes one. */
     inventory?: AnyAppPersonalData | undefined
     /**
+     * Where the hooks' `context.app` comes from: the server-only seam's `appContext` (`src/app-config/server.ts`)
+     * unless a test or the conformance suite passes its own, since the seam, which imports the app's registry, loads
+     * nowhere `server-only` refuses, Vitest included. Asked only for an inventory with a hook.
+     */
+    appContext?: (() => Promise<AppContext | undefined>) | undefined
+    /**
      * The notification fan-out's dependencies (`makeNotifyDeps()` from `@sssb/kit/server-lib/notify-deps`), for the
      * notices sent when an erasure is held, or a function that builds them when a notice is to go out (the tick's: a
      * run announces a hold only when the request's own announcement never went out). Required, so no caller leaves the
@@ -206,6 +213,11 @@ export interface PersonalDataRunDeps {
  * found clean or failing (`runErasureReplay`, ./personal-data-replay.ts).
  */
 export type ErasureLogVerdicts = Map<string, { clean: boolean; told: boolean }>
+
+/** The hooks' `context.app`: the deps' own source, else the server seam's (../adapters/server-seam.ts). */
+function appContextOf(deps: PersonalDataRunDeps): Promise<AppContext | undefined> {
+    return deps.appContext ? deps.appContext() : appContextOrNone()
+}
 
 /** What a request function needs. */
 export interface PersonalDataDeps extends PersonalDataRunDeps {
@@ -1832,7 +1844,7 @@ export async function runPersonalDataRequest(
         const input = { userId, emails, pseudonym, unlinked }
         const subject: PersonalDataSubject = { tenantId, tenantSlug, requestId, ...input }
         // The app's own services, from its server-only seam, loaded only for an app with a hook to hand them to.
-        const app = inventory.precheck || inventory.erase ? await appContext() : undefined
+        const app = inventory.precheck || inventory.erase ? await appContextOf(deps) : undefined
         const context: PersonalDataHookContext = {
             subject,
             db,
@@ -2783,7 +2795,7 @@ async function runExportRequest(
             pseudonym: '',
             unlinked: '',
         }
-        const appServices = inventory.export ? await appContext() : undefined
+        const appServices = inventory.export ? await appContextOf(deps) : undefined
         const contribution = inventory.export
             ? await inventory.export({
                   subject,
