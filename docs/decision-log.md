@@ -17900,6 +17900,46 @@ with, while the server's locale layout re-themes on every request.
   previous shell and entry module. `packages/kit/src/demo-static/shell-theme.test.tsx` holds the signed-out and
   pending-factor themes and the props passed through, each seen red without its line.
 
+## A generated workspace's secret scan proves its allowlist: `sssb check-gitleaks` (2026-12-18, `feat/generated-secret-scan-probe`)
+
+safeinsights/sssb#827: SSSB's own `secret-scan` job held `.gitleaks.toml` to a closed shape and probed it with
+gitleaks (`scripts/secret-scan-probe.mjs`, #817), while a generated workspace had only a comment showing the safe
+shape, and nothing against a `.gitleaksignore`.
+
+- **One command for both, in `@sssb/tools`** (`sssb check-gitleaks`), as the issue proposed: the script's logic moved
+  to `packages/tools/src/gitleaks-check.js`, and SSSB's job runs `node packages/tools/bin/sssb.js check-gitleaks` from
+  the source tree. A copy written into each workspace (as `.github/scripts/secret-scan-range.sh` is) would need no
+  install, but would never take a fix from an upgrade; the command does, for the cost of a registry fetch in the job
+  (below). The command and what it loads stay on Node's own modules (a test holds that), so neither job installs
+  anything.
+- **The near-miss half ships too** (the issue's open question). Its cases leave the code for a data file beside the
+  config, `.gitleaks-probe.json`, each a file, a rule, the value and a line with `{value}` in it. The shape check alone
+  cannot prove that gitleaks reports anything; deriving a case's line from its rule would guess at each default rule's
+  context (`generic-api-key` needs a keyword before the value), and a guessed line that gitleaks does not flag fails
+  for no fault of the config. A case's `file` must be a relative path with no `..`, since the check writes it under its
+  scratch directory.
+- **A canary every run**: a Stripe-shaped value made up for the run, which the default `stripe-access-token` rule must
+  report. A generated workspace starts with no entries, so without it the gitleaks half would check nothing and its
+  control nothing; with it, a scan that reports nothing, `disabledRules`, or a config that skips everything fails even
+  with no cases. The control now also requires the canary to go unreported under an entry that skips every file.
+- **`--no-scan`** checks the shapes and the ignore file alone, for a machine with no gitleaks: pack and consume's
+  `generated` shape runs the packed command that way on the generated config, and on a copy widened with `paths`
+  outside the workspace, which must fail. Fetching gitleaks there would make the shape need the network; the gitleaks
+  half runs in SSSB's own `secret-scan` job, with the same code.
+- **No pnpm command runs in the checkout after the scan.** The generated job sets up Node (no pnpm cache), then fetches
+  `@sssb/tools` with `npm pack` into the runner's temp directory, at the version the root `package.json` names, and
+  runs `node "$RUNNER_TEMP/package/bin/sssb.js" check-gitleaks ./gitleaks --root "$GITHUB_WORKSPACE"`. The security
+  review reproduced the hole an install leaves: the root `prepare` script, which a pull request can change, rewrote
+  `.gitleaks.toml` after the scan read a widened one, and the check passed the narrow one. The round-2 review then
+  showed that `--ignore-scripts --ignore-pnpmfile` does not close it: `pnpm exec` installs again (running `prepare`)
+  before it runs the tool, every pnpm command loads a `.pnpmfile`, setup-node's pnpm cache runs one in the checkout, and
+  `--ignore-pnpmfile` fails a workspace whose lockfile records a pnpmfile's checksum. The command loads only Node's own
+  modules, so it needs no install. The step refuses a spec that is not a registry version (`^x.y.z`, `~x.y.z`,
+  `x.y.z`), so a pull request cannot point it at a git repository or a tarball; within that range it picks the latest
+  release the registry has, not the lockfile's, which is a version of SSSB's own check either way. Running the check
+  before the scan instead would not help: code run then could rewrite `refs/replace/*` and hide commits from the
+  scan.
+
 ## The audit-seam check reads the app's verbs from its type and fails an unlabelled one (2026-12-18, `feat/audit-label-check`)
 
 safeinsights/sssb#850: next-intl reads `auditActions.visit.created` as nesting, so a flat `"visit.created"` key never
