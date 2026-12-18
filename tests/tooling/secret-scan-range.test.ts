@@ -274,6 +274,10 @@ describe.skipIf(!gitleaks)(`the secret-scan line, running gitleaks ${GITLEAKS_VE
         // a value added under node_modules on one side, moved into src by the merge's directory-rename detection
         git(dir, 'switch', '-q', '-c', 'side', base)
         commit(dir, 'add under node_modules', 'node_modules/cfg.ts', `const key = '${secret()}'\n`)
+        // and, on the merged side, a value committed and deleted again: leaked all the same, and only a walk of every
+        // parent's commits reads it (a scan limited to the first-parent chain would not)
+        commit(dir, 'leak one', 'deleted.ts', `const key = '${secret()}'\n`)
+        commit(dir, 'delete it', 'deleted.ts', null)
         git(dir, 'switch', '-q', 'feature')
         git(dir, 'mv', 'node_modules', 'src')
         git(dir, 'commit', '-q', '-m', 'node_modules becomes src')
@@ -287,17 +291,18 @@ describe.skipIf(!gitleaks)(`the secret-scan line, running gitleaks ${GITLEAKS_VE
 
     it('reads a file marked -diff, a merge’s own changes (an octopus’s included), and a value renamed or moved out of a skipped path', () => {
         const { dir, range } = blindSpots()
-        const all = ['config.ts', 'evil.ts', 'hidden.ts', 'octopus.ts', 'src/cfg.ts']
+        const all = ['config.ts', 'deleted.ts', 'evil.ts', 'hidden.ts', 'octopus.ts', 'src/cfg.ts']
         expect(scanLines).toHaveLength(1)
         expect(reported(dir, scanLines, range)).toEqual(all)
         // and the whole history, as a push to main scans it
         expect(reported(dir, scanLines, 'HEAD')).toEqual(all)
     })
 
-    it('read none of them with the range alone, as the line was before #902', () => {
+    it('read none of the five with the range alone, as the line was before #902', () => {
         const { dir, range } = blindSpots()
         const before = (scanLines[0] ?? '').replace(/--log-opts="[^"]*"/, '--log-opts="${range:?}"')
         expect(before).not.toBe(scanLines[0])
-        expect(reported(dir, [before], range)).toEqual([])
+        // the plain commit that added and the one that deleted a value were read before too
+        expect(reported(dir, [before], range)).toEqual(['deleted.ts'])
     })
 })

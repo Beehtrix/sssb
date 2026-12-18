@@ -18090,13 +18090,12 @@ reproduced with gitleaks 8.30.1 in a scratch repository.
   `--diff-merges=remerge` hid. The first version of this branch used `remerge`, which shows only what a merge changed
   beyond git's own merge of its parents: it skips octopus merges (the Opus review's finding) and misses whatever the
   automatic merge itself put in the tree. First-parent also reads, again, what the merged branch brought: SSSB's whole history (3,888 commits) passes the new
-  line in about 24 s, reading 145 MB, against about 18 s and 36 MB without merge diffs, and it needs no particular git. Rejected: `-m` and `--diff-merges=separate` (each merge read against every parent, twice the reading);
+  line in about 24 s, reading 145 MB, against about 18 s and 36 MB with `remerge` in its place, and it needs no particular git. Rejected: `-m` and `--diff-merges=separate` (each merge read against every parent, twice the reading);
   `--cc` (missed a secret added in a resolution); failing the step on an octopus merge (a workspace with one in its
   history could never pass the push scan again); a `gitleaks dir` pass over the tree (it reads only what survives to the
   last commit, and the untracked binary). `--text` reads a large binary slowly (the review measured minutes for a 15 MB
   executable on a loaded machine), so the job gets `timeout-minutes: 30`. `tests/tooling/secret-scan-range.test.ts`
-  runs the workflow's own line over a repository with all five routes, against real gitleaks where the pinned version is
-  on the PATH, and the line without the options, which finds none of them. CI's unit jobs have no gitleaks, so there the
+  runs the workflow's own line over a repository with all five routes, and a value a merged branch committed and deleted (which a scan of the first-parent chain alone would miss), against real gitleaks where the pinned version is on the PATH, and the line without the options, which finds none of the five. CI's unit jobs have no gitleaks, so there the
   case skips and the line's exact text is what is pinned (as for #817's probe cases); `create-generate.test.ts` holds
   the generated step's line to SSSB's.
 - **The default path allowlist: written down as a limit, not closed.** `useDefault = true` brings gitleaks' own
