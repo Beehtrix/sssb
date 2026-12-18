@@ -5,6 +5,7 @@ import ts from 'typescript'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { parse as parseYaml } from 'yaml'
 import eslintPlugin from '../../packages/eslint-plugin/src/index.js'
+import { CLAUDE_MD } from '../../packages/create/src/files.js'
 import { generate } from '../../packages/create/src/generate.js'
 import { buildTemplate } from '../../packages/create/src/template.js'
 import { makeTestTmpDir } from '../support/tmp-dir'
@@ -128,6 +129,35 @@ describe('the plugin marketplace: shape', () => {
             }
         },
     )
+
+    // safeinsights/sssb#859: every table an app's migrations create is classified in its personal-data inventory, which
+    // the conformance suite's check enforces one verify later; a command that has the agent write a migration says so.
+    it('a command that has the agent add a migration names the personal-data inventory', () => {
+        for (const dir of pluginDirs) {
+            for (const { kind, file } of componentFiles(dir)) {
+                if (kind !== 'commands') continue
+                const text = readFileSync(file, 'utf8')
+                if (!/\b(add|write|create|new)\b[^.]{0,40}\bmigration|a migration numbered/i.test(text)) continue
+                expect(text, `${path.relative(REPO, file)}: name src/app-config/personal-data.ts`).toContain(
+                    'src/app-config/personal-data.ts',
+                )
+            }
+        }
+    })
+
+    // The generated CLAUDE.md lists the plugin's commands (safeinsights/sssb#859): each one it names exists.
+    it("every command the generated CLAUDE.md names is one of the plugin's", () => {
+        const named = [...CLAUDE_MD.matchAll(/`\/sssb:([a-z-]+)`/g)].map((match) => match[1]!)
+        expect(named.length).toBeGreaterThan(5)
+        const commands = new Set(
+            pluginDirs.flatMap((dir) =>
+                componentFiles(dir)
+                    .filter(({ kind }) => kind === 'commands')
+                    .map(({ name }) => name),
+            ),
+        )
+        expect(named.filter((name) => !commands.has(name))).toEqual([])
+    })
 
     it('is ONE copy: no command or agent of this repository shadows a plugin one', () => {
         const local = (kind: string) =>
