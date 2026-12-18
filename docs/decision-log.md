@@ -17894,6 +17894,7 @@ account it should have kept.
 - **Proof:** `configured-auth.test.ts` (each operation under a multi tenancy, `revokeInvites` under a single one, a look-alike provider organization) and
   `packages/kit/src/adapters/twin-org-slug.test.ts` (an invitation to `harbor`'s team survives `lakeside`'s revocation
   and falls to `harbor`'s). Both go red with the filter removed.
+
 ## A job handler notifies through `ctx.notify` (2026-12-18, `fix/notify-from-job`)
 
 safeinsights/sssb#851. A job handler that imported `notifyMember` statically crashed at boot: `server-lib/notify.ts`
