@@ -1,10 +1,10 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
-import { POST } from './route'
+import { switchTeamPOST as POST } from './session-handlers'
 
-import { AuthRequiredError } from '@sssb/kit/ports/errors'
+import { AuthRequiredError } from '../ports/errors'
 
 const h = vi.hoisted(() => ({ setActiveOrg: vi.fn(), requireUser: vi.fn() }))
-vi.mock('@sssb/kit/adapters/index', () => ({ auth: { setActiveOrg: h.setActiveOrg, requireUser: h.requireUser } }))
+vi.mock('../adapters/index', () => ({ auth: { setActiveOrg: h.setActiveOrg, requireUser: h.requireUser } }))
 
 function post(body: string): Promise<Response> {
     return POST(
@@ -19,13 +19,13 @@ function post(body: string): Promise<Response> {
 beforeEach(() => {
     h.setActiveOrg.mockReset()
     h.requireUser.mockReset()
-    h.requireUser.mockResolvedValue({ id: 'user-one' })
+    h.requireUser.mockResolvedValue({ id: 'fixture-user' })
 })
 
 describe('POST /api/auth/org', () => {
     test('switches to the named org', async () => {
-        expect((await post(JSON.stringify({ orgSlug: 'platform' }))).status).toBe(200)
-        expect(h.setActiveOrg).toHaveBeenCalledWith('platform')
+        expect((await post(JSON.stringify({ orgSlug: 'lakeside' }))).status).toBe(200)
+        expect(h.setActiveOrg).toHaveBeenCalledWith('lakeside')
     })
 
     test.each([['{'], ['null'], ['[]'], [JSON.stringify({ orgSlug: 5 })], [JSON.stringify({})]])(
