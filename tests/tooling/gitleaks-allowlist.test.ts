@@ -154,8 +154,12 @@ describe('readCases', () => {
     it('takes a value in parts, joined, and a value that spans lines', () => {
         expect(readCases(one({ ...good, allowed: ['ab', 'cd'] })).cases[0]?.allowed).toBe('abcd')
         expect(readCases(one({ ...good, allowed: 'line one\nline two' })).problems).toEqual([])
-        expect(readCases(one({ ...good, allowed: 'tab\there' })).problems.join('\n')).toMatch(/control character/)
-        expect(readCases(one({ ...good, allowed: 'a\r\nb' })).problems.join('\n')).toMatch(/control character/)
+        // a tab and CRLF line ends too (safeinsights/sssb#943); any other control character is refused
+        expect(readCases(one({ ...good, allowed: 'tab\there\r\nnext' })).problems).toEqual([])
+        expect(readCases(one({ ...good, allowed: 'bell\u0007' })).problems.join('\n')).toMatch(/control character/)
+        // a line in parts, spanning lines, as a value planted in a file a rule reads across lines
+        const parts = readCases(one({ ...good, line: ['-----', "BEGIN\nk = '{value}'\n"] }))
+        expect(parts.cases[0]?.line).toBe("-----BEGIN\nk = '{value}'\n")
         expect(readCases(one({ ...good, allowed: ['ab', 1] })).problems.join('\n')).toMatch(/not empty/)
     })
 
@@ -177,7 +181,7 @@ describe('readCases', () => {
         ['a backslash', one({ ...good, file: 'src\\..\\x' }), /relative path inside/],
         ['a line with no slot', one({ ...good, line: 'k = x' }), /exactly once/],
         ['a line with two slots', one({ ...good, line: '{value}{value}' }), /exactly once/],
-        ['two lines', one({ ...good, line: "a\nk = '{value}'" }), /control character/],
+        ['a control character in the line', one({ ...good, line: "a\u0000k = '{value}'" }), /control character/],
         ['a line break in the rule', one({ ...good, rule: 'x\n::error::y' }), /control character/],
         ['a value with no letter or digit', one({ ...good, allowed: '==' }), /no letter or digit/],
         ['a control character in the path', one({ ...good, file: 'src/a\n::error::x.ts' }), /control character/],
@@ -338,6 +342,7 @@ describe('anchoredLiteral', () => {
         ['^a\\$', undefined],
         ['^a\\d$', undefined],
         ['^$', undefined],
+        ['^a\\rb\\tc$', 'a\rb\tc'],
         // a line break, for a value a rule matches across lines
         ['^a\\nb$', 'a\nb'],
     ])('%s is %s', (regex, literal) => {
@@ -475,7 +480,7 @@ function realisticGitleaks(): string {
             'const files = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>',
             '    e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)])',
             "const skips = fs.readFileSync(at('--config'), 'utf8').includes('control: every file') ||",
-            "    files('.').some((f) => exact.includes(fs.readFileSync(f, 'utf8')))",
+            "    files('.').some((f) => exact.includes(fs.readFileSync(f, 'utf8')) || path.basename(f) === '.gitleaks-probe.json')",
             `fs.writeFileSync(at('--report-path'), skips ? '[]' : ${JSON.stringify(loud)})`,
             '',
         ].join('\n'),
@@ -762,5 +767,100 @@ describe('the wide-text pass', () => {
         const { code, out } = await check([stub, '--root', root, '--range', 'HEAD'])
         expect(code).toBe(1)
         expect(out).toMatch(/the wide-text canary .* is NOT reported/)
+    })
+})
+
+/**
+ * safeinsights/sssb#943, from an app's upgrade: `private-key` matches from one key header to the next across lines, so
+ * an app whose catalog names the header in a help text and starts a placeholder with it a few lines later has a finding
+ * that spans lines. It must be allowlisted by its anchored literal, proved by its case (a near-miss the rule still
+ * matches, though changing the value's last letter breaks the rule's `KEY-----`), and the committed cases file must not
+ * be a finding itself, so the scan of the whole history passes.
+ */
+describe.skipIf(!gitleaks)('a value that spans lines (#943)', () => {
+    const GIT_ENV = {
+        ...process.env,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_NAME: 'test',
+        GIT_AUTHOR_EMAIL: 'test@example.invalid',
+        GIT_COMMITTER_NAME: 'test',
+        GIT_COMMITTER_EMAIL: 'test@example.invalid',
+    }
+    const git = (dir: string, ...args: string[]) =>
+        spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: GIT_ENV }).stdout.trim()
+    const header = ['-'.repeat(5), 'BEGIN PRIVATE KEY', '-'.repeat(5)].join('')
+    /** A catalog whose help text names the header and whose placeholder, `lines` lines on, starts with it. */
+    const catalog = (lines: number) =>
+        [
+            '{',
+            `    "help": "Paste the key file's text, starting with ${header} and ending with its END line",`,
+            ...[...Array(lines - 1)].map(
+                (_, i) => `    "note${i}": "a sentence of help text that is long enough to read as one",`,
+            ),
+            `    "placeholder": "${header}\\\\n..."`,
+            '}',
+            '',
+        ].join('\n')
+    const escape = (value: string) =>
+        [...value].map((c) => (c === '\n' ? '\\n' : /[.*+?()[\]{}|^$\\]/.test(c) ? `\\${c}` : c)).join('')
+
+    /** A workspace that commits the catalog, the entry for its finding, and the case, in split form unless `whole`. */
+    function workspaceFor(lines: number, whole = false): { root: string; value: string } {
+        const root = makeTestTmpDir('sssb-943-')
+        git(root, 'init', '-q', '-b', 'main')
+        writeFileSync(path.join(root, 'catalog.json'), catalog(lines))
+        const report = path.join(makeTestTmpDir('sssb-943-report-'), 'r.json')
+        spawnSync(gitleaks!, [
+            'dir',
+            root,
+            '--no-banner',
+            '--report-format',
+            'json',
+            '--report-path',
+            report,
+            '--exit-code',
+            '0',
+        ])
+        const found = (JSON.parse(readFileSync(report, 'utf8')) as { RuleID: string; Secret: string }[]).find(
+            (f) => f.RuleID === 'private-key',
+        )
+        const value = found!.Secret
+        writeFileSync(
+            path.join(root, CONFIG_FILE),
+            `[extend]\nuseDefault = true\n\n[[allowlists]]\ndescription = "the catalog's help text"\ntargetRules = ["private-key"]\nregexes = ['''^${escape(value)}$''']\n`,
+        )
+        const allowed = whole ? value : value.split(/(?<=-----)(?=BEGIN|END)/)
+        const cases = { cases: [{ file: 'catalog.json', rule: 'private-key', allowed, line: '{value}' }] }
+        writeFileSync(path.join(root, CASES_FILE), `${JSON.stringify(cases, null, 4)}\n`)
+        git(root, 'add', '-A')
+        git(root, 'commit', '-q', '-m', 'the catalog, its allowlist entry and its case')
+        return { root, value }
+    }
+
+    it.each([
+        ['several lines', 4],
+        ['two lines, where the last letter is the rule’s own', 1],
+    ])('allowlists it, proves its case, and the whole history scans clean (%s)', async (_label, lines) => {
+        const { root, value } = workspaceFor(lines)
+        expect(value.split('\n').length).toBe(lines + 1)
+        // the last letter is the `Y` of `KEY-----`, so the plain near-miss would not meet the rule
+        expect(nearMiss(value).endsWith('KEY-----')).toBe(lines + 1 >= 3)
+        const { code, out } = await check([gitleaks!, '--root', root, '--range', 'HEAD'])
+        expect(out).toMatch(/a near-miss of each is reported/)
+        expect(code).toBe(0)
+        const scan = spawnSync(
+            gitleaks!,
+            ['git', '--ignore-gitleaks-allow', '--no-banner', '--config', CONFIG_FILE, '--log-opts', 'HEAD'],
+            { cwd: root, encoding: 'utf8' },
+        )
+        expect(scan.status, scan.stderr).toBe(0)
+    })
+
+    it('fails a cases file that is itself a finding, naming the remedy', async () => {
+        const { root } = workspaceFor(4, true)
+        const { code, out } = await check([gitleaks!, '--root', root])
+        expect(code).toBe(1)
+        expect(out).toMatch(/\.gitleaks-probe\.json: the file itself holds a private-key finding/)
     })
 })
