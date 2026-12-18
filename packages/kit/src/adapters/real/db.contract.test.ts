@@ -829,6 +829,70 @@ describe('SSSB fixture seam on real Postgres, through the real adapter (contract
         expect([...started].sort()).toEqual([...busyIds, quietId].sort())
     })
 
+    // safeinsights/sssb#848: the tick gives every team of a tenant the schedules the jobs seam's teamSchedules names,
+    // inside withTenant as app_user, and two reconciles racing on one team insert one row (the id derived from the team
+    // and kind, ON CONFLICT DO NOTHING). Proven here on real Postgres, where the race is real; the Data API's own case
+    // (rds-data.contract.test.ts) proves the statements through that driver.
+    test("the team-schedule reconcile writes only its tenant's teams, and two that race insert one row", async () => {
+        await realDb.migrateToLatest()
+        const admin = realDb.getDb()
+        const suffix = randomUUID().slice(0, 8)
+        const tenantWithTeams = async (slug: string, teams: number) => {
+            const tenant = await admin
+                .insertInto('tenants')
+                .values({ slug: `${slug}-${suffix}`, name: slug })
+                .returning('id')
+                .executeTakeFirstOrThrow()
+            const orgIds: string[] = []
+            for (let i = 0; i < teams; i++) {
+                const org = await admin
+                    .insertInto('organizations')
+                    .values({ tenant_id: tenant.id, slug: `${slug}-${suffix}-${i}`, name: `${slug} ${i}` })
+                    .returning('id')
+                    .executeTakeFirstOrThrow()
+                orgIds.push(org.id)
+            }
+            return { tenantId: tenant.id, orgIds }
+        }
+        const kind = `fixture-sweep-${suffix}`
+        const entries = [{ kind, spec: { type: 'daily', atUtcHour: 2, atUtcMinute: 0 } as const }]
+        const now = new Date(Date.UTC(2031, 2, 4, 10))
+        const scheduled = async (orgIds: string[]) =>
+            admin
+                .selectFrom('job_schedules')
+                .select(['org_id', 'next_run_at', 'created_by'])
+                .where('kind', '=', kind)
+                .where('org_id', 'in', orgIds)
+                .execute()
+
+        const { reconcileTeamSchedules } = await import('../../db/schedules')
+        const mine = await tenantWithTeams('reconciled', 2)
+        const other = await tenantWithTeams('untouched', 1)
+        const made = await realDb.withTenant(mine.tenantId, (trx) =>
+            reconcileTeamSchedules(trx, mine.tenantId, now, entries),
+        )
+        const again = await realDb.withTenant(mine.tenantId, (trx) =>
+            reconcileTeamSchedules(trx, mine.tenantId, now, entries),
+        )
+        expect([made, again]).toEqual([2, 0])
+        const rows = await scheduled(mine.orgIds)
+        expect(rows.map((row) => row.org_id).sort()).toEqual([...mine.orgIds].sort())
+        for (const row of rows) {
+            expect(new Date(row.next_run_at).toISOString()).toBe('2031-03-05T02:00:00.000Z')
+            expect(row.created_by).toBe('system:scheduler')
+        }
+        expect(await scheduled(other.orgIds)).toEqual([])
+
+        // Two reconciles of one tenant at once: both may find the team without one, and still only one row lands.
+        const racing = await tenantWithTeams('racing', 1)
+        const both = await Promise.all([
+            realDb.withTenant(racing.tenantId, (trx) => reconcileTeamSchedules(trx, racing.tenantId, now, entries)),
+            realDb.withTenant(racing.tenantId, (trx) => reconcileTeamSchedules(trx, racing.tenantId, now, entries)),
+        ])
+        expect(both[0] + both[1]).toBe(1)
+        expect(await scheduled(racing.orgIds)).toHaveLength(1)
+    })
+
     // safeinsights/sssb#135: a failure of a kind that retries inserts the next attempt in the status transaction, and
     // the tick's retry drain claims it once its delay has passed, all under FORCE RLS as app_user. Proven here on real
     // Postgres: the timestamptz comparison, the self-referencing foreign key and the partial index's predicate.

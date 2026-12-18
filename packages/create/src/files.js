@@ -666,7 +666,8 @@ card and its tests). When you have read it, \`pnpm exec sssb remove-items --app 
 - \`docs/cutover-checklist.md\`: what the app defers until it has real accounts.
 - \`.claude/sssb-guide.md\`: SSSB's app guide (the rules an app on SSSB follows), a stamped copy of the one
   \`@sssb/kit\` ships, which \`CLAUDE.md\` imports (\`@.claude/sssb-guide.md\`; keep that line when you make the file
-  your own). After an upgrade, \`pnpm exec sssb guide\` refreshes it; \`pnpm exec sssb doctor\` fails until you do, so
+  your own). It is a short core, always loaded; its topic files, in \`.claude/sssb-guide/\`, are read on demand, as
+  the core's table says. After an upgrade, \`pnpm exec sssb guide\` refreshes it; \`pnpm exec sssb doctor\` fails until you do, so
   the change reaches your diff.
 - \`.claude/settings.json\`: SSSB's Claude Code plugin, enabled (below).
 - The root: the workspace's config on SSSB's presets (\`@sssb/tools\`, \`@sssb/eslint-plugin\`).

@@ -16,7 +16,7 @@
         "dist"
     ],
     "scripts": {
-        "prepack": "node scripts/build-testing-e2e.mjs && node scripts/stamp-release.mjs"
+        "prepack": "node scripts/build-testing-e2e.mjs && node scripts/stamp-release.mjs && node scripts/api-index.mjs"
     },
     "exports": {
         "./package.json": "./package.json",
