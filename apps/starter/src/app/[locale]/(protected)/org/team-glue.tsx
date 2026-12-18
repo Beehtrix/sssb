@@ -3,7 +3,7 @@
 import { useRouter } from 'next/navigation'
 import { OrgScreen, type OrgMember } from '@sssb/kit/components/org-screen'
 import { useTeamActions } from '@sssb/kit/components/team-actions'
-import { useStepUp } from '../../step-up-glue'
+import { useStepUp } from '@sssb/kit/components/auth/step-up'
 
 /** The team screen, wired to the team routes; inviting, changing a role and removing may ask for a second factor. */
 export function TeamGlue({

@@ -17487,6 +17487,58 @@ to fail stopped the rest, and a session fixed one failure, ran `verify` again, a
 - **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
   that did not run, or a check that ends `SIGTERM`, as unknown, not passed.
 
+## The per-app route glue moves into the kit (2026-12-18, `feat/kit-route-glue`)
+
+safeinsights/sssb#114: the showcase and the starter each carried a copy of eleven files (the session's four routes, the
+Simulator's catch-all, the sign-in, security and step-up glue, the static demo's entry and catalog): nine byte for
+byte, the catch-all differing in its comment and the security glue in one prop and its import. Every app a workspace adds with
+`sssb add-app` carries another set; the issue counted eleven jscpd clone pairs between the two apps. Measured before
+(2026-12-18, `pnpm jscpd` at `int-p2-backlog` e4bba353): 58 clones, 1,096 duplicated lines of 101,342 (1.08%), 567
+files; after: 47 clones, 778 of 101,145 (0.77%), 554 files.
+
+- **Promoted, one line each in the app:** the routes `switchTeamPOST` and `signOutPOST`
+  (`@sssb/kit/server-lib/session-handlers`), `devSignInPOST` and `acceptInvitePOST`
+  (`@sssb/kit/server-lib/simulated-session-handlers`), `simulatorGET` and `simulatorPOST`
+  (`@sssb/kit/server-lib/simulator-routes`); the client glue `SimulatedSignInPicker`, `SimulatedAccountRefused`,
+  `SimulatedSecurityScreen` and `useStepUp` (`@sssb/kit/components/auth/*`); and the static demo's
+  `StaticDemo` with `staticDemoMessages` (`@sssb/kit/demo-static/entry`), which the app renders with its own
+  `react-dom`: the kit declares no `react-dom`, and pack and consume refuses an import its manifest leaves out. Seven new published subpaths, no new internal module.
+- **Three server modules, not one.** The simulated handlers import the fake auth adapter statically (the
+  `acceptInvite` gate needs a value import kept under its name), so they sit apart from the two routes real mode
+  serves; the Simulator's pair keeps its own module so its route still loads `simulatorApi` only by `import()` after
+  the 404.
+- **The exemptions stay keyed by path, and the scan judges the kit's body against them.** No new policy: a route that
+  re-exports `switchTeamPOST` at `auth/org/route.ts` passes by `auth.setActiveOrg`, read in the kit's source, and the
+  same re-export at a path with no exemption is an ordinary mutation and fails (seen red with a probe route in the starter, and
+  with the kit's handler stripped of its gate). The fixture's `auth/*` and `simulator/[...path]` routes now re-export
+  the kit's handlers instead of using stand-ins, so the kit's own scan proves them with no app present, and the
+  stand-ins they no longer need (`acceptInvite`, `auth.setActiveOrg`, `auth.signOut`) are gone.
+- **The four session handlers take the kit's `withPortErrors`, not the app's.** None of them throws an error an app
+  maps itself (the showcase's `InvalidTransitionError`), so nothing an app's `respond.ts` added is lost. Each refuses
+  another method (405), as the kit's other handlers do. The Simulator's pair still hands the request to `simulatorApi`
+  after the 404, which runs the guard itself.
+- **Left in the apps, deliberately:** the pages and layouts (`[locale]/layout.tsx`, `(account)/layout.tsx`,
+  `accept-invite/page.tsx`, the sign-in and security pages). They hold what is the app's (its title, which
+  `@sssb/create` renames; its frame glue and seed; its `legal` links), so a kit copy would take as many parameters as
+  the page has lines; whether the page scan would admit a page re-exported from the kit was not tried. The
+  remaining cross-app clones are these pages and layouts, the frame glue, and the RLS migration preamble the docs tell
+  an adopter to copy.
+- **What this does not fix: a third app that is still the starter.** Measured 2026-12-18 with the starter's `src`
+  copied in as a third app: this repository's gate reads 2.40% (80 clones) and fails. In a generated workspace, whose
+  `.jscpd.json` reads only `apps/*/src`, two apps that are both the starter are 50.00% duplicated before this change and
+  after it (1,978 lines of 3,956 before, 1,672 of 3,344 after). That is jscpd being right, and `sssb add-app` already
+  says so and names the interim ignore entry. What this change removes is the part an app cannot make its own: once
+  each app's domain has diverged, the session routes, the sign-in, security and step-up glue and the static demo's entry
+  no longer count against it, since they are one line or gone. So safeinsights/sssb#114's trigger is answered for the glue; a third app
+  in this repository would be an app of its own, not a copy of the starter.
+- **The starter's `respond.ts` no longer re-exports `readJsonObject`.** The auth routes were its importers beside the
+  Items route, so once they were one line and `sssb remove-items` deleted the Items route, the re-export was dead and
+  the adoption probe's `knip` failed on it. The Items route imports it from `@sssb/kit/server-lib/route-respond`, as
+  `respond.ts`'s comment now says a route does, and `remove-items`' code patch was regenerated for that route.
+- **`SimulatedSecurityScreen` takes the screen's layout keys** (`headingId`, `embedded`, the parts), so the
+  showcase's account page passes its heading's id as a literal from its server page, as it already did for the real
+  screen; its page test pins both screens to `ACCOUNT_HEADING_ID`.
+
 ## The parallel e2e runner: one build, both projects at once, a world per worker (2026-12-18, `feat/e2e-shard-runner`)
 
 safeinsights/sssb#113 asked for a local runner that shards the showcase's e2e across production-build servers, each

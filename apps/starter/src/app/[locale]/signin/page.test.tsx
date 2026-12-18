@@ -1,7 +1,6 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import SignInPage from './page'
-import { PickerGlue } from './picker-glue'
-import { RefusedGlue } from './refused-glue'
+import { SimulatedAccountRefused, SimulatedSignInPicker } from '@sssb/kit/components/auth/simulated-sign-in'
 
 const h = vi.hoisted(() => ({ getCurrentUser: vi.fn(), refusal: vi.fn(), redirect: vi.fn() }))
 vi.mock('@sssb/kit/adapters/index', () => ({
@@ -38,7 +37,7 @@ async function bodyProps() {
 describe('the sign-in page', () => {
     test('shows a person the auth port refuses why, and a way out, instead of the sign-in', async () => {
         h.refusal.mockResolvedValue({ reason: 'other-tenant' })
-        expect(await body()).toBe(RefusedGlue)
+        expect(await body()).toBe(SimulatedAccountRefused)
         expect(await bodyProps()).toEqual({ reason: 'other-tenant' })
     })
 
@@ -52,7 +51,7 @@ describe('the sign-in page', () => {
     })
 
     test('shows the sign-in when nobody is refused', async () => {
-        expect(await body()).toBe(PickerGlue)
+        expect(await body()).toBe(SimulatedSignInPicker)
     })
 
     test('sends a signed-in user on, before asking about refusal', async () => {

@@ -36,9 +36,10 @@ Read this before writing tests, running the app in development, ticking schedule
   under e2e. The cron route (`src/app/api/webhooks/cron/route.ts`) stays behind `withWebhookSecret`: never add a
   bypass for the ticker.
 - The Simulator panel on `pnpm dev` is SSSB's: `src/app/api/simulator/[...path]/route.ts` serves it and the locale
-  layout renders it, both in simulated mode only. Each handler in that route file opens with the simulated-mode 404 and
-  imports SSSB's handler after it; that first line is what exempts the route from `authorize(...)`, and SSSB's handler
-  runs the cross-site guard itself. A simulated-only POST route of your own (a dev sign-in, a Simulator route you add)
+  layout renders it, both in simulated mode only. The route file is one line that mounts SSSB's handlers,
+  `simulatorGET` and `simulatorPOST` from `@sssb/kit/server-lib/simulator-routes`: each opens with the simulated-mode
+  404 and loads the Simulator after it, which is what exempts the route from `authorize(...)`, and SSSB's handler runs
+  the cross-site guard itself. A simulated-only POST route of your own (a dev sign-in, a Simulator route you add)
   returns `withPortErrors(request, …)` right after that first line, so the guard refuses what a page on another site
   sends to a developer's machine without a preflight. The check asks this of every mutation under
   `src/app/api/simulator/` but the catch-all's, whose guard is in SSSB's handler. A simulated-only stand-in for
