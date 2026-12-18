@@ -522,7 +522,7 @@ window was read again from the start on every tick, and its replay never finishe
   left of the column: quadratic in its distinct values. At 100,000 audit rows that read took 4.3 s on pglite, against
   1.5 s by id; at a million rows it had not finished after 30 minutes. A table with no `id` column is still paged by
   value.
-- **Measured.** At a million rows and a thousand entries, the replay finishes, every tick going on from the last
-  (docs/build-notes.md, 2026-12-17). It does not finish within an hour of one-second windows: once the scan is done,
+- **Measured.** At a million rows and a thousand entries the replay finishes, each tick going on from the last
+  (docs/build-notes.md, 2026-12-17). It does not finish within an hour of one-second windows. Once the scan is done,
   each entry's reopening costs about three transactions, and the window bounds how many run. That cost, and the scan's
-  on the RDS Data API, are safeinsights/sssb#ISSUE.
+  on the RDS Data API, are safeinsights/sssb#842.

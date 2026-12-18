@@ -2571,3 +2571,31 @@ now say so in their `AUTHORED — CUTOVER` headers. Their rows stay open.
   `"use client"`; called from a server component they are client references, and the page fails. `createTheme`,
   `mergeMantineTheme`, `darken`, `luminance`, `toRgba` and `isVirtualColor` are not. Unit tests run them as plain code
   and pass either way: only e2e, or `packages/kit/src/theme-server.test.ts`, sees it.
+
+## The replay's scan at size, and its progress across ticks (2026-12-17, `feat/erasure-replay-cursor`)
+
+- **Paging a column by its distinct values is quadratic without an index.** `SELECT DISTINCT col … WHERE col > $after
+ORDER BY col LIMIT 2000` sorts what is left of the column on every page. At 100,000 audit rows (a distinct subject
+  each) the old candidate scan took 4.3 s on pglite, against 1.5 s paged by `id`. At a million it had not finished after
+  30 minutes. Paged by a primary key, each page is an index range and the read is linear. The scan now reads every
+  person column of a table in that one pass.
+- **Measured at size** (`personal-data-replay-scale.contract.test.ts`, `SSSB_REPLAY_SCALE_ROWS=1000000
+SSSB_REPLAY_SCALE_ENTRIES=1000 SSSB_REPLAY_SCALE_TICKS=400`). Local Postgres through the `pg` driver, a memory store,
+  one-second windows, the tick's item bound of 100. The laptop was under load averages of 220 to 560 from parallel
+  sessions:
+    - seeding took 29 s;
+    - the scan took 24 ticks;
+    - the entries then ran at about 5 a tick: 221 ticks in all, every one of them going on from the last.
+
+    The load inflates both numbers, but even at a tenth of them the replay would take longer than an hour of ticks. Its
+    throughput is safeinsights/sssb#842. CI runs the same test at 20,000 rows and 50 entries.
+
+- **A tick's fixed cost grows with the stale entries.** Before any entry runs, a tick reads every target's row and opens
+  it (a MAC check, a decryption). With a thousand targets, that took most of a one-second window under load, and only 1
+  to 3 entries ran a tick until the targets thinned (#842).
+- **pglite cannot show a race between two statements.** pglite runs on one connection, so two replays never
+  interleave there. The review found the unlocked progress read on paper. Only a contract test on real Postgres can show
+  one, and none does yet.
+- **Under a load average above 200, pglite suites time out in their setup hook at 10 s.** Vitest's `--hookTimeout` on
+  the command line does not reach the projects in `vitest.config.ts`. Raising `hookTimeout` in a local, uncommitted copy
+  of the config is what ran them.
