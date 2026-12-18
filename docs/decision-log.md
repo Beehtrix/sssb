@@ -17173,6 +17173,7 @@ safeinsights/sssb#120.
 - **Checked against safeinsights/sssb#108:** a personal token carrying its tenant's slug needs neither function: it is
   looked up in that tenant (`tenantIdForSlug`, then `orgIdentityForSlug`). The lookup is for a signed service caller
   whose key names no tenant.
+
 ## `pnpm verify` runs every check of its group to the end (2026-12-17, `fix/verify-every-failure`)
 
 safeinsights/sssb#111: `verify`'s parallel group ran under concurrently's `--kill-others-on-fail`, so the first check
