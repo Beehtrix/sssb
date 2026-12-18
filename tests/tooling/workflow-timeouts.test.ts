@@ -1,4 +1,4 @@
-import { readFileSync } from 'node:fs'
+import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, expect, it } from 'vitest'
@@ -13,8 +13,14 @@ import { jobsWithoutTimeout } from '../support/workflow-timeouts'
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 
 describe('timeout-minutes on every CI job', () => {
-    it.each(['.github/workflows/checks.yml', '.github/workflows/app-checks.yml'])('%s', (file) => {
-        expect(jobsWithoutTimeout(readFileSync(path.join(ROOT, file), 'utf8'))).toEqual([])
+    // every workflow this repository runs, so a new one is held to it the day it lands
+    const workflows = readdirSync(path.join(ROOT, '.github/workflows')).filter((f) => /\.ya?ml$/.test(f))
+    it.each(workflows)('.github/workflows/%s', (file) => {
+        expect(jobsWithoutTimeout(readFileSync(path.join(ROOT, '.github/workflows', file), 'utf8'))).toEqual([])
+    })
+
+    it('covers the workflows CI and releases run', () => {
+        expect(workflows).toEqual(expect.arrayContaining(['checks.yml', 'app-checks.yml', 'release.yml']))
     })
 
     it('names a job with none or a bad one, and spares a reusable-workflow call', () => {
@@ -31,8 +37,14 @@ describe('timeout-minutes on every CI job', () => {
             '    d:',
             '        runs-on: ubuntu-latest',
             '        timeout-minutes: 10',
+            '    e:',
+            '        runs-on: ubuntu-latest',
+            '        timeout-minutes: ${{ inputs.minutes }}',
+            '    f:',
+            '        runs-on: ubuntu-latest',
+            "        timeout-minutes: '10'",
             '',
         ].join('\n')
-        expect(jobsWithoutTimeout(text)).toEqual(['a', 'b'])
+        expect(jobsWithoutTimeout(text)).toEqual(['a', 'b', 'f'])
     })
 })

@@ -8,6 +8,12 @@ export function jobsWithoutTimeout(text: string): string[] {
     const workflow = parseYaml(text) as { jobs: Record<string, { uses?: string; 'timeout-minutes'?: unknown }> }
     return Object.entries(workflow.jobs)
         .filter(([, job]) => job.uses === undefined)
-        .filter(([, job]) => !(Number.isInteger(job['timeout-minutes']) && (job['timeout-minutes'] as number) > 0))
+        .filter(([, job]) => !isTimeout(job['timeout-minutes']))
         .map(([name]) => name)
+}
+
+/** A positive whole number of minutes, or an expression GitHub resolves to one (`${{ inputs.timeout }}`). */
+function isTimeout(value: unknown): boolean {
+    if (typeof value === 'string') return /^\$\{\{.+\}\}$/.test(value.trim())
+    return Number.isInteger(value) && (value as number) > 0
 }

@@ -19,6 +19,6 @@ generated workflow's `workspace-checks` job now sets `timeout-minutes: 20`, as i
 timeout-minutes: 20
 ```
 
-and give any job of your own a timeout of its own.
+and give any job of your own a timeout of its own. SSSB's own workflows now set one on every job.
 
 **Now deletable.** Nothing.
