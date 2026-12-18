@@ -15,7 +15,7 @@ service's `169.254.169.254`), unique-local, multicast or reserved address, or an
 recorded as `refused: no public address`, as is a host that does not resolve (the two are one answer, so the
 server's resolver cannot be asked which internal names exist). The name is resolved once and the connection goes only to the addresses
 that were checked, so a name that rebinds cannot move it. A URL with a user name or password, or on a port `fetch` refuses (25, 22 and the rest of the Fetch standard's bad
-ports), is refused as `invalid url`, as before. A redirect is no longer followed: a 3xx is a failed delivery, recorded
+ports), is refused, as before, and is now recorded as `invalid url` (it was the exception's message). A redirect is no longer followed: a 3xx is a failed delivery, recorded
 as `redirect not followed (HTTP <status>)`. A delivery's recorded error, which the endpoint's admins read, no longer
 carries the socket's message: a connect error is `connection failed`, a timeout `timed out`. A new export, `checkWebhookTarget(url)` from `@sssb/kit/server-lib/webhook-dispatch`, judges a URL
 at registration. A new cutover row, `webhook-egress`, holds the proof on a deployed server.
