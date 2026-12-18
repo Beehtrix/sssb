@@ -1,10 +1,10 @@
 # Extends the built-in default ruleset. Add allowlist entries only with justification.
 #
-# Every entry is scoped the same way: `regexes` alone, each anchored to the WHOLE flagged secret (`^…$`, matched
-# against the secret, gitleaks' default `regexTarget`), and `targetRules` naming the rule that flags it. A value here
-# is then allowed anywhere, in the tree and in history, and no other value is. Never `paths`: under gitleaks 8.30.1,
-# the version CI pins, an entry with `paths` and `regexes` skips EVERY finding in its paths, whatever its regexes say,
-# with `condition = "AND"` as without it (safeinsights/sssb#817). Most entries below exist only because a literal is in
+# Every entry is scoped the same way, `targetRules` and `regexes` and nothing else: `targetRules` names the rule that
+# flags the value, and each regex is anchored to the WHOLE flagged secret (`^…$`, matched against the secret,
+# gitleaks' default `regexTarget`). A value here is then allowed anywhere, in the tree and in history, and no other
+# value is. Never `paths`: under gitleaks 8.30.1, the version CI pins, an entry with `paths` and `regexes` skips EVERY
+# finding in its paths, whatever its regexes say, with `condition = "AND"` as without it (safeinsights/sssb#817). Most entries below exist only because a literal is in
 # history, which gitleaks scans commit by commit; some were committed under `packages/keel/`, the framework's path
 # before the SSSB rename, which no longer matters once nothing names a path.
 #
@@ -23,9 +23,9 @@ targetRules = ["generic-api-key"]
 regexes = ['''^env-secret-abcdef0123456789$''']
 
 # Test fixtures in audit.test.ts's detail-refusal cases, not credentials: a Stripe-shaped `sk_live_…` string the
-# detail check must refuse as a Bearer credential (flagged whole by `stripe-access-token`, and its first characters
-# by `generic-api-key`). The test now BUILDS its secret-shaped values (as the keyset note below asks); this entry
-# exists only because both literals are in the repository's history.
+# detail check must refuse as a Bearer credential (flagged by `stripe-access-token`), and a shorter one under a
+# `sessionToken` key (flagged by `generic-api-key`): one entry per rule. The test now BUILDS its secret-shaped values
+# (as the keyset note below asks); these entries exist only because both literals are in the repository's history.
 [[allowlists]]
 description = "audit.test.ts detail-refusal fixture (Bearer), in history only"
 targetRules = ["stripe-access-token"]

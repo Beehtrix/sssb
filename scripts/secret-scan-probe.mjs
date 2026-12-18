@@ -14,7 +14,8 @@
 //   - the config's shape (`allowlistProblems`): the file holds `[extend]` with `useDefault = true` and `[[allowlists]]`
 //     entries, nothing else (no `[[rules]]`, no `disabledRules`, no other table); every entry is `description`,
 //     `targetRules` and `regexes` alone, each regex anchored to the whole of one literal secret (`^…$`); every pair of
-//     a target rule and a literal has a case in PROBE_CASES, and every case's secret is allowlisted for its rule;
+//     a target rule and a literal has a case in PROBE_CASES, every case's value is allowlisted for its rule, and no
+//     two cases share a rule and a file;
 //   - no `.gitleaksignore` at the repository's root (`ignoreFileProblems`);
 //   - gitleaks itself (`runProbe`): for each case, in a scratch directory holding only the file the value came from,
 //     the exact value is NOT reported (the allowlist still covers the history it exists for), and a near-miss of it in
@@ -22,7 +23,8 @@
 //   - the probe's own control (`controlProblems`): with an entry added that skips every file, the gitleaks check must
 //     find a hole for every case, so a probe that can see nothing fails rather than passing every config.
 //
-// Exits 2 on bad arguments, a config it cannot read, or a gitleaks run that fails to produce a report.
+// Exits 2 on bad arguments, a config it cannot read, or a gitleaks run that exits non-zero (a config gitleaks cannot
+// load) or writes no report it can read; the shape problems are logged first, so the run still says what to fix.
 //
 // The near-miss values are built here at run time, never written into the repository, which gitleaks scans; the
 // allowlisted values may be written as they are, since the allowlist covers them anywhere.
