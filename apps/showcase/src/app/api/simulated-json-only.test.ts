@@ -5,7 +5,7 @@ import { describe, expect, it, test, vi } from 'vitest'
 
 // Simulated mode, so each handler gets past its opening 404 to the cross-site guard (`refuseCrossSite`, run by
 // withPortErrors or by SSSB's Simulator handler), whose 415 is what this asserts. Nothing past the guard runs.
-vi.mock('@sssb/kit/adapters/index', () => ({ isSimulated: true, isSimulatedDevServer: true }))
+vi.mock('@sssb/kit/adapters/index', () => ({ isSimulated: true, isSimulatedDevServer: true, isDemoMode: false }))
 
 /**
  * Every simulated-mode-only POST refuses a request that is not `application/json` with 415, before it reads a body or

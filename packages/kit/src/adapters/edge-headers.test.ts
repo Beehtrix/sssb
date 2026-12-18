@@ -2,6 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import {
     addressedHost,
     addressedHostFrom,
+    addressedOriginFrom,
     clientAddress,
     clientAddressFrom,
     publicOrigin,
@@ -162,6 +163,32 @@ describe("the exported helpers read the server's own environment", () => {
         const forged = request({ 'x-forwarded-host': 'evil.example', [VIEWER_ADDRESS_HEADER]: '1.2.3.4' })
         expect(publicOrigin(forged)).toBe('https://localhost:3000')
         expect(clientAddress(forged)).toBeUndefined()
+    })
+})
+
+describe('addressedOrigin (safeinsights/sssb#203)', () => {
+    const dev = { SSSB_EDGE: undefined, PUBLIC_ORIGIN: undefined }
+
+    it("in pnpm dev: request.url's scheme and the Host the browser addressed, its port included", () => {
+        expect(
+            addressedOriginFrom(dev, request({ host: 'Page1.App.localhost:3100' }, 'http://localhost:3000/api/x')),
+        ).toBe('http://page1.app.localhost:3100')
+        expect(addressedOriginFrom(dev, request({ host: 'localhost:80' }, 'http://localhost/api/x'))).toBe(
+            'http://localhost',
+        )
+        expect(addressedOriginFrom(dev, request({}, 'http://127.0.0.1:3100/api/x'))).toBe('http://127.0.0.1:3100')
+    })
+
+    it("behind SssbApp: https and the function's forwarded host; never PUBLIC_ORIGIN", () => {
+        const edge = { ...EDGE, PUBLIC_ORIGIN: 'https://www.sites.example.org' }
+        expect(addressedOriginFrom(edge, request({ ...CROSSED, 'x-forwarded-host': 'demo.example.org' }))).toBe(
+            'https://demo.example.org',
+        )
+    })
+
+    it('null when it cannot say', () => {
+        expect(addressedOriginFrom(EDGE, request({ host: FUNCTION_URL_HOST }))).toBeNull()
+        expect(addressedOriginFrom(dev, request({ host: 'bad host' }))).toBeNull()
     })
 })
 
