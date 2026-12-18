@@ -33,10 +33,11 @@
         {
             "id": "theme-tokens",
             "runner": "unit",
-            "title": "the app renders the theme its deployment declares",
+            "title": "the app renders the theme its deployment declares, in its pages and its emails",
             "tests": [
                 "params.ui.theme and the identity seam's themeTokens agree",
-                "every seed tenant's theme tokens are ones SSSB takes"
+                "every seed tenant's theme tokens are ones SSSB takes",
+                "SSSB's emails draw their button in the deployment's theme"
             ]
         },
         {
