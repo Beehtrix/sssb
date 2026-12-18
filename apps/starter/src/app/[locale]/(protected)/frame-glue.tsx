@@ -18,8 +18,8 @@ import { AppNav } from '@/components/app-nav'
  * Where a notification leads: a ready copy of a person's data to the profile they download it from. Any other kind,
  * a held erasure included (this app mounts no page to pause one from), has no page.
  */
-function notificationHref(item: NotificationItem, locale: string): string | null {
-    return item.kind === 'personal-data.export-ready' ? `/${locale}/profile` : null
+function notificationHref(notice: NotificationItem, locale: string): string | null {
+    return notice.kind === 'personal-data.export-ready' ? `/${locale}/profile` : null
 }
 
 /**
@@ -59,7 +59,7 @@ export function FrameGlue({
             onHome={(href) => router.push(href as Route)}
             tenantName={tenantName}
             nav={<AppNav hrefFor={(target) => `/${locale}/${target}`} />}
-            bell={<NotificationBell {...feed} hrefFor={(item) => notificationHref(item, locale)} />}
+            bell={<NotificationBell {...feed} hrefFor={(notice) => notificationHref(notice, locale)} />}
             orgSwitcher={
                 <OrgSwitcher
                     orgs={orgs}

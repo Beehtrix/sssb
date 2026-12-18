@@ -20,10 +20,3 @@ export async function resolveOrgContext(user: AuthUser): Promise<{ tenantId: str
     if (!orgId) return Response.json({ error: 'unknown org' }, { status: 404 })
     return { tenantId, orgId }
 }
-
-/** Tenant-only variant for recipient-scoped routes (the notifications pair) that never need the org. */
-export async function resolveTenantId(user: AuthUser): Promise<string | Response> {
-    const tenantId = await tenantIdForSlug(db, user.tenantSlug)
-    if (!tenantId) return Response.json({ error: 'unknown tenant' }, { status: 404 })
-    return tenantId
-}
