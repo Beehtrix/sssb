@@ -19,8 +19,8 @@ export interface DocPathsConfig {
      * opportunistically but never gated. SSSB's own, with the reason for each:
      *
      * - `docs/adr/`: dated decisions, amended by appending a dated addendum, never by editing the body.
-     * - `docs/build-notes.md`: a running log of dated lessons.
-     * - `docs/decision-log.md`: a running log of dated decisions.
+     * - `docs/build-notes/`, and before it the frozen `docs/build-notes.md`: dated lessons, one file each.
+     * - `docs/decisions/`, and before it the frozen `docs/decision-log.md`: dated decisions, one file each.
      * - `.claude/future-tasks/resolved/`: finished tasks; the work that resolved one routinely moved what it cites.
      * - `.claude/worktrees/`: linked worktrees from agent sessions, not this checkout's content.
      */
