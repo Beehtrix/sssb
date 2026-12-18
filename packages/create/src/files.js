@@ -344,7 +344,15 @@ export const JSCPD = formatJson({
 })
 
 export const GITLEAKS = `# gitleaks' default rules (the secret-scan job in .github/workflows/checks.yml). Add an allowlist entry only with a
-# justification, scoped to one file AND one string (\`condition = "AND"\`), so a real leak elsewhere is still caught.
+# justification, scoped to the one value it allows and the rule that flags it, so any other value is still caught:
+#
+#   [[allowlists]]
+#   description = "why this value is not a credential"
+#   targetRules = ["generic-api-key"]
+#   regexes = ['''^the-whole-flagged-value$''']
+#
+# Never \`paths\`: under gitleaks 8.30.1 an entry with \`paths\` skips every finding in those files, whatever its
+# \`regexes\` say, with \`condition = "AND"\` or without it.
 [extend]
 useDefault = true
 `
