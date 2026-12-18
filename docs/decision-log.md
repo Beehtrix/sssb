@@ -17146,3 +17146,26 @@ browser Clerk did not know (`needs_client_trust`), ended there with the ticket s
   `auth.secondFactorLeadInvitation`).
 - **Whether the invitation counts as accepted when the step is abandoned** is Clerk's to decide; the cutover row
   `auth-dev` asks it, and whether a later password sign-in joins the team.
+## `pnpm verify` runs every check of its group to the end (2026-12-17, `fix/verify-every-failure`)
+
+safeinsights/sssb#111: `verify`'s parallel group ran under concurrently's `--kill-others-on-fail`, so the first check
+to fail stopped the rest, and a session fixed one failure, ran `verify` again, and only then saw the next.
+
+- **Dropped the flag**, in this repository's root `verify` and in the one `@sssb/create` writes, over the issue's
+  other option (fail-fast by default with a `verify:all` mode). `verify` is a gate that sessions run and read as the
+  list of what is broken, and a second, opt-in script is the one nobody runs. Measured with concurrently 10.0.7: without
+  the flag, two commands that fail and one that passes all report, and the exit code is 1; with it, of two that fail,
+  the slower ends `exited with code SIGTERM` and its output never prints. A red run now waits for the slowest
+  check, which already sets the wall clock of a green one. The `&&` steps after the group keep stopping at the first
+  red: they are the expensive ones, and would run against a tree known to be broken.
+- **The cost: a check that hangs now holds the run open.** With the flag, another check's failure stopped it; now the
+  run waits until it is stopped (Ctrl-C locally, the job's timeout on CI), and `--group` holds back the other checks'
+  output until then. Accepted: a hang is rare and visible, a hidden second failure was neither.
+- **Found beside it:** `verifyGateProblems` refused `--success first` but not its short form, `-s first`, which also
+  lets a failed check pass; it refuses both now.
+- **Held by tests.** `tests/tooling/verify-script.test.ts` holds the root's `verify`; the generated one is held by
+  `verifyGateProblems` (`scripts/pack-and-consume/checks.mjs`), which now refuses concurrently's `--kill-others` in a
+  script `verify` reaches beside the forms that let a gate pass unrun, and which `create-generate.test.ts` and pack
+  and consume apply. Both were seen red with the flag put back.
+- **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
+  that did not run, or a check that ends `SIGTERM`, as unknown, not passed.
