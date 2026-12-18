@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
     AuthRequiredError,
     DatabaseUnavailableError,
+    DemoWorldFullError,
     ForbiddenError,
     LlmUnavailableError,
     NotFoundError,
@@ -70,6 +71,11 @@ describe('mapPortError', () => {
         expect(await answer(mapPortError(new PreconditionFailedError()))).toEqual({
             status: 409,
             body: { error: 'conflict' },
+        })
+        // A hosted demo's world at its size bound (safeinsights/sssb#829).
+        expect(await answer(mapPortError(new DemoWorldFullError()))).toEqual({
+            status: 507,
+            body: { error: 'demo-world-full' },
         })
         expect(mapPortError(new Error('anything else'))).toBeUndefined()
         expect(mapPortError('not even an error')).toBeUndefined()
