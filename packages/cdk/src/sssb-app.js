@@ -19,8 +19,9 @@ import { PERSONAL_DATA_COPY_EXPIRY_DAYS, PERSONAL_DATA_COPY_PREFIX } from './per
 import { portsEnvironment } from './optional-ports.js'
 import { assertUiTheme } from './theme-tokens.js'
 import { addScheduledTick } from './scheduled-tick.js'
+import { alertOn, alertTarget, budgetSubscribers, kitLogTerms, logRetentionOf, logTermAlarms } from './alerts.js'
 
-const { aws_budgets, aws_cloudfront, aws_cloudfront_origins, aws_cloudwatch, aws_ec2, aws_lambda } = cdk
+const { aws_budgets, aws_cloudfront, aws_cloudfront_origins, aws_cloudwatch, aws_ec2, aws_lambda, aws_logs } = cdk
 const { aws_lambda_nodejs, aws_rds, aws_s3, aws_secretsmanager } = cdk
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
@@ -493,6 +494,18 @@ export class SssbApp extends Construct {
         const dataApi = transport === 'data-api'
         const removalPolicy = isProd ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY
         const migratorSource = resolveMigrator(appDir)
+        // The kit's warning lines an operator alarms on (`@sssb/kit/core/log-terms`), read from the app's own kit, so
+        // the alarms below match the wording of the release the app runs (./alerts.js).
+        const logTerms = kitLogTerms(appDir)
+        const logRetention = logRetentionOf(props.logRetention)
+        // Where the alarms and the budget alert (safeinsights/sssb#348): none given, they alert nobody, as before.
+        const alerts = alertTarget(this, props.alerts)
+        // The construct's own log groups, one per function, so it owns their retention and can filter the server's for
+        // the kit's warning lines. Lambda's own (`/aws/lambda/<name>`) are no longer written to, and are left as they
+        // are: nothing here deletes them. Each has the stack's removal policy; their logical ids are stateful (the
+        // stateful logical ids snapshot): a new id is a new group, empty.
+        /** @param {string} id */
+        const logGroup = (id) => new aws_logs.LogGroup(this, id, { retention: logRetention, removalPolicy })
 
         // ---- networking -------------------------------------------------------------------
         // pg: one NAT gateway so the in-VPC Lambdas can reach the hosted auth/email/LLM services —
@@ -679,6 +692,7 @@ export class SssbApp extends Construct {
             handler: 'run.sh',
             memorySize: 1769, // 1 vCPU-second per second — the sweet spot for SSR cold starts
             timeout: cdk.Duration.seconds(30),
+            logGroup: logGroup('ServerLogs'),
             ...lambdaNetwork,
             layers: [
                 aws_lambda.LayerVersion.fromLayerVersionArn(
@@ -736,6 +750,7 @@ export class SssbApp extends Construct {
             depsLockFilePath: migratorSource.lockFile,
             handler: 'handler',
             timeout: cdk.Duration.minutes(5),
+            logGroup: logGroup('MigratorLogs'),
             ...lambdaNetwork,
             // pg: the handler builds its own connection string from the secret. data-api: the same
             // variables as the server (the handler follows DATABASE_TRANSPORT too).
@@ -943,43 +958,63 @@ export class SssbApp extends Construct {
                   functionUrl,
                   webhookSecret: scheduledTick.webhookSecret,
                   every: scheduledTick.every,
+                  logGroup: logGroup('ScheduledTickLogs'),
               })
             : undefined
 
         // ---- basic alarms ---------------------------------------------------------------------
         // Draft thresholds; replaced by the shared monitoring constructs at cutover.
-        new aws_cloudwatch.Alarm(this, 'ServerErrorsAlarm', {
+        const serverErrorsAlarm = new aws_cloudwatch.Alarm(this, 'ServerErrorsAlarm', {
             metric: server.metricErrors({ period: cdk.Duration.minutes(5) }),
             threshold: 5,
             evaluationPeriods: 1,
             treatMissingData: aws_cloudwatch.TreatMissingData.NOT_BREACHING,
         })
-        new aws_cloudwatch.Alarm(this, 'ServerThrottlesAlarm', {
+        const serverThrottlesAlarm = new aws_cloudwatch.Alarm(this, 'ServerThrottlesAlarm', {
             metric: server.metricThrottles({ period: cdk.Duration.minutes(5) }),
             threshold: 1,
             evaluationPeriods: 1,
             treatMissingData: aws_cloudwatch.TreatMissingData.NOT_BREACHING,
         })
+        // The kit's warning lines (`@sssb/kit/core/log-terms`), counted from the server's log (./alerts.js).
+        const logAlarms = logTermAlarms(this, {
+            logGroup: server.logGroup,
+            terms: logTerms,
+            namespace: `SSSB/${stack.stackName}/${slug}`,
+            inboundEmail: (portsEnv['INBOUND_EMAIL_PROVIDER'] ?? 'mailgun') !== 'none',
+        })
+        /** @type {Record<string, cdk.aws_cloudwatch.Alarm>} */
+        const alarms = {
+            ServerErrorsAlarm: serverErrorsAlarm,
+            ServerThrottlesAlarm: serverThrottlesAlarm,
+            ...(tick && { ScheduledTickErrorsAlarm: tick.errorsAlarm }),
+            ...logAlarms,
+        }
+        alertOn(Object.values(alarms), alerts)
 
         // ---- budget guard -------------------------------------------------------------------
+        // Named like the CloudFront names, per region, stack and construct path: budget names are unique per account, so
+        // one slug and environment deployed twice into an account would otherwise collide (safeinsights/sssb#348). It
+        // alerts where `alerts` says, and nobody when it is left out.
         new aws_budgets.CfnBudget(this, 'Budget', {
             budget: {
-                budgetName: `${slug}-${props.environment.toLowerCase()}`,
+                budgetName: accountUniqueName('budget'),
                 budgetType: 'COST',
                 timeUnit: 'MONTHLY',
                 budgetLimit: { amount: 50, unit: 'USD' },
             },
-            notificationsWithSubscribers: [
-                {
-                    notification: {
-                        notificationType: 'ACTUAL',
-                        comparisonOperator: 'GREATER_THAN',
-                        threshold: 80,
+            ...(alerts && {
+                notificationsWithSubscribers: [
+                    {
+                        notification: {
+                            notificationType: 'ACTUAL',
+                            comparisonOperator: 'GREATER_THAN',
+                            threshold: 80,
+                        },
+                        subscribers: budgetSubscribers(alerts),
                     },
-                    // cutover `cloud-accounts`: replace with a real alert address from config/params.ts
-                    subscribers: [{ subscriptionType: 'EMAIL', address: 'PLACEHOLDER_BUDGET_ALERT_EMAIL' }],
-                },
-            ],
+                ],
+            }),
         })
 
         new cdk.CfnOutput(this, 'DistributionDomain', { value: distribution.distributionDomainName })
@@ -1046,5 +1081,12 @@ export class SssbApp extends Construct {
         this.erasureLogKey = erasureLogKey
         this.databaseTransport = transport
         this.scheduledTick = tick?.ticker
+        this.alertTopic = alerts?.topic
+        this.alarms = alarms
+        this.logGroups = {
+            server: server.logGroup,
+            migrator: migrator.logGroup,
+            ...(tick && { scheduledTick: tick.ticker.logGroup }),
+        }
     }
 }

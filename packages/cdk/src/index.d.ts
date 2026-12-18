@@ -169,6 +169,21 @@ export interface SssbAppProps {
      * invoking the server directly. Left out, nothing in the deployment ticks it.
      */
     readonly scheduledTick?: ScheduledTickProps
+    /**
+     * Where the construct's alarms and its budget alert (safeinsights/sssb#348): a topic of your own, or email addresses,
+     * for which the construct makes a topic with one subscription each (each address confirms it by email). Left out,
+     * the alarms and the budget alert nobody. Every alarm gets it: the server's errors and throttles, the tick's errors,
+     * and one per warning line of the kit's an operator acts on (`@sssb/kit/core/log-terms`). With a topic, the budget
+     * publishes to it: the construct lets AWS Budgets publish to a topic made in this stack, and an imported topic's own
+     * policy must let `budgets.amazonaws.com` publish. With addresses, the budget mails them directly.
+     */
+    readonly alerts?: { readonly topic: cdk.aws_sns.ITopic } | { readonly emails: readonly string[] }
+    /**
+     * How long the server's, the migrator's and the tick's logs are kept: one of `aws_logs.RetentionDays`, three months
+     * when left out. The construct makes a log group for each function; the groups Lambda made before (`/aws/lambda/<name>`)
+     * are no longer written to, and are left, with their retention, for you to delete.
+     */
+    readonly logRetention?: cdk.aws_logs.RetentionDays
 }
 
 /**
@@ -216,4 +231,19 @@ export declare class SssbApp extends Construct {
     readonly databaseTransport: DatabaseTransport
     /** The scheduled tick's function, when `scheduledTick` is given. */
     readonly scheduledTick: cdk.aws_lambda.Function | undefined
+    /** The topic the alarms and the budget alert: `alerts`' own, or the one made for its addresses. */
+    readonly alertTopic: cdk.aws_sns.ITopic | undefined
+    /**
+     * Every alarm the construct makes, by construct id: `ServerErrorsAlarm`, `ServerThrottlesAlarm`,
+     * `ScheduledTickErrorsAlarm` (with `scheduledTick`), and one per warning line of the kit's: `ErasureStuckAlarm`,
+     * `PersonalDataOverdueAlarm`, `TickDatabaseUnavailableAlarm` and `InboundOutcomeLostAlarm` (where the app takes inbound
+     * email). Add an action of your own to any of them here.
+     */
+    readonly alarms: Readonly<Record<string, cdk.aws_cloudwatch.Alarm>>
+    /** The log groups the construct made for its functions, with `logRetention`. */
+    readonly logGroups: {
+        readonly server: cdk.aws_logs.ILogGroup
+        readonly migrator: cdk.aws_logs.ILogGroup
+        readonly scheduledTick?: cdk.aws_logs.ILogGroup
+    }
 }
