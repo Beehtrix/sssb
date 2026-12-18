@@ -708,11 +708,13 @@ jobs:
                   ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="${range:?}"
             # `--ignore-gitleaks-allow`: a `gitleaks:allow` comment on a line would skip its finding whatever the allowlist
             # says; a value is allowed only in .gitleaks.toml, where the probe below holds it.
-            # The allowlist probe (safeinsights/sssb#817): "no leaks found" cannot tell a narrow allowlist from a hole, so
-            # this plants a near-miss of each allowlisted value in the file it came from and fails unless gitleaks reports
-            # it, and fails an entry not shaped to skip exactly one value. Plain Node, no install.
+            # The allowlist probe, `sssb check-gitleaks` (safeinsights/sssb#817, #827), the command a generated
+            # workspace's secret-scan job runs too: "no leaks found" cannot tell a narrow allowlist from a hole, so it
+            # fails an entry not shaped to skip exactly one value and a .gitleaksignore, plants a canary that must be
+            # reported, and plants a near-miss of each allowlisted value (.gitleaks-probe.json's cases) in the file it
+            # came from, which must be reported too. Run from the source tree: Node's own modules only, no install.
             - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
                   node-version-file: .nvmrc
             - name: secret-scan allowlist probe
-              run: node scripts/secret-scan-probe.mjs ./gitleaks
+              run: node packages/tools/bin/sssb.js check-gitleaks ./gitleaks

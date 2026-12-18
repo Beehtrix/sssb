@@ -12,8 +12,6 @@ import { AppHeader } from '@sssb/kit/components/app-header'
  * the parts it hands over; this file only lays them out, so it stays router-agnostic like every screen. The nav's links
  * come without a landmark of their own: the frame gives them their `nav` element, here a row in the header. SSSB's
  * recipe on page layouts, in its repository, builds a sidebar frame and says what to keep in step.
- *
- * No bell: this app's server shows no notifications yet. When it does, render `bell` here.
  */
 export function AppFrame({
     appName,
@@ -21,6 +19,7 @@ export function AppFrame({
     onHome,
     tenantName,
     nav,
+    bell,
     orgSwitcher,
     userMenu,
     children,
@@ -40,6 +39,7 @@ export function AppFrame({
                 }
                 controls={
                     <>
+                        {bell}
                         {orgSwitcher}
                         {userMenu}
                     </>
