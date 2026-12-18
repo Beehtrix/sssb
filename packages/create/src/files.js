@@ -525,15 +525,29 @@ jobs:
         timeout-minutes: 30
         permissions:
             contents: read
+        env:
+            # The pinned binary, stated once: the cache key and the download read both. The digest is the one gitleaks
+            # publishes for this asset; the binary runs only if the tarball, cached or downloaded, matches it.
+            GITLEAKS_VERSION: ${c.meta.gitleaksVersion}
+            GITLEAKS_SHA256: ${c.meta.gitleaksSha256}
         steps:
             - uses: ${c.meta.actions['actions/checkout']}
               with:
                   fetch-depth: 0 # every commit of the range: a secret committed then deleted is still leaked
                   persist-credentials: false # gitleaks reads the local history; nothing here needs the token
+            # The tarball is cached so a slow or briefly unreachable github.com costs nothing once a run has fetched it.
+            - name: cache the gitleaks download
+              uses: ${c.meta.actions['actions/cache']}
+              with:
+                  path: \${{ runner.temp }}/gitleaks.tar.gz
+                  key: gitleaks-\${{ env.GITLEAKS_VERSION }}-\${{ env.GITLEAKS_SHA256 }}
             - name: gitleaks (pinned binary; gitleaks-action requires a license key for organization repositories)
               # The range is captured on its own line, so a failure of the script stops the step: inside the gitleaks
               # command's arguments it would not, and gitleaks would run with no range, which is \`--all\`.
-              # The digest is the one gitleaks publishes for this asset; the binary runs only if the download matches it.
+              # The tarball is used only if it matches the digest in the job's \`env\`, whether the cache restored it or
+              # curl fetched it. A restored file that does not match is deleted and fetched again; a fetch that does not
+              # match fails the step. curl gives up on a connection after 20 seconds, a transfer after 120, and retries
+              # every failure five times, ten seconds apart: its default waits five minutes to connect and never retries.
               # \`--ignore-gitleaks-allow\`: a \`gitleaks:allow\` comment on a line would skip its finding whatever
               # .gitleaks.toml says, so a value is allowed only there.
               # The log options ahead of the range: gitleaks reads \`git log -p\`, which shows a file marked \`-diff\` or
@@ -547,9 +561,13 @@ jobs:
                   DEFAULT_BRANCH: \${{ github.event.repository.default_branch }}
                   HEAD_SHA: \${{ github.event.pull_request.head.sha }}
               run: |
-                  curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" https://github.com/gitleaks/gitleaks/releases/download/v${c.meta.gitleaksVersion}/gitleaks_${c.meta.gitleaksVersion}_linux_x64.tar.gz
-                  echo "${c.meta.gitleaksSha256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
-                  tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
+                  tarball="$RUNNER_TEMP/gitleaks.tar.gz"
+                  if ! { [ -f "$tarball" ] && echo "$GITLEAKS_SHA256  $tarball" | sha256sum -c -; }; then
+                      rm -f "$tarball"
+                      curl -sSfL --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors --retry-delay 10 -o "$tarball" "https://github.com/gitleaks/gitleaks/releases/download/v\${GITLEAKS_VERSION}/gitleaks_\${GITLEAKS_VERSION}_linux_x64.tar.gz"
+                      echo "$GITLEAKS_SHA256  $tarball" | sha256sum -c -
+                  fi
+                  tar -xzf "$tarball" gitleaks
                   range=$(bash .github/scripts/secret-scan-range.sh)
                   echo "SCAN_RANGE=\${range}" >> "$GITHUB_ENV"
                   ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --no-renames --diff-merges=first-parent \${range:?}"
