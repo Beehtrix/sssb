@@ -163,4 +163,26 @@ describe('a team whose slug another tenant also holds, under a multi tenancy', (
         // The team's admin, never the simulated world's stand-in address for a team with no members.
         expect(sent.map((message) => message.to)).toEqual([ADA])
     })
+
+    test("an erasure in the other tenant revokes nothing of the team's invitations (safeinsights/sssb#839)", async () => {
+        const { auth } = await twinWorld()
+        const invitee = 'twin.invitee@example.test'
+        const { fakeAuth } = await import('./fake/auth')
+        await fakeAuth.createInvite({
+            email: invitee,
+            role: 'member',
+            orgSlug: 'depot',
+            acceptPageUrl: 'http://localhost/en/accept-invite',
+        })
+        const invited = async () =>
+            (await auth.listMembers('depot', { tenantSlug: 'harbor' })).some(
+                (m) => m.status === 'invited' && m.email === invitee,
+            )
+        expect(await invited()).toBe(true)
+        // `lakeside`'s erasure step names its own `depot`, which the provider organization does not stand for.
+        expect(await auth.revokeInvites(invitee, ['depot'], 'lakeside')).toBe(0)
+        expect(await invited()).toBe(true)
+        expect(await auth.revokeInvites(invitee, ['depot'], 'harbor')).toBe(1)
+        expect(await invited()).toBe(false)
+    })
 })
