@@ -16970,3 +16970,46 @@ refused an org…`, once per tenant or id, at most 100 of each per process; only
 - **For the release PR into `main`:** no PR on the branch ran the release rehearsal, since each one's base was
   `int-p2-noise`. The `release-dry-run` jobs on that PR are its first rehearsal of 0.30.0. They are not required
   checks, so read them before approving.
+
+## The whole-branch review of `int-p2-security` (2026-12-17, `fix/p2-security-branch-review`)
+
+Four reviewers read the whole branch against `main` (data and security, auth and UI, infra and tooling on Fable; the
+release notes on Opus). None found a HIGH. What was fixed before the branch's main PR, and the calls made:
+
+- **A replayed erasure without an account is not blocked by an address a member holds now**
+  (`runPersonalDataRequest`, `packages/kit/src/server-lib/personal-data.ts`). The check that blocks a no-account
+  erasure whose address someone holds (safeinsights/sssb#400) also ran on a run the replay after a backup restore had
+  resumed: restored to a backup taken during the hold, with the invitee signed up since, it threw at `subject` on every
+  try, and a replayed request cannot be cancelled, so the restored rows were never erased again. A replay keeps a logged
+  address whoever holds it now, since the rows it erases were restored from before the logged erasure (which passed the
+  check itself); the check now skips a request the replay resumed (`found: 'marked'`), as it skips the settle pass.
+    - Not a first pass retried after it wrote its own entry (`found: 'log'`, no restore): the round-1 fix skipped that
+      too, and both reviewers of the fix found that a new member's rows written in the retry's backoff would be erased
+      (the test "keeps asking on a retry …" in `personal-data-replay.test.ts` now pins that they are not). Such a
+      retry still fails at `subject` while someone holds the address (safeinsights/sssb#832).
+- **`account-deleted` is no longer a reason for an erasure without an account**, until an erasure by the old id exists
+  (safeinsights/sssb#804). By address alone, such an erasure leaves everything keyed by the deleted account's id (its
+  people-directory row with its name, its notifications and preferences, its audit actor, its acceptances, and every
+  app `match: 'id'` row) while the request reads `done`, and the release notes named the case as covered. The code and
+  its labels leave `PERSONAL_DATA_NO_ACCOUNT_REASONS` (`invitee`, `inbound-sender`, `other` remain); the route answers
+  400 to it; the changeset and the service's doc say the case waits for #804, which brings the reason back, and the
+  guide says the erasure is not for that case.
+    - Rejected: keeping the reason and saying the limit in the screen's copy. An operator who picks "account deleted"
+      expects that person gone; a request that reads `done` and leaves their name in the directory is the false claim
+      the review found.
+    - Rejected for now: deleting `people_directory` rows whose address matches, instead of clearing the address. It
+      needs a framework migration that replaces all of `sssb_erase_person`, and it cures one table of the id-keyed half
+      (on an ordinary erasure another account's row is someone else's, so it would be for the stand-in alone). It
+      belongs with #804, which knows the id.
+- **Release notes.** `second-factor-enrol-proof` files `minor` with Action `required` (two exported unions widen, so
+  an exhaustive switch over `needs` stops compiling); the erasure without an account's snippet calls the route through
+  `useSecondFactorStepUp`'s `run` (the route steps up); package lists name `@sssb/create` for starter changes and
+  `@sssb/kit` for a guide change; the cutover rows cited are SSSB's checklist's; the eslint plugin is added at the apps'
+  version, with an adopter's blocks after the preset, as the generated root config says; and `.changeset/README.md`
+  names the third release snapshot.
+- **Filed, not fixed:** the review's LOW and LOW-MEDIUM findings: safeinsights/sssb#832 (a started erasure without an
+  account stuck at `subject`), #833 (old-shape inbound mail once a second tenant exists), #834 (the registration-time
+  webhook target check is opt-in), #835 (the theme contrast check's gaps), #836 (the security page's second-factor
+  rough edges), #837 (a package shipped as committed `dist/`, and `check-fences --packages`'s output), and a
+  comment on #813 (another app's code reached by name or alias). The uncited AWS fact in `aurora-force-ssl` was
+  checked against AWS's reference by the infra reviewer and holds, so it is left as it is.

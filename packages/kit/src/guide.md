@@ -292,7 +292,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `PersonalDataHeldNoticeScreen` (reached from the notice by `NotificationBell`'s `hrefFor`) from your own pages.
   SSSB's demonstration app mounts them; the generated app does not.
 - An operator erases a person the identity provider does not hold (an invitee who never signed up, an outside sender
-  of inbound mail, an account deleted at the provider directly) with `eraseWithoutAccountPOST`, mounted at
+  of inbound mail) with `eraseWithoutAccountPOST`, mounted at
   `people/erase-without-account/` beside the others: by the person's address (never an id, which the erasers would
   match against records as well as people), with a reason from `PERSONAL_DATA_NO_ACCOUNT_REASONS`
   (`@sssb/kit/core/personal-data-view`), which the request's first event records. Pass the screen
@@ -300,8 +300,11 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   holds the person, or another person's open erasure holds the address: erase them by their account. The erasure runs
   as any other, held first, but asks the provider nothing about a person it does not hold beyond revoking their
   address's invitations; if someone comes to hold the address before it starts erasing, it is blocked (`account-exists`) for
-  an operator to cancel. Whether the address is the person's who asked is for the operator to establish first, outside
-  the app; only operators may do this, never a team admin.
+  an operator to cancel (an erasure the replay after a backup restore resumes is not: it erases the restored rows by the
+  logged address). Whether the address is the person's who asked is for the operator to establish first, outside
+  the app; only operators may do this, never a team admin. It is not for an account deleted at the provider directly:
+  by address it leaves everything the account's id keys (its directory row, notices, audit actor, acceptances, your
+  `match: 'id'` rows) while the request reads `done`.
   The copy's ready email links to `/<locale>/profile` (`personalDataPagePath`), and carries no
   link where the server has no `PUBLIC_ORIGIN`: set it. The scheduled tick makes the copy and runs the erasure, so a
   deployment with no tick answers requests and never carries them out. SSSB's recipe on personal data, in its
