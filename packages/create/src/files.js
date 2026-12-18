@@ -364,6 +364,10 @@ export const GITLEAKS = `# gitleaks' default rules (the secret-scan job in .gith
 #
 #   { "cases": [{ "file": "src/x.test.ts", "rule": "generic-api-key", "allowed": "the-whole-flagged-value",
 #                 "line": "const token = '{value}'" }] }
+#
+# A value a rule matches across lines (private-key, from one key header to the next): write its line breaks as \\n in
+# the regex, and give the case's "allowed" as a list of strings cut between "-----" and "BEGIN", so the cases file is
+# not itself a finding.
 [extend]
 useDefault = true
 `

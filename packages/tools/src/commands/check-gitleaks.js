@@ -28,6 +28,7 @@ import { takeFlag, takeOption, UsageError, workspaceRootOf } from '../app.js'
 import {
     allowlistProblems,
     canaryCase,
+    casesFileProblems,
     CASES_FILE,
     CheckError,
     CONFIG_FILE,
@@ -81,7 +82,8 @@ export async function run(args, io = {}) {
         return 2
     }
     const casesPath = path.join(root, CASES_FILE)
-    const read = readCases(existsSync(casesPath) ? readFileSync(casesPath, 'utf8') : undefined)
+    const casesText = existsSync(casesPath) ? readFileSync(casesPath, 'utf8') : undefined
+    const read = readCases(casesText)
     const shape = [...read.problems, ...allowlistProblems(text, read.cases), ...ignoreFileProblems(root)]
     for (const problem of shape) log(`check-gitleaks: ${problem}`)
     if (gitleaks === undefined) {
@@ -104,6 +106,7 @@ export async function run(args, io = {}) {
                 canary,
             }),
             ...controlProblems({ gitleaks, text, workDir, cases: read.cases, canary }),
+            ...casesFileProblems({ gitleaks, config: configPath, workDir, text: casesText }),
         ]
         // With the scan's range: the second pass, with gitleaks' default rules but not its default path allowlist,
         // and the wide-text pass, under the same config, so wide text in a path the scan skips is read too.
