@@ -18285,6 +18285,7 @@ before the insert, and landed last, replacing the list). The issue named only th
   12 of 12 at `--retries=0 --repeat-each=3` over the file.
 - **`sssb remove-items`.** Its code diff deletes the spec and edits the glue, so `code.patch` was regenerated as its
   header says. Only those two files' hunks changed.
+
 ## What an app's agent reads cites SSSB's guide, never what a workspace lacks (2026-12-18, `fix/starter-adr-citations`)
 
 safeinsights/sssb#861: an adoption probe found the generated app citing ADRs 38 times and an "ADR-0002 spike", and the
