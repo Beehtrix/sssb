@@ -102,6 +102,22 @@ describe('withServiceCaller', () => {
         expect(handler).not.toHaveBeenCalled()
     })
 
+    test('answers the database unavailable while the key is read with a 503, never the handler', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const handler = vi.fn(async () => Response.json({ ok: true }))
+        const token = await sign({ aud: SERVICE_JWT_AUDIENCE })
+        const read = vi.spyOn(fakeDb, 'ready').mockRejectedValueOnce(new DatabaseUnavailableError('resuming'))
+        try {
+            const answer = await call(withServiceCaller(handler), token)
+            expect(answer.status).toBe(503)
+            expect(answer.headers.get('retry-after')).not.toBeNull()
+            expect(await answer.json()).toMatchObject({ error: 'database-unavailable' })
+        } finally {
+            read.mockRestore()
+        }
+        expect(handler).not.toHaveBeenCalled()
+    })
+
     test("refuses a named key's token with no audience unless the route admits it", async () => {
         const route = (options?: ServiceCallerOptions): Route =>
             withServiceCaller(

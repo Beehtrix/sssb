@@ -5177,7 +5177,7 @@ describe('whose actor an authorize call is handed', () => {
         const kit = "import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'\n"
         const wrapperOfItsOwn =
             'export const withServiceCaller = (h: (c: { actor: never }) => Promise<Response>) => () => h({ actor: null as never })\n'
-        const cases: Array<[string, Record<string, string>]> = [
+        const cases: Array<[string, Record<string, string>, string?, Record<string, string[]>?]> = [
             [
                 "a module of the app's own",
                 { 'respond.ts': wrapperOfItsOwn, 'route.ts': "import { withServiceCaller } from './respond'\n" },
@@ -5191,18 +5191,46 @@ describe('whose actor an authorize call is handed', () => {
                 },
             ],
             [
-                "a namespace import of the app's own",
+                // A namespace call: the name alone read as `withServiceCaller` before the pin.
+                "a namespace call of the app's own",
+                { 'respond.ts': wrapperOfItsOwn, 'route.ts': "import * as respond from './respond'\n" },
+                'respond.withServiceCaller',
+            ],
+            [
+                // The kit's own, but through a module of the app's: a barrel resolves to the barrel, as for `authorize`.
+                "the kit's re-exported by a module of the app's own",
                 {
-                    'respond.ts': wrapperOfItsOwn,
-                    'route.ts':
-                        "import * as respond from './respond'\nconst withServiceCaller = respond.withServiceCaller\n",
+                    'respond.ts': "export { withServiceCaller } from '@sssb/kit/server-lib/service-caller'\n",
+                    'route.ts': "import { withServiceCaller } from './respond'\n",
                 },
             ],
+            [
+                "the kit's spelling, sent to the app's own file by a tsconfig path",
+                { 'lib/service.ts': wrapperOfItsOwn, 'route.ts': kit },
+                undefined,
+                { '@sssb/kit/server-lib/service-caller': ['lib/service.ts'] },
+            ],
+            [
+                "the kit's spelling, sent to the app's own file by a tsconfig path with a star",
+                { 'lib/server-lib/service-caller.ts': wrapperOfItsOwn, 'route.ts': kit },
+                undefined,
+                { '@sssb/kit/server-lib/*': ['lib/server-lib/*'] },
+            ],
         ]
-        for (const [name, files] of cases) {
-            const source = `${KIT}${files['route.ts']}export const POST = withServiceCaller(${handler})\n`
+        for (const [name, files, call = 'withServiceCaller', paths] of cases) {
+            const source = `${KIT}${files['route.ts']}export const POST = ${call}(${handler})\n`
             const tree = { ...files, 'route.ts': source }
-            const route = scanTree(tree).find((r) => r.rel === 'route.ts')
+            const root = (dir: string) => {
+                if (paths === undefined) return {}
+                writeFileSync(
+                    path.join(dir, 'tsconfig.json'),
+                    JSON.stringify({
+                        compilerOptions: { module: 'esnext', moduleResolution: 'bundler', baseUrl: '.', paths },
+                    }),
+                )
+                return { tsconfig: path.join(dir, 'tsconfig.json') }
+            }
+            const route = scanTree(tree, root).find((r) => r.rel === 'route.ts')
             const facts = route?.handlers.find((h) => h.verb === 'POST')?.facts
             expect(facts?.wrappedBy ?? null, name).not.toBe('withServiceCaller')
             expect(facts?.reachesAuthorize, name).toBe(false)
