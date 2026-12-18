@@ -17031,6 +17031,7 @@ can grow. Decided overnight without the maintainer, as the batch's brief allows.
 - **Reviews:** two Opus code rounds and one independent Fable security review. Round 1 and Fable agreed on the
   guard's reach (then `next dev` only), the Origin check's weakness and the inbound write; round 2 found only lows, three
   in round 1's fixes and one in the original work (`service-token`), which are fixed or recorded above.
+
 ## An app with no notification kinds exports no copy function (2026-12-17, `fix/optional-notification-copy`)
 
 safeinsights/sssb#115. `appNotificationCopy` was the one seam export an empty registration still had to write: the
