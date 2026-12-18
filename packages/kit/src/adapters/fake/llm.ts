@@ -25,7 +25,11 @@ import { dataDir } from './data-dir'
  * REQUEST CATCH: before any fixture lookup, every request is also written to .data/llm-requests/
  * (the same port-as-catch-point shape as the fake email adapter, ADR-0011). A fixture proves what
  * the app does with an answer; the catch proves what the app put into the prompt. It is recorded
- * first so a request that matches no fixture — and so throws — is still inspectable.
+ * first so a request that matches no fixture — and so throws — is still inspectable. Once the lookup has run, the
+ * caught request is written again with its `answer`: which fixture file and entry answered, matched how, and the
+ * recorded turns it replays, or the error that no entry answered. The Simulator's LLM tab
+ * (@sssb/kit/server-lib/simulator-api) shows both, beside every fixture `listLlmFixtures` reads
+ * (safeinsights/sssb#116).
  */
 
 interface LlmFixtureEntry {
@@ -53,14 +57,44 @@ export interface LlmFixtureFile {
     entries: LlmFixtureEntry[]
 }
 
+/** How a call was made: `complete`, `stream` or `runToolLoop` (`tool-loop`). */
+export type LlmCallKind = 'complete' | 'stream' | 'tool-loop'
+
+/**
+ * What answered a caught request. A fixture entry: its file (relative to the working directory, the app's own
+ * directory under `next dev`), its `name` and place in the file, whether it was matched by its recorded `request` or
+ * is the purpose's default (`request: null`), the failure it replays, and the recorded turns replay drives from it: a
+ * tool loop's `conversation` up to the call's `maxTurns` (the model's turns, `tool_use` included; the tool RESULTS are
+ * live and never in the fixture), a single-turn `response` as one text turn, or none for a failing entry with no
+ * answer; only well-formed turns, whatever a hand edit left in the file. Or the error the lookup threw, when nothing
+ * answered (no fixture file, a file that does not parse, no matching entry and no default), with the file it looked
+ * for (null for a purpose that names no file).
+ */
+export type LlmAnswer =
+    | {
+          file: string
+          entry: string
+          /** Its place in the file's `entries`, which tells it apart from another of the same name. */
+          index: number
+          match: 'request' | 'default'
+          failure: LlmUnavailableReason | null
+          turns: LlmTurn[]
+      }
+    | { file: string | null; error: string }
+
 export interface CaughtLlmRequest {
     id: string
     at: string
     purpose: string
+    /** How it was called. Absent from a request caught before safeinsights/sssb#116 (a snapshot's). */
+    call?: LlmCallKind
     system: string | null
     messages: LlmMessage[]
     /** Tool loops only: the model-facing tool definitions. The app's `execute` closure is never caught. */
     tools: LlmToolDef[] | null
+    /** What answered, once the lookup has run (`LlmAnswer`). Absent while it runs, from an older catch, and where the
+     *  second write failed. */
+    answer?: LlmAnswer
 }
 
 let counter = 0
@@ -72,16 +106,36 @@ let counter = 0
 async function catchRequest(
     request: { purpose: string; system?: string; messages: LlmMessage[] },
     tools: LlmToolDef[] | null,
-): Promise<void> {
+    call: LlmCallKind,
+): Promise<CaughtLlmRequest> {
     const caught: CaughtLlmRequest = {
         id: `${Date.now()}-${process.pid}-${(counter++).toString().padStart(6, '0')}`,
         at: new Date().toISOString(),
         purpose: request.purpose,
+        call,
         system: request.system ?? null,
         messages: request.messages,
         tools: tools && tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
     }
-    await writeJsonAtomic(path.join(dataDir('llm-requests'), `${caught.id}.json`), caught)
+    await writeJsonAtomic(caughtPath(caught.id), caught)
+    return caught
+}
+
+const caughtPath = (id: string) => path.join(dataDir('llm-requests'), `${id}.json`)
+
+/**
+ * Writes the caught request again, with what answered it, unless a reset or restore has already removed it; one that
+ * lands during the write itself can leave it behind (docs/decision-log.md, "The Simulator's LLM tab reads the fake
+ * adapter").
+ */
+async function recordAnswer(caught: CaughtLlmRequest, answer: LlmAnswer): Promise<void> {
+    if (!existsSync(caughtPath(caught.id))) return
+    try {
+        await writeJsonAtomic(caughtPath(caught.id), { ...caught, answer })
+    } catch {
+        // What answered is for the Simulator to show, never part of the call: a store a reset emptied meanwhile (the
+        // write's directory gone) must neither fail the call nor hide its own error.
+    }
 }
 
 function hashLlmRequest(request: LlmRequest): string {
@@ -115,15 +169,27 @@ function hashToolLoop(request: {
     return createHash('sha256').update(canonical).digest('hex')
 }
 
+const PURPOSE_PATTERN = /^[a-z0-9-]+$/
+
 function fixturePath(purpose: string, fixturesDir?: string): string {
-    if (!/^[a-z0-9-]+$/.test(purpose)) throw new Error(`invalid llm purpose: ${purpose}`)
+    if (!PURPOSE_PATTERN.test(purpose)) throw new Error(`invalid llm purpose: ${purpose}`)
+    return path.join(fixturesRoot(fixturesDir), 'llm', `${purpose}.json`)
+}
+
+function fixturesRoot(fixturesDir?: string): string {
     // Fixtures are app-scoped (apps/<app>/fixtures), and the working directory IS the app for every
     // command that runs the app (next dev/build, pnpm llm:record). APP_FIXTURES_DIR overrides that for
     // runners whose cwd is the repo root — the unit suite runs every app's tests in one pass from
     // there. Same override shape as APP_DATA_DIR.
-    const root = fixturesDir ?? process.env['APP_FIXTURES_DIR'] ?? path.join(process.cwd(), 'fixtures')
-    return path.join(root, 'llm', `${purpose}.json`)
+    return fixturesDir ?? process.env['APP_FIXTURES_DIR'] ?? path.join(process.cwd(), 'fixtures')
 }
+
+/** A fixture file's path as the Simulator shows it: relative to the working directory, the app's own directory. */
+const shownPath = (file: string) => path.relative(process.cwd(), file) || file
+
+/** The shown path of a purpose's fixture file, or null for a purpose that names none. */
+const shownFixturePath = (purpose: string, fixturesDir?: string) =>
+    PURPOSE_PATTERN.test(purpose) ? shownPath(fixturePath(purpose, fixturesDir)) : null
 
 function readFixture(purpose: string, fixturesDir?: string): LlmFixtureFile {
     const file = fixturePath(purpose, fixturesDir)
@@ -133,28 +199,52 @@ function readFixture(purpose: string, fixturesDir?: string): LlmFixtureFile {
     return JSON.parse(readFileSync(file, 'utf8')) as LlmFixtureFile
 }
 
-/** What a single-turn replay answers: the text, and the failure the entry says ends it, if any. */
+/** What a single-turn replay answers: the text, the failure the entry says ends it, if any, and which entry it is. */
 interface Answer {
     text: string
     failure: LlmUnavailableReason | undefined
+    entry: string
+    index: number
+    match: 'request' | 'default'
+    /** What the entry records: its `response` as one text turn, or none for a failing entry that has no answer. */
+    turns: LlmTurn[]
 }
 
 function lookup(request: LlmRequest, fixturesDir?: string): Answer {
     const fixture = readFixture(request.purpose, fixturesDir)
     const hash = hashLlmRequest(request)
-    for (const entry of fixture.entries) {
+    for (const [index, entry] of fixture.entries.entries()) {
         if (entry.request && entry.response !== null) {
             const entryHash = hashLlmRequest({ ...entry.request, purpose: request.purpose } as LlmRequest)
-            if (entryHash === hash) return { text: entry.response, failure: entry.failure?.reason }
+            if (entryHash === hash) {
+                return {
+                    text: entry.response,
+                    failure: entry.failure?.reason,
+                    entry: entry.name,
+                    index,
+                    match: 'request',
+                    turns: textTurns(entry.response),
+                }
+            }
         }
     }
     // A default entry with a `failure` fails whatever answer it has, none included (`safeinsights/sssb#249`): it is the
     // entry the person wrote to see the failure, and a plain "no default entry" error would hide it. An empty answer is a
     // real one for it too: a call that fails before its first word.
-    const fallback = fixture.entries.find(
+    const fallbackIndex = fixture.entries.findIndex(
         (e) => e.request === null && (typeof e.response === 'string' || e.failure?.reason),
     )
-    if (fallback) return { text: fallback.response ?? '', failure: fallback.failure?.reason }
+    const fallback = fixture.entries[fallbackIndex]
+    if (fallback) {
+        return {
+            text: fallback.response ?? '',
+            failure: fallback.failure?.reason,
+            entry: fallback.name,
+            index: fallbackIndex,
+            match: 'default',
+            turns: typeof fallback.response === 'string' ? textTurns(fallback.response) : [],
+        }
+    }
     throw new Error(
         `no matching llm fixture in ${fixturePath(request.purpose, fixturesDir)} (hash ${hash.slice(0, 12)}…) and no default entry`,
     )
@@ -166,32 +256,82 @@ function lookup(request: LlmRequest, fixturesDir?: string): Answer {
 function lookupToolLoop(
     request: LlmToolLoopRequest,
     fixturesDir?: string,
-): { conversation: LlmTurn[]; failure: LlmUnavailableReason | undefined } {
+): {
+    conversation: LlmTurn[]
+    failure: LlmUnavailableReason | undefined
+    entry: string
+    index: number
+    match: 'request' | 'default'
+} {
     const fixture = readFixture(request.purpose, fixturesDir)
     const hash = hashToolLoop(request)
-    for (const entry of fixture.entries) {
+    for (const [index, entry] of fixture.entries.entries()) {
         if (entry.request && entry.conversation && entry.conversation.length > 0) {
             if (hashToolLoop(entry.request) === hash) {
-                return { conversation: entry.conversation, failure: entry.failure?.reason }
+                return {
+                    conversation: entry.conversation,
+                    failure: entry.failure?.reason,
+                    entry: entry.name,
+                    index,
+                    match: 'request',
+                }
             }
         }
     }
     // The same default entry `lookup` picks, with a recorded conversation counting as an answer too.
-    const fallback = fixture.entries.find(
+    const fallbackIndex = fixture.entries.findIndex(
         (e) => e.request === null && (typeof e.response === 'string' || e.conversation?.length || e.failure?.reason),
     )
+    const fallback = fixture.entries[fallbackIndex]
     const failure = fallback?.failure?.reason
-    if (fallback?.conversation && fallback.conversation.length > 0) {
-        return { conversation: fallback.conversation, failure }
+    if (fallback) {
+        const found = { failure, entry: fallback.name, index: fallbackIndex, match: 'default' as const }
+        if (fallback.conversation && fallback.conversation.length > 0) {
+            return { conversation: fallback.conversation, ...found }
+        }
+        if (typeof fallback.response === 'string') return { conversation: textTurns(fallback.response), ...found }
+        // A failing default entry with no answer to replay still fails (`safeinsights/sssb#249`), after no turns.
+        if (failure) return { conversation: [], ...found }
     }
-    if (fallback && typeof fallback.response === 'string') {
-        return { conversation: [{ role: 'assistant', content: [{ type: 'text', text: fallback.response }] }], failure }
-    }
-    // A failing default entry with no answer to replay still fails (`safeinsights/sssb#249`), after no turns.
-    if (failure) return { conversation: [], failure }
     throw new Error(
         `no matching llm tool-loop fixture in ${fixturePath(request.purpose, fixturesDir)} (hash ${hash.slice(0, 12)}…) and no default entry`,
     )
+}
+
+/** A single-turn answer as the one text turn a tool loop would replay it as. */
+const textTurns = (text: string): LlmTurn[] => [{ role: 'assistant', content: [{ type: 'text', text }] }]
+
+/**
+ * The turns of a fixture as the Simulator can render them, whatever a hand edit left there: a turn that is not an
+ * object is dropped, a turn whose `content` is a string becomes one text block, a block of a kind the port does not
+ * name is dropped, and every text a block shows is a string. Replay itself reads the fixture as it is.
+ */
+function wellFormedTurns(turns: unknown): LlmTurn[] {
+    if (!Array.isArray(turns)) return []
+    const shown = (value: unknown) => (typeof value === 'string' ? value : (JSON.stringify(value) ?? ''))
+    return turns.flatMap((turn): LlmTurn[] => {
+        if (typeof turn !== 'object' || turn === null) return []
+        const { role, content } = turn as { role?: unknown; content?: unknown }
+        const blocks: unknown[] =
+            typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []
+        return [
+            {
+                role: role === 'user' ? 'user' : 'assistant',
+                content: blocks.flatMap((block): LlmTurn['content'] => {
+                    if (typeof block !== 'object' || block === null) return []
+                    const b = block as Record<string, unknown>
+                    if (b['type'] === 'text') return [{ type: 'text', text: shown(b['text']) }]
+                    if (b['type'] === 'tool_use') {
+                        return [{ type: 'tool_use', id: shown(b['id']), name: shown(b['name']), input: b['input'] }]
+                    }
+                    if (b['type'] === 'tool_result') {
+                        return [{ type: 'tool_result', toolUseId: shown(b['toolUseId']), content: shown(b['content']) }]
+                    }
+                    return []
+                }),
+            },
+        ]
+    })
 }
 
 function textOf(turn: LlmTurn): string {
@@ -221,14 +361,62 @@ export interface FakeLlmOptions {
  */
 export function createFakeLlm(options: FakeLlmOptions = {}): LlmPort {
     const { fixturesDir, catchRequests = true } = options
-    const caught = async (request: Parameters<typeof catchRequest>[0], tools: LlmToolDef[] | null) => {
-        if (catchRequests) await catchRequest(request, tools)
+    // The lookup runs between the two writes: the request is caught before it (so one that throws is still caught), and
+    // written again after it with what answered, or with the error that nothing did.
+    const answered = async <T>(
+        request: Parameters<typeof catchRequest>[0],
+        tools: LlmToolDef[] | null,
+        call: LlmCallKind,
+        find: () => T,
+        describe: (found: T) => Omit<Extract<LlmAnswer, { entry: string }>, 'file'>,
+    ): Promise<T> => {
+        const caught = catchRequests ? await catchRequest(request, tools, call) : null
+        let found: T
+        try {
+            found = find()
+        } catch (error) {
+            if (caught) {
+                const file = shownFixturePath(request.purpose, fixturesDir)
+                const message = error instanceof Error ? error.message : String(error)
+                // The Simulator shows the file as it shows every other, relative to the app, never the server's own path.
+                const shown =
+                    file === null ? message : message.split(fixturePath(request.purpose, fixturesDir)).join(file)
+                await recordAnswer(caught, { file, error: shown })
+            }
+            throw error
+        }
+        // The lookup has read the file, so its purpose is a valid one and its path is known.
+        if (caught) {
+            const described = describe(found)
+            await recordAnswer(caught, {
+                file: shownPath(fixturePath(request.purpose, fixturesDir)),
+                ...described,
+                // A hand-edited fixture may hold what replay never reads (an entry with no name, a failure that is no
+                // reason, turns it cannot run); the Simulator renders only well-formed ones.
+                entry: typeof described.entry === 'string' ? described.entry : '',
+                failure: typeof described.failure === 'string' ? described.failure : null,
+                turns: wellFormedTurns(described.turns),
+            })
+        }
+        return found
     }
+    const single = (answer: Answer) => ({
+        entry: answer.entry,
+        index: answer.index,
+        match: answer.match,
+        failure: answer.failure ?? null,
+        turns: answer.turns,
+    })
     return {
         async complete(request) {
             llmTimeoutMs(request.timeoutMs)
-            await caught(request, null)
-            const { text, failure } = lookup(request, fixturesDir)
+            const { text, failure } = await answered(
+                request,
+                null,
+                'complete',
+                () => lookup(request, fixturesDir),
+                single,
+            )
             if (failure) throw fixtureFailure(failure)
             return { text }
         },
@@ -237,8 +425,13 @@ export function createFakeLlm(options: FakeLlmOptions = {}): LlmPort {
             // A generator body runs on first iteration, so the catch lands when the stream is consumed —
             // the point a real adapter would open its connection too.
             llmTimeoutMs(request.timeoutMs)
-            await caught(request, null)
-            const { text, failure } = lookup(request, fixturesDir)
+            const { text, failure } = await answered(
+                request,
+                null,
+                'stream',
+                () => lookup(request, fixturesDir),
+                single,
+            )
             // Word-chunked so streaming UIs exercise their incremental path deterministically.
             for (const chunk of text.split(/(?<= )/)) yield chunk
             // The text is what the stream delivered before it failed: it ends in an error, never quietly.
@@ -247,8 +440,20 @@ export function createFakeLlm(options: FakeLlmOptions = {}): LlmPort {
 
         async runToolLoop(request) {
             llmTimeoutMs(request.timeoutMs)
-            await caught(request, request.tools)
-            const { conversation, failure } = lookupToolLoop(request, fixturesDir)
+            const { conversation, failure } = await answered(
+                request,
+                request.tools,
+                'tool-loop',
+                () => lookupToolLoop(request, fixturesDir),
+                (found) => ({
+                    entry: found.entry,
+                    index: found.index,
+                    match: found.match,
+                    failure: found.failure ?? null,
+                    // The turns replay drives: no more than `maxTurns`, as the loop below.
+                    turns: found.conversation.slice(0, request.maxTurns ?? 6),
+                }),
+            )
             const turns: LlmTurn[] = []
             const maxTurns = request.maxTurns ?? 6
             for (let i = 0; i < conversation.length && i < maxTurns; i++) {
@@ -296,10 +501,142 @@ export function listCaughtLlmRequests(purpose?: string): CaughtLlmRequest[] {
         .sort((a, b) => (a.id < b.id ? -1 : 1))
 }
 
+/**
+ * Simulated-mode-only: the `limit` most recent caught requests, newest first (NOT part of LlmPort). Reads only those
+ * files, however many a long dev session leaves (it still lists their names); the file names are the ids, which sort
+ * oldest-first as strings.
+ */
+export function listRecentLlmRequests(limit: number): CaughtLlmRequest[] {
+    const dir = dataDir('llm-requests')
+    const recent: CaughtLlmRequest[] = []
+    const files = readdirSync(dir)
+        .filter((f) => f.endsWith('.json'))
+        .sort()
+        .reverse()
+    for (const file of files) {
+        if (recent.length >= limit) break
+        try {
+            recent.push(JSON.parse(readFileSync(path.join(dir, file), 'utf8')) as CaughtLlmRequest)
+        } catch {
+            // A reset or a restore may empty the store between the listing and the read.
+        }
+    }
+    return recent
+}
+
+/**
+ * Simulated-mode-only: the app's re-record command, `pnpm llm:record`, where the app's `package.json` (in the working
+ * directory, the app's own) has an `llm:record` script, else null (NOT part of LlmPort).
+ */
+export function llmRecordCommand(): string | null {
+    try {
+        const manifest = JSON.parse(readFileSync(path.join(process.cwd(), 'package.json'), 'utf8')) as {
+            scripts?: Record<string, unknown>
+        }
+        return typeof manifest.scripts?.['llm:record'] === 'string' ? 'pnpm llm:record' : null
+    } catch {
+        return null
+    }
+}
+
 /** Simulated-mode-only: forget every caught request (NOT part of LlmPort). */
 export function clearCaughtLlmRequests(): void {
     const dir = dataDir('llm-requests')
     for (const file of readdirSync(dir)) {
         if (file.endsWith('.json')) rmSync(path.join(dir, file), { force: true })
+    }
+}
+
+/** One entry of a fixture file, as the Simulator's LLM tab lists it. */
+export interface LlmFixtureEntrySummary {
+    name: string
+    note: string | null
+    /** `default` for an entry with `request: null` (replay answers with the first that has an answer), else `request`:
+     *  it answers its recorded request, or nothing where it has none. */
+    match: 'request' | 'default'
+    /** The recorded request's last user message, the question it answers; null where there is none. */
+    question: string | null
+    /** Its recorded `conversation`, else its `response` as one text turn, else none (an entry that only fails). */
+    turns: LlmTurn[]
+    failure: LlmUnavailableReason | null
+}
+
+/** One fixture file (`llm/<purpose>.json`), as the Simulator's LLM tab lists it. */
+export interface LlmFixtureSummary {
+    purpose: string
+    /** Relative to the working directory, as `LlmAnswer.file` is. */
+    file: string
+    entries: LlmFixtureEntrySummary[]
+    /** Why the file cannot be listed (it cannot be read or parsed, holds no `entries` list, or an entry cannot be
+     *  read); its entries are then empty. */
+    error: string | null
+}
+
+/**
+ * Simulated-mode-only: every fixture file the fake adapter replays from, by purpose, each with its entries (NOT part of
+ * LlmPort: a real adapter has no fixtures). Read from the same directory the adapter reads (`fixturesDir`, else
+ * `APP_FIXTURES_DIR`, else `fixtures/` under the working directory); a file whose name is no purpose is not one.
+ */
+export function listLlmFixtures(fixturesDir?: string): LlmFixtureSummary[] {
+    const dir = path.join(fixturesRoot(fixturesDir), 'llm')
+    let files: string[]
+    try {
+        files = readdirSync(dir)
+    } catch {
+        // No fixture directory (or something else by its name): nothing to replay from.
+        return []
+    }
+    return files
+        .filter((f) => f.endsWith('.json') && PURPOSE_PATTERN.test(f.slice(0, -'.json'.length)))
+        .sort()
+        .map((f): LlmFixtureSummary => {
+            const purpose = f.slice(0, -'.json'.length)
+            const file = shownPath(path.join(dir, f))
+            let parsed: unknown
+            try {
+                parsed = JSON.parse(readFileSync(path.join(dir, f), 'utf8'))
+            } catch (error) {
+                // A read error names the file by its server path; the Simulator names it as it names every other.
+                const message = error instanceof Error ? error.message : String(error)
+                return { purpose, file, entries: [], error: message.split(path.join(dir, f)).join(file) }
+            }
+            const entries = (parsed as Partial<LlmFixtureFile> | null)?.entries
+            if (!Array.isArray(entries)) return { purpose, file, entries: [], error: 'no entries list' }
+            try {
+                return {
+                    purpose,
+                    file,
+                    entries: entries
+                        .filter((e): e is LlmFixtureEntry => typeof e === 'object' && e !== null)
+                        .map(summarizeEntry),
+                    error: null,
+                }
+            } catch (error) {
+                // One odd entry costs its file, never the listing.
+                return { purpose, file, entries: [], error: error instanceof Error ? error.message : String(error) }
+            }
+        })
+}
+
+function summarizeEntry(entry: LlmFixtureEntry): LlmFixtureEntrySummary {
+    // A hand-edited file may leave out what replay does not read, so nothing here assumes a field is there.
+    const messages = Array.isArray(entry.request?.messages) ? entry.request.messages : []
+    const question = [...messages].reverse().find((m) => m?.role === 'user')?.content ?? null
+    const turns = wellFormedTurns(
+        Array.isArray(entry.conversation) && entry.conversation.length > 0
+            ? entry.conversation
+            : typeof entry.response === 'string'
+              ? textTurns(entry.response)
+              : [],
+    )
+    return {
+        name: typeof entry.name === 'string' ? entry.name : '',
+        note: typeof entry.note === 'string' ? entry.note : null,
+        // As replay reads it: only `request: null` is a default (and of those, the first with an answer, the one the
+        // answered call names), and an entry with no request at all answers nothing.
+        match: entry.request === null ? 'default' : 'request',
+        question: typeof question === 'string' ? question : null,
+        turns,
+        failure: typeof entry.failure?.reason === 'string' ? entry.failure.reason : null,
     }
 }
