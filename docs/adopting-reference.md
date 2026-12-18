@@ -508,7 +508,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 212 subpaths your app may
+lists the 213 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
 other 205 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
@@ -1166,8 +1166,9 @@ SSSB issues, stores and revokes no tokens yet (safeinsights/sssb#108); when it d
 
 Another system calls your app as one of your teams. It signs a short token with a private key of its own, and you
 register the public half for that team. A route for it lives under `apps/<app>/src/app/api/service/` and is wrapped in
-`withServiceCaller`, as the showcase's `apps/showcase/src/app/api/service/respond.ts` writes it, which hands the route
-the caller's team and an actor to authorize.
+SSSB's `withServiceCaller` (`@sssb/kit/server-lib/service-caller`), which hands the route the caller's team and an actor
+to authorize. The authorization scan knows it by the file it resolves to: a wrapper of your own under the same name is
+not the gate a `service/` route needs (safeinsights/sssb#942).
 
 - **The token** is a JWT signed with RS256: `iss` the team's slug, `aud` `<your app's slug>-service`, `iat` and `exp`.
   It may be at most 15 minutes old, or less where the route says so: `withServiceCaller(handler, { maxTokenAge: 120 })`
@@ -1259,8 +1260,8 @@ the caller's team and an actor to authorize.
     )
     ```
 
-    Your `withServiceCaller` takes `options` as its second argument and hands it to `verifyServiceCaller` as its third,
-    as the showcase's `apps/showcase/src/app/api/service/respond.ts` does. The identity then says `noAudience: true`.
+    `withServiceCaller` takes `options` as its second argument and hands it to `verifyServiceCaller`. The identity then
+    says `noAudience: true`.
 
     Know what you accept: `aud` is what stops a token the partner signed for another service from being used here. If the
     partner signs with the same key for someone else, and also sends no `aud` there, that someone can call the routes

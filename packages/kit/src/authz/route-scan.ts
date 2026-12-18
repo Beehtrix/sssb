@@ -146,8 +146,11 @@ import { parentDomainProblem } from '../server-lib/cross-site'
  *   verifies the token in the request it is handed, or reads the session, so the request it is handed is not judged; its
  *   verifier must be a name imported from another module or a namespace import's member, and it is called directly
  *   (not through `.call`, `.apply` or `.bind`) with no spread argument (`personCallerRefusal`);
- * - the `actor` or `identity` of the function `withServiceCaller` is handed in a route, destructured as a plain field
- *   (`withServiceCaller(async ({ actor }) => …)`) or read off a whole parameter (`ctx.actor`), neither reassigned:
+ * - the `actor` or `identity` of the function SSSB's `withServiceCaller` is handed in a route (`SERVICE_CALLER`, by the
+ *   file its import resolves to, never a wrapper of the app's own under that name: safeinsights/sssb#942), destructured as a plain field
+ *   (`withServiceCaller(async ({ actor }) => …)`) or read off a whole parameter (`ctx.actor`), neither reassigned, in a
+ *   function nothing else can call (`onlyServiceHanded`: written in place, or named, not exported, and named only as
+ *   the first argument of SSSB's `withServiceCaller`, in a file with no direct `eval`):
  *   the wrapper builds them from the key it verified, and is trusted as the gate `service/` requires is. Its `request`
  *   and `params`, and any other wrapper's parameters, are refused: a wrapper may hand on the request;
  * - a helper imported from another module (`const user = await currentUser()`, `machineActor({ … })`), handed
@@ -878,7 +881,7 @@ function actorNote(facts: HandlerFacts): string {
         `Resolve the caller inside the handler or the action, \`const user = await auth.requireUser()\` (or ` +
         `\`auth.getCurrentUser()\`), through \`abilityActorFromUser\` over that user, or with a helper imported from ` +
         `another module that is handed nothing of the request (no parameter, body, \`headers()\` or \`cookies()\`); ` +
-        `\`withServiceCaller\`'s \`actor\` and a module-level value count too. A route whose caller may be a person ` +
+        `the \`actor\` of SSSB's \`withServiceCaller\` and a module-level value count too. A route whose caller may be a person ` +
         `with a token of the app's own in a header resolves them with \`requirePersonCaller(request, verifier)\` ` +
         `(\`@sssb/kit/server-lib/person-caller\`), its verifier imported from another module. Never authorize a parameter of the ` +
         `handler or the action (the client supplies it), another wrapper's parameter, a value read from the request, or ` +
@@ -1329,6 +1332,19 @@ class RootScanner {
         this.kitDir = kit !== undefined && (app === kit || app.startsWith(kit + path.sep)) ? undefined : kit
         this.appReal = app
         this.insideKit = root.insideKit === true
+    }
+
+    /**
+     * The name a wrapper call's gate is matched against (`gateName`), but for `withServiceCaller`: SSSB's, pinned to
+     * its file (`isKitServiceCaller`), under any local name, and never a wrapper of the app's own that takes its name
+     * (safeinsights/sssb#942), which matches no gate.
+     */
+    private wrapperName(src: Source, callee: ts.Expression): string | null {
+        if (isKitServiceCaller(src, callee, (s, specifier, spelled) => this.sameModule(s, specifier, spelled))) {
+            return SERVICE_CALLER.name
+        }
+        const name = gateName(src, callee)
+        return name === undefined || name === SERVICE_CALLER.name ? null : name
     }
 
     /**
@@ -1879,7 +1895,7 @@ class RootScanner {
         return {
             reachesAuthorize: reach.authorize,
             actorRefusals: [...reach.actorRefusals],
-            wrappedBy: gateName(node.src, node.call.expression) ?? null,
+            wrappedBy: this.wrapperName(node.src, node.call.expression),
             calls: reach.calls,
             opensWithSimulated404: false,
             // A wrapper's result (`export const POST = withX(…)`) is not a shape the guard rule reads: the request the
@@ -2114,8 +2130,13 @@ class Reach {
     private readonly invoked = new Map<ts.Node, Set<string>>()
     /** The functions a wrapper the handler IS is handed (`export const POST = withX(fn)`): their parameters are its. */
     private readonly wrapperHanded = new Set<ts.Node>()
-    /** Those of them `withServiceCaller` is handed: its parameter's `actor` is the machine it verified. */
+    /**
+     * Those of them SSSB's `withServiceCaller` is handed that nothing else can call (`onlyServiceHanded`): its
+     * parameter's `actor` is the machine it verified.
+     */
     private readonly serviceHanded = new Set<ts.Node>()
+    /** Whether the file calls the global `eval` directly (`hasDirectEval`), once read. */
+    private directEval: boolean | undefined
     /**
      * A parameter of a function of this file the walk is in, called directly: undefined when the call handed it an
      * actor the handler resolved, else why not (`actorRefusal`). Set for the call's walk, then restored.
@@ -2194,27 +2215,134 @@ class Reach {
      * per request, only the functions handed to it run (a nested wrapper's, too: `withA(withB(fn))`). The wrapper
      * is what Next calls, and is trusted to carry their failure to Next (see the header). A wrapper declared in
      * this file is not: the scan can read it, but does not follow a function through its parameter, so what it
-     * is handed counts for nothing, and so does what a wrapper inside it is handed. `withServiceCaller` runs only its
+     * is handed counts for nothing, and so does what a wrapper inside it is handed. SSSB's `withServiceCaller` runs only its
      * first argument; the second is SSSB's options (`verifyServiceCaller`'s), so nothing there counts, a function or a
      * call included (safeinsights/sssb#735).
      */
     wrapped(call: ts.CallExpression, outcome: Outcome = HANDLER_OUTCOME): void {
         const own = this.isSameFile(call.expression) ? NEVER : outcome
-        const service = gateName(this.src, call.expression) === 'withServiceCaller'
-        const handedTo = (fn: ts.FunctionLikeDeclaration): void => {
+        const service = isKitServiceCaller(this.src, call.expression, this.sameModule)
+        const handedTo = (fn: ts.FunctionLikeDeclaration, written: ts.Expression): void => {
             this.wrapperHanded.add(fn)
-            if (service) this.serviceHanded.add(fn)
+            if (service && this.onlyServiceHanded(fn, written)) this.serviceHanded.add(fn)
             this.invoke(fn, own)
         }
         for (const argument of service ? call.arguments.slice(0, 1) : call.arguments) {
             const a = unwrap(argument)
-            if (isFunctionLiteral(a)) handedTo(a)
+            if (isFunctionLiteral(a)) handedTo(a, a)
             else if (ts.isCallExpression(a)) this.wrapped(a, own)
             else {
                 const local = this.localFunction(a)
-                if (local) handedTo(local)
+                if (local) handedTo(local, a)
             }
         }
+    }
+
+    /**
+     * Whether the function `fn`, written as `written`, the first argument of SSSB's `withServiceCaller`, can be called by
+     * nothing else (safeinsights/sssb#942): only then is its `actor` the one the kit's wrapper verified. Refused:
+     * - a file with a direct `eval`, which can reach any name unseen;
+     * - a named function expression whose body names itself, which can call itself with a context of its own;
+     * - a function named there that is exported (an export keyword, `export { … }`, `export default`), which any
+     *   module, the route's own by a self-import included, can call;
+     * - a function named there with any other reference in the file (in an expression: a type is erased) than the
+     *   first argument of a call to SSSB's `withServiceCaller`, through parentheses, a type assertion, `satisfies` or
+     *   `!`: an alias, an
+     *   object, an array, `.bind`, a ternary, a spread, a wrapper of the app's own or a function of the file.
+     * A function literal written in place has no other reference.
+     */
+    private onlyServiceHanded(fn: ts.FunctionLikeDeclaration, written: ts.Expression): boolean {
+        if (this.hasDirectEval()) return false
+        if (ts.isFunctionExpression(fn) && fn.name !== undefined && fn.body !== undefined) {
+            const self = this.src.checker.getSymbolAtLocation(fn.name)
+            if (self === undefined || this.referenced(fn.body, self, () => false)) return false
+        }
+        if (isFunctionLiteral(written)) return true
+        if (!ts.isIdentifier(written)) return false
+        const symbol = this.src.checker.getSymbolAtLocation(written)
+        if (symbol === undefined) return false
+        const exported = (symbol.declarations ?? []).some(
+            (d) => (ts.getCombinedModifierFlags(d) & (ts.ModifierFlags.Export | ts.ModifierFlags.Default)) !== 0,
+        )
+        if (exported) return false
+        return !this.referenced(this.src.sf, symbol, (node) => this.isServiceCallerArgument(node))
+    }
+
+    /**
+     * Whether an expression under `root` refers to `symbol` other than where `allowed` says (a declaration's own name
+     * never counts, nor a type, which is erased), or an export specifier names it.
+     */
+    private referenced(root: ts.Node, symbol: ts.Symbol, allowed: (node: ts.Identifier) => boolean): boolean {
+        const checker = this.src.checker
+        const declared = new Set<ts.Node>((symbol.declarations ?? []).map((d) => ts.getNameOfDeclaration(d) ?? d))
+        let found = false
+        const visit = (node: ts.Node): void => {
+            if (found || ts.isTypeNode(node)) return
+            if (ts.isExportSpecifier(node) && checker.getExportSpecifierLocalTargetSymbol(node) === symbol) {
+                found = true
+                return
+            }
+            if (ts.isIdentifier(node) && !declared.has(node) && !ts.isPartOfTypeNode(node)) {
+                const parent = node.parent
+                const refers = ts.isShorthandPropertyAssignment(parent)
+                    ? checker.getShorthandAssignmentValueSymbol(parent) === symbol
+                    : checker.getSymbolAtLocation(node) === symbol
+                if (refers && !allowed(node)) {
+                    found = true
+                    return
+                }
+            }
+            ts.forEachChild(node, visit)
+        }
+        visit(root)
+        return found
+    }
+
+    /** Whether the file calls the global `eval` directly, which reads the file's bindings by a name in a string. */
+    private hasDirectEval(): boolean {
+        if (this.directEval === undefined) {
+            let found = false
+            const visit = (node: ts.Node): void => {
+                if (found) return
+                if (
+                    ts.isCallExpression(node) &&
+                    ts.isIdentifier(unwrap(node.expression)) &&
+                    (unwrap(node.expression) as ts.Identifier).text === 'eval' &&
+                    // The global's (declared in TypeScript's lib), not a binding of this file's named `eval`.
+                    declarationOf(this.src, unwrap(node.expression) as ts.Identifier)?.getSourceFile() !== this.src.sf
+                ) {
+                    found = true
+                    return
+                }
+                ts.forEachChild(node, visit)
+            }
+            visit(this.src.sf)
+            this.directEval = found
+        }
+        return this.directEval
+    }
+
+    /**
+     * Whether `node`, through parentheses, a type assertion, `satisfies` or `!`, is the first argument of SSSB's
+     * `withServiceCaller`.
+     */
+    private isServiceCallerArgument(node: ts.Node): boolean {
+        let at: ts.Node = node
+        while (
+            ts.isParenthesizedExpression(at.parent) ||
+            ts.isAsExpression(at.parent) ||
+            ts.isSatisfiesExpression(at.parent) ||
+            ts.isNonNullExpression(at.parent) ||
+            ts.isTypeAssertionExpression(at.parent)
+        ) {
+            at = at.parent
+        }
+        const call = at.parent
+        return (
+            ts.isCallExpression(call) &&
+            call.arguments[0] === at &&
+            isKitServiceCaller(this.src, call.expression, this.sameModule)
+        )
     }
 
     /**
@@ -2661,7 +2789,8 @@ class Reach {
             if (this.kind === 'route') {
                 return (
                     `${name} is a parameter of the function a wrapper calls, which may hand on the request: only ` +
-                    `\`withServiceCaller\`'s is taken for the caller`
+                    "the actor of SSSB's `withServiceCaller` (`@sssb/kit/server-lib/service-caller`) is taken for the " +
+                    'caller, in a function nothing else in the file names'
                 )
             }
             return this.kind === 'action'
@@ -3206,6 +3335,33 @@ const SESSION_METHODS: ReadonlySet<string> = new Set(['requireUser', 'getCurrent
  * as `authorize` is: an app's function of the same name is a helper handed the request.
  */
 const PERSON_CALLER = { module: '@sssb/kit/server-lib/person-caller', name: 'requirePersonCaller' } as const
+
+/**
+ * SSSB's wrapper of a service route (`@sssb/kit/server-lib/service-caller`), which verifies the machine caller and
+ * builds the actor it hands its function (safeinsights/sssb#942). Pinned to its module, as `authorize` is: the
+ * `service/` gate, and the trust in the `actor` it hands, hold only for a call to it, under any local name or through
+ * a namespace import of its module. A wrapper of the app's own under the same name is any other wrapper.
+ */
+const SERVICE_CALLER = { module: '@sssb/kit/server-lib/service-caller', name: 'withServiceCaller' } as const
+
+/** Whether `callee` is SSSB's `withServiceCaller` (SERVICE_CALLER), by the file its import resolves to. */
+function isKitServiceCaller(
+    src: Source,
+    callee: ts.Expression,
+    sameModule: (src: Source, specifier: string, spelled: string) => boolean,
+): boolean {
+    const e = unwrap(callee)
+    let imported: ValueImport | undefined
+    if (ts.isIdentifier(e)) {
+        imported = valueImportOf(declarationOf(src, e))
+        if (imported?.kind !== 'named' || imported.name !== SERVICE_CALLER.name) return false
+    } else if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(unwrap(e.expression))) {
+        if (e.name.text !== SERVICE_CALLER.name) return false
+        imported = valueImportOf(declarationOf(src, unwrap(e.expression) as ts.Identifier))
+        if (imported?.kind !== 'namespace') return false
+    } else return false
+    return sameModule(src, imported.module, SERVICE_CALLER.module)
+}
 
 /** What every refusal of a session's org says (`orgRefusal`), and what `actorNote` knows one by. */
 const ORG_REFUSAL = 'which the request, the client or an enclosing function supplied, not the session'
@@ -3783,7 +3939,8 @@ function valueImportOf(decl: ts.Declaration | undefined): ValueImport | undefine
  * counts under its local one.
  *
  * WHICH module exports the name is not checked: an app may re-export SSSB's `isSimulated` from its own module, and
- * the wrappers are the app's. So a module that exports a fake under the real name passes. The scan catches a
+ * the webhook wrappers are the app's. `withServiceCaller` is the exception, pinned to SSSB's file (`wrapperName`,
+ * `isKitServiceCaller`). So a module that exports a fake under the real name passes. The scan catches a
  * route that lost its gate; it does not stand against one written to fool it (ADR-0012).
  */
 function gateName(src: Source, callee: ts.Expression): string | undefined {

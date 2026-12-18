@@ -1,5 +1,5 @@
 import { abilityActorFromService, authorize } from '@sssb/kit/authz/authorize'
-import { withServiceCaller } from '../../stand-ins'
+import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'
 
 /**
  * FIXTURE ROUTE — SCANNED, NEVER SERVED. See ../../dockets/route.ts for what this tree is.
@@ -12,9 +12,10 @@ import { withServiceCaller } from '../../stand-ins'
  * caller and builds that actor: the scan requires both under `service/`, per verb, so the handler is itself
  * the call (`export const POST = withServiceCaller(…)`), the shape the showcase's service route has.
  *
- * `withServiceCaller` is imported from ../../stand-ins.ts, for the reason given there. The POST hands it SSSB's options
- * too (`verifyServiceCaller`'s, safeinsights/sssb#735 and #736): the scan reads only the first argument as the handler,
- * and the gate still holds.
+ * `withServiceCaller` is SSSB's own (`@sssb/kit/server-lib/service-caller`): the scan knows the wrapper by the file it
+ * resolves to, so a stand-in of the fixture's would not be the gate (safeinsights/sssb#942). The POST hands it SSSB's
+ * options too (`verifyServiceCaller`'s, safeinsights/sssb#735 and #736): the scan reads only the first argument as the
+ * handler, and the gate still holds.
  */
 /** The machine's READ, under the same two requirements: wrapped by `withServiceCaller`, and authorized. */
 export const GET = withServiceCaller(async ({ identity }) => {

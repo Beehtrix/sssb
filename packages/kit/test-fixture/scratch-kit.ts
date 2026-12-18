@@ -14,6 +14,8 @@ export function installScratchKit(dir: string): void {
         './authz/authorize': 'export function authorize(..._args: unknown[]): void {}\n',
         './adapters/index': 'export const auth = {}\nexport const isSimulated = true\n',
         './server-lib/person-caller': 'export async function requirePersonCaller(..._args: unknown[]) { return {} }\n',
+        './server-lib/service-caller':
+            'export function withServiceCaller(handler: unknown, _options?: unknown) { return handler }\n',
     }
     const exports: Record<string, string> = { './package.json': './package.json' }
     for (const [subpath, source] of Object.entries(modules)) {
