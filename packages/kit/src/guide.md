@@ -243,7 +243,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - Every finished erasure is logged in storage, keyed with `ERASURE_LOG_KEY` and holding nothing in the clear, and the
   scheduled tick replays the log after a database restore: whoever the restore brought back is erased again, under
   the same pseudonym. Keep the key for as long as the log: an erasure logged under a lost or rotated key is never
-  replayed. With storage `none` no log is kept, so a restore brings erased people back for good. Erased data also
+  replayed. The replay keeps its progress between ticks, so a large tenant's finishes over several. It reads each table the
+  inventory lists by its `id` column, as the generated app's first migration has: give every listed table an `id`
+  primary key, since one without is read by its values, slowly on a large table. With storage `none` no log is kept, so a restore brings erased people back for good. Erased data also
   stays in database backups until they age out: the app's privacy notice says how long backups are kept. The key is
   the server's alone: a job handler never reads or writes the log, so a CodeBuild job build (one the runner handed a
   `JOB_COMPLETION_TOKEN`, under the `codebuild` jobs runner) boots SSSB's registry without it, and without

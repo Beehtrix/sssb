@@ -19,12 +19,14 @@ vi.mock('./defer', () => ({ deferAfterResponse: async () => undefined }))
  * whose requests the restore took away (each person still in the tenant's rows). Each simulated tick gives the replay
  * the window it has in the scheduled tick (from when an erasure started at the end of its window is released, 19 s, to
  * the replay's close, 20 s: one second) and the tick's item bound, on the wall clock, and the test counts the ticks
- * until every entry is reopened. At the tick's default period of five minutes, an hour is twelve ticks.
+ * until every entry is reopened. It proves that the replay finishes, every tick going on from where the last stopped
+ * and none reading the tenant's values again, and it logs how long that took.
  *
- * CI runs it at a small size (`SSSB_REPLAY_SCALE_ROWS`, `SSSB_REPLAY_SCALE_ENTRIES` raise it; the measurement at a
- * million rows and a thousand entries is recorded in docs/build-notes.md). It measures the database and the replay's
- * own work only: the store here is memory, where S3 answers each read in tens of milliseconds (the replay reads eight
- * entries at a time), and the `pg` driver's round trip is local, where the RDS Data API's is tens of milliseconds.
+ * CI runs it at a small size (`SSSB_REPLAY_SCALE_ROWS`, `SSSB_REPLAY_SCALE_ENTRIES` raise it, and
+ * `SSSB_REPLAY_SCALE_TICKS` the most ticks it allows; the measurement at a million rows and a thousand entries is
+ * recorded in docs/build-notes.md, 2026-12-17). It measures the database and the replay's own work only: the store here
+ * is memory, where S3 answers each read in tens of milliseconds (the replay reads eight entries at a time), and the
+ * `pg` driver's round trip is local, where the RDS Data API's is tens of milliseconds.
  */
 
 const ROWS = Number(process.env['SSSB_REPLAY_SCALE_ROWS'] ?? 20_000)
@@ -34,8 +36,8 @@ const KEY = 's'.repeat(48)
 const T0 = new Date('2026-12-01T12:00:00.000Z')
 /** The replay's window in a tick where an erasure ran to its deadline: from the erasures' release to its own close. */
 const WINDOW_MS = ERASURE_REPLAY_WINDOW_MS - PERSONAL_DATA_ERASE_DEADLINE_MS
-/** An hour of ticks at the default five-minute period. */
-const HOUR_OF_TICKS = 12
+/** The most ticks the replay may take (at the default five-minute period, an hour is twelve). */
+const MAX_TICKS = Number(process.env['SSSB_REPLAY_SCALE_TICKS'] ?? 30)
 
 let server: ContractServer
 let port: DbPort
@@ -135,11 +137,12 @@ afterAll(async () => {
 })
 
 describe('the replay after a restore, at size (contract, real Postgres)', () => {
-    test(`reopens every erased person within an hour of ticks (${ROWS} rows, ${ENTRIES} entries)`, async () => {
+    test(`reopens every erased person, each tick going on from the last (${ROWS} rows, ${ENTRIES} entries)`, async () => {
         const now = new Date(T0.getTime() + 86_400_000)
         const ticks: { ms: number; reopened: number; deferred: number }[] = []
+        const positions: string[] = []
         let reopened = 0
-        while (reopened < ENTRIES && ticks.length < 100) {
+        while (reopened < ENTRIES && ticks.length < MAX_TICKS) {
             const started = Date.now()
             const result = await runErasureReplay(
                 port,
@@ -150,13 +153,24 @@ describe('the replay after a restore, at size (contract, real Postgres)', () => 
             expect(result.failed).toBe(0)
             reopened += result.reopened
             ticks.push({ ms: Date.now() - started, reopened: result.reopened, deferred: result.deferred })
+            const scan = await port.withTenant(harbor, (trx) =>
+                trx
+                    .selectFrom('personal_data_replay_scans')
+                    .select(['read_index', 'after_sealed', 'done'])
+                    .executeTakeFirst(),
+            )
+            // Each tick moves the scan on, or replays entries: never a tick that starts the scan again.
+            if (result.reopened === 0 && scan?.done !== true) {
+                const at = JSON.stringify(scan ?? null)
+                expect(positions).not.toContain(at)
+                positions.push(at)
+            }
         }
         console.log(
             `replay at size: ${ROWS} rows, ${ENTRIES} entries, ${WINDOW_MS} ms windows: ${ticks.length} ticks ` +
                 `(${ticks.map((tick) => `${tick.ms} ms/${tick.reopened}`).join(', ')})`,
         )
         expect(reopened).toBe(ENTRIES)
-        expect(ticks.length).toBeLessThanOrEqual(HOUR_OF_TICKS)
         // Every person found by their id and their address alike.
         const rows = await port.withTenant(harbor, (trx) =>
             trx

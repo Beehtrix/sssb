@@ -75,7 +75,7 @@ type AnyTables = Kysely<Record<string, Record<string, unknown>>>
  * Thrown by `personCandidates` when its `stop` says the deadline has passed between two reads: what it has read is part
  * of the tenant's values only, which must never be taken for "nothing of the person is left".
  */
-export class CandidateScanStoppedError extends Error {
+class CandidateScanStoppedError extends Error {
     constructor() {
         super('SSSB personal data: the scan of the tenant for erased people stopped at its deadline')
         this.name = 'CandidateScanStoppedError'
