@@ -1,6 +1,6 @@
 import type { PGlite } from '@electric-sql/pglite'
 import { personalData } from '@sssb/app-config/personal-data'
-import { Kysely } from 'kysely'
+import { Kysely, sql } from 'kysely'
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest'
 import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
 import { family } from '../db/family'
@@ -3461,5 +3461,100 @@ describe("the replay's progress across ticks (safeinsights/sssb#401)", () => {
             'fixture-cursor-late',
         )
         expect(await progressRows(restored)).toEqual([])
+    })
+
+    it.each([0, 0.999])(
+        "never lets one tenant's unfinished scan keep another's entries from running (draws %s)",
+        async (draw) => {
+            const { restored, log, auth } = await restoredWithErasures(['fixture-cursor-busy'])
+            // An entry of lakeside's naming nobody it holds: reconciled once its (small) scan is done.
+            const { writeErasureLogEntry } = await import('./erasure-log')
+            await writeErasureLogEntry(log, {
+                tenantId: lakeside,
+                requestId: crypto.randomUUID(),
+                userId: 'fixture-cursor-elsewhere',
+                emails: [],
+                pseudonym: `erased:${crypto.randomUUID()}`,
+                now: T0,
+            })
+            // The wall clock moves only with harbor's pages: its scan takes many ticks, lakeside's none.
+            let clock = 0
+            const db = new Kysely<DB>({
+                dialect: new PGliteDialect(restored.client),
+                log: (event) => {
+                    if (
+                        event.level === 'query' &&
+                        event.query.sql.includes('as "k"') &&
+                        event.query.parameters.includes(harbor)
+                    )
+                        clock += 1
+                },
+            })
+            const port: DbPort = {
+                ...restored.port,
+                getDb: () => db,
+                withTenant: (tenantId, fn) => family.runWithTenant(db, tenantId, fn),
+            }
+            const result = await runErasureReplay(
+                port,
+                at(DAY_MS),
+                { erasureLog: log, inventory: personalData, auth },
+                // Both orders of the two tenants: harbor listed first, and second.
+                { maxItems: Number.POSITIVE_INFINITY, deadline: clock + 6, clock: () => clock, random: () => draw },
+            )
+            expect(result).toMatchObject({ reconciled: 1, reopened: 0, failed: 0 })
+            // Harbor's scan went on, and is not done.
+            const scan = await restored.db
+                .selectFrom('personal_data_replay_scans')
+                .selectAll()
+                .where('tenant_id', '=', harbor)
+                .executeTakeFirstOrThrow()
+            expect(scan.done).toBe(false)
+        },
+    )
+
+    it('deletes progress an earlier run left once nothing in the tenant is stale', async () => {
+        const { restored, log, auth } = await restoredWithErasures(['fixture-cursor-left'])
+        const deps = { erasureLog: log, inventory: personalData, auth }
+        expect(await runErasureReplay(restored.port, at(DAY_MS), deps)).toMatchObject({ reopened: 1 })
+        // As a run cut off between the entry's replay and its target's drop leaves it.
+        await restored.db
+            .insertInto('personal_data_replay_scans')
+            .values({ tenant_id: harbor, plan: 'left', done: true })
+            .execute()
+        await restored.db
+            .insertInto('personal_data_replay_targets')
+            .values({
+                tenant_id: harbor,
+                request_id: crypto.randomUUID(),
+                entry: JSON.stringify({}),
+                found_sealed: 'v1.x',
+            })
+            .execute()
+        expect(await runErasureReplay(restored.port, at(DAY_MS), deps)).toMatchObject({ reopened: 0, failed: 0 })
+        expect(await progressRows(restored)).toEqual([])
+    })
+
+    it('pages by `id` only a table whose `id` is a unique key that is never null', async () => {
+        const world = await restore(base)
+        await sql`CREATE TABLE fixture_keyed (id uuid PRIMARY KEY, tenant_id uuid)`.execute(world.db)
+        await sql`CREATE TABLE fixture_repeated (id uuid NOT NULL, version int, tenant_id uuid)`.execute(world.db)
+        await sql`CREATE UNIQUE INDEX fixture_repeated_idx ON fixture_repeated (id, version)`.execute(world.db)
+        await sql`CREATE TABLE fixture_nullable (id uuid UNIQUE, tenant_id uuid)`.execute(world.db)
+        await sql`CREATE TABLE fixture_partial (id uuid NOT NULL, tenant_id uuid)`.execute(world.db)
+        await sql`CREATE UNIQUE INDEX fixture_partial_idx ON fixture_partial (id) WHERE tenant_id IS NOT NULL`.execute(
+            world.db,
+        )
+        const keyed = await world.port.withTenant(harbor, (trx) =>
+            family.idKeyedTables(trx, [
+                'fixture_keyed',
+                'fixture_repeated',
+                'fixture_nullable',
+                'fixture_partial',
+                'audit_events',
+                'dockets',
+            ]),
+        )
+        expect([...keyed].sort()).toEqual(['audit_events', 'dockets', 'fixture_keyed'])
     })
 })

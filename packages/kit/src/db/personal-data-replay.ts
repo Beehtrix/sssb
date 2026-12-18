@@ -54,8 +54,12 @@ export function inventoryPersonColumns(inventory: AnyAppPersonalData): PersonCol
     })
 }
 
-/** How many rows (or, read by value, values) one page of the candidate scan reads: under the RDS Data API's 1 MB. */
-const CANDIDATES_PAGE = 2_000
+/**
+ * How many fields one page of the candidate scan reads, at most: a page of a read takes this many divided by its
+ * fields (its key and each of its columns), so no response nears the RDS Data API's 1 MB however many person columns a
+ * table has. 4,000 is what the scan read before it took several columns at once, 2,000 values with their keys.
+ */
+const CANDIDATES_PAGE_FIELDS = 4_000
 
 /** What can be a person's id: set, not a replacement already written, not a machine actor's (no colon). */
 const PERSON_ID = /^[^:]+$/
@@ -124,18 +128,6 @@ export function personReads(columns: readonly PersonColumn[], hasId: (table: str
     }))
 }
 
-/** The tables among `tables` that have an `id` column, as the database's own catalog says (Kysely's introspector). */
-export async function tablesWithId(trx: Transaction<DB>, tables: readonly string[]): Promise<Set<string>> {
-    const wanted = new Set(tables)
-    const found = new Set<string>()
-    if (wanted.size === 0) return found
-    for (const table of await trx.introspection.getTables()) {
-        if (table.schema !== undefined && table.schema !== 'public') continue
-        if (wanted.has(table.name) && table.columns.some((column) => column.name === 'id')) found.add(table.name)
-    }
-    return found
-}
-
 /** Where a scan is: the read it is in (an index into its reads), and the last key it read there (null at its start). */
 export interface ScanPosition {
     readIndex: number
@@ -157,7 +149,7 @@ export async function scanPersonValues(
     from: ScanPosition,
     visit: (found: { ids: readonly string[]; emails: readonly string[] }) => void,
     stop: () => boolean = () => false,
-    pageSize: number = CANDIDATES_PAGE,
+    pageFields: number = CANDIDATES_PAGE_FIELDS,
 ): Promise<ScanPosition | null> {
     const any = trx as unknown as AnyTables
     let { readIndex, after } = from
@@ -167,6 +159,7 @@ export async function scanPersonValues(
         if (!first && stop()) return { readIndex, after }
         first = false
         const keyColumn = key === 'id' ? 'id' : columns[0]!.column
+        const pageSize = Math.max(1, Math.floor(pageFields / (columns.length + 1)))
         const rows: Record<string, unknown>[] = await any
             .selectFrom(table)
             .select((eb) => [eb.ref(keyColumn).as('k'), ...columns.map(({ column }, n) => eb.ref(column).as(`v${n}`))])
@@ -203,7 +196,8 @@ export async function scanPersonValues(
 
 /**
  * Every distinct value of the tenant that could name a person, read in one pass as `app_user` inside `withTenant`
- * (`scanPersonValues`, in pages of `pageSize`), the framework's tables and those `keyedById` names paged by `id`.
+ * (`scanPersonValues`, in pages of at most `pageFields` fields), the framework's tables and those `keyedById` names
+ * paged by `id`.
  *
  * `stop`, checked before every read, says when to stop: it then throws `CandidateScanStoppedError`, having cut no read
  * short (safeinsights/sssb#101, C-H2).
@@ -212,7 +206,7 @@ export async function personCandidates(
     db: DbPort,
     tenantId: string,
     columns: readonly PersonColumn[],
-    pageSize: number = CANDIDATES_PAGE,
+    pageFields: number = CANDIDATES_PAGE_FIELDS,
     stop: () => boolean = () => false,
     keyedById: ReadonlySet<string> = FRAMEWORK_TABLES,
 ): Promise<PersonCandidates> {
@@ -231,7 +225,7 @@ export async function personCandidates(
                 for (const email of found.emails) emails.add(email)
             },
             stop,
-            pageSize,
+            pageFields,
         ),
     )
     if (left !== null) throw new CandidateScanStoppedError()
@@ -283,6 +277,41 @@ export async function loggedRequests(
         pseudonym: row.pseudonym,
         subjectUserId: row.subject_user_id,
     }))
+}
+
+/**
+ * For the tenant's log entries `ids`: the states of the erase requests the tenant holds under them, in chunks of
+ * `LOGGED_REQUESTS_CHUNK` in ONE transaction, `stop` checked before each chunk but the first (null once it says so);
+ * and whether the tenant holds any replay progress, so a replay that finds nothing stale can delete what an earlier
+ * one left (safeinsights/sssb#401).
+ */
+export async function loggedRequestStates(
+    db: DbPort,
+    tenantId: string,
+    ids: readonly string[],
+    stop: () => boolean = () => false,
+): Promise<{ states: ReadonlyMap<string, PersonalDataRequestState>; progress: boolean } | null> {
+    return db.withTenant(tenantId, async (trx) => {
+        const states = new Map<string, PersonalDataRequestState>()
+        for (let i = 0; i < ids.length; i += LOGGED_REQUESTS_CHUNK) {
+            if (i > 0 && stop()) return null
+            const rows = await trx
+                .selectFrom('personal_data_requests')
+                .select(['id', 'state'])
+                .where('tenant_id', '=', tenantId)
+                .where('kind', '=', 'erase')
+                .where('id', 'in', ids.slice(i, i + LOGGED_REQUESTS_CHUNK))
+                .execute()
+            for (const row of rows) states.set(row.id, row.state as PersonalDataRequestState)
+        }
+        const progress = await trx
+            .selectFrom('personal_data_replay_scans')
+            .select('id')
+            .where('tenant_id', '=', tenantId)
+            .limit(1)
+            .execute()
+        return { states, progress: progress.length > 0 }
+    })
 }
 
 /** Every tenant's id, from the tenant-less `tenants` infra table. */

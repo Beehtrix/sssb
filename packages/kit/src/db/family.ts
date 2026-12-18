@@ -71,6 +71,13 @@ export interface DbFamily {
      * (`sssb_erase_` and lower-case letters, digits and underscores); anything else throws before any SQL is sent.
      */
     callPersonEraser(trx: Transaction<DB>, name: string, input: PersonEraserCall): Promise<unknown>
+    /**
+     * The tables among `tables` (in the public schema) whose `id` column is a key a scan can page by: NOT NULL, and the
+     * one column of a valid, unconditional unique index (a primary key, as in every framework table). The replay after
+     * a backup restore pages such a table by `id` (`@sssb/kit/server-lib/personal-data`'s replay, safeinsights/sssb#401);
+     * any other it reads by value.
+     */
+    idKeyedTables(trx: Transaction<DB>, tables: readonly string[]): Promise<Set<string>>
 }
 
 /** What every person eraser takes: the person, and the two replacements it writes (each `erased:<uuid>`). */
@@ -123,6 +130,21 @@ const postgresFamily: DbFamily = {
             SELECT ${sql.id('public', name)}(${userId}, ${[...emails]}::text[], ${pseudonym}, ${unlinked}) AS result
         `.execute(trx)
         return rows[0]?.result
+    },
+    idKeyedTables: async (trx, tables) => {
+        if (tables.length === 0) return new Set()
+        // Every name is a bound parameter; the catalogs are read as the caller's role, which may read them.
+        const { rows } = await sql<{ name: string }>`
+            SELECT c.relname AS name
+            FROM pg_catalog.pg_index i
+            JOIN pg_catalog.pg_class c ON c.oid = i.indrelid
+            JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+            JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = i.indkey[0]
+            WHERE n.nspname = 'public' AND c.relname = ANY (${[...tables]}::text[])
+              AND i.indisunique AND i.indisvalid AND i.indnkeyatts = 1 AND i.indpred IS NULL AND i.indexprs IS NULL
+              AND a.attname = 'id' AND a.attnotnull
+        `.execute(trx)
+        return new Set(rows.map((row) => row.name))
     },
 }
 
