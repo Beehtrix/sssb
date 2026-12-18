@@ -30,7 +30,7 @@
 // (parserOptions.project or projectService) cannot parse the probe files, which are not in the app's TypeScript
 // project, and is reported as such.
 import { spawnSync } from 'node:child_process'
-import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, extname, join, relative, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -172,76 +172,124 @@ export async function checkPackageFences({ packageDir: given, ESLint: passed }) 
     return result
 }
 
+/** A type declaration (`.d.ts`, `.d.mts`, `.d.cts`), which holds no code. */
+const DECLARATION = /\.d\.[cm]?ts$/
+
 /**
- * The code files under a package's root `dist/` (build output the preset ignores), relative to the package: what an app
- * may load from the package, by its `main`, its `exports` or a path under its name, that no fence reads. Type
- * declarations (`.d.ts`) hold no code.
+ * The code files under a package's root build output (`dist/`, `coverage/`: what the preset ignores), relative to the
+ * package: what an app may load from the package, by its `main`, its `exports` or a path under its name, that no fence
+ * reads. And what keeps that from being read: an output directory that is a symbolic link (where it points, the
+ * package cannot say).
  * @param {string} packageDir
- * @returns {string[]}
+ * @returns {{ files: string[], problems: string[] }}
  */
 function builtFiles(packageDir) {
-    const dist = join(packageDir, 'dist')
-    if (!existsSync(dist)) return []
-    const found = []
+    const files = []
+    const problems = []
     const walk = (dir) => {
         for (const entry of readdirSync(dir, { withFileTypes: true })) {
             const full = join(dir, entry.name)
             if (entry.isDirectory()) walk(full)
-            else if (LINTED.has(extname(entry.name)) && !entry.name.endsWith('.d.ts'))
-                found.push(relative(packageDir, full))
+            else if (LINTED.has(extname(entry.name)) && !DECLARATION.test(entry.name)) {
+                files.push(relative(packageDir, full))
+            }
         }
     }
-    walk(dist)
-    return found
+    for (const name of PACKAGE_ROOT_OUTPUTS) {
+        const dir = join(packageDir, name)
+        const stat = existsSync(dir) || lstatExists(dir) ? lstatSync(dir) : undefined
+        if (stat?.isSymbolicLink()) {
+            problems.push(
+                `${name}/: a symbolic link, where the package preset lints nothing: an app may load code through it ` +
+                    'that no fence reads. Build it in place from the package’s fenced source',
+            )
+        } else if (stat?.isDirectory()) walk(dir)
+    }
+    return { files, problems }
+}
+
+/** Whether a path exists as a link, even a dangling one. */
+const lstatExists = (/** @type {string} */ file) => {
+    try {
+        lstatSync(file)
+        return true
+    } catch {
+        return false
+    }
 }
 
 /**
- * Which of `files` (relative to the package) git tracks: committed, not built. Empty where the package is in no git
- * repository, or git cannot say.
+ * Which of `files` (relative to the package) git tracks under the package's output directories, and what git says it
+ * cannot answer. A package in no git repository has nothing tracked; any other failure of git is a problem, since a
+ * committed build would then pass unseen. An output directory git tracks as one entry (a submodule) counts as tracked
+ * whole.
  * @param {string} packageDir
  * @param {string[]} files
- * @returns {string[]}
+ * @returns {{ tracked: string[], problems: string[] }}
  */
 function trackedFiles(packageDir, files) {
-    if (files.length === 0) return []
-    const listed = spawnSync('git', ['ls-files', '-z', '--', 'dist'], { cwd: packageDir, encoding: 'utf8' })
-    if (listed.status !== 0) return []
-    const tracked = new Set(listed.stdout.split('\0').filter(Boolean))
-    return files.filter((file) => tracked.has(file.split('\\').join('/')))
+    if (files.length === 0) return { tracked: [], problems: [] }
+    const listed = spawnSync('git', ['ls-files', '-z', '--', ...PACKAGE_ROOT_OUTPUTS], {
+        cwd: packageDir,
+        encoding: 'utf8',
+    })
+    if (listed.status !== 0) {
+        const why = (listed.error?.message ?? listed.stderr ?? '').trim().split('\n')[0] ?? ''
+        if (/not a git repository/i.test(why)) return { tracked: [], problems: [] }
+        return {
+            tracked: [],
+            problems: [
+                `could not ask git whether the package's build output is committed (${why || `exit ${listed.status}`}): ` +
+                    'a committed build would pass unseen',
+            ],
+        }
+    }
+    const nfc = (/** @type {string} */ name) => name.split('\\').join('/').normalize('NFC')
+    const entries = new Set(listed.stdout.split('\0').filter(Boolean).map(nfc))
+    const tracked = files.filter((file) => {
+        const name = nfc(file)
+        return (
+            entries.has(name) || [...PACKAGE_ROOT_OUTPUTS].some((dir) => name.startsWith(`${dir}/`) && entries.has(dir))
+        )
+    })
+    return { tracked, problems: [] }
 }
 
 /**
- * A package whose root `dist/` holds code no fence reads, and that an app may load from it (safeinsights/sssb#837): the
- * package preset ignores `dist/`, as build output. Failed when that code is committed (git tracks it: a build no fence
- * read, whatever source sits beside it), or when the package holds no module of its own the `process.env` fence reads
+ * A package whose root build output (`dist/`, `coverage/`) holds code no fence reads, and that an app may load from it
+ * (safeinsights/sssb#837): the package preset ignores those directories. Failed when git tracks that code (a committed
+ * build, whatever source sits beside it), or when the package holds no module of its own the `process.env` fence reads
  * (the preset spares its tests and root tool configs that one; a type declaration holds no code), so nothing fenced
- * can have built it. A `dist/` built, and not committed, from fenced source passes: it holds what that source compiles
- * to (a residual the decision log names). Read from the directory, not the manifest, since an app reaches a package's
- * files by its `main`, its `exports` or a path under its name alike.
+ * can have built it. A build out of git from fenced source passes: it holds what that source compiles to (a residual
+ * the decision log names). Read from the directories, not the manifest, since an app reaches a package's files by its
+ * `main`, its `exports` or a path under its name alike.
  * @param {string} packageDir
  * @param {import('eslint').ESLint} preset ESLint with the package preset alone
  * @returns {Promise<string[]>}
  */
 async function outputProblems(packageDir, preset) {
     const built = builtFiles(packageDir)
-    if (built.length === 0) return []
-    const committed = trackedFiles(packageDir, built)
-    if (committed.length > 0) {
+    if (built.files.length === 0) return built.problems
+    const git = trackedFiles(packageDir, built.files)
+    const listOf = (/** @type {string[]} */ files) =>
+        `${files.length} code file(s) (${files[0]}${files.length > 1 ? ', …' : ''})`
+    if (git.tracked.length > 0) {
         return [
-            `dist/: git tracks ${committed.length} code file(s) in it (${committed[0]}${committed.length > 1 ? ', …' : ''}), ` +
-                'build output the package preset does not lint, so no fence reads what an app loads from it: build ' +
-                'dist/ from the package’s fenced source, and keep it out of git',
+            ...built.problems,
+            `git tracks ${listOf(git.tracked)}: build output the package preset does not lint, so no fence reads what ` +
+                'an app loads from it: build it from the package’s fenced source, and keep it out of git',
         ]
     }
     for (const file of sourceFiles(packageDir, [], PACKAGE_ROOT_OUTPUTS)) {
-        if (file.endsWith('.d.ts') || (await preset.isPathIgnored(file))) continue
+        if (DECLARATION.test(file) || (await preset.isPathIgnored(file))) continue
         const rules = (await preset.calculateConfigForFile(file))?.rules ?? {}
-        if (severityOf(rules['sssb/no-process-env']) === 2) return []
+        if (severityOf(rules['sssb/no-process-env']) === 2) return [...built.problems, ...git.problems]
     }
     return [
-        `dist/: it holds ${built.length} code file(s) (${built[0]}${built.length > 1 ? ', …' : ''}), and the package ` +
-            'has no source of its own the fences read, so no fence reads what an app loads from it: commit its source ' +
-            'and build dist/ from it',
+        ...built.problems,
+        ...git.problems,
+        `its build output holds ${listOf(built.files)}, and the package has no source of its own the fences read, so ` +
+            'no fence reads what an app loads from it: commit its source and build the output from it',
     ]
 }
 

@@ -18057,6 +18057,12 @@ with no fence over it, while the guide said every file of a package is held. And
   member's own directory as `root` (never a glob the member may not be in), or `sssb.unfencedPackages`, and only the
   other problems. The engine classifies rather than the command matching message text, since the two are different
   packages and could be at different versions.
+- **Round 2** (Opus) found the directory rule's edges, all fixed in one pass: `.d.mts` and `.d.cts` are declarations
+  too (a narrowing in round 1's fix); `coverage/` is read as `dist/` is, since the preset ignores both; an output
+  directory that is a symbolic link fails (git lists the link, not what it points at), and so does one git tracks as a
+  submodule; a git failure other than "not a git repository" (git missing, a `safe.directory` refusal) fails the check
+  rather than passing a committed build; names are compared in NFC (macOS writes NFD, git lists NFC); and the printed
+  block's `root` escapes a newline as well as quotes.
 - **The summary** says the root does not compose the preset over the member or switches every fence off there (both
   read the same), and writes the block's `root` as a JavaScript string whatever the directory is named.
 - **Review** (one Opus round): two MEDIUMs in the original work (the manifest-reading gaps above), one LOW (a `.d.mts`

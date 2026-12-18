@@ -433,9 +433,8 @@ describe('a package whose entry is build output, and a member the root does not 
             encoding: 'utf8',
         })
     const UNSOURCED =
-        /^dist\/: it holds 1 code file\(s\) \(dist\/index\.js\), and the package has no source of its own the fences read/
-    const COMMITTED =
-        /^dist\/: git tracks 1 code file\(s\) in it \(dist\/index\.js\), build output the package preset does not lint/
+        /^its build output holds 1 code file\(s\) \(dist\/index\.js\), and the package has no source of its own the fences read/
+    const COMMITTED = /^git tracks 1 code file\(s\) \(dist\/index\.js\): build output the package preset does not lint/
     /** Commits everything in the workspace, as an adopter's repository would hold it. */
     const commitAll = (root: string) => {
         const env = {
@@ -465,7 +464,7 @@ describe('a package whose entry is build output, and a member the root does not 
             })
             const problems = await problemsOf(root, 'packages/vendored')
             expect(problems, JSON.stringify(manifest)).toEqual([expect.stringMatching(UNSOURCED)])
-            expect(problems[0]).toMatch(/commit its source and build dist\/ from it/)
+            expect(problems[0]).toMatch(/commit its source and build the output from it/)
         }
     })
 
@@ -493,7 +492,28 @@ describe('a package whose entry is build output, and a member the root does not 
         commitAll(root)
         const problems = await problemsOf(root, 'packages/vendored')
         expect(problems).toEqual([expect.stringMatching(COMMITTED)])
-        expect(problems[0]).toMatch(/build dist\/ from the package’s fenced source, and keep it out of git/)
+        expect(problems[0]).toMatch(/build it from the package’s fenced source, and keep it out of git/)
+    })
+
+    it('reads coverage/ as it reads dist/, and refuses an output directory that is a symbolic link', async () => {
+        const root = scratchWorkspace('', {
+            'packages/vendored/package.json': JSON.stringify({ name: '@acme/vendored', main: './coverage/index.js' }),
+            'packages/vendored/src/index.ts': 'export const vendored = 1\n',
+            'packages/vendored/coverage/index.js': READS_ENV,
+        })
+        commitAll(root)
+        expect(await problemsOf(root, 'packages/vendored')).toEqual([
+            expect.stringMatching(/^git tracks 1 code file\(s\) \(coverage\/index\.js\)/),
+        ])
+        const linked = scratchWorkspace('', {
+            'packages/linked/package.json': JSON.stringify({ name: '@acme/linked', main: './dist/index.js' }),
+            'packages/linked/src/index.ts': 'export const linked = 1\n',
+            'vendor-out/index.js': READS_ENV,
+        })
+        symlinkSync(path.join(linked, 'vendor-out'), path.join(linked, 'packages/linked/dist'))
+        expect(await problemsOf(linked, 'packages/linked')).toEqual([
+            expect.stringMatching(/^dist\/: a symbolic link, where the package preset lints nothing/),
+        ])
     })
 
     it('counts neither a test, a tool config nor a type declaration as source, nor a dist/ of types as code', async () => {
@@ -508,8 +528,17 @@ describe('a package whose entry is build output, and a member the root does not 
         const types = scratchWorkspace('', {
             'packages/types/package.json': JSON.stringify({ name: '@acme/types', types: './dist/index.d.ts' }),
             'packages/types/dist/index.d.ts': 'export declare const region: string\n',
+            'packages/types/dist/index.d.mts': 'export declare const region: string\n',
+            'packages/types/dist/index.d.cts': 'export declare const region: string\n',
         })
         expect(await problemsOf(types, 'packages/types')).toEqual([])
+        // Nor is a .d.mts beside the build its source.
+        const declared = scratchWorkspace('', {
+            'packages/declared/package.json': JSON.stringify({ name: '@acme/declared', main: './dist/index.js' }),
+            'packages/declared/types/index.d.mts': 'export declare const region: string\n',
+            'packages/declared/dist/index.js': READS_ENV,
+        })
+        expect(await problemsOf(declared, 'packages/declared')).toEqual([expect.stringMatching(UNSOURCED)])
     })
 
     it('fails the committed dist/ through the CLI too, with the package named', () => {
@@ -519,7 +548,7 @@ describe('a package whose entry is build output, and a member the root does not 
         })
         const run = checkFencesIn(root, '--package', 'packages/vendored')
         expect(run.status).toBe(1)
-        expect(run.stderr).toMatch(/dist\/: it holds 1 code file\(s\) \(dist\/index\.js\)/)
+        expect(run.stderr).toMatch(/its build output holds 1 code file\(s\) \(dist\/index\.js\)/)
     })
 
     it('says in one line how to fence a member outside packages/, instead of a line per file and rule', () => {
@@ -550,5 +579,10 @@ describe('a package whose entry is build output, and a member the root does not 
         expect(packageBlock("tools/o'brien")).toBe(
             "...(await sssb.configs.package({ root: join(import.meta.dirname, 'tools/o\\'brien') }))",
         )
+        for (const dir of ["o'brien", 'a\\b', 'x\ny', 'q"z']) {
+            const block = packageBlock(dir)
+            const literal = block.slice(block.indexOf('dirname, ') + 'dirname, '.length, block.lastIndexOf(') }))'))
+            expect(new Function(`return ${literal}`)(), JSON.stringify(dir)).toBe(dir)
+        }
     })
 })

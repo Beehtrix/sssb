@@ -150,7 +150,8 @@ export const packageBlock = (relative) =>
     `...(await sssb.configs.package({ root: join(import.meta.dirname, ${quoted(relative.split(path.sep).join('/'))}) }))`
 
 /** A directory as a JavaScript string literal, in single quotes as the generated config writes them. */
-const quoted = (/** @type {string} */ text) => `'${text.replace(/[\\']/g, (c) => `\\${c}`)}'`
+const quoted = (/** @type {string} */ text) =>
+    `'${JSON.stringify(text).slice(1, -1).replace(/\\"/g, '"').replace(/'/g, "\\'")}'`
 
 /** @param {string} relative the package, relative to the workspace root */
 const packageHint = (relative) =>
