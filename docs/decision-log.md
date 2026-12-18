@@ -18144,6 +18144,7 @@ safeinsights/sssb#863. The 2026-12-17 adoption probe found two ship-to-productio
   ran them as subagents, told to ignore the maintainer rules; its numbers carry that caveat.
 - **#863 stays open** until a probe runs on a release candidate's head, which its Done when asks: the first probe ran on
   a commit between releases. The tallies are records, exempt from the doc-path gate.
+
 ## A package whose dist/ is committed, or unbuilt by fenced source, fails the check, and an unfenced member gets one line (2026-12-18, `fix/package-fences-dist`)
 
 safeinsights/sssb#837, from the whole-branch review of `int-p2-security`: the package preset ignores a package's root
