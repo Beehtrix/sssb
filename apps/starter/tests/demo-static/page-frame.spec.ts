@@ -47,7 +47,7 @@ test('the security page is inside the page frame once signed in', async ({ page 
 test("a person's ready copy of their data shows in the bell, linked to the profile", async ({ page }) => {
     await page.goto(indexUrl)
     await page.getByTestId('dashboard-link').click()
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     await clickUserMenuItem(page, 'menu-profile')
     // The static demo makes a copy at once, and tells the person as the server's tick does.
     await page.getByTestId('your-data-export-request').click()
