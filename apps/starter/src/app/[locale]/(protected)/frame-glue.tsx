@@ -1,20 +1,34 @@
 'use client'
 
 import type { Route } from 'next'
-import { useRouter } from 'next/navigation'
+import { usePathname, useRouter } from 'next/navigation'
 import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
 import { OrgSwitcher, type SwitcherOrg } from '@sssb/kit/components/auth/org-switcher'
 import { UserMenu, type MenuUser } from '@sssb/kit/components/auth/user-menu'
+import {
+    NotificationBell,
+    type NotificationItem,
+    useNotificationFeed,
+} from '@sssb/kit/components/notifications/notification-bell'
 import { AppFrame } from '@/components/app-frame'
 import { AppNav } from '@/components/app-nav'
 
 /**
- * The page frame, wired to this app's server: the nav links to server paths, the org switcher posts to the app's route,
- * and the user menu signs out through it, or, in real mode, through the `RealUserMenu` `frameGlueProps` builds, which signs out through
- * the auth provider's client. The static demo wires the same parts to its simulated world and renders the same
- * `AppFrame`. No bell (nothing here produces notifications yet). `appName` comes from this app's catalog: one shared
- * framework catalog cannot name two products, so SSSB's carries no product name and every app supplies its own.
+ * Where a notification leads: a ready copy of a person's data to the profile they download it from. Any other kind,
+ * a held erasure included (this app mounts no page to pause one from), has no page.
+ */
+function notificationHref(item: NotificationItem, locale: string): string | null {
+    return item.kind === 'personal-data.export-ready' ? `/${locale}/profile` : null
+}
+
+/**
+ * The page frame, wired to this app's server: the nav links to server paths, the bell reads the notifications routes
+ * (`src/app/api/notifications/`, SSSB's handlers) through `useNotificationFeed`, the org switcher posts to the app's
+ * route, and the user menu signs out through it, or, in real mode, through the `RealUserMenu` `frameGlueProps` builds,
+ * which signs out through the auth provider's client. The static demo wires the same parts to its simulated world and
+ * renders the same `AppFrame`. `appName` comes from this app's catalog: one shared framework catalog cannot name two
+ * products, so SSSB's carries no product name and every app supplies its own.
  */
 export function FrameGlue({
     user,
@@ -35,6 +49,8 @@ export function FrameGlue({
 }) {
     const t = useTranslations('welcome')
     const router = useRouter()
+    // Read on mount, every 30 seconds and on every navigation; opening the bell marks everything read.
+    const feed = useNotificationFeed(usePathname())
     return (
         <AppFrame
             appName={t('appName')}
@@ -43,6 +59,7 @@ export function FrameGlue({
             onHome={(href) => router.push(href as Route)}
             tenantName={tenantName}
             nav={<AppNav hrefFor={(target) => `/${locale}/${target}`} />}
+            bell={<NotificationBell {...feed} hrefFor={(item) => notificationHref(item, locale)} />}
             orgSwitcher={
                 <OrgSwitcher
                     orgs={orgs}

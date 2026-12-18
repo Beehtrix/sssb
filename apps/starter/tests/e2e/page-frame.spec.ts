@@ -13,7 +13,7 @@ async function hydrated(page: Page) {
  * The page frame (`src/components/app-frame.tsx`) around a signed-in page, as the server renders it. The static demo's
  * spec of the same name checks the same parts, through the same `expectPageFrame`.
  */
-test('the page frame shows the product, the tenant, the nav and the user menu, and no bell, and its nav reaches the team', async ({
+test('the page frame shows the product, the tenant, the bell, the nav and the user menu, and its nav reaches the team', async ({
     page,
 }) => {
     await page.goto('/en/signin')

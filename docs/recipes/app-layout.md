@@ -47,8 +47,8 @@ address is a hash.
 - **On the server**, the protected layout renders the frame through its client glue,
   `apps/<app>/src/app/[locale]/(protected)/frame-glue.tsx`. The glue builds the parts: the org switcher posts to your
   route, the menu loads pages or, in real mode, signs out through the provider's client (`RealUserMenu`, which
-  `frameGlueProps` builds), and, where the app has one, the bell polls its notifications route
-  (`apps/showcase/src/app/[locale]/(protected)/frame-glue.tsx`; the starter's glue has no bell). It passes the page as
+  `frameGlueProps` builds), and the bell reads the notifications routes through `useNotificationFeed`
+  (`apps/starter/src/app/[locale]/(protected)/frame-glue.tsx`). It passes the page as
   `children`. The layout already
   hands JSX to a `'use client'` glue, so the authorization scan's page rules see nothing new.
 - **In the static demo**, your composition root passes the same component to `DemoShell` as `frame`
@@ -258,9 +258,9 @@ signed-in person.
 
 ## 5. The bell
 
-`bell` is always handed to the demo's frame, built from the world's notifications. Render it in your frame only if your
-server's glue passes one too. Otherwise the demo shows a bell your server lacks: the starter's frame leaves it out
-because its server shows no notifications (safeinsights/sssb#565).
+`bell` is always handed to the demo's frame, built from the world's notifications, and the starter's server glue passes
+one too (safeinsights/sssb#565), so its frame renders it on both hosts. A frame that leaves the bell out leaves it out
+of both; one that renders it needs the server's glue to pass one, or the demo shows a bell the server lacks.
 
 The bell's links come from `NotificationBell`'s `hrefFor` on the server, in your glue. In the demo they come from
 `DemoShell`'s `notificationHref`: a hash link for one of your kinds, `null` for none, or `undefined` to leave the kind to

@@ -25,8 +25,8 @@ export async function expectFrameParts(page: Page) {
     await expect(nav).toHaveCount(1)
     await expect(nav.getByTestId('nav-dashboard')).toBeVisible()
     await expect(nav.getByTestId('nav-org')).toBeVisible()
-    // No bell: this app's server shows no notifications yet.
-    await expect(page.getByTestId('notification-bell')).toHaveCount(0)
+    // The bell, where a person sees the notices SSSB sends them (a ready copy of their data).
+    await expect(page.getByTestId('notification-bell')).toBeVisible()
 }
 
 /** The nav's Team link leads to the team page, in whichever host the page is. */
