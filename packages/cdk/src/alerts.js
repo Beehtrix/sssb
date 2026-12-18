@@ -15,6 +15,13 @@ const DEFAULT_LOG_RETENTION = aws_logs.RetentionDays.THREE_MONTHS
 const KIT_LOG_TERMS = 'core/log-terms.json'
 
 /**
+ * An email address as far as an alert can use one: a local part, `@`, and a domain of dot-separated labels, none empty.
+ * Each label excludes the dot that ends it, so no character can go to two parts and an address of any length is read in
+ * one pass (a domain written as `[^\s@]+\.[^\s@]+` was tried once per dot and took seconds on a long run of them).
+ */
+const EMAIL = /^[^\s@]+@[^\s@.]+(?:\.[^\s@.]+)+$/
+
+/**
  * How each of the kit's warning lines is alarmed on: over 15 minutes, the number of lines that sets the alarm off. The
  * names are the kit's `LogTermName`s, released in lockstep with this construct (its version check): a name the kit's
  * terms lack fails synth, and one this table lacks is alarmed on at one line.
@@ -89,7 +96,7 @@ export function alertTarget(scope, alerts) {
     if (
         !Array.isArray(emails) ||
         emails.length === 0 ||
-        !emails.every((email) => typeof email === 'string' && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email))
+        !emails.every((email) => typeof email === 'string' && EMAIL.test(email))
     ) {
         throw new Error(
             `SssbApp: alerts must be { topic } or { emails: [...] }, each an email address (got ${JSON.stringify(alerts)})`,
@@ -133,10 +140,11 @@ export function budgetSubscribers(target) {
  *   namespace: string,
  *   inboundEmail: boolean,
  *   tickEvery?: cdk.Duration | undefined,
+ *   cronTickInvocations?: number | undefined,
  * }} options
  * @returns {Record<string, cdk.aws_cloudwatch.Alarm>}
  */
-export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail, tickEvery }) {
+export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail, tickEvery, cronTickInvocations }) {
     /** @type {Record<string, cdk.aws_cloudwatch.Alarm>} */
     const alarms = {}
     for (const [name, list] of Object.entries(terms)) {
@@ -150,7 +158,7 @@ export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail,
             metricName: name,
             metricValue: '1',
         })
-        const evaluation = evaluationOf(name, known?.threshold ?? 1, tickEvery)
+        const evaluation = evaluationOf(name, known?.threshold ?? 1, tickEvery, cronTickInvocations)
         alarms[alarmId] = new aws_cloudwatch.Alarm(scope, alarmId, {
             alarmDescription: `SSSB's "${list.join(' … ')}" warning, in the server's log (@sssb/kit/core/log-terms: ${name})`,
             metric: filter.metric({ statistic: 'Sum', period: evaluation.period }),
@@ -170,13 +178,20 @@ export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail,
  * a tick that runs every 7.5 minutes or more often. A slower tick's alarm asks instead for a line in each of two periods
  * in a row, each period one of the tick's intervals (at least 15 minutes, at most a day, so two periods stay well inside
  * CloudWatch's seven-day evaluation range):
- * two ticks failing in a row. A tick slower than a day alarms on any line.
+ * two ticks failing in a row. A tick slower than a day alarms on any line. A tick on a cron has no one interval, and
+ * usually runs once a day or so, so its alarm counts one run: two lines (its two attempts) for each of its invocations,
+ * the first and Lambda's retries of it, all in an hour. That is the run failing every time it tried, so a missed run,
+ * never a database waking from a pause slowly enough to fail one invocation that a retry then gets through.
  * @param {string} name
  * @param {number} threshold
  * @param {cdk.Duration | undefined} tickEvery
+ * @param {number | undefined} cronTickInvocations
  * @returns {{ period: cdk.Duration, threshold: number, evaluationPeriods: number, datapointsToAlarm?: number }}
  */
-function evaluationOf(name, threshold, tickEvery) {
+function evaluationOf(name, threshold, tickEvery, cronTickInvocations) {
+    if (name === 'tickDatabaseUnavailable' && cronTickInvocations !== undefined) {
+        return { period: cdk.Duration.hours(1), threshold: 2 * cronTickInvocations, evaluationPeriods: 1 }
+    }
     const minutes = tickEvery?.toMinutes({ integral: false })
     if (name !== 'tickDatabaseUnavailable' || minutes === undefined || minutes <= 7.5) {
         return { period: cdk.Duration.minutes(15), threshold, evaluationPeriods: 1 }

@@ -1,5 +1,6 @@
 ---
 '@sssb/kit': patch
+'@sssb/tools': patch
 ---
 
 ### A client fetch that rides out a waking database and sends a refused session on
@@ -13,7 +14,8 @@ app's glue, and `WakingNotice`.
 
 - On a 503 `database-unavailable` (a paused database resuming) it asks again after `Retry-After`, for up to 70 seconds,
   and shows the notice once a call has waited 3 seconds. It repeats a GET or HEAD by itself, and a write only when the
-  call passes `{ repeatable: true }`.
+  call passes `{ repeatable: true }` as its third argument, `fetchJson(path, init, { repeatable: true })` (in `init`
+  it does nothing).
 - On a 401 `second-factor-required` it sends the browser to the security page, and on any other 401 to sign in, each
   with `returnTo`.
 

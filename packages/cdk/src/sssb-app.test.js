@@ -1526,6 +1526,13 @@ describe("alarms on the kit's warning lines, and where they alert (safeinsights/
             })
         expect(build({ alerts: { emails: [] } })).toThrow(/alerts must be \{ topic \} or \{ emails/)
         expect(build({ alerts: { emails: ['not an address'] } })).toThrow(/each an email address/)
+        for (const email of ['a@b', 'a@.com', 'a@b..com', 'a b@c.d']) {
+            expect(build({ alerts: { emails: [email] } }), email).toThrow(/each an email address/)
+        }
+        // Read in one pass: a long run of dots after the @ is refused at once, not tried once per dot.
+        const started = Date.now()
+        expect(build({ alerts: { emails: [`a@${'.'.repeat(50_000)}@`] } })).toThrow(/each an email address/)
+        expect(Date.now() - started).toBeLessThan(1_000)
         expect(build({ alerts: { topic: 'arn:aws:sns:us-east-1:1:x' } })).toThrow(/alerts\.topic must be an SNS topic/)
         expect(
             build({
@@ -1573,9 +1580,13 @@ describe("the tick's schedule, retries and extra rules (safeinsights/sssb#950)",
         expect(rules(all).map((r) => r.Properties['ScheduleExpression'])).toEqual(['cron(0 3 * * ? *)'])
         expect(rules(all)[0].Properties['Targets'][0].RetryPolicy).toEqual({ MaximumRetryAttempts: 0 })
         expect(invokeConfig(all).Properties['MaximumRetryAttempts']).toBe(2)
-        // A cron's interval is not one number: the database alarm counts as on the default rate.
+        // A cron's interval is not one number: the database alarm fires on the run failing every time it tried, two
+        // lines for each of its three invocations (the first and Lambda's two retries), in an hour.
         const alarm = Object.entries(all).find(([id]) => id.startsWith('TickDatabaseUnavailableAlarm'))?.[1]
-        expect(alarm?.Properties).toMatchObject({ Period: 900, Threshold: 3, EvaluationPeriods: 1 })
+        expect(alarm?.Properties).toMatchObject({ Period: 3600, Threshold: 6, EvaluationPeriods: 1 })
+        const once = withTick({ schedule: daily })
+        const alone = Object.entries(once).find(([id]) => id.startsWith('TickDatabaseUnavailableAlarm'))?.[1]
+        expect(alone?.Properties).toMatchObject({ Period: 3600, Threshold: 2, EvaluationPeriods: 1 })
     })
 
     it('takes a rate as a schedule too, and counts its database line by that rate', () => {

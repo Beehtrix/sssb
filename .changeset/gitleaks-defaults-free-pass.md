@@ -16,8 +16,8 @@ time with the same rules, shipped in `@sssb/tools` without that path list, and y
 there fails the job. Its canary, a value in `pnpm-lock.yaml`, must be reported in every run. Text stored as UTF-16 is
 now read under the same rules too.
 
-**To adopt.** Nothing, if your `secret-scan` job already runs `check-gitleaks ... --range "$SCAN_RANGE"` (the earlier
-UTF-16 release note): it fetches this `@sssb/tools` and takes the pass. A finding on its first run is a secret the scan
+**To adopt.** Nothing, if your `secret-scan` job already runs `check-gitleaks ... --range "$SCAN_RANGE"` (this
+release's note on the secret scan reading UTF-16 text): it fetches this `@sssb/tools` and takes the pass. A finding on its first run is a secret the scan
 could not see before: rotate it. A value that is not a credential is allowlisted like any other, with its case.
 
 **Now deletable.** Nothing.

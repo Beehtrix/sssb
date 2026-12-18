@@ -1,5 +1,6 @@
 ---
 '@sssb/create': patch
+'@sssb/tools': patch
 ---
 
 ### The generated app's glue calls its routes through the kit's client fetch
