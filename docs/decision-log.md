@@ -17519,6 +17519,7 @@ framework.
   locale with the default; the framework's own en/es parity stays). `ProfileScreen` hides its language field whenever
   it is handed fewer than two locales, and the Simulator panel its language switch when `LOCALES` has one.
 - **Both apps register `['en', 'es']` with `en` explicitly**, so the generated app shows where the setting lives.
+
 ## The people directory's rule on a server-only seam (2026-12-18, `fix/people-directory-server-rule`)
 
 safeinsights/sssb#558: under a fixed org source, admins a deployment configures were recorded in the people directory
