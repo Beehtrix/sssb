@@ -1,5 +1,48 @@
 # @sssb/kit
 
+## 0.32.0
+
+### Minor Changes
+
+- An app chooses the languages it serves
+- The conformance suite fails an audit verb with no label in some locale
+- The replay after a backup restore keeps its progress between ticks
+- The app guide is a short core your agents always load, with topic files they read on demand
+- `verifyAndClaimMailgunWebhook` claims Mailgun's token in the shared replay store
+- `sssb check-fences --packages` fails a package that ships only built code, and says how to fence a member
+- A server-only seam module, and the people directory's rule on it
+- The simulated world is bounded on a dev server's host and on a hosted demo
+- A step-up refuses a session that began before a second factor on the account was added
+- A recurring app job is declared in `teamSchedules`, and runs for every team in a deployment
+- Inbound webhooks refuse a replay across every server instance
+
+### Patch Changes
+
+- An invitation finishes for an existing account that has a second factor
+- An agreement's heading is read in linear time, and `sssb check-gitleaks`'s canary is uniform
+- The auth port reads an org slug in the caller's tenant
+- Fence messages and the generated app cite SSSB's guide, not documents a workspace does not have
+- A hosted demo's world has a size bound
+- SSSB's emails take the deployment's theme
+- The replay after a backup restore reopens erasures in batches
+- An every-tenant query and a cross-tenant org lookup by slug
+- The guide no longer tells an app to map the step-up error in `respond.ts`
+- A job handler notifies through `ctx.notify`
+- An API index of `@sssb/kit`, and a README in each package
+- The session routes, the Simulator route and their client glue come from the kit
+- SSSB's notices name their days in the reader's display zone
+- The notification bell's routes are kit handlers, and its feed a kit hook
+- An app with no notification kinds exports no notification copy
+- A personal-data erasure acts only on the tenant's bound teams at the identity provider
+- SSSB's packages cite nothing a workspace cannot open
+- The Simulator has an LLM tab: which fixture answered each model call
+- The generated app's own tests no longer fail on a slow or loaded machine
+- The static demo re-themes when the signed-in person's tenant changes
+- Two ticks racing on a team no longer give it a declared schedule twice
+- The guide states three rules an agent had to guess
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.32.0/docs/releases/v0.32.0.md
+
 ## 0.31.0
 
 ### Minor Changes
