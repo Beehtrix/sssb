@@ -16,6 +16,7 @@
         "@sssb/app-config/preset-operations",
         "@sssb/app-config/presets",
         "@sssb/app-config/seed",
+        "@sssb/app-config/server",
         "@sssb/app-config/simulator",
         "@sssb/app-config/tours",
         "@sssb/app-config/webhooks"

@@ -58,6 +58,12 @@ const WRITE_BUDGET_MS = 1_000
 const WRITE_DEADLINE_MS = 2 * 60 * 1_000
 /** How long a person's sighting in a team is remembered: at most one write per person per team per process in it. */
 export const SIGHTING_TTL_MS = 60 * 60 * 1_000
+/**
+ * How long a sighting the rules declined is remembered. Shorter than a recorded one's: under a fixed org source the
+ * app's rule may come to admit a person whose session is unchanged (a row of the app's own written on their first
+ * action), and they should not wait an hour to be named (safeinsights/sssb#558).
+ */
+export const DECLINED_TTL_MS = 5 * 60 * 1_000
 /** After a failed or slow write, how long nothing is tried for that person in that team. */
 export const FAILED_KEY_MS = 5 * 60 * 1_000
 /**
@@ -95,14 +101,53 @@ export const noDirectory: PeopleDirectoryStrategy = {
     lookup: async () => new Map<string, DirectoryEntry>(),
 }
 
-/**
- * The app's `peopleDirectoryRecords` (`PeopleDirectoryRule`), when its abilities seam exports one: looked up rather than
- * imported by name because it is optional, as `secondFactorRequiredFor` is (./second-factor-rule.ts). Only a function
- * counts.
- */
-export function appPeopleDirectoryRule(): PeopleDirectoryRule | undefined {
-    const rule = (abilitiesSeam as Record<string, unknown>)['peopleDirectoryRecords']
+/** A seam module's `peopleDirectoryRecords`, when it exports a function. */
+function ruleOf(seam: unknown): PeopleDirectoryRule | undefined {
+    const rule = (seam as Record<string, unknown>)['peopleDirectoryRecords']
     return typeof rule === 'function' ? (rule as PeopleDirectoryRule) : undefined
+}
+
+/**
+ * The server-only seam, loaded the first time a rule is asked for, never while this module loads: a server seam may
+ * import the registry (./index.ts, for `isSimulated` or `db`), which builds the strategy as it loads, so a static
+ * import here would close a cycle that breaks whichever of the two modules loads first (an error, or a load that never
+ * finishes). Loaded once; a load that fails is tried again next time.
+ */
+let serverSeamLoad: Promise<unknown> | undefined
+function serverSeam(): Promise<unknown> {
+    serverSeamLoad ??= import('@sssb/app-config/server').catch((error: unknown) => {
+        serverSeamLoad = undefined
+        throw error
+    })
+    return serverSeamLoad
+}
+
+/**
+ * The app's `peopleDirectoryRecords` (`PeopleDirectoryRule`), looked up rather than imported by name because it is
+ * optional, as `secondFactorRequiredFor` is (./second-factor-rule.ts), in two seam modules: the server-only one
+ * (`@sssb/app-config/server`), which may read the deployment's parameters, and the abilities one, which the browser
+ * bundles too (safeinsights/sssb#558). Only a function counts, and one function exported from both is asked once.
+ * With both, the person is recorded when either answers `true`, the server's asked first; a throw from either is the
+ * rule's throw, and asks nothing more. A server seam that fails to load throws the same way.
+ */
+export async function appPeopleDirectoryRule(): Promise<PeopleDirectoryRule | undefined> {
+    const rules = [...new Set([ruleOf(await serverSeam()), ruleOf(abilitiesSeam)])].filter(
+        (rule): rule is PeopleDirectoryRule => rule !== undefined,
+    )
+    if (rules.length <= 1) return rules[0]
+    return async (person, ctx) => {
+        for (const rule of rules) if ((await rule(person, ctx)) === true) return true
+        return undefined
+    }
+}
+
+/**
+ * The app's rule as the deployment's strategy asks it: looked up each time a person is asked about, never when the
+ * strategy is built, which the registry does while it loads ({@link serverSeam}).
+ */
+export const askAppPeopleDirectoryRule: PeopleDirectoryRule = async (person, ctx) => {
+    const rule = await appPeopleDirectoryRule()
+    return rule === undefined ? undefined : rule(person, ctx)
 }
 
 /** The Simulator's reset count, shared by every copy of this module in the process. */
@@ -122,6 +167,8 @@ interface Remembered {
     /** A keyed hash of what was recorded (or decided not to be), never the name or the address themselves. */
     hash: string
     at: number
+    /** Whether the rules declined the person, which is remembered for {@link DECLINED_TTL_MS} alone. */
+    declined: boolean
 }
 
 interface SignInOptions {
@@ -148,7 +195,8 @@ interface SignInOptions {
  * What is recorded: their name (at most 200 characters, and never one that is an address or their id, which an
  * identity provider may put in its place) and, only while the provider says it is verified, their primary address. A
  * process remembers each sighting for {@link SIGHTING_TTL_MS}, by a keyed hash of what it recorded, so a person costs
- * one write an hour per process, and a renamed person is written again on their next request; one person's writes in a
+ * one write an hour per process, and a renamed person is written again on their next request; a sighting the rules
+ * declined, for {@link DECLINED_TTL_MS}, so a person the app's rule comes to admit is asked again soon; one person's writes in a
  * team run in order. A write waits at most a second, and lands only within two minutes of the session it records; one
  * that fails or runs over is logged once, and nothing is tried for that person for {@link FAILED_KEY_MS}, nor, when
  * the database could not take it at all, for anyone in the process for {@link FAILED_PROCESS_MS}.
@@ -251,7 +299,7 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
                 return
             }
         }
-        if (current()) bounded(remembered, key, { hash, at: now() })
+        if (current()) bounded(remembered, key, { hash, at: now(), declined: org === null })
     }
 
     const failed = (key: string, error: unknown, startedIn: number) => {
@@ -287,7 +335,7 @@ export function signInDirectory(db: DbPort, options: SignInOptions): PeopleDirec
             const hash = sightingHash(hashKey, session)
             const at = now()
             const last = remembered.get(key)
-            if (last && last.hash === hash && at - last.at < SIGHTING_TTL_MS) return
+            if (last && last.hash === hash && at - last.at < (last.declined ? DECLINED_TTL_MS : SIGHTING_TTL_MS)) return
             if (at < pausedUntil) return
             const held = failedUntil.get(key)
             if (held !== undefined) {
@@ -445,7 +493,11 @@ export function peopleDirectoryOf(db: DbPort): PeopleDirectoryStrategy {
         strategy =
             settings.peopleDirectory === 'off'
                 ? noDirectory
-                : signInDirectory(db, { orgSource: settings.orgSource, rule: appPeopleDirectoryRule() })
+                : signInDirectory(db, { orgSource: settings.orgSource, rule: askAppPeopleDirectoryRule })
+        // Under a fixed org source the first sighting asks the rule: start loading the server seam now, so the first
+        // person's request does not wait for it inside its second. Never awaited here, so no cycle; a failure is the
+        // rule's to report when it is asked.
+        if (strategy !== noDirectory && settings.orgSource.kind === 'fixed') void serverSeam().catch(() => undefined)
         built.set(db, strategy)
     }
     return strategy
