@@ -39,7 +39,8 @@ import { dataRoot } from './data-dir'
  *   starts or the world was replaced. From then on each write is charged when it is reserved, before it lands, so two
  *   at once cannot both pass, and the stores are not read from disk again. A write is charged its bytes rounded up to a
  *   disk block, and one block more for its sidecar or directory; a file read from disk is charged its allocated
- *   blocks. A delete is not credited back: the count only overstates, until a reset.
+ *   blocks, and an append to a file that exists its bytes. A delete is not credited back, so the count only overstates:
+ *   a write that does not fit reads the stores from disk again before it is refused, at most once a minute.
  * - The database (`pglite/`), whose files are as many as its tables and indexes whatever a visitor writes, is read from
  *   disk again at most every {@link DB_MEASURE_INTERVAL_MS}, and between two readings each write is charged what its
  *   values hold ({@link demoWorldBudgetPlugin}). The charge estimates: an index, a dead row an `UPDATE` leaves and the
@@ -72,9 +73,19 @@ export function reserveDemoWorldRoom(bytes = 0, files = 1): () => void {
 export function tryReserveDemoWorldRoom(bytes = 0, files = 1): boolean {
     const max = demoWorldMaxBytes()
     if (max === null || exempt.getStore() === true) return true
-    const used = usage()
     const charged = charge(bytes, files)
-    if (used.bytes + charged.bytes > max || used.files + charged.files > MAX_DEMO_WORLD_FILES) return false
+    const fits = () => {
+        const used = usage()
+        return used.bytes + charged.bytes <= max && used.files + charged.files <= MAX_DEMO_WORLD_FILES
+    }
+    if (!fits()) {
+        // The count only overstates (a delete is never credited back; a write a reset raced is not counted at all), so
+        // before refusing, the stores are read from disk again: at most once a minute, so that reading stays rare.
+        if (Date.now() - state.storesReadAt < STORES_REREAD_INTERVAL_MS && Date.now() >= state.storesReadAt)
+            return false
+        state.stores = null
+        if (!fits()) return false
+    }
     state.stores!.bytes += charged.bytes
     state.stores!.files += charged.files
     return true
@@ -144,6 +155,7 @@ export const WORLD_DIRS = [
 
 const BLOCK = 4096
 const DB_MEASURE_INTERVAL_MS = 2_000
+const STORES_REREAD_INTERVAL_MS = 60_000
 
 /**
  * The count, kept on `globalThis` as ./db.ts keeps the database: a server build can carry this module in more than one
@@ -155,6 +167,8 @@ interface BudgetState {
     stores: { bytes: number; files: number } | null
     /** The database's disk use as last read, and what its writes were charged since. */
     db: { bytes: number; files: number; at: number; pending: number } | null
+    /** When the stores were last read from disk. */
+    storesReadAt: number
     warnedAt: number
 }
 const globalBudget = globalThis as unknown as { __sssbDemoWorldBudget?: BudgetState }
@@ -162,13 +176,20 @@ const state: BudgetState = (globalBudget.__sssbDemoWorldBudget ??= {
     exempt: new AsyncLocalStorage<true>(),
     stores: null,
     db: null,
+    storesReadAt: 0,
     warnedAt: 0,
 })
 const exempt = state.exempt
 
-/** A write's charge: its bytes in whole blocks, and a block for each file's sidecar or directory. */
+/**
+ * A write's charge: a new file's bytes in whole blocks and a block more for its sidecar or directory; an append to a
+ * file that exists (`files` 0), its bytes as they are.
+ */
 function charge(bytes: number, files: number): { bytes: number; files: number } {
-    return { bytes: Math.ceil(Math.max(0, bytes) / BLOCK) * BLOCK + files * BLOCK, files }
+    const written = Math.max(0, bytes)
+    return files === 0
+        ? { bytes: written, files: 0 }
+        : { bytes: Math.ceil(written / BLOCK) * BLOCK + files * BLOCK, files }
 }
 
 function usage(): { bytes: number; files: number } {
@@ -177,6 +198,7 @@ function usage(): { bytes: number; files: number } {
         const counted = { bytes: 0, files: 0 }
         for (const dir of WORLD_DIRS) if (dir !== 'pglite') walk(path.join(root, dir), counted)
         state.stores = counted
+        state.storesReadAt = Date.now()
     }
     if (state.db === null || Date.now() - state.db.at >= DB_MEASURE_INTERVAL_MS) {
         const counted = { bytes: 0, files: 0 }

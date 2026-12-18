@@ -114,6 +114,26 @@ describe('on a hosted demo', () => {
         expect(tryReserveDemoWorldRoom(1, 1)).toBe(false)
     })
 
+    it('charges an append to a file that exists its bytes, not a block', () => {
+        fill('pglite', 'base', MB)
+        const before = demoWorldUsage().bytes
+        for (let i = 0; i < 100; i += 1) expect(tryReserveDemoWorldRoom(300, 0)).toBe(true)
+        expect(demoWorldUsage().bytes).toBe(before + 30_000)
+        expect(demoWorldUsage().files).toBe(1)
+    })
+
+    it('reads the stores from disk again before refusing, at most once a minute, so what was deleted is free again', () => {
+        vi.useFakeTimers({ now: 0, toFake: ['Date'] })
+        fill('storage', 'big', 8 * MB)
+        expect(tryReserveDemoWorldRoom(3 * MB)).toBe(false)
+        // Deleted (as a store's delete leaves it): not credited back, and not read again within the minute.
+        writeFileSync(path.join(root, 'storage', 'big'), Buffer.alloc(10, 1))
+        vi.setSystemTime(30_000)
+        expect(tryReserveDemoWorldRoom(3 * MB)).toBe(false)
+        vi.setSystemTime(61_000)
+        expect(tryReserveDemoWorldRoom(3 * MB)).toBe(true)
+    })
+
     it('credits a write that did not land back, once, and only to the world it was charged to', () => {
         fill('pglite', 'base', 4 * MB)
         const before = demoWorldUsage().bytes
