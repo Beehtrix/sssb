@@ -1,0 +1,45 @@
+---
+'@sssb/kit': minor
+---
+
+### `verifyAndClaimMailgunWebhook` claims Mailgun's token in the shared replay store
+
+**Kind.** seam
+
+**Action.** optional
+
+**What changed.** `@sssb/kit/service-auth/mailgun` adds `verifyAndClaimMailgunWebhook(fields, { replayStore?, now? })`.
+It checks the signature and freshness as `verifyMailgunWebhook` does, then claims the token in the replay store, in
+real mode the database every server instance shares, and returns `{ release }` for a handler that throws or answers
+5xx. The synchronous `verifyMailgunWebhook` and `forgetMailgunToken` are deprecated: they cannot reach the database, so
+their guard stays in the process, and in real mode `verifyMailgunWebhook` logs a warning once. A new published subpath,
+`@sssb/kit/service-auth/replay-store`, holds the store both verifiers take (`WebhookReplayStore`, which
+`StandardWebhookReplayStore` now names), the database store (`databaseReplayStore(db)`), which a route may pass as
+`replayStore` to use the table in simulated mode too, and `inProcessReplayStore()`.
+
+**To adopt.** In a `withMailgunSignature` of your own, replace the two calls:
+
+```ts
+import { type ClaimedMailgunWebhook, verifyAndClaimMailgunWebhook } from '@sssb/kit/service-auth/mailgun'
+
+let claimed: ClaimedMailgunWebhook
+try {
+    claimed = await verifyAndClaimMailgunWebhook({ timestamp, token, signature })
+} catch (error) {
+    if (error instanceof AuthRequiredError) return Response.json({ error: 'unauthorized' }, { status: 401 })
+    throw error
+}
+try {
+    const response = await handler({ form, request })
+    if (response.status >= 500) await claimed.release().catch(() => {})
+    return response
+} catch (error) {
+    await claimed.release().catch(() => {})
+    throw error
+}
+```
+
+Await the call: it returns a promise, and one left unawaited verifies nothing. SSSB's showcase wrapper is
+`apps/showcase/src/app/api/webhooks/respond.ts` in SSSB's repository.
+
+**Now deletable.** `forgetMailgunToken(token)` calls in a Mailgun wrapper, which `claimed.release()` replaces.
