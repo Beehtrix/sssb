@@ -8,6 +8,7 @@ import {
     type MantineProviderProps,
 } from '@mantine/core'
 import { useMemo } from 'react'
+import { withThemeFunctions } from '../theme-functions'
 import { themeContrastCss, themeTextVariables } from '../theme-text'
 
 /**
@@ -19,9 +20,12 @@ import { themeContrastCss, themeTextVariables } from '../theme-text'
  * `cssVariablesResolver` does, and a function cannot cross from a server layout to the client. It also adds the
  * stylesheet Mantine has no setting for: stronger text under `prefers-contrast: more`, and outlines where forced
  * colours would hide a state (`../theme-text.ts`). Every other prop is `MantineProvider`'s; a `cssVariablesResolver` of
- * the app's own is merged over SSSB's.
+ * the app's own is merged over SSSB's. The identity seam's `themeFunctions`, the theme's parts that are functions or
+ * class maps, are merged over `theme` here, where it renders, since they cannot cross from a server layout
+ * (`../theme-functions.ts`).
  */
-export function ThemeProvider({ theme, children, cssVariablesResolver, ...props }: MantineProviderProps) {
+export function ThemeProvider({ theme: handed, children, cssVariablesResolver, ...props }: MantineProviderProps) {
+    const theme = useMemo(() => withThemeFunctions(handed ?? {}), [handed])
     const css = useMemo(() => {
         // The variables the app's own resolver sets in the light scheme stay the app's under more contrast too.
         const own = cssVariablesResolver?.(mergeMantineTheme(DEFAULT_THEME, theme ?? {}))

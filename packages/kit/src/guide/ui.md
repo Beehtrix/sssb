@@ -38,13 +38,11 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   renders the provider itself, with the signed-in person's tenant's theme): the `theme-contrast` check holds every theme the app renders (the
   deployment's and each seed tenant's, with your override, in the light scheme) to those minimums, and names the control
   that falls short. Opt out of it only with a reason. Theme parts that are functions or class maps (a
-  `variantColorResolver`, a component's `vars` function, `classNames` from a CSS module) are not plain data, so they
-  cannot cross from the layout to the provider: on the server, a client glue of your own takes the theme the layout
-  computed and renders `ThemeProvider` with Mantine's `mergeThemeOverrides(theme, override)`; in the static demo, hand
-  the same object, defined once at module level, to `DemoShell` as `themeOverride`. Keep colors, shades and other data
-  in the seam's `themeOverride`, which the text colors are derived from; the `theme-contrast` check does not see
-  functions. The demo merges a component's `styles` function over SSSB's styles for it (a select's highlighted option
-  keeps its contrast); Mantine's merge replaces them, so on the server keep the `option` style a function drops.
+  `variantColorResolver`, a component's `vars` or `styles` function, `classNames`) cannot cross from the layout to the
+  provider as data: export them as the identity seam's optional `themeFunctions`, which `ThemeProvider` merges over the
+  theme it is handed on both hosts (a `styles` function over SSSB's styles for that component), and name your own
+  variants in `themeVariants`, which the `theme-contrast` check judges in every colour beside Mantine's, through your
+  resolver. Keep colors and shades in `themeOverride`, which the text colors are derived from.
 - Your own overlays in the static demo (a toast region, a floating help button) go in `DemoShell`'s `overlays`, one
   node rendered inside its theme provider on every screen. Layers by z-index: Mantine's own at 100 to 400 (app, modal,
   popover, overlay); the Simulator (pill, panel, coachmark) and the demo badge at 1000; a running tour at 1100 to 1300.

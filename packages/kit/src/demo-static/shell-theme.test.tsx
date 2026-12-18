@@ -3,13 +3,22 @@ import { NextIntlClientProvider } from 'next-intl'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, useMantineTheme, type MantineThemeOverride } from '@mantine/core'
-import { afterEach, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import enFramework from '../i18n/messages/en.json'
 import { mergeMessages } from '../i18n/messages'
 import type { DemoShellProps } from './shell'
 import type { DemoWorldOptions } from './contracts'
 import { DemoShell } from './shell'
 import { useDemoWorld } from './world'
+
+// The identity seam, with the theme functions a test sets (`themeFunctions`), read as SSSB's provider reads them.
+const seam = vi.hoisted(() => ({ themeFunctions: undefined as unknown }))
+vi.mock('@sssb/app-config/identity', async (importOriginal) => ({
+    ...(await importOriginal<Record<string, unknown>>()),
+    get themeFunctions() {
+        return seam.themeFunctions
+    },
+}))
 
 /**
  * The static demo's theme is the shell's (safeinsights/sssb#105): the signed-in person's tenant's, as the server's
@@ -24,6 +33,7 @@ const unmounts: Array<() => void> = []
 afterEach(() => {
     for (const unmount of unmounts.splice(0)) act(unmount)
     window.location.hash = ''
+    seam.themeFunctions = undefined
 })
 
 const settle = async () => {
@@ -37,7 +47,7 @@ const run = async (change: () => unknown) => {
 async function mount(
     options: DemoWorldOptions = {},
     themeProvider?: DemoShellProps['themeProvider'],
-    extra: Partial<Pick<DemoShellProps, 'themeOverride' | 'overlays' | 'welcome' | 'dashboard'>> = {},
+    extra: Partial<Pick<DemoShellProps, 'overlays' | 'welcome' | 'dashboard'>> = {},
 ) {
     const messages = mergeMessages(enFramework, await loadAppMessages('en'))
     const world = {} as { current: World }
@@ -113,10 +123,10 @@ describe("the static demo's theme", () => {
 })
 
 /**
- * An app's own theme parts that the identity seam's `themeOverride`, plain data, cannot carry (safeinsights/sssb#946):
- * a variant colour resolver, a component's `vars` function and a class map, handed to the shell as `themeOverride`.
+ * The parts of an app's theme that are functions or class maps, the identity seam's `themeFunctions`
+ * (safeinsights/sssb#945): SSSB's provider merges them where it renders, which in the static demo is the shell's.
  */
-const APP_OVERRIDE: MantineThemeOverride = {
+const APP_FUNCTIONS: MantineThemeOverride = {
     variantColorResolver: (input) =>
         input.variant === 'docket'
             ? { background: 'rgb(1, 2, 3)', hover: 'rgb(4, 5, 6)', color: 'rgb(255, 255, 255)', border: 'none' }
@@ -137,17 +147,19 @@ function OverlayProbe() {
     return <div data-testid="app-overlay" data-primary={theme.primaryColor} />
 }
 
-describe("the static demo's theme with the app's own override", () => {
+describe("the static demo's theme with the app's theme functions", () => {
     it('applies its variant resolver, a vars function and a class map', async () => {
-        await mount({}, undefined, { themeOverride: APP_OVERRIDE, welcome: welcomeButton })
+        seam.themeFunctions = APP_FUNCTIONS
+        await mount({}, undefined, { welcome: welcomeButton })
         const button = document.querySelector<HTMLElement>('[data-testid="docket-button"]')!
         expect(button.style.getPropertyValue('--button-bg')).toBe('rgb(1, 2, 3)')
         expect(button.style.getPropertyValue('--button-height')).toBe('77px')
         expect(button.className).toContain('fixture-docket-button')
     })
 
-    it("keeps the tenant's tokens under it", async () => {
-        const world = await mount({}, undefined, { themeOverride: APP_OVERRIDE, welcome: welcomeButton })
+    it("keeps the tenant's tokens under them", async () => {
+        seam.themeFunctions = APP_FUNCTIONS
+        const world = await mount({}, undefined, { welcome: welcomeButton })
         expect(primaryColor()).toBe('teal')
         await run(() => world.current.signIn('fixture-limited'))
         expect(primaryColor()).toBe('grape')
@@ -163,19 +175,5 @@ describe("the shell's overlays", () => {
         await run(() => world.current.signIn('fixture-limited'))
         expect(probe()).toHaveLength(1)
         expect(probe()[0]!.dataset['primary']).toBe('grape')
-    })
-})
-
-describe('getTenantTheme with an override whose component styles are a function', () => {
-    it("keeps SSSB's option contrast under it, and the function's own parts", async () => {
-        const { getTenantTheme } = await import('../theme')
-        const theme = getTenantTheme(undefined, {
-            override: { components: { Select: { styles: () => ({ input: { borderWidth: 3 } }) } } },
-        })
-        const styles = (theme.components?.['Select'] as { styles: (...args: unknown[]) => Record<string, unknown> })
-            .styles
-        const resolved = styles(theme, {}, {})
-        expect(resolved['input']).toEqual({ borderWidth: 3 })
-        expect(resolved['option']).toEqual({ '--mantine-color-white': 'var(--mantine-primary-color-contrast)' })
     })
 })

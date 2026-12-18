@@ -1,7 +1,13 @@
-import { DEFAULT_THEME, type MantineColorsTuple } from '@mantine/core'
+import {
+    DEFAULT_THEME,
+    defaultVariantColorsResolver,
+    type MantineColorsTuple,
+    type VariantColorsResolver,
+} from '@mantine/core'
 import { describe, expect, it } from 'vitest'
 import { deriveThemeText } from '../../theme-text'
-import { themeContrastFailures } from './theme-contrast'
+import { getTenantTheme } from '../../theme'
+import { appVariantPairs, providerTheme, themeContrastFailures } from './theme-contrast'
 
 // The `theme-contrast` check's computation on themes written here. Each app's run holds its own themes; SSSB's run
 // holds the theme `getTenantTheme` gives every primary colour (../../theme-contrast.test.tsx).
@@ -55,5 +61,39 @@ describe('the theme-contrast check', () => {
         expect(() =>
             themeContrastFailures({ primaryColor: 'brand', colors: { brand: flat('hsl(130, 50%, 30%)') } }),
         ).not.toThrow()
+    })
+})
+
+/**
+ * An app's own variant colour resolver (the identity seam's `themeFunctions`, safeinsights/sssb#945): the check asks it,
+ * not Mantine's, for every colour's filled, outline, light and subtle controls, and for the app's own variants.
+ */
+describe("the theme-contrast check, with the app's variant resolver", () => {
+    // Pale text on Mantine's filled fill, for every colour, and an app variant `docket` that is grey on grey.
+    const resolver: VariantColorsResolver = (input) => {
+        if (input.variant === 'docket')
+            return { background: '#888888', hover: '#888888', color: '#999999', border: 'none' }
+        const colors = defaultVariantColorsResolver(input)
+        return input.variant === 'filled' ? { ...colors, color: '#eeeeee' } : colors
+    }
+    const theme = { ...getTenantTheme(), variantColorResolver: resolver }
+
+    it("judges Mantine's variants as the app's resolver paints them", () => {
+        const controls = themeContrastFailures(theme).map((failure) => failure.control)
+        expect(controls).toEqual(expect.arrayContaining([expect.stringMatching(/^filled /)]))
+    })
+
+    it('judges the variants the app names, in every colour, at 4.5:1', () => {
+        const controls = themeContrastFailures(theme, ['docket']).map((failure) => failure.control)
+        expect(controls).toEqual(expect.arrayContaining(['docket teal', 'docket teal, hover']))
+        expect(themeContrastFailures(theme, []).map((failure) => failure.control)).not.toContain('docket teal')
+    })
+
+    it('names a variant the resolver answers no colours for', () => {
+        expect(() => appVariantPairs(providerTheme(getTenantTheme()), ['docket'])).toThrow(/variant "docket"/)
+    })
+
+    it("passes SSSB's theme with no resolver of the app's", () => {
+        expect(themeContrastFailures(getTenantTheme())).toEqual([])
     })
 })
