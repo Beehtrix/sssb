@@ -18,6 +18,7 @@ import type {
     MemberStanding,
     Membership,
     OrgRef,
+    OrgTenant,
     PendingPerson,
     SecondFactorPerson,
 } from '../ports/auth'
@@ -277,6 +278,12 @@ export interface OrgRows {
     refused?(refusal: OrgBindingRefusal): Promise<void>
 }
 
+/** Where the port reads an org slug's row: in the tenant one of these names, in every tenant when neither is given. */
+interface RowScope {
+    tenantSlug?: string
+    tenantId?: string
+}
+
 /** The adapter's own personal-data methods, as the port's. */
 function adapterAccountMethods(base: AuthPort): AccountMethods {
     return {
@@ -316,8 +323,9 @@ export function refuseTeamChange(change: { userId: string; actorUserId: string; 
  * of an org row no provider organization holds yet (the operator org before the operator created it), and be its
  * admin. So every org the adapter names is checked against the org rows (`OrgRows.bindings`) before it leaves this
  * port: the one row holding its slug (in the person's tenant for a session; for a credential, a member list or an
- * invitation, in the configured tenant under a single tenancy and in any tenant under a multi one) must be bound to the
- * provider organization's own id (`providerOrgId`, `../core/org-binding.ts`). Where it is not
+ * invitation, in the tenant the caller names (`OrgTenant`), in the configured tenant under a single tenancy, and in any
+ * tenant under a multi one when the caller names none: safeinsights/sssb#802) must be bound to the provider
+ * organization's own id (`providerOrgId`, `../core/org-binding.ts`). Where it is not
  * (no row, two rows, a row with no id, or one bound to another organization), the org gives no one anything:
  * - `getCurrentUser`: the person acts in no org (`orgSlug` '', the role `none`), as a person with no membership does.
  *   Since `orgSlug` names only a bound org, everything after the port (the org id a route looks up, the operator org's
@@ -412,9 +420,23 @@ export function configuredAuth(
         tenancy.kind === 'multi' || claim === undefined || claim === tenancy.tenantSlug
     const fixed = orgSource.kind === 'fixed' ? orgSource : null
     const fixedRestricted = fixed ? isRestricted(undefined, fixed.role) : false
-    // A credential and a member list name an org by slug alone: in a single tenancy its tenant is the configured one,
-    // and in a multi tenancy any tenant's (the binding check then needs the slug to be held by one row only).
-    const tenantOfCredential = tenancy.kind === 'single' ? tenancy.tenantSlug : undefined
+    /**
+     * Where a credential's, a member list's or team management's org slug is read (safeinsights/sssb#802): in the tenant
+     * the caller names (`OrgTenant`), and under a single tenancy only ever in the configured one, so naming another names
+     * no row (null). With no tenant named, a single tenancy reads the configured tenant, and a multi tenancy every
+     * tenant, where the binding check then needs the slug to be held by one row only.
+     */
+    const scopeOf = (tenant: OrgTenant | undefined): RowScope | null => {
+        if (tenancy.kind === 'single') {
+            if (tenant && 'tenantSlug' in tenant && tenant.tenantSlug !== tenancy.tenantSlug) return null
+            return {
+                tenantSlug: tenancy.tenantSlug,
+                ...(tenant && 'tenantId' in tenant ? { tenantId: tenant.tenantId } : {}),
+            }
+        }
+        if (!tenant) return {}
+        return 'tenantSlug' in tenant ? { tenantSlug: tenant.tenantSlug } : { tenantId: tenant.tenantId }
+    }
 
     // In insertion order, so the oldest is forgotten first once it is full (a Set iterates in insertion order).
     const recorded = new Set<string>()
@@ -435,27 +457,29 @@ export function configuredAuth(
     }
 
     /**
-     * The one org row holding `orgSlug` (in `tenantSlug`, or in any tenant), or null. No row: nothing to stand in. Two
-     * rows (two tenants share the slug, read without a tenant): which one a provider organization stands for cannot be
-     * told by slug, so neither.
+     * The one org row holding `orgSlug` in `scope` (a tenant by slug or id, or every tenant), or null. No row: nothing
+     * to stand in. Two rows (two tenants share the slug, read without a tenant): which one a provider organization
+     * stands for cannot be told by slug, so neither. A scope that names no tenant this port serves (null) has no row.
      */
-    const rowOf = async (orgSlug: string, tenantSlug: string | undefined): Promise<OrgBinding | null> => {
-        if (orgSlug === '') return null
-        const held = (await rows.bindings([orgSlug], tenantSlug)).filter((row) => row.slug === orgSlug)
+    const rowOf = async (orgSlug: string, scope: RowScope | null): Promise<OrgBinding | null> => {
+        if (orgSlug === '' || scope === null) return null
+        const held = (await rows.bindings([orgSlug], scope.tenantSlug)).filter(
+            (row) => row.slug === orgSlug && (scope.tenantId === undefined || row.tenantId === scope.tenantId),
+        )
         return held.length === 1 ? held[0]! : null
     }
 
     /**
-     * The one org row holding `orgSlug` (in `tenantSlug`, or in any tenant) when the provider organization
-     * `providerOrgId`, holding that slug, stands for it; else null. A refusal for a person is recorded.
+     * The one org row holding `orgSlug` in `scope` when the provider organization `providerOrgId`, holding that slug,
+     * stands for it; else null. A refusal for a person is recorded.
      */
     const bound = async (
         orgSlug: string,
         providerOrgId: string | null | undefined,
-        tenantSlug: string | undefined,
+        scope: RowScope | null,
         userId?: string,
     ): Promise<OrgBinding | null> => {
-        const row = await rowOf(orgSlug, tenantSlug)
+        const row = await rowOf(orgSlug, scope)
         if (!row) return null
         if (bindingHolds(row.providerOrgId, providerOrgId)) return row
         if (userId && providerOrgId) await record(row, userId, providerOrgId)
@@ -467,8 +491,8 @@ export function configuredAuth(
      * makes by slug (a member list, an invitation). The row is read first, so a team with no bound row costs the
      * provider nothing.
      */
-    const boundBySlug = async (orgSlug: string, tenantSlug: string | undefined): Promise<boolean> => {
-        const row = await rowOf(orgSlug, tenantSlug)
+    const boundBySlug = async (orgSlug: string, scope: RowScope | null): Promise<boolean> => {
+        const row = await rowOf(orgSlug, scope)
         if (!row?.providerOrgId) return false
         return bindingHolds(row.providerOrgId, await source.orgId(orgSlug))
     }
@@ -598,7 +622,7 @@ export function configuredAuth(
             if (!user) return null
         }
         if (user.orgSlug === '') return { user: inNoOrg(user), row: null }
-        const row = await bound(user.orgSlug, user.providerOrgId, user.tenantSlug, user.id)
+        const row = await bound(user.orgSlug, user.providerOrgId, { tenantSlug: user.tenantSlug }, user.id)
         return row ? { user, row } : { user: inNoOrg(user), row: null }
     }
 
@@ -627,7 +651,7 @@ export function configuredAuth(
      * provider organization its row is bound to, or a member of an organization that merely holds the slug could be
      * promoted, removed or renamed through it.
      */
-    const teamOrg = async (orgSlug: string): Promise<void> => {
+    const teamOrg = async (orgSlug: string, tenant: OrgTenant | undefined): Promise<void> => {
         if (fixed) {
             throw new ForbiddenError(
                 'a fixed org source places everyone in the home org with one role, so there is no membership to manage ' +
@@ -635,7 +659,7 @@ export function configuredAuth(
             )
         }
         if (tenancy.kind === 'single') await port.requireUser()
-        if (!(await boundBySlug(orgSlug, tenantOfCredential))) {
+        if (!(await boundBySlug(orgSlug, scopeOf(tenant)))) {
             throw new ForbiddenError(`no organization of the identity provider is bound to org: ${orgSlug}`)
         }
     }
@@ -657,6 +681,7 @@ export function configuredAuth(
         userId: string,
         expectedRole: Role | undefined,
         losesAdmin: boolean,
+        tenant: OrgTenant | undefined,
     ): Promise<void> => {
         const active = (await base.listMembers(orgSlug)).filter((m) => m.status === 'active')
         const target = active.find((m) => m.id === userId)
@@ -667,7 +692,7 @@ export function configuredAuth(
         if (target.role !== 'admin' || !losesAdmin) return
         for (const other of active) {
             if (other.role !== 'admin' || other.id === userId) continue
-            if ((await port.getMember(orgSlug, other.id))?.role === 'admin') return
+            if ((await port.getMember(orgSlug, other.id, tenant))?.role === 'admin') return
         }
         throw new LastAdminError()
     }
@@ -712,7 +737,7 @@ export function configuredAuth(
             return port.requireUser()
         },
 
-        async getMember(orgSlug: string, userId: string): Promise<MemberStanding | null> {
+        async getMember(orgSlug: string, userId: string, tenant?: OrgTenant): Promise<MemberStanding | null> {
             if (!fixed) {
                 // The provider's organizations: its own membership first, so a non-member costs what it always did,
                 // then the tenant guard (a single tenancy's: a multi tenancy admits every claim), then the binding.
@@ -722,9 +747,9 @@ export function configuredAuth(
                     const account = await source.account(userId)
                     if (!account || !admitted(account.tenantClaim)) return null
                 }
-                return (await bound(orgSlug, standing.providerOrgId, tenantOfCredential, userId)) ? standing : null
+                return (await bound(orgSlug, standing.providerOrgId, scopeOf(tenant), userId)) ? standing : null
             }
-            if (orgSlug !== fixed.homeOrgSlug) return null
+            if (orgSlug !== fixed.homeOrgSlug || scopeOf(tenant) === null) return null
             const account = await source.account(userId)
             if (!account || !admitted(account.tenantClaim)) return null
             return {
@@ -736,11 +761,11 @@ export function configuredAuth(
             }
         },
 
-        async listMembers(orgSlug: string): Promise<Membership[]> {
+        async listMembers(orgSlug: string, tenant?: OrgTenant): Promise<Membership[]> {
             if (fixed) return []
             // Asked of the provider by slug, so checked first: the members of a provider organization that merely holds
             // the slug of an org row are not that org's, and must not be told its news.
-            if (!(await boundBySlug(orgSlug, tenantOfCredential))) return []
+            if (!(await boundBySlug(orgSlug, scopeOf(tenant)))) return []
             return base.listMembers(orgSlug)
         },
 
@@ -756,7 +781,7 @@ export function configuredAuth(
             // binding, for every tenancy: the invitation is to the provider organization holding the slug, so it must be
             // the one the org's row is bound to.
             if (tenancy.kind === 'single') await port.requireUser()
-            if (!(await boundBySlug(invite.orgSlug, tenantOfCredential))) {
+            if (!(await boundBySlug(invite.orgSlug, scopeOf(invite.tenant)))) {
                 throw new ForbiddenError(`no organization of the identity provider is bound to org: ${invite.orgSlug}`)
             }
             // `none` is a fixed org source's placement, never a membership: no invitation offers it.
@@ -766,27 +791,33 @@ export function configuredAuth(
 
         async updateMemberRole(change): Promise<Membership | null> {
             refuseTeamChange(change)
-            await teamOrg(change.orgSlug)
-            await checkTarget(change.orgSlug, change.userId, change.expectedRole, change.role !== 'admin')
+            await teamOrg(change.orgSlug, change.tenant)
+            await checkTarget(
+                change.orgSlug,
+                change.userId,
+                change.expectedRole,
+                change.role !== 'admin',
+                change.tenant,
+            )
             return base.updateMemberRole(change)
         },
 
         async removeMember(removal): Promise<boolean> {
             refuseTeamChange(removal)
-            await teamOrg(removal.orgSlug)
-            await checkTarget(removal.orgSlug, removal.userId, removal.expectedRole, true)
+            await teamOrg(removal.orgSlug, removal.tenant)
+            await checkTarget(removal.orgSlug, removal.userId, removal.expectedRole, true, removal.tenant)
             return base.removeMember(removal)
         },
 
         async revokeInvite(revocation): Promise<Membership | null> {
-            await teamOrg(revocation.orgSlug)
+            await teamOrg(revocation.orgSlug, revocation.tenant)
             return base.revokeInvite(revocation)
         },
 
-        async updateOrgName(orgSlug, name): Promise<void> {
+        async updateOrgName(orgSlug, name, tenant): Promise<void> {
             // No provider organization stands for the home org under a fixed org source: its row is its only name.
             if (fixed) return
-            await teamOrg(orgSlug)
+            await teamOrg(orgSlug, tenant)
             return base.updateOrgName(orgSlug, name)
         },
 

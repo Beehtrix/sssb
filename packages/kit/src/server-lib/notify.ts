@@ -409,7 +409,7 @@ export async function notifyJobTerminal(
         if (!notifiesOn(notifyModeFor(job.kind), input.status)) return
         const org = await orgForId(deps.db, job.orgId)
         if (!org) return
-        const members = await authPort.listMembers(org.slug)
+        const members = await authPort.listMembers(org.slug, { tenantId: input.tenantId })
         const payload = {
             jobId: input.jobId,
             jobKind: job.kind,
@@ -428,7 +428,7 @@ export async function notifyJobTerminal(
         }
         if (!job.requestedBy) return
         // Read afresh, like a credential: someone removed from the org, or barred, is told nothing more.
-        const requester = await authPort.getMember(org.slug, job.requestedBy)
+        const requester = await authPort.getMember(org.slug, job.requestedBy, { tenantId: input.tenantId })
         if (!requester) return
         const recipient: Membership = {
             id: job.requestedBy,

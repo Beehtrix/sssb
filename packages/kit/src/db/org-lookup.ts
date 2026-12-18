@@ -70,6 +70,11 @@ declare const fromOneRow: unique symbol
 export interface OrgIdentity {
     readonly id: string
     readonly slug: string
+    /**
+     * The row's tenant, so the standing is read in it (safeinsights/sssb#802): a slug names one org within a tenant, and
+     * under a multi tenancy another tenant may hold it too.
+     */
+    readonly tenantId: string
     readonly [fromOneRow]: true
 }
 
@@ -85,7 +90,7 @@ export async function orgIdentityForSlug(db: DbPort, tenantId: string, orgSlug: 
         .executeTakeFirst()
     if (row) noteOrgRow({ id: row.id, tenantId, slug: row.slug })
     else noteNoOrgForSlug(tenantId, orgSlug)
-    return row ? ({ id: row.id, slug: row.slug } as OrgIdentity) : null
+    return row ? ({ id: row.id, slug: row.slug, tenantId } as OrgIdentity) : null
 }
 
 /**
@@ -102,7 +107,7 @@ export async function orgIdentityForId(db: DbPort, tenantId: string, orgId: stri
         .where('id', '=', orgId)
         .executeTakeFirst()
     if (row) noteOrgRow({ id: row.id, tenantId, slug: row.slug })
-    return row ? ({ id: row.id, slug: row.slug } as OrgIdentity) : null
+    return row ? ({ id: row.id, slug: row.slug, tenantId } as OrgIdentity) : null
 }
 
 /**

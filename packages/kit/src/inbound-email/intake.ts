@@ -21,6 +21,7 @@ import {
     type ResolvedInboundOrg,
 } from '../db/inbound-email'
 import type { AuthPort } from '../ports/auth'
+import { authInTenant } from '../server-lib/auth-in-tenant'
 import type { Alongside, DbPort } from '../ports/db'
 import { type InboundHandlerResult, inboundHandlers } from './handlers'
 
@@ -358,7 +359,9 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
     try {
         result = await handler({
             db,
-            auth,
+            // The address's tenant names the team (safeinsights/sssb#802), so a handler's `ctx.auth.listMembers(orgSlug)`
+            // reads this tenant's team where another tenant holds the slug too.
+            auth: authInTenant(auth, { tenantId: org.tenantId }),
             tenantId: org.tenantId,
             orgId: org.orgId,
             orgSlug: org.orgSlug,
