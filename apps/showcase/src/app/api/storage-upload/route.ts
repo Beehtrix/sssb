@@ -15,7 +15,7 @@ import { JOB_ARTIFACT } from '@/domain/job-artifacts'
  *   - file over the ceiling    → 400 (S3 EntityTooLarge)
  *   - missing file part        → 400
  *   - success                  → 204 (S3's default, no success_action_status)
- *   - a hosted demo whose world is full → 507 `demo-world-full` (safeinsights/sssb#829; on S3, a store with no room)
+ *   - a hosted demo whose world is full → 507 `demo-world-full` (safeinsights/sssb#829; the fake store's own refusal)
  *
  * There is no user session here: the target was AUTHORIZED when POST /api/attachments minted it (a
  * create-Attachment ability check), and the HMAC signature over {key, content-type, max-bytes,

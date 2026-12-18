@@ -33,17 +33,17 @@ import { dataRoot } from './data-dir'
  * open. Nothing asks anywhere but a hosted demo: a developer's `next dev`, an e2e build and every real build write as
  * before.
  *
- * How it counts, so that counting can never be the slow part of a request:
+ * How it counts, so that no request walks the whole world but rarely (at a start, after a reset, a refusal a minute):
  *
- * - The stores (everything but `pglite/`) are read from disk once, when the bound is first asked after the process
- *   starts or the world was replaced. From then on each write is charged when it is reserved, before it lands, so two
- *   at once cannot both pass, and the stores are not read from disk again. A write is charged its bytes rounded up to a
- *   disk block, and one block more for its sidecar or directory; a file read from disk is charged its allocated
- *   blocks, and an append to a file that exists its bytes. A delete is not credited back, so the count only overstates:
- *   a write that does not fit reads the stores from disk again before it is refused, at most once a minute.
+ * - The stores (everything but `pglite/`) are read from disk when the bound is first asked after the process starts or
+ *   the world was replaced, and from then on each write is charged when it is reserved, before it lands, so two at once
+ *   cannot both pass. A write is charged a new file's bytes in whole disk blocks and one block more for its sidecar or
+ *   directory, and an append to a file that exists its bytes; a file read from disk is charged its allocated blocks. A
+ *   delete is not credited back, so the count only overstates: a write that does not fit reads the stores from disk
+ *   again before it is refused, at most once a minute.
  * - The database (`pglite/`), whose files are as many as its tables and indexes whatever a visitor writes, is read from
  *   disk again at most every {@link DB_MEASURE_INTERVAL_MS}, and between two readings each write is charged what its
- *   values hold ({@link demoWorldBudgetPlugin}). The charge estimates: an index, a dead row an `UPDATE` leaves and the
+ *   values hold ({@link demoWorldBudgetPlugin}). The charge is an estimate: an index, a dead row an `UPDATE` leaves and the
  *   write-ahead log are counted at the next reading, so that is what a burst can overshoot by.
  * - The files a visitor can make are bounded too ({@link MAX_DEMO_WORLD_FILES}), since many small ones fill a disk's
  *   inodes before its bytes, and a reading of the disk stops once it has counted past that many.

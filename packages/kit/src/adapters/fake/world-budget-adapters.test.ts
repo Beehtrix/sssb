@@ -57,7 +57,7 @@ const webhook = {
 describe('a full hosted demo', () => {
     beforeEach(fullDemo)
 
-    it('refuses an upload, a copy, a send and an invitation, and writes nothing', async () => {
+    it('refuses an upload, a send and an invitation, and writes nothing', async () => {
         const { fakeStorage } = await import('./storage')
         const { fakeEmail } = await import('./email')
         const { fakeSendSms } = await import('./sms')

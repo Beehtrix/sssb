@@ -223,7 +223,8 @@ export const fakeStorage: StoragePort = {
         if (source === target) throw new Error(`storage copy: source and destination are the same key: ${from}`)
         if (isReserved(from) || !isFile(source)) throw new NotFoundError(`storage object not found: ${from}`)
         const copied = statSync(/*turbopackIgnore: true*/ source, { throwIfNoEntry: false })?.size ?? 0
-        // Charged before it is staged, as `put` is, and credited back on every way it can fail below.
+        // Charged before it is staged, as `put` is, and credited back if it fails below (a sidecar already published
+        // stays, uncounted, as in `put`).
         const release = reserveDemoWorldRoom(copied, 2)
         await mkdir(path.dirname(target), { recursive: true }).catch((error: unknown) => {
             release()

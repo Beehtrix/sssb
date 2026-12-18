@@ -86,7 +86,7 @@ export class NotFoundError extends Error {
 
 /**
  * Thrown on a hosted simulated demo (`DEMO_MODE=1`) when a write would grow its world past its bound
- * (`DEMO_WORLD_MAX_BYTES`, safeinsights/sssb#829): the world is full until it is reset from the Simulator. SSSB's
+ * (`DEMO_WORLD_MAX_BYTES` of disk, or 50,000 files: safeinsights/sssb#829): the world is full until it is reset from the Simulator. SSSB's
  * `mapPortError` (@sssb/kit/server-lib/route-respond) answers it with 507 `{ "error": "demo-world-full" }`. Nothing
  * throws it outside a hosted demo.
  */
