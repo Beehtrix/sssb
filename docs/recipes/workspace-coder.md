@@ -16,31 +16,27 @@ SSSB ships"):
   authenticated REST call to a vendor, with a polled long-running operation behind it — the class the
   LLM, email and webhook-dispatch adapters already demonstrate.
 
-Fails both → recipe. There is a second reason to write it down instead of lifting an existing
-implementation: the one that exists chose its adapter from the backend's own env vars rather than from
-`APP_MODE`, and let product vocabulary into the adapter registry. Both break doctrine here — adapter
-selection is `APP_MODE`-driven in `packages/kit/src/adapters/index.ts`, and the framework tree names
-no app's domain. §5 says how to get the one legitimate use of that first choice without the damage.
+Fails both → recipe, and the port is **your app's**, not SSSB's: only your app calls it, so it lives under
+`apps/<app>/src/` (`docs/recipes/app-owned-adapter.md`, §1), where an adopter's workspace, which installs `@sssb/kit`
+rather than holding its source, can put it. There is a second reason to write it down instead of lifting an existing
+implementation: the one that exists chose its adapter from the backend's own env vars rather than from the run mode,
+and let product vocabulary into the adapter registry. Both break doctrine here: an app's registry takes the run mode
+from SSSB's `isSimulated` (`@sssb/kit/adapters/index`), and the port and its adapters name no product's domain. §5
+says how to get the one legitimate use of that first choice without the damage.
 
 ## 2. The port
 
-Scaffold with `/new-kit-port workspace` (`.claude/commands/new-kit-port.md`) for SSSB's port, or `/sssb:new-port
-workspace` (the plugin's `plugins/sssb/commands/new-port.md`) for one the app owns; both first ask whose port it is.
-This recipe predates app-owned ports and assumes SSSB's: if only your app will call it, the same three
-files can live in your app instead (`docs/recipes/app-owned-adapter.md`), and an adopter's workspace, which
-installs `@sssb/kit` rather than holding its source, can only do it that way. Be clear about where SSSB's answer
-lands: the command writes under `packages/kit/src/ports/`, `packages/kit/src/adapters/fake/` and
-`packages/kit/src/adapters/real/` and wires the registry in `packages/kit/src/adapters/index.ts`, in SSSB's
-repository, where that tree is also the published surface. Nothing becomes importable
-as `@sssb/kit/ports/workspace` until you add the line to `packages/kit/package.json`'s `exports` map
-deliberately (the `sssb/public-surface` lint rule reads that map). The port itself stays generic — it
-names no backend and no product, the way `llm` names no model vendor — so it belongs there; anything
-about _what your workspaces are for_ stays in `apps/<app>/src/domain`.
+Scaffold it with `/sssb:new-port workspace` (the plugin's `plugins/sssb/commands/new-port.md`), which writes the
+five files of `docs/recipes/app-owned-adapter.md`, §2: the port at `apps/<app>/src/ports/workspace.ts`, the fake and
+the real adapter under `apps/<app>/src/adapters/fake/` and `apps/<app>/src/adapters/real/`, the real adapters' builder
+`apps/<app>/src/adapters/real/index.ts`, and the registry `apps/<app>/src/adapters/index.ts`. Keep the port generic
+even so: it names no backend and no product, the way SSSB's `llm` port names no model vendor, so the backend can be
+swapped behind it; anything about _what your workspaces are for_ stays in `apps/<app>/src/domain`.
 
-Size it to what the app needs, not to Coder's API. Ask `/new-kit-port` (or `/sssb:new-port`) for these four operations and no more:
+Size it to what the app needs, not to Coder's API. Ask `/sssb:new-port` for these four operations and no more:
 
 ```ts
-// packages/kit/src/ports/workspace.ts (SKETCH)
+// apps/<app>/src/ports/workspace.ts (SKETCH)
 export interface WorkspaceOwner {
     username: string // the backend's identifier; URLs are built from it, not from email or display name
     email: string // the join key with your identity system
@@ -80,18 +76,25 @@ export interface WorkspacePort {
 }
 ```
 
-Export a typed conflict error from the port module (§6, owner mismatch) so a route can map it to a 409
-without importing the adapter. If you also need account erasure, add a fifth operation, `deleteOwner(email)`, that deletes the
-owner and everything they own ("Erasure" below says how it joins the erasure); §6 is the part of that which bites.
+Export a typed conflict error from the port module (§6, owner mismatch) so a route can map it to a 409 without importing
+the adapter. If you also need account erasure, add a fifth operation, `deleteOwner(email)`, that deletes the owner and
+everything they own ("Erasure" below says how it joins the erasure); §6 is the part of that which bites.
 
 ## 3. The fake
 
-`packages/kit/src/adapters/fake/workspace.ts`, fully offline. SSSB's convention is to persist fakes
-under `dataDir()` (`packages/kit/src/adapters/fake/data-dir.ts`) with the atomic writer, so the world
-survives a dev-server restart; if you do, add the directory to `LIVE_DIRS` in
-`packages/kit/src/adapters/fake/simulator-admin.ts` or Snapshots reset and restore will silently skip
-it. In-memory is also defensible — a workspace is a live resource, not a record — as long as you say so
-in the file header. Whichever you pick, the fake must be _honest about the rules that bite_:
+`apps/<app>/src/adapters/fake/workspace.ts`, fully offline. Keep its state where an app's fake may
+(`docs/recipes/app-owned-adapter.md`, §4), and say which in the file header:
+
+- **In memory, pinned on `globalThis`** (the natural choice): a workspace is a live resource, not a record, and
+  `ensure` is idempotent, so a fake that forgets its workspaces on a dev-server restart only provisions them again on
+  the next `ensure`. A Simulator reset does not clear it, and a snapshot does not capture it.
+- **In your own tables**, through `db.withTenant`, if the app must see the same workspaces across a restart: a reset
+  and a snapshot then cover them, because they cover the database.
+- **Not under `.data/`**, the way SSSB's own fakes persist: `dataDir()` is not published, and Snapshots reset and
+  restore only the directories SSSB lists, so a directory of yours would survive a reset the rest of the world does not
+  (safeinsights/sssb#168 would add a way).
+
+Whichever you pick, the fake must be _honest about the rules that bite_:
 
 - Keyed by `owner/name`. `ensure` on an existing workspace returns it **without** touching its
   parameters; the fake proves the immutability rather than letting a test lean on an update that the
@@ -100,14 +103,16 @@ in the file header. Whichever you pick, the fake must be _honest about the rules
   N `status` calls, then `running` (N is a constant, `0` for a fast path). Tests that poll a real backend
   need the same loop to pass here without sleeping.
 - `stop` → `stopped`; `ensure` on a stopped workspace resumes it; an unknown ref is `gone`.
-- A failure switch the tests can flip (a failed build) so the `retryFailed` rule is exercised.
+- A failure switch the tests can flip (a failed build) so the `retryFailed` rule is exercised: an export of the fake
+  that its unit test calls, and, if an e2e spec needs it, a Simulator-only route of your app's that imports the fake
+  directly behind its simulated-mode 404 (`docs/recipes/app-owned-adapter.md`, §6).
 - An email already bound to a different username throws the typed conflict, as §6 describes.
 - `mintAccess` returns an obviously fake token and an `expiresAt` computed from the requested lifetime.
 
 ## 4. The real adapter (outline)
 
-`packages/kit/src/adapters/real/workspace.ts`. Coder's API is plain HTTPS, so no vendor SDK is involved
-and nothing is added to `vendorSdkPattern` — it is `fetch` plus a per-request timeout (15 s is a sane
+`apps/<app>/src/adapters/real/workspace.ts`. Coder's API is plain HTTPS, so no vendor SDK is involved
+and nothing is added to your app's `sssb.vendors` — it is `fetch` plus a per-request timeout (15 s is a sane
 default; a hung request otherwise pins a poller forever) and a `Coder-Session-Token` header. Wrap
 non-2xx responses in a small error class carrying `status`, so callers special-case codes instead of
 matching bodies. The endpoints you will use, all under `/api/v2`:
@@ -133,14 +138,15 @@ lifecycle `ready` AND, if you gate on one, the specific app reporting `healthy` 
 produces more than one agent is a template bug; throw rather than guess.
 
 **Config and cutover.** The Coder deployment URL, the template name (and version, if pinned), and the
-owner login type are non-secret parameters: they go in `apps/<app>/config/params.ts` (every app's, with the
-same keys: `tests/tooling/app-scaffold.test.ts`), per CLAUDE.md, each carrying a `// cutover: workspace-backend` comment. The admin token is a
-secret: params holds only its _name_ (`adminTokenName: 'PLACEHOLDER_CODER_TOKEN_NAME'`), the value comes
-from your secret store into the environment, and the adapter is the only module that reads it. Register
-the env vars in `packages/kit/src/adapters/real/index.ts`'s `REQUIRED_ENV` only if every deployment of
+owner login type are non-secret parameters: they go in `apps/<app>/config/params.ts`, each carrying a
+`// cutover: workspace-backend` comment. The admin token is a secret: params holds only its _name_
+(`adminTokenName: 'PLACEHOLDER_CODER_TOKEN_NAME'`), the value comes from your secret store into the environment, and
+`apps/<app>/src/adapters/real/` is the only directory that reads it. Put the variables in the `REQUIRED_ENV` map of
+your `apps/<app>/src/adapters/real/index.ts` (`docs/recipes/app-owned-adapter.md`, §5) only if every deployment of
 your app provisions workspaces; otherwise build the adapter lazily and throw `CutoverPendingError`
-(`packages/kit/src/ports/errors.ts`) on first use, so a deployment that never touches workspaces is not
-forced to configure Coder.
+(`@sssb/kit/ports/errors`) on first use, so a deployment that never touches workspaces is not forced to configure
+Coder. SSSB's real-mode preflight (`sssb check-real-env`) checks SSSB's variables only, so either way a missing one of yours is found by
+your own `real/index.ts`.
 
 Also: Coder will refuse to create an `oidc` owner until OIDC is configured, so a deployment without it
 (a local stack, a trial) needs `login_type: 'password'` with a random password generated in the adapter
@@ -148,27 +154,35 @@ and discarded unread. The owner never needs to sign in to Coder — access arriv
 
 ## 5. Selection
 
-Like every other port: `APP_MODE` decides. Add `workspace` to the `RealPorts` shape in
-`packages/kit/src/adapters/real/index.ts` and the registry line follows the pattern already there:
+Like every other port: SSSB's run mode decides. Your registry imports `isSimulated` from
+`@sssb/kit/adapters/index`, loads `./real/index` with `import()` only when it is false, and exports the port
+(`docs/recipes/app-owned-adapter.md`, §6):
 
 ```ts
+// apps/<app>/src/adapters/index.ts (SKETCH)
 export const workspace: WorkspacePort = real?.workspace ?? fakeWorkspace
 ```
 
-Simulated mode serves the fake, always; that is what keeps `pnpm dev`, the e2e suite and the static demo
-hermetic. `process.env` is read only inside an adapters directory (here `packages/kit/src/adapters`), so config reaches the adapter
-there and nowhere else.
+Simulated mode serves the fake (but for the override below); that is what keeps `pnpm dev` and the e2e suite
+hermetic. The static demo never runs the registry: its twin simulates workspaces in memory, and screens take workspace
+state as props rather than importing `@/adapters` (`docs/recipes/app-owned-adapter.md`, §7, says what bundling it
+costs). `process.env` is read only in
+`apps/<app>/src/adapters/real/`, so config reaches the adapter there and nowhere else.
 
 The temptation is a demo that is _simulated everywhere except workspaces_ — a real backend proving
 itself inside an otherwise canned app. Doctrine allows it only as an **explicit, named override**, not
 as the real adapter turning itself on whenever its env vars happen to be present: a single
-`WORKSPACE_BACKEND=real` switch, read in `packages/kit/src/adapters/index.ts`, composing
-`createRealWorkspace(...)` into the registry in place of the fake. Be honest about what that costs:
-you now have a second run-mode axis, so "simulated" no longer means "no network"; the override must
-fail closed (set but unconfigured → `CutoverPendingError`, never a quiet fall back to the fake);
-tests and the static demo must never set it; and the fail-closed production guard in that file knows
-nothing about it. Reach for it only for a deliberately-run proof against a real instance, never as a
-default, and write down in the file header why it exists.
+`WORKSPACE_BACKEND=real` switch. The registry may not read `process.env`, so the switch lives in a module of its own
+under `apps/<app>/src/adapters/real/` (an `override.ts` that reads that one variable and, when it is set, builds the
+real adapter), which the registry loads with `import()` in simulated mode too and composes in place of the fake. Be
+honest about what that costs: you now have a second run-mode axis, so "simulated" no longer means "no network", and
+the registry loads code from `real/` in every mode. While it is set, the app breaks two of SSSB's rules on purpose:
+the app guide's "`pnpm dev` stays hermetic", and the app-owned recipe's one answer to "is this simulated?"
+(`docs/recipes/app-owned-adapter.md`, §6). For most proofs the real half of the contract test (§7) is the better
+place; the override must fail closed (set but unconfigured →
+`CutoverPendingError`, never a quiet fall back to the fake); tests and the static demo must never set it; and SSSB's
+fail-closed production guard knows nothing about it. Reach for it only for a deliberately-run proof against a real
+instance, never as a default, and write down in the file header why it exists.
 
 ## 6. Gotchas
 
@@ -212,37 +226,54 @@ backend's source rather than observed, it says so — your first cutover run is 
 
 ## Erasure: `deleteOwner(email)`
 
-A person's erasure (`docs/recipes/personal-data.md`, ADR-0016) has to tear down what this seam provisioned for them. Add one
-operation to the port, `deleteOwner(email): Promise<'done' | 'pending'>`, and call it from the app's `erase` hook
-(`apps/<app>/src/app-config/personal-data.ts`) for each of `context.subject.emails`:
+A person's erasure (`docs/recipes/personal-data.md`, ADR-0016) has to tear down what this seam provisioned for them. Add
+one operation to the port, `deleteOwner(email): Promise<'done' | 'pending'>`.
 
-```ts
-erase: async (context) => {
-    for (const email of context.subject.emails) {
-        if ((await workspace.deleteOwner(email)) === 'pending') return 'pending'
-    }
-    return 'done'
-},
-```
+The `erase` hook cannot call it itself. `apps/<app>/src/app-config/personal-data.ts` is bundled into client code (the
+policy is read in the browser, and the static demo imports it), and a hook is handed only SSSB's `db` and `storage`, so
+an `import()` of your registry there may pull its server-only graph into the client bundles, which nobody has measured
+yet (safeinsights/sssb#885 for a hook and a job handler under `next build`, safeinsights/sssb#884 for the static
+demo). So the work is split, around a tenant table of your app's that
+records who has an owner:
 
-`deleteOwner` runs the steps of gotcha 3, but answers `pending` where gotcha 3 polls to a deadline, and is **idempotent**, since every run of the erasure calls the hook again: it
-finds the owner by exact email (gotcha 4), lists their workspaces, posts a `delete` transition for each that is not already
-going, and answers `pending` while any is still there, or the user delete has not yet gone through. It answers `done` only
-when the owner is gone (a lookup that finds no account is `done`: a second run, or an account never made). It never
-polls to a deadline inside the hook: the erasure is resumed after a backoff, which is the wait. Name the cutover row
+- **`ensure` records the owner.** The route that provisions a workspace writes a row to `workspace_owners` (tenant,
+  user id, the address it joined on, `teardown_requested_at`, `torn_down_at`) inside its `withTenant`. A person with no
+  row was never provisioned, which is every seed person.
+- **The hook marks and waits.** Inside `context.db.withTenant(context.subject.tenantId, …)` it reads the person's
+  rows. None: it answers `done` at once. Otherwise it sets `teardown_requested_at` where it is empty and answers
+  `pending` until every row has `torn_down_at`; then it deletes the rows and answers `done`, and a later pass finds
+  none. Classify the table in the inventory under `covers` (the hook takes care of it).
+- **Your cron route works the queue.** SSSB's scheduler calls one route,
+  `apps/<app>/src/app/api/webhooks/cron/route.ts`, and `pnpm tick` calls the same one, so that is where the teardown
+  runs: keep the export a call to `withWebhookSecret` (`@sssb/kit/service-auth/webhook`), which is what passes SSSB's
+  machine-route gate, and inside it, after `scheduledTickResponse()`, import the registry, read each tenant's
+  requested rows (`allTenantIds` from `@sssb/kit/db/tenant-lookup`, then `withTenant`; the raw handle is banned), call
+  `deleteOwner` outside the transaction, and set `torn_down_at` where it answers `done`. It shares the tick's 30
+  seconds, so do a few rows per tick. A route whose body you change is yours to keep (the app guide's "Personal
+  data").
+
+`deleteOwner` runs the steps of gotcha 3, but answers `pending` where gotcha 3 polls to a deadline, and is
+**idempotent**, since every run calls it again: it finds the owner by exact email (gotcha 4), lists their workspaces,
+posts a `delete` transition for each that is not already going, and answers `pending` while any is still there, or the
+user delete has not yet gone through. It answers `done` only when the owner is gone (a lookup that finds no account is
+`done`: a second run, or an account never made). It never polls to a deadline: the next call is the wait.
+
+A Coder deployment's owners are deployment-wide and joined on the address (gotcha 4), while an erasure is a tenant's. On
+a deployment shared by several of your tenants, a person in two of them is one owner, and erasing them in one tears down
+their workspaces in both. Run a Coder deployment per tenant if that is not acceptable. Name the cutover row
 `workspace-erasure` in §8's table.
 
 ## 7. Testing
 
-Write the contract as one shared function over a `WorkspacePort`, the way
-`packages/kit/src/db/rls-proofs.ts` is one proof set run by both the pglite suite and
-`pnpm test:contract`. Put it at `packages/kit/src/ports/workspace-contract.ts` (cited by both suites),
-and cover: create then `status` (phase advances to `running`); `ensure` twice is idempotent and leaves
-parameters alone; `stop` then `ensure` resumes; a missing workspace is `gone`; an email-bound-to-another-
-username throws the typed conflict; `mintAccess` returns a token whose `expiresAt` honours the lifetime.
+Write the contract as one shared function over a `WorkspacePort`, the way SSSB's RLS proofs (`@sssb/kit/db/rls-proofs`)
+are one proof set run by both the pglite suite and `pnpm test:contract`. Put it at
+`apps/<app>/src/adapters/workspace-contract.ts`, imported by both suites and by nothing else, and cover: create then
+`status` (phase advances to `running`); `ensure` twice is idempotent and leaves parameters alone; `stop` then `ensure`
+resumes; a missing workspace is `gone`; an email-bound-to-another- username throws the typed conflict; `mintAccess`
+returns a token whose `expiresAt` honours the lifetime.
 
-- **Fake half** — a colocated unit test in `packages/kit/src/adapters/fake/`, in the `kit` vitest
-  project (`vitest.config.ts`), no credentials, runs in `pnpm verify`.
+- **Fake half** — a colocated unit test, `apps/<app>/src/adapters/fake/workspace.test.ts`, in your app's vitest
+  project, no credentials, runs in `pnpm verify`.
 - **Real half** — a test beside your app's contract suite in `apps/<app>/tests/contract/`, run by
   `pnpm test:contract`, which `pnpm verify` does not run. Skip it unless the config is present
   (`describe.skipIf(!process.env.<backend URL>)`) so CI stays green without credentials, and have it
@@ -255,10 +286,10 @@ username throws the typed conflict; `mintAccess` returns a token whose `expiresA
 Add to `docs/cutover-checklist.md`, copying the existing rows' format; the `workspace-backend` comment in
 `apps/<app>/config/params.ts` points here:
 
-| Status | Item                | What it is                                                                                         | What unlocks it                                 | Deferred verification                                                                                                                                                                                                  |
-| ------ | ------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ⬜     | `workspace-backend` | Coder deployment URL, admin token (name in `apps/<app>/config/params.ts`), template name/version   | you provision a Coder deployment and a template | A real `ensure` → `running` with the readiness gates observed; `mintAccess` token accepted for its owner's workspace and rejected after expiry; the shared contract suite green against the real adapter               |
-| ⬜     | `workspace-erasure` | Account deletion removes the owner and every workspace they own (only if you built that operation) | the row above, plus a throwaway owner to delete | Delete sequence run live: workspaces deleted and awaited (by `pending` and a later run, not a poll) before the user; 410 vs 404 observed on a finished delete; the user delete succeeds on the first try, not by retry |
+| Status | Item                | What it is                                                                                         | What unlocks it                                 | Deferred verification                                                                                                                                                                                                                       |
+| ------ | ------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ⬜     | `workspace-backend` | Coder deployment URL, admin token (name in `apps/<app>/config/params.ts`), template name/version   | you provision a Coder deployment and a template | A real `ensure` → `running` with the readiness gates observed; `mintAccess` token accepted for its owner's workspace and rejected after expiry; the shared contract suite green against the real adapter                                    |
+| ⬜     | `workspace-erasure` | Account deletion removes the owner and every workspace they own (only if you built that operation) | the row above, plus a throwaway owner to delete | Delete sequence run live: workspaces deleted and awaited (by `pending` and a later run of the queue's route, not a poll) before the user; 410 vs 404 observed on a finished delete; the user delete succeeds on the first try, not by retry |
 
 Secret values never enter the repo — only the secret-store entry name does, as with `mailgun.apiKeyName`.
 Until both rows close, the real adapter is authored but unverified and should carry the
