@@ -53,9 +53,57 @@ const SESSION_STARTS_KEPT = 1000
 /** Session id to its owner and start, for sessions read whole. Bounded: the oldest entry goes first. */
 const sessionStarts = new Map<string, { userId: string; createdAt: number }>()
 
-/** Forgets every session start read (tests). */
+/** How long a server leaves an account's record alone after a write to it failed: it stays refused meanwhile. */
+const WRITE_BACK_OFF_MS = 60_000
+
+/**
+ * Per account, until when a failed write is not tried again, so a write Clerk keeps refusing (a rate limit, metadata
+ * past its size limit) costs one Backend API call a minute rather than one a request. Bounded as `sessionStarts` is.
+ */
+const writeBackOff = new Map<string, number>()
+
+/** Thrown by `writeOnce` during a back-off: the failure it follows was already logged. */
+const BACKING_OFF = new Error('backing off after a failed write')
+
+/** Per account, the write this server has in flight and what it writes, so concurrent requests make it once. */
+const writesInFlight = new Map<string, { seenAt: number | null; done: Promise<void> }>()
+
+/** Forgets every session start read, every back-off and every write in flight (tests). */
 export function forgetSessionStarts(): void {
     sessionStarts.clear()
+    writeBackOff.clear()
+    writesInFlight.clear()
+}
+
+/**
+ * Writes `seenAt` (null clears) for `userId`, once at a time per account, and answers what was written, or throws when it
+ * was not. A write already in flight is joined, and its value is the one answered: both are moments after the app was
+ * set up, or both clears. While a failed write's back-off runs it throws without calling Clerk.
+ */
+async function writeOnce(userId: string, seenAt: number | null, deps: AuthenticatorSeenDeps): Promise<number | null> {
+    const inFlight = writesInFlight.get(userId)
+    if (inFlight && (inFlight.seenAt === null) === (seenAt === null)) {
+        await inFlight.done
+        return inFlight.seenAt
+    }
+    const until = writeBackOff.get(userId)
+    if (until !== undefined && deps.now() < until) throw BACKING_OFF
+    const done = deps.writeSeenAt(userId, seenAt)
+    writesInFlight.set(userId, { seenAt, done })
+    try {
+        await done
+        writeBackOff.delete(userId)
+        return seenAt
+    } catch (error) {
+        if (writeBackOff.size >= SESSION_STARTS_KEPT) {
+            const oldest = writeBackOff.keys().next().value
+            if (oldest !== undefined) writeBackOff.delete(oldest)
+        }
+        writeBackOff.set(userId, deps.now() + WRITE_BACK_OFF_MS)
+        throw error
+    } finally {
+        if (writesInFlight.get(userId)?.done === done) writesInFlight.delete(userId)
+    }
 }
 
 async function sessionStart(
@@ -102,8 +150,11 @@ export async function sessionPredatesAuthenticator(
         // The app is gone: forget it, so the next one is recorded when it is seen. A failure is retried on the next
         // read; nothing is refused meanwhile, since an account with no app has nothing for a step-up to accept.
         if (hasRecord(account.privateMetadata)) {
-            await deps.writeSeenAt(account.id, null).catch((error: unknown) => {
-                deps.warn(`SSSB auth: could not clear ${AUTHENTICATOR_SEEN_KEY} for ${account.id} (${describe(error)})`)
+            await writeOnce(account.id, null, deps).catch((error: unknown) => {
+                if (error !== BACKING_OFF)
+                    deps.warn(
+                        `SSSB auth: could not clear ${AUTHENTICATOR_SEEN_KEY} for ${account.id} (${describe(error)})`,
+                    )
             })
         }
         return undefined
@@ -116,10 +167,13 @@ export async function sessionPredatesAuthenticator(
             typeof updatedAt === 'number' && Number.isFinite(updatedAt) ? Math.ceil(updatedAt) : 0,
         )
         try {
-            await deps.writeSeenAt(account.id, seenAt)
+            seenAt = (await writeOnce(account.id, seenAt, deps)) ?? seenAt
         } catch (error) {
             // Unrecorded, a later read would record a later moment, so this session predates it either way.
-            deps.warn(`SSSB auth: could not record ${AUTHENTICATOR_SEEN_KEY} for ${account.id} (${describe(error)})`)
+            if (error !== BACKING_OFF)
+                deps.warn(
+                    `SSSB auth: could not record ${AUTHENTICATOR_SEEN_KEY} for ${account.id} (${describe(error)})`,
+                )
             return true
         }
     }

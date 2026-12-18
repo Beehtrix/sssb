@@ -141,6 +141,37 @@ describe('a session older than the authenticator app (safeinsights/sssb#806)', (
     })
 })
 
+describe('writes to the record', () => {
+    it('backs off for a minute after a failed write, refusing meanwhile without asking Clerk', async () => {
+        let now = NOW
+        const write = vi.fn(async () => Promise.reject(new Error('rate limited')))
+        const { d, warnings } = deps({ sess_1: { userId: 'user_1', createdAt: NOW + MINUTE } })
+        const failing = { ...d, now: () => now, writeSeenAt: write }
+        expect(await sessionPredatesAuthenticator(withApp(), 'sess_1', failing)).toBe(true)
+        expect(await sessionPredatesAuthenticator(withApp(), 'sess_1', failing)).toBe(true)
+        expect(write).toHaveBeenCalledTimes(1)
+        expect(warnings).toHaveLength(1)
+        now += MINUTE
+        expect(await sessionPredatesAuthenticator(withApp(), 'sess_1', failing)).toBe(true)
+        expect(write).toHaveBeenCalledTimes(2)
+    })
+
+    it('makes one write for requests that see the app at once, and each compares against the moment written', async () => {
+        let release: () => void = () => {}
+        const write = vi.fn(() => new Promise<void>((resolve) => (release = resolve)))
+        let now = NOW
+        const { d } = deps({ sess_1: { userId: 'user_1', createdAt: NOW + MINUTE / 2 } })
+        const racing = { ...d, now: () => now, writeSeenAt: write }
+        const first = sessionPredatesAuthenticator(withApp(), 'sess_1', racing)
+        now += MINUTE
+        const second = sessionPredatesAuthenticator(withApp(), 'sess_1', racing)
+        release()
+        // The second joined the first's write, of NOW, so a session begun after NOW passes in both.
+        expect(await Promise.all([first, second])).toEqual([false, false])
+        expect(write).toHaveBeenCalledTimes(1)
+    })
+})
+
 describe('recordedSeenAt', () => {
     it("reads the account's own key only, as a positive whole number of milliseconds", () => {
         expect(recordedSeenAt({ [AUTHENTICATOR_SEEN_KEY]: NOW })).toBe(NOW)
