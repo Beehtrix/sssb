@@ -4,6 +4,7 @@ import path from 'node:path'
 import { flags as appSimulatorFlags } from '@sssb/app-config/simulator'
 import type { AnalyticsPort } from '../../ports/analytics'
 import { writeJsonAtomicSync } from './atomic-write'
+import { tryReserveDemoWorldRoom } from './world-budget'
 import { recordLastPath } from './simulator'
 import { dataDir } from './data-dir'
 
@@ -54,7 +55,10 @@ export const fakeAnalytics: AnalyticsPort = {
             properties,
             distinctId,
         }
-        await appendFile(eventsFile(), `${JSON.stringify(captured)}\n`)
+        // A beacon never fails its page: a hosted demo whose world is full (./world-budget.ts) drops the event.
+        const line = `${JSON.stringify(captured)}\n`
+        if (!tryReserveDemoWorldRoom(Buffer.byteLength(line), 0)) return
+        await appendFile(eventsFile(), line)
         // Simulator continuity piggyback: a signed-in page_view is exactly "where this person
         // last was", so the fake adapter records it here — keeping the beacon route port-pure
         // instead of importing simulator internals from product code.

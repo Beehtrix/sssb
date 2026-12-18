@@ -17900,6 +17900,58 @@ with, while the server's locale layout re-themes on every request.
   previous shell and entry module. `packages/kit/src/demo-static/shell-theme.test.tsx` holds the signed-out and
   pending-factor themes and the props passed through, each seen red without its line.
 
+## A hosted demo's world has a size bound (2026-12-18, `feat/demo-world-budget`)
+
+safeinsights/sssb#829, the follow-up #203's review filed: a hosted demo (`DEMO_MODE=1`) is driven by anyone, and
+through `viewpoint` every write of the app is theirs, so the Simulator's own bounds (#203) left the app's writes able
+to fill the host's disk until a reset. Decided overnight without the maintainer, as the batch's brief allows.
+
+- **One bound over the world's live directories, the database's included** (`world-budget.ts` beside the fakes):
+  `DEMO_WORLD_MAX_BYTES` of disk (512 MiB by default) and 50,000 files. The directories are the ones a reset wipes
+  (`WORLD_DIRS`, now the one list `simulator-admin.ts` takes too, and a test fails a `dataDir` the list does not name),
+  never `snapshots/`, which a hosted demo neither saves nor deletes.
+    - Disk, not content: a file is counted by its allocated blocks and a directory as a block, and a write is charged
+      its bytes in whole blocks and one block more, because the independent review showed that a visitor making
+      empty uploads (a directory, a file and a sidecar each) would fill a disk and its inodes at a few hundred bytes of
+      counted content each. The file bound is for the inodes.
+    - Rejected: a cap per store (uploads, mail, rows), which would need a number for each and still leave the database
+      unbounded; and a scheduled reset, which bounds nothing within its period and resets a tour under a visitor.
+- **Counting is never the slow part of a request.** The first version walked the whole world every two seconds on
+  the request path, which the review measured at 1.6 to 2 s for 100,000 files, so a visitor's tiny files would stall
+  the server for everyone. Now the stores are walked once (on the first ask after a start or a reset, and that walk
+  stops past the file bound) and then charged write by write; only `pglite/`, whose files are as many as its tables and
+  indexes whatever a visitor writes, is walked again, at most every two seconds, with each database write charged its
+  values' bytes in between. A delete is not credited back: the count only overstates, until a reset.
+- **Charged before the write, credited back if it fails** (`reserveDemoWorldRoom`), so concurrent uploads cannot all
+  pass against one reading. The fake store (`put`, `copy`), the mail and SMS sends, the fake identity provider's
+  invitations, and the fake database's `INSERT`, `UPDATE` and `MERGE` (a Kysely plugin on its one instance) throw
+  `DemoWorldFullError`; `mapPortError` answers 507 `demo-world-full`, so both apps' routes answer it without a change of
+  theirs, and the Simulator's host does too. Reads and `DELETE` run: a full demo can still be browsed, and a reset
+  (which wipes and reseeds) empties it, the bound reading the fresh world at once.
+    - **The migrations and the seed are never refused** (`exemptFromDemoWorldBound`): the seed's upserts run on every
+      start, so without it a full world that restarted could not open at all, reads included (round 1's finding).
+    - Accepted: a write the database refuses is refused whatever it is, an erasure's or a tick's included, until a
+      reset; the reset removes every personal row anyway. The plugin reads a query's root: a write inside a `WITH`
+      under a `SELECT`, or raw SQL, is not seen, and none of the kit's or SSSB's apps' request paths writes that way.
+    - Accepted: the database's indexes, dead rows and write-ahead log are counted only at its next reading, so a burst
+      overshoots by those.
+    - **A refusal reads the stores again first**, at most once a minute (round 2's finding): the count only overstates,
+      since a delete is never credited back, and without this a long-lived demo's beacons alone would one day read as
+      full. An append to a file that exists (the analytics log) is charged its bytes, not a block. The same re-reading
+      counts a write a reset raced, which the fresh count had missed.
+    - Accepted, with keys only the server builds: a write that partly landed before it failed (a body without its
+      sidecar) is credited back in full, and a `copy` is charged its source's size as read before it is staged. Neither
+      is reachable where a visitor chooses no storage key, as in SSSB's apps.
+- **Observers drop rather than refuse**: a page view's analytics event and the Hooks tab's record of a delivery are
+  not written on a full world, and the request or delivery that made them stands.
+- **#891's LLM tab is not served on a hosted demo** (`GET llm` answers 404, the panel asks once and stops, as it does
+  for the ticker), and the fake llm adapter catches no request there. Reverses #891's "served on a hosted demo too", for
+  a reason that PR did not weigh: what a visitor types to an assistant is free text, more private than the app's own
+  mail the demo already shows, and a public demo's next visitor would read it. It also takes the catch store off a
+  hosted demo's disk.
+- **Not done:** nothing tells a visitor the world is full but the 507 and the server's log; a notice in the panel is
+  safeinsights/sssb#903.
+
 ## A generated workspace's secret scan proves its allowlist: `sssb check-gitleaks` (2026-12-18, `feat/generated-secret-scan-probe`)
 
 safeinsights/sssb#827: SSSB's own `secret-scan` job held `.gitleaks.toml` to a closed shape and probed it with
@@ -18082,6 +18134,43 @@ reconcile now reads which pair holds each derived id and skips a pair that holds
 pair takes a fresh one. `keepGoing` may be async, the seam a contract test uses to pause one reconcile between its
 listing and its insert while the other commits, so the race is proved every run, not when the scheduler happens to
 interleave the two.
+## A package whose dist/ is committed, or unbuilt by fenced source, fails the check, and an unfenced member gets one line (2026-12-18, `fix/package-fences-dist`)
+
+safeinsights/sssb#837, from the whole-branch review of `int-p2-security`: the package preset ignores a package's root
+`dist/` and `coverage/`, so a package shipped as a committed `dist/` (its `main` there, no source) was loaded by apps
+with no fence over it, while the guide said every file of a package is held. And `--packages` on a member outside
+`packages/` printed a line per file and rule, with a hint that hard-coded `packages/*`.
+
+- **Fail, don't lint `dist/`, and read the directory, not the manifest.** `checkPackageFences` fails a package whose
+  root `dist/` holds code (not `.d.ts`) that git tracks, a committed build whatever source sits beside it, or, where git
+  tracks none of it (or the workspace is no repository yet), code with no module of the package's own the `process.env`
+  fence reads (tests, root tool configs and type declarations are not source), so that nothing fenced can have built
+  it. The first version read the manifest's entries (`main`, `exports`); the review showed an extensionless `main`
+  (`./dist`), a package with no `main`, an object `browser` and a path under the package's name (`@acme/v/dist/x.js`)
+  all reaching `dist/` past it, and an ordinary `scripts/build.mjs` counting as the source behind a committed build. The
+  directory and git close both. Rejected: linting `dist/` (compiled or vendored code full of patterns the fences flag
+  for reasons its source never had), and matching each built file to a source file by name (a bundler's output need not
+  share its input's names). A `dist/` built out of git from fenced source passes, as #820 decided for another package's
+  `dist/` reached by name; the residual (an uncommitted `dist/` that does not match its source, or a decoy source file
+  beside one in a workspace with no git) is the same.
+- **One line for a member no fence holds in.** The engine tells the problems that only say the preset is not composed
+  over a file (ignored, a fence not enabled, a probe ignored or unreported) apart from the rest, as `notComposed`, and
+  says `unfenced` when no fence holds on any file. The command then prints one line, the `configs.package` block with the
+  member's own directory as `root` (never a glob the member may not be in), or `sssb.unfencedPackages`, and only the
+  other problems. The engine classifies rather than the command matching message text, since the two are different
+  packages and could be at different versions.
+- **Round 2** (Opus) found the directory rule's edges, all fixed in one pass: `.d.mts` and `.d.cts` are declarations
+  too (a narrowing in round 1's fix); `coverage/` is read as `dist/` is, since the preset ignores both; an output
+  directory that is a symbolic link fails (git lists the link, not what it points at), and so does one git tracks as a
+  submodule; a git failure other than "not a git repository" (git missing, a `safe.directory` refusal) fails the check
+  rather than passing a committed build; names are compared in NFC (macOS writes NFD, git lists NFC); and the printed
+  block's `root` escapes a newline as well as quotes.
+- **The summary** says the root does not compose the preset over the member or switches every fence off there (both
+  read the same), and writes the block's `root` as a JavaScript string whatever the directory is named.
+- **Review** (one Opus round): two MEDIUMs in the original work (the manifest-reading gaps above), one LOW (a `.d.mts`
+  entry), all closed by the directory rule; the summary's wording and quoting from its deferred prose.
+- Seen red: removing the output check fails the unbuilt-`dist/` cases (the engine's and the CLI's); ignoring what git
+  tracks fails the committed-`dist/` case; reporting an unfenced member line by line fails the one-line case.
 
 ## The generated app shows its bell, through kit handlers and a kit hook (2026-12-18, `feat/notification-handlers-565`)
 
