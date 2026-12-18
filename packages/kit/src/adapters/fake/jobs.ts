@@ -2,6 +2,7 @@ import { jobHandlers, serviceManagedOrgSlugs } from '@sssb/app-config/jobs'
 import { isJobKind, type JobStatus } from '../../core/jobs'
 import { type JobTimelineEntry, loadTimelines, toIso } from '../../db/jobs'
 import { runJobInProcess } from '../../jobs/run-in-process'
+import { authInTenant } from '../../server-lib/auth-in-tenant'
 import { NotFoundError } from '../../ports/errors'
 import type { JobsPort, SubmittedJob } from '../../ports/jobs'
 import { jobCompletionToken } from '../../service-auth/job-completion'
@@ -271,7 +272,7 @@ export async function produceJobArtifact(
             storage: fakeStorage,
             email: fakeEmail,
             llm: fakeLlm,
-            auth: simulatedAuth(),
+            auth: authInTenant(simulatedAuth(), { tenantId: row.tenant_id }),
             resolveLocale: personLocale,
             tenantId: row.tenant_id,
             orgId: row.org_id,

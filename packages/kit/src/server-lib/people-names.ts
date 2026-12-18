@@ -91,7 +91,7 @@ export async function loadPeopleNames(
     if (!row || wanted.length === 0) return { orgId: row?.id ?? '', people: new Map() }
 
     const readers: PeopleDirectoryReader[] = []
-    if (!fixed) readers.push(currentMembers(await deps.auth.listMembers(user.orgSlug)))
+    if (!fixed) readers.push(currentMembers(await deps.auth.listMembers(user.orgSlug, { tenantId: row.tenantId })))
     // Under a fixed org source the directory and the app's people are read only for a caller the app authorized.
     if (!fixed || byApp) {
         // Under the provider's organizations a team is placed only through its binding: an unbound one has no directory.
