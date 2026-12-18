@@ -125,19 +125,30 @@ import { ERASURE_REPLAY_ACTOR, type ErasureLogVerdicts, recordReplayEvent } from
  * BOUNDED AND FAIR as the tick's drains are (../db/drain-budget.ts): each tenant's log is listed (one list call, then one
  * query per `LOGGED_REQUESTS_CHUNK` ids for which are current), its stale entries are queued (shuffled, then bounded),
  * and they run one tenant's in turn until `maxItems` or the deadline. A tenant whose listing fails counts as `failed` and
- * is listed again next tick. A tenant's values are read (in pages, `CANDIDATES_PAGE`) and hashed at most once per
- * replay (the tick's, or an export run's of its tenant), when it has a stale entry, each (table, column) once for the
- * ids and the addresses it may hold. The listing grows with every erasure ever logged, restore or not. The deadline is
- * checked between tenants and between entries, within a tenant's listing after the store's list call and before each
- * query for which entries are current, and within the read of a tenant's values before each page: past it, that
- * tenant's listing or read stops, nothing more of it is replayed (an entry whose values were being read is left stale,
- * never taken for "nothing matched", and counts as `deferred`), and it is not clean. No query, and no store's list
- * call, is cut short (safeinsights/sssb#101, C-H2).
+ * is listed again next tick. The listing grows with every erasure ever logged, restore or not.
+ *
+ * PROGRESS ACROSS TICKS (safeinsights/sssb#401). Before a tenant's entries can run, every value of the tenant that could
+ * name a person (the framework's person columns, the request table's own, and each inventory entry's `match` columns)
+ * must be read and hashed under the log's key, and in a large tenant that takes more than one tick's window. So the
+ * replay keeps its progress in the database (migration 0034, `prepareTenant`): each stale entry it has read from the
+ * store and verified (a target), the scan's position, and what the scan has matched to each target, sealed under a key
+ * derived from the log's (`sealReplayValue`), so nothing in it is a person's id or address in the clear. Each tick goes
+ * on from there: it reads the stale entries it does not hold yet (eight at a time), then advances the scan, in one
+ * transaction with the scan's row locked, until it is done or the deadline passes; only then are the tenant's entries
+ * run, each with what the scan matched, and each one replayed loses its target (the scan goes with the tenant's last).
+ * A target added while a scan is under way starts the scan again, since what it read was not matched against it.
+ * Progress that does not open under the key (it changed) is deleted, and the scan starts again. The scan reads each
+ * table with an `id` column by its id, every person column of the table in one pass, so a table is read in time linear
+ * in its rows (`PersonRead`, ../db/personal-data-replay.ts). The deadline is checked between tenants and between
+ * entries, within a tenant's listing after the store's list call and before each query for which entries are current,
+ * before each batch of entries read from the store, and within the scan before each page but its first: past it, that
+ * tenant's entries do not run (they count as `deferred`), and it is not clean. No query, and no store's call, is cut
+ * short (safeinsights/sssb#101, C-H2), and each tick's scan reads at least one page, so a scan always finishes.
  *
  * THE TICK'S VERDICTS. Given the tick's verdicts (`ErasureLogVerdicts`, ./personal-data.ts), the replay records each
  * tenant it found clean (listed, every stale entry replayed) and each where a listing or an entry failed, so the tick's
  * export runs there neither list the log again nor try what just failed. A tenant it did not finish (its bound, its
- * deadline) gets no verdict: the first export run there replays the rest itself.
+ * deadline) gets no verdict: the first export run there replays the rest itself, going on from the same progress.
  */
 
 /** Who the replay is, as a request's `requested_by` and its events' actor (./personal-data.ts, where the run reads it). */
