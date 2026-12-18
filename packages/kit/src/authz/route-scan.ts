@@ -2130,6 +2130,8 @@ class Reach {
     private readonly wrapperHanded = new Set<ts.Node>()
     /** Those of them `withServiceCaller` is handed: its parameter's `actor` is the machine it verified. */
     private readonly serviceHanded = new Set<ts.Node>()
+    /** Whether the file calls the global `eval` directly (`hasDirectEval`), once read. */
+    private directEval: boolean | undefined
     /**
      * A parameter of a function of this file the walk is in, called directly: undefined when the call handed it an
      * actor the handler resolved, else why not (`actorRefusal`). Set for the call's walk, then restored.
@@ -2217,7 +2219,7 @@ class Reach {
         const service = isKitServiceCaller(this.src, call.expression, this.sameModule)
         const handedTo = (fn: ts.FunctionLikeDeclaration, written: ts.Expression): void => {
             this.wrapperHanded.add(fn)
-            if (service && this.onlyServiceHanded(written)) this.serviceHanded.add(fn)
+            if (service && this.onlyServiceHanded(fn, written)) this.serviceHanded.add(fn)
             this.invoke(fn, own)
         }
         for (const argument of service ? call.arguments.slice(0, 1) : call.arguments) {
@@ -2232,33 +2234,86 @@ class Reach {
     }
 
     /**
-     * Whether the function written as `written`, the first argument of SSSB's `withServiceCaller`, reaches nothing else
-     * in this file (safeinsights/sssb#942): only then is its `actor` the one the kit's wrapper verified. A function
-     * literal written there has no other reference. A function named there is trusted only when every reference to its
-     * name in the file is likewise the first argument of a call to SSSB's `withServiceCaller` (through parentheses or a
-     * type assertion), so no wrapper of the app's own, no alias, object, array, `.bind`, ternary, spread or function
-     * of the file that calls it can hand it a context of its own.
+     * Whether the function `fn`, written as `written`, the first argument of SSSB's `withServiceCaller`, can be called by
+     * nothing else (safeinsights/sssb#942): only then is its `actor` the one the kit's wrapper verified. Refused:
+     * - a file with a direct `eval`, which can reach any name unseen;
+     * - a named function expression whose body names itself, which can call itself with a context of its own;
+     * - a function named there that is exported (an export keyword, `export { … }`, `export default`), which any
+     *   module, the route's own by a self-import included, can call;
+     * - a function named there with any other reference in the file (in an expression: a type is erased) than the
+     *   first argument of a call to SSSB's `withServiceCaller`, through parentheses or a type assertion: an alias, an
+     *   object, an array, `.bind`, a ternary, a spread, a wrapper of the app's own or a function of the file.
+     * A function literal written in place has no other reference.
      */
-    private onlyServiceHanded(written: ts.Expression): boolean {
+    private onlyServiceHanded(fn: ts.FunctionLikeDeclaration, written: ts.Expression): boolean {
+        if (this.hasDirectEval()) return false
+        if (ts.isFunctionExpression(fn) && fn.name !== undefined && fn.body !== undefined) {
+            const self = this.src.checker.getSymbolAtLocation(fn.name)
+            if (self === undefined || this.referenced(fn.body, self, () => false)) return false
+        }
         if (isFunctionLiteral(written)) return true
         if (!ts.isIdentifier(written)) return false
         const symbol = this.src.checker.getSymbolAtLocation(written)
         if (symbol === undefined) return false
+        const exported = (symbol.declarations ?? []).some(
+            (d) => (ts.getCombinedModifierFlags(d) & (ts.ModifierFlags.Export | ts.ModifierFlags.Default)) !== 0,
+        )
+        if (exported) return false
+        return !this.referenced(this.src.sf, symbol, (node) => this.isServiceCallerArgument(node))
+    }
+
+    /**
+     * Whether an expression under `root` refers to `symbol` other than where `allowed` says (a declaration's own name
+     * never counts, nor a type, which is erased), or an export specifier names it.
+     */
+    private referenced(root: ts.Node, symbol: ts.Symbol, allowed: (node: ts.Identifier) => boolean): boolean {
+        const checker = this.src.checker
         const declared = new Set<ts.Node>((symbol.declarations ?? []).map((d) => ts.getNameOfDeclaration(d) ?? d))
-        let only = true
+        let found = false
         const visit = (node: ts.Node): void => {
-            if (!only) return
-            if (ts.isIdentifier(node) && !declared.has(node)) {
+            if (found || ts.isTypeNode(node)) return
+            if (ts.isExportSpecifier(node) && checker.getExportSpecifierLocalTargetSymbol(node) === symbol) {
+                found = true
+                return
+            }
+            if (ts.isIdentifier(node) && !declared.has(node) && !ts.isPartOfTypeNode(node)) {
                 const parent = node.parent
                 const refers = ts.isShorthandPropertyAssignment(parent)
-                    ? this.src.checker.getShorthandAssignmentValueSymbol(parent) === symbol
-                    : this.src.checker.getSymbolAtLocation(node) === symbol
-                if (refers && !this.isServiceCallerArgument(node)) only = false
+                    ? checker.getShorthandAssignmentValueSymbol(parent) === symbol
+                    : checker.getSymbolAtLocation(node) === symbol
+                if (refers && !allowed(node)) {
+                    found = true
+                    return
+                }
             }
             ts.forEachChild(node, visit)
         }
-        visit(this.src.sf)
-        return only
+        visit(root)
+        return found
+    }
+
+    /** Whether the file calls the global `eval` directly, which reads the file's bindings by a name in a string. */
+    private hasDirectEval(): boolean {
+        if (this.directEval === undefined) {
+            let found = false
+            const visit = (node: ts.Node): void => {
+                if (found) return
+                if (
+                    ts.isCallExpression(node) &&
+                    ts.isIdentifier(unwrap(node.expression)) &&
+                    (unwrap(node.expression) as ts.Identifier).text === 'eval' &&
+                    // The global's (declared in TypeScript's lib), not a binding of this file's named `eval`.
+                    declarationOf(this.src, unwrap(node.expression) as ts.Identifier)?.getSourceFile() !== this.src.sf
+                ) {
+                    found = true
+                    return
+                }
+                ts.forEachChild(node, visit)
+            }
+            visit(this.src.sf)
+            this.directEval = found
+        }
+        return this.directEval
     }
 
     /** Whether `node`, through parentheses or a type assertion, is the first argument of SSSB's `withServiceCaller`. */

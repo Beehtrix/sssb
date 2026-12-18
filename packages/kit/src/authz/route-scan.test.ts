@@ -5265,16 +5265,34 @@ describe('whose actor an authorize call is handed', () => {
             ['', 'appWrap(withServiceCaller(h), ...[h])'],
             ['', 'appWrap(withServiceCaller(h), async (c: never) => h(c))'],
             ['appWrap.register(h)\n', 'withServiceCaller(h)'],
+            // Exported: any module can call it, the route's own through a self-import.
+            ['export { h }\n', 'withServiceCaller(h)'],
+            ["export { h }\nimport * as me from './route'\n", 'appWrap(withServiceCaller(h), me.h)'],
+            ['export default h\n', 'withServiceCaller(h)'],
+            // Direct `eval` reads a name unseen.
+            ['', "appWrap(withServiceCaller(h), () => eval('h'))"],
         ]) {
             expectVerdicts(verdicts({ 'route.ts': `${prelude}${before}export const POST = ${call}\n` }), {
                 POST: 'open',
             })
+        }
+        // Exported by its declaration, or a named function expression that calls itself with a context of its own.
+        const job = "authorize(actor, 'update', { type: 'Job', orgId: 'depot' }); return new Response()"
+        for (const source of [
+            `${KIT}import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'\nexport async function h({ actor }: never) { ${job} }\nexport const POST = withServiceCaller(h)\n`,
+            `${KIT}import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'\nexport const POST = withServiceCaller(async function self({ actor, request }: any): Promise<Response> { if (request) return self({ actor: await request.json(), request: null }); ${job} })\n`,
+            `${KIT}import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'\nconst h = async function self({ actor, request }: any): Promise<Response> { if (request) return self({ actor: await request.json(), request: null }); ${job} }\nexport const POST = withServiceCaller(h)\n`,
+        ]) {
+            expectVerdicts(verdicts({ 'route.ts': source }), { POST: 'open' })
         }
         // The kit's alone, named or written in place, and named in two of its calls: the actor it verified.
         for (const [after, call] of [
             ['', 'withServiceCaller(h)'],
             ['', 'withServiceCaller((h as never))'],
             ['export const PUT = withServiceCaller(h)\n', 'withServiceCaller(h)'],
+            // A type names it only to be erased.
+            ['type H = typeof h\n', 'withServiceCaller(h as H)'],
+            ['', 'withServiceCaller(h satisfies typeof h)'],
             [
                 '',
                 "withServiceCaller(async ({ actor }: never) => { authorize(actor, 'update', { type: 'Job', orgId: 'depot' }); return new Response() })",
