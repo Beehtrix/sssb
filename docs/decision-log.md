@@ -17056,6 +17056,7 @@ could name different days.
   the app's copy the reader is safeinsights/sssb#826.
 - **Changeset:** Kind and Action `none`, a `patch`: no adopter has to do anything, and the two payload fields' new shape
   is named in it for an app that reads them.
+
 ## The auth port reads an org slug in the caller's tenant (2026-12-17, `fix/multi-tenant-slugs`)
 
 safeinsights/sssb#802. Under a multi tenancy the configured auth port found an org's row by slug in every tenant, and a
