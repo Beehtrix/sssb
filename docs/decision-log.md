@@ -17927,6 +17927,7 @@ resolves, and nothing noticed until an audit list rendered the bare verb.
 - Seen red: a flat `ticket.created` in the showcase's `es` catalog, and a template literal member in the fixture's
   `AppAuditAction`, each failed their app's run; both apps and the fixture pass as they stand (their verbs are labelled
   nested). About 0.3 to 0.4 s per app for the TypeScript program.
+
 ## Personal data's provider operations act only on the tenant's bound orgs (2026-12-18, `fix/personal-data-twin-slugs`)
 
 safeinsights/sssb#839, found in review of #802. An erasure handed the provider the tenant's org slugs as they were:
