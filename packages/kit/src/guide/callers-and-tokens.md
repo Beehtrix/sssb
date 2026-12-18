@@ -18,11 +18,18 @@ Read this before accepting a personal API token, a service key, a machine upload
   `headers()` inside itself passes the check unseen, which is the shape this rule replaces. A login trade (a route that
   turns a one-time code a signed-in person approved into a token) acts as nobody: name it in `authz-exemptions.mjs`
   with a `calls` gate on the function that redeems the code.
+- A `service/` route, one a machine calls with a service key, is a call to SSSB's
+  `withServiceCaller` (`@sssb/kit/server-lib/service-caller`):
+  `export const POST = withServiceCaller(async ({ actor, identity }) => { authorize(actor, …); … }, options)`. It
+  verifies the caller (every failure the same 401), hands the handler the verified `identity` and the machine `actor`
+  built from it, which the handler authorizes, and answers a refused state-machine hop (409) and the port errors as
+  HTTP. The conformance suite's `authz-mutations` check knows it by the file it resolves to, as it knows `authorize`: a
+  wrapper of your own under the same name is not the gate a `service/` route needs, and its `actor` is no caller.
 - A service key's token must name the app in `aud`. Only a counterparty that cannot be changed is let off: an operator
   sets `no_audience_reason` on that one row of `service_keys`, saying who and why, and its tokens may then leave `aud`
   out, for at most five minutes each, on a route that admits them. A route admits them by passing
-  `{ allowNoAudience: true }` as `verifyServiceCaller`'s options (`@sssb/kit/service-auth/verify`), which the wrapper
-  that verifies a `service/` route's caller takes from the route and hands on: `withServiceCaller(handler, options)`.
+  `{ allowNoAudience: true }` as `verifyServiceCaller`'s options (`@sssb/kit/service-auth/verify`), which
+  `withServiceCaller` takes as its second argument and hands on: `withServiceCaller(handler, options)`.
   Every other route refuses such a token with the same 401 as any other failure, so a named key reaches only the routes
   that pass the option: pass it on the routes that counterparty calls, and on no other. Never set the reason for a
   caller you can change, nor on a key the counterparty also signs with for another service: whoever it sends such a

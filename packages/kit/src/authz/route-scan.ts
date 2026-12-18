@@ -146,7 +146,8 @@ import { parentDomainProblem } from '../server-lib/cross-site'
  *   verifies the token in the request it is handed, or reads the session, so the request it is handed is not judged; its
  *   verifier must be a name imported from another module or a namespace import's member, and it is called directly
  *   (not through `.call`, `.apply` or `.bind`) with no spread argument (`personCallerRefusal`);
- * - the `actor` or `identity` of the function `withServiceCaller` is handed in a route, destructured as a plain field
+ * - the `actor` or `identity` of the function SSSB's `withServiceCaller` is handed in a route (`SERVICE_CALLER`, by the
+ *   file its import resolves to, never a wrapper of the app's own under that name: safeinsights/sssb#942), destructured as a plain field
  *   (`withServiceCaller(async ({ actor }) => …)`) or read off a whole parameter (`ctx.actor`), neither reassigned:
  *   the wrapper builds them from the key it verified, and is trusted as the gate `service/` requires is. Its `request`
  *   and `params`, and any other wrapper's parameters, are refused: a wrapper may hand on the request;
@@ -1341,6 +1342,19 @@ class RootScanner {
      * the file system's own spelling (`canonicalPath`), so an app directory written in another case, or a drive letter
      * in another case, does not turn a linked kit's handler red.
      */
+    /**
+     * The name a wrapper call's gate is matched against (`gateName`), but for `withServiceCaller`: SSSB's, pinned to
+     * its file (`isKitServiceCaller`), under any local name, and never a wrapper of the app's own that takes its name
+     * (safeinsights/sssb#942), which matches no gate.
+     */
+    private wrapperName(src: Source, callee: ts.Expression): string | null {
+        if (isKitServiceCaller(src, callee, (s, specifier, spelled) => this.sameModule(s, specifier, spelled))) {
+            return SERVICE_CALLER.name
+        }
+        const name = gateName(src, callee)
+        return name === undefined || name === SERVICE_CALLER.name ? null : name
+    }
+
     sameModule(from: Source, specifier: string, spelled: string): boolean {
         const target = this.kitFileOf(spelled)
         if (target === undefined) return false
@@ -1879,7 +1893,7 @@ class RootScanner {
         return {
             reachesAuthorize: reach.authorize,
             actorRefusals: [...reach.actorRefusals],
-            wrappedBy: gateName(node.src, node.call.expression) ?? null,
+            wrappedBy: this.wrapperName(node.src, node.call.expression),
             calls: reach.calls,
             opensWithSimulated404: false,
             // A wrapper's result (`export const POST = withX(…)`) is not a shape the guard rule reads: the request the
@@ -2200,7 +2214,7 @@ class Reach {
      */
     wrapped(call: ts.CallExpression, outcome: Outcome = HANDLER_OUTCOME): void {
         const own = this.isSameFile(call.expression) ? NEVER : outcome
-        const service = gateName(this.src, call.expression) === 'withServiceCaller'
+        const service = isKitServiceCaller(this.src, call.expression, this.sameModule)
         const handedTo = (fn: ts.FunctionLikeDeclaration): void => {
             this.wrapperHanded.add(fn)
             if (service) this.serviceHanded.add(fn)
@@ -3207,6 +3221,33 @@ const SESSION_METHODS: ReadonlySet<string> = new Set(['requireUser', 'getCurrent
  */
 const PERSON_CALLER = { module: '@sssb/kit/server-lib/person-caller', name: 'requirePersonCaller' } as const
 
+/**
+ * SSSB's wrapper of a service route (`@sssb/kit/server-lib/service-caller`), which verifies the machine caller and
+ * builds the actor it hands its function (safeinsights/sssb#942). Pinned to its module, as `authorize` is: the
+ * `service/` gate, and the trust in the `actor` it hands, hold only for a call to it, under any local name or through
+ * a namespace import of its module. A wrapper of the app's own under the same name is any other wrapper.
+ */
+const SERVICE_CALLER = { module: '@sssb/kit/server-lib/service-caller', name: 'withServiceCaller' } as const
+
+/** Whether `callee` is SSSB's `withServiceCaller` (SERVICE_CALLER), by the file its import resolves to. */
+function isKitServiceCaller(
+    src: Source,
+    callee: ts.Expression,
+    sameModule: (src: Source, specifier: string, spelled: string) => boolean,
+): boolean {
+    const e = unwrap(callee)
+    let imported: ValueImport | undefined
+    if (ts.isIdentifier(e)) {
+        imported = valueImportOf(declarationOf(src, e))
+        if (imported?.kind !== 'named' || imported.name !== SERVICE_CALLER.name) return false
+    } else if (ts.isPropertyAccessExpression(e) && ts.isIdentifier(unwrap(e.expression))) {
+        if (e.name.text !== SERVICE_CALLER.name) return false
+        imported = valueImportOf(declarationOf(src, unwrap(e.expression) as ts.Identifier))
+        if (imported?.kind !== 'namespace') return false
+    } else return false
+    return sameModule(src, imported.module, SERVICE_CALLER.module)
+}
+
 /** What every refusal of a session's org says (`orgRefusal`), and what `actorNote` knows one by. */
 const ORG_REFUSAL = 'which the request, the client or an enclosing function supplied, not the session'
 
@@ -3783,7 +3824,8 @@ function valueImportOf(decl: ts.Declaration | undefined): ValueImport | undefine
  * counts under its local one.
  *
  * WHICH module exports the name is not checked: an app may re-export SSSB's `isSimulated` from its own module, and
- * the wrappers are the app's. So a module that exports a fake under the real name passes. The scan catches a
+ * the webhook wrappers are the app's. `withServiceCaller` is the exception, pinned to SSSB's file (`wrapperName`,
+ * `isKitServiceCaller`). So a module that exports a fake under the real name passes. The scan catches a
  * route that lost its gate; it does not stand against one written to fool it (ADR-0012).
  */
 function gateName(src: Source, callee: ts.Expression): string | undefined {

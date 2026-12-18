@@ -5,7 +5,7 @@ import { jobForOrg, recordJobStatus } from '@sssb/kit/db/jobs'
 import { machineUploadsPrefix } from '@sssb/kit/server-lib/machine-upload'
 import { JOB_ARTIFACT } from '@/domain/job-artifacts'
 import { readJsonObject, requireUuidParam } from '../../../../respond'
-import { withServiceCaller } from '../../../respond'
+import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'
 
 const isOptionalString = (value: unknown): value is string | undefined =>
     value === undefined || typeof value === 'string'

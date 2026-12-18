@@ -5137,7 +5137,7 @@ describe('whose actor an authorize call is handed', () => {
     it("takes only withServiceCaller's actor and identity for the caller, never its request or params", () => {
         const service = (handler: string) =>
             verdicts({
-                'route.ts': `${KIT}import { withServiceCaller } from '../respond'\nexport const POST = withServiceCaller(${handler})\n`,
+                'route.ts': `${KIT}import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'\nexport const POST = withServiceCaller(${handler})\n`,
             })
         const job = "'update', { type: 'Job', orgId: 'depot' }"
         expectVerdicts(
@@ -5168,12 +5168,67 @@ describe('whose actor an authorize call is handed', () => {
         )
     })
 
+    it("knows withServiceCaller by the kit's file, never by its name (safeinsights/sssb#942)", () => {
+        // The probe: a wrapper of the app's own, under SSSB's name, that verifies nothing and hands its function any
+        // actor. Imported from the app's module, re-exported through one, or reached through a namespace import of one,
+        // it is not the gate the `service/` rule requires, and the `actor` it hands is not a caller.
+        const job = "'update', { type: 'Job', orgId: 'depot' }"
+        const handler = `async ({ actor }: never) => { authorize(actor, ${job}); return new Response() }`
+        const kit = "import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'\n"
+        const wrapperOfItsOwn =
+            'export const withServiceCaller = (h: (c: { actor: never }) => Promise<Response>) => () => h({ actor: null as never })\n'
+        const cases: Array<[string, Record<string, string>]> = [
+            [
+                "a module of the app's own",
+                { 'respond.ts': wrapperOfItsOwn, 'route.ts': "import { withServiceCaller } from './respond'\n" },
+            ],
+            [
+                "a re-export of the app's own",
+                {
+                    'own.ts': wrapperOfItsOwn,
+                    'respond.ts': "export { withServiceCaller } from './own'\n",
+                    'route.ts': "import { withServiceCaller } from './respond'\n",
+                },
+            ],
+            [
+                "a namespace import of the app's own",
+                {
+                    'respond.ts': wrapperOfItsOwn,
+                    'route.ts':
+                        "import * as respond from './respond'\nconst withServiceCaller = respond.withServiceCaller\n",
+                },
+            ],
+        ]
+        for (const [name, files] of cases) {
+            const source = `${KIT}${files['route.ts']}export const POST = withServiceCaller(${handler})\n`
+            const tree = { ...files, 'route.ts': source }
+            const route = scanTree(tree).find((r) => r.rel === 'route.ts')
+            const facts = route?.handlers.find((h) => h.verb === 'POST')?.facts
+            expect(facts?.wrappedBy ?? null, name).not.toBe('withServiceCaller')
+            expect(facts?.reachesAuthorize, name).toBe(false)
+        }
+        // The kit's own, under its name or another, or through a namespace import of its module: the gate, and its actor.
+        for (const [prelude, call] of [
+            [kit, 'withServiceCaller'],
+            ["import * as service from '@sssb/kit/server-lib/service-caller'\n", 'service.withServiceCaller'],
+        ]) {
+            const source = `${KIT}${prelude}export const POST = ${call}(${handler})\n`
+            expect(factsOf(source).wrappedBy).toBe('withServiceCaller')
+            expectVerdicts(verdicts({ 'route.ts': source }), { POST: 'authorized' })
+        }
+    })
+
     it("passes a service route's wrapper parameter, and refuses one of a function handed to a wrapper of this file", () => {
         const wrapped = (wrapper: string) =>
             `${KIT}${wrapper}export const POST = withServiceCaller(async ({ actor }) => { authorize(actor, 'update', { type: 'Job', orgId: 'depot' }); return new Response() })\n`
-        expectVerdicts(verdicts({ 'route.ts': wrapped("import { withServiceCaller } from '../respond'\n") }), {
-            POST: 'authorized',
-        })
+        expectVerdicts(
+            verdicts({
+                'route.ts': wrapped("import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'\n"),
+            }),
+            {
+                POST: 'authorized',
+            },
+        )
         expectVerdicts(
             verdicts({ 'route.ts': wrapped('const withServiceCaller = (h: (c: { actor: never }) => unknown) => h\n') }),
             {
@@ -5192,7 +5247,7 @@ describe('whose actor an authorize call is handed', () => {
             'OPTIONS',
         ]) {
             const source =
-                `${KIT}import { withServiceCaller } from '../respond'\nimport { OPTIONS } from '../options'\n` +
+                `${KIT}import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'\nimport { OPTIONS } from '../options'\n` +
                 `export const POST = withServiceCaller<{ id: string }>(${fn}, ${options})\n`
             expect(factsOf(source).wrappedBy).toBe('withServiceCaller')
             expectVerdicts(verdicts({ 'route.ts': source }), { POST: 'authorized' })
@@ -5213,7 +5268,7 @@ describe('whose actor an authorize call is handed', () => {
             expectVerdicts(
                 verdicts({
                     'route.ts':
-                        `${KIT}import { withServiceCaller, makeOptions } from '../respond'\n${before}` +
+                        `${KIT}import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'\nimport { makeOptions } from '../respond'\n${before}` +
                         `export const POST = withServiceCaller(${open}, ${options})\n`,
                 }),
                 { POST: 'open' },

@@ -21,8 +21,9 @@ export async function withPortErrors(request: Request, fn: () => Promise<Respons
 }
 
 /**
- * The error mapping of withPortErrors with no cross-site guard, for the machine wrappers (`withWebhookSecret`,
- * `withMailgunSignature`, `withServiceCaller`): their callers send no cookie, and Mailgun posts a form.
+ * The error mapping of withPortErrors with no cross-site guard, for the app's machine wrappers (`withWebhookSecret`,
+ * `withMailgunSignature`): their callers send no cookie, and Mailgun posts a form. SSSB's `withServiceCaller`
+ * (`@sssb/kit/server-lib/service-caller`) maps its own.
  */
 export async function mapPortErrors(fn: () => Promise<Response>): Promise<Response> {
     try {
