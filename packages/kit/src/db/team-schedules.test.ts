@@ -263,6 +263,65 @@ describe('the reconcile is bounded and cannot fail the tick', () => {
         expect((await schedulesOf('sweep-dockets')).map((row) => row.org)).toContain('fixture-out-of-time')
     })
 
+    test('the database being unavailable during a reconcile still stops the tick, and is thrown', async () => {
+        const { runDueSchedules } = await import('./schedules')
+        const { fakeDb } = await import('../adapters/fake/db')
+        const { DatabaseUnavailableError } = await import('../ports/errors')
+        await addTeam('harbor', 'fixture-reconcile-unavailable')
+        const real = fakeDb.withTenant.bind(fakeDb)
+        const withTenant: typeof fakeDb.withTenant = (id, fn) =>
+            (new Error().stack ?? '').includes('reconcileForTick')
+                ? Promise.reject(new DatabaseUnavailableError('throttled'))
+                : real(id, fn)
+        await expect(
+            runDueSchedules({ ...fakeDb, withTenant }, stubJobs().port, new Date('2032-01-01T00:00:00.000Z')),
+        ).rejects.toBeInstanceOf(DatabaseUnavailableError)
+    })
+
+    test('a reconcile inserts in chunks of a hundred, asking before each, and the next one finishes', async () => {
+        const { reconcileTeamSchedules } = await import('./schedules')
+        const { fakeDb } = await import('../adapters/fake/db')
+        const harbor = await tenantId('harbor')
+        for (let i = 0; i < 45; i++) await addTeam('harbor', `fixture-chunk-${i}`)
+        const kinds = ['export-dockets', 'flaky-dockets', 'quiet-dockets'].map((kind) => ({ kind, spec: DAILY }))
+        const now = new Date('2031-01-01T00:00:00.000Z')
+        let asked = 0
+        const first = await fakeDb.withTenant(harbor, (trx) =>
+            reconcileTeamSchedules(trx, harbor, now, kinds, () => asked++ === 0),
+        )
+        expect(first).toBe(100)
+        const rest = await fakeDb.withTenant(harbor, (trx) => reconcileTeamSchedules(trx, harbor, now, kinds))
+        expect(first + rest).toBeGreaterThanOrEqual(45 * 3)
+        const chunked = (await schedulesOf('flaky-dockets')).filter((row) => row.org.startsWith('fixture-chunk-'))
+        expect(chunked).toHaveLength(45)
+    })
+
+    test('a pair whose derived id another row took (its kind changed) still gets a schedule, under a fresh id', async () => {
+        const { ensureTeamSchedule, reconcileTeamSchedules } = await import('./schedules')
+        const { fakeDb } = await import('../adapters/fake/db')
+        const harbor = await tenantId('harbor')
+        const orgId = await addTeam('harbor', 'fixture-moved-schedule')
+        const now = new Date('2031-01-01T00:00:00.000Z')
+        await fakeDb.withTenant(harbor, async (trx) => {
+            await ensureTeamSchedule(trx, {
+                tenantId: harbor,
+                orgId,
+                kind: 'export-dockets',
+                spec: DAILY,
+                createdBy: 'fixture-admin',
+                now,
+            })
+            await trx.updateTable('job_schedules').set({ kind: 'noop-moved' }).where('org_id', '=', orgId).execute()
+        })
+        const made = await fakeDb.withTenant(harbor, (trx) =>
+            reconcileTeamSchedules(trx, harbor, now, [{ kind: 'export-dockets', spec: DAILY }]),
+        )
+        expect(made).toBeGreaterThanOrEqual(1)
+        expect(
+            (await schedulesOf('export-dockets')).filter((row) => row.org === 'fixture-moved-schedule'),
+        ).toHaveLength(1)
+    })
+
     test("a reconcile that fails is logged, and the tick still lists and fires the tenant's due schedules", async () => {
         const { runDueSchedules } = await import('./schedules')
         const { fakeDb } = await import('../adapters/fake/db')
@@ -278,11 +337,11 @@ describe('the reconcile is bounded and cannot fail the tick', () => {
             return real(id, fn)
         }
         const failing = { ...fakeDb, withTenant }
-        const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const warn = vi.spyOn(console, 'error').mockImplementation(() => undefined)
         const jobs = stubJobs()
         const result = await runDueSchedules(failing, jobs.port, new Date('2032-06-01T12:00:00.000Z'))
         expect(reconciles).toBeGreaterThan(0)
-        expect(warn).toHaveBeenCalledWith(expect.stringMatching(/teamSchedules failed.*deadlock detected/))
+        expect(warn).toHaveBeenCalledWith(expect.stringMatching(/SSSB scheduler: teamSchedules.*deadlock detected/))
         // The seeded teams' schedules were due long before: they fired, though every reconcile failed.
         expect(result.spawned).toBeGreaterThan(0)
         expect((await schedulesOf('sweep-dockets')).map((row) => row.org)).not.toContain('fixture-reconcile-fails')

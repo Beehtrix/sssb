@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto'
+import { createHash, randomUUID } from 'node:crypto'
 import { type Kysely, sql } from 'kysely'
 import { teamScheduleEntries } from '../core/jobs'
 import { computeNextRunAt, parseScheduleSpec, type ScheduleSpec } from '../core/schedules'
@@ -92,13 +92,13 @@ export async function runDueSchedules(
         tenants,
         limit,
         async (tenantId) => {
-            // Every team's schedules of the kinds the jobs seam's `teamSchedules` names, before the due ones are
-            // listed: a team without one gets it here, first due at its next slot after `now`.
-            if (teamSchedules.length > 0 && beforeDeadline(limit)) {
-                await reconcileForTick(db, tenantId, now, teamSchedules, () => beforeDeadline(limit))
-            }
-            return db.withTenant(tenantId, (trx) =>
-                trx
+            // The listing also asks which teams lack a schedule of a kind the jobs seam's `teamSchedules` names (none,
+            // once every team has its schedules): only then does a transaction of its own give them one, first due at
+            // its next slot after `now`, within RECONCILE_WINDOW_MS of the window.
+            const listed = await db.withTenant(tenantId, async (trx) => ({
+                missing:
+                    teamSchedules.length > 0 ? (await missingTeamSchedules(trx, tenantId, teamSchedules, 1)).length : 0,
+                rows: await trx
                     .selectFrom('job_schedules')
                     .select('id')
                     .where('enabled', '=', true)
@@ -107,7 +107,13 @@ export async function runDueSchedules(
                     .orderBy('id', 'asc')
                     .$if(perTenant !== null, (qb) => qb.limit(perTenant ?? 0))
                     .execute(),
-            )
+            }))
+            if (listed.missing > 0 && beforeDeadline(limit)) {
+                const started = Date.now()
+                const keepGoing = () => beforeDeadline(limit) && Date.now() - started < RECONCILE_WINDOW_MS
+                await reconcileForTick(db, tenantId, now, teamSchedules, keepGoing)
+            }
+            return listed.rows
         },
         (row) => row.id,
         async (row, tenantId) => {
@@ -364,9 +370,13 @@ export async function ensureTeamSchedule(
     return inserted !== undefined
 }
 
-/** How many missing schedules one reconcile of a tenant creates at most, and how many one insert carries. */
+/**
+ * How many missing schedules one reconcile of a tenant creates at most, how many one insert carries, and how long the
+ * tick lets one tenant's reconcile take before it leaves the rest to a later tick (asked before each insert).
+ */
 const RECONCILE_MAX = 500
 const RECONCILE_CHUNK = 100
+const RECONCILE_WINDOW_MS = 1_000
 
 /**
  * Gives every team of `tenantId` a schedule of each kind the jobs seam's `teamSchedules` names, where it has none of
@@ -390,22 +400,32 @@ export async function reconcileTeamSchedules(
 ): Promise<number> {
     if (entries.length === 0) return 0
     const specs = new Map(entries.map((entry) => [entry.kind, entry.spec]))
-    const missing = await sql<{ org_id: string; kind: string }>`
-        SELECT o.id AS org_id, k.kind
-        FROM organizations o
-        CROSS JOIN (VALUES ${sql.join([...specs.keys()].map((kind) => sql`(${kind}::text)`))}) AS k (kind)
-        WHERE o.tenant_id = ${tenantId}
-          AND NOT EXISTS (
-              SELECT 1 FROM job_schedules s WHERE s.tenant_id = ${tenantId} AND s.org_id = o.id AND s.kind = k.kind
-          )
-        ORDER BY o.id, k.kind
-        LIMIT ${RECONCILE_MAX}`.execute(trx)
+    const missing = await missingTeamSchedules(trx, tenantId, entries, RECONCILE_MAX)
     let created = 0
-    for (let at = 0; at < missing.rows.length && keepGoing(); at += RECONCILE_CHUNK) {
-        const rows = missing.rows.slice(at, at + RECONCILE_CHUNK).map((row) => {
+    for (let at = 0; at < missing.length && keepGoing(); at += RECONCILE_CHUNK) {
+        const chunk = missing.slice(at, at + RECONCILE_CHUNK).map((row) => ({
+            ...row,
+            id: teamScheduleId(row.org_id, row.kind),
+        }))
+        // A row under a pair's derived id that no longer holds the pair (app_user may change a schedule's kind or team)
+        // would make every insert of it a conflict, and the pair missing for good: such a pair takes a fresh id.
+        const taken = new Set(
+            (
+                await trx
+                    .selectFrom('job_schedules')
+                    .select('id')
+                    .where(
+                        'id',
+                        'in',
+                        chunk.map((row) => row.id),
+                    )
+                    .execute()
+            ).map((row) => row.id),
+        )
+        const rows = chunk.map((row) => {
             const spec = specs.get(row.kind)!
             return {
-                id: teamScheduleId(row.org_id, row.kind),
+                id: taken.has(row.id) ? randomUUID() : row.id,
                 tenant_id: tenantId,
                 org_id: row.org_id,
                 kind: row.kind,
@@ -427,6 +447,30 @@ export async function reconcileTeamSchedules(
 }
 
 /**
+ * The (team, kind) pairs of `tenantId` that have no schedule yet, of the kinds `entries` names: at most `limit`, in a
+ * fixed order (so two reconciles insert in the same order and cannot deadlock). One statement; none once every team
+ * has its schedules.
+ */
+async function missingTeamSchedules(
+    trx: Kysely<DB>,
+    tenantId: string,
+    entries: readonly { kind: string }[],
+    limit: number,
+): Promise<{ org_id: string; kind: string }[]> {
+    const result = await sql<{ org_id: string; kind: string }>`
+        SELECT o.id AS org_id, k.kind
+        FROM organizations o
+        CROSS JOIN (VALUES ${sql.join(entries.map((entry) => sql`(${entry.kind}::text)`))}) AS k (kind)
+        WHERE o.tenant_id = ${tenantId}
+          AND NOT EXISTS (
+              SELECT 1 FROM job_schedules s WHERE s.tenant_id = ${tenantId} AND s.org_id = o.id AND s.kind = k.kind
+          )
+        ORDER BY o.id, k.kind
+        LIMIT ${limit}`.execute(trx)
+    return result.rows
+}
+
+/**
  * The tick's reconcile of one tenant, in a transaction of its own so a failure cannot take the listing (or the tick)
  * with it: the database being unavailable is thrown, as the drain throws it, and anything else (a deadlock with a
  * racing tick, a team deleted meanwhile) is logged and left for the next tick.
@@ -442,8 +486,10 @@ async function reconcileForTick(
         await db.withTenant(tenantId, (trx) => reconcileTeamSchedules(trx, tenantId, now, entries, keepGoing))
     } catch (error) {
         if (error instanceof DatabaseUnavailableError) throw error
-        console.warn(
-            `SSSB scheduler: giving tenant ${tenantId}'s teams their teamSchedules failed, and the next tick tries again: ${
+        // An error, logged on every tick it recurs: while it does, no team of the tenant gets its declared schedules, so
+        // alert on the line (`SSSB scheduler: teamSchedules`).
+        console.error(
+            `SSSB scheduler: teamSchedules for tenant ${tenantId}: giving its teams their schedules failed, and the next tick tries again: ${
                 error instanceof Error ? error.message : String(error)
             }`,
         )
