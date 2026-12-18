@@ -40,6 +40,14 @@ describe('the catalog checks, in an app that serves only en', () => {
         expect(new Set(asked)).toEqual(new Set(['en']))
     })
 
+    it("demo-presets' label check passes, asking for no catalog but en", async () => {
+        const { demoPresets } = await import('./demo-presets')
+        asked.length = 0
+        await demoPresets.tests['resolve their title and summary in BOTH catalogs']!(context)
+        expect(asked.length).toBeGreaterThan(0)
+        expect(new Set(asked)).toEqual(new Set(['en']))
+    })
+
     it("audit-seam's label check passes, asking for no catalog but en", async () => {
         const { auditSeam } = await import('./audit-seam')
         asked.length = 0
