@@ -260,10 +260,10 @@ index 4be74939..956be7b3 100644
  /**
   * The app's catalog for one locale. Framework code (the next-intl request config, the parity tests)
 diff --git a/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx b/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
-index c501e1e8..874f935a 100644
+index 84ff5868..874f935a 100644
 --- a/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
 +++ b/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
-@@ -1,75 +1,7 @@
+@@ -1,80 +1,7 @@
  'use client'
  
 -import { useEffect, useRef, useState } from 'react'
@@ -311,7 +311,12 @@ index c501e1e8..874f935a 100644
 -    async function loadMore() {
 -        const page = await fetchItemsPage(cursor)
 -        if (!page) return
--        setItems((previous) => [...previous, ...page.items])
+-        // A row added on this page can come round again on an older page when many newer rows were written before the
+-        // first page was read, so a row already shown is not appended twice.
+-        setItems((previous) => {
+-            const shown = new Set(previous.map((item) => item.id))
+-            return [...previous, ...page.items.filter((item) => !shown.has(item.id))]
+-        })
 -        setCursor(page.nextCursor)
 -    }
 -
@@ -907,10 +912,10 @@ index 508f0a50..a493b987 100644
      await page.getByTestId('simulator-pill').click()
 diff --git a/tests/e2e/items.spec.ts b/tests/e2e/items.spec.ts
 deleted file mode 100644
-index 3d0f94b5..00000000
+index 45e1dba0..00000000
 --- a/tests/e2e/items.spec.ts
 +++ /dev/null
-@@ -1,192 +0,0 @@
+@@ -1,203 +0,0 @@
 -import { expect, test, type Page } from '@playwright/test'
 -import { clickUserMenuItem } from '../page-frame'
 -import { seedPeople } from '../people'
@@ -999,6 +1004,7 @@ index 3d0f94b5..00000000
 -    const insertDone = new Promise<void>((resolve) => (inserted = resolve))
 -    let asked = 0
 -    let landed = 0
+-    let askedBeforeInsert = -1
 -    await page.route('**/api/items', async (route) => {
 -        const request = route.request()
 -        if (isFirstPage(request.url(), request.method())) {
@@ -1008,6 +1014,7 @@ index 3d0f94b5..00000000
 -            landed += 1
 -            return
 -        }
+-        askedBeforeInsert = asked
 -        const answer = await route.fetch()
 -        inserted()
 -        await expect.poll(() => landed).toBe(asked)
@@ -1019,6 +1026,8 @@ index 3d0f94b5..00000000
 -    await addItem(page, title)
 -    await addSettled(page)
 -    await expect(rows).toHaveCount(1)
+-    // A first page asked for after the insert was let through would land on its own and could hide a duplicate.
+-    expect(asked).toBe(askedBeforeInsert)
 -})
 -
 -test('an item added while the first page loads stays, when that page read before it and lands last', async ({
@@ -1036,6 +1045,8 @@ index 3d0f94b5..00000000
 -    const added = new Promise<void>((resolve) => (release = resolve))
 -    let asked = 0
 -    let read = 0
+-    let landed = 0
+-    let askedBeforeInsert = -1
 -    await page.route('**/api/items', async (route) => {
 -        const request = route.request()
 -        if (isFirstPage(request.url(), request.method())) {
@@ -1044,9 +1055,11 @@ index 3d0f94b5..00000000
 -            read += 1
 -            await added
 -            await route.fulfill({ response: answer })
+-            landed += 1
 -            return
 -        }
 -        await expect.poll(() => asked > 0 && read === asked).toBe(true)
+-        askedBeforeInsert = asked
 -        await route.continue()
 -    })
 -
@@ -1054,9 +1067,12 @@ index 3d0f94b5..00000000
 -    await addItem(page, title)
 -    await addSettled(page)
 -    release()
--    // The held page has landed once its own row shows.
+-    // Every held page has landed, and the list shows one of them (its landmark row).
+-    await expect.poll(() => landed).toBe(asked)
 -    await expect(landmark.rows).toHaveCount(1)
 -    await expect(rows).toHaveCount(1)
+-    // A first page asked for after the insert would hold the row, and landing last could put it back.
+-    expect(asked).toBe(askedBeforeInsert)
 -})
 -
 -test('the items list pages, and the endpoint refuses a cursor it cannot read', async ({ page }) => {
