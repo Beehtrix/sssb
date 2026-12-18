@@ -1,13 +1,13 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 
 const h = vi.hoisted(() => ({ acceptInvite: vi.fn() }))
-vi.mock('@sssb/kit/adapters/index', () => ({ isSimulated: true, db: {} }))
-vi.mock('@sssb/kit/adapters/fake/auth', () => ({ acceptInvite: h.acceptInvite }))
-vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: async () => null }))
-vi.mock('@sssb/kit/db/agreements', () => ({ listAgreementsForTenant: vi.fn(), recordAcceptance: vi.fn() }))
+vi.mock('../adapters/index', () => ({ isSimulated: true, db: {} }))
+vi.mock('../adapters/fake/auth', () => ({ acceptInvite: h.acceptInvite }))
+vi.mock('../db/tenant-lookup', () => ({ tenantIdForSlug: async () => null }))
+vi.mock('../db/agreements', () => ({ listAgreementsForTenant: vi.fn(), recordAcceptance: vi.fn() }))
 
 async function post(name: unknown): Promise<Response> {
-    const { POST } = await import('./route')
+    const { acceptInvitePOST: POST } = await import('./simulated-session-handlers')
     return POST(
         new Request('http://localhost/api/auth/accept-invite', {
             method: 'POST',
@@ -19,7 +19,7 @@ async function post(name: unknown): Promise<Response> {
 
 beforeEach(() => {
     h.acceptInvite.mockReset()
-    h.acceptInvite.mockResolvedValue({ id: 'person-bob', tenantSlug: 'northwind' })
+    h.acceptInvite.mockResolvedValue({ id: 'fixture-person', tenantSlug: 'harbor' })
 })
 
 describe('POST /api/auth/accept-invite: the name is held to the auth port limit', () => {

@@ -52,8 +52,9 @@ Read this before touching sign-in, the security page, the second-factor setting,
   and makes the call once more. Its client is the security page's: `useRealSecondFactorClient()` from
   `@sssb/kit/adapters/real/security-form` in real mode, `simulatedSecondFactorClient()` in simulated mode. Where the
   real client must be loaded with `import()` (a component that also serves simulated mode), render
-  `RealSecondFactorClientBridge` from the same module and keep the client it hands back, as the generated app's
-  `src/app/[locale]/step-up-glue.tsx` does. SSSB's own personal-data helpers ask for one in the last ten minutes wherever the deployment requires a second
+  `RealSecondFactorClientBridge` from the same module and keep the client it hands back, as `useStepUp`
+  (`@sssb/kit/components/auth/step-up`) does: the generated app's glue calls it with `simulated` from the server and
+  the locale, which picks the client and points a person with no authenticator app at `/<locale>/security`. SSSB's own personal-data helpers ask for one in the last ten minutes wherever the deployment requires a second
   factor of the caller: asking for a copy and downloading it, and asking for, approving and resuming an erasure. A
   download is a navigation, which shows no dialog: have its route answer a `?check` request with
   `stepUpForPersonalData(user)` alone and a 204, after the same lookup and `authorize` as the download

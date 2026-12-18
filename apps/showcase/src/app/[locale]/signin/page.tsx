@@ -6,8 +6,7 @@ import { listAllPeople } from '@sssb/kit/adapters/fake/auth'
 import { findTenant } from '@app/seed'
 import { SignInScreen } from '@sssb/kit/components/auth/sign-in-screen'
 import { sameOriginPath } from '@sssb/kit/core/same-origin-path'
-import { PickerGlue } from './picker-glue'
-import { RefusedGlue } from './refused-glue'
+import { SimulatedAccountRefused, SimulatedSignInPicker } from '@sssb/kit/components/auth/simulated-sign-in'
 
 export default async function SignInPage({
     params,
@@ -35,7 +34,7 @@ export default async function SignInPage({
     if (refusal) {
         // Real mode signs out through the provider's client, which also clears the session token the page would
         // otherwise still see; simulated mode through the app's sign-out route.
-        if (isSimulated) return <SignInScreen body={<RefusedGlue reason={refusal.reason} />} />
+        if (isSimulated) return <SignInScreen body={<SimulatedAccountRefused reason={refusal.reason} />} />
         const { RealAccountRefused } = await import('@sssb/kit/adapters/real/account-refused-form')
         return <SignInScreen body={<RealAccountRefused reason={refusal.reason} />} />
     }
@@ -43,7 +42,7 @@ export default async function SignInPage({
     let body
     if (isSimulated) {
         body = (
-            <PickerGlue
+            <SimulatedSignInPicker
                 people={listAllPeople().map((p) => ({
                     id: p.id,
                     name: p.name,

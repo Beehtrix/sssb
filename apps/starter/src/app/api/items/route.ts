@@ -4,8 +4,9 @@ import { clampKeysetLimit } from '@sssb/kit/core/keyset'
 import { parseDbKeysetCursor } from '@sssb/kit/db/keyset'
 import { orgIdForSlug } from '@sssb/kit/db/org-lookup'
 import { tenantIdForSlug } from '@sssb/kit/db/tenant-lookup'
+import { readJsonObject } from '@sssb/kit/server-lib/route-respond'
 import { listItems } from '@/domain/db/items'
-import { readJsonObject, withPortErrors } from '../respond'
+import { withPortErrors } from '../respond'
 
 /**
  * The app's only product route. Items are tenant-scoped by RLS (the hostile-isolation boundary) AND

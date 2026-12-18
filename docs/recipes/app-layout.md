@@ -199,7 +199,7 @@ appRoute={(route, person, { kit }) => {
 `tabIndex={-1}`), and renders `ScreenLayout embedded` around the screen, so the screen drops its own `main` and, given
 the heading's id, its `h1`. This is the showcase's: `apps/showcase/src/components/account-page.tsx` is the page, the demo's
 route is in `apps/showcase/src/demo-static/app.tsx`, and the server's security page,
-`apps/showcase/src/app/[locale]/(account)/security/page.tsx`, holds `SecurityGlue` (simulated) or
+`apps/showcase/src/app/[locale]/(account)/security/page.tsx`, holds `SimulatedSecurityScreen` (simulated, from `@sssb/kit/components/auth/simulated-security-screen`) or
 `RealPendingSecurityScreen` (real) in the same page, so a pending session gets it bare and a signed-in person inside the
 frame. Its specs check one `main`, one heading, and that focus returns to the heading after a step
 (`apps/showcase/tests/demo-static/account-page.spec.ts`). A session pending a second factor always gets the shell's bare
