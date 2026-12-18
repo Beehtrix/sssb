@@ -1,5 +1,39 @@
 # @sssb/create
 
+## 0.32.0
+
+### Minor Changes
+
+- The conformance suite fails an audit verb with no label in some locale
+- The secret scan proves its allowlist: `sssb check-gitleaks`
+- The app guide is a short core your agents always load, with topic files they read on demand
+- A server-only seam module, and the people directory's rule on it
+- A recurring app job is declared in `teamSchedules`, and runs for every team in a deployment
+
+### Patch Changes
+
+- An app chooses the languages it serves
+- Fence messages and the generated app cite SSSB's guide, not documents a workspace does not have
+- A gitleaks allowlist entry names the value and the rule, never a path, and `gitleaks:allow` skips nothing
+- The starter's dashboard glue keeps a row added while the first page loads, once
+- A job handler notifies through `ctx.notify`
+- An API index of `@sssb/kit`, and a README in each package
+- The session routes, the Simulator route and their client glue come from the kit
+- An app with no notification kinds exports no notification copy
+- The generated `CLAUDE.md` lists SSSB's commands, and three new ones cover the first day, upgrades and routes
+- The secret scan reads files marked `-diff`, renamed files, and merge commits
+- SSSB's packages cite nothing a workspace cannot open
+- The Simulator has an LLM tab: which fixture answered each model call
+- The generated app's own tests no longer fail on a slow or loaded machine
+- The generated app shows its people the notifications SSSB sends them
+- The generated app's tests name its seed people in one file
+- The static demo re-themes when the signed-in person's tenant changes
+- The guide states three rules an agent had to guess
+- The generated app's specs press a user-menu item as one step that is tried again whole
+- `pnpm verify` reports every check that failed, not only the first
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.32.0/docs/releases/v0.32.0.md
+
 ## 0.31.0
 
 ### Minor Changes

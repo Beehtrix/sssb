@@ -1,5 +1,28 @@
 # @sssb/tools
 
+## 0.32.0
+
+### Minor Changes
+
+- The secret scan proves its allowlist: `sssb check-gitleaks`
+- The app guide is a short core your agents always load, with topic files they read on demand
+- `sssb check-fences --packages` fails a package that ships only built code, and says how to fence a member
+- A server-only seam module, and the people directory's rule on it
+
+### Patch Changes
+
+- An agreement's heading is read in linear time, and `sssb check-gitleaks`'s canary is uniform
+- Fence messages and the generated app cite SSSB's guide, not documents a workspace does not have
+- The starter's dashboard glue keeps a row added while the first page loads, once
+- An API index of `@sssb/kit`, and a README in each package
+- The session routes, the Simulator route and their client glue come from the kit
+- SSSB's packages cite nothing a workspace cannot open
+- The generated app's own tests no longer fail on a slow or loaded machine
+- The generated app's tests name its seed people in one file
+- The generated app's specs press a user-menu item as one step that is tried again whole
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.32.0/docs/releases/v0.32.0.md
+
 ## 0.31.0
 
 ### Minor Changes

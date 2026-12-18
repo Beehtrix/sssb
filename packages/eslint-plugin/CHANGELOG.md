@@ -1,5 +1,19 @@
 # @sssb/eslint-plugin
 
+## 0.32.0
+
+### Minor Changes
+
+- `sssb check-fences --packages` fails a package that ships only built code, and says how to fence a member
+
+### Patch Changes
+
+- Fence messages and the generated app cite SSSB's guide, not documents a workspace does not have
+- An API index of `@sssb/kit`, and a README in each package
+- SSSB's packages cite nothing a workspace cannot open
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.32.0/docs/releases/v0.32.0.md
+
 ## 0.31.0
 
 ### Minor Changes
