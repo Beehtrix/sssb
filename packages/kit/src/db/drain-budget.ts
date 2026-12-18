@@ -234,6 +234,15 @@ export const PERSONAL_DATA_EXPORT_DEADLINE_MS = 30_000 - PERSONAL_DATA_EXPORT_FI
 export const PERSONAL_DATA_EXPORT_MIN_START_MS = PERSONAL_DATA_EXPORT_DEADLINE_MS - PERSONAL_DATA_EXPORTS_WINDOW_MS
 
 /**
+ * How long after the tick's start the one-time second-factor sweep (safeinsights/sssb#956,
+ * ../server-lib/second-factor-sweep.ts) may still record an account: 24 seconds, the last of the tick's work. It runs
+ * on what the rest leaves (nothing, when an export's copy ran to its deadline), records one account at a time, each a
+ * write to the identity provider, and starts none after this; the write in flight and the progress it saves fit in the
+ * server's 30 seconds.
+ */
+export const SECOND_FACTOR_SWEEP_WINDOW_MS = 24_000
+
+/**
  * The share of a bounded drain's window, from the moment it starts to its deadline, in which it may list tenants: half.
  * Listing every tenant before running any row (one `withTenant` each, even a tenant with nothing due) could otherwise
  * spend the whole window once there are enough tenants, and the drain would start nothing, every tick. The other half

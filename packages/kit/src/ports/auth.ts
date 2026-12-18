@@ -280,6 +280,26 @@ export type AccountDeletion = 'deleted' | 'kept' | 'absent'
  * Server-side auth port (ADR-0003). Sized to what the app needs — never to Clerk's API.
  * The custom Mantine auth UI is the ONLY auth UI; both adapters sit behind it.
  */
+/** One page of the one-time second-factor sweep to read (`AuthPort.sweepSecondFactorsSeen`). */
+export interface SecondFactorSweepPage {
+    /** How many of the provider's users, oldest first, earlier pages read. */
+    offset: number
+    /** The most users this page reads. */
+    limit: number
+    /** Asked before each account: `false` stops the page there, the tick's time being up. */
+    keepGoing: () => boolean
+}
+
+/** What a page of the sweep did. */
+export interface SecondFactorSweepRead {
+    /** The users it finished, from `offset` on, whether or not it wrote: the next page starts after them. */
+    read: number
+    /** The accounts it recorded. */
+    recorded: number
+    /** True when this page read the provider's last user. */
+    last: boolean
+}
+
 export interface AuthPort {
     getCurrentUser(): Promise<AuthUser | null>
     /** @throws AuthRequiredError when signed out */
@@ -370,6 +390,14 @@ export interface AuthPort {
      * signed in, and wherever nothing is required. Optional, as `pendingSecondFactor` is.
      */
     secondFactorCoversPerson?(): Promise<boolean>
+    /**
+     * One page of the one-time sweep (safeinsights/sssb#956) that records, outside any session, the second factors of
+     * every account that has some and no record yet, so a session begun after it passes a step-up
+     * (`AuthUser.sessionPredatesSecondFactor`). The scheduled tick calls it (`runSecondFactorSweep`,
+     * `@sssb/kit/server-lib/second-factor-sweep`) until a page says `last`, and keeps the offset. Only a provider that
+     * says `sessionPredatesSecondFactor` has it; the simulated one does not, and has nothing to sweep.
+     */
+    sweepSecondFactorsSeen?(page: SecondFactorSweepPage): Promise<SecondFactorSweepRead>
 
     // ---- Personal-data requests (ADR-0016) ----
     // The call site is the framework's personal-data service, which erases or exports a person (safeinsights/sssb#101:

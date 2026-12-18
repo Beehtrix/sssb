@@ -15,6 +15,7 @@ import {
     PERSONAL_DATA_WINDOW_MS,
     RETRIES_WINDOW_MS,
     SCHEDULES_WINDOW_MS,
+    SECOND_FACTOR_SWEEP_WINDOW_MS,
     START_LEEWAY_MS,
     SWEEP_WINDOW_MS,
     resolveDrainBudget,
@@ -29,6 +30,7 @@ import { DatabaseUnavailableError } from '../ports/errors'
 import type { PersonalDataRunDeps } from './personal-data'
 import type { ErasureReplayResult } from './personal-data-replay'
 import { runPersonalDataTick } from './personal-data-tick'
+import { runSecondFactorSweep, type SecondFactorSweepResult } from './second-factor-sweep'
 import { dispatchWebhook } from './webhook-dispatch'
 
 /**
@@ -127,6 +129,11 @@ export interface ScheduledTickResult {
      * that is up, the resume on one that was paused (safeinsights/sssb#361).
      */
     wakeMs: number
+    /**
+     * What the one-time second-factor sweep did in this tick (safeinsights/sssb#956, ./second-factor-sweep.ts): present
+     * only while it runs, under a provider that has it.
+     */
+    secondFactorSweep?: SecondFactorSweepResult
 }
 
 /** The parts of a tick, in the order it runs them. */
@@ -409,6 +416,20 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
             exports: drainBudget(budget.maxPersonalDataExports, budget.personalDataExportsWindowMs),
         },
     )
+    // Last, on whatever time the rest left: the one-time second-factor sweep (safeinsights/sssb#956). Under a provider
+    // without it, or once it is done, it reads nothing of the provider; a failure stops it until a later tick and is only
+    // a warning here, since until it reaches an account that account is stamped when first read, as before it existed.
+    const sweepDeadline = startedAt + SECOND_FACTOR_SWEEP_WINDOW_MS
+    let secondFactorSweep: SecondFactorSweepResult | null = null
+    if (auth.sweepSecondFactorsSeen && clock() < sweepDeadline) {
+        try {
+            secondFactorSweep = await runSecondFactorSweep(db, auth, { deadline: sweepDeadline, clock })
+        } catch (error) {
+            console.warn(
+                `SSSB tick: the second-factor sweep stopped: ${error instanceof Error ? error.message : String(error)}`,
+            )
+        }
+    }
     const result: ScheduledTickResult = {
         spawned,
         failed,
@@ -422,6 +443,7 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         exportsLeftForTime: personal.exportsLeftForTime,
         personalDataShiftMs: shift,
         wakeMs,
+        ...(secondFactorSweep && { secondFactorSweep }),
     }
 
     // A drain that stopped on its window having started nothing, after a wake that waited for the database.

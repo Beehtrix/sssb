@@ -22,6 +22,8 @@ import type {
     MemberStanding,
     OrgRef,
     ProfileUpdate,
+    SecondFactorSweepPage,
+    SecondFactorSweepRead,
 } from '../../ports/auth'
 import { AuthRequiredError, ForbiddenError } from '../../ports/errors'
 import { authSettings } from '../auth-tenancy'
@@ -33,6 +35,7 @@ import {
     type ProviderIdentitySource,
 } from '../configured-auth'
 import {
+    recordUnseenSecondFactors,
     sessionPredatesSecondFactor,
     storedSeen,
     SECOND_FACTORS_SEEN_KEY,
@@ -542,6 +545,26 @@ export const clerkAccounts: ProviderAccounts = {
 const clerkAccountMethods = () => accountMethods(clerkAccounts, authSettings())
 
 export const realAuth: AuthPort = {
+    /**
+     * One page of the one-time sweep (safeinsights/sssb#956): the instance's users oldest first, from `offset`, each
+     * recorded as `recordUnseenSecondFactors` (./second-factors-seen.ts) says, one at a time, until `keepGoing` says the
+     * tick's time is up. A write that fails ends the page there, by throwing, so a later tick starts at that account
+     * again. Every user of the instance is read, another product's on a shared instance included: the record is under
+     * SSSB's own key, and a person of that product who comes to this app later is then already recorded.
+     */
+    async sweepSecondFactorsSeen({ offset, limit, keepGoing }: SecondFactorSweepPage): Promise<SecondFactorSweepRead> {
+        const client = await guardedClient()
+        const { data } = await client.users.getUserListWithoutCount({ orderBy: '+created_at', offset, limit })
+        let read = 0
+        let recorded = 0
+        for (const user of data) {
+            if (!keepGoing()) break
+            if (await recordUnseenSecondFactors(user, secondFactorsSeenDeps)) recorded += 1
+            read += 1
+        }
+        return { read, recorded, last: read === data.length && data.length < limit }
+    },
+
     async getCurrentUser(): Promise<AuthUser | null> {
         const { userId, sessionId, factorVerificationAge } = await sessionAuth()
         if (!userId) return null

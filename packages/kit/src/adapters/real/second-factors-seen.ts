@@ -237,6 +237,29 @@ export async function sessionPredatesSecondFactor(
     return start.createdAt < at
 }
 
+/**
+ * The one-time sweep's step for one account (safeinsights/sssb#956, ../../server-lib/second-factor-sweep.ts): records
+ * the factors of an account that has some and no record, with the moment of the sweep, outside any session. Answers
+ * whether it wrote; throws when the write fails, so the sweep stops there and a later tick tries the account again.
+ *
+ * Why it holds #806's guarantee: the moment is the sweep's (`momentOf`, never earlier than the account's `updatedAt`), and
+ * every factor it records was on the account when the sweep read it, so a session that began before any of them began
+ * before the moment and is still refused. A factor added after the sweep is not in the record, so the first request that
+ * sees it stamps it anew, and a session that began before that is refused too. What passes is a session begun after the
+ * sweep with no factor added since: a sign-in. An account that has a record is left alone, a request having already
+ * stamped it; one with a phone this cannot tell by id is left to the request path, which refuses it.
+ */
+export async function recordUnseenSecondFactors(
+    account: SecondFactorAccount,
+    deps: SecondFactorsSeenDeps,
+): Promise<boolean> {
+    const factors = secondFactorsOf(account)
+    if (factors === null || factors.length === 0) return false
+    if (recordedSeen(account.privateMetadata) !== undefined) return false
+    await deps.writeSeen(account.id, { at: momentOf(account, deps), factors })
+    return true
+}
+
 /** The later of this server's clock and the account's `updatedAt`, in whole milliseconds. */
 function momentOf(account: SecondFactorAccount, deps: SecondFactorsSeenDeps): number {
     const { updatedAt } = account
