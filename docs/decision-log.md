@@ -18149,6 +18149,7 @@ under the backlog push's rule to decide and record.
   deadline is left stale and counted deferred.
 - **Met locally:** a million rows and a thousand entries in 5 one-second ticks on an idle laptop. The Data API is
   unmeasured (about ten round trips a batch).
+
 ## The team-schedule reconcile skips a pair its own row already holds (2026-12-18, `fix/team-schedule-race`)
 
 A follow-up to "A recurring app job is declared for every team, and the tick keeps its schedules". Review round 2 gave a
