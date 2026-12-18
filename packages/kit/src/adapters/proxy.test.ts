@@ -4,7 +4,13 @@ import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 // The run mode, and a stand-in for the real half (realHalf): its factory runs only when the module is loaded, so
 // `loads` is the module-load spy that proves simulated mode never reaches Clerk's code.
-const h = vi.hoisted(() => ({ simulated: true, loads: 0, seen: [] as string[], failNext: false }))
+const h = vi.hoisted(() => ({
+    simulated: true,
+    loads: 0,
+    seen: [] as string[],
+    failNext: false,
+    nonceHeaders: [] as Array<[string | null, string | null]>,
+}))
 vi.mock('./run-mode', () => ({
     get isSimulated() {
         return h.simulated
@@ -30,6 +36,8 @@ function realHalf() {
 const event = { waitUntil: () => {} } as unknown as NextFetchEvent
 const appProxy = vi.fn((request: NextRequest) => {
     h.seen.push(`app ${request.nextUrl.pathname}`)
+    // What the app's proxy is handed, read when it runs: next-intl copies the request's headers then.
+    h.nonceHeaders.push([request.headers.get('x-nonce'), request.headers.get('content-security-policy')])
     const response = NextResponse.next()
     response.headers.set('x-app-proxy', 'ran')
     return response
@@ -51,6 +59,7 @@ beforeEach(() => {
     h.loads = 0
     h.seen = []
     h.failNext = false
+    h.nonceHeaders = []
     appProxy.mockClear()
 })
 
@@ -62,10 +71,8 @@ describe("withAuthProxy forgets a client's CSP nonce headers before the app's pr
             headers: { 'x-nonce': 'QUFBQQ==', 'content-security-policy': "script-src 'nonce-QUFBQQ=='", cookie: 'a=b' },
         })
         await proxy(request, event)
-        const seen = appProxy.mock.calls[0]![0]
-        expect(seen.headers.get('x-nonce')).toBeNull()
-        expect(seen.headers.get('content-security-policy')).toBeNull()
-        expect(seen.headers.get('cookie')).toBe('a=b')
+        expect(h.nonceHeaders).toEqual([[null, null]])
+        expect(appProxy.mock.calls[0]![0].headers.get('cookie')).toBe('a=b')
     })
 })
 

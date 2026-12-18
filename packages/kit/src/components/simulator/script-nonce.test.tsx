@@ -43,6 +43,26 @@ describe('ScriptNonceProvider', () => {
         act(() => root.unmount())
     })
 
+    it("takes the document's own nonce over a later request's, as after a soft navigation to another locale", () => {
+        const loadedWith = document.createElement('script')
+        loadedWith.setAttribute('nonce', 'ZG9jdW1lbnQ=')
+        document.head.append(loadedWith)
+        try {
+            const root = createRoot(document.body.appendChild(document.createElement('div')))
+            act(() =>
+                root.render(
+                    <ScriptNonceProvider nonce="bGF0ZXI=">
+                        <Reader />
+                    </ScriptNonceProvider>,
+                ),
+            )
+            expect(seen).toEqual(['ZG9jdW1lbnQ='])
+            act(() => root.unmount())
+        } finally {
+            loadedWith.remove()
+        }
+    })
+
     it('is undefined outside a provider', () => {
         const root = createRoot(document.body.appendChild(document.createElement('div')))
         act(() => root.render(<Reader />))

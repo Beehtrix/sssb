@@ -51,15 +51,16 @@ describe('the strict policy', () => {
 
     it('hands the nonce and the policy to the page on the request, and sends the policy on the response', async () => {
         let seen: NextRequest | undefined
+        // A client's own nonce and policy are replaced, never kept.
+        const incoming = new NextRequest('https://app.example/en', {
+            headers: {
+                cookie: 'a=b',
+                'x-nonce': 'QUFBQQ==',
+                'content-security-policy': "script-src 'nonce-QUFBQQ=='",
+            },
+        })
         const response = await withContentSecurityPolicy(
-            // A client's own nonce and policy are replaced, never kept.
-            new NextRequest('https://app.example/en', {
-                headers: {
-                    cookie: 'a=b',
-                    'x-nonce': 'QUFBQQ==',
-                    'content-security-policy': "script-src 'nonce-QUFBQQ=='",
-                },
-            }),
+            incoming,
             (request) => {
                 seen = request
                 return NextResponse.next({ request: { headers: request.headers } })
@@ -75,5 +76,7 @@ describe('the strict policy', () => {
         // The rest of the request goes on as it came.
         expect(seen?.headers.get('cookie')).toBe('a=b')
         expect(seen?.nextUrl.pathname).toBe('/en')
+        // The request itself, not a rebuilt one, which would drop the Next settings only Next passes in (basePath).
+        expect(seen).toBe(incoming)
     })
 })
