@@ -31,13 +31,15 @@ export async function expectHomeLink(page: Page, { href, arrived }: { href: stri
 /**
  * Opens the user menu once React has hydrated the header. A press before hydration reaches no handler and opens
  * nothing, and `next dev` compiles a page on its first visit, which under load takes seconds: so it presses again until
- * the menu is open, rather than pressing once and waiting.
+ * the menu is open, rather than pressing once and waiting. It presses only while the trigger says the menu is closed
+ * (`aria-expanded`), since a press on an opening menu closes it, and it waits as long as the test allows.
  */
-export async function openUserMenu(page: Page, timeout = 30_000) {
-    const menu = page.getByRole('menu')
+export async function openUserMenu(page: Page) {
+    const trigger = page.getByTestId('user-menu')
+    const menu = page.getByRole('menu').filter({ has: page.getByTestId('menu-signout') })
     await expect(async () => {
         if (await menu.isVisible()) return
-        await page.getByTestId('user-menu').click({ timeout: 2_000 })
+        if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click({ timeout: 2_000 })
         await expect(menu).toBeVisible({ timeout: 2_000 })
-    }).toPass({ timeout })
+    }).toPass()
 }
