@@ -17,6 +17,7 @@ function post(): Request {
 beforeEach(() => {
     h.verify.mockReset()
     h.forget.mockReset()
+    h.forget.mockResolvedValue(undefined)
     h.verify.mockImplementation(async () => ({ release: h.forget }))
 })
 
