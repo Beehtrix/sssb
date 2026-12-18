@@ -18125,13 +18125,17 @@ before the insert, and landed last, replacing the list). The issue named only th
 - **Merge by id, not re-read.** The showcase's queue reads its first page again after every change and drops an
   answer for an older read (`ticketListSeq`). The starter keeps its prepend, which is the pattern an adopter copies
   for a list that only grows. It remembers the rows added on the page (a ref) and puts back, above the first page,
-  each one that page lacks, and it skips a prepend the list already shows. "Show older items" needs neither: an older
-  page cannot hold a row newer than the first.
+  each one that page lacks, and it skips a prepend the list already shows.
+- **"Show older items" skips a row already shown.** An added row the first page lacks is put on top, as the newest.
+  Where 20 or more newer rows were written before that page was read, the row is not the newest, and it comes round
+  again on an older page; `loadMore` now drops ids already on screen, so it shows once (above rows newer than it, a
+  misordering left as it is: it needs a list that busy, read that late).
 - **Specs hold every first-page request.** Under `next dev` the dashboard asked for its first page four times in one
-  load (React's development effect twice, and a second mount). Letting only the first through left the mount on
-  screen with an aborted page, so each spec holds them all. "Read after the insert": every one waits for the insert,
+  load, measured with a log in the route handler; the cause was not traced. Letting only the first through left the
+  list on screen with no page, so each spec holds them all. "Read after the insert": every one waits for the insert,
   and the add's answer waits until all have landed. "Read before": the insert waits until all have been read, and
-  they land after the add has settled.
+  they land after the add has settled. Each spec notes how many had been asked when it let the add through and fails
+  if one came later, since a late page, landing on its own, could hide either bug (round 1 of the branch's review).
 - **Gate probe.** With the base's glue put back, the first spec saw 2 rows and the second 0. Restored, both pass,
   12 of 12 at `--retries=0 --repeat-each=3` over the file.
 - **`sssb remove-items`.** Its code diff deletes the spec and edits the glue, so `code.patch` was regenerated as its
