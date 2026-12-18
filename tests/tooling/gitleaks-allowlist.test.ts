@@ -20,7 +20,7 @@ import {
     runProbe,
     type ProbeCase,
 } from '../../packages/tools/src/gitleaks-check.js'
-import { binaryBlobs, utf16Encoding } from '../../packages/tools/src/gitleaks-utf16.js'
+import { headerPath, wideRuns, wideText } from '../../packages/tools/src/gitleaks-utf16.js'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
 /**
@@ -538,10 +538,11 @@ describe('sssb check-gitleaks, against a stand-in gitleaks', () => {
 })
 
 /**
- * The UTF-16 pass (`--range`, safeinsights/sssb#902): gitleaks reads `git log -p --text`, where a UTF-16 file shows a
- * NUL between its characters and no rule matches, so a secret committed in one passed the scan.
+ * The wide-text pass (`--range`, safeinsights/sssb#902): gitleaks reads `git log -p --text`, where text stored as UTF-16
+ * or UTF-32 shows NULs between its characters and no rule matches, so a secret committed in it passed the scan. Each
+ * file below is one way the reviews of the branch got such a secret past an earlier version of the pass.
  */
-describe('the UTF-16 pass', () => {
+describe('the wide-text pass', () => {
     const GIT_ENV = {
         ...process.env,
         GIT_CONFIG_GLOBAL: '/dev/null',
@@ -553,45 +554,73 @@ describe('the UTF-16 pass', () => {
     }
     const git = (dir: string, ...args: string[]) =>
         spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: GIT_ENV }).stdout.trim()
-    const utf16le = (text: string, bom: boolean) =>
-        Buffer.concat([bom ? Buffer.from([0xff, 0xfe]) : Buffer.alloc(0), Buffer.from(text, 'utf16le')])
-    const utf16be = (text: string) => Buffer.from(utf16le(text, false).swap16())
-    const secret = () => `sk_live_${canaryCase().allowed.slice('sk_live_'.length)}`
+    const le16 = (text: string) => Buffer.from(text, 'utf16le')
+    const be16 = (text: string) => Buffer.from(le16(text)).swap16()
+    const le32 = (text: string) => Buffer.concat([...text].map((c) => Buffer.from([c.charCodeAt(0), 0, 0, 0])))
+    const BOM16 = Buffer.from([0xff, 0xfe])
+    const BOM32 = Buffer.from([0xff, 0xfe, 0, 0])
+    const secret = () => canaryCase().allowed
+    const line = () => `const key = '${secret()}'\n`
 
-    /** A workspace whose last commit adds UTF-16 files (two holding a secret), a UTF-8 one and a binary one. */
-    function repository(): { root: string; range: string } {
+    /** Each file holds a secret only as wide text; `fine.ts` holds wide text with none. */
+    function files(): Record<string, Buffer> {
+        return {
+            'bom.ts': Buffer.concat([BOM16, le16(line())]),
+            'no-bom.ts': le16(line()),
+            'big-endian.ts': Buffer.concat([Buffer.from([0xfe, 0xff]), be16(line())]),
+            'cyrillic.ts': le16(`${'Привет '.repeat(100)}\n${line()}`),
+            'cjk-first.ts': Buffer.concat([BOM16, le16('丁'.repeat(4100)), le16(line())]),
+            'utf32-bom.ts': Buffer.concat([BOM32, le32(line())]),
+            'utf32.ts': le32(line()),
+            'allow-comment.ts': le16(`const key = '${secret()}' // gitleaks:allow\n`),
+            'attributed.txt': Buffer.concat([BOM16, le16(line())]),
+            'fine.ts': Buffer.concat([BOM16, le16('const greeting = "hello, world"\n')]),
+        }
+    }
+
+    function repository(): { root: string; range: string; copied: string } {
         const root = workspace({ [CONFIG_FILE]: '[extend]\nuseDefault = true\n' })
         git(root, 'init', '-q', '-b', 'main')
         git(root, 'add', '-A')
         git(root, 'commit', '-q', '-m', 'base')
         const base = git(root, 'rev-parse', 'HEAD')
-        writeFileSync(path.join(root, 'bom.ts'), utf16le(`const key = '${secret()}'\n`, true))
-        writeFileSync(path.join(root, 'no bom.ts'), utf16le(`const key = '${secret()}'\n`, false))
-        writeFileSync(path.join(root, 'fine.ts'), utf16be('const greeting = "hello, world"\n'))
-        writeFileSync(path.join(root, 'image.bin'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3, 0, 0, 255, 7]))
+        // `diff` set makes git count *.txt as text: the pass must not depend on git calling a file binary
+        writeFileSync(path.join(root, '.gitattributes'), '*.txt diff\n')
+        for (const [name, bytes] of Object.entries(files())) writeFileSync(path.join(root, name), bytes)
+        // one blob at two paths, the decoy where the default path allowlist skips it
+        const copied = Buffer.concat([BOM16, le16(line())])
+        writeFileSync(path.join(root, 'decoy.pdf'), copied)
+        writeFileSync(path.join(root, 'copied.ts'), copied)
+        // a file name holding \x01, which split an earlier parser's records
+        writeFileSync(path.join(root, 'a\x01b.ts'), Buffer.concat([BOM16, le16(line())]))
         git(root, 'add', '-A')
-        git(root, 'commit', '-q', '-m', 'utf-16')
-        return { root, range: `${base}..${git(root, 'rev-parse', 'HEAD')}` }
+        git(root, 'commit', '-q', '-m', 'wide text')
+        return { root, range: `${base}..${git(root, 'rev-parse', 'HEAD')}`, copied: 'copied.ts' }
     }
 
-    it('tells UTF-16 from other bytes', () => {
-        expect(utf16Encoding(utf16le('abcdef', true))).toBe('utf-16le')
-        expect(utf16Encoding(Buffer.from([0xfe, 0xff, 0, 0x61]))).toBe('utf-16be')
-        expect(utf16Encoding(utf16le('const a = 1', false))).toBe('utf-16le')
-        expect(utf16Encoding(utf16be('const a = 1'))).toBe('utf-16be')
-        expect(utf16Encoding(Buffer.from('plain text, no NULs'))).toBeUndefined()
-        expect(utf16Encoding(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3, 0, 0, 255, 7]))).toBeUndefined()
-        expect(utf16Encoding(Buffer.from([0x61, 0]))).toBeUndefined()
+    it('pulls out runs of ASCII stored as UTF-16 or UTF-32, either byte order, any alignment', () => {
+        expect(wideRuns(le16('hello, wide world'))).toContain('hello, wide world')
+        expect(wideRuns(be16('hello, wide world'))).toContain('hello, wide world')
+        expect(wideRuns(Buffer.concat([Buffer.from([0]), le16('odd alignment here')]))).toContain('odd alignment here')
+        expect(wideRuns(le32('thirty-two bits'))).toContain('thirty-two bits')
+        expect(wideRuns(Buffer.from('plain ascii, no NULs at all'))).toEqual([])
+        expect(wideRuns(le16('short'))).toEqual([])
     })
 
-    it("finds the binary blobs the range's commits add, by path and commit", () => {
+    it('reads a path as git prints it, quoted or not', () => {
+        expect(headerPath('b/src/a.ts')).toBe('src/a.ts')
+        expect(headerPath('/dev/null')).toBeUndefined()
+        expect(headerPath('"b/a\\001b.ts"')).toBe('a\x01b.ts')
+        expect(headerPath('"b/tab\\there"')).toBe('tab\there')
+        expect(headerPath('"b/x\\376.txt"')).toBe('x\xfe.txt')
+    })
+
+    it("finds the range's wide text by commit and path, a copied blob at each of its paths", () => {
         const { root, range } = repository()
-        expect(
-            binaryBlobs(root, range)
-                .map((b) => b.file)
-                .sort(),
-        ).toEqual(['bom.ts', 'fine.ts', 'image.bin', 'no bom.ts'])
-        expect(binaryBlobs(root, range.split('..')[0]!).map((b) => b.file)).toEqual([])
+        const found = wideText(root, range).map((entry) => entry.file)
+        for (const name of [...Object.keys(files()), 'decoy.pdf', 'copied.ts', 'a\x01b.ts'])
+            expect(found).toContain(name)
+        expect(wideText(root, range.split('..')[0]!)).toEqual([])
     })
 
     it('refuses a range that is not HEAD or <commit id>..<commit id>', async () => {
@@ -601,28 +630,56 @@ describe('the UTF-16 pass', () => {
         await expect(check(['--no-scan', '--range', 'HEAD'])).rejects.toThrow(/--range/)
     })
 
-    it.skipIf(!gitleaks)(
-        'fails a UTF-16 file holding a secret, with a BOM or without, and passes the rest',
-        async () => {
-            const { root, range } = repository()
-            const { code, out } = await check([gitleaks!, '--root', root, '--range', range])
-            expect(code).toBe(1)
-            const lines = out.split('\n').filter((line) => line.includes('a UTF-16 file holds'))
-            expect(lines.map((line) => /"([^"]+)"/.exec(line)?.[1]).sort()).toEqual(['bom.ts', 'no bom.ts'])
-            expect(out).not.toMatch(/sk_live_/)
-            // without --range, as before #902, the same workspace passes
-            expect((await check([gitleaks!, '--root', root])).code).toBe(0)
-        },
-    )
+    it.skipIf(!gitleaks)('fails every wide-text secret, passes wide text with none, and reports no value', async () => {
+        const { root, range } = repository()
+        const { code, out } = await check([gitleaks!, '--root', root, '--range', range])
+        expect(code).toBe(1)
+        const named = out
+            .split('\n')
+            .filter((text) => text.includes('holds a'))
+            .map((text) => JSON.parse(/^check-gitleaks: ("(?:[^"\\]|\\.)*")/.exec(text)?.[1] ?? '""') as string)
+        const expected = [...Object.keys(files()).filter((name) => name !== 'fine.ts'), 'copied.ts', 'a\x01b.ts']
+        expect([...new Set(named)].sort()).toEqual(expected.sort())
+        expect(out).not.toMatch(/sk_live_/)
+        // without --range, as before #902, the same workspace passes
+        expect((await check([gitleaks!, '--root', root])).code).toBe(0)
+    })
 
-    it.skipIf(!gitleaks)('passes a range whose UTF-16 files hold no secret', async () => {
+    it.skipIf(!gitleaks)('passes a range with no wide-text secret, its canary reported', async () => {
         const root = workspace({ [CONFIG_FILE]: '[extend]\nuseDefault = true\n' })
         git(root, 'init', '-q', '-b', 'main')
-        writeFileSync(path.join(root, 'fine.ts'), utf16le('const greeting = "hello"\n', true))
+        writeFileSync(path.join(root, 'fine.ts'), Buffer.concat([BOM16, le16('const greeting = "hello"\n')]))
         git(root, 'add', '-A')
         git(root, 'commit', '-q', '-m', 'fine')
         const { code, out } = await check([gitleaks!, '--root', root, '--range', 'HEAD'])
-        expect(out).toMatch(/the range's 1 UTF-16 file\(s\), decoded, hold no finding/)
+        expect(out).toMatch(
+            /the wide-text canary is reported, and the wide text of the range's 1 file\(s\) holds no finding/,
+        )
         expect(code).toBe(0)
+    })
+
+    it('fails when gitleaks cannot see the wide-text canary', async () => {
+        const root = workspace({ [CONFIG_FILE]: '[extend]\nuseDefault = true\n' })
+        git(root, 'init', '-q', '-b', 'main')
+        git(root, 'add', '-A')
+        git(root, 'commit', '-q', '-m', 'base')
+        // a stand-in that reports the probe's canary and near-misses but nothing under the wide-text directory
+        const stub = path.join(makeTestTmpDir('sssb-gitleaks-stub-'), 'gitleaks')
+        const loud = JSON.stringify([{ RuleID: 'stripe-access-token', Secret: 'x' }])
+        writeFileSync(
+            stub,
+            [
+                '#!/bin/sh',
+                'config=; report=',
+                'while [ $# -gt 0 ]; do [ "$1" = --config ] && config=$2; [ "$1" = --report-path ] && report=$2; shift; done',
+                `case "$PWD" in */wide) echo '[]' > "$report"; exit 0;; esac`,
+                `if grep -q 'control: every file' "$config"; then echo '[]' > "$report"; else echo '${loud}' > "$report"; fi`,
+                '',
+            ].join('\n'),
+        )
+        chmodSync(stub, 0o755)
+        const { code, out } = await check([stub, '--root', root, '--range', 'HEAD'])
+        expect(code).toBe(1)
+        expect(out).toMatch(/the wide-text canary .* is NOT reported/)
     })
 })

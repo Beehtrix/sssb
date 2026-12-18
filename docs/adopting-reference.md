@@ -165,8 +165,8 @@ ends as the signal asked.
   include `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `poetry.lock`, `node_modules/` at any depth,
   `.pdf`, `.svg`, `.png`, font and `.bin` files, and any path containing `gitleaks.toml` (gitleaks 8.30.1; SSSB's
   allowlist shape cannot turn that list off), nor a compressed file (gzip; a stored zip or tar is read), nor a value in
-  a file name, a commit message or an author. A UTF-16 file, which the scan cannot read as committed, is decoded and
-  read by `sssb check-gitleaks --range`. The range script and the
+  a file name, a commit message or an author. Text stored as UTF-16 or UTF-32, which the scan cannot read as committed,
+  is pulled out of the same diff and read by `sssb check-gitleaks --range`. The range script and the
   workflow run as the pull request writes them, so review a change under `.github/` as you would the workflow itself:
   `CODEOWNERS` is the place to require it.
 - **The owner files**, from `--repo` and `--owner`: `CODEOWNERS`, `SECURITY.md` (your own short policy, which

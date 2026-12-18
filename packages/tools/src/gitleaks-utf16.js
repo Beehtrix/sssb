@@ -1,130 +1,187 @@
 // @ts-check
-// The secret scan's UTF-16 pass, `sssb check-gitleaks <gitleaks> --range <range>` (safeinsights/sssb#902): gitleaks reads
-// `git log -p --text`, which shows a UTF-16 file with a NUL between its characters, so no rule matches a secret in one
-// (with or without a byte-order mark; `gitleaks dir` misses it the same way). This finds every UTF-16 blob the range's
-// commits add or change, decodes it, and runs gitleaks over the decoded text with the workspace's config, so a
-// legitimate UTF-16 file passes and one holding a secret fails. Failing on any UTF-16 file instead would fail the
-// push-to-main scan, which reads the whole history, for good once one was ever committed.
+// The secret scan's wide-text pass, `sssb check-gitleaks <gitleaks> --range <range>` (safeinsights/sssb#902): gitleaks
+// reads `git log -p --text`, where text stored as UTF-16 or UTF-32 shows NUL bytes between its characters, so no rule
+// matches a secret in it, with a byte-order mark or without. This reads the same diff the scan reads (the same log
+// options over the same range), takes every added line that holds a NUL, pulls out of it each run of printable ASCII
+// encoded as UTF-16 or UTF-32 (either byte order, every alignment, as `strings -el` and `-eb` do), and runs gitleaks
+// over those runs with the workspace's config, one file for each commit and path. A file whose wide text holds no
+// secret passes; refusing every UTF-16 file instead would fail the push-to-main scan, which reads the whole history, for
+// good once one was ever committed. A secret is ASCII, so encoded wide it always holds a NUL, wherever in the file it
+// sits and whatever the attributes say.
 //
-// The blobs it reads are the ones git counts as binary (a NUL in the first 8000 bytes, as every UTF-16 file has), from
-// `git log --raw --numstat --no-renames --diff-merges=first-parent`, the same commits and the same view of merges and
-// renames as the scan. Node's own modules only, as the rest of the command.
+// It also plants a canary, a made-up Stripe-shaped value encoded as UTF-16, through the same extraction and the same
+// gitleaks run, which must be reported: so the pass is seen to work in every run, including one whose range holds no
+// wide text (SSSB's history holds none). Node's own modules only, as the rest of the command.
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
-import { CheckError } from './gitleaks-check.js'
+import { canaryCase, CheckError, plant } from './gitleaks-check.js'
 
-/** A blob the range adds or changes, where it was committed. @typedef {{ commit: string, file: string, blob: string }} RangeBlob */
+/** The scan's own log options, ahead of the range (`.github/workflows/checks.yml`'s secret-scan step). */
+const SCAN_LOG_OPTIONS = [
+    '--text',
+    '--no-textconv',
+    '--no-ext-diff',
+    '--no-renames',
+    '--diff-merges=first-parent',
+]
 
-const ZERO = /^0+$/
+/** The shortest run of characters worth reading: a secret is longer, and shorter runs are noise in binary files. */
+const MIN_RUN = 8
 
 /**
- * The blobs `range`'s commits add or change that git counts as binary, once each (by blob id; the first commit and
- * path that bring one).
+ * The runs of printable ASCII (and tab) in `bytes` encoded as UTF-16 or UTF-32, little- or big-endian, at every
+ * alignment, each at least MIN_RUN characters, once each.
  *
- * @param {string} root the repository
- * @param {string} range what the scan reads, as `--log-opts` gives it: space-separated
- * @returns {RangeBlob[]}
+ * @param {Uint8Array} bytes
+ * @returns {string[]}
  */
-export function binaryBlobs(root, range) {
-    const args = ['log', '--format=%x01%H', '--raw', '--numstat', '--no-abbrev', '--no-renames']
-    args.push('--diff-merges=first-parent', '-z', ...range.split(' ').filter(Boolean), '--')
-    const result = spawnSync('git', args, { cwd: root, encoding: 'buffer', maxBuffer: 1024 * 1024 * 1024 })
-    if (result.status !== 0) {
-        throw new CheckError(`git log for the UTF-16 pass exited ${result.status}: ${result.stderr?.toString()}`)
-    }
-    /** @type {Map<string, RangeBlob>} */
-    const found = new Map()
-    for (const chunk of result.stdout.toString('utf8').split('\x01').slice(1)) {
-        const tokens = chunk.split('\0')
-        const commit = (tokens.shift() ?? '').trim()
-        /** @type {Map<string, string>} */
-        const blobs = new Map()
-        for (let i = 0; i < tokens.length; i++) {
-            const token = (tokens[i] ?? '').replace(/^\n/, '')
-            const raw = /^:\d+ \d+ [0-9a-f]+ ([0-9a-f]+) [A-Z]\d*$/.exec(token)
-            if (raw) {
-                const file = tokens[++i] ?? ''
-                if (!ZERO.test(/** @type {string} */ (raw[1]))) blobs.set(file, /** @type {string} */ (raw[1]))
-                continue
-            }
-            const numstat = /^(-|\d+)\t(-|\d+)\t([\s\S]*)$/.exec(token)
-            if (numstat && numstat[1] === '-' && numstat[2] === '-') {
-                const file = /** @type {string} */ (numstat[3])
-                const blob = blobs.get(file)
-                if (blob && !found.has(blob)) found.set(blob, { commit, file, blob })
+export function wideRuns(bytes) {
+    /** @type {Set<string>} */
+    const runs = new Set()
+    for (const width of [2, 4]) {
+        for (const bigEndian of [false, true]) {
+            for (let offset = 0; offset < width; offset++) {
+                let run = ''
+                for (let at = offset; at + width <= bytes.length; at += width) {
+                    let char = -1
+                    let zeros = true
+                    for (let k = 0; k < width; k++) {
+                        const byte = /** @type {number} */ (bytes[at + k])
+                        if (k === (bigEndian ? width - 1 : 0)) char = byte
+                        else if (byte !== 0) zeros = false
+                    }
+                    if (zeros && ((char >= 0x20 && char <= 0x7e) || char === 0x09)) run += String.fromCharCode(char)
+                    else {
+                        if (run.length >= MIN_RUN) runs.add(run)
+                        run = ''
+                    }
+                }
+                if (run.length >= MIN_RUN) runs.add(run)
             }
         }
+    }
+    return [...runs]
+}
+
+/**
+ * A path as `git log -p` prints it after `+++ b/`: as it is, or in double quotes with C escapes (a name with a quote,
+ * a backslash, a control character or a byte above 0x7f), which are undone here, byte for byte.
+ *
+ * @param {string} text the header's text after `+++ `, read as latin1 (one character per byte)
+ * @returns {string | undefined} the path, latin1, or undefined for `/dev/null`
+ */
+export function headerPath(text) {
+    if (text === '/dev/null') return undefined
+    if (!text.startsWith('"')) return text.startsWith('b/') ? text.slice(2) : text
+    const body = text.slice(1, text.endsWith('"') ? -1 : undefined)
+    const escapes = /** @type {Record<string, string>} */ ({
+        a: '\x07',
+        b: '\b',
+        t: '\t',
+        n: '\n',
+        v: '\v',
+        f: '\f',
+        r: '\r',
+    })
+    const unquoted = body.replace(/\\([0-7]{3}|.)/g, (_, code) =>
+        code.length === 3 ? String.fromCharCode(parseInt(code, 8)) : (escapes[code] ?? code),
+    )
+    return unquoted.startsWith('b/') ? unquoted.slice(2) : unquoted
+}
+
+/** Wide text one commit added at one path. @typedef {{ commit: string, file: string, runs: string[] }} WideText */
+
+/**
+ * The wide text the range's commits add: for each commit and path, the runs `wideRuns` finds in its added lines that
+ * hold a NUL, read from the diff the scan itself reads.
+ *
+ * @param {string} root the repository
+ * @param {string} range what the scan reads (`HEAD` or `<commit id>..<commit id>`)
+ * @returns {WideText[]}
+ */
+export function wideText(root, range) {
+    // The prefixes and colour pinned, so a developer's own git config (diff.noprefix, color.ui) reads the same diff as CI.
+    const args = ['log', '-p', '-U0', ...SCAN_LOG_OPTIONS, '--no-color', '--src-prefix=a/', '--dst-prefix=b/']
+    args.push('--format=commit %H', range, '--')
+    const result = spawnSync('git', args, { cwd: root, maxBuffer: 4 * 1024 * 1024 * 1024 })
+    if (result.status !== 0) {
+        throw new CheckError(`git log for the wide-text pass exited ${result.status}: ${result.stderr?.toString()}`)
+    }
+    const out = result.stdout
+    /** @type {Map<string, WideText>} */
+    const found = new Map()
+    let commit = ''
+    /** @type {string | undefined} */
+    let file
+    let inHunk = false
+    let start = 0
+    while (start < out.length) {
+        let end = out.indexOf(0x0a, start)
+        if (end < 0) end = out.length
+        const line = out.subarray(start, end)
+        start = end + 1
+        const first = line[0]
+        // Inside a hunk (-U0) every line opens with `+`, `-` or `\`; the headers outside one are git's own.
+        if (inHunk && (first === 0x2b || first === 0x2d || first === 0x5c)) {
+            if (first === 0x2b && file !== undefined && line.includes(0)) {
+                const runs = wideRuns(line.subarray(1))
+                if (runs.length > 0) {
+                    const key = `${commit}\0${file}`
+                    const entry = found.get(key) ?? { commit, file, runs: [] }
+                    entry.runs.push(...runs)
+                    found.set(key, entry)
+                }
+            }
+            continue
+        }
+        const text = line.toString('latin1')
+        if (/^commit [0-9a-f]{40}(?:[0-9a-f]{24})?$/.test(text)) {
+            commit = text.slice('commit '.length)
+            file = undefined
+            inHunk = false
+        } else if (text.startsWith('diff --git ')) {
+            file = undefined
+            inHunk = false
+        } else if (text.startsWith('+++ ')) file = headerPath(text.slice(4))
+        else if (text.startsWith('@@ ')) inHunk = true
     }
     return [...found.values()]
 }
 
 /**
- * The encoding a blob is in, when it is UTF-16: a byte-order mark, or (with none) text whose every other byte is NUL,
- * as UTF-16 holds mostly-ASCII text (at least 9 in 10 of the first 1,024 bytes' high bytes NUL, and at most 1 in 10 of
- * their low bytes).
- *
- * @param {Buffer} bytes
- * @returns {'utf-16le' | 'utf-16be' | undefined}
- */
-export function utf16Encoding(bytes) {
-    if (bytes[0] === 0xff && bytes[1] === 0xfe) return 'utf-16le'
-    if (bytes[0] === 0xfe && bytes[1] === 0xff) return 'utf-16be'
-    const sample = bytes.subarray(0, Math.min(bytes.length, 1024) & ~1)
-    const pairs = sample.length / 2
-    if (pairs < 4) return undefined
-    let evenNul = 0
-    let oddNul = 0
-    for (let i = 0; i < sample.length; i += 2) {
-        if (sample[i] === 0) evenNul++
-        if (sample[i + 1] === 0) oddNul++
-    }
-    if (oddNul >= pairs * 0.9 && evenNul <= pairs * 0.1) return 'utf-16le'
-    if (evenNul >= pairs * 0.9 && oddNul <= pairs * 0.1) return 'utf-16be'
-    return undefined
-}
-
-/**
- * What a secret in a UTF-16 file of the range leaves unseen by the scan, one line each; empty when nothing. Each UTF-16
- * blob is decoded into `workDir` under its own directory, at its path, and one `gitleaks dir` run reads them all with
- * the workspace's config.
+ * What a secret in the range's wide text leaves unseen by the scan, one line each; empty when nothing. Each commit's
+ * path is written under a directory of its own in `workDir` (the default path allowlist applies to it as to the scan),
+ * beside the canary's, and one `gitleaks dir` run reads them all with the workspace's config.
  *
  * @param {{ gitleaks: string, config: string, root: string, range: string, workDir: string }} options
- * @returns {{ problems: string[], decoded: number }}
+ * @returns {{ problems: string[], files: number }}
  */
-export function utf16Problems({ gitleaks, config, root, range, workDir }) {
-    const dir = path.join(workDir, 'utf16')
+export function wideTextProblems({ gitleaks, config, root, range, workDir }) {
+    const dir = path.join(workDir, 'wide')
     rmSync(dir, { recursive: true, force: true })
     mkdirSync(dir, { recursive: true })
-    /** @type {RangeBlob[]} */
-    const decoded = []
-    for (const entry of binaryBlobs(root, range)) {
-        const blob = spawnSync('git', ['cat-file', 'blob', entry.blob], {
-            cwd: root,
-            encoding: 'buffer',
-            maxBuffer: 1024 * 1024 * 1024,
-        })
-        if (blob.status !== 0) throw new CheckError(`git cat-file ${entry.blob} exited ${blob.status}`)
-        const encoding = utf16Encoding(blob.stdout)
-        if (!encoding) continue
-        // A directory per blob keeps two versions of one path apart; the path under it is git's, which holds no `..`.
-        const target = path.join(dir, String(decoded.length), entry.file)
-        if (!target.startsWith(path.join(dir, String(decoded.length)) + path.sep)) continue
+    const canary = canaryCase()
+    const canaryRuns = wideRuns(Buffer.from(plant(canary, canary.allowed), 'utf16le'))
+    mkdirSync(path.join(dir, 'canary', path.dirname(canary.file)), { recursive: true })
+    writeFileSync(path.join(dir, 'canary', canary.file), `${canaryRuns.join('\n')}\n`)
+    const entries = wideText(root, range)
+    for (const [index, entry] of entries.entries()) {
+        // A directory per commit and path; git's path never holds a `..` segment, and one that would leave it fails.
+        const base = path.join(dir, String(index))
+        const target = path.join(base, entry.file)
+        if (!target.startsWith(base + path.sep)) throw new CheckError(`a path git printed leaves the scratch directory`)
         mkdirSync(path.dirname(target), { recursive: true })
-        writeFileSync(target, new TextDecoder(encoding).decode(blob.stdout))
-        decoded.push(entry)
+        writeFileSync(target, `${[...new Set(entry.runs)].join('\n')}\n`, 'latin1')
     }
-    if (decoded.length === 0) return { problems: [], decoded: 0 }
-    const report = path.join(workDir, 'utf16.json')
+    const report = path.join(workDir, 'wide.json')
     rmSync(report, { force: true })
-    const result = spawnSync(
-        gitleaks,
-        ['dir', '.', '--config', config, '--no-banner', '--redact', '--report-format', 'json', '--report-path', report],
-        { cwd: dir, encoding: 'utf8' },
-    )
-    // gitleaks exits 1 when it finds a leak; anything else but 0 is a run that failed.
+    const args = ['dir', '.', '--config', config, '--no-banner', '--redact', '--ignore-gitleaks-allow']
+    args.push('--report-format', 'json', '--report-path', report)
+    const result = spawnSync(gitleaks, args, { cwd: dir, encoding: 'utf8' })
+    // gitleaks exits 1 when it finds a leak (the canary always is one); anything else but 0 is a run that failed.
     if (result.status !== 0 && result.status !== 1) {
-        throw new CheckError(`gitleaks exited ${result.status ?? result.signal} on the UTF-16 files: ${result.stderr}`)
+        throw new CheckError(`gitleaks exited ${result.status ?? result.signal} on the wide text: ${result.stderr}`)
     }
     /** @type {unknown} */
     let findings
@@ -135,17 +192,27 @@ export function utf16Problems({ gitleaks, config, root, range, workDir }) {
     }
     if (!Array.isArray(findings)) throw new CheckError('gitleaks wrote a report that is not a list of findings')
     const problems = []
+    let canarySeen = false
     for (const finding of findings) {
-        const file = typeof finding?.File === 'string' ? finding.File : ''
-        const [index] = file.replace(/^\.\//, '').split('/')
-        const entry = decoded[Number(index)]
+        const file = (typeof finding?.File === 'string' ? finding.File : '').replace(/^\.\//, '')
         const rule = typeof finding?.RuleID === 'string' ? finding.RuleID : 'a rule'
+        if (file === `canary/${canary.file}`) {
+            canarySeen ||= rule === canary.rule
+            continue
+        }
+        const entry = entries[Number(file.split('/')[0])]
         problems.push(
             entry
-                ? `${JSON.stringify(entry.file)} in ${entry.commit.slice(0, 12)}: a UTF-16 file holds a ${rule} finding, ` +
-                      'which the scan cannot read in it'
-                : `a UTF-16 file holds a ${rule} finding (${JSON.stringify(file)})`,
+                ? `${JSON.stringify(entry.file)} in ${entry.commit.slice(0, 12)}: text stored as UTF-16 or UTF-32 holds ` +
+                      `a ${rule} finding, which the scan cannot read in it`
+                : `wide text holds a ${rule} finding (${JSON.stringify(file)})`,
         )
     }
-    return { problems, decoded: decoded.length }
+    if (!canarySeen) {
+        problems.push(
+            'the wide-text canary (a stripe-access-token value made up for this run, encoded as UTF-16) is NOT ' +
+                'reported, so the pass cannot see a secret in wide text at all',
+        )
+    }
+    return { problems, files: entries.length }
 }

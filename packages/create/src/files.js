@@ -551,7 +551,7 @@ jobs:
                   ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --no-renames --diff-merges=first-parent \${range:?}"
             # "No leaks found" cannot tell a narrow allowlist from a hole: this fails a .gitleaks.toml entry not shaped to
             # skip exactly one value, a .gitleaksignore, and an entry whose near-miss gitleaks does not report, and reads
-            # each UTF-16 file the range adds, decoded, which the scan cannot read as committed. No pnpm
+            # the text the range adds as UTF-16 or UTF-32, which the scan cannot read as committed. No pnpm
             # command runs in the checkout after the scan (an install, \`pnpm exec\` and setup-node's pnpm cache each run
             # code a pull request can change: a lifecycle script, a .pnpmfile), so nothing outside .github/ can rewrite
             # what the scan read before the check reads it. @sssb/tools is fetched instead, into the runner's temp directory, at the

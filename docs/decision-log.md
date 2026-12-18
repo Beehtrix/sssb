@@ -18422,17 +18422,23 @@ upgrade red or locked people out. What was fixed, and the calls made:
 safeinsights/sssb#902's next items, as the maintainer chose them on 2026-12-18: "Do UTF-16 and retarget next; document
 the limits; accept the range script; trial the second pass."
 
-- **UTF-16: decoded and read, not refused.** The brief named failing the job on an added blob with a byte-order mark or
-  alternating NULs. That fails the push-to-main scan, which reads the whole history, for good once a legitimate UTF-16
-  file was ever committed (as the octopus refusal would have, on #914). So `sssb check-gitleaks <gitleaks> --range
-<range>` (`packages/tools/src/gitleaks-utf16.js`) reads the blobs git counts as binary in the range's commits
-  (`git log --raw --numstat --no-renames --diff-merges=first-parent`, the scan's own view), picks the UTF-16 ones (a
-  byte-order mark, or, with none, at least 9 in 10 of the first 1,024 bytes' high bytes NUL and at most 1 in 10 of the
-  low), decodes each, and runs one `gitleaks dir` over the decoded files with the workspace's config. A finding fails
-  the job, naming the file and commit, never the value. A UTF-16 file of non-ASCII text (mostly CJK, say) has few NULs
-  and is found only by its byte-order mark. SSSB's own history holds no binary blob at all, so the pass costs it
-  nothing. The range reaches the check through `$GITHUB_ENV` (`SCAN_RANGE`, which the range script prints as one
-  token); `--range` takes only `HEAD` or `<commit id>..<commit id>`, so it can never carry a git option.
+- **UTF-16 (and UTF-32): read, not refused.** The brief named failing the job on an added blob with a byte-order mark
+  or alternating NULs. That fails the push-to-main scan, which reads the whole history, for good once a legitimate
+  UTF-16 file was ever committed (as the octopus refusal would have, on #914). So `sssb check-gitleaks <gitleaks>
+--range <range>` (`packages/tools/src/gitleaks-utf16.js`) reads the diff the scan itself reads (the same log options
+  over the same range), takes every added line that holds a NUL, pulls out each run of at least 8 printable ASCII
+  characters encoded as UTF-16 or UTF-32 (either byte order, every alignment, as `strings -el` does), and runs one
+  `gitleaks dir --ignore-gitleaks-allow` over them, one file per commit and path, with the workspace's config. A finding
+  fails the job, naming the file and commit, never the value. A secret is ASCII, so stored wide it always holds a NUL,
+  wherever it sits in the file and whatever `.gitattributes` says. A UTF-16 canary, made up for each run, goes through
+  the same extraction and the same gitleaks run and must be reported, so CI sees the pass work in every run although
+  SSSB's history holds no wide text. The first version decoded only the blobs git counts as binary and guessed the
+  encoding from the first 1 KB; the Opus and Fable reviews got a secret past it seven ways (a `gitleaks:allow` comment,
+  a `diff` attribute, a long CJK prefix, Cyrillic text without a byte-order mark, UTF-32, one blob also committed at a
+  skipped path, and a file name holding `\x01`), each now a case in `tests/tooling/gitleaks-allowlist.test.ts`. SSSB's
+  whole history takes the pass about 21 s. The range reaches the check through `$GITHUB_ENV` (`SCAN_RANGE`, which the
+  range script prints as one token); `--range` takes only `HEAD` or `<commit id>..<commit id>`, so it can never carry a
+  git option.
 - **Retarget: the range is measured from the default branch.** A pull request's range was `base.sha..head.sha`.
   Opened into a branch that holds a secret (a collaborator's own) and retargeted at the default branch later, it runs
   no new scan (`on: pull_request` has no `edited` type), so the secret was never read before merging. The range script

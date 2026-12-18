@@ -3,7 +3,7 @@
 '@sssb/tools': minor
 ---
 
-### The secret scan reads UTF-16 files, and a pull request from the default branch
+### The secret scan reads text stored as UTF-16, and a pull request from the default branch
 
 **Kind.** scaffold
 
@@ -11,10 +11,11 @@
 
 **What changed.** Two ways a secret still reached the default branch with the `secret-scan` job green.
 
-- **A UTF-16 file.** gitleaks reads `git log -p --text`, where a UTF-16 file shows a NUL between its characters, so no
-  rule matches a secret in one, with a byte-order mark or without. `sssb check-gitleaks <gitleaks> --range <range>` now
-  finds every UTF-16 file the range's commits add or change, decodes it, and runs gitleaks over the text with your
-  config: a secret fails the job, and a UTF-16 file with none passes.
+- **Text stored as UTF-16 (or UTF-32).** gitleaks reads `git log -p --text`, where such text shows a NUL between its
+  characters, so no rule matches a secret in it, with a byte-order mark or without. `sssb check-gitleaks <gitleaks>
+--range <range>` now reads the same diff, pulls the wide text out of every added line, and runs gitleaks over it with
+  your config: a secret fails the job, and wide text with none passes. A canary planted the same way must be reported in
+  every run.
 - **A retargeted pull request.** The range was the pull request's `base..head`. A pull request opened into another
   branch (one that already holds a secret) and retargeted at the default branch later runs no new scan, so the
   secret was never read. `.github/scripts/secret-scan-range.sh` now reads a pull request from the default branch's

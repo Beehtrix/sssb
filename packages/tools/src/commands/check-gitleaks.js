@@ -6,8 +6,8 @@
 //   sssb check-gitleaks <gitleaks binary> [--range <range>] [--root <dir>]
 //   sssb check-gitleaks --no-scan [--root <dir>]
 //
-// `--range` (the scan's own, `HEAD` or `<commit id>..<commit id>`) adds the UTF-16 pass (`../gitleaks-utf16.js`): every
-// UTF-16 file the range's commits add or change is decoded and read by gitleaks, which cannot read one as committed.
+// `--range` (the scan's own, `HEAD` or `<commit id>..<commit id>`) adds the wide-text pass (`../gitleaks-utf16.js`): text
+// the range's commits add as UTF-16 or UTF-32, which the scan cannot read, is pulled out and read by gitleaks.
 //
 // The config is `<root>/.gitleaks.toml`, its cases `<root>/.gitleaks-probe.json` (`../gitleaks-check.js` says what
 // each holds and what is checked). `--no-scan` checks the shapes and the ignore file alone, for a machine with no
@@ -34,7 +34,7 @@ import {
     readCases,
     runProbe,
 } from '../gitleaks-check.js'
-import { utf16Problems } from '../gitleaks-utf16.js'
+import { wideTextProblems } from '../gitleaks-utf16.js'
 
 const USAGE =
     'usage: sssb check-gitleaks <gitleaks binary> [--range <range>] [--root <dir>], or sssb check-gitleaks --no-scan [--root <dir>]'
@@ -102,17 +102,19 @@ export async function run(args, io = {}) {
             }),
             ...controlProblems({ gitleaks, text, workDir, cases: read.cases, canary }),
         ]
-        const utf16 =
+        const wide =
             range === undefined
                 ? undefined
-                : utf16Problems({ gitleaks, config: configPath, root, range, workDir: path.join(workDir, 'range') })
-        problems.push(...(utf16?.problems ?? []))
+                : wideTextProblems({ gitleaks, config: configPath, root, range, workDir: path.join(workDir, 'range') })
+        problems.push(...(wide?.problems ?? []))
         for (const problem of problems) log(`check-gitleaks: ${problem}`)
         if (shape.length > 0 || problems.length > 0) return 1
         log(
             `check-gitleaks: the canary is reported, ${read.cases.length} allowlisted value(s) pass, a near-miss of ` +
                 'each is reported, and a config that skips every file is seen to' +
-                (utf16 ? `; the range's ${utf16.decoded} UTF-16 file(s), decoded, hold no finding` : ''),
+                (wide
+                    ? `; the wide-text canary is reported, and the wide text of the range's ${wide.files} file(s) holds no finding`
+                    : ''),
         )
         return 0
     } catch (error) {
