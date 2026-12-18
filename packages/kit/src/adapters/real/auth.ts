@@ -32,7 +32,12 @@ import {
     type ProviderAccounts,
     type ProviderIdentitySource,
 } from '../configured-auth'
-import { AUTHENTICATOR_SEEN_KEY, sessionPredatesAuthenticator, type AuthenticatorSeenDeps } from './authenticator-seen'
+import {
+    sessionPredatesSecondFactor,
+    storedSeen,
+    SECOND_FACTORS_SEEN_KEY,
+    type SecondFactorsSeenDeps,
+} from './second-factors-seen'
 import { assertClerkKeylessClosed } from './clerk-keyless'
 
 /**
@@ -54,9 +59,9 @@ import { assertClerkKeylessClosed } from './clerk-keyless'
  * (`users.getOrganizationMembershipList`, a page per 100 orgs) are Backend API calls. Each is read at most once per
  * server render (`requestReads`), however many layouts, pages and components ask, so reading the signed-in person
  * costs a render at most two calls (more only for a person in over 100 orgs) and `listMyOrgs` adds none. For a person
- * with an authenticator app, the session's start (`sessions.getSession`) is a third, made once per session on each
- * server, since it never changes (./authenticator-seen.ts), and the moment the app was first seen is written to the
- * account's private metadata once after it is set up and once after it is removed. Every other
+ * with a second factor, the session's start (`sessions.getSession`) is a third, made once per session on each server,
+ * since it never changes, and their factors are written to the account's private metadata when one is added or removed
+ * (./second-factors-seen.ts). Every other
  * call (a team's members, another person's account or standing, an invitation) is made each time it is asked. Nothing
  * else outlives the request: a role change, a
  * removal from an org or a ban shows on the next one (a banned account is read as no one, though its session token
@@ -212,8 +217,8 @@ type UserMembership = Awaited<
 interface PersonReads {
     user?: Promise<ClerkUser>
     memberships?: Promise<UserMembership[]>
-    /** `AuthUser.sessionPredatesAuthenticator`, as a spread: once per request, so a render records the app once. */
-    authenticator?: Promise<{ sessionPredatesAuthenticator?: boolean }>
+    /** `AuthUser.sessionPredatesSecondFactor`, as a spread: once per request, so a render records the factors once. */
+    secondFactorsSeen?: Promise<{ sessionPredatesSecondFactor?: boolean }>
 }
 
 /**
@@ -255,13 +260,16 @@ function signedInAccount(userId: string): Promise<ClerkUser> {
     return once(userId, 'user', () => currentUser())
 }
 
-/** What ./authenticator-seen.ts asks of Clerk: the account's private metadata, and a session's start. */
-const authenticatorSeenDeps: AuthenticatorSeenDeps = {
+/** What ./second-factors-seen.ts asks of Clerk: the account's private metadata, and a session's start. */
+const secondFactorsSeenDeps: SecondFactorsSeenDeps = {
     now: () => Date.now(),
-    async writeSeenAt(userId, seenAt) {
+    async writeSeen(userId, seen) {
         const client = await guardedClient()
-        // Merged into the private metadata (Clerk deep-merges it), and `null` removes the key.
-        await client.users.updateUserMetadata(userId, { privateMetadata: { [AUTHENTICATOR_SEEN_KEY]: seenAt } })
+        // Merged into the private metadata (Clerk deep-merges it), and `null` removes the key. Every value in the record is
+        // a scalar (`storedSeen`), so a merge into a record already there replaces each, leaving nothing of the old one.
+        await client.users.updateUserMetadata(userId, {
+            privateMetadata: { [SECOND_FACTORS_SEEN_KEY]: storedSeen(seen) },
+        })
     },
     async readSession(sessionId) {
         const client = await guardedClient()
@@ -271,16 +279,20 @@ const authenticatorSeenDeps: AuthenticatorSeenDeps = {
 }
 
 /**
- * Whether this session began before the account's authenticator app was first seen (`AuthUser.sessionPredatesAuthenticator`,
- * safeinsights/sssb#806), as a spread, once per request: left out for an account with no app.
+ * Whether this session began before a second factor now on the account was first seen
+ * (`AuthUser.sessionPredatesSecondFactor`, safeinsights/sssb#806), as a spread, once per request: left out for an
+ * account with no factor. It takes the account's read, so it can run beside the membership read.
  */
-function authenticatorFreshness(
-    user: NonNullable<ClerkUser>,
+function secondFactorsFreshness(
+    userId: string,
     sessionId: string | null | undefined,
-): Promise<{ sessionPredatesAuthenticator?: boolean }> {
-    return once(user.id, 'authenticator', async () => {
-        const predates = await sessionPredatesAuthenticator(user, sessionId, authenticatorSeenDeps)
-        return predates === undefined ? {} : { sessionPredatesAuthenticator: predates }
+    account: Promise<ClerkUser>,
+): Promise<{ sessionPredatesSecondFactor?: boolean }> {
+    return once(userId, 'secondFactorsSeen', async () => {
+        const user = await account
+        if (!user || user.banned) return {}
+        const predates = await sessionPredatesSecondFactor(user, sessionId, secondFactorsSeenDeps)
+        return predates === undefined ? {} : { sessionPredatesSecondFactor: predates }
     })
 }
 
@@ -531,13 +543,17 @@ export const realAuth: AuthPort = {
         const { userId, sessionId, factorVerificationAge } = await sessionAuth()
         if (!userId) return null
         // Both reads at once, each shared with the rest of the request.
-        const [user, memberships] = await Promise.all([signedInAccount(userId), myMemberships(userId)])
+        const account = signedInAccount(userId)
+        const [user, memberships, freshness] = await Promise.all([
+            account,
+            myMemberships(userId),
+            secondFactorsFreshness(userId, sessionId, account),
+        ])
         // A banned account is signed out from the next request on: banning ends its sessions, but a session token
         // already issued verifies until it lapses.
         if (!user || user.banned) return null
         const metadata = (user.publicMetadata ?? {}) as AppPublicMetadata
         const locale = localeFrom(metadata)
-        const freshness = await authenticatorFreshness(user, sessionId)
 
         // Resolve the active org membership: the remembered currentOrgSlug if still a membership,
         // else the first one. Role comes from that membership (per-org), not the user object.
@@ -845,9 +861,10 @@ export const clerkIdentitySource: ProviderIdentitySource = {
     async current() {
         const { userId, sessionId, factorVerificationAge } = await sessionAuth()
         if (!userId) return null
-        const user = await signedInAccount(userId)
+        const account = signedInAccount(userId)
+        const user = await account
         if (!user || user.banned) return null
-        const freshness = await authenticatorFreshness(user, sessionId)
+        const freshness = await secondFactorsFreshness(userId, sessionId, account)
         return {
             id: userId,
             name: user.fullName ?? user.primaryEmailAddress?.emailAddress ?? userId,

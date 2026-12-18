@@ -34,7 +34,7 @@ export class ForbiddenError extends Error {
  * session has not passed a second factor within `maxAgeMinutes`: the person proves one now (`SecondFactorClient.verify`)
  * and tries again. `enrol` is true for a person with no authenticator app (nothing set up, or a phone alone, which a
  * step-up cannot ask for), who has nothing to prove one with: they set one up first. `signInAgain` is true for a session
- * that began before the person's authenticator app was set up (`AuthUser.sessionPredatesAuthenticator`), which no code
+ * that began before a second factor now on the person's account was added (`AuthUser.sessionPredatesSecondFactor`), which no code
  * gets past: they sign in again first. A `ForbiddenError`, so a route
  * mapper that knows only that one still answers 403; a mapper that names it answers
  * `{ error: 'second-factor-step-up', maxAgeMinutes, enrol, signInAgain? }` (`signInAgain` only when true), which the
@@ -50,7 +50,7 @@ export class SecondFactorStepUpError extends ForbiddenError {
             enrol
                 ? 'a second factor must be set up for this'
                 : signInAgain
-                  ? 'a session that began after the authenticator app was set up is required for this'
+                  ? 'a session that began after the second factor was added is required for this'
                   : 'a recent second factor is required for this',
         )
         this.name = 'SecondFactorStepUpError'

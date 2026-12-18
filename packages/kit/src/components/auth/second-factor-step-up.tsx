@@ -19,7 +19,7 @@ const VERIFY_TIMEOUT_MS = 30_000
  *   refuses is never looped on;
  * - with `enrol` (the person has no authenticator app: nothing set up, or a phone alone), shows a link to the security
  *   page (`securityHref`) instead, and answers with the 403;
- * - with `signInAgain` (the session began before the person's authenticator app was set up, safeinsights/sssb#806),
+ * - with `signInAgain` (the session began before a second factor now on the account was added, safeinsights/sssb#806),
  *   asks for no code, which the server would refuse whatever it is, and says to sign out and sign in again, then
  *   answers with the 403;
  * - on a cancel, a refusal it cannot get past, or a body it cannot read, answers with the 403 as it came.

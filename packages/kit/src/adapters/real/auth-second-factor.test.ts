@@ -75,7 +75,7 @@ beforeEach(() => {
 })
 afterEach(async () => {
     vi.unstubAllEnvs()
-    ;(await import('./authenticator-seen')).forgetSessionStarts()
+    ;(await import('./second-factors-seen')).forgetSecondFactorsSeen()
 })
 
 async function reads() {
@@ -149,12 +149,12 @@ describe('the Clerk adapter says whether this session began before the authentic
     async function predates() {
         const { realAuth, clerkIdentitySource } = await import('./auth')
         return {
-            user: (await realAuth.getCurrentUser())?.sessionPredatesAuthenticator,
-            current: (await clerkIdentitySource.current())?.sessionPredatesAuthenticator,
+            user: (await realAuth.getCurrentUser())?.sessionPredatesSecondFactor,
+            current: (await clerkIdentitySource.current())?.sessionPredatesSecondFactor,
         }
     }
 
-    it('says nothing for an account with no app, and writes nothing', async () => {
+    it('says nothing for an account with no factor, and writes nothing', async () => {
         expect(await predates()).toEqual(both(undefined))
         expect(h.writes).toEqual([])
     })
@@ -163,20 +163,35 @@ describe('the Clerk adapter says whether this session began before the authentic
         h.totpEnabled = true
         h.sessionCreatedAt = Date.now() - 60_000
         expect(await predates()).toEqual(both(true))
-        expect(h.writes).toEqual([['user_1', { privateMetadata: { sssbAuthenticatorSeenAt: expect.any(Number) } }]])
+        expect(h.writes).toEqual([
+            ['user_1', { privateMetadata: { sssbSecondFactorsSeen: { at: expect.any(Number), factors: 'totp' } } }],
+        ])
+    })
+
+    it('records a phone a stolen session added, by its id, and refuses the session (#806)', async () => {
+        h.phoneNumbers = [{ id: 'idn_thief', reservedForSecondFactor: true }]
+        h.privateMetadata = { sssbSecondFactorsSeen: { at: 1_000, factors: 'phone:idn_victim' } }
+        h.sessionCreatedAt = 2_000
+        expect(await predates()).toEqual(both(true))
+        expect(h.writes).toEqual([
+            [
+                'user_1',
+                { privateMetadata: { sssbSecondFactorsSeen: { at: expect.any(Number), factors: 'phone:idn_thief' } } },
+            ],
+        ])
     })
 
     it('passes a session Clerk created after the recorded moment, on both reads', async () => {
         h.totpEnabled = true
-        h.privateMetadata = { sssbAuthenticatorSeenAt: 1_000 }
+        h.privateMetadata = { sssbSecondFactorsSeen: { at: 1_000, factors: 'totp' } }
         h.sessionCreatedAt = 2_000
         expect(await predates()).toEqual(both(false))
         expect(h.writes).toEqual([])
     })
 
-    it('clears the record once the app is gone', async () => {
-        h.privateMetadata = { sssbAuthenticatorSeenAt: 1_000 }
+    it('clears the record once every factor is gone', async () => {
+        h.privateMetadata = { sssbSecondFactorsSeen: { at: 1_000, factors: 'totp' } }
         expect(await predates()).toEqual(both(undefined))
-        expect(h.writes).toEqual([['user_1', { privateMetadata: { sssbAuthenticatorSeenAt: null } }]])
+        expect(h.writes).toEqual([['user_1', { privateMetadata: { sssbSecondFactorsSeen: null } }]])
     })
 })

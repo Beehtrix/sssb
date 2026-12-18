@@ -841,17 +841,17 @@ describe('a required second factor under a fixed org source', () => {
                 ...NOBODY_SPECIAL,
                 secondFactor: ENROLLED,
                 sessionSecondFactor: { ageMinutes: 0 },
-                sessionPredatesAuthenticator: predates,
+                sessionPredatesSecondFactor: predates,
             })
-            expect(await auth.getCurrentUser()).toMatchObject({ sessionPredatesAuthenticator: predates })
-            expect(await auth.requireUser()).toMatchObject({ sessionPredatesAuthenticator: predates })
+            expect(await auth.getCurrentUser()).toMatchObject({ sessionPredatesSecondFactor: predates })
+            expect(await auth.requireUser()).toMatchObject({ sessionPredatesSecondFactor: predates })
         }
         const { auth } = setup(FIXED_ALL, {
             ...NOBODY_SPECIAL,
             secondFactor: ENROLLED,
             sessionSecondFactor: { ageMinutes: 0 },
         })
-        expect(await auth.getCurrentUser()).not.toHaveProperty('sessionPredatesAuthenticator')
+        expect(await auth.getCurrentUser()).not.toHaveProperty('sessionPredatesSecondFactor')
     })
 
     it("asks the app's rule about the home org and its role", async () => {

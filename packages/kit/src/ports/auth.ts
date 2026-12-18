@@ -34,16 +34,16 @@ export interface AuthUser {
      */
     sessionSecondFactor?: SessionSecondFactor
     /**
-     * That THIS session began before the person's authenticator app was set up (safeinsights/sssb#806), as the identity
-     * provider's adapter tells it: SSSB's Clerk adapter records when it first sees an app on the account. A step-up
-     * (`requireRecentSecondFactor`, `@sssb/kit/server-lib/second-factor`) refuses such a session with `signInAgain`,
-     * whatever its `sessionSecondFactor`: someone holding a stolen session could have added the app themselves, so a
-     * code from it proves nothing until the person signs in again. `false` when the session began after it; absent
-     * when the person has no app, or the adapter does not say (the simulated one, whose app is only ever set up by the
-     * person, never does). Nothing else reads it: a required second factor (`AUTH_SECOND_FACTOR`) still counts the
-     * session.
+     * That THIS session began before a second factor now on the person's account was added (safeinsights/sssb#806), as
+     * the identity provider's adapter tells it: SSSB's Clerk adapter records the factors it sees on the account, and when
+     * it first saw each. A step-up (`requireRecentSecondFactor`, `@sssb/kit/server-lib/second-factor`) refuses such a
+     * session with `signInAgain`, whatever its `sessionSecondFactor`: someone holding a stolen session could have added
+     * the factor themselves (an authenticator app, a phone), so a check with it proves nothing until the person signs in
+     * again. `false` when the session began after every one; absent when the person has no factor, or the adapter does
+     * not say (the simulated one, whose factors are only ever set up by the person, never does). Nothing else reads it:
+     * a required second factor (`AUTH_SECOND_FACTOR`) still counts the session.
      */
-    sessionPredatesAuthenticator?: boolean
+    sessionPredatesSecondFactor?: boolean
     /** Role in the ACTIVE org (the Clerk org-membership role analog). */
     role: Role
     locale: Locale

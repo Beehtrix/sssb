@@ -675,12 +675,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `stepUpForPersonalData(user)` alone and a 204, after the same lookup and `authorize` as the download
   (`@sssb/kit/server-lib/personal-data-routes`), and let the browser navigate only after that 204, made through the
   hook's `run`.
-- A step-up refuses a session that began before the person's authenticator app was set up, however recent its code
-  (`signInAgain: true`; `AuthUser.sessionPredatesAuthenticator`): someone holding only a stolen session could have added
-  that app through the identity provider's own API. The dialog asks for no code then and tells the person to sign out
-  and sign in again. In real mode SSSB records when it first sees an app on the account, in the account's private
-  metadata under `sssbAuthenticatorSeenAt`, so every person signs in again once after setting one up, and once after
-  you upgrade, before a step-up passes. Leave that key alone in your own Clerk code.
+- A step-up refuses a session that began before a second factor now on the person's account was added, however recent
+  its check (`signInAgain: true`; `AuthUser.sessionPredatesSecondFactor`): someone holding only a stolen session could
+  have added that factor, an authenticator app or a phone, through the identity provider's own API. The dialog asks for
+  no code then and tells the person to sign out and sign in again. In real mode SSSB records the factors it sees on the
+  account, and when it first saw each, in the account's private metadata under `sssbSecondFactorsSeen`, so a person
+  signs in again once after adding a factor, and once after you upgrade, before a step-up passes. Leave that key alone
+  in your own Clerk code, and never replace a user's private metadata whole (`replaceUserMetadata`), which drops it and
+  sends everyone with a factor to sign in again.
 - Turning the setting on revokes no token minted before, and credentials with no session, personal tokens and inbound
   mail, are not covered by it or by the step-up.
 - An account with no factor set up is protected only once its owner sets one up: whoever holds its password can sign

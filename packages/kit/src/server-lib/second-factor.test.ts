@@ -67,29 +67,33 @@ describe('a step-up before a sensitive action (safeinsights/sssb#421)', () => {
     })
 
     it('refuses a session older than the authenticator app however fresh its code, to sign in again (#806)', () => {
-        const stale = { ...passed(0), sessionPredatesAuthenticator: true }
+        const stale = { ...passed(0), sessionPredatesSecondFactor: true }
         const refused = refusal(stale, 10)
         expect(refused).toBeInstanceOf(ForbiddenError)
         expect(refused).toMatchObject({ maxAgeMinutes: 10, enrol: false, signInAgain: true })
         // One begun after it passes as before, and so does one the adapter says nothing about (the simulated one).
-        expect(refusal({ ...passed(0), sessionPredatesAuthenticator: false }, 10)).toBeNull()
+        expect(refusal({ ...passed(0), sessionPredatesSecondFactor: false }, 10)).toBeNull()
         expect(refusal(passed(0), 10)).toBeNull()
         // Anything else the field holds is read as predating: fail-closed.
-        expect(refusal({ ...passed(0), sessionPredatesAuthenticator: 'no' as unknown as boolean }, 10)).toMatchObject({
+        expect(refusal({ ...passed(0), sessionPredatesSecondFactor: 'no' as unknown as boolean }, 10)).toMatchObject({
             signInAgain: true,
         })
         // A stale code is no reason to ask for a code first: no code would get this session past.
         expect(refusal({ ...stale, sessionSecondFactor: { ageMinutes: 30 } }, 10)).toMatchObject({ signInAgain: true })
     })
 
-    it('says nothing of signing in again to a person with no authenticator app, who sets one up first', () => {
+    it('refuses a phone-only session older than the phone, however fresh its texted code (#806)', () => {
         const phone = secondFactorState({ authenticator: false, phone: true, backupCodes: false })
-        const user = { ...PERSON, secondFactor: phone, sessionPredatesAuthenticator: true }
-        expect(refusal({ ...user, sessionSecondFactor: { ageMinutes: 20 } }, 10)).toMatchObject({
-            enrol: true,
-            signInAgain: false,
+        const user = { ...PERSON, secondFactor: phone, sessionSecondFactor: { ageMinutes: 0 } }
+        expect(refusal({ ...user, sessionPredatesSecondFactor: true }, 10)).toMatchObject({
+            enrol: false,
+            signInAgain: true,
         })
-        expect(refusal({ ...PERSON, sessionPredatesAuthenticator: true }, 10)).toMatchObject({
+        expect(refusal({ ...user, sessionPredatesSecondFactor: false }, 10)).toBeNull()
+    })
+
+    it('says nothing of signing in again to a person with no factor, who sets one up first', () => {
+        expect(refusal({ ...PERSON, sessionPredatesSecondFactor: true }, 10)).toMatchObject({
             enrol: true,
             signInAgain: false,
         })
