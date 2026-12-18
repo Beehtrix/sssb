@@ -1,4 +1,4 @@
-import { NextRequest, type NextResponse } from 'next/server'
+import type { NextRequest, NextResponse } from 'next/server'
 
 /**
  * This app's strict Content-Security-Policy, SSSB's recipe `docs/recipes/csp.md` applied (safeinsights/sssb#453): every
@@ -39,7 +39,9 @@ export function newNonce(): string {
 
 /**
  * Runs `next` (the page's routing: next-intl's middleware here) on the request with the nonce and the policy set on it,
- * and sends the policy on its response.
+ * and sends the policy on its response. The headers are set on the request itself, which next-intl copies into what it
+ * hands the page, rather than on a rebuilt request: `new NextRequest(request, { headers })` would drop the request's
+ * Next settings (`basePath`, `trailingSlash`), which only Next passes in. Setting them replaces any a client sent.
  */
 export async function withContentSecurityPolicy(
     request: NextRequest,
@@ -48,10 +50,9 @@ export async function withContentSecurityPolicy(
 ): Promise<NextResponse> {
     const nonce = newNonce()
     const policy = contentSecurityPolicy(nonce, { devServer })
-    const headers = new Headers(request.headers)
-    headers.set('x-nonce', nonce)
-    headers.set('content-security-policy', policy)
-    const response = await next(new NextRequest(request, { headers }))
+    request.headers.set('x-nonce', nonce)
+    request.headers.set('content-security-policy', policy)
+    const response = await next(request)
     response.headers.set('content-security-policy', policy)
     return response
 }

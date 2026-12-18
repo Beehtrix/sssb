@@ -28,7 +28,8 @@ export function mailLinkTarget(href: string, pageHref: string): MailLinkTarget {
 
 /**
  * The reading-pane iframe is sandboxed with ONLY allow-scripts (opaque origin, no top-navigation),
- * so the email can't navigate anything itself. This bridge script, appended to the srcDoc,
+ * so the email can't navigate anything itself. This bridge script, put before the message in the srcDoc (so no markup
+ * of the message, an unclosed tag or comment, can swallow it or its nonce),
  * intercepts anchor clicks inside the message and postMessages the href to the parent — which
  * routes it through the caller's onOpenLink, the SAME policy gate the extracted link rows use.
  * That makes the email's own buttons/links actually work without widening what they're allowed

@@ -9,6 +9,7 @@ vi.mock('./run-mode', () => ({
     get isSimulated() {
         return h.simulated
     },
+    isDevServer: false,
 }))
 function realHalf() {
     h.loads += 1
@@ -51,6 +52,21 @@ beforeEach(() => {
     h.seen = []
     h.failNext = false
     appProxy.mockClear()
+})
+
+describe("withAuthProxy forgets a client's CSP nonce headers before the app's proxy runs (#453)", () => {
+    test.each([true, false])('simulated: %s', async (simulated) => {
+        h.simulated = simulated
+        const proxy = await load()
+        const request = new NextRequest('http://localhost:3100/en/items', {
+            headers: { 'x-nonce': 'QUFBQQ==', 'content-security-policy': "script-src 'nonce-QUFBQQ=='", cookie: 'a=b' },
+        })
+        await proxy(request, event)
+        const seen = appProxy.mock.calls[0]![0]
+        expect(seen.headers.get('x-nonce')).toBeNull()
+        expect(seen.headers.get('content-security-policy')).toBeNull()
+        expect(seen.headers.get('cookie')).toBe('a=b')
+    })
 })
 
 describe('withAuthProxy in simulated mode', () => {

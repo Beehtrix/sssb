@@ -30,7 +30,7 @@ import type { ScrubResult } from './errors-app'
 import type { InboundComposeInput } from './inbound-app'
 import type { DevTickerLike } from './jobs-app'
 import { mailLinkTarget } from './mail-link'
-import { ScriptNonceContext } from './script-nonce'
+import { ScriptNonceProvider } from './script-nonce'
 import { type CoachmarkSetting, SimulatorPanel, type SimulatorExtraTab, type SimulatorNotice } from './simulator-panel'
 
 const EMPTY_SUMMARY: SimulatorSummary = { viewpoint: null, signedIn: false, people: [] }
@@ -834,7 +834,7 @@ export function SimulatorHost({
         <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'stretch' }}>
             <div style={{ flex: 1, minWidth: 0 }}>{children}</div>
             <SimulatorWorldContext.Provider value={world}>
-                <ScriptNonceContext.Provider value={nonce}>
+                <ScriptNonceProvider nonce={nonce}>
                     <SimulatorPanel
                         people={summary.people}
                         viewpoint={summary.viewpoint}
@@ -933,7 +933,7 @@ export function SimulatorHost({
                         coachmark={coachmark}
                         route={pathname}
                     />
-                </ScriptNonceContext.Provider>
+                </ScriptNonceProvider>
             </SimulatorWorldContext.Provider>
             {tours.overlay}
         </div>

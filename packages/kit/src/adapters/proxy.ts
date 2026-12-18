@@ -28,6 +28,26 @@ type ProxyResult = Awaited<ReturnType<NextProxy>>
  *     export default withAuthProxy((request) => locales(request))
  */
 export function withAuthProxy(proxy: NextProxy): (request: NextRequest, event: NextFetchEvent) => Promise<ProxyResult> {
+    const wrapped: NextProxy = (request, event) => {
+        forgetClientNonce(request)
+        return proxy(request, event)
+    }
+    return guarded(wrapped)
+}
+
+/**
+ * The request headers `cspNonce()` (`@sssb/kit/server-lib/csp-nonce`) reads the page's nonce from, which only the app's
+ * proxy may set (safeinsights/sssb#453). A client can send them too, so they are deleted before the app's proxy runs:
+ * an app that sends a nonce policy sets them again, and one that does not hands its pages none. A page request the
+ * app's proxy passes to next-intl, as the generated app's does, reaches the page without them; one it answers with a
+ * bare `NextResponse.next()` keeps the headers the client sent, which only that client's own response ever reads.
+ */
+function forgetClientNonce(request: NextRequest): void {
+    request.headers.delete('x-nonce')
+    request.headers.delete('content-security-policy')
+}
+
+function guarded(proxy: NextProxy): (request: NextRequest, event: NextFetchEvent) => Promise<ProxyResult> {
     if (isSimulated) {
         return async (request, event) =>
             (guardsLocalHosts ? refuseNonLocalDevHost(request) : null) ?? proxy(request, event)

@@ -222,7 +222,7 @@ export function MailApp({
                                         <iframe
                                             ref={frameRef}
                                             title={email.subject}
-                                            srcDoc={email.html + bridgeScript(nonce)}
+                                            srcDoc={bridgeScript(nonce) + email.html}
                                             sandbox="allow-scripts"
                                             style={{
                                                 width: '100%',

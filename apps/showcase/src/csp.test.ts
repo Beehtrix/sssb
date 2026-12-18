@@ -21,6 +21,28 @@ describe('the strict policy', () => {
         expect(contentSecurityPolicy('YWJj', { devServer: true })).toContain("'strict-dynamic' 'unsafe-eval';")
     })
 
+    it('names exactly the hosts the app needs, so a widened directive fails here', () => {
+        const directives = Object.fromEntries(
+            contentSecurityPolicy('YWJj', { devServer: false })
+                .split('; ')
+                .map((directive) => [directive.split(' ')[0], directive]),
+        )
+        expect(directives).toEqual({
+            'default-src': "default-src 'self'",
+            'script-src': "script-src 'self' 'nonce-YWJj' 'strict-dynamic'",
+            'style-src': "style-src 'self' 'unsafe-inline'",
+            'img-src': "img-src 'self' data: blob: https://img.clerk.com",
+            'font-src': "font-src 'self' data:",
+            'connect-src': "connect-src 'self' https://*.clerk.accounts.dev",
+            'frame-src': "frame-src 'self' https://challenges.cloudflare.com",
+            'worker-src': "worker-src 'self' blob:",
+            'object-src': "object-src 'none'",
+            'base-uri': "base-uri 'self'",
+            'form-action': "form-action 'self'",
+            'frame-ancestors': "frame-ancestors 'self'",
+        })
+    })
+
     it('makes a fresh base64 nonce of 16 bytes each time', () => {
         const nonces = new Set(Array.from({ length: 50 }, () => newNonce()))
         expect(nonces.size).toBe(50)
@@ -30,7 +52,14 @@ describe('the strict policy', () => {
     it('hands the nonce and the policy to the page on the request, and sends the policy on the response', async () => {
         let seen: NextRequest | undefined
         const response = await withContentSecurityPolicy(
-            new NextRequest('https://app.example/en', { headers: { cookie: 'a=b' } }),
+            // A client's own nonce and policy are replaced, never kept.
+            new NextRequest('https://app.example/en', {
+                headers: {
+                    cookie: 'a=b',
+                    'x-nonce': 'QUFBQQ==',
+                    'content-security-policy': "script-src 'nonce-QUFBQQ=='",
+                },
+            }),
             (request) => {
                 seen = request
                 return NextResponse.next({ request: { headers: request.headers } })
@@ -40,6 +69,7 @@ describe('the strict policy', () => {
         const policy = response.headers.get('content-security-policy') ?? ''
         const nonce = seen?.headers.get('x-nonce') ?? ''
         expect(nonce).not.toBe('')
+        expect(nonce).not.toBe('QUFBQQ==')
         expect(policy).toContain(`'nonce-${nonce}'`)
         expect(seen?.headers.get('content-security-policy')).toBe(policy)
         // The rest of the request goes on as it came.

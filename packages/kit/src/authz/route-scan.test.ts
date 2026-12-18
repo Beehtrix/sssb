@@ -3405,11 +3405,13 @@ describe('what a page may name and still read nothing: the page allow-list (safe
         expect(layout('await cspNonce()', "import { cspNonce } from '@sssb/kit/server-lib/csp-nonce'\n")).toEqual({
             default: 'reads nothing',
         })
-        expect(layout('(await headers()).get("x-nonce")', "import { headers } from 'next/headers'\n").default).toBe(
+        expect(layout('(await headers()).get("x-nonce")', "import { headers } from 'next/headers'\n")['default']).toBe(
             'names: headers',
         )
         // The name alone is not the gate: one of the app's own is read like any other import.
-        expect(layout('await cspNonce()', "import { cspNonce } from '@/lib/csp'\n").default).not.toBe('reads nothing')
+        expect(layout('await cspNonce()', "import { cspNonce } from '@/lib/csp'\n")['default']).not.toBe(
+            'reads nothing',
+        )
     })
 
     it('holds the allow-list to the page: a route that names the same imports names them', () => {
