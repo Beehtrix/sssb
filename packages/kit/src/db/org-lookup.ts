@@ -127,6 +127,48 @@ export async function orgForId(db: DbPort, orgId: string): Promise<{ slug: strin
 }
 
 /**
+ * Every org holding `orgSlug`, in every tenant, each as an {@link OrgIdentity} with its tenant's slug, in tenant-slug
+ * order (safeinsights/sssb#120): for a caller that must find a team before it knows the tenant, in real mode as in a
+ * simulated world. A service caller whose credential names a team by slug alone is the case; one whose credential
+ * names its tenant (a token carrying the tenant's slug, safeinsights/sssb#108) needs none of this, and looks the team
+ * up in that tenant with {@link orgIdentityForSlug}.
+ *
+ * WHY A CALLER WITH NO TENANT MAY CALL IT. It reads the `organizations` and `tenants` infra tables, which every
+ * request may read across tenants (`organizations_read` is `USING (true)`), and returns only what names a team: its id,
+ * slug and tenant. It grants nothing, and no row of a tenant's own data is read. A slug names one team within a tenant
+ * and may name one in several, so the caller chooses by what its credential proves, never by the first row: no row is
+ * no such team, and more than one is a team it cannot place, which it refuses unless the credential names the tenant.
+ * The org it chooses is then authorized like any other, on its id. Each row is noted as `orgIdentityForSlug`'s are
+ * (./session-org.ts): a fact about the row, never a grant.
+ */
+export async function orgsForSlugInEveryTenant(
+    db: DbPort,
+    orgSlug: string,
+): Promise<{ tenantSlug: string; org: OrgIdentity }[]> {
+    await db.ready()
+    const rows = await db
+        .getDb()
+        .selectFrom('organizations')
+        .innerJoin('tenants', 'tenants.id', 'organizations.tenant_id')
+        .select([
+            'organizations.id as id',
+            'organizations.slug as slug',
+            'organizations.tenant_id as tenant_id',
+            'tenants.slug as tenant_slug',
+        ])
+        .where('organizations.slug', '=', orgSlug)
+        .orderBy('tenants.slug', 'asc')
+        .execute()
+    return rows.map((row) => {
+        noteOrgRow({ id: row.id, tenantId: row.tenant_id, slug: row.slug })
+        return {
+            tenantSlug: row.tenant_slug,
+            org: { id: row.id, slug: row.slug, tenantId: row.tenant_id } as OrgIdentity,
+        }
+    })
+}
+
+/**
  * Every org across ALL tenants, joined to its tenant slug — the Simulator's inbound compose picker.
  * A raw cross-tenant read (the listSchedulesForWorld / listOrgsInTenant precedent), reaching past
  * the tenant RLS scope on purpose; the route gates it to simulated mode.
