@@ -1,8 +1,17 @@
 import { findOrg, findTenant, type SeedPerson } from '@sssb/app-config/seed'
 import { presets } from '@sssb/app-config/presets'
-import { Anchor, Badge, Button, Group, Stack, Text } from '@mantine/core'
+import {
+    Anchor,
+    Badge,
+    Button,
+    Group,
+    localStorageColorSchemeManager,
+    type MantineProviderProps,
+    Stack,
+    Text,
+} from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import { type ComponentType, type ReactElement, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ComponentType, type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { AcceptancesSection } from '../components/agreements/acceptances-section'
 import { AgreementAdvisoryBanner } from '../components/agreements/agreement-advisory-banner'
 import { AgreementGate } from '../components/agreements/agreement-gate'
@@ -25,6 +34,7 @@ import { NotificationPrefsSection } from '../components/notifications/notificati
 import { OrgScreen, type OrgMember } from '../components/org-screen'
 import { YourDataSection } from '../components/personal-data/your-data-section'
 import { ProfileScreen } from '../components/profile-screen'
+import { ThemeProvider } from '../components/theme-provider'
 import type { ScreenLayoutProps } from '../components/parts'
 import { WebhookEndpointsCard } from '../components/webhook-endpoints-card'
 import { type Locale, LOCALES } from '../core/locale'
@@ -33,6 +43,7 @@ import { resolveWorldStart } from '../core/presets'
 import { canManageOrg, grantableRoles } from '../core/roles'
 import { WEBHOOK_ENDPOINTS_OFFERED, WEBHOOK_EVENT_KINDS } from '../core/webhook-events'
 import { scrubEvent } from '../observability/scrub'
+import { getTenantTheme } from '../theme'
 import { AUDIT_ROUTE, AuditListRoute } from './audit-list-route'
 import { go, matchHashRoute } from './hash-route'
 import { PersonalDataHeldNoticeRoute, PersonalDataOperatorsRoute } from './personal-data-screens'
@@ -196,6 +207,11 @@ export interface DemoShellProps {
      * card has no From line. The server's Simulator takes the same prop on `SimulatorHost`.
      */
     mailFrom?: string | undefined
+    /**
+     * Props for the shell's `ThemeProvider` beside the theme, which the shell takes from the signed-in person's tenant:
+     * the app's own `cssVariablesResolver`, as its locale layout passes one, a `colorSchemeManager`, a style nonce.
+     */
+    themeProvider?: Omit<MantineProviderProps, 'theme' | 'children'> | undefined
 }
 
 /**
@@ -248,6 +264,7 @@ export function DemoShell({
     notificationHref,
     coachmark,
     mailFrom,
+    themeProvider,
 }: DemoShellProps) {
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
@@ -263,6 +280,16 @@ export function DemoShell({
     // A person whose session lacks a required second factor is kept on the security screen, as the server keeps them;
     // a route they ask for meanwhile is where they are going once they have signed in again.
     const pending = person !== null && world.pendingSecondFactor
+    // The theme of the signed-in person's tenant, as the server's locale layout renders it (`getTenantTheme` of the
+    // session's tenant), and the deployment's while nobody is, a session still owing its second factor included (the
+    // server's `auth.getCurrentUser()` answers null for it): switching to a person of another tenant re-themes the page
+    // and the Simulator alike (safeinsights/sssb#105).
+    const themeTenant = pending ? undefined : person?.tenantSlug
+    const theme = useMemo(() => getTenantTheme(themeTenant), [themeTenant])
+    // One color scheme manager for this shell's life: Mantine's default is a new one on every render of the provider,
+    // which the shell renders with every change to the world, so it would drop and add its storage listener each time;
+    // and one per shell, since a manager holds one listener.
+    const [colorSchemeManager] = useState(() => localStorageColorSchemeManager())
     const personId = person?.id ?? ''
     const profileRoute = routeOf(routes?.profile, 'profile')
     const securityRoute = routeOf(routes?.security, 'security')
@@ -838,122 +865,124 @@ export function DemoShell({
     )
 
     return (
-        <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'stretch' }}>
-            {stepUp.dialog}
-            <div style={{ flex: 1, minWidth: 0 }}>
-                {content}
-                <Group justify="center" py="sm">
-                    <Badge color="orange" variant="filled" radius="sm" data-testid="demo-badge">
-                        {t('staticDemoBadge')}
-                    </Badge>
-                </Group>
+        <ThemeProvider colorSchemeManager={colorSchemeManager} {...themeProvider} theme={theme}>
+            <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'stretch' }}>
+                {stepUp.dialog}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                    {content}
+                    <Group justify="center" py="sm">
+                        <Badge color="orange" variant="filled" radius="sm" data-testid="demo-badge">
+                            {t('staticDemoBadge')}
+                        </Badge>
+                    </Group>
+                </div>
+                <SimulatorPanel
+                    people={world.people}
+                    viewpoint={world.viewpoint}
+                    signedIn={!!person}
+                    authenticatorCode={world.authenticatorCode}
+                    onSelect={world.selectPerson}
+                    onLocaleChange={(next) => onLocaleChange(next as Locale)}
+                    notices={world.notices}
+                    mail={{
+                        emails: world.mail.scoped,
+                        scope: world.mail.scope,
+                        onScopeChange: world.mail.setScope,
+                        personEmail: world.personEmail,
+                        mailSeenAt: world.mail.seenAt,
+                        allCount: world.mail.allCount,
+                        onOpenLink: world.mail.openLink,
+                        onSeen: world.mail.markSeen,
+                        onClear: world.mail.clear,
+                        onCopyLink: world.mail.copyLink,
+                    }}
+                    inbound={{
+                        inbound: world.inbound,
+                        orgs: world.inboundOrgs,
+                        people: world.allPeople.map((p) => ({ email: p.email, name: p.name })),
+                        handlers: world.inboundHandlerSlugs,
+                        domain: world.inboundDomain,
+                        onCompose: world.composeInbound,
+                    }}
+                    messages={NOTIFICATION_CHANNELS_IN_USE.includes('sms') ? world.smsMessages : undefined}
+                    events={world.events}
+                    audit={world.auditEntries}
+                    jobs={{
+                        jobs: world.jobs,
+                        held: world.jobsHeld,
+                        onRunPending: world.runPendingJobs,
+                        schedules: world.schedules,
+                        clock: {
+                            offsetMs: world.clock.offsetMs,
+                            worldNow: world.clock.worldNowIso,
+                            onAdvance: world.clock.advance,
+                            onReset: world.clock.reset,
+                            onRunDue: world.clock.runDue,
+                        },
+                    }}
+                    hooks={{
+                        endpoints: world.endpoints.map((e): HookEndpointRow => ({
+                            id: e.id,
+                            url: e.url,
+                            eventKinds: e.eventKinds,
+                            enabled: e.enabled,
+                            tenantSlug: e.tenantSlug,
+                            orgSlug: e.orgSlug,
+                        })),
+                        deliveries: world.deliveries.map((d): HookDeliveryRow => {
+                            const endpoint = world.endpoints.find((e) => e.id === d.endpointId)
+                            return {
+                                id: d.id,
+                                endpointUrl: endpoint?.url ?? '',
+                                eventKind: d.eventKind,
+                                status: d.status,
+                                attemptCount: d.attemptCount,
+                                nextAttemptAt: new Date(d.nextAttemptAtMs).toISOString(),
+                                lastError: d.lastError,
+                                createdAt: new Date(d.createdAtMs).toISOString(),
+                                deliveredAt: d.deliveredAtMs ? new Date(d.deliveredAtMs).toISOString() : null,
+                                tenantSlug: d.tenantSlug,
+                                orgSlug: d.orgSlug,
+                                signature: d.signature,
+                                body: d.body,
+                            }
+                        }),
+                        failingEndpointIds: world.failingEndpointIds,
+                        onToggleFail: world.toggleEndpointFailure,
+                        onRunDue: world.runDueDeliveriesNow,
+                    }}
+                    extraTabs={extraTabs}
+                    runServerErrorScenario={runServerErrorScenario}
+                    snapshots={{
+                        snapshots: undefined,
+                        onReset: world.resetWorld,
+                        flags: world.featureFlags,
+                        onToggleFlag: world.setFeatureFlag,
+                        agreements: world.agreements.map((a) => ({
+                            id: a.id,
+                            tenantSlug: a.tenantSlug,
+                            kind: a.kind,
+                            title: a.title,
+                            version: a.version,
+                            gating: a.gating,
+                            currentAcceptances: world.acceptances.filter(
+                                (x) => x.agreementId === a.id && x.version >= a.version,
+                            ).length,
+                            totalAcceptances: world.acceptances.filter((x) => x.agreementId === a.id).length,
+                        })),
+                        onBumpAgreement: world.bumpAgreement,
+                        busyAgreement: null,
+                        onLoadPreset: (id) => void loadPreset(id),
+                        busyPreset,
+                    }}
+                    tours={tours.tab}
+                    focus={tours.focus}
+                    expandRequest={tours.expandRequest}
+                    coachmark={coachmark}
+                    route={route}
+                />
+                {tours.overlay}
             </div>
-            <SimulatorPanel
-                people={world.people}
-                viewpoint={world.viewpoint}
-                signedIn={!!person}
-                authenticatorCode={world.authenticatorCode}
-                onSelect={world.selectPerson}
-                onLocaleChange={(next) => onLocaleChange(next as Locale)}
-                notices={world.notices}
-                mail={{
-                    emails: world.mail.scoped,
-                    scope: world.mail.scope,
-                    onScopeChange: world.mail.setScope,
-                    personEmail: world.personEmail,
-                    mailSeenAt: world.mail.seenAt,
-                    allCount: world.mail.allCount,
-                    onOpenLink: world.mail.openLink,
-                    onSeen: world.mail.markSeen,
-                    onClear: world.mail.clear,
-                    onCopyLink: world.mail.copyLink,
-                }}
-                inbound={{
-                    inbound: world.inbound,
-                    orgs: world.inboundOrgs,
-                    people: world.allPeople.map((p) => ({ email: p.email, name: p.name })),
-                    handlers: world.inboundHandlerSlugs,
-                    domain: world.inboundDomain,
-                    onCompose: world.composeInbound,
-                }}
-                messages={NOTIFICATION_CHANNELS_IN_USE.includes('sms') ? world.smsMessages : undefined}
-                events={world.events}
-                audit={world.auditEntries}
-                jobs={{
-                    jobs: world.jobs,
-                    held: world.jobsHeld,
-                    onRunPending: world.runPendingJobs,
-                    schedules: world.schedules,
-                    clock: {
-                        offsetMs: world.clock.offsetMs,
-                        worldNow: world.clock.worldNowIso,
-                        onAdvance: world.clock.advance,
-                        onReset: world.clock.reset,
-                        onRunDue: world.clock.runDue,
-                    },
-                }}
-                hooks={{
-                    endpoints: world.endpoints.map((e): HookEndpointRow => ({
-                        id: e.id,
-                        url: e.url,
-                        eventKinds: e.eventKinds,
-                        enabled: e.enabled,
-                        tenantSlug: e.tenantSlug,
-                        orgSlug: e.orgSlug,
-                    })),
-                    deliveries: world.deliveries.map((d): HookDeliveryRow => {
-                        const endpoint = world.endpoints.find((e) => e.id === d.endpointId)
-                        return {
-                            id: d.id,
-                            endpointUrl: endpoint?.url ?? '',
-                            eventKind: d.eventKind,
-                            status: d.status,
-                            attemptCount: d.attemptCount,
-                            nextAttemptAt: new Date(d.nextAttemptAtMs).toISOString(),
-                            lastError: d.lastError,
-                            createdAt: new Date(d.createdAtMs).toISOString(),
-                            deliveredAt: d.deliveredAtMs ? new Date(d.deliveredAtMs).toISOString() : null,
-                            tenantSlug: d.tenantSlug,
-                            orgSlug: d.orgSlug,
-                            signature: d.signature,
-                            body: d.body,
-                        }
-                    }),
-                    failingEndpointIds: world.failingEndpointIds,
-                    onToggleFail: world.toggleEndpointFailure,
-                    onRunDue: world.runDueDeliveriesNow,
-                }}
-                extraTabs={extraTabs}
-                runServerErrorScenario={runServerErrorScenario}
-                snapshots={{
-                    snapshots: undefined,
-                    onReset: world.resetWorld,
-                    flags: world.featureFlags,
-                    onToggleFlag: world.setFeatureFlag,
-                    agreements: world.agreements.map((a) => ({
-                        id: a.id,
-                        tenantSlug: a.tenantSlug,
-                        kind: a.kind,
-                        title: a.title,
-                        version: a.version,
-                        gating: a.gating,
-                        currentAcceptances: world.acceptances.filter(
-                            (x) => x.agreementId === a.id && x.version >= a.version,
-                        ).length,
-                        totalAcceptances: world.acceptances.filter((x) => x.agreementId === a.id).length,
-                    })),
-                    onBumpAgreement: world.bumpAgreement,
-                    busyAgreement: null,
-                    onLoadPreset: (id) => void loadPreset(id),
-                    busyPreset,
-                }}
-                tours={tours.tab}
-                focus={tours.focus}
-                expandRequest={tours.expandRequest}
-                coachmark={coachmark}
-                route={route}
-            />
-            {tours.overlay}
-        </div>
+        </ThemeProvider>
     )
 }

@@ -17535,6 +17535,43 @@ cannot do: the `chromium` and `destructive` projects still ran one after the oth
     run, so they are load-sensitive tests, not a world crossing; the `a11y` and `audit-list` flakes were seen only in
     parallel runs under load, and passed on retry. `auth-flows`' search-tool test failed on both attempts once, in the
     first run after the merge, and passed alone and in the next full run: filed as safeinsights/sssb#894.
+## The Simulator's LLM tab reads the fake adapter, not the `llm` port (2026-12-18, `feat/llm-fixtures-tab`)
+
+safeinsights/sssb#116 asked for a tab naming the fixture that answered the assistant's last call, the other fixtures,
+and the re-record command, and proposed pairing it with an `llm` port surface for "list recorded conversations".
+
+- **No port surface.** The fixtures and the catch store exist only in the fake adapter, so the readers are
+  simulated-mode exports of `packages/kit/src/adapters/fake/llm.ts` beside `listCaughtLlmRequests`:
+  `listLlmFixtures`, `listRecentLlmRequests` and `llmRecordCommand`. A method on `LlmPort` would oblige the real
+  adapter, and an app's own adapter for the port (ADR-0015), to answer a question only replay can.
+- **What answered is written on the caught request.** After the lookup the adapter writes the caught file again with
+  `answer` (file, entry, request or default match, failure, the recorded turns) or the lookup's error, so the request
+  is still caught before a lookup that throws. The answer holds the fixture's turns, never the live tool results the
+  replay interleaves: the tab shows what the fixture says, and the catch store keeps no world data it did not already
+  hold. The tab reads only the newest 20 caught files, however many a long dev session leaves (it still lists their
+  names).
+- **Shown by data.** The kit's server host cannot read an app's `params.ports.llm`, so the tab shows when the app has
+  a fixture file or a caught call, which the host asks on mount, on each expand, and on every expanded beat while
+  the tab is not shown. A tab wired only once data answers
+  would lose a remembered tab on every reload, so the panel takes `laterTabs`: ids kept across a reload before the
+  host wires them.
+- **The re-record command is the app's script or nothing.** The starter ships no `llm:record` (adopting-reference,
+  root scripts), so the tab names `pnpm llm:record` only where the app's `package.json` has it, and otherwise says the
+  showcase's recorder can be copied.
+- **Served on a hosted demo too.** There the `llm` route shows anyone the last 20 prompts, other visitors' questions
+  included, as the Mail tab and the audit trail already show the shared world's mail and actions: a hosted demo is one
+  world everyone drives, holding no real person's data. The recorded error names the fixture file relative to the app, never the
+  server's own path.
+- **A hand-edited fixture never breaks the panel.** The answer and the listing carry only well-formed turns (a string
+  `content` becomes a text block, anything else unknown is dropped), one odd entry costs only its own file's listing,
+  and a failed second write is swallowed: what answered is for the Simulator, never part of the call.
+- **A reset can race the second write, and that is accepted.** The second write checks the file is still there and
+  then renames a new one over it, so a reset or a restore that lands in the few milliseconds between can leave that
+  one call in the world it emptied. It is a call the person just made, in a development tool; locking the catch store
+  against resets would cost more than the stray row.
+- **No static demo twin** (the issue's other option). Its assistant replays the fixtures the app imports into its own
+  bundle (`@sssb/kit/demo-static/assistant-replay`): there is no catch store or fixture directory to read, and no
+  command to run from a browser. `docs/development-approach.md` says so.
 
 ## The inbound webhook verifiers share one replay store, a framework table (2026-12-18, `feat/webhook-replay-store`)
 
@@ -17783,3 +17820,29 @@ a rule "above" or "next" now name the topic that holds it (review round 1). The 
 take the guide's `relativeTo` in the doc-path gate. Rejected: splitting by an ever finer number of topics (an agent
 must guess the right one from the table), and leaving the core to `CLAUDE.md` of each adopter (it would drift from
 releases).
+
+## The static demo's shell renders the tenant's theme (2026-12-18, `feat/demo-retheme`)
+
+safeinsights/sssb#105: each app's `src/demo-static/main.tsx` wrapped the demo in `ThemeProvider` with
+`getTenantTheme()` once, so becoming a person of another tenant in the Simulator left the page in the theme it loaded
+with, while the server's locale layout re-themes on every request.
+
+- **`DemoShell` renders the provider**, kit-side and in one place, as the issue proposed: the shell holds the world, so
+  it is the one component that knows whose tenant is on screen. The apps' entry modules render none.
+- **The theme follows the signed-in person's tenant, not `world.tenant`.** The issue named `world.tenant`, but the
+  server's layout themes by `getTenantTheme(user?.tenantSlug)`: the session's tenant, and the deployment's theme (else
+  the first seeded tenant's) while nobody is signed in. `world.tenant` also answers for a signed-out page (the
+  viewpoint org's tenant), which would theme a welcome page the server shows in the deployment's theme. The twin keeps
+  the server's rule.
+- **A session that still owes a second factor gets the deployment's theme**, since the server's
+  `auth.getCurrentUser()` answers null for it and its layout themes as for nobody.
+- **The shell passes the provider's other props on** (`themeProvider`, `Omit<MantineProviderProps, 'theme' |
+'children'>`): an app passed its own `cssVariablesResolver` to the provider in its entry module, and would otherwise
+  lose it with that provider. Each shell also gives the provider one `colorSchemeManager` for its life, since it now
+  renders with every change to the world and Mantine's default is a new manager on every render.
+- **An app that keeps its own provider still re-themes**: the shell's is inside it, and the innermost Mantine provider's
+  theme and CSS variables win. The changeset files the removal as optional for that reason.
+- **Held by a static-demo e2e in each app** (`tests/demo-static/tenant-theme.spec.ts`): a person of another tenant
+  changes the painted primary color and default radius, and the first person brings them back. Seen red against the
+  previous shell and entry module. `packages/kit/src/demo-static/shell-theme.test.tsx` holds the signed-out and
+  pending-factor themes and the props passed through, each seen red without its line.

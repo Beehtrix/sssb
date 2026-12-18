@@ -492,7 +492,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 199 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 193 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 194 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -1553,8 +1553,9 @@ take, naming the tenant (safeinsights/sssb#466).
 - under forced colors, with an outline or border in a system color where Mantine shows a state by its fill alone (a
   select's highlighted option, a segmented control's chosen segment, a switch).
 
-The layout and the static demo render `ThemeProvider` where an app would render Mantine's `MantineProvider`, and an
-app's own `cssVariablesResolver` is passed to it, which merges it over SSSB's; the `theme-provider` check fails a module
+The layout renders `ThemeProvider` where an app would render Mantine's `MantineProvider`, and the static demo's
+`DemoShell` renders it with the signed-in person's tenant's theme; an app's own `cssVariablesResolver` is passed to it
+(to the shell as `themeProvider`), which merges it over SSSB's; the `theme-provider` check fails a module
 of `src` that names Mantine's provider, and an app that imports SSSB's nowhere. The dark scheme is neither derived nor
 checked. An app changes the rest of the theme
 through the identity seam's optional `themeOverride` (`apps/<app>/src/app-config/identity.ts`), a Mantine theme override
