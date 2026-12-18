@@ -208,6 +208,18 @@ export function personLocale(userId: string): Locale | undefined {
 }
 
 /**
+ * Simulated-mode-only time zone lookup (NOT part of AuthPort), beside {@link personLocale}: the person's own display
+ * zone as their profile set it (an IANA name, or `browser`), for the notification fan-out's `resolveTimeZone`, so the
+ * days their email and SMS name are shown in it (safeinsights/sssb#460). Undefined for an unknown id or a person who
+ * set none, whose team's zone, then the deployment's, applies.
+ */
+export function personTimeZone(userId: string): string | undefined {
+    const person = findPerson(userId)
+    if (!person) return undefined
+    return readOverrides()[person.id]?.timeZone
+}
+
+/**
  * A person with no membership (a seed person, or one in the dynamic-people overlay, whose `memberships` is empty)
  * signs in as the real adapter reads such an account (../real/auth.ts): the role `none`, in no org (''), which the
  * ability layer refuses as an org id, so they have no org-scoped ability (safeinsights/sssb#332).

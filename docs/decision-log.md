@@ -16970,3 +16970,36 @@ refused an org…`, once per tenant or id, at most 100 of each per process; only
 - **For the release PR into `main`:** no PR on the branch ran the release rehearsal, since each one's base was
   `int-p2-noise`. The `release-dry-run` jobs on that PR are its first rehearsal of 0.30.0. They are not required
   checks, so read them before approving.
+
+## SSSB's notices carry the instant and name its day in the reader's zone (2026-12-17, `fix/notification-time-zone`)
+
+safeinsights/sssb#460. Since #454 the personal-data screens name a held erasure's end and a copy's expiry as a day in
+the display zone, while the notices about the same request carried the UTC day (`YYYY-MM-DD`), so west of UTC the two
+could name different days.
+
+- **The payload carries the instant; the copy formats it when it is shown** (the issue's open question). The bell is
+  read by its recipient, in a page that has already resolved their zone, so it formats there (`useDisplayTimeZone()`);
+  the server's email and SMS format at send time for the recipient. `notificationCopy` takes an optional reader,
+  `{ locale, timeZone }`, and a framework kind's day becomes `formatInstant(…, 'day')` in that zone, with its short name.
+  With no zone, or no reader, it names the UTC day, exactly as before. Rejected: formatting when the row is written,
+  which would freeze the zone of whoever the server resolved at that moment into a row its reader may read after
+  changing theirs, and could only be the server's guess for a person who chose their browser's zone.
+- **A notice stored before the change keeps its bare UTC day, shown as written.** Read as an instant it would be
+  midnight UTC, the day before anywhere west of it. No migration rewrites old rows: they keep the day they always said.
+- **The recipient's zone outside a request.** Their own zone where the fan-out's deps can say it (`resolveTimeZone`,
+  beside `resolveLocale`: the simulated world reads the person's profile), then the zone of the team the notice is in
+  (`organizations.time_zone`, read by the fan-out), then `DISPLAY_TIME_ZONE`. A person's `browser` names no zone
+  outside a browser and is passed over, as the server's request config passes it over. Real mode has no
+  `resolveTimeZone`, as it has no `resolveLocale`: the person's setting is on their identity provider account, which
+  the auth port reads only for the person's own session, and a lookup per recipient would be a provider call per
+  notice. The team's zone covers the common case; a per-recipient lookup for locale and zone together is a follow-up.
+  Each layer that cannot be read (the team's row, a malformed variable, the resolver throwing) is passed over with a
+  log line: a display setting never costs a notice its delivery. The zone is read inside the deferred send, so it adds
+  nothing to a request's latency, and only when an email or SMS is due.
+- **The static demo** formats its emails and SMS in the demo's one zone (its URL's), which stands for every
+  recipient's there, as its screens do.
+- **App kinds are unchanged**: `appNotificationCopy` is handed its payload alone, and the seam's signature is not
+  widened here (the conformance suite's stand-in call and every app's two-parameter function stay as they are). Handing
+  the app's copy the reader is a follow-up.
+- **Changeset:** Kind and Action `none`, a `patch`: no adopter has to do anything, and the two payload fields' new shape
+  is named in it for an app that reads them.

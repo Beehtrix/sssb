@@ -539,7 +539,8 @@ async function notifyHold(
     if (recipients.size === 0) return 0
     const notifyDeps = typeof deps.notify === 'function' ? await deps.notify() : deps.notify
     const { notifyMember } = await import('./notify')
-    const until = holdUntil.toISOString().slice(0, 10)
+    // The instant, not its UTC day: each recipient's email and bell show the day in their own display zone.
+    const until = holdUntil.toISOString()
     for (const { orgId, member, email } of recipients.values()) {
         // `notifyMember` swallows its own failure and answers false; the member is the active one it was handed, so
         // false means a notice due to them was not delivered (one due nothing answers true).
@@ -2330,7 +2331,7 @@ async function tellExportReady(
         orgId,
         recipientUserId: person.userId,
         kind: 'personal-data.export-ready',
-        payload: { requestId: request.id, expiresAt: expiresAt.toISOString().slice(0, 10) },
+        payload: { requestId: request.id, expiresAt: expiresAt.toISOString() },
         ...(actionUrl !== undefined && { actionUrl }),
     })
 }

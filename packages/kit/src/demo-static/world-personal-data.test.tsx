@@ -186,7 +186,7 @@ describe('an erasure asked for under each policy', () => {
         expect(told[0]?.payload).toEqual({
             requestId,
             email: 'cy.rigger@example.test',
-            holdUntil: new Date(Date.parse(world.current.clock.worldNowIso) + 3 * DAY_MS).toISOString().slice(0, 10),
+            holdUntil: new Date(Date.parse(world.current.clock.worldNowIso) + 3 * DAY_MS).toISOString(),
         })
     })
 
@@ -462,7 +462,7 @@ describe("a copy of a person's data", () => {
         const ready = world.current.notifications.filter((n) => n.kind === 'personal-data.export-ready')
         expect(ready.map((n) => n.recipientPersonId)).toEqual(['fixture-crew'])
         expect(ready[0]?.payload).toMatchObject({
-            expiresAt: new Date(worldNow + 7 * DAY_MS).toISOString().slice(0, 10),
+            expiresAt: new Date(worldNow + 7 * DAY_MS).toISOString(),
         })
 
         // Expired a week on: it says so, and downloading saves nothing.

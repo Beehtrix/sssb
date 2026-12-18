@@ -137,6 +137,48 @@ describe('notificationCopy (framework kinds)', () => {
         ).toBe('bodyPersonalDataErasureStuckReplay')
     })
 
+    it("names the hold's end in the reader's display zone, and the UTC day without one (#460)", () => {
+        const payload = { requestId: 'r1', email: 'x@y.z', holdUntil: '2026-12-05T03:00:00.000Z' }
+        // West of UTC the instant falls on the day before: the day the person's own screen names.
+        expect(
+            notificationCopy('personal-data.erasure-held', payload, { locale: 'en', timeZone: 'America/Chicago' })
+                .values,
+        ).toEqual({ email: 'x@y.z', holdUntil: 'Dec 4, 2026 CST' })
+        expect(
+            notificationCopy('personal-data.erasure-held', payload, { locale: 'es', timeZone: 'Asia/Tokyo' }).values[
+                'holdUntil'
+            ],
+        ).toBe(
+            new Intl.DateTimeFormat('es', { dateStyle: 'medium', timeZone: 'Asia/Tokyo' }).format(
+                Date.parse(payload.holdUntil),
+            ) + ' GMT+9',
+        )
+        // No zone (no layer set, or no reader given): the UTC day, as the notice read before there was a display zone.
+        expect(notificationCopy('personal-data.erasure-held', payload).values['holdUntil']).toBe('2026-12-05')
+        expect(
+            notificationCopy('personal-data.erasure-held', payload, { locale: 'en', timeZone: undefined }).values[
+                'holdUntil'
+            ],
+        ).toBe('2026-12-05')
+    })
+
+    it('shows a notice written before the payload carried the instant as written, in any zone (#460)', () => {
+        // A bare UTC day read as an instant would be midnight UTC, the day before in Chicago: it is shown as it is.
+        for (const display of [undefined, { locale: 'en', timeZone: 'America/Chicago' }]) {
+            expect(
+                notificationCopy('personal-data.export-ready', { requestId: 'r1', expiresAt: '2026-12-08' }, display)
+                    .values,
+            ).toEqual({ expiresAt: '2026-12-08' })
+        }
+        expect(
+            notificationCopy(
+                'personal-data.export-ready',
+                { requestId: 'r1', expiresAt: '2026-12-08T23:30:00.000Z' },
+                { locale: 'en', timeZone: 'Pacific/Auckland' },
+            ).values,
+        ).toEqual({ expiresAt: 'Dec 9, 2026 GMT+13' })
+    })
+
     it('maps personal-data.export-ready to its keys and a link label, naming the day the copy goes', () => {
         const copy = notificationCopy('personal-data.export-ready', { requestId: 'r1', expiresAt: '2026-12-08' })
         expect(copy.titleKey).toBe('titlePersonalDataExportReady')
