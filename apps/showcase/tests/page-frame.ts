@@ -27,3 +27,17 @@ export async function expectHomeLink(page: Page, { href, arrived }: { href: stri
     await page.keyboard.press('Enter')
     await arrived()
 }
+
+/**
+ * Opens the user menu once React has hydrated the header. A press before hydration reaches no handler and opens
+ * nothing, and `next dev` compiles a page on its first visit, which under load takes seconds: so it presses again until
+ * the menu is open, rather than pressing once and waiting.
+ */
+export async function openUserMenu(page: Page, timeout = 30_000) {
+    const menu = page.getByRole('menu')
+    await expect(async () => {
+        if (await menu.isVisible()) return
+        await page.getByTestId('user-menu').click({ timeout: 2_000 })
+        await expect(menu).toBeVisible({ timeout: 2_000 })
+    }).toPass({ timeout })
+}

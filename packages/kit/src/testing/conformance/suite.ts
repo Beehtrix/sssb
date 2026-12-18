@@ -64,6 +64,11 @@ export interface ConformanceOptions {
     appDir: string
     /** Checks this app leaves out, each with the reason: `{ '<check id>': '<why>' }`. */
     optOut?: Readonly<Record<string, string>>
+    /**
+     * The least time, in milliseconds, each check's test gets (a check that needs more keeps its own). Raise it where
+     * the suite runs on a slow or loaded machine, rather than opting a check out: `timeoutMs: 120_000`.
+     */
+    timeoutMs?: number
 }
 
 /** The nearest directory at or above `file` that holds a package.json, or null. */
@@ -105,7 +110,11 @@ export function appDirMismatch(appDir: string, testPath: string): string | null 
 export function conformanceSuite(options: ConformanceOptions): void {
     // Only the two published options are read: anything else an app passes is ignored, so nothing it writes can turn
     // the appDir check below off.
-    registerConformanceSuite({ appDir: options.appDir, ...(options.optOut ? { optOut: options.optOut } : {}) })
+    registerConformanceSuite({
+        appDir: options.appDir,
+        ...(options.optOut ? { optOut: options.optOut } : {}),
+        ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    })
 }
 
 /**
@@ -116,6 +125,12 @@ export function conformanceSuite(options: ConformanceOptions): void {
 export function registerConformanceSuite(options: ConformanceOptions & { appDirOutsideCaller?: string }): void {
     const optOut = options.optOut ?? {}
     checkOptOut('conformanceSuite', 'unit', optOut)
+    const timeoutMs = options.timeoutMs
+    if (timeoutMs !== undefined && !(Number.isFinite(timeoutMs) && timeoutMs > 0)) {
+        throw new Error(
+            `conformanceSuite: timeoutMs must be a number of milliseconds above zero (got ${String(timeoutMs)})`,
+        )
+    }
     if (typeof options.appDir !== 'string' || options.appDir === '') {
         throw new Error('conformanceSuite: appDir must name the app directory')
     }
@@ -135,5 +150,12 @@ export function registerConformanceSuite(options: ConformanceOptions & { appDirO
     // checks' teardown, even under `isolate: false`, where the helper loads once per worker (../tmp-dir.ts).
     registerTestTmpDirCleanup()
     const context: CheckContext = { appDir: path.resolve(options.appDir) }
-    registerChecks({ caller: 'conformanceSuite', runner: 'unit', implementations: IMPLEMENTATIONS, optOut, context })
+    registerChecks({
+        caller: 'conformanceSuite',
+        runner: 'unit',
+        implementations: IMPLEMENTATIONS,
+        optOut,
+        context,
+        ...(timeoutMs === undefined ? {} : { minTimeoutMs: timeoutMs }),
+    })
 }

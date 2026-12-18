@@ -78,8 +78,10 @@ export function registerChecks<C>(options: {
     implementations: Readonly<Record<string, CheckImpl<C>>>
     optOut: Readonly<Record<string, string>>
     context: C
+    /** The least timeout each test gets: the app's `timeoutMs`. A check's own longer timeout stands. */
+    minTimeoutMs?: number
 }): void {
-    const { caller, runner, implementations, optOut, context } = options
+    const { caller, runner, implementations, optOut, context, minTimeoutMs } = options
     const expected: string[] = []
     const ran = new Set<string>()
     for (const check of checksOf(runner)) {
@@ -113,7 +115,9 @@ export function registerChecks<C>(options: {
                         ran.add(name)
                         await body(context)
                     },
-                    impl.timeouts?.[test],
+                    minTimeoutMs === undefined
+                        ? impl.timeouts?.[test]
+                        : Math.max(impl.timeouts?.[test] ?? 0, minTimeoutMs),
                 )
             }
         })
