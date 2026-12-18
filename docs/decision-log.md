@@ -17146,6 +17146,7 @@ browser Clerk did not know (`needs_client_trust`), ended there with the ticket s
   `auth.secondFactorLeadInvitation`).
 - **Whether the invitation counts as accepted when the step is abandoned** is Clerk's to decide; the cutover row
   `auth-dev` asks it, and whether a later password sign-in joins the team.
+
 ## `pnpm verify` runs every check of its group to the end (2026-12-17, `fix/verify-every-failure`)
 
 safeinsights/sssb#111: `verify`'s parallel group ran under concurrently's `--kill-others-on-fail`, so the first check
