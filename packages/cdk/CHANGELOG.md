@@ -1,5 +1,14 @@
 # @sssb/cdk
 
+## 0.31.0
+
+### Minor Changes
+
+- `SssbApp`'s database refuses connections without TLS
+- A stack deploy no longer puts the server's placeholder back over its live code
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.31.0/docs/releases/v0.31.0.md
+
 ## 0.30.0
 
 ### Patch Changes

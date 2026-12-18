@@ -1,5 +1,13 @@
 # @sssb/tools
 
+## 0.31.0
+
+### Minor Changes
+
+- A workspace's own packages keep an app's fences: `configs.package` and `sssb check-fences --packages`
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.31.0/docs/releases/v0.31.0.md
+
 ## 0.30.0
 
 No changes in this release.
