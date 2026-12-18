@@ -17017,9 +17017,10 @@ rule to decide and record.
   scan runs, is missed. Before, the window was one tick's, and that read had no snapshot either. Requiring a second
   pass before "nothing matched" was rejected for now: it doubles the scan for the case a restore exists to catch, and
   the pattern needs an app to rewrite a restored person's rows while the restore's replay runs.
-- **Not met: "within an hour" at a million rows and a thousand entries.** The replay finishes, but on a heavily loaded
-  laptop it took 221 one-second ticks: 24 for the scan, and the rest for the entries, each reopened in about three
-  transactions of its own (docs/build-notes.md, 2026-12-17). Batching the reopenings, capping a tick's fixed cost and
+- **Not met: "within an hour" at a million rows and a thousand entries.** The replay finishes. On an idle laptop it took
+  34 one-second ticks (about 2.8 hours at the five-minute tick): 4 for the scan, and the rest for the entries at 34 a
+  tick, each reopened in about three transactions of its own. Under heavy load it took 221 (docs/build-notes.md,
+  2026-12-17). Batching the reopenings, capping a tick's fixed cost and
   the other options are safeinsights/sssb#842. The scale proof in CI asserts that the replay finishes and that every
   tick goes on from the last, not an hour.
 
