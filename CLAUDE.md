@@ -306,7 +306,8 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   local marketplace's relative-path plugin in place, uninstalled; check `installPath` in your config's
   `plugins/installed_plugins.json` before trusting either.) **The working tree's**, uncommitted edits included: start the session with
   `claude --plugin-dir plugins/sssb`, which loads `plugins/sssb` as it is for that session and replaces an installed
-  plugin of the same name (Claude Code's plugin docs, "Name conflicts"; `claude plugin list` still shows both). Adopters enable it at a pinned commit: `/sssb:verify`, `/sssb:pre-pr`, `/sssb:new-slice`, `/sssb:new-port` (a port
+  plugin of the same name (Claude Code's plugin docs, "Name conflicts"; `claude plugin list` still shows both). Adopters enable it at a pinned commit: `/sssb:start` (the first day), `/sssb:upgrade`, `/sssb:new-route`,
+  `/sssb:verify`, `/sssb:pre-pr`, `/sssb:new-slice`, `/sssb:new-port` (a port
   the APP owns), `/sssb:a11y-review`, `/sssb:design-review`, and the capability scaffolds `/sssb:new-entity`,
   `/sssb:new-job`, `/sssb:new-actor`, `/sssb:new-notification-kind`, `/sssb:new-webhook-event`, `/sssb:new-tour`,
   `/sssb:new-preset`, `/sssb:new-preset-operation`; and the `sssb:doc-steward` agent. They address the app through the

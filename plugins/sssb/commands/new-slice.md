@@ -47,6 +47,10 @@ House shape for a slice:
    isolated reads both ways and a cross-tenant INSERT rejected by `WITH CHECK`. Run it under BOTH `pnpm test:unit`
    and `pnpm test:contract` (the same proofs on real Postgres). A list that can grow pages through
    `@sssb/kit/db/keyset`.
+   **Classify the table** in the personal-data inventory, `src/app-config/personal-data.ts`, in the same change: under
+   `tables` if a column names a person (which columns match them, what each becomes on erasure, whether rows are kept,
+   what goes in their copy), else under `noPersonalData`. The conformance suite's `personal-data` check fails a table
+   in neither; the app guide's `personal-data` topic says how to write the entry.
 5. **App vocabulary** registers through the matching seam module, never a framework union: job kinds and handlers
    in `src/app-config/jobs.ts`, notification kinds, payloads and copy in `src/app-config/notifications.ts`,
    outbound webhook event kinds in `src/app-config/webhooks.ts`, inbound-email handlers in

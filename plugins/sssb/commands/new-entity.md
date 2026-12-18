@@ -31,6 +31,10 @@ generated it: its subject in `src/app-config/abilities.ts`, its table in
    unfiltered selects, and a cross-tenant INSERT rejected by `WITH CHECK`. The coverage check only proves the table
    is protected; nothing else proves your proofs cross a tenant boundary
    (`https://github.com/safeinsights/sssb/blob/<ref>/docs/adr/0004-tenancy-rls.md`, addendum of 2026-11-16).
+   **Classify the table** in the personal-data inventory, `src/app-config/personal-data.ts`, in the same change: under
+   `tables` if a column names a person (which columns match them, what each becomes on erasure, whether rows are kept,
+   what goes in their copy), else under `noPersonalData`. The conformance suite's `personal-data` check fails a table
+   in neither; the app guide's `personal-data` topic says how to write the entry.
 3. **Data access**: create `src/domain/db/<entity>.ts`, and for the pure logic create `src/domain/<entity>.ts` (a
    generated app has `src/domain/db/items.ts` only, a paged list, which is the pattern for a list that grows; the reference app's
    escalations are the pair for the rest:
