@@ -16971,6 +16971,59 @@ refused an org…`, once per tenant or id, at most 100 of each per process; only
   `int-p2-noise`. The `release-dry-run` jobs on that PR are its first rehearsal of 0.30.0. They are not required
   checks, so read them before approving.
 
+## The replay after a restore keeps its progress between ticks (2026-12-17, `feat/erasure-replay-cursor`)
+
+safeinsights/sssb#401: a post-restore replay whose scan of a tenant's values took longer than one tick's window
+started again on every tick and never finished. Decided overnight, without the maintainer, under the backlog push's
+rule to decide and record.
+
+- **Progress in the database, in two framework tables (migration 0034).** `personal_data_replay_targets` holds each
+  stale entry read and verified, and `personal_data_replay_scans` holds the scan's position. The tables live in the
+  database, so a restore resets them, which is right: a restored database's scan starts again. Rejected:
+    - a side table of keyed hashes written as rows are written: every write path in every app would have to keep it, and
+      a restore rolls it back with the rows;
+    - moving the replay to the job runner: under the in-process runner it runs inside the same tick, and the CodeBuild
+      runner is optional;
+    - keeping the progress in storage: storage outlives a restore, so progress from before it would be resumed against
+      a different database.
+- **Sealed, not in the clear.** The scan's matches (the person's id and addresses) and its position are sealed with
+  AES-256-GCM, under a key derived from `ERASURE_LOG_KEY` and bound to the tenant and row, so the tables hold no more
+  in the clear than the log does. Rejected: storing the matches in the clear. A crash between an entry's replay and
+  its target's drop would leave the address of someone just erased, with nothing to remove it. Rejected: storing only
+  positions. A position in a table read by value is itself a value. Progress that does not open under the key is
+  deleted, and the scan starts again.
+- **The scan pages a table by its primary key when that key is `id` alone** (`family.idKeyedTables`, a catalog read in
+  the family's module). Every person column of the table is read in one pass, each page an index range. Any other
+  table is still read by value. Rejected: Kysely's introspector. It sees an `id` column, not whether it is a unique,
+  never-null key, and paging a non-unique or nullable `id` skips rows. The plan is cached per database port for the
+  process. A schema change under a warm server is seen at its restart. Until then two processes can disagree on the
+  plan and restart each other's scan. That costs time, never correctness, and only during a deploy that changes the
+  inventory's keys.
+- **A page holds at most 4,000 fields**, divided among the key and the read's columns, so a wide table cannot pass the
+  RDS Data API's 1 MB response.
+- **Among several tenants, preparing one gets the listing's share (`LISTING_SHARE`) of what is left of the window.**
+  The share covers reading its entries and advancing its scan. So a tenant whose scan takes hours never keeps the other
+  tenants' entries from running. A single tenant (an export run's replay included) gets the whole window. Accepted: the
+  share is taken from the time left, not from `drainFairly`'s own listing cut-off, so a tenant prepared late in a pass
+  can run to about three quarters of the window.
+- **The progress read locks the scan row** (round 2 of the review, a HIGH in round 1's fix). Unlocked, a concurrent
+  replay's new target could be read beside a scan still marked done, skip the scan, and be closed as "nothing matched".
+  A scan done for every target held, under the same plan, reads nothing more.
+- **Leftover progress is deleted when a tenant's log lists entries and none is stale.** That check rides in the same
+  transaction as the request states. Accepted: a tenant whose log lists nothing at all is not checked. SSSB never
+  deletes log objects, and checking every tenant on every tick would cost one transaction each.
+- **Accepted window: rows re-keyed behind the scan's position.** A scan spread over ticks reads no snapshot. A row naming
+  the person that is deleted and re-inserted under a lower id, or a reference moved into a row already read, while the
+  scan runs, is missed. Before, the window was one tick's, and that read had no snapshot either. Requiring a second
+  pass before "nothing matched" was rejected for now: it doubles the scan for the case a restore exists to catch, and
+  the pattern needs an app to rewrite a restored person's rows while the restore's replay runs.
+- **Not met: "within an hour" at a million rows and a thousand entries.** The replay finishes. On an idle laptop it took
+  34 one-second ticks (about 2.8 hours at the five-minute tick): 4 for the scan, and the rest for the entries at 34 a
+  tick, each reopened in about three transactions of its own. Under heavy load it took 221 (docs/build-notes.md,
+  2026-12-17). Batching the reopenings, capping a tick's fixed cost and
+  the other options are safeinsights/sssb#842. The scale proof in CI asserts that the replay finishes and that every
+  tick goes on from the last, not an hour.
+
 ## The simulated world is bounded on a dev server's host and on a hosted demo (2026-12-17, `fix/simulator-route-bounds`)
 
 safeinsights/sssb#203. The Simulator's routes gate on the run mode, never a role, which is right on a developer's own
