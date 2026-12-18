@@ -4,7 +4,7 @@ import { jobForOrg } from '@sssb/kit/db/jobs'
 import { confirmMachineUpload } from '@sssb/kit/server-lib/machine-upload'
 import { JOB_ARTIFACT, takesArtifact } from '@/domain/job-artifacts'
 import { requireUuidParam } from '../../../../../respond'
-import { withServiceCaller } from '../../../../respond'
+import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'
 
 /**
  * The worker has sent the job's result: 200 `{ resultKey, size }`, the key it then reports with the job's

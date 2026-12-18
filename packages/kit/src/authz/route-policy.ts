@@ -128,7 +128,8 @@ export const EXEMPT_FILES: Readonly<Record<string, Exemption>> = {
 export const REQUIRED_ALONGSIDE: Readonly<Record<string, Exemption>> = {
     'service/': {
         reason:
-            'a service route verifies its caller with withServiceCaller, which builds the machine actor ' +
+            "a service route verifies its caller with SSSB's withServiceCaller (@sssb/kit/server-lib/service-caller, " +
+            'known by the file it resolves to, never by its name), which builds the machine actor ' +
             '(ctx.actor) the route should authorize. The gate proves the wrapper is the handler, not that the ' +
             'actor authorized is the one it built (a gate proves the KIND of route, not the whole claim)',
         mustMatch: SERVICE_CALLER,

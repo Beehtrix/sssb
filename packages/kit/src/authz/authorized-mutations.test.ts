@@ -443,10 +443,19 @@ describe('the shapes the text-matching scan passed now fail', () => {
             name: 'a wrapped service POST beside an unwrapped PATCH',
             rel: 'service/repro/route.ts',
             src:
-                `${AUTHORIZE}import { withServiceCaller } from '../../respond'\ndeclare const user: never\n` +
+                `${AUTHORIZE}import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'\ndeclare const user: never\n` +
                 `export const POST = withServiceCaller(async () => { ${CREATE}; return Response.json({}) })\n` +
                 `export async function PATCH() { ${CREATE}; return Response.json({}) }\n`,
             fails: ['PATCH'],
+        },
+        {
+            // safeinsights/sssb#942: a wrapper of the app's own under SSSB's name is not the gate `service/` requires.
+            name: "a service route wrapped by a withServiceCaller of the app's own",
+            rel: 'service/repro/route.ts',
+            src:
+                `${AUTHORIZE}import { withServiceCaller } from '../../respond'\ndeclare const user: never\n` +
+                `export const POST = withServiceCaller(async () => { ${CREATE}; return Response.json({}) })\n`,
+            fails: ['POST'],
         },
         {
             name: 'a simulator route whose 404 gate guards POST only, beside an open DELETE',

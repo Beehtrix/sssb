@@ -13,6 +13,10 @@ import { presentedCredential } from './credential'
  */
 export const SERVICE_TOKEN_HEADER = 'x-sssb-service-token'
 
+/** A C0 control character or DEL, which no team's slug holds. */
+// eslint-disable-next-line no-control-regex
+const CONTROL_CHARACTER = /[\u0000-\u001f\u007f]/
+
 /**
  * Audience every service JWT must carry — a token minted for one purpose can't be replayed at another. The one
  * exception is a key an operator named (`no_audience_reason`), on a route that admits it ({@link verifyServiceCaller}).
@@ -125,6 +129,9 @@ export async function verifyServiceCaller(
     try {
         const claims = decodeJwt(token)
         if (typeof claims.iss !== 'string' || claims.iss.length === 0) throw new Error('missing iss')
+        // An `iss` holding a control character, which no team's slug holds, is refused here as any bad token is (a NUL,
+        // which Postgres refuses as a query parameter, would answer a 500).
+        if (CONTROL_CHARACTER.test(claims.iss)) throw new Error('not a slug')
         iss = claims.iss
         noAudience = !Object.hasOwn(claims, 'aud')
     } catch {
