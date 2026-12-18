@@ -128,14 +128,14 @@ describe('verifyAndClaimMailgunWebhook (simulated mode: the in-process store)', 
         const claims: string[] = []
         const replayStore: WebhookReplayStore = { claim: (key) => (claims.push(key), true), release: () => {} }
         const token = uniqueToken()
-        await expect(
+        expect(() =>
             verifyAndClaimMailgunWebhook({ timestamp: TS, token, signature: 'deadbeef' }, { now: NOW, replayStore }),
-        ).rejects.toThrow(AuthRequiredError)
+        ).toThrow(AuthRequiredError)
         const signature = mailgunSignature(devWebhookSecret(), TS, token)
         const later = new Date(NOW.getTime() + 6 * 60_000)
-        await expect(
+        expect(() =>
             verifyAndClaimMailgunWebhook({ timestamp: TS, token, signature }, { now: later, replayStore }),
-        ).rejects.toThrow(AuthRequiredError)
+        ).toThrow(AuthRequiredError)
         expect(claims).toEqual([])
     })
 
@@ -149,9 +149,36 @@ describe('verifyAndClaimMailgunWebhook (simulated mode: the in-process store)', 
         const fields = { timestamp: TS, token, signature: mailgunSignature(devWebhookSecret(), TS, token) }
         await verifyAndClaimMailgunWebhook(fields, { now: NOW, replayStore })
         await expect(verifyAndClaimMailgunWebhook(fields, { now: NOW, replayStore })).rejects.toThrow(AuthRequiredError)
-        expect(claims[0]![0]).toBe(JSON.stringify(['mailgun', token]))
+        expect(claims[0]![0]).toBe(JSON.stringify(['mailgun', `${TS}${token}`]))
         // Held a minute past the moment the signature stops verifying, for the store's latency and skew.
         expect(claims[0]![1]).toBe(NOW.getTime() + 5 * 60_000 + 60_000)
+    })
+
+    test('a bad signature throws at the call itself, so a call left unawaited still refuses it', () => {
+        const token = uniqueToken()
+        expect(() =>
+            verifyAndClaimMailgunWebhook({ timestamp: TS, token, signature: 'deadbeef' }, { now: NOW }),
+        ).toThrow(AuthRequiredError)
+    })
+
+    test('a captured request re-split between timestamp and token is refused, by the signature check and the key', async () => {
+        // Mailgun signs `${timestamp}${token}` with no separator. A token beginning `e0` once let `1700000000e0` pass as
+        // the same instant, with the token two characters shorter: the same signature under another token's key.
+        const token = `e0${uniqueToken()}`
+        const signature = mailgunSignature(devWebhookSecret(), TS, token)
+        const claims: string[] = []
+        const replayStore: WebhookReplayStore = { claim: (key) => (claims.push(key), true), release: () => {} }
+        await verifyAndClaimMailgunWebhook({ timestamp: TS, token, signature }, { now: NOW, replayStore })
+        for (const [timestamp, shifted] of [
+            [`${TS}e0`, token.slice(2)],
+            [`${TS}.`, token],
+            [` ${TS}`, token],
+        ] as const) {
+            const moved = { timestamp, token: shifted, signature }
+            expect(() => verifyAndClaimMailgunWebhook(moved, { now: NOW, replayStore })).toThrow(AuthRequiredError)
+            expect(() => verifyMailgunWebhook(moved, NOW)).toThrow(AuthRequiredError)
+        }
+        expect(claims.length).toBe(1)
     })
 
     test('a token is refused for as long as its signature is still fresh, with a sender clock ahead of ours', async () => {

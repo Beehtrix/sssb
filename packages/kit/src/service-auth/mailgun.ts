@@ -51,9 +51,19 @@ function signingKey(): string | null {
  */
 const inProcess = inProcessReplayStore()
 
-/** The replay store's key for a token: the verifier's name beside it, so no other verifier's key can be the same. */
-function claimKey(token: string): string {
-    return JSON.stringify(['mailgun', token])
+/**
+ * The deprecated synchronous verifier's claims, apart, keyed by the token alone, since `forgetMailgunToken` is handed
+ * nothing else. A timestamp of digits alone (`verifyMailgunSignature`) is what keeps a token from being re-split there.
+ */
+const deprecatedInProcess = inProcessReplayStore()
+
+/**
+ * The replay store's key for a request: the verifier's name beside the string Mailgun signed, its timestamp and token
+ * joined as they were signed. So no other verifier's key can be the same, and the same signature split another way
+ * between timestamp and token is the same key, never another one.
+ */
+function claimKey(fields: MailgunSignatureFields): string {
+    return JSON.stringify(['mailgun', `${fields.timestamp}${fields.token}`])
 }
 
 /** Checks the signature and freshness at `now`, or throws the opaque AuthRequiredError; answers the claim's expiry. */
@@ -90,25 +100,31 @@ export interface ClaimedMailgunWebhook {
 
 /**
  * Verify a Mailgun inbound request's signature, freshness and single use, and claim its token in the replay store
- * (in real mode the database every server instance shares), or throw the opaque AuthRequiredError (→ 401 at the route).
- * A store that cannot answer throws its own error, which the route lets propagate (→ 5xx), so Mailgun retries later.
- * Call `release()` on what it returns when the handler throws or answers 5xx.
+ * (in real mode the database every server instance shares), or refuse it with the opaque AuthRequiredError (→ 401 at
+ * the route). Await it. A signature or a timestamp that fails throws at the call itself, before any promise, so a call
+ * left unawaited still refuses an unsigned request; the claim, and its refusal of a replay, come with the promise. A
+ * store that cannot answer rejects with its own error, which the route lets propagate (→ 5xx), so Mailgun retries
+ * later. Call `release()` on what it resolves to when the handler throws or answers 5xx.
+ *
+ * `now` sets the freshness check and the claim's expiry. The database store judges a lapse by the database's own
+ * clock, so a test that passes a `now` far from the real one and claims through it sees every claim lapse at once.
  */
-export async function verifyAndClaimMailgunWebhook(
+export function verifyAndClaimMailgunWebhook(
     fields: MailgunSignatureFields,
     options: MailgunVerifyOptions = {},
 ): Promise<ClaimedMailgunWebhook> {
     const now = options.now ?? new Date()
     const expiresAtMs = verifiedExpiry(fields, now)
-    const claim = await claimReplay({
+    return claimReplay({
         store: options.replayStore,
         inProcess,
-        key: claimKey(fields.token),
+        key: claimKey(fields),
         expiresAtMs,
         nowMs: now.getTime(),
+    }).then((claim) => {
+        if (!claim.claimed) throw new AuthRequiredError()
+        return { release: claim.release }
     })
-    if (!claim.claimed) throw new AuthRequiredError()
-    return { release: claim.release }
 }
 
 let warnedInProcess = false
@@ -130,7 +146,7 @@ export function verifyMailgunWebhook(fields: MailgunSignatureFields, now: Date =
                 'verifyAndClaimMailgunWebhook, whose guard every server instance shares (safeinsights/sssb#205)',
         )
     }
-    if (!inProcess.claimAt(claimKey(fields.token), expiresAtMs, now.getTime())) throw new AuthRequiredError()
+    if (!deprecatedInProcess.claimAt(fields.token, expiresAtMs, now.getTime())) throw new AuthRequiredError()
 }
 
 /**
@@ -140,7 +156,7 @@ export function verifyMailgunWebhook(fields: MailgunSignatureFields, now: Date =
  * @deprecated With `verifyMailgunWebhook`. Use the `release()` that `verifyAndClaimMailgunWebhook` returns.
  */
 export function forgetMailgunToken(token: string): void {
-    inProcess.release(claimKey(token))
+    deprecatedInProcess.release(token)
 }
 
 /**
@@ -149,6 +165,7 @@ export function forgetMailgunToken(token: string): void {
  */
 export function __resetMailgunReplayGuard(): void {
     inProcess.clear()
+    deprecatedInProcess.clear()
     warnedInProcess = false
 }
 

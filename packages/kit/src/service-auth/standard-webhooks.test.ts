@@ -452,6 +452,14 @@ describe('real mode', () => {
         expect((await guarded(request())).status).toBe(401)
     })
 
+    test('a request whose signature fails writes no claim, so no one without the secret reaches the table', async () => {
+        state.fake = false
+        process.env['PARTNER_WEBHOOK_SECRET'] = SPEC.secret
+        const guarded = withStandardWebhookSignature(ok, { secretEnv: 'PARTNER_WEBHOOK_SECRET' })
+        expect((await guarded(signed(OTHER_SECRET, { id: 'msg_forged' }))).status).toBe(401)
+        expect((await database.selectFrom('webhook_replay_claims').select('key').execute()).length).toBe(0)
+    })
+
     test('the named variable’s secret verifies; the dev secret does not', async () => {
         state.fake = false
         process.env['PARTNER_WEBHOOK_SECRET'] = SPEC.secret
