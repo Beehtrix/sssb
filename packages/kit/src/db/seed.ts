@@ -13,6 +13,7 @@ import type { AppSeedRows } from '../seed/contracts'
 import type { EmailPort } from '../ports/email'
 import type { StoragePort } from '../ports/storage'
 import type { DB } from './schema'
+import { reconcileTeamSchedules } from './schedules'
 
 /**
  * The app's OPTIONAL product-row seeder (../seed/contracts.ts). Looked up rather than imported by name
@@ -71,6 +72,12 @@ export async function seedDb(db: Kysely<DB>, deps: SeedDeps): Promise<void> {
     }
 
     await seedJobSchedules(db)
+    // Then every seeded team's schedules of the kinds the jobs seam's `teamSchedules` names, as the scheduled tick
+    // keeps them in a deployment, so the Simulator lists them from the first boot.
+    const now = new Date()
+    for (const tenant of await db.selectFrom('tenants').select('id').execute()) {
+        await reconcileTeamSchedules(db, tenant.id, now)
+    }
     await seedAgreements(db)
 
     // LAST, and only if the app registered one: the framework's tables must all exist (and its orgs be

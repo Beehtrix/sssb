@@ -82,6 +82,17 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `jobs`, `storage`). A port the app does not use is `none`, never configured with placeholder values.
 - A job handler never reads the seed (`@sssb/app-config/seed`), which a deployment does not have: it finds people with
   `ctx.auth.listMembers(orgSlug)`, and a person's locale with `ctx.resolveLocale`, where the runner provides one.
+- A recurring app job runs on a schedule that a deployment must have too, and a deployment has no seed. A kind every
+  team runs is named in the seam's optional `teamSchedules` export in `src/app-config/jobs.ts`, with its timing:
+  `export const teamSchedules: Partial<Record<AppJobKind, ScheduleSpec>> = { 'sweep-items': { type: 'daily', atUtcHour: 2, atUtcMinute: 0 } }`,
+  with `ScheduleSpec` from `@sssb/kit/core/schedules` (`interval` in minutes, `daily` or `weekly`, all UTC). The
+  scheduled tick gives every team that has none of that kind its schedule, a team created later included, first due at
+  the next slot after that tick, and the seeder does the same at boot. A kind a team opts into gets its schedule from
+  `ensureTeamSchedule` (`@sssb/kit/db/schedules`), inside the `withTenant` of the route that turns it on, after it
+  authorizes. A team's schedule is turned off by setting `enabled` to false, never by deleting it, which the tick would
+  undo for a kind `teamSchedules` names. The seed's `jobSchedules` are for the simulated world only: the conformance
+  suite's `job-schedules` check fails an app kind the seed alone schedules. If the static demo shows the kind, pass the
+  same map as `useDemoWorld`'s `teamSchedules`.
 - An org slug names one team within a tenant; under a multi tenancy another tenant may hold it too. So every
   org-scoped call to the auth port (`listMembers`, `getMember`, `createInvite`, `updateMemberRole`, `removeMember`,
   `revokeInvite`, `updateOrgName`) names the tenant as its last argument, or as `tenant` in its input (`OrgTenant`,

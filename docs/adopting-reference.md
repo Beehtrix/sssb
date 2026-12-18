@@ -490,7 +490,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 198 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 188 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 189 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -938,6 +938,12 @@ that calls it lives in the app you keep: `apps/<app>/src/app/api/webhooks/cron/r
 `export const POST = withWebhookSecret(() => scheduledTickResponse())`. `scheduledTickResponse` (same module) runs the
 tick and answers 200 with what it did, or 503 with `Retry-After` for a tick to run again (below). The generator writes
 it with the rest of the app and nothing deletes it; the showcase carries the same route over the same function.
+
+Where a schedule comes from: the seed's `jobSchedules` exist only in a simulated world. In a deployment, each tick
+gives every team of each tenant it reaches a schedule of each kind the jobs seam's `teamSchedules` names, where the team
+has none of that kind (`reconcileTeamSchedules`, `@sssb/kit/db/schedules`); a team's opt-in schedule comes from
+`ensureTeamSchedule`, called by the app's own route. The app guide's rule on recurring jobs says how to declare each, and
+the conformance suite's `job-schedules` check fails an app kind the seed alone schedules.
 
 - **Who may call it** is a machine, not a person. The route is guarded by the shared webhook secret, sent in
   `x-sssb-webhook-secret` (compared in constant time; anything else is an opaque 401 before the tick runs).
