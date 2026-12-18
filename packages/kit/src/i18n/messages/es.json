@@ -709,7 +709,6 @@
         "noAccountReasons": {
             "invitee": "Invitado, y nunca se registró",
             "inbound-sender": "Envió correo, sin cuenta",
-            "account-deleted": "Cuenta borrada en el proveedor de identidad",
             "other": "Otro"
         },
         "acceptancesHeading": "Buscar la aceptación de un acuerdo",
