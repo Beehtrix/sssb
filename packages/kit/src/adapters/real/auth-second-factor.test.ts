@@ -292,6 +292,25 @@ describe("the Clerk adapter's page of the second-factor sweep", () => {
             realAuth.sweepSecondFactorsSeen!({ offset: 0, limit: 10, keepGoing: () => true }),
         ).rejects.toMatchObject({ status: 429 })
         expect(h.writes).toEqual([])
+        // The key's refusal says nothing about the account: the page stops, and skips nobody.
+        h.writeErrors['user_a'] = { clerkError: true, status: 403 }
+        await expect(
+            realAuth.sweepSecondFactorsSeen!({ offset: 0, limit: 10, keepGoing: () => true }),
+        ).rejects.toMatchObject({ status: 403 })
+        expect(h.writes).toEqual([])
+        warn.mockRestore()
+    })
+
+    it('skips an account Clerk says is gone (404), and goes on to the next', async () => {
+        const { realAuth } = await import('./auth')
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        h.listed = [user('user_gone', { totpEnabled: true }), user('user_b', { totpEnabled: true })]
+        h.writeErrors['user_gone'] = { clerkError: true, status: 404 }
+        expect(await realAuth.sweepSecondFactorsSeen!({ offset: 0, limit: 10, keepGoing: () => true })).toEqual({
+            read: 2,
+            recorded: 1,
+            last: true,
+        })
         warn.mockRestore()
     })
 

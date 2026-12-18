@@ -240,7 +240,8 @@ export async function sessionPredatesSecondFactor(
 /**
  * The one-time sweep's step for one account (safeinsights/sssb#956, ../../server-lib/second-factor-sweep.ts): records
  * the factors of an account that has some and no record, with the moment of the sweep, outside any session. Answers
- * whether it wrote; throws when the write fails, so the sweep stops there and a later tick tries the account again.
+ * whether it wrote; throws when the write fails, and the sweep's page decides whether to stop there or skip the account
+ * (`refusedForGood`, ./auth.ts).
  *
  * Why it holds #806's guarantee: the moment is the sweep's (`momentOf`, never earlier than the account's `updatedAt`), and
  * every factor it records was on the account when the sweep read it, so a session that began before any of them began

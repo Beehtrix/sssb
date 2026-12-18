@@ -355,15 +355,13 @@ function forgetOrganizationId(slug: string): void {
 const isNotFound = (error: unknown): boolean => isClerkAPIResponseError(error) && error.status === 404
 
 /**
- * A Clerk answer that asking again will not change (a 4xx, the user gone included), unlike a rate limit (429), a timeout
- * (408), a conflict (409), too early (425), Clerk's own error (5xx) or no answer at all: the sweep skips the account
- * rather than stop on it for good (safeinsights/sssb#956).
+ * A Clerk answer about one account that asking again will not change: a request it cannot take for this account (400,
+ * 413, 422) or an account that is gone (404, 410). The sweep skips such an account rather than stop on it for good
+ * (safeinsights/sssb#956). Anything else stops the page for a later tick: a rate limit (429), a timeout, Clerk's own
+ * error, no answer, and the key's or the instance's refusals (401, 402, 403), which say nothing about the account.
  */
 const refusedForGood = (error: unknown): boolean =>
-    isClerkAPIResponseError(error) &&
-    error.status >= 400 &&
-    error.status < 500 &&
-    ![408, 409, 425, 429].includes(error.status)
+    isClerkAPIResponseError(error) && [400, 404, 410, 413, 422].includes(error.status)
 
 /**
  * The org's id, or null when Clerk has no org by that slug: the personal-data methods skip it, and `listMembers`
@@ -563,7 +561,7 @@ export const realAuth: AuthPort = {
      * tick's time is up. An account the list says needs a record is read again first, fresh: a factor removed since the
      * list was read must not be recorded as seen, or a session begun after the sweep could later add its own of that
      * kind and pass. A call that fails for a while (a rate limit, Clerk's own error, the network) ends the page there, by
-     * throwing, so a later tick starts at that account again; one Clerk refuses for good (any other 4xx) skips the
+     * throwing, so a later tick starts at that account again; one Clerk refuses for good (`refusedForGood`) skips the
      * account with a warning, which is then recorded when it is first read, as before the sweep, so one account cannot
      * hold the sweep forever. Every user of the instance is read, another product's on a shared instance included: the
      * record is under SSSB's own key, and a person of that product who comes to this app later is then already recorded.
