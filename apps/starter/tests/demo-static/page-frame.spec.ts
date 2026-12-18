@@ -1,6 +1,6 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { expectFrameParts, expectHomeLink, expectPageFrame, expectTeamLink } from '../page-frame'
+import { expectFrameParts, expectHomeLink, expectPageFrame, expectTeamLink, openUserMenu } from '../page-frame'
 
 /**
  * The page frame (`src/components/app-frame.tsx`) around a signed-in page, as the static demo renders it through
@@ -36,7 +36,7 @@ test('the security page is inside the page frame once signed in', async ({ page 
     await page.goto(indexUrl)
     await page.getByTestId('dashboard-link').click()
     await page.getByTestId('person-person-owner').click()
-    await page.getByTestId('user-menu').click()
+    await openUserMenu(page)
     await page.getByTestId('menu-security').click()
     await expect(page.getByTestId('security-screen')).toBeVisible()
     // The frame's own parts, as on every framed page (`expectPageFrame` also reads the dashboard's greeting).
