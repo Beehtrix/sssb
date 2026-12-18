@@ -17847,3 +17847,21 @@ with, while the server's locale layout re-themes on every request.
   changes the painted primary color and default radius, and the first person brings them back. Seen red against the
   previous shell and entry module. `packages/kit/src/demo-static/shell-theme.test.tsx` holds the signed-out and
   pending-factor themes and the props passed through, each seen red without its line.
+
+## The starter's own tests are load-safe, and the conformance suite takes `timeoutMs` (2026-12-18, `fix/starter-load-safe-tests`)
+
+safeinsights/sssb#852. Three of the generated app's own tests failed on a loaded machine and looked like the adopter's
+bug: an e2e press on the user menu before hydration, a tick test whose deadline a cold database wake spent, and the
+conformance suite's RLS proof check at a fixed 30 s.
+
+- **`openUserMenu` lives in each app's `tests/page-frame.ts`, not in `@sssb/kit/testing/e2e`.** That entry is built to
+  import nothing (Playwright included), and a helper without `expect().toPass()` would reimplement its retry. It presses
+  only while the trigger's `aria-expanded` is not `true` (Mantine's target toggles, so a press on an opening menu closes
+  it), scopes the menu to the user menu's own item, and takes the test's own time limit.
+- **`conformanceSuite({ timeoutMs })` raises only the checks that set their own timeout.** Passing a timeout to every
+  check's `it` would replace the app's Vitest `testTimeout`, lowering it where the app set it higher; the rest of the
+  checks already follow that setting. Refused unless finite, above zero and at most 2^31 - 1 ms (a longer timer fires at
+  once). Rejected: an environment variable, which the kit's sources may not read and which hides the setting from the
+  app's own file. The RLS proof check's own timeout is 60 s, up from 30.
+- **The tick test wakes the simulated database in `beforeAll`**, so the tick's wake is warm and its deadline is the
+  tick's own; the unreachable-database test keeps its own rejecting `ready`.

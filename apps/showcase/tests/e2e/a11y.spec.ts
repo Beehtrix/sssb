@@ -1,5 +1,6 @@
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test } from '@playwright/test'
+import { openUserMenu } from '../page-frame'
 import { openSimulatorPanel } from './support/simulator'
 import { signInAs } from './support/people'
 import { coldRoute } from './support/budgets'
@@ -88,7 +89,7 @@ test('axe: header popovers open — text contrast (admin)', async ({ page }) => 
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('org-switcher-item-platform')).toHaveCount(0)
 
-    await page.getByTestId('user-menu').click()
+    await openUserMenu(page)
     await expect(page.getByTestId('menu-signout')).toBeVisible()
     expect(await contrastViolations(page), 'user-menu open').toEqual([])
 })

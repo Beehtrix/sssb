@@ -29,9 +29,13 @@ vi.mock('@sssb/kit/adapters/index', async () => {
 })
 
 const tmp = makeTestTmpDir('app-cron-route-')
-beforeAll(() => {
+// Woken before any tick, which counts its first wake against its own deadline: a cold wake under load could leave the
+// tick no time and fail the test for a reason that is not the route's.
+beforeAll(async () => {
     process.env.APP_DATA_DIR = tmp
-})
+    const { fakeDb } = await import('@sssb/kit/adapters/fake/db')
+    await fakeDb.ready()
+}, 120_000)
 afterAll(() => {
     delete process.env.APP_DATA_DIR
 })
