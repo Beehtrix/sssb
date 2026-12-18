@@ -19,10 +19,11 @@ import { PERSONAL_DATA_COPY_EXPIRY_DAYS, PERSONAL_DATA_COPY_PREFIX } from './per
 import { portsEnvironment } from './optional-ports.js'
 import { assertUiTheme } from './theme-tokens.js'
 import { addScheduledTick } from './scheduled-tick.js'
+import { distributionOptions, serverCodeOf } from './distribution-options.js'
 import { alertOn, alertTarget, budgetSubscribers, kitLogTerms, logRetentionOf, logTermAlarms } from './alerts.js'
 
 const { aws_budgets, aws_cloudfront, aws_cloudfront_origins, aws_cloudwatch, aws_ec2, aws_lambda, aws_logs } = cdk
-const { aws_lambda_nodejs, aws_rds, aws_s3, aws_secretsmanager } = cdk
+const { aws_lambda_nodejs, aws_rds, aws_s3, aws_s3_deployment, aws_secretsmanager } = cdk
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
@@ -491,6 +492,9 @@ export class SssbApp extends Construct {
         ) {
             throw new Error("SssbApp: scheduledTick.webhookSecret must be the secret the server's WEBHOOK_SECRET holds")
         }
+        // The distribution's domain and web ACL, and the server's code: validated here (./distribution-options.js).
+        const ownDistribution = distributionOptions({ domain: props.domain, webAclArn: props.webAclArn })
+        const serverCode = serverCodeOf(props.serverCode)
         const dataApi = transport === 'data-api'
         const removalPolicy = isProd ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY
         const migratorSource = resolveMigrator(appDir)
@@ -688,7 +692,8 @@ export class SssbApp extends Construct {
         const server = new aws_lambda.Function(this, 'Server', {
             runtime: aws_lambda.Runtime.NODEJS_22_X,
             architecture: aws_lambda.Architecture.X86_64,
-            code: serverPlaceholderCode(),
+            // The placeholder, unless the stack ships the code itself (`serverCode`, ./distribution-options.js).
+            code: serverCode?.code ?? serverPlaceholderCode(),
             handler: 'run.sh',
             memorySize: 1769, // 1 vCPU-second per second — the sweet spot for SSR cold starts
             timeout: cdk.Duration.seconds(30),
@@ -911,6 +916,7 @@ export class SssbApp extends Construct {
         // First deploys ride *.cloudfront.net; custom domains + certs are cutover row
         // `domains-and-certs`. Every behavior redirects plain HTTP to HTTPS.
         const distribution = new aws_cloudfront.Distribution(this, 'Distribution', {
+            ...ownDistribution,
             defaultBehavior: {
                 // withOriginAccessControl, not the plain constructor: it creates the OAC and grants
                 // this distribution — and only this distribution — permission to invoke the URL.
@@ -947,6 +953,16 @@ export class SssbApp extends Construct {
             },
         })
 
+        // The server's static files, where the stack ships the code (`serverCode.staticAssets`): copied into the assets
+        // bucket at their own keys, never pruned, so a page a browser loaded before a deploy still finds its scripts.
+        if (serverCode?.staticAssets) {
+            new aws_s3_deployment.BucketDeployment(this, 'StaticAssets', {
+                sources: [...serverCode.staticAssets],
+                destinationBucket: assetsBucket,
+                prune: false,
+            })
+        }
+
         // ---- scheduled-work tick (cutover `scheduled-tick`) ------------------------------
         // Opt-in: given the secret the server's WEBHOOK_SECRET holds, an EventBridge rule runs a function that
         // POSTs the app's cron route with it, by invoking the server directly (./scheduled-tick.js). Left out, nothing
@@ -958,6 +974,9 @@ export class SssbApp extends Construct {
                   functionUrl,
                   webhookSecret: scheduledTick.webhookSecret,
                   every: scheduledTick.every,
+                  schedule: scheduledTick.schedule,
+                  retries: scheduledTick.retries,
+                  extraSchedules: scheduledTick.extraSchedules,
                   logGroup: logGroup('ScheduledTickLogs'),
               })
             : undefined
@@ -982,7 +1001,8 @@ export class SssbApp extends Construct {
             terms: logTerms,
             namespace: `SSSB/${stack.stackName}/${slug}`,
             inboundEmail: (portsEnv['INBOUND_EMAIL_PROVIDER'] ?? 'mailgun') !== 'none',
-            ...(scheduledTick && { tickEvery: scheduledTick.every ?? cdk.Duration.minutes(5) }),
+            // The tick's interval where it runs on a rate; a cron's is not one number (./alerts.js).
+            ...(tick?.rateMinutes !== undefined && { tickEvery: cdk.Duration.minutes(tick.rateMinutes) }),
         })
         /** @type {Record<string, cdk.aws_cloudwatch.Alarm>} */
         const alarms = {
