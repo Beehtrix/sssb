@@ -1,5 +1,5 @@
 diff --git a/messages/en.json b/messages/en.json
-index 8f41ddf..7b7e85d 100644
+index 8f41ddff..7b7e85d0 100644
 --- a/messages/en.json
 +++ b/messages/en.json
 @@ -13,21 +13,5 @@
@@ -25,7 +25,7 @@ index 8f41ddf..7b7e85d 100644
      }
  }
 diff --git a/messages/es.json b/messages/es.json
-index b06b942..beb90bc 100644
+index b06b9421..beb90bcf 100644
 --- a/messages/es.json
 +++ b/messages/es.json
 @@ -13,21 +13,5 @@
@@ -51,7 +51,7 @@ index b06b942..beb90bc 100644
      }
  }
 diff --git a/playwright.config.ts b/playwright.config.ts
-index b8589e4..b904a9e 100644
+index b8589e41..b904a9ed 100644
 --- a/playwright.config.ts
 +++ b/playwright.config.ts
 @@ -60,7 +60,7 @@ export default defineConfig({
@@ -64,7 +64,7 @@ index b8589e4..b904a9e 100644
      // warm-up pass to inherit, so the budget is raised rather than left to flake.
      timeout: 60_000,
 diff --git a/src/app-config/abilities.ts b/src/app-config/abilities.ts
-index c69a9ec..851160c 100644
+index c69a9ec7..851160c9 100644
 --- a/src/app-config/abilities.ts
 +++ b/src/app-config/abilities.ts
 @@ -2,12 +2,12 @@ import type { AbilityAction, AbilityActor, AbilitySubject, NonSessionAdministrat
@@ -119,7 +119,7 @@ index c69a9ec..851160c 100644
  
  /**
 diff --git a/src/app-config/db/rls-proofs.ts b/src/app-config/db/rls-proofs.ts
-index 3f6db15..153b345 100644
+index 3f6db15b..153b3457 100644
 --- a/src/app-config/db/rls-proofs.ts
 +++ b/src/app-config/db/rls-proofs.ts
 @@ -1,9 +1,6 @@
@@ -247,7 +247,7 @@ index 3f6db15..153b345 100644
 -    expect(crafted.items.every((item) => item.title.startsWith(`KP-${stamp}-`))).toBe(true)
  }
 diff --git a/src/app-config/messages.ts b/src/app-config/messages.ts
-index 4be7493..956be7b 100644
+index 4be74939..956be7b3 100644
 --- a/src/app-config/messages.ts
 +++ b/src/app-config/messages.ts
 @@ -7,7 +7,7 @@ import type { MessageTree } from '@sssb/kit/i18n/messages'
@@ -260,7 +260,7 @@ index 4be7493..956be7b 100644
  /**
   * The app's catalog for one locale. Framework code (the next-intl request config, the parity tests)
 diff --git a/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx b/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
-index 1aa84a0..874f935 100644
+index 1aa84a04..874f935a 100644
 --- a/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
 +++ b/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
 @@ -1,61 +1,7 @@
@@ -328,7 +328,7 @@ index 1aa84a0..874f935 100644
 +    return <DashboardScreen user={user} />
  }
 diff --git a/src/app/[locale]/(protected)/dashboard/page.tsx b/src/app/[locale]/(protected)/dashboard/page.tsx
-index 1794523..9fba9eb 100644
+index 1794523d..9fba9ebb 100644
 --- a/src/app/[locale]/(protected)/dashboard/page.tsx
 +++ b/src/app/[locale]/(protected)/dashboard/page.tsx
 @@ -1,7 +1,6 @@
@@ -358,7 +358,7 @@ index 1794523..9fba9eb 100644
  }
 diff --git a/src/app/api/items/route.test.ts b/src/app/api/items/route.test.ts
 deleted file mode 100644
-index c347a41..0000000
+index c347a41a..00000000
 --- a/src/app/api/items/route.test.ts
 +++ /dev/null
 @@ -1,108 +0,0 @@
@@ -472,7 +472,7 @@ index c347a41..0000000
 -})
 diff --git a/src/app/api/items/route.ts b/src/app/api/items/route.ts
 deleted file mode 100644
-index 6c37576..0000000
+index 6c375765..00000000
 --- a/src/app/api/items/route.ts
 +++ /dev/null
 @@ -1,62 +0,0 @@
@@ -539,7 +539,7 @@ index 6c37576..0000000
 -    })
 -}
 diff --git a/src/components/dashboard-screen.tsx b/src/components/dashboard-screen.tsx
-index 42b10b7..20ada9e 100644
+index 42b10b71..20ada9e3 100644
 --- a/src/components/dashboard-screen.tsx
 +++ b/src/components/dashboard-screen.tsx
 @@ -9,8 +9,8 @@ export interface DashboardUser {
@@ -555,7 +555,7 @@ index 42b10b7..20ada9e 100644
          <Container component="main" size="sm" py="xl">
 diff --git a/src/components/items-card.test.tsx b/src/components/items-card.test.tsx
 deleted file mode 100644
-index 2380455..0000000
+index 23804554..00000000
 --- a/src/components/items-card.test.tsx
 +++ /dev/null
 @@ -1,58 +0,0 @@
@@ -619,7 +619,7 @@ index 2380455..0000000
 -})
 diff --git a/src/components/items-card.tsx b/src/components/items-card.tsx
 deleted file mode 100644
-index a36ed54..0000000
+index a36ed540..00000000
 --- a/src/components/items-card.tsx
 +++ /dev/null
 @@ -1,117 +0,0 @@
@@ -741,7 +741,7 @@ index a36ed54..0000000
 -    )
 -}
 diff --git a/src/demo-static/app.tsx b/src/demo-static/app.tsx
-index c8cb9ed..5d047ed 100644
+index c8cb9ed4..5d047edc 100644
 --- a/src/demo-static/app.tsx
 +++ b/src/demo-static/app.tsx
 @@ -1,16 +1,11 @@
@@ -824,7 +824,7 @@ index c8cb9ed..5d047ed 100644
      return (
 diff --git a/src/domain/db/items.ts b/src/domain/db/items.ts
 deleted file mode 100644
-index 813980d..0000000
+index 813980df..00000000
 --- a/src/domain/db/items.ts
 +++ /dev/null
 @@ -1,37 +0,0 @@
@@ -866,7 +866,7 @@ index 813980d..0000000
 -    return { items: result.rows.map(({ id, title }) => ({ id, title })), nextCursor: result.nextCursor }
 -}
 diff --git a/tests/demo-static/static-shell.spec.ts b/tests/demo-static/static-shell.spec.ts
-index d859cdf..dad4e92 100644
+index d859cdf2..dad4e924 100644
 --- a/tests/demo-static/static-shell.spec.ts
 +++ b/tests/demo-static/static-shell.spec.ts
 @@ -4,7 +4,7 @@ import { welcome } from '../catalog'
@@ -891,7 +891,7 @@ index d859cdf..dad4e92 100644
      await page.getByTestId('simulator-pill').click()
 diff --git a/tests/e2e/items.spec.ts b/tests/e2e/items.spec.ts
 deleted file mode 100644
-index c2e906b..0000000
+index c2e906b3..00000000
 --- a/tests/e2e/items.spec.ts
 +++ /dev/null
 @@ -1,103 +0,0 @@
