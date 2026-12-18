@@ -17524,6 +17524,7 @@ safeinsights/sssb#130: both recipes predated app-owned ports and placed port, fa
 - **Not done:** neither recipe was built; they stay plans, checked by the doc-path gate. Whether the
   `@/adapters`-inside-a-hook pattern keeps a static demo under its size budget is unmeasured (the single-file build
   inlines dynamic imports): safeinsights/sssb#884; safeinsights/sssb#885 asks the same of Next's client graph.
+
 ## The app guide is a core under a byte budget, with topic files read on demand (2026-12-17, `docs/guide-core-topics`)
 
 safeinsights/sssb#846 and #847. The app guide was 92 KB, about 23k tokens, imported into every session and subagent of
