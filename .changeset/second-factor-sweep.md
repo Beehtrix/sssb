@@ -9,7 +9,7 @@
 **Action.** none
 
 **What changed.** A person who already had a second factor when you upgraded to 0.32.0 could not pass their first
-step-up, even after a fresh sign-in, while the deployment required a second factor. SSSB first read their factors from
+step-up (before a sensitive action), even after a fresh sign-in. SSSB first read their factors from
 a request of their own, so it recorded them inside a session, and refused that session as older than the factors. The
 scheduled tick now runs a one-time sweep, on the time its other work leaves: it walks your identity provider's users
 oldest first, and records the factors of each account that has some and no record yet. A session that begins after the

@@ -236,9 +236,10 @@ export const PERSONAL_DATA_EXPORT_MIN_START_MS = PERSONAL_DATA_EXPORT_DEADLINE_M
 /**
  * How long after the tick's start the one-time second-factor sweep (safeinsights/sssb#956,
  * ../server-lib/second-factor-sweep.ts) may still record an account: 24 seconds, the last of the tick's work. It runs
- * on what the rest leaves (nothing, when an export's copy ran to its deadline), records one account at a time, each a
- * write to the identity provider, and starts none after this; the write in flight and the progress it saves fit in the
- * server's 30 seconds.
+ * on what the rest leaves (nothing, when an export's copy ran to its deadline), records one account at a time, each a fresh read
+ * and a write to the identity provider, and starts none after this, so the call in flight and the progress it saves are
+ * expected to end inside the server's 30 seconds; nothing bounds a call that hangs, which loses that page's progress
+ * only (it is saved after each page).
  */
 export const SECOND_FACTOR_SWEEP_WINDOW_MS = 24_000
 
