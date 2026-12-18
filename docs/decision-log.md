@@ -17007,6 +17007,7 @@ type checker accepts.
 - **Changeset:** Kind `scaffold`, Action `optional`, a `patch` naming `@sssb/kit` and `@sssb/create` (the plugin's
   `/sssb:new-notification-kind` changed, which ships through the generator's pin). An existing app's placeholder still
   type-checks: a function of `never` parameters is assignable to `AppNotificationCopy` when the app has no kinds.
+
 ## SSSB's notices carry the instant and name its day in the reader's zone (2026-12-17, `fix/notification-time-zone`)
 
 safeinsights/sssb#460. Since #454 the personal-data screens name a held erasure's end and a copy's expiry as a day in
