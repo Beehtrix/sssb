@@ -8,6 +8,7 @@ import { authzMutations } from './authz'
 import { appRolesCheck, migrationOrder, rlsPglite } from './db'
 import { demoPresets } from './demo-presets'
 import { i18nParity, i18nPartition } from './i18n'
+import { jobSchedulesCheck } from './job-schedules'
 import { llmStreamFailure } from './llm-stream-failure'
 import { notificationCopyCheck } from './notification-copy'
 import { personalDataCheck } from './personal-data'
@@ -55,6 +56,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, CheckImpl>> = {
     'llm-stream-failure': llmStreamFailure,
     'personal-data': personalDataCheck,
     'audit-seam': auditSeam,
+    'job-schedules': jobSchedulesCheck,
 }
 
 export interface ConformanceOptions {
