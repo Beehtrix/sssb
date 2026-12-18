@@ -17873,10 +17873,16 @@ shape, and nothing against a `.gitleaksignore`.
   `generated` shape runs the packed command that way on the generated config, and on a copy widened with `paths`
   outside the workspace, which must fail. Fetching gitleaks there would make the shape need the network; the gitleaks
   half runs in SSSB's own `secret-scan` job, with the same code.
-- **The generated job installs, running none of the repository's code** (`pnpm/action-setup`, `setup-node`,
-  `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`) after the scan, then runs
-  `pnpm exec sssb check-gitleaks ./gitleaks`. The security review reproduced the hole a plain install leaves: the root
-  `prepare` script, which a pull request can change, rewrote `.gitleaks.toml` after the scan read a widened one, and the
-  check then passed the narrow one. With no script and no pnpmfile hook, the scan and the check read the same files.
-  What remains is the command itself: `pnpm exec sssb` runs the `@sssb/tools` the pull request's lockfile resolves, so a
-  pull request that swaps it changes the check; that change is in `package.json` or the lockfile, where review sees it.
+- **No pnpm command runs in the checkout after the scan.** The generated job sets up Node (no pnpm cache), then fetches
+  `@sssb/tools` with `npm pack` into the runner's temp directory, at the version the root `package.json` names, and
+  runs `node "$RUNNER_TEMP/package/bin/sssb.js" check-gitleaks ./gitleaks --root "$GITHUB_WORKSPACE"`. The security
+  review reproduced the hole an install leaves: the root `prepare` script, which a pull request can change, rewrote
+  `.gitleaks.toml` after the scan read a widened one, and the check passed the narrow one. The round-2 review then
+  showed that `--ignore-scripts --ignore-pnpmfile` does not close it: `pnpm exec` installs again (running `prepare`)
+  before it runs the tool, every pnpm command loads a `.pnpmfile`, setup-node's pnpm cache runs one in the checkout, and
+  `--ignore-pnpmfile` fails a workspace whose lockfile records a pnpmfile's checksum. The command loads only Node's own
+  modules, so it needs no install. The step refuses a spec that is not a registry version (`^x.y.z`, `~x.y.z`,
+  `x.y.z`), so a pull request cannot point it at a git repository or a tarball; within that range it picks the latest
+  release the registry has, not the lockfile's, which is a version of SSSB's own check either way. Running the check
+  before the scan instead would not help: code run then could rewrite `refs/replace/*` and hide commits from the
+  scan.

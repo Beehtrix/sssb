@@ -18,22 +18,29 @@ workspace's root. Then it plants findings for gitleaks to read back. A canary ma
 For each allowlisted value, the value must be skipped and a near-miss of it reported, in the file it came from. Each
 pair of a rule and a value needs a case in `.gitleaks-probe.json`, the file and a line like the one flagged, with
 `{value}` where it stands. A workspace with no entries needs no file. `--no-scan` checks the shapes alone, for a
-machine with no gitleaks. A generated workspace's `secret-scan` job runs it after the scan.
+machine with no gitleaks. A generated workspace's `secret-scan` job runs it after the scan, fetched from the registry rather than installed.
 
 **To adopt.** In `.github/workflows/checks.yml`, add these steps to the end of the `secret-scan` job, after the
-gitleaks step, with the same pinned `pnpm/action-setup` and `actions/setup-node` your `workspace-checks` job uses. The
-install must run none of the repository's code (`--ignore-scripts --ignore-pnpmfile`): a lifecycle script could
-rewrite `.gitleaks.toml` after the scan read it and before the check does.
+gitleaks step, with the pinned `actions/setup-node` your `workspace-checks` job uses. Run no pnpm command after the
+scan: an install runs lifecycle scripts, `pnpm exec` installs first, and every pnpm command (setup-node's pnpm cache
+included) loads a `.pnpmfile`, any of which a pull request could change to rewrite `.gitleaks.toml` after the scan read
+it. The step fetches `@sssb/tools` into the runner's temp directory instead, at the registry version your root
+`package.json` names, and runs its command from there:
 
 ```yaml
-- uses: pnpm/action-setup@<the pin your workspace-checks job uses>
 - uses: actions/setup-node@<the pin your workspace-checks job uses>
   with:
       node-version-file: .nvmrc
-      cache: pnpm
-- run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
-- name: gitleaks allowlist check
-  run: pnpm exec sssb check-gitleaks ./gitleaks
+- name: gitleaks allowlist check (sssb check-gitleaks)
+  run: |
+      spec=$(node -p "require('./package.json').devDependencies?.['@sssb/tools'] ?? ''")
+      if ! [[ "$spec" =~ ^[~^]?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+          echo "package.json's @sssb/tools is not a registry version (^x.y.z, ~x.y.z or x.y.z): $spec" >&2
+          exit 1
+      fi
+      tarball=$(cd "$RUNNER_TEMP" && npm pack "@sssb/tools@$spec" --silent)
+      tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP"
+      node "$RUNNER_TEMP/package/bin/sssb.js" check-gitleaks ./gitleaks --root "$GITHUB_WORKSPACE"
 ```
 
 Then run `pnpm exec sssb check-gitleaks --no-scan` (or with a gitleaks 8.30.1 binary) and fix what it names. Rewrite

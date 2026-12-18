@@ -413,46 +413,86 @@ describe('@sssb/create: the generated workspace', () => {
     // the shapes that widen what gitleaks skips fail it.
     it('runs sssb check-gitleaks after the scan, and the generated config passes it while a widened one fails', async () => {
         const workflow = parseYaml(read(ws, '.github/workflows/checks.yml')) as {
-            jobs: Record<string, { steps: { name?: string; run?: string; uses?: string }[] }>
+            jobs: Record<string, { steps: { name?: string; run?: string; uses?: string; with?: object }[] }>
         }
         const steps = workflow.jobs['secret-scan'].steps
-        const at = (test: (step: (typeof steps)[number]) => boolean) => steps.findIndex(test)
-        const scan = at((s) => s.run?.includes('./gitleaks git') ?? false)
-        // No code of the repository runs between the scan and the check: a lifecycle script or a pnpmfile hook could
-        // rewrite .gitleaks.toml after the scan read it.
-        const install = at((s) => s.run?.trim() === 'pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile')
-        const check = at((s) => s.run?.trim() === 'pnpm exec sssb check-gitleaks ./gitleaks')
+        const scan = steps.findIndex((s) => s.run?.includes('./gitleaks git'))
+        const check = steps.findIndex((s) => s.run?.includes('check-gitleaks ./gitleaks'))
         expect(scan).toBeGreaterThanOrEqual(0)
-        expect(install).toBeGreaterThan(scan)
-        expect(check).toBeGreaterThan(install)
-        // Between the scan and the check, only the toolchain's setup and that install.
-        for (const between of steps.slice(scan + 1, check)) {
-            expect(between.run === undefined || between === steps[install], JSON.stringify(between)).toBe(true)
-            if (between.uses) expect(between.uses).toMatch(/^(pnpm\/action-setup|actions\/setup-node)@/)
-        }
-        expect(at((s) => s.uses?.startsWith('pnpm/action-setup@') ?? false)).toBeLessThan(install)
-        expect(at((s) => s.uses?.startsWith('actions/setup-node@') ?? false)).toBeLessThan(install)
+        expect(check).toBe(steps.length - 1)
+        // Nothing after the scan runs code a pull request can change before the check reads what the scan read: no
+        // pnpm command at all (an install runs lifecycle scripts, `pnpm exec` installs first, and every pnpm command,
+        // setup-node's pnpm cache included, loads a .pnpmfile), only Node's setup and the check itself.
+        const after = steps.slice(scan + 1)
+        expect(after.map((s) => s.uses?.replace(/@.*/, '') ?? 'run')).toEqual(['actions/setup-node', 'run'])
+        expect(after[0]?.with).toEqual({ 'node-version-file': '.nvmrc' })
+        expect(JSON.stringify(after)).not.toMatch(/\bpnpm\b/)
 
-        const quiet = (lines: string[]) => ({ log: (line: string) => lines.push(line) })
-        const lines: string[] = []
-        expect(await checkGitleaks(['--no-scan', '--root', ws], quiet(lines))).toBe(0)
-        const config = read(ws, '.gitleaks.toml')
-        const widened = {
-            paths: `${config}\n[[allowlists]]\ndescription = "x"\npaths = ['''src/.*''']\n`,
-            rules: `${config}\n[[rules]]\nid = "stripe-access-token"\nregex = '''nevermatches'''\n`,
+        // The step's own script, run as Actions runs it, against a stand-in npm that packs this repository's
+        // @sssb/tools and a stand-in gitleaks that reports the canary unless the control skips every file.
+        const bin = makeTestTmpDir('create-gitleaks-bin-')
+        const stage = makeTestTmpDir('create-gitleaks-stage-')
+        for (const part of ['bin', 'src', 'package.json']) {
+            cpSync(path.join(REPO, 'packages/tools', part), path.join(stage, 'package', part), { recursive: true })
         }
-        for (const [name, text] of Object.entries(widened)) {
-            const root = makeTestTmpDir('create-gitleaks-')
-            writeFileSync(path.join(root, '.gitleaks.toml'), text)
-            expect(await checkGitleaks(['--no-scan', '--root', root], quiet(lines)), name).toBe(1)
-        }
-        const root = makeTestTmpDir('create-gitleaks-')
-        writeFileSync(path.join(root, '.gitleaks.toml'), config)
-        writeFileSync(path.join(root, '.gitleaksignore'), 'abc:src/x.ts:generic-api-key:1\n')
-        expect(await checkGitleaks(['--no-scan', '--root', root], quiet(lines))).toBe(1)
-        expect(lines.join('\n')).toMatch(
-            /`paths` is not allowed[\s\S]*not `\[\[rules\]\]`[\s\S]*\.gitleaksignore: not allowed/,
+        const npmLog = path.join(bin, 'npm.log')
+        writeFileSync(
+            path.join(bin, 'npm'),
+            `#!/bin/sh\necho "$@" >> '${npmLog}'\ntar -czf sssb-tools-test.tgz -C '${stage}' package\necho sssb-tools-test.tgz\n`,
         )
+        chmodSync(path.join(bin, 'npm'), 0o755)
+        const finding = JSON.stringify([{ RuleID: 'stripe-access-token', Secret: 'x' }])
+        const gitleaksStub = [
+            '#!/bin/sh',
+            'config=; report=',
+            'while [ $# -gt 0 ]; do [ "$1" = --config ] && config=$2; [ "$1" = --report-path ] && report=$2; shift; done',
+            `if grep -q 'control: every file' "$config"; then echo '[]' > "$report"; else echo '${finding}' > "$report"; fi`,
+            '',
+        ].join('\n')
+        const runStep = (files: Record<string, string>) => {
+            const root = makeTestTmpDir('create-gitleaks-ws-')
+            for (const [name, text] of Object.entries(files)) writeFileSync(path.join(root, name), text)
+            writeFileSync(path.join(root, 'gitleaks'), gitleaksStub)
+            chmodSync(path.join(root, 'gitleaks'), 0o755)
+            const temp = makeTestTmpDir('create-gitleaks-runner-')
+            writeFileSync(npmLog, '')
+            const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', steps[check]!.run!], {
+                cwd: root,
+                encoding: 'utf8',
+                env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: temp, GITHUB_WORKSPACE: root },
+            })
+            return { status: result.status, out: result.stdout + result.stderr, npm: readFileSync(npmLog, 'utf8') }
+        }
+        const pkg = read(ws, 'package.json')
+        const spec = JSON.parse(pkg).devDependencies['@sssb/tools'] as string
+        expect(spec).toMatch(/^\^\d+\.\d+\.\d+$/)
+        const config = read(ws, '.gitleaks.toml')
+        const passed = runStep({ 'package.json': pkg, '.gitleaks.toml': config })
+        expect(passed.out).toMatch(/the canary is reported/)
+        expect(passed.status).toBe(0)
+        expect(passed.npm.trim()).toBe(`pack @sssb/tools@${spec} --silent`)
+        const widened = {
+            paths: [`${config}\n[[allowlists]]\ndescription = "x"\npaths = ['''src/.*''']\n`, /`paths` is not allowed/],
+            rules: [`${config}\n[[rules]]\nid = "stripe-access-token"\nregex = '''x'''\n`, /not `\[\[rules\]\]`/],
+        } as const
+        for (const [name, [text, problem]] of Object.entries(widened)) {
+            const failed = runStep({ 'package.json': pkg, '.gitleaks.toml': text })
+            expect(failed.status, name).toBe(1)
+            expect(failed.out).toMatch(problem)
+        }
+        const ignored = runStep({ 'package.json': pkg, '.gitleaks.toml': config, '.gitleaksignore': 'a:b:c:1\n' })
+        expect(ignored.status).toBe(1)
+        expect(ignored.out).toMatch(/\.gitleaksignore: not allowed/)
+        // A spec that is not a registry version (a git URL, a tarball) would let the pull request pick the check's code.
+        const elsewhere = pkg.replace(`"@sssb/tools": "${spec}"`, '"@sssb/tools": "github:someone/tools"')
+        const refused = runStep({ 'package.json': elsewhere, '.gitleaks.toml': config })
+        expect(refused.status).toBe(1)
+        expect(refused.out).toMatch(/is not a registry version/)
+        expect(refused.npm).toBe('')
+
+        // And without gitleaks, as pack and consume runs it.
+        const lines: string[] = []
+        expect(await checkGitleaks(['--no-scan', '--root', ws], { log: (line) => lines.push(line) })).toBe(0)
     })
 
     it("enables SSSB's Claude Code plugin from its marketplace, pinned to the workflow's commit", () => {
