@@ -202,6 +202,7 @@
         "./server-lib/personal-data-handlers": "./src/server-lib/personal-data-handlers.ts",
         "./server-lib/team": "./src/server-lib/team.ts",
         "./server-lib/team-handlers": "./src/server-lib/team-handlers.ts",
+        "./server-lib/notification-handlers": "./src/server-lib/notification-handlers.ts",
         "./server-lib/personal-data-operator-handlers": "./src/server-lib/personal-data-operator-handlers.ts",
         "./server-lib/personal-data-routes": "./src/server-lib/personal-data-routes.ts",
         "./server-lib/personal-data-views": "./src/server-lib/personal-data-views.ts",
