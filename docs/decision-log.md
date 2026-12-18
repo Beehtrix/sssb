@@ -17524,6 +17524,48 @@ and the re-record command, and proposed pairing it with an `llm` port surface fo
 - **No static demo twin** (the issue's other option). Its assistant replays the fixtures the app imports into its own
   bundle (`@sssb/kit/demo-static/assistant-replay`): there is no catch store or fixture directory to read, and no
   command to run from a browser. `docs/development-approach.md` says so.
+## The people directory's rule on a server-only seam (2026-12-18, `fix/people-directory-server-rule`)
+
+safeinsights/sssb#558: under a fixed org source, admins a deployment configures were recorded in the people directory
+only after their first action, and up to an hour late. `peopleDirectoryRecords` sat on the abilities seam, which the
+browser bundles, so it could not read the deployment's parameters; it named them only once the app's own data did, and
+the directory remembered its first "no" for an hour.
+
+- **A server-only seam module, `src/app-config/server.ts` (`@sssb/app-config/server`)**, whose optional
+  `peopleDirectoryRecords` the directory asks beside the abilities seam's: the server's first, and either one's `true`
+  records. It may import `config/params.ts`, so a deployment's admins are recorded at their first sighting. ADR-0012's
+  addendum of the same date records the module. Rejected: an `await import()` of the parameters inside the abilities
+  rule (the browser bundles still emit the chunk, and the static demo must never hold `config/params.ts`); a
+  registration call from the app's server code (ADR-0012's "The seam" rejects runtime registration calls, and an API route reached first
+  after a cold start would find nothing registered); a kit setting listing user ids (`AUTH_PEOPLE_DIRECTORY_*`), which
+  serves only a list of ids and not a rule over the deployment's own parameters; a module per capability, where
+  safeinsights/sssb#557's list subject would add a second.
+- **One module for every server-only answer.** Named for where it runs, not for the directory, so the next answer that
+  needs the server (#557) adds an export rather than a file every app must write.
+- **Every app writes the file.** Seam modules are required (an app without one does not build), so an adopter adds
+  `export {}` on upgrade; the changeset says so, filed `minor`. Rejected: an optional module, which a bundler
+  cannot import when absent.
+- **The same rule type, by the same name.** An app moving its rule to the server moves the export as it is.
+- **A declined sighting is remembered for five minutes, not an hour** (`DECLINED_TTL_MS`). The issue asked that a "no"
+  a server input could turn into a "yes" not hold for an hour. A recorded sighting still holds the hour, its hash
+  catching a renamed person. Under the provider's organizations a decline turns on standing and the binding, which the
+  hash already holds, so the shorter memo there costs no database read; under a fixed org source it asks the app's
+  rule again, once per five minutes per person per process. Rejected: no memo for a "no", which would ask the rule on
+  every request of everyone on a shared instance the rule declines; an invalidation call, which reaches one process of
+  many.
+- **The framework loads the module with `import()` when the rule is first asked, never statically** (review rounds 1
+  to 3, Opus). A server seam that imports the registry, as the guide tells an app to import `isSimulated` and `db`,
+  closes a cycle with the registry, which builds the strategy while it loads: a static import broke whichever loaded
+  first (Node: `Cannot access 'built' before initialization`; Vitest: a load that never finishes). The rule is looked up
+  per question (`askAppPeopleDirectoryRule`), the load is memoized and retried after a failure, which the strategy
+  takes for the rule's throw, and under a fixed org source the strategy starts the load when it is built, unawaited, so
+  the first sighting does not spend its one-second budget on it. Rejected: telling apps not to import the registry from
+  the seam, which no gate could hold.
+- **`sssb check-real-env` gives the bundle an empty server seam.** It bundles the real adapters as CommonJS with
+  esbuild, which bundles an `import()` like a static import and refuses the registry's top-level await in CommonJS.
+  The check asks the seam nothing. Rejected: an ESM preflight bundle, a larger change to a command that works.
+- **Swept, the other loaders of the directory's module**: Next's server build and Vitest load the `import()` lazily;
+  the Migrator's bundle, the static demos and the e2e entry never reach the module.
 
 ## The app guide is a core under a byte budget, with topic files read on demand (2026-12-17, `docs/guide-core-topics`)
 
