@@ -97,7 +97,7 @@ describe("getTenantTheme: text clears WCAG's minimums (safeinsights/sssb#458, #7
         deployment.themeOverride = override
         // The override's fills are its own to answer for (the check names them); the text SSSB derives must clear.
         const text = themeContrastFailures(getTenantTheme('no-such-tenant')).filter(
-            (failure) => !/^(filled|contrast colour|primary contrast)/.test(failure.control),
+            (failure) => !/^(filled|contrast colour|primary contrast|default button)/.test(failure.control),
         )
         expect(text).toEqual([])
     })

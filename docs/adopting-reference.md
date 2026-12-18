@@ -510,7 +510,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 212 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 200 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 201 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -1596,9 +1596,16 @@ of `src` that names Mantine's provider, and an app that imports SSSB's nowhere. 
 checked. An app changes the rest of the theme
 through the identity seam's optional `themeOverride` (`apps/<app>/src/app-config/identity.ts`), a Mantine theme override
 in plain data that `getTenantTheme` merges over SSSB's, then derives the text colors from the result unless the
-override sets its own `other.sssbText`. The `theme-contrast` check computes every pair above for the theme with no
-tenant and each seed tenant's, through Mantine's own variant resolver and CSS variables and SSSB's provider's, and fails
-the app naming each control below its minimum; SSSB's own test of its theme runs the same computation.
+override sets its own `other.sssbText`. The parts of a theme that are functions or class maps (a `variantColorResolver`,
+a component's `vars` or `styles` function, its `classNames`) cannot cross from the layout to the client provider as
+data, nor live in a seam module the server and the proxy load. An app defines them in a `'use client'` module of its
+own and hands them to `ThemeProvider` as `themeFunctions`, from a client glue around the layout's children on the
+server and through `DemoShell`'s `themeProvider` in the static demo; the provider merges them over the theme it is
+handed, a `styles` function over SSSB's styles for that component rather than replacing them. The `theme-contrast`
+check computes every pair above for the theme with no tenant and each seed tenant's, through the theme's variant
+resolver (the app's, where the `themeFunctions` it passes the conformance suite has one) and the CSS variables
+Mantine's provider and SSSB's write, plus every colour of each variant the suite's `themeVariants` names at 4.5:1, and
+fails the app naming each control below its minimum; SSSB's own test of its theme runs the same computation.
 
 ### The display time zone: `params.ui.timeZone`
 

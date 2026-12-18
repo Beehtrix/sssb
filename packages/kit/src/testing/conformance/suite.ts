@@ -1,3 +1,4 @@
+import type { MantineThemeOverride } from '@mantine/core'
 import { existsSync, realpathSync } from 'node:fs'
 import type { AppContext } from '../../core/app-context'
 import path from 'node:path'
@@ -82,6 +83,14 @@ export interface ConformanceOptions {
      */
     appContext?: AppContext
     /**
+     * The parts of the app's theme that are functions or class maps, as it hands them to `ThemeProvider` and `DemoShell`
+     * (`themeFunctions`): the `theme-contrast` check merges them into every theme it judges and asks their
+     * `variantColorResolver` for Mantine's variants.
+     */
+    themeFunctions?: MantineThemeOverride
+    /** The app's own variants, which the `theme-contrast` check asks the resolver for in every colour, at 4.5:1. */
+    themeVariants?: readonly string[]
+    /**
      * The modules the `org-id-sources` check passes, by their path relative to the app, then by the kind of finding it
      * excuses there (`own-query`, `cross-request-cache`, `module-state`), each with its reason: a module you know hands
      * `authorize` no org or tenant id of its own (a join for another org's name, a cache of something else).
@@ -136,6 +145,8 @@ export function conformanceSuite(options: ConformanceOptions): void {
         ...(options.optOut ? { optOut: options.optOut } : {}),
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
         ...('appContext' in options ? { appContext: options.appContext } : {}),
+        ...(options.themeFunctions ? { themeFunctions: options.themeFunctions } : {}),
+        ...(options.themeVariants ? { themeVariants: options.themeVariants } : {}),
         ...(options.orgIdSources === undefined ? {} : { orgIdSources: options.orgIdSources }),
     })
 }
@@ -177,6 +188,14 @@ export function registerConformanceSuite(options: ConformanceOptions & { appDirO
         appDir: path.resolve(options.appDir),
         ...('appContext' in options ? { appContext: { value: options.appContext } } : {}),
         ...(options.orgIdSources === undefined ? {} : { orgIdSources: options.orgIdSources }),
+        ...(options.themeFunctions || options.themeVariants
+            ? {
+                  theme: {
+                      ...(options.themeFunctions ? { functions: options.themeFunctions } : {}),
+                      ...(options.themeVariants ? { variants: options.themeVariants } : {}),
+                  },
+              }
+            : {}),
     }
     registerChecks({
         caller: 'conformanceSuite',
