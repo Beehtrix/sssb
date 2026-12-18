@@ -1865,8 +1865,9 @@ export async function runPersonalDataRequest(
             // every invitation to each address the provider places with them (`revocable`: not one the log alone
             // kept), a call per address and team (each call lists one team's invitations, so a tenant of many teams
             // cannot carry a call far past the deadline), a few at once; the deadline checked before each call, none
-            // cut short. Each call reads its team's row for the binding check, and Clerk's adapter looks the team's id
-            // up by its slug in it: as many lookups as when one call took every team.
+            // cut short. Each call reads its team's row and checks the binding against the id Clerk's adapter remembers
+            // for 10 s, then the adapter looks the team's id up afresh by its slug: as many fresh lookups as when one
+            // call took every team.
             const theirs = noAccount ? [] : await deps.auth.memberOrgs(tenantSlug, userId, orgSlugs)
             beforeDeadline()
             if (theirs.length > 0) {

@@ -373,7 +373,7 @@ describe("a personal-data request's provider operations act only on the tenant's
         expect(base.revokeInvites).toHaveBeenCalledWith('x@example.test', ['wharf'], undefined)
     })
 
-    it('leaves out an org whose row is unbound, or held by a look-alike provider organization', async () => {
+    it('leaves out an org held by a look-alike provider organization', async () => {
         const { auth, source } = withAccountOps(MULTI)
         vi.mocked(source.orgId).mockImplementation(async (slug) => (slug === 'annex' ? 'org_lookalike' : `org_${slug}`))
         expect(await auth.memberOrgs('harbor', 'user_a', ['depot', 'annex'])).toEqual(['depot'])
@@ -391,7 +391,7 @@ describe("a personal-data request's provider operations act only on the tenant's
         warned.mockRestore()
     })
 
-    it("under a single tenancy, acts only on the configured tenant's bound orgs", async () => {
+    it('under a single tenancy, revokes only in the configured tenant', async () => {
         const { auth, source } = withAccountOps(SINGLE)
         vi.mocked(source.accounts.revokeInvites).mockImplementation(
             (async (_email: string, orgSlugs: readonly string[]) => orgSlugs.length) as never,

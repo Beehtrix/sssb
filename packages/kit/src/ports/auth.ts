@@ -401,8 +401,8 @@ export interface AuthPort {
      * erasure takes the person off (`removeFromOrgs`), asked of the provider once rather than once per org of the
      * tenant. Confined as `removeFromOrgs` is: none for an account that claims another tenant, and none under a fixed
      * org source. SSSB's configured port answers only the teams whose rows are bound to the provider organization
-     * holding the slug (safeinsights/sssb#839), and `removeFromOrgs` and `deleteAccount` act the same way: a team it
-     * leaves out counts as outside the tenant, so `deleteAccount` keeps an account that belongs to it.
+     * holding the slug (safeinsights/sssb#839), and `removeFromOrgs` acts only on those. `deleteAccount` counts a team
+     * the account belongs to whose row is not bound as outside the tenant, so it keeps the account.
      */
     memberOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<string[]>
     /**

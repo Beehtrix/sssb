@@ -128,8 +128,8 @@ function normalEmail(email: string): string {
  *
  * **`removeFromOrgs` and `memberOrgs` are confined by the orgs they are given**, the tenant's own, so they also reach
  * an account that claims no tenant (an invitee whose claim was never written), never one that claims another. The
- * configured port hands these methods only the tenant's teams bound to the provider's organizations (`boundSlugs` in
- * `configuredAuth`, safeinsights/sssb#839).
+ * configured port hands `removeFromOrgs` only the tenant's teams bound to the provider's organizations, and keeps only
+ * those of `memberOrgs`'s answer (`boundSlugs` in `configuredAuth`, safeinsights/sssb#839).
  *
  * **`accountErasure`.** `delete` deletes the account, unless it belongs to an org outside the tenant's, which deleting it
  * would take from that org too, or (a fixed org source) its claim does not name the tenant, which on a shared instance
@@ -507,8 +507,8 @@ export function configuredAuth(
     /**
      * Of `orgSlugs`, in their order, those whose org row in `scope` is bound to the provider organization holding the
      * slug now (safeinsights/sssb#839): what a personal-data request's provider operations may act on. The rows are read
-     * once per call, then the provider once per slug with a bound row, one after another: callers hand it a few slugs (the
-     * person's own teams, or one team per revocation), never every team of the tenant. A slug the tenant holds unbound (a twin
+     * once per call, then the provider once per slug with a bound row, one after another: SSSB's erasure hands it a few slugs
+     * (the person's own teams, or one team per revocation), never every team of the tenant. A slug the tenant holds unbound (a twin
      * of another tenant's team, which the provider organization stands for) is left out, so an erasure in one tenant
      * never revokes, removes or deletes through another tenant's team.
      */
@@ -530,8 +530,8 @@ export function configuredAuth(
     /**
      * The tenant's teams the account belongs to at the provider (one `memberOrgs` call), split by whether the row is bound
      * to the provider organization holding the slug: only those are checked, so an erasure asks the provider about the
-     * person's few teams, never about every team of the tenant. A team left out is said in the server's log, by slug and
-     * tenant only: the erasure leaves that membership at the provider (a twin of another tenant's team, or a team of the
+     * person's few teams, never about every team of the tenant. When `say` is set (step 3's `memberOrgs`, not
+     * `deleteAccount`), a team left out is said in the server's log, by slug and tenant only: the erasure leaves that membership at the provider (a twin of another tenant's team, or a team of the
      * tenant an operator has not bound yet, which an operator then checks before binding it).
      */
     const membershipsOf = async (

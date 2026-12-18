@@ -328,7 +328,9 @@ async function organizationIdForSlug(slug: string): Promise<string> {
  * org acted on is the org that was checked and the check costs no second call; and for `getMember`, which reports the
  * id it read the membership in, so a stale one can only be refused. Only a found org is remembered, the oldest forgotten
  * first, and one a later call finds gone is forgotten at once ({@link forgetOrganizationId}). The personal-data
- * operations ask Clerk afresh ({@link organizationIdForSlug}), so they agree with the person's own org list.
+ * operations ask Clerk afresh ({@link organizationIdForSlug}), so they agree with the person's own org list; the
+ * configured port's binding check before them reads the remembered id, so for them the org acted on is looked up after
+ * the one checked (safeinsights/sssb#839).
  */
 async function rememberedOrganizationId(slug: string): Promise<string> {
     const now = Date.now()
