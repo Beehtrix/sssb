@@ -70,8 +70,8 @@ async function addSettled(page: Page) {
 
 /**
  * True for a request for the list's first page (no cursor), the one the dashboard makes as it loads. Under `next dev`
- * React runs the loading effect twice; each spec below lets only the first of those requests through and aborts the
- * rest (the glue drops a page that fails), so the page whose timing the spec sets is the only one that lands.
+ * the dashboard asks for it more than once (React's development checks run its effect twice, and the page can mount
+ * again), so each spec below holds every such request, not just the first.
  */
 const isFirstPage = (url: string, method: string) => method === 'GET' && new URL(url).search === ''
 
@@ -84,17 +84,20 @@ test('an item added while the first page loads shows once, when that page read i
     // held until that page is on screen, so the glue is handed a row it already shows.
     let inserted!: () => void
     const insertDone = new Promise<void>((resolve) => (inserted = resolve))
-    let firstPages = 0
+    let asked = 0
+    let landed = 0
     await page.route('**/api/items', async (route) => {
         const request = route.request()
         if (isFirstPage(request.url(), request.method())) {
-            if (++firstPages > 1) return route.abort()
+            asked += 1
             await insertDone
-            await route.continue()
+            await route.fulfill({ response: await route.fetch() })
+            landed += 1
             return
         }
         const answer = await route.fetch()
         inserted()
+        await expect.poll(() => landed).toBe(asked)
         await rows.first().waitFor()
         await route.fulfill({ response: answer })
     })
@@ -116,22 +119,21 @@ test('an item added while the first page loads stays, when that page read before
     expect((await page.request.post('/api/items', { data: { title: landmark.title } })).ok()).toBe(true)
     // The reload's first page is read at once and its answer held; the add is written after that read, so the page
     // lacks the row, and it lands only once the glue has shown the row.
-    let firstRead!: () => void
-    const firstPageRead = new Promise<void>((resolve) => (firstRead = resolve))
     let release!: () => void
     const added = new Promise<void>((resolve) => (release = resolve))
-    let firstPages = 0
+    let asked = 0
+    let read = 0
     await page.route('**/api/items', async (route) => {
         const request = route.request()
         if (isFirstPage(request.url(), request.method())) {
-            if (++firstPages > 1) return route.abort()
+            asked += 1
             const answer = await route.fetch()
-            firstRead()
+            read += 1
             await added
             await route.fulfill({ response: answer })
             return
         }
-        await firstPageRead
+        await expect.poll(() => asked > 0 && read === asked).toBe(true)
         await route.continue()
     })
 
