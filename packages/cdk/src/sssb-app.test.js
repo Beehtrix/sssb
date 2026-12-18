@@ -1163,6 +1163,14 @@ describe('the storage port', () => {
                     bundle: false,
                     production,
                     ports: { storage: /** @type {any} */ (choice) },
+                    // The snapshot's shapes tick, so the tick's log group is among the ids compared below.
+                    scheduledTick: (stack) => ({
+                        webhookSecret: cdk.aws_secretsmanager.Secret.fromSecretCompleteArn(
+                            stack,
+                            'WebhookSecret',
+                            'arn:aws:secretsmanager:us-east-1:111111111111:secret:app-webhook-AbCdEf',
+                        ),
+                    }),
                 })
                 const server = lambdaFunction(all, 'Server')
                 expect(server.env['STORAGE_PROVIDER']).toBe(choice)

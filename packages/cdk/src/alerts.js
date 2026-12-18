@@ -6,10 +6,10 @@ import { resolveAppsKit } from '@sssb/tools/kit'
 const { aws_cloudwatch, aws_cloudwatch_actions, aws_logs, aws_sns, aws_sns_subscriptions } = cdk
 
 /** The most email subscribers AWS Budgets takes on one notification ("Quotas and restrictions", AWS Budgets). */
-export const MAX_ALERT_EMAILS = 10
+const MAX_ALERT_EMAILS = 10
 
 /** The log groups' retention when `logRetention` is left out (`aws_logs.RetentionDays.THREE_MONTHS`). */
-export const DEFAULT_LOG_RETENTION = aws_logs.RetentionDays.THREE_MONTHS
+const DEFAULT_LOG_RETENTION = aws_logs.RetentionDays.THREE_MONTHS
 
 /** The kit's log terms, a published subpath of `@sssb/kit` resolved from the app (`@sssb/kit/core/log-terms`). */
 const KIT_LOG_TERMS = 'core/log-terms.json'
@@ -24,7 +24,7 @@ const KIT_LOG_TERMS = 'core/log-terms.json'
  *   outage, not a wake. A slower tick counts it otherwise (`evaluationOf`).
  * `inboundOutcomeLost` is alarmed on only where the app takes inbound email.
  */
-export const LOG_ALARMS = /** @type {const} */ ({
+const LOG_ALARMS = /** @type {const} */ ({
     erasureStuck: { threshold: 1, alarmId: 'ErasureStuckAlarm' },
     personalDataOverdue: { threshold: 1, alarmId: 'PersonalDataOverdueAlarm' },
     tickDatabaseUnavailable: { threshold: 3, alarmId: 'TickDatabaseUnavailableAlarm' },
@@ -176,7 +176,7 @@ export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail,
  * @param {cdk.Duration | undefined} tickEvery
  * @returns {{ period: cdk.Duration, threshold: number, evaluationPeriods: number, datapointsToAlarm?: number }}
  */
-export function evaluationOf(name, threshold, tickEvery) {
+function evaluationOf(name, threshold, tickEvery) {
     const minutes = tickEvery?.toMinutes({ integral: false })
     if (name !== 'tickDatabaseUnavailable' || minutes === undefined || minutes <= 7.5) {
         return { period: cdk.Duration.minutes(15), threshold, evaluationPeriods: 1 }
