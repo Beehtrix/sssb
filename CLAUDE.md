@@ -250,7 +250,7 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   [safeinsights/sssb#99](https://github.com/safeinsights/sssb/issues/99) and the decision log before raising either.
 - Component workshop: `pnpm ladle` (screens AND react-email templates).
 - **The kit's API index** (`dist/api-index.md`, which the guide names) is built only when the kit is packed; in this
-  repository `pnpm api-index` writes it to `packages/kit/dist/api-index.md` (gitignored).
+  repository `pnpm api-index` writes it into the kit's own `dist/`, which git ignores.
 - **The dev ticker** (the guide's dev loop) is `@sssb/tools/ticker` (start, stop, status), policy-free; all of it
   lives in `packages/tools/src/tick`. Here `pnpm tick` ticks the showcase and `pnpm tick:starter` the starter, and
   the showcase's Simulator (Jobs tab) starts and stops it inside the dev server

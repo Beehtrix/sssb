@@ -35,8 +35,11 @@ branch; and a file a PR carries only because it merged `main` in. The rule and i
 
 - **A release snapshot takes a `minor`.** `packages/cdk/release-snapshots/stateful-logical-ids.json` (the logical ids
   of `SssbApp`'s stateful resources: a changed one replaces the resource, the Aurora cluster included, on the next
-  `cdk deploy`) and `packages/kit/release-snapshots/required-env.json` (the variables a real deployment must set) are
-  held to the code by `packages/cdk/src/stateful-logical-ids.test.js` and `packages/kit/src/adapters/real/index.test.ts`.
+  `cdk deploy`), `packages/cdk/release-snapshots/server-placeholder.json` (the fixed S3 key of the server's placeholder
+  code: a changed one puts the placeholder back over the live function on the next `cdk deploy`) and
+  `packages/kit/release-snapshots/required-env.json` (the variables a real deployment must set) are held to the code by
+  `packages/cdk/src/stateful-logical-ids.test.js`, `packages/cdk/src/sssb-app.test.js` and
+  `packages/kit/src/adapters/real/index.test.ts`.
   A PR that changes a file under `packages/*/release-snapshots/` must add a changeset filing `minor` for an `@sssb/*`
   package (ADR-0014 part 10's "breaking"; Kind `operator`); an empty or `patch` one fails. Its Action is `required` when
   an adopter who does nothing breaks (a new required variable, a replaced resource), and `optional` when the change

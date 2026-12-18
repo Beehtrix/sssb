@@ -1,12 +1,12 @@
 ---
-'@sssb/kit': patch
+'@sssb/kit': minor
 ---
 
 ### Setting up an authenticator app asks a person who holds a phone factor for a texted code first
 
 **Kind.** seam
 
-**Action.** optional
+**Action.** required
 
 **What changed.** In real mode, SSSB's security page asks a person who already holds a second factor (a phone, or backup
 codes Clerk still counts as one) for a fresh proof before it creates an authenticator secret: a code Clerk texts to their
@@ -17,11 +17,15 @@ too, so a person whose only factor is a phone is not stuck where Clerk offers te
 (`@sssb/kit/ports/second-factor`) gains `'phone-code'`, and `SecondFactorProof.kind` gains `'phone'`; SSSB's confirm
 step shows the texted code first and lets the person switch to an authenticator or backup code. A person with no second
 factor is asked for nothing new. The page's check holds only in the page: someone holding a stolen session who calls
-Clerk's API directly is stopped by Clerk alone, which the cutover row `auth-second-factor` now says how to check.
+Clerk's API directly is stopped by Clerk alone, which the row `auth-second-factor` of SSSB's cutover checklist now says
+how to check.
 Simulated mode and the static demo have no phone factor, and already refuse a set-up to a person who holds an
 authenticator.
 
-**To adopt.** Turn on the SMS strategy on your Clerk instance if your people hold phone factors, and walk the cutover
-row `auth-second-factor`'s phone-only steps against it. If your own code reads a `SecondFactorClient` outcome's `needs`
-(rather than rendering SSSB's `SecurityScreen`), handle `'phone-code'`: the client has texted a code, and the proof
-carries it as `{ code, kind: 'phone' }`.
+**To adopt.** Required where your own code reads a `SecondFactorClient` outcome's `needs` or builds a
+`SecondFactorProof` (rather than rendering SSSB's `SecurityScreen`): the two unions are wider, so a
+`Record<ProofNeeded, …>` or an exhaustive `switch` over either stops compiling until it handles `'phone-code'` (the
+client has texted a code) and `'phone'` (the proof carries it as `{ code, kind: 'phone' }`). An app that only renders
+SSSB's screens changes no code. Turn on the SMS strategy on your Clerk instance if your people hold phone factors, and
+walk the phone-only steps of the cutover row `auth-second-factor` in SSSB's cutover checklist
+(`docs/cutover-checklist.md` in its repository) against it.
