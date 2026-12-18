@@ -17505,7 +17505,8 @@ cannot do: the `chromium` and `destructive` projects still ran one after the oth
   has. That is what makes the runner start the servers itself rather than each Playwright run starting its own:
   every `sssb serve-standalone` copies the build's static assets into the one standalone directory all of them serve
   from, and two runs starting servers on their own could copy while the other's servers already answer requests. Each
-  run has its own `--output` directory under `test-results/`.
+  run has its own `--output` directory under `test-results-parallel/` (`chromium/`, `destructive/`), beside the
+  servers' logs, out of the way of a plain run's `test-results/`; a lock there keeps one runner per checkout.
 - **Not a new `sssb` command**: the worlds are the showcase's (`worlds.ts`), and an adopter's app has none (the app
   guide keeps its `workers` at 1). **Not in `pnpm verify`**: local `test:e2e` stays on `next dev`, where routes compile
   as they are hit and a reused server stays warm, and `verify`'s e2e step also runs the starter. Making the showcase's
@@ -17515,18 +17516,25 @@ cannot do: the `chromium` and `destructive` projects still ran one after the oth
 - **Measured locally** (a 10-core machine shared with other agent sessions, so the load average is given; each run
   `/usr/bin/time`, the whole command):
 
-    | run                                                    | load at start          | wall clock | result                                   |
-    | ------------------------------------------------------ | ---------------------- | ---------- | ---------------------------------------- |
-    | `pnpm test:e2e:parallel`, 3 + 3 workers                | 4                      | 151 s      | green (1 flaky: `simulator-webhooks`)    |
-    | `pnpm --filter showcase test:e2e` (`next dev`, serial) | 44, rising to over 300 | 2,646 s    | 3 failed, 1 flaky (timeouts under load)  |
-    | `pnpm test:e2e:parallel`, 3 + 3 workers                | 339                    | 588 s      | 1 failed (`simulator-snapshots` presets) |
-    | `pnpm test:e2e:parallel`, 3 + 4 workers                | 245                    | 338 s      | green (3 flaky)                          |
-    | `pnpm test:e2e:parallel`, 3 + 4 workers, after review  | 285                    | 307 s      | green (4 flaky)                          |
+    | run                                                    | load at start          | wall clock | result                               |
+    | ------------------------------------------------------ | ---------------------- | ---------- | ------------------------------------ |
+    | `pnpm test:e2e:parallel`, 3 + 3 workers                | 4                      | 151 s      | green (1 flaky)                      |
+    | `pnpm --filter showcase test:e2e` (`next dev`, serial) | 44, rising to over 300 | 2,646 s    | 3 failed, 2 flaky                    |
+    | `pnpm test:e2e:parallel`, 3 + 4 workers                | 339                    | 588 s      | 1 failed, 5 flaky                    |
+    | `pnpm test:e2e:parallel`, 3 + 4 workers                | 245                    | 338 s      | green (3 flaky)                      |
+    | `pnpm test:e2e:parallel`, 3 + 4 workers, after review  | 285                    | 307 s      | green (4 flaky)                      |
+    | the same, after merging `int-p2-backlog`               | 58                     | 201 s      | 1 failed (`auth-flows`, search tool) |
+    | the same, again                                        | 40                     | 153 s      | green (no flaky)                     |
+    | `pnpm --filter showcase test:e2e` (`next dev`, serial) | 25                     | 641 s      | green                                |
 
-    At the same heavy load the runner took 307 to 588 s against the serial suite's 2,646 s. The issue's serial figure (about
-    230 s, from the original note) was not re-measured at low load: the machine did not drop below a load of 200 again
-    during the session. The tests that failed or flaked under load (`simulator-snapshots`' presets, `simulator-webhooks`,
-    the tours) failed the same way on the serial `next dev` run, so they are load-sensitive tests, not a world crossing.
+    The load is `uptime`'s, read just before each run. At the same heavy load the runner took 307 to 588 s against the
+    serial suite's 2,646 s. At low load it took 153 s (load 40, its build warm: 12 s, against 50 s on the run before it)
+    against the serial suite's 641 s (load 25), about four times faster; the issue's older figure of about 230 s for the
+    serial suite was not reproduced on this machine. The failures under
+    load (`simulator-snapshots`' presets, `simulator-webhooks`, the tours) failed the same way on the serial `next dev`
+    run, so they are load-sensitive tests, not a world crossing; the `a11y` and `audit-list` flakes were seen only in
+    parallel runs under load, and passed on retry. `auth-flows`' search-tool test failed on both attempts once, in the
+    first run after the merge, and passed alone and in the next full run: filed as safeinsights/sssb#894.
 
 ## The people directory's rule on a server-only seam (2026-12-18, `fix/people-directory-server-rule`)
 
