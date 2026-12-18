@@ -24,7 +24,9 @@ Read this before accepting a personal API token, a service key, a machine upload
   verifies the caller (every failure the same 401), hands the handler the verified `identity` and the machine `actor`
   built from it, which the handler authorizes, and answers a refused state-machine hop (409) and the port errors as
   HTTP. The conformance suite's `authz-mutations` check knows it by the file it resolves to, as it knows `authorize`: a
-  wrapper of your own under the same name is not the gate a `service/` route needs, and its `actor` is no caller.
+  wrapper of your own under the same name is not the gate a `service/` route needs, and its `actor` is no caller. Its
+  `actor` is the caller only in a function nothing else can call: write it in place, or name a function that is not
+  exported and that the file names only in `withServiceCaller(…)` calls.
 - A service key's token must name the app in `aud`. Only a counterparty that cannot be changed is let off: an operator
   sets `no_audience_reason` on that one row of `service_keys`, saying who and why, and its tokens may then leave `aud`
   out, for at most five minutes each, on a route that admits them. A route admits them by passing

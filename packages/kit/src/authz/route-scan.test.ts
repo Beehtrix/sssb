@@ -5238,6 +5238,7 @@ describe('whose actor an authorize call is handed', () => {
         // The kit's own, under its name or another, or through a namespace import of its module: the gate, and its actor.
         for (const [prelude, call] of [
             [kit, 'withServiceCaller'],
+            ["import { withServiceCaller as wrap } from '@sssb/kit/server-lib/service-caller'\n", 'wrap'],
             ["import * as service from '@sssb/kit/server-lib/service-caller'\n", 'service.withServiceCaller'],
         ]) {
             const source = `${KIT}${prelude}export const POST = ${call}(${handler})\n`

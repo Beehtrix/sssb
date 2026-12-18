@@ -129,8 +129,8 @@ export async function verifyServiceCaller(
     try {
         const claims = decodeJwt(token)
         if (typeof claims.iss !== 'string' || claims.iss.length === 0) throw new Error('missing iss')
-        // An `iss` that can be no team's slug is refused here, as any bad token is: one holding a control character (a
-        // NUL, which Postgres refuses as a query parameter, would answer a 500).
+        // An `iss` holding a control character, which no team's slug holds, is refused here as any bad token is (a NUL,
+        // which Postgres refuses as a query parameter, would answer a 500).
         if (CONTROL_CHARACTER.test(claims.iss)) throw new Error('not a slug')
         iss = claims.iss
         noAudience = !Object.hasOwn(claims, 'aud')

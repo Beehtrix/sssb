@@ -148,7 +148,9 @@ import { parentDomainProblem } from '../server-lib/cross-site'
  *   (not through `.call`, `.apply` or `.bind`) with no spread argument (`personCallerRefusal`);
  * - the `actor` or `identity` of the function SSSB's `withServiceCaller` is handed in a route (`SERVICE_CALLER`, by the
  *   file its import resolves to, never a wrapper of the app's own under that name: safeinsights/sssb#942), destructured as a plain field
- *   (`withServiceCaller(async ({ actor }) => …)`) or read off a whole parameter (`ctx.actor`), neither reassigned:
+ *   (`withServiceCaller(async ({ actor }) => …)`) or read off a whole parameter (`ctx.actor`), neither reassigned, in a
+ *   function nothing else can call (`onlyServiceHanded`: written in place, or named, not exported, and named only as
+ *   the first argument of SSSB's `withServiceCaller`, in a file with no direct `eval`):
  *   the wrapper builds them from the key it verified, and is trusted as the gate `service/` requires is. Its `request`
  *   and `params`, and any other wrapper's parameters, are refused: a wrapper may hand on the request;
  * - a helper imported from another module (`const user = await currentUser()`, `machineActor({ … })`), handed
@@ -879,7 +881,7 @@ function actorNote(facts: HandlerFacts): string {
         `Resolve the caller inside the handler or the action, \`const user = await auth.requireUser()\` (or ` +
         `\`auth.getCurrentUser()\`), through \`abilityActorFromUser\` over that user, or with a helper imported from ` +
         `another module that is handed nothing of the request (no parameter, body, \`headers()\` or \`cookies()\`); ` +
-        `\`withServiceCaller\`'s \`actor\` and a module-level value count too. A route whose caller may be a person ` +
+        `the \`actor\` of SSSB's \`withServiceCaller\` and a module-level value count too. A route whose caller may be a person ` +
         `with a token of the app's own in a header resolves them with \`requirePersonCaller(request, verifier)\` ` +
         `(\`@sssb/kit/server-lib/person-caller\`), its verifier imported from another module. Never authorize a parameter of the ` +
         `handler or the action (the client supplies it), another wrapper's parameter, a value read from the request, or ` +
@@ -1333,16 +1335,6 @@ class RootScanner {
     }
 
     /**
-     * Whether `specifier`, imported by `from`, is the module `spelled` (`@sssb/kit/authz/authorize`), by the file it
-     * lands on, never by its spelling (see the header, "A MODULE IS ITS FILE"). Fails closed: a module that does not
-     * resolve from the app, one that resolves to the app's own code (`isAppsOwn`, unless `insideKit`), a bare specifier
-     * of another package's name, one that does not land on the same real file, and one that could load another file
-     * (`lexicalFile`, `importedFile`: a bundler may pick an `authorize.js` beside the `authorize.ts` TypeScript reads)
-     * all answer false. Every path is compared on
-     * the file system's own spelling (`canonicalPath`), so an app directory written in another case, or a drive letter
-     * in another case, does not turn a linked kit's handler red.
-     */
-    /**
      * The name a wrapper call's gate is matched against (`gateName`), but for `withServiceCaller`: SSSB's, pinned to
      * its file (`isKitServiceCaller`), under any local name, and never a wrapper of the app's own that takes its name
      * (safeinsights/sssb#942), which matches no gate.
@@ -1355,6 +1347,16 @@ class RootScanner {
         return name === undefined || name === SERVICE_CALLER.name ? null : name
     }
 
+    /**
+     * Whether `specifier`, imported by `from`, is the module `spelled` (`@sssb/kit/authz/authorize`), by the file it
+     * lands on, never by its spelling (see the header, "A MODULE IS ITS FILE"). Fails closed: a module that does not
+     * resolve from the app, one that resolves to the app's own code (`isAppsOwn`, unless `insideKit`), a bare specifier
+     * of another package's name, one that does not land on the same real file, and one that could load another file
+     * (`lexicalFile`, `importedFile`: a bundler may pick an `authorize.js` beside the `authorize.ts` TypeScript reads)
+     * all answer false. Every path is compared on
+     * the file system's own spelling (`canonicalPath`), so an app directory written in another case, or a drive letter
+     * in another case, does not turn a linked kit's handler red.
+     */
     sameModule(from: Source, specifier: string, spelled: string): boolean {
         const target = this.kitFileOf(spelled)
         if (target === undefined) return false
@@ -2128,7 +2130,10 @@ class Reach {
     private readonly invoked = new Map<ts.Node, Set<string>>()
     /** The functions a wrapper the handler IS is handed (`export const POST = withX(fn)`): their parameters are its. */
     private readonly wrapperHanded = new Set<ts.Node>()
-    /** Those of them `withServiceCaller` is handed: its parameter's `actor` is the machine it verified. */
+    /**
+     * Those of them SSSB's `withServiceCaller` is handed that nothing else can call (`onlyServiceHanded`): its
+     * parameter's `actor` is the machine it verified.
+     */
     private readonly serviceHanded = new Set<ts.Node>()
     /** Whether the file calls the global `eval` directly (`hasDirectEval`), once read. */
     private directEval: boolean | undefined
@@ -2210,7 +2215,7 @@ class Reach {
      * per request, only the functions handed to it run (a nested wrapper's, too: `withA(withB(fn))`). The wrapper
      * is what Next calls, and is trusted to carry their failure to Next (see the header). A wrapper declared in
      * this file is not: the scan can read it, but does not follow a function through its parameter, so what it
-     * is handed counts for nothing, and so does what a wrapper inside it is handed. `withServiceCaller` runs only its
+     * is handed counts for nothing, and so does what a wrapper inside it is handed. SSSB's `withServiceCaller` runs only its
      * first argument; the second is SSSB's options (`verifyServiceCaller`'s), so nothing there counts, a function or a
      * call included (safeinsights/sssb#735).
      */
@@ -2241,7 +2246,8 @@ class Reach {
      * - a function named there that is exported (an export keyword, `export { … }`, `export default`), which any
      *   module, the route's own by a self-import included, can call;
      * - a function named there with any other reference in the file (in an expression: a type is erased) than the
-     *   first argument of a call to SSSB's `withServiceCaller`, through parentheses or a type assertion: an alias, an
+     *   first argument of a call to SSSB's `withServiceCaller`, through parentheses, a type assertion, `satisfies` or
+     *   `!`: an alias, an
      *   object, an array, `.bind`, a ternary, a spread, a wrapper of the app's own or a function of the file.
      * A function literal written in place has no other reference.
      */
@@ -2316,7 +2322,10 @@ class Reach {
         return this.directEval
     }
 
-    /** Whether `node`, through parentheses or a type assertion, is the first argument of SSSB's `withServiceCaller`. */
+    /**
+     * Whether `node`, through parentheses, a type assertion, `satisfies` or `!`, is the first argument of SSSB's
+     * `withServiceCaller`.
+     */
     private isServiceCallerArgument(node: ts.Node): boolean {
         let at: ts.Node = node
         while (
@@ -2780,7 +2789,8 @@ class Reach {
             if (this.kind === 'route') {
                 return (
                     `${name} is a parameter of the function a wrapper calls, which may hand on the request: only ` +
-                    `\`withServiceCaller\`'s is taken for the caller`
+                    "the actor of SSSB's `withServiceCaller` (`@sssb/kit/server-lib/service-caller`) is taken for the " +
+                    'caller, in a function nothing else in the file names'
                 )
             }
             return this.kind === 'action'

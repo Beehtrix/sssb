@@ -23,6 +23,15 @@ every caller a machine actor of an org named in a header, and every `service/` r
   wrapper of the app's own under the name, imported directly, through a re-export or through a namespace, now matches
   no gate, and its parameter is any wrapper's, refused as the caller. The probe is a test in `route-scan.test.ts`, seen
   failing before the change; `authorized-mutations.test.ts` has the policy-level case.
+- **The scan trusts the `actor` only in a function nothing else can call** (`onlyServiceHanded` in `route-scan.ts`).
+  A function written in place is trusted. A named one is trusted only when every reference to it in the file is the
+  first argument of a call to SSSB's `withServiceCaller`; it is refused when it is exported, when a named function
+  expression calls itself, or when the file calls `eval` directly. The reviews found the narrower rules first tried
+  (a second argument of another wrapper, then that pre-pass's own gaps: an alias, an object, `.bind`, a forwarding
+  function, an export) one shape at a time, so the rule is stated over every reference instead.
+- **`verifyServiceCaller` refuses an `iss` holding a control character** (C0 or DEL), as any bad token is: a 401. A
+  NUL reached the key query, which Postgres refuses, and answered a 500. A length cap was tried and dropped: slugs have
+  no length limit elsewhere, and a long `iss` matches no key and is already a 401.
 - **The fixture's service route imports the kit's wrapper**, and its stand-in is gone. The fixture's routes are
   scanned, never served, so the real module costs nothing there; a stand-in could not be the gate any more.
 - **The showcase uses it**: its `src/app/api/service/respond.ts`, the wrapper's test (moved to the kit, in the fixture's

@@ -15,7 +15,9 @@ import type { PersonCredentialVerifier } from '@sssb/kit/server-lib/person-calle
  *
  * Why stand-ins at all: the real ones cannot be imported into this tree. `isSimulated`, `auth`, `llm` and
  * `analytics` come from @sssb/kit/adapters, which pulls the whole adapter registry and `server-only`; and the
- * wrappers are app-side machinery, each app composing them over its own respond helpers. `auth`, `llm` and `analytics`
+ * webhook wrappers are app-side machinery, each app composing them over its own respond helpers. SSSB's
+ * `withServiceCaller` is the real one (./service/jobs/route.ts): the scan knows it by the file it resolves to, so a
+ * stand-in would not be the gate (safeinsights/sssb#942). `auth`, `llm` and `analytics`
  * are typed against the ports they stand for, so a port rename breaks the build here instead of leaving an exemption's
  * gate pointed at a call that no longer exists.
  *

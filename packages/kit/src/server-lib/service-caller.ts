@@ -36,7 +36,7 @@ export interface ServiceCallerContext<P> {
  * no audience needs (its key named for it by an operator), and `maxTokenAge` to hold this route's callers to a
  * shorter age than SSSB's. Fix them in the route's code, never from the request.
  *
- * Node runtime only: verification uses `node:crypto` and the database adapter Node's network. `P` is the route's
+ * Node runtime only: the database adapter needs Node to read the key. `P` is the route's
  * params; a dynamic route names its own (`withServiceCaller<{ id: string }>(…)`).
  */
 export function withServiceCaller<P = Record<string, string>>(
