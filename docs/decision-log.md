@@ -17199,6 +17199,7 @@ safeinsights/sssb#848. An adoption probe's agent built a nightly job the way `/s
   forever, so such a pair takes a fresh id.
 - **Changeset:** Kind `seam`, Action `required`, a `minor`: the new check fails an app whose recurring kind exists only
   in its seed, which is the bug it names.
+
 ## The whole-branch review of `int-p2-security` (2026-12-17, `fix/p2-security-branch-review`)
 
 Four reviewers read the whole branch against `main` (data and security, auth and UI, infra and tooling on Fable; the
