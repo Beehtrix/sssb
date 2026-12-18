@@ -116,7 +116,8 @@ function ruleOf(seam: unknown): PeopleDirectoryRule | undefined {
  * `true`, the server's asked first; a throw from either is the rule's throw, and asks nothing more.
  */
 export function appPeopleDirectoryRule(): PeopleDirectoryRule | undefined {
-    const rules = [ruleOf(serverSeam), ruleOf(abilitiesSeam)].filter(
+    // One function exported from both (a re-export) is asked once.
+    const rules = [...new Set([ruleOf(serverSeam), ruleOf(abilitiesSeam)])].filter(
         (rule): rule is PeopleDirectoryRule => rule !== undefined,
     )
     if (rules.length <= 1) return rules[0]
@@ -124,6 +125,17 @@ export function appPeopleDirectoryRule(): PeopleDirectoryRule | undefined {
         for (const rule of rules) if ((await rule(person, ctx)) === true) return true
         return undefined
     }
+}
+
+/**
+ * The app's rule, looked up each time it is asked rather than when the strategy is built: the registry
+ * (./index.ts) builds the strategy while it loads, and a server-only seam that imports the registry (for `isSimulated`
+ * or `db`) is then still loading itself, so a lookup at that moment would find no rule, or throw, for the life of the
+ * process.
+ */
+export const askAppPeopleDirectoryRule: PeopleDirectoryRule = (person, ctx) => {
+    const rule = appPeopleDirectoryRule()
+    return rule === undefined ? undefined : rule(person, ctx)
 }
 
 /** The Simulator's reset count, shared by every copy of this module in the process. */
@@ -469,7 +481,7 @@ export function peopleDirectoryOf(db: DbPort): PeopleDirectoryStrategy {
         strategy =
             settings.peopleDirectory === 'off'
                 ? noDirectory
-                : signInDirectory(db, { orgSource: settings.orgSource, rule: appPeopleDirectoryRule() })
+                : signInDirectory(db, { orgSource: settings.orgSource, rule: askAppPeopleDirectoryRule })
         built.set(db, strategy)
     }
     return strategy

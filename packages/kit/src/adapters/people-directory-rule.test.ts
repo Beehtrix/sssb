@@ -68,6 +68,26 @@ describe("the app's people-directory rule", () => {
         expect(asked).toEqual(['server', 'server', 'abilities', 'server', 'abilities'])
     })
 
+    it('asks one function exported from both seams once', async () => {
+        const { appPeopleDirectoryRule } = await import('./people-directory')
+        let asked = 0
+        const rule: PeopleDirectoryRule = () => {
+            asked += 1
+            return false
+        }
+        seam.server = rule
+        seam.rule = rule
+        expect(await appPeopleDirectoryRule()!(PERSON, CTX)).toBe(false)
+        expect(asked).toBe(1)
+    })
+
+    it('with both, admits only on `true`, never on another truthy answer', async () => {
+        const { appPeopleDirectoryRule } = await import('./people-directory')
+        seam.server = () => 'yes' as unknown as boolean
+        seam.rule = () => 1 as unknown as boolean
+        expect(await appPeopleDirectoryRule()!(PERSON, CTX)).toBeUndefined()
+    })
+
     it('with both, a throw from either is the rule’s throw', async () => {
         const { appPeopleDirectoryRule } = await import('./people-directory')
         seam.server = () => {
@@ -75,5 +95,10 @@ describe("the app's people-directory rule", () => {
         }
         seam.rule = () => true
         await expect(appPeopleDirectoryRule()!(PERSON, CTX)).rejects.toThrow(/unreadable/)
+        seam.server = () => false
+        seam.rule = () => {
+            throw new Error('the app’s own table is unreadable')
+        }
+        await expect(appPeopleDirectoryRule()!(PERSON, CTX)).rejects.toThrow(/own table/)
     })
 })
