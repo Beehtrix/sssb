@@ -17008,3 +17008,22 @@ could name different days.
   the app's copy the reader is safeinsights/sssb#826.
 - **Changeset:** Kind and Action `none`, a `patch`: no adopter has to do anything, and the two payload fields' new shape
   is named in it for an app that reads them.
+
+## `pnpm verify` runs every check of its group to the end (2026-12-17, `fix/verify-every-failure`)
+
+safeinsights/sssb#111: `verify`'s parallel group ran under concurrently's `--kill-others-on-fail`, so the first check
+to fail stopped the rest, and a session fixed one failure, ran `verify` again, and only then saw the next.
+
+- **Dropped the flag**, in this repository's root `verify` and in the one `@sssb/create` writes, over the issue's
+  other option (fail-fast by default with a `verify:all` mode). `verify` is a gate that sessions run and read as the
+  list of what is broken, and a second, opt-in script is the one nobody runs. Measured with concurrently 10.0.7 (two
+  commands that fail and one that passes): without the flag all three report and the exit code is 1; with it the
+  slower failure ends `exited with code SIGTERM` and its output never prints. A red run now waits for the slowest
+  check, which already sets the wall clock of a green one. The `&&` steps after the group keep stopping at the first
+  red: they are the expensive ones, and would run against a tree known to be broken.
+- **Held by tests.** `tests/tooling/verify-script.test.ts` holds the root's `verify`; the generated one is held by
+  `verifyGateProblems` (`scripts/pack-and-consume/checks.mjs`), which now refuses concurrently's `--kill-others` in a
+  script `verify` reaches beside the forms that let a gate pass unrun, and which `create-generate.test.ts` and pack
+  and consume apply. Both were seen red with the flag put back.
+- **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
+  that did not run, or a check that ends `SIGTERM`, as unknown, not passed.

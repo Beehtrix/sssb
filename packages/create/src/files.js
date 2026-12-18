@@ -11,10 +11,13 @@ import { yamlString } from './yaml.js'
  * workflow's jobs (lint, typecheck and the coverage run, each app's fences, doctor and e2e-import check; the contract
  * tests; the e2e suites; the static demo; the synth) and the workspace's own (knip, jscpd). Only the secret scan
  * (gitleaks, a binary CI downloads) is CI's alone. The contract tests run on their own, after the parallel group:
- * embedded Postgres starting under a loaded machine is the one step here that times out.
+ * embedded Postgres starting under a loaded machine is the one step here that times out. Every check of the parallel
+ * group runs to the end, so a red run lists every check that failed, not only the first (no \`--kill-others-on-fail\`,
+ * which stops the others, so a second failure shows only once the first is fixed); the steps after the group stop at
+ * the first red, since they would run against a tree known to be broken.
  */
 const VERIFY =
-    "concurrently --kill-others-on-fail --group 'pnpm:typecheck' 'pnpm:lint' 'pnpm:test:coverage' 'pnpm:knip' " +
+    "concurrently --group 'pnpm:typecheck' 'pnpm:lint' 'pnpm:test:coverage' 'pnpm:knip' " +
     "'pnpm:jscpd' 'pnpm:check:fences' 'pnpm:sssb:doctor' 'pnpm:check:e2e' 'pnpm:synth' && pnpm test:contract && " +
     'pnpm test:e2e && pnpm build:demo-static && pnpm check:demo-size && pnpm e2e:demo-static'
 

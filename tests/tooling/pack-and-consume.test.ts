@@ -741,6 +741,7 @@ describe('verifyGateProblems', () => {
                 '&& pnpm e2e:demo-static',
         }
         expect(verifyGateProblems(narrow).problems.map((p) => p.replace(/ \(.*$/, ''))).toEqual([
+            "verify uses concurrently's `--kill-others`",
             'verify does not run jscpd',
             'verify does not run check-fences',
             'verify does not run contract tests',
@@ -767,6 +768,14 @@ describe('verifyGateProblems', () => {
         [
             "concurrently's `--success`",
             { checks: scripts.checks!.replace('concurrently', 'concurrently --success=last') },
+        ],
+        [
+            "concurrently's `--kill-others`",
+            { checks: scripts.checks!.replace('concurrently', 'concurrently --kill-others-on-fail') },
+        ],
+        [
+            "concurrently's `--kill-others`",
+            { checks: scripts.checks!.replace('concurrently', 'concurrently --kill-others') },
         ],
         ['`echo`', { verify: scripts.verify!.replace('pnpm run test:contract', "echo 'pnpm run test:contract'") }],
         ['`#`', { verify: `${scripts.verify!.replace(' && pnpm run test:contract', '')} # pnpm run test:contract` }],

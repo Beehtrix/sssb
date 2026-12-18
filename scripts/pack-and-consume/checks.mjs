@@ -646,7 +646,7 @@ const sequencedText = (script) =>
 
 /**
  * The shell and runner forms that let a script exit 0 with a step failed or never run, so that naming a gate's script
- * is not running it: each with what it does. Deliberately plain text matches over the whole script, quoted or not,
+ * is not running it, or that stop a step before it reports (safeinsights/sssb#111): each with what it does. Deliberately plain text matches over the whole script, quoted or not,
  * except a `;` inside quotes where no other shell reads it (sequencedText): the generator writes none of them, and an
  * adopter's verify that needs one can say why in review.
  * @type {[{ test: (script: string) => boolean }, string][]}
@@ -661,6 +661,10 @@ const SWALLOWING_FORMS = [
     [
         /--success(?:=|\s+)(?!all\b)/,
         "concurrently's `--success` other than `all` (one step's exit code stands for all)",
+    ],
+    [
+        /--kill-others\b/,
+        "concurrently's `--kill-others` (the first check to fail stops the rest, so a second failure is never reported)",
     ],
     [/(?:^|[\s'"(&|])echo\b/, '`echo` (it prints a step instead of running it)'],
     [/(?:^|\s)#/, '`#` (the rest of the line is a comment)'],
