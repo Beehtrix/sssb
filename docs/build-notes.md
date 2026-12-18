@@ -2572,6 +2572,34 @@ now say so in their `AUTHORED — CUTOVER` headers. Their rows stay open.
   `mergeMantineTheme`, `darken`, `luminance`, `toRgba` and `isVirtualColor` are not. Unit tests run them as plain code
   and pass either way: only e2e, or `packages/kit/src/theme-server.test.ts`, sees it.
 
+## The replay's scan at size, and its progress across ticks (2026-12-17, `feat/erasure-replay-cursor`)
+
+- **Paging a column by its distinct values is quadratic without an index.** The old scan read each page with
+  `SELECT DISTINCT`, after the last value, ordered by the value, which sorts what is left of the column on every page.
+  At 100,000 audit rows (a distinct subject each) it took 4.3 s on pglite, against 1.5 s paged by `id`. At a million
+  it had not finished when stopped after 12 minutes. Paged by a primary key, each page is an index range and the read
+  is linear. The scan now reads every person column of a table in that one pass.
+- **Measured at size** with `personal-data-replay-scale.contract.test.ts`, its size and tick cap raised by
+  `SSSB_REPLAY_SCALE_ROWS=1000000`, `SSSB_REPLAY_SCALE_ENTRIES=1000` and `SSSB_REPLAY_SCALE_TICKS=400`: local Postgres
+  through the `pg` driver, a memory store, one-second windows, the tick's item bound of 100.
+    - On an idle laptop (load average 4 to 13): seeding took 14 s, the scan 4 ticks, and the entries then ran at a steady
+      34 a tick, so 34 ticks in all, every one going on from the last. That is about 2.8 hours at the five-minute tick.
+    - Under load averages of 220 to 420 from parallel sessions, the same run took 221 ticks: 24 for the scan, then about
+      5 entries a tick.
+
+    The entries' throughput is the bound now, not the scan: safeinsights/sssb#842. CI runs the same test at 20,000 rows
+    and 50 entries.
+
+- **A tick's fixed cost grows with the stale entries.** Before any entry runs, a tick reads every target's row and opens
+  it (a MAC check, a decryption). Under load, only 1 to 3 entries ran a tick at first, more as the targets thinned; on
+  an idle laptop the rate held at 34 from the first tick, so the fixed cost matters mainly under load (#842).
+- **pglite cannot show a race between two statements.** pglite runs on one connection, so two replays never
+  interleave there. The review found the unlocked progress read on paper. Only a contract test on real Postgres can show
+  one, and none does yet.
+- **Under a load average above 200, pglite suites time out in their setup hook at 10 s.** Vitest's `--hookTimeout` on
+  the command line does not reach the projects in `vitest.config.ts`. Raising `hookTimeout` in a local, uncommitted copy
+  of the config is what ran them.
+
 ## A gitleaks allowlist entry with `paths` skips the whole file, AND or not (2026-12-17, `fix/gitleaks-allowlist`)
 
 - **The 2026-11-17 note above ("unless it says AND") was wrong.** Under gitleaks 8.30.1 an `[[allowlists]]` entry that

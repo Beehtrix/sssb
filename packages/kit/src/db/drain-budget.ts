@@ -228,7 +228,7 @@ export const PERSONAL_DATA_EXPORT_MIN_START_MS = PERSONAL_DATA_EXPORT_DEADLINE_M
  * is for running; a pass that finishes its rows early lists on with half of what is then left (`drainFairly`). A stopgap that keeps a drain making progress: listing only the tenants with work due is the fix that
  * removes the per-tenant cost (safeinsights/sssb#202).
  */
-const LISTING_SHARE = 0.5
+export const LISTING_SHARE = 0.5
 
 /** No bound: what a drain called without a budget does (every due row, as before the bound). */
 const UNBOUNDED: DrainBudget = { maxItems: Number.POSITIVE_INFINITY, deadline: Number.POSITIVE_INFINITY }

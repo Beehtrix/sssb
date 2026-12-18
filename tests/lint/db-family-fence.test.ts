@@ -60,6 +60,7 @@ const MIGRATIONS = [
     '0028_people_directory',
     '0031_service_key_no_audience',
     '0033_organizations_update_slug',
+    '0034_personal_data_replay_progress',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */
@@ -76,6 +77,8 @@ const POSTGRES_FAMILY: Readonly<Record<string, string>> = {
     'db/rls-proofs.ts': "the framework's half of the family's isolation proofs",
     'db/personal-data-proofs.ts': "the framework's half of the family's isolation proofs: its personal-data section",
     'db/people-directory-proofs.ts': "the framework's half of the family's isolation proofs: the people directory's",
+    'db/personal-data-replay-proofs.ts':
+        "the framework's half of the family's isolation proofs: the replay's progress after a backup restore",
     'db/person-eraser.ts':
         "a migration helper: writes an app table's person eraser, a Postgres SECURITY DEFINER function",
     'db/person-eraser-proofs.ts': "the family's eraser proofs: reads pg_proc and calls the eraser as app_user",
