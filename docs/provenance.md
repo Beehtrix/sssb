@@ -75,12 +75,14 @@ build, so they name machines, tooling accidents and the order things happened in
 a note saying which measurement disproved a theory is worth more than a tidy one that omits it — but it
 means they read like a workshop floor rather than a manual.
 
-Those files are the real provenance, and they are maintained rather than frozen. A git log tells
-you what changed; they tell you why, which is the part that does not survive a diff.
+Those records are the real provenance, and they are still kept: since 2026-12-18 as one file per entry
+(`docs/decisions/`, `docs/build-notes/`), the earlier single logs frozen beside them. A git log tells you what
+changed; they tell you why, which is the part that does not survive a diff.
 
 ## Reading the dated records
 
-`docs/decision-log.md` and `docs/build-notes.md` are append-only. An entry was true when written and
+The decisions and build notes, in their directories and in the frozen `docs/decision-log.md` and
+`docs/build-notes.md`, are append-only. An entry was true when written and
 is never edited to match a later tree, so a later entry supersedes an earlier one rather than
 replacing it. They carry dates from the original build; those dates are real, even though the commits
 behind them are not public.

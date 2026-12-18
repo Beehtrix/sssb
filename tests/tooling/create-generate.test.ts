@@ -188,6 +188,7 @@ describe('@sssb/create: the generated workspace', () => {
             'spikes/',
             'build-notes',
             'decision-log',
+            'docs/decisions',
         ]
         const survivors: string[] = []
         for (const file of filesUnder(ws)) {

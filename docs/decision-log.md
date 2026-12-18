@@ -1,5 +1,10 @@
 # Decision log
 
+> **Frozen on 2026-12-18** (safeinsights/sssb#932). New decisions are files of their own,
+> `docs/decisions/<yyyy-mm-dd>-<slug>.md`, so that two pull requests never edit the same file; `pnpm decisions [term]` lists those and
+> this file's entries together, newest first. This file keeps every entry written before, unchanged, and is never
+> appended to: `tests/docs/records.test.ts` pins its content.
+
 Decisions made during the build that the approved plan didn't anticipate, with rationale. (Planned decisions
 live in `docs/adr/`; this file is the delta.)
 

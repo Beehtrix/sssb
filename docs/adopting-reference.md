@@ -1868,8 +1868,9 @@ guide), `docs/cutover-checklist.md` and `apps/<app>/DEMO-SIZE.md`. SSSB's doc se
 the runbooks, and its dated records) stays in SSSB's repository, mapped in [docs/README.md](README.md); the generator
 copies none of it but the app guide (`.claude/sssb-guide.md`), so read it there, at the release you are on.
 
-The habits worth taking with you: record unplanned decisions and hard-won lessons as they happen (SSSB keeps
-`docs/decision-log.md` and `docs/build-notes.md`, append-only, and a file of your own does the same job); amend a
+The habits worth taking with you: record unplanned decisions and hard-won lessons as they happen (SSSB keeps each as
+a dated file of its own, under `docs/decisions/` and `docs/build-notes/`, so two branches never edit the same file;
+records of your own do the same job); amend a
 decision by appending a dated note, never by editing what it said; run the plugin's `sssb:doc-steward` agent on a
 branch diff before a PR; and `/sssb:pre-pr` runs the verify gate plus a branch review. `CLAUDE.md` teaches all of this
 to agent sessions: keep it current as your product diverges.

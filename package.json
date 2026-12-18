@@ -46,7 +46,9 @@
         "release:notes": "node scripts/release-notes.mjs",
         "release-app": "tsx scripts/release-app.ts",
         "release-app:init": "tsx scripts/release-app.ts create",
-        "pack-and-consume": "node scripts/pack-and-consume.mjs"
+        "pack-and-consume": "node scripts/pack-and-consume.mjs",
+        "decisions": "node scripts/records.mjs decisions",
+        "notes": "node scripts/records.mjs notes"
     },
     "dependencies": {
         "@electric-sql/pglite": "^0.6.3",
@@ -137,7 +139,9 @@
             "exempt": [
                 "docs/adr/",
                 "docs/build-notes.md",
+                "docs/build-notes/",
                 "docs/decision-log.md",
+                "docs/decisions/",
                 "docs/releases/",
                 ".claude/future-tasks/resolved/",
                 ".claude/worktrees/",
