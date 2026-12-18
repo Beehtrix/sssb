@@ -26,7 +26,8 @@ register:
    its values you keep.
 2. **Produce** it at the mutation choke point that causes it: call the framework's notify helper
    (`@sssb/kit/server-lib/notify`) after your route's write commits. Pick the recipient shape deliberately:
-   `notifyAdmins` for a team's managers, `notifyMember` for one named person (exclude the actor, so acting on
+   `notifyAdmins` for a team's managers, `notifyMember` for one named person (a person the request named, an assignee,
+   checked first as the guide's `authorization` topic says: a member of the team with standing; exclude the actor, so acting on
    yourself is silent). The reference app produces
    `ticket.assigned` with `notifyMember` in `applyTicketChanges`
    (`https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/domain/ticket-changes.ts`), which its ticket

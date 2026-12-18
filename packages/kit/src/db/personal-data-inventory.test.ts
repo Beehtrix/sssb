@@ -246,6 +246,9 @@ describe('eraseInventoryTables', () => {
         }
         // The colleague keeps their own id where only the address named the person.
         expect((await stampRow(rows['only the address names them']!.plain)).stamped_by).toBe('fixture-colleague')
+        // An erase column that is not a match column (the remark) is rewritten on every row a match column names them
+        // in, the colleague's own row included (safeinsights/sssb#858, stated in the guide's personal-data topic).
+        expect((await stampRow(rows['only the address names them']!.plain)).remark).toBe('')
         // ...and nothing that did not name them changed at all.
         expect(await stampRow(rows['nothing names them']!.plain)).toEqual({
             stamped_by: 'fixture-colleague',
