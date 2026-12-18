@@ -3,7 +3,7 @@ import { setRequestLocale } from 'next-intl/server'
 import { notFound, redirect } from 'next/navigation'
 import { auth, isSimulated } from '@sssb/kit/adapters/index'
 import { sameOriginPath } from '@sssb/kit/core/same-origin-path'
-import { SecurityGlue } from './security-glue'
+import { SimulatedSecurityScreen } from '@sssb/kit/components/auth/simulated-security-screen'
 
 /**
  * The person's own second factor: set up, remove and renew an authenticator app and its backup codes. It reads only
@@ -58,5 +58,12 @@ export default async function SecurityPage({
             />
         )
     }
-    return <SecurityGlue initial={person.secondFactor} returnTo={target} continueTo={continueTo} locale={locale} />
+    return (
+        <SimulatedSecurityScreen
+            initial={person.secondFactor}
+            returnTo={target}
+            continueTo={continueTo}
+            locale={locale}
+        />
+    )
 }
