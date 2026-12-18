@@ -47,6 +47,7 @@ export async function sendOrgInvite(input: {
         role: input.role,
         orgSlug: input.orgSlug,
         acceptPageUrl,
+        tenant: { tenantId: input.tenantId },
     })
 
     // Audit trail: the invite is the audited mutation — a Membership was created.

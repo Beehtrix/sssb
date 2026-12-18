@@ -17201,6 +17201,57 @@ release notes on Opus). None found a HIGH. What was fixed before the branch's ma
   rough edges), #837 (a package shipped as committed `dist/`, and `check-fences --packages`'s output), and a
   comment on #813 (another app's code reached by name or alias). The uncited AWS fact in `aurora-force-ssl` was
   checked against AWS's reference by the infra reviewer and holds, so it is left as it is.
+## The auth port reads an org slug in the caller's tenant (2026-12-17, `fix/multi-tenant-slugs`)
+
+safeinsights/sssb#802. Under a multi tenancy the configured auth port found an org's row by slug in every tenant, and a
+slug two tenants held named no row, so that team had no members, no standing for a credential and nothing to manage.
+
+- **The org-scoped methods take the tenant, optionally** (`OrgTenant`, `@sssb/kit/ports/auth`: `{ tenantSlug }` or
+  `{ tenantId }`): a last argument of `listMembers`, `getMember` and `updateOrgName`, and `tenant` in the inputs of
+  `createInvite`, `updateMemberRole`, `removeMember` and `revokeInvite`. The configured port reads the row in that tenant
+  alone; under a single tenancy only in the configured one, so another named tenant has no row. With none, the port
+  reads every tenant as before, so a twin slug still fails closed.
+    - Optional rather than required: required, every adopter's `auth.listMembers(user.orgSlug)` stops compiling, for a
+      case only a multi tenancy with a twin slug reaches. The guide's rule says to pass it, and every caller in the kit's
+      runtime code and the showcase does.
+    - Both a slug and an id, because the callers hold one or the other: a session its `tenantSlug`, a job, an inbound
+      email and the team handlers' scope a `tenantId`. The id is matched against the binding row's `tenant_id`, which the
+      read already returns, so it costs no query.
+    - The adapters (the fake, Clerk) ignore it: the identity provider names its organizations one per slug per instance,
+      so only the binding check has a tenant to read in.
+- **A job's and an inbound handler's `ctx.auth` is a tenant-scoped view** (`authInTenant`,
+  `packages/kit/src/server-lib/auth-in-tenant.ts`, not published), filling in the job's or the address's tenant where
+  the handler names none. So a handler written as the guide teaches (`ctx.auth.listMembers(ctx.orgSlug)`) is right
+  without a change. A tenant the handler names itself wins. The #211 entry rejected a view built inside intake because
+  every port method would change shape; with an optional parameter none does, and the view only fills it in.
+- **`OrgIdentity` carries its row's `tenantId`**, so `abilityActorFromCredential` reads the standing in the org's
+  tenant. An identity a test casts from a bare `{ id, slug }` names none and is read by slug alone.
+- **Under a fixed org source** a tenant other than the configured one has no standing in `getMember`. One named by slug
+  is refused with no read; one named by id is refused when the home org's row, read in both, is not there.
+- **The provider's own limit stays:** only one of two twin rows can be bound, since a provider organization stands for
+  at most one row (0026's unique `provider_org_id`) and the provider holds one organization per slug. The other
+  tenant's team is unbound and has no members, which the proof shows (`packages/kit/src/adapters/twin-org-slug.test.ts`). No database change.
+
+## One every-tenant query, and a cross-tenant org lookup by slug (2026-12-17, `fix/multi-tenant-slugs`)
+
+safeinsights/sssb#120.
+
+- **`allTenantIds` (`@sssb/kit/db/tenant-lookup`) is the one every-tenant query.** It moved from
+  `packages/kit/src/db/personal-data-replay.ts`, where the erasure log's replay already used it, and replaced the inline
+  `selectFrom('tenants')` in the scheduled tick's drains (jobs, schedules, webhook deliveries, personal-data requests)
+  and both job runners' sweeps: six copies, not the issue's two. It reads in id order, which no caller relies on (the
+  drains shuffle the tenants, and the sweeps shuffle them under a bound and walk them all without one), and calls `db.ready()` first, which the runners' sweeps did not; a
+  failure there is still caught as "could not list tenants".
+- **`orgsForSlugInEveryTenant` (`@sssb/kit/db/org-lookup`) is the real-mode cross-tenant org lookup.** It returns each
+  org holding the slug, in every tenant, as an `OrgIdentity` with its tenant's slug, for a caller with no tenant yet (a
+  service caller whose credential names a team by slug). Its doc comment says why a caller with no tenant may call it:
+  the `organizations` and `tenants` tables are readable across tenants, it returns only what names a team, and it
+  grants nothing. A slug two tenants hold is two rows, and the caller chooses by what its credential proves.
+    - Rejected: un-gating `listOrgsForWorld`. It lists every team of every tenant, which a caller that knows the slug
+      does not need, and its three callers are simulated-only screens.
+- **Checked against safeinsights/sssb#108:** a personal token carrying its tenant's slug needs neither function: it is
+  looked up in that tenant (`tenantIdForSlug`, then `orgIdentityForSlug`). The lookup is for a signed service caller
+  whose key names no tenant.
 
 ## An invitation finishes for an existing account that has a second factor (2026-12-17, `feat/accept-invite-second-factor`)
 

@@ -13,6 +13,7 @@ import {
     resolveDrainBudget,
 } from './drain-budget'
 import { family } from './family'
+import { allTenantIds } from './tenant-lookup'
 import type { DB } from './schema'
 import { enqueueWebhookEvent } from './webhooks'
 
@@ -239,7 +240,7 @@ export async function runDueRetries(
     let failed = 0
     if (!beforeDeadline(limit)) return { started, failed, deferred: 0, stoppedBy: 'time' }
     await db.ready()
-    const tenants = await db.getDb().selectFrom('tenants').select('id').execute()
+    const tenants = await allTenantIds(db)
     const perTenant = listingLimit(limit)
     const left = await drainFairly(
         tenants,

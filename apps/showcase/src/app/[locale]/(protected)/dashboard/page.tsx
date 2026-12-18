@@ -36,7 +36,7 @@ export default async function DashboardPage({ params }: { params: Promise<{ loca
 
     // Who a ticket can be handed to: the active team's ACTIVE members. Resolved server-side through the
     // auth port, so the picker never offers a name from another team (or an unaccepted invitee).
-    const assignees = (await auth.listMembers(user.orgSlug))
+    const assignees = (await auth.listMembers(user.orgSlug, { tenantSlug: user.tenantSlug }))
         // Only members with standing: the ticket route refuses anyone else as an assignee.
         .filter((member) => member.status === 'active' && hasStanding(member.role))
         .map((member) => ({ id: member.id, name: member.name ?? member.email }))

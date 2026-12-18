@@ -517,7 +517,7 @@ async function notifyHold(
     const orgs = (await tenantOrgs(db, tenantId)).filter((org) => org.slug === staffOrgSlug || policy === 'team-admins')
     // A few teams at once (the tick's window is not spent one provider call after another, nor the provider's rate limit
     // on a tenant of many teams); the first failure throws.
-    const lists = await mapBounded(orgs, MEMBER_LISTS_AT_ONCE, (org) => deps.auth.listMembers(org.slug))
+    const lists = await mapBounded(orgs, MEMBER_LISTS_AT_ONCE, (org) => deps.auth.listMembers(org.slug, { tenantId }))
     const recipients = new Map<string, { orgId: string; member: Membership; email: string }>()
     for (const [i, org] of orgs.entries()) {
         const operators = org.slug === staffOrgSlug
@@ -599,7 +599,8 @@ async function reportStuckErasure(
         if (deps.notify === undefined)
             throw new Error('SSSB personal data: `notify` is required (null: nobody is told)')
         const operators = (await tenantOrgs(db, tenantId)).find((org) => org.slug === staffOrgSlug)
-        const members = operators && deps.notify ? await deps.auth.listMembers(operators.slug) : ([] as Membership[])
+        const members =
+            operators && deps.notify ? await deps.auth.listMembers(operators.slug, { tenantId }) : ([] as Membership[])
         const chosen = members.filter(
             (m) => m.status === 'active' && hasStanding(m.role) && m.id !== request.subjectUserId,
         )
@@ -850,12 +851,18 @@ export async function requestErasure(
  */
 async function memberAddresses(
     auth: PersonalDataAuth,
+    tenantId: string,
     orgSlugs: readonly string[],
     emails: readonly string[],
     before?: () => void,
 ): Promise<Set<string>> {
     const wanted = new Set(emails)
-    const lists = await mapBounded(orgSlugs, MEMBER_LISTS_AT_ONCE, (slug) => auth.listMembers(slug), before)
+    const lists = await mapBounded(
+        orgSlugs,
+        MEMBER_LISTS_AT_ONCE,
+        (slug) => auth.listMembers(slug, { tenantId }),
+        before,
+    )
     const found = new Set<string>()
     for (const member of lists.flat()) {
         const email = member.email.toLowerCase()
@@ -948,7 +955,7 @@ export async function requestErasureWithoutAccount(
     }
     // A member of one of the tenant's teams by the address, whom the lookup above does not place in the tenant.
     const orgSlugs = (await tenantOrgs(deps.db, input.tenantId)).map((org) => org.slug)
-    if ((await memberAddresses(deps.auth, orgSlugs, emails)).size > 0) throw held
+    if ((await memberAddresses(deps.auth, input.tenantId, orgSlugs, emails)).size > 0) throw held
     // A fresh stand-in never meets the open index: an open erasure that holds any of the addresses is looked for here.
     // Another erasure without an account that holds all of them is this one again (a second click, a second operator),
     // and is converged on; any other (a person's own erasure that still lists an address, one holding only some of them)
@@ -1067,7 +1074,7 @@ export async function pauseRequest(
         const org = (await tenantOrgs(deps.db, input.tenantId)).find((candidate) => candidate.id === input.orgId)
         if (!org) throw new ForbiddenError("the org is not one of the tenant's")
         const subject = current.subjectUserId
-        const members = await deps.auth.listMembers(org.slug)
+        const members = await deps.auth.listMembers(org.slug, { tenantId: input.tenantId })
         if (subject === null || !members.some((m) => m.status === 'active' && m.id === subject)) {
             throw new ForbiddenError('a team admin may pause only the erasure of a member of their team')
         }
@@ -1801,7 +1808,7 @@ export async function runPersonalDataRequest(
             // cancelled, so failing it here would leave the restored rows for good. A first pass retried after it wrote
             // its own entry (`log`) is asked as any run: its rows may be the new holder's.
             const orgSlugs = (await tenantOrgs(db, tenantId)).map((org) => org.slug)
-            const members = await memberAddresses(deps.auth, orgSlugs, emails, beforeDeadline)
+            const members = await memberAddresses(deps.auth, tenantId, orgSlugs, emails, beforeDeadline)
             if (emails.filter((email) => !members.has(email)).length < stored.length) {
                 if (!prechecked) {
                     throw new Error('SSSB personal data: an address of this erasure without an account is held now')

@@ -20,8 +20,8 @@ import {
     type PersonalDataRequestState,
     transitionPersonalDataRequest,
 } from '../db/personal-data'
+import { allTenantIds } from '../db/tenant-lookup'
 import {
-    allTenantIds,
     CandidateScanStoppedError,
     FRAMEWORK_PERSON_COLUMNS,
     inventoryPersonColumns,

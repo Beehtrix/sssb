@@ -120,6 +120,17 @@ export interface Membership {
     status: 'active' | 'invited'
 }
 
+/**
+ * The tenant an org-scoped call names its org in (safeinsights/sssb#802): its slug (a session's `user.tenantSlug`) or
+ * its id (a job's or an inbound email's `tenantId`). Org slugs are unique within a tenant, not across tenants, so under
+ * a multi tenancy a slug alone can name two teams. SSSB's configured port reads the org row in this tenant alone, so a
+ * team whose slug another tenant also holds is still found; without it, the slug is read in every tenant, and a slug
+ * two tenants hold names no team (no members, no standing, nothing to manage). Under a single tenancy the tenant is
+ * the configured one, and naming another finds nothing. The adapters ignore it: the identity provider names its
+ * organizations per instance, never per tenant.
+ */
+export type OrgTenant = { readonly tenantSlug: string } | { readonly tenantId: string }
+
 export interface ProfileUpdate {
     name?: string
     locale?: Locale
@@ -140,6 +151,8 @@ export interface InviteInput {
      * lands. The adapter builds the link it returns from it, with whatever that page reads to find the invitation.
      */
     acceptPageUrl: string
+    /** The tenant `orgSlug` is read in (`OrgTenant`): the inviter's, `user.tenantSlug`. */
+    tenant?: OrgTenant
 }
 
 /** `AuthPort.updateMemberRole`'s input: who in which org gets which role, and who is asking. */
@@ -156,6 +169,8 @@ export interface MemberRoleChange {
      * against a member must never reach one an admin promoted meanwhile.
      */
     expectedRole?: Role
+    /** The tenant `orgSlug` is read in (`OrgTenant`): the session's, `user.tenantSlug`. */
+    tenant?: OrgTenant
 }
 
 /** `AuthPort.removeMember`'s input. */
@@ -166,6 +181,8 @@ export interface MemberRemoval {
     actorUserId: string
     /** The role the caller read them holding, as for `MemberRoleChange.expectedRole`. */
     expectedRole?: Role
+    /** As `MemberRoleChange.tenant`. */
+    tenant?: OrgTenant
 }
 
 /** `AuthPort.revokeInvite`'s input. */
@@ -173,6 +190,8 @@ export interface InviteRevocation {
     orgSlug: string
     /** The invitation's id (`Membership.id` of an invited row). */
     inviteId: string
+    /** As `MemberRoleChange.tenant`. */
+    tenant?: OrgTenant
 }
 
 /** A recorded invitation, and the link that lets its invitee accept it. */
@@ -271,16 +290,21 @@ export interface AuthPort {
     signInPath(returnTo?: string): string
     signOut(): Promise<void>
     updateProfile(update: ProfileUpdate): Promise<AuthUser>
-    listMembers(orgSlug: string): Promise<Membership[]>
+    /**
+     * The members and pending invitations of `orgSlug`, read in `tenant` (`OrgTenant`): pass it wherever the caller
+     * knows it (a session's `{ tenantSlug: user.tenantSlug }`, a job's `{ tenantId }`). A job's and an inbound
+     * handler's `ctx.auth` passes their own tenant where the handler names none.
+     */
+    listMembers(orgSlug: string, tenant?: OrgTenant): Promise<Membership[]>
     /**
      * `userId`'s current standing in `orgSlug`, or null when they have none: not an ACTIVE member of it
      * (never joined, removed, or only invited), or barred from the app altogether. A banned account has
      * no standing; a merely locked one keeps it, since anyone failing its sign-ins can lock it. The caller
      * is `abilityActorFromCredential` (@sssb/kit/authz/authorize), which asks on every call from a person who
      * arrived without a session, so removing a person from an org stops every credential they hold at
-     * once.
+     * once. `tenant` as for `listMembers`.
      */
-    getMember(orgSlug: string, userId: string): Promise<MemberStanding | null>
+    getMember(orgSlug: string, userId: string, tenant?: OrgTenant): Promise<MemberStanding | null>
     /**
      * Records the invitation (per-org) and returns the link to accept it; sending the invitation email is the caller's
      * job (email port), with that link.
@@ -288,9 +312,10 @@ export interface AuthPort {
     createInvite(invite: InviteInput): Promise<CreatedInvite>
     // ---- Team management (safeinsights/sssb#123) ----
     // None of these authorizes anything: the route that calls one has decided it may (`@sssb/kit/server-lib/team-handlers`
-    // authorizes on `Membership` and `Org`, after reading the target). Each acts on `orgSlug` alone, which the route takes
-    // from the session's active org, never from the request. SSSB's configured port (never the adapters alone) checks the
-    // org is bound to its provider organization (a slug two tenants share, under a multi tenancy, is no bound org), refuses
+    // authorizes on `Membership` and `Org`, after reading the target). Each acts on `orgSlug` in the input's `tenant`, both of which
+    // the route takes from the session's active org, never from the request. SSSB's configured port (never the adapters alone) checks the
+    // org is bound to its provider organization (in the input's `tenant`, `OrgTenant`: without one, under a multi tenancy,
+    // a slug two tenants share is no bound org), refuses
     // each but the rename under a fixed org source (there are no memberships to manage), and refuses a change that would
     // leave the org with no active admin who has standing (`LastAdminError`) or that was decided against a role the
     // member no longer holds (`expectedRole`, `PreconditionFailedError`).
@@ -318,7 +343,7 @@ export interface AuthPort {
      * do). The org's row in the database is the caller's to rename too (`@sssb/kit/server-lib/team`'s `renameTeam` does
      * both), since what reads a team's name without a session (a digest, a non-member) reads the row.
      */
-    updateOrgName(orgSlug: string, name: string): Promise<void>
+    updateOrgName(orgSlug: string, name: string, tenant?: OrgTenant): Promise<void>
     /** Orgs the current user belongs to (drives the OrgSwitcher). */
     listMyOrgs(): Promise<OrgRef[]>
     /** @throws ForbiddenError when the user has no membership in that org */
