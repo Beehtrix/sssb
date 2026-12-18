@@ -17199,6 +17199,7 @@ safeinsights/sssb#848. An adoption probe's agent built a nightly job the way `/s
   forever, so such a pair takes a fresh id.
 - **Changeset:** Kind `seam`, Action `required`, a `minor`: the new check fails an app whose recurring kind exists only
   in its seed, which is the bug it names.
+
 ## An invitation finishes for an existing account that has a second factor (2026-12-17, `feat/accept-invite-second-factor`)
 
 safeinsights/sssb#194: the real accept-invite form signed an existing account in with the invitation's ticket and
