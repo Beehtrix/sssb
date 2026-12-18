@@ -2598,6 +2598,7 @@ SSSB_REPLAY_SCALE_ENTRIES=1000 SSSB_REPLAY_SCALE_TICKS=400`). Local Postgres thr
 - **Under a load average above 200, pglite suites time out in their setup hook at 10 s.** Vitest's `--hookTimeout` on
   the command line does not reach the projects in `vitest.config.ts`. Raising `hookTimeout` in a local, uncommitted copy
   of the config is what ran them.
+
 ## A gitleaks allowlist entry with `paths` skips the whole file, AND or not (2026-12-17, `fix/gitleaks-allowlist`)
 
 - **The 2026-11-17 note above ("unless it says AND") was wrong.** Under gitleaks 8.30.1 an `[[allowlists]]` entry that

@@ -17022,6 +17022,7 @@ rule to decide and record.
   transactions of its own (docs/build-notes.md, 2026-12-17). Batching the reopenings, capping a tick's fixed cost and
   the other options are safeinsights/sssb#842. The scale proof in CI asserts that the replay finishes and that every
   tick goes on from the last, not an hour.
+
 ## The gitleaks allowlist names values and rules, never paths, and CI probes it (2026-12-17, `fix/gitleaks-allowlist`)
 
 safeinsights/sssb#817: under gitleaks 8.30.1 the three `.gitleaks.toml` entries that paired `paths` with `regexes`
