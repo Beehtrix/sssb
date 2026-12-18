@@ -29,7 +29,8 @@
 // Reported instead: a symlinked directory holding a file the preset lints (ESLint does not enter it). Typed linting
 // (parserOptions.project or projectService) cannot parse the probe files, which are not in the app's TypeScript
 // project, and is reported as such.
-import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
+import { spawnSync } from 'node:child_process'
+import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, extname, join, relative, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -167,79 +168,81 @@ export async function checkPackageFences({ packageDir: given, ESLint: passed }) 
         outputs: PACKAGE_ROOT_OUTPUTS,
     })
     const preset = new ESLint({ cwd: packageDir, overrideConfigFile: true, overrideConfig: presetConfig })
-    result.problems.push(...(await entryProblems(packageDir, preset)))
+    result.problems.push(...(await outputProblems(packageDir, preset)))
     return result
 }
 
-/** The conditions of an `exports` map that name no code an app loads: type declarations. */
-const TYPE_CONDITIONS = new Set(['types', 'typings'])
-
 /**
- * The files a package's manifest sends an importer to (`main`, `module`, a string `browser`, every target of
- * `exports` but its type declarations), relative to the package, that are code the fences would read. A pattern's `*`
- * is kept: it stands for any name under its directory.
- * @param {Record<string, unknown>} manifest
- * @returns {{ field: string, target: string }[]}
+ * The code files under a package's root `dist/` (build output the preset ignores), relative to the package: what an app
+ * may load from the package, by its `main`, its `exports` or a path under its name, that no fence reads. Type
+ * declarations (`.d.ts`) hold no code.
+ * @param {string} packageDir
+ * @returns {string[]}
  */
-export function packageEntries(manifest) {
-    /** @type {{ field: string, target: string }[]} */
-    const entries = []
-    const add = (field, target) => {
-        if (typeof target !== 'string') return
-        const file = target.replace(/^\.\//, '')
-        if (LINTED.has(extname(file)) && !/\.d\.[cm]?ts$/.test(file)) entries.push({ field, target: file })
-    }
-    for (const field of ['main', 'module', 'browser']) add(field, manifest[field])
-    const walk = (node, field) => {
-        if (typeof node === 'string') add(field, node)
-        else if (Array.isArray(node)) node.forEach((item) => walk(item, field))
-        else if (node && typeof node === 'object') {
-            for (const [key, value] of Object.entries(node)) {
-                if (!TYPE_CONDITIONS.has(key)) walk(value, key.startsWith('.') ? `exports["${key}"]` : field)
-            }
+function builtFiles(packageDir) {
+    const dist = join(packageDir, 'dist')
+    if (!existsSync(dist)) return []
+    const found = []
+    const walk = (dir) => {
+        for (const entry of readdirSync(dir, { withFileTypes: true })) {
+            const full = join(dir, entry.name)
+            if (entry.isDirectory()) walk(full)
+            else if (LINTED.has(extname(entry.name)) && !entry.name.endsWith('.d.ts'))
+                found.push(relative(packageDir, full))
         }
     }
-    walk(manifest.exports, 'exports')
-    return entries
+    walk(dist)
+    return found
 }
 
 /**
- * A package whose entry lands where the preset lints nothing (its root's `dist/` or `coverage/`), and that holds no
- * module of its own the preset fences: what an app loads from it is code no fence reads (safeinsights/sssb#837). A
- * package built into `dist/` from source the preset fences passes: the built files hold what the fenced source
- * compiles to (a residual the decision log names). One problem per such entry.
+ * Which of `files` (relative to the package) git tracks: committed, not built. Empty where the package is in no git
+ * repository, or git cannot say.
+ * @param {string} packageDir
+ * @param {string[]} files
+ * @returns {string[]}
+ */
+function trackedFiles(packageDir, files) {
+    if (files.length === 0) return []
+    const listed = spawnSync('git', ['ls-files', '-z', '--', 'dist'], { cwd: packageDir, encoding: 'utf8' })
+    if (listed.status !== 0) return []
+    const tracked = new Set(listed.stdout.split('\0').filter(Boolean))
+    return files.filter((file) => tracked.has(file.split('\\').join('/')))
+}
+
+/**
+ * A package whose root `dist/` holds code no fence reads, and that an app may load from it (safeinsights/sssb#837): the
+ * package preset ignores `dist/`, as build output. Failed when that code is committed (git tracks it: a build no fence
+ * read, whatever source sits beside it), or when the package holds no module of its own the `process.env` fence reads
+ * (the preset spares its tests and root tool configs that one; a type declaration holds no code), so nothing fenced
+ * can have built it. A `dist/` built, and not committed, from fenced source passes: it holds what that source compiles
+ * to (a residual the decision log names). Read from the directory, not the manifest, since an app reaches a package's
+ * files by its `main`, its `exports` or a path under its name alike.
  * @param {string} packageDir
  * @param {import('eslint').ESLint} preset ESLint with the package preset alone
  * @returns {Promise<string[]>}
  */
-async function entryProblems(packageDir, preset) {
-    let manifest
-    try {
-        manifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'))
-    } catch {
-        return []
+async function outputProblems(packageDir, preset) {
+    const built = builtFiles(packageDir)
+    if (built.length === 0) return []
+    const committed = trackedFiles(packageDir, built)
+    if (committed.length > 0) {
+        return [
+            `dist/: git tracks ${committed.length} code file(s) in it (${committed[0]}${committed.length > 1 ? ', …' : ''}), ` +
+                'build output the package preset does not lint, so no fence reads what an app loads from it: build ' +
+                'dist/ from the package’s fenced source, and keep it out of git',
+        ]
     }
-    const unread = []
-    for (const entry of packageEntries(manifest)) {
-        // A pattern's `*` as a name that could be there, so the directory decides.
-        const file = join(packageDir, entry.target.replaceAll('*', 'sssb-entry-probe'))
-        if (relative(packageDir, file).startsWith('..')) continue
-        if (await preset.isPathIgnored(file)) unread.push(entry)
-    }
-    if (unread.length === 0) return []
-    // Source the preset fences: a module of the package the process.env fence reads (the preset spares its tests and
-    // its root's tool configs that one), and not a type declaration, which holds no code.
     for (const file of sourceFiles(packageDir, [], PACKAGE_ROOT_OUTPUTS)) {
-        if (/\.d\.[cm]?ts$/.test(file) || (await preset.isPathIgnored(file))) continue
+        if (file.endsWith('.d.ts') || (await preset.isPathIgnored(file))) continue
         const rules = (await preset.calculateConfigForFile(file))?.rules ?? {}
         if (severityOf(rules['sssb/no-process-env']) === 2) return []
     }
-    return unread.map(
-        ({ field, target }) =>
-            `package.json: its ${field} is ${target}, where the package preset lints nothing (build output), and the ` +
-            'package has no source of its own the preset fences, so no fence reads what an app loads from it: ' +
-            'commit its source and build the entry from it',
-    )
+    return [
+        `dist/: it holds ${built.length} code file(s) (${built[0]}${built.length > 1 ? ', …' : ''}), and the package ` +
+            'has no source of its own the fences read, so no fence reads what an app loads from it: commit its source ' +
+            'and build dist/ from it',
+    ]
 }
 
 /**

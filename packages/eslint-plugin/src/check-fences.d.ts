@@ -35,10 +35,7 @@ export interface CheckPackageFencesOptions {
 
 /**
  * Probe the config that lints a workspace package of the adopter's own against `configs.package({ root: packageDir })`,
- * and fail an entry (`main`, `exports`) that lands in the package's build output when it holds no source the preset
- * fences.
+ * and fail code in the package's root `dist/` (build output the preset does not lint) that git tracks, or that no source
+ * the preset fences could have built.
  */
 export function checkPackageFences(options: CheckPackageFencesOptions): Promise<CheckFencesResult>
-
-/** The code files a package's manifest sends an importer to (`main`, `module`, `browser`, `exports` but its types). */
-export function packageEntries(manifest: Record<string, unknown>): { field: string; target: string }[]

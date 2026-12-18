@@ -147,7 +147,10 @@ function report(label, dir, { problems, files, probes }) {
  * @param {string} relative
  */
 export const packageBlock = (relative) =>
-    `...(await sssb.configs.package({ root: join(import.meta.dirname, '${relative.split(path.sep).join('/')}') }))`
+    `...(await sssb.configs.package({ root: join(import.meta.dirname, ${quoted(relative.split(path.sep).join('/'))}) }))`
+
+/** A directory as a JavaScript string literal, in single quotes as the generated config writes them. */
+const quoted = (/** @type {string} */ text) => `'${text.replace(/[\\']/g, (c) => `\\${c}`)}'`
 
 /** @param {string} relative the package, relative to the workspace root */
 const packageHint = (relative) =>
@@ -173,9 +176,10 @@ async function checkPackage(packageDir, root) {
     const notComposed = new Set(result.notComposed ?? [])
     const rest = result.problems.filter((problem) => !notComposed.has(problem))
     console.error(
-        `sssb check-fences: ${relative} is not linted with configs.package, so no fence holds in any of its ` +
-            `${result.files} files. Add \`${packageBlock(relative)}\` to the root's eslint.config.mjs, or, if no app ` +
-            `imports it, name "${relative}" with that reason in the root package.json's sssb.unfencedPackages.`,
+        `sssb check-fences: no fence holds in any of ${relative}'s ${result.files} files: the root's eslint.config.mjs ` +
+            `does not lint it with configs.package, or a later block switches every fence off there. Add ` +
+            `\`${packageBlock(relative)}\` to it (after nothing that turns the fences off), or, if no app imports ` +
+            `it, name "${relative}" with that reason in the root package.json's sssb.unfencedPackages.`,
     )
     for (const problem of rest) console.error(`  ${problem}`)
     return 1

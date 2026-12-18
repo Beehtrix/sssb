@@ -555,9 +555,9 @@ compares your app's effective config with the preset's for every source file, an
 the generated root `eslint.config.mjs` gives every directory under `packages/` the package preset,
 `configs.package({ root: join(import.meta.dirname, 'packages/*') })`: the fences an app's `apps/<app>/src/` keeps, in every file
 of the package but its root's `dist/` and `coverage/` (its tests spared the db handle, `process.env` and the origin, as an
-app's are). A package built into `dist/` from source the preset fences is held through that source; one whose `main` or
-`exports` lands in `dist/` with no such source of its own (a committed build) fails `--packages`, since no fence reads what
-an app loads from it. It differs from an app in three ways. The whole package is fenced, since its
+app's are). A package built into `dist/`, out of git, from source the preset fences is held through that source; a
+`dist/` holding code that git tracks, or that no fenced source of the package could have built, fails `--packages`,
+since no fence reads what an app loads from it (by its `main`, its `exports` or a path under its name alike). It differs from an app in three ways. The whole package is fenced, since its
 `main` or `exports` may name any of its files, so a path out of it is refused (`sssb/no-unfenced-import`). It owns no
 real adapters: the vendor ban holds under its `packages/<name>/src/adapters/real/` too, so a shared package holds a port and its fakes,
 and the app's own adapter wraps the SDK. And it takes no `lint-exceptions.mjs`: what needs the raw db handle stays in an
