@@ -19,13 +19,7 @@ import path from 'node:path'
 import { canaryCase, CheckError, plant } from './gitleaks-check.js'
 
 /** The scan's own log options, ahead of the range (`.github/workflows/checks.yml`'s secret-scan step). */
-const SCAN_LOG_OPTIONS = [
-    '--text',
-    '--no-textconv',
-    '--no-ext-diff',
-    '--no-renames',
-    '--diff-merges=first-parent',
-]
+const SCAN_LOG_OPTIONS = ['--text', '--no-textconv', '--no-ext-diff', '--no-renames', '--diff-merges=first-parent']
 
 /** The shortest run of characters worth reading: a secret is longer, and shorter runs are noise in binary files. */
 const MIN_RUN = 8
