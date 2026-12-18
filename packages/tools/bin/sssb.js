@@ -46,6 +46,11 @@ const COMMANDS = {
         load: () => import('../src/commands/check-doc-paths.js'),
         summary: "fail when a doc in the workspace's doc set cites a path that does not exist",
     },
+    'check-gitleaks': {
+        load: () => import('../src/commands/check-gitleaks.js'),
+        summary:
+            'fail unless .gitleaks.toml skips exactly the values it names (probed with gitleaks) and no .gitleaksignore',
+    },
     guide: {
         load: () => import('../src/commands/guide.js'),
         summary: "copy @sssb/kit's app guide into the repository, stamped with its hash (--check compares)",

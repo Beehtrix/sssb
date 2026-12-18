@@ -356,6 +356,14 @@ export const GITLEAKS = `# gitleaks' default rules (the secret-scan job in .gith
 #
 # Never \`paths\`: under gitleaks 8.30.1 an entry with \`paths\` skips every finding in those files, whatever its
 # \`regexes\` say, with \`condition = "AND"\` or without it.
+#
+# The secret-scan job then runs \`sssb check-gitleaks\`, which fails this file unless it holds \`[extend]\`
+# and entries of exactly that shape, fails a .gitleaksignore, and proves each entry with gitleaks: the value is not
+# reported, and a near-miss of it is. Each pair of a rule and a value needs a case in .gitleaks-probe.json: the file
+# the value was flagged in, and a line like the one flagged, with {value} where it stands:
+#
+#   { "cases": [{ "file": "src/x.test.ts", "rule": "generic-api-key", "allowed": "the-whole-flagged-value",
+#                 "line": "const token = '{value}'" }] }
 [extend]
 useDefault = true
 `
@@ -532,6 +540,28 @@ jobs:
                   tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
                   range=$(bash .github/scripts/secret-scan-range.sh)
                   ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="\${range:?}"
+            # "No leaks found" cannot tell a narrow allowlist from a hole: this fails a .gitleaks.toml entry not shaped to
+            # skip exactly one value, a .gitleaksignore, and an entry whose near-miss gitleaks does not report. No pnpm
+            # command runs in the checkout after the scan (an install, \`pnpm exec\` and setup-node's pnpm cache each run
+            # code a pull request can change: a lifecycle script, a .pnpmfile), so nothing outside .github/ can rewrite
+            # what the scan read before the check reads it. @sssb/tools is fetched instead, into the runner's temp directory, at the
+            # registry version package.json names (read as data: \`require\` would run a package.json.js), and its
+            # command run from there: it loads only Node's own modules. No package-manager cache either: setup-node turns
+            # one on when package.json's packageManager names npm, and runs npm in the checkout.
+            - uses: ${c.meta.actions['actions/setup-node']}
+              with:
+                  node-version-file: .nvmrc
+                  package-manager-cache: false
+            - name: gitleaks allowlist check (sssb check-gitleaks)
+              run: |
+                  spec=$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).devDependencies?.['@sssb/tools'] ?? ''")
+                  if ! [[ "$spec" =~ ^[~^]?[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then
+                      echo "package.json's @sssb/tools is not a registry version (^x.y.z, ~x.y.z or x.y.z): $spec" >&2
+                      exit 1
+                  fi
+                  tarball=$(cd "$RUNNER_TEMP" && npm pack "@sssb/tools@$spec" --silent)
+                  tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP"
+                  node "$RUNNER_TEMP/package/bin/sssb.js" check-gitleaks ./gitleaks --root "$GITHUB_WORKSPACE"
 `
 }
 
