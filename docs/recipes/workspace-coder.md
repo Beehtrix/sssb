@@ -243,7 +243,7 @@ records who has an owner:
   until every row has `torn_down_at`. On the `first` pass it then answers `done` and keeps the rows; on the `settle`
   pass (`context.pass`) it deletes them and answers `done`, so the settle pass never finds the person unrecorded and
   queues them again. Classify the table in the inventory under `covers` (the hook takes care of it).
-- **Your cron route works the queue.** SSSB's scheduler calls one route, `src/app/api/webhooks/cron/route.ts`, and
+- **Your cron route works the queue.** SSSB's scheduler calls one route, `apps/<app>/src/app/api/webhooks/cron/route.ts`, and
   `pnpm tick` calls the same one, so that is where the teardown runs: keep the export a call to `withWebhookSecret`
   (`@sssb/kit/service-auth/webhook`), which is what passes SSSB's machine-route gate, and inside it, after
   `scheduledTickResponse()`, import the registry, read each tenant's requested rows (`allTenantIds` from
