@@ -53,7 +53,7 @@ export async function loadAuditActors(
         const orgId = tenantId === null ? null : await orgIdForSlug(deps.db, tenantId, user.orgSlug)
         // A session whose org has no row names nobody, rather than names under an id no row carries.
         if (orgId === null) return auditActorsOf('', [])
-        return auditActorsOf(orgId, await deps.auth.listMembers(user.orgSlug))
+        return auditActorsOf(orgId, await deps.auth.listMembers(user.orgSlug, { tenantSlug: user.tenantSlug }))
     }
     const { orgId, people } = await loadPeopleNames(deps, user, ids, {
         ...(naming.appPeople ? { appPeople: naming.appPeople } : {}),

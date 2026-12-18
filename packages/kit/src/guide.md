@@ -83,6 +83,12 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `jobs`, `storage`). A port the app does not use is `none`, never configured with placeholder values.
 - A job handler never reads the seed (`@sssb/app-config/seed`), which a deployment does not have: it finds people with
   `ctx.auth.listMembers(orgSlug)`, and a person's locale with `ctx.resolveLocale`, where the runner provides one.
+- An org slug names one team within a tenant; under a multi tenancy another tenant may hold it too. So every
+  org-scoped call to the auth port (`listMembers`, `getMember`, `createInvite`, `updateMemberRole`, `removeMember`,
+  `revokeInvite`, `updateOrgName`) names the tenant as its last argument, or as `tenant` in its input (`OrgTenant`,
+  `@sssb/kit/ports/auth`): `auth.listMembers(user.orgSlug, { tenantSlug: user.tenantSlug })`, or `{ tenantId }` where
+  the code has the id. Named by its slug alone, a slug two tenants hold names no team: no members, no standing,
+  nothing to manage. A job's and an inbound-email handler's `ctx.auth` names their own tenant where the handler names none.
 - A job kind's completion notifies its team's admins, whoever runs it and whatever it ends as. A routine kind, one a
   schedule runs every hour, says otherwise in the seam's optional `jobNotify` export in `src/app-config/jobs.ts`:
   `export const jobNotify: Partial<Record<AppJobKind, JobNotify>> = { 'sweep-items': 'failure' }`, with `JobNotify` from
@@ -550,6 +556,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
     handlers' rules itself:
     - it reads the target in the session's active team's `auth.listMembers` (the active member, or the pending
       invitation), which lists a member whose account lost its standing too;
+    - it passes the session's tenant (`tenant: { tenantSlug: user.tenantSlug }`) to the call, as to the list;
     - it authorizes `update` or `delete` on `Membership` with the target's `ownerId` and `memberRole` and, for a change,
       the `grantRole`;
     - it answers a refusal as a missing target;

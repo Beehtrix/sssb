@@ -13,3 +13,14 @@ export async function tenantIdForSlug(db: DbPort, slug: string): Promise<string 
     if (row) noteTenantRow({ id: row.id, slug })
     return row?.id ?? null
 }
+
+/**
+ * Every tenant's id, in id order (safeinsights/sssb#120): what work with no caller tenant walks, the scheduled tick's
+ * drains (jobs, schedules, webhook deliveries, personal-data requests and the erasure log's replay) and the job
+ * runners' sweeps, each then reading inside `withTenant`. Reads the tenant-less `tenants` infra table, which holds a
+ * tenant's slug and name and nothing of its data.
+ */
+export async function allTenantIds(db: DbPort): Promise<{ id: string }[]> {
+    await db.ready()
+    return db.getDb().selectFrom('tenants').select('id').orderBy('id', 'asc').execute()
+}

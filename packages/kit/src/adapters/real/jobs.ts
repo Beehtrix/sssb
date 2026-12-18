@@ -5,6 +5,7 @@ import {
     StartBuildCommand,
 } from '@aws-sdk/client-codebuild'
 import { shuffled } from '../../db/drain-budget'
+import { allTenantIds } from '../../db/tenant-lookup'
 import type { DbPort } from '../../ports/db'
 import { DatabaseUnavailableError } from '../../ports/errors'
 import type { JobsPort, SubmittedJob, SweepOutcome } from '../../ports/jobs'
@@ -176,7 +177,7 @@ export function createRealJobs(
             // (safeinsights/sssb#394), rather than answer a count of 0 that looks like nothing was lost.
             let tenants: { id: string }[]
             try {
-                tenants = await db.getDb().selectFrom('tenants').select('id').execute()
+                tenants = await allTenantIds(db)
             } catch (error) {
                 throw new Error(`the CodeBuild sweep could not list tenants: ${messageOf(error)}`, { cause: error })
             }
