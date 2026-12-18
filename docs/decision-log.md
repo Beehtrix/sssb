@@ -17480,8 +17480,9 @@ cannot do: the `chromium` and `destructive` projects still ran one after the oth
     | `pnpm --filter showcase test:e2e` (`next dev`, serial) | 44, rising to over 300 | 2,646 s    | 3 failed, 1 flaky (timeouts under load)  |
     | `pnpm test:e2e:parallel`, 3 + 3 workers                | 339                    | 588 s      | 1 failed (`simulator-snapshots` presets) |
     | `pnpm test:e2e:parallel`, 3 + 4 workers                | 245                    | 338 s      | green (3 flaky)                          |
+    | `pnpm test:e2e:parallel`, 3 + 4 workers, after review  | 285                    | 307 s      | green (4 flaky)                          |
 
-    At the same heavy load the runner took 588 s against the serial suite's 2,646 s. The issue's serial figure (about
+    At the same heavy load the runner took 307 to 588 s against the serial suite's 2,646 s. The issue's serial figure (about
     230 s, from the original note) was not re-measured at low load: the machine did not drop below a load of 200 again
     during the session. The tests that failed or flaked under load (`simulator-snapshots`' presets, `simulator-webhooks`,
     the tours) failed the same way on the serial `next dev` run, so they are load-sensitive tests, not a world crossing.

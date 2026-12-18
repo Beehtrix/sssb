@@ -72,18 +72,34 @@ function parseArgs(argv: string[]): Options {
     return options
 }
 
-/** Takes the checkout's lock, or says which live runner holds it. A lock whose process is gone is taken over. */
+/**
+ * Takes the checkout's lock, created only if absent (`wx`), so two runners started together cannot both hold it. A lock
+ * whose process is gone (or that names none) is taken over, once; a live holder is named.
+ */
 function takeLock(): void {
     mkdirSync(OUT_DIR, { recursive: true })
-    try {
-        const holder = Number(readFileSync(LOCK, 'utf8'))
-        if (Number.isInteger(holder) && holder > 0 && holder !== process.pid && alive(holder)) {
-            throw new Error(`another parallel run (pid ${holder}) is going in this checkout; wait for it, or stop it`)
+    for (let attempt = 0; ; attempt++) {
+        try {
+            writeFileSync(LOCK, String(process.pid), { flag: 'wx' })
+            return
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'EEXIST' || attempt > 0) throw error
         }
-    } catch (error) {
-        if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
+        const holder = Number(readFileSync(LOCK, 'utf8'))
+        if (Number.isInteger(holder) && holder > 0 && alive(holder)) {
+            throw new Error(`another parallel run (pid ${holder}) holds ${LOCK}; wait for it to finish`)
+        }
+        rmSync(LOCK, { force: true })
     }
-    writeFileSync(LOCK, String(process.pid))
+}
+
+/** Removes the lock only while it is still this runner's. */
+function releaseLock(): void {
+    try {
+        if (Number(readFileSync(LOCK, 'utf8')) === process.pid) rmSync(LOCK, { force: true })
+    } catch {
+        // Gone already.
+    }
 }
 
 function alive(pid: number): boolean {
@@ -221,7 +237,7 @@ async function main(): Promise<number> {
     // closed terminal or an uncaught error, stop them, or they hold the band's ports for the next run.
     process.on('exit', () => {
         stopAll()
-        rmSync(LOCK, { force: true })
+        releaseLock()
     })
     for (const signal of ['SIGINT', 'SIGTERM', 'SIGHUP'] as const) process.on(signal, () => process.exit(130))
 
@@ -237,8 +253,11 @@ async function main(): Promise<number> {
 
     const began = Date.now()
     console.log('[e2e-parallel] building once (build:e2e)')
-    const build = spawn('pnpm', ['run', 'build:e2e'], { cwd: APP_DIR, stdio: 'inherit' })
+    // Detached like the others, so a signal to the runner alone stops the build too rather than leaving it writing `.next`.
+    const build = spawn('pnpm', ['run', 'build:e2e'], { cwd: APP_DIR, stdio: 'inherit', detached: true })
+    children.push(build)
     if ((await finished(build)) !== 0) throw new Error('build:e2e failed')
+    children.length = 0
     console.log(`[e2e-parallel] built in ${seconds(began)}`)
 
     try {
@@ -251,10 +270,19 @@ async function main(): Promise<number> {
             const server = start('pnpm', ['run', 'start:e2e'], worldServerEnv(base, world))
             servers.push(server)
             const out = createWriteStream(log)
-            server.stdout?.pipe(out)
-            server.stderr?.pipe(out)
+            // Both streams into one file, which ends once the server's output has (`close`), not with the first stream.
+            server.stdout?.pipe(out, { end: false })
+            server.stderr?.pipe(out, { end: false })
+            server.once('close', () => out.end())
             await answered(worldOriginOf(base, world), server, log)
         }
+        // One that answered and then died while the later ones started would otherwise go unnoticed.
+        servers.forEach((server, i) => {
+            if (server.exitCode !== null || server.signalCode !== null) {
+                const log = path.join(OUT_DIR, `world-${worlds[i]}.log`)
+                throw new Error(`the server of world ${worlds[i]} exited after it answered:\n${tail(log)}`)
+            }
+        })
         console.log(`[e2e-parallel] ${worlds.length} servers up in ${seconds(serving)} (logs: ${OUT_DIR})`)
 
         // A server that dies while the runs go fails every test its world has left: say which, and stop both runs.
