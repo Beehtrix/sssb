@@ -592,6 +592,7 @@ a lint fence enforces the direction. Each module there is the app-side half of o
 | `tours.ts`                                    | scripted Simulator walkthroughs of your product                                                                     | `tours = []` (no Tours tab)                         |
 | `notifications.ts`, `webhooks.ts`, `audit.ts` | your event vocabularies                                                                                             | `[] as const` / `never`                             |
 | `inbound-email.ts`                            | your `<tenant>.<org>+<slug>@domain` email handlers                                                                  | `{}`                                                |
+| `server.ts`                                   | what SSSB asks on the server alone, which may read your deployment parameters: `peopleDirectoryRecords`             | `export {}`                                         |
 | `assistant.ts`                                | your LLM tools + system prompt                                                                                      | omit the module and its route                       |
 | `messages.ts`                                 | your i18n namespaces + catalog loader (partitioned)                                                                 | (every app registers some)                          |
 | `identity.ts`                                 | `APP_SLUG`, re-exported from the app's app config; optionally `themeTokens` ("The deployment's theme")              | (every app registers it)                            |
@@ -1428,7 +1429,9 @@ sets `AUTH_PEOPLE_DIRECTORY` from it.
 - **`'sign-in'`** (the default): the auth port records each signed-in person in `people_directory` from their own
   session, per team they act in: their name and, only while the provider says it is verified, their primary address.
   Under the provider's organizations it records a person with standing in a bound team; under a fixed org source,
-  only those your abilities seam's `peopleDirectoryRecords` admits, and nobody without it. `loadPeopleNames` and
+  only those a `peopleDirectoryRecords` admits, and nobody without one: export it from `src/app-config/server.ts`, the
+  server-only seam, where it may read your deployment's parameters (admins the deployment configures), or from the
+  abilities seam, which the browser bundles too (safeinsights/sssb#558). `loadPeopleNames` and
   `loadAuditActors` then name people from it, former members included, on their own team's records (under a fixed org
   source, only for a caller that authorized on a subject of its own and passes `authorizedByApp: true`). Say so in
   your privacy notice.

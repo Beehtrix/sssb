@@ -17445,3 +17445,33 @@ to fail stopped the rest, and a session fixed one failure, ran `verify` again, a
   and consume apply. Both were seen red with the flag put back.
 - **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
   that did not run, or a check that ends `SIGTERM`, as unknown, not passed.
+
+## The people directory's rule on a server-only seam (2026-12-18, `fix/people-directory-server-rule`)
+
+safeinsights/sssb#558: under a fixed org source, admins a deployment configures were recorded in the people directory
+only after their first action, and up to an hour late. `peopleDirectoryRecords` sat on the abilities seam, which the
+browser bundles, so it could not read the deployment's parameters; it named them only once the app's own data did, and
+the directory remembered its first "no" for an hour.
+
+- **A server-only seam module, `src/app-config/server.ts` (`@sssb/app-config/server`)**, whose optional
+  `peopleDirectoryRecords` the directory asks beside the abilities seam's: the server's first, and either one's `true`
+  records. It may import `config/params.ts`, so a deployment's admins are recorded at their first sighting. ADR-0012's
+  addendum of the same date records the module. Rejected: an `await import()` of the parameters inside the abilities
+  rule (the browser bundles still emit the chunk, and the static demo must never hold `config/params.ts`); a
+  registration call from the app's server code (ADR-0012 rejects runtime registration, and an API route reached first
+  after a cold start would find nothing registered); a kit setting listing user ids (`AUTH_PEOPLE_DIRECTORY_*`), which
+  serves only a list of ids and not a rule over the deployment's own parameters; a module per capability, where
+  safeinsights/sssb#557's list subject would add a second.
+- **One module for every server-only answer.** Named for where it runs, not for the directory, so the next answer that
+  needs the server (#557) adds an export rather than a file every app must write.
+- **Every app writes the file.** Seam modules are required (the `seam-map` check names a missing one), so an adopter
+  adds `export {}` on upgrade; the changeset says so, filed `minor`. Rejected: an optional module, which a bundler
+  cannot import when absent.
+- **The same rule type, by the same name.** An app moving its rule to the server moves the export as it is.
+- **A declined sighting is remembered for five minutes, not an hour** (`DECLINED_TTL_MS`). The issue asked that a "no"
+  a server input could turn into a "yes" not hold for an hour. A recorded sighting still holds the hour, its hash
+  catching a renamed person. Under the provider's organizations a decline turns on standing and the binding, which the
+  hash already holds, so the shorter memo there costs no database read; under a fixed org source it asks the app's
+  rule again, once per five minutes per person per process. Rejected: no memo for a "no", which would ask the rule on
+  every request of everyone on a shared instance the rule declines; an invalidation call, which reaches one process of
+  many.

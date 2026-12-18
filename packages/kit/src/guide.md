@@ -324,9 +324,12 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   identity provider says it is verified, the primary address their own session carries, and when they were first and
   last seen there: recorded as they use the app, never from a listing of the identity provider's users. Under the
   provider's organizations it records a person with standing in a bound team; under a fixed org source nobody, unless
-  the abilities seam exports `peopleDirectoryRecords` (a `PeopleDirectoryRule`, imported with `import type` from
-  `@sssb/kit/core/people-directory` since the abilities module is bundled for the browser too; it names people by
-  `userId` from your own data, and records only on `true`). A row stays while
+  a seam exports `peopleDirectoryRecords` (a `PeopleDirectoryRule` from `@sssb/kit/core/people-directory`; it names
+  people by `userId`, and records only on `true`): the server-only seam, `src/app-config/server.ts`, which may import
+  `config/params.ts` and so name admins the deployment configures at their first sighting, or the abilities seam,
+  which the browser bundles too, so its rule imports the type with `import type` and reads only your own data
+  (`ctx.db`). With both, either one's `true` records. A person no rule admitted is asked again five minutes later.
+  A row stays while
   its team exists, until the person is erased: say so in your privacy notice. Their erasure
   deletes their rows, their copy lists them (`peopleDirectory`), and an account an erasure kept (`AUTH_ACCOUNT_ERASURE=keep`) may be recorded again when a later session of theirs acts in a team the rules admit them to. `params.auth.peopleDirectory: 'off'` records
   nothing more and names nobody from it, and keeps what was recorded for the erasure and the copy. Never read or write

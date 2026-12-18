@@ -1438,3 +1438,21 @@ with one it is required and must take the app's kinds and payloads (`AppNotifica
 kind and forgets its copy fails to build, the error naming the missing export. A seam no type checker saw (an untyped
 one, a test's mock) is told the same when the kind's copy is first asked for. The app's own copy function keeps its own
 exhaustive `switch`, which is where its kinds are checked one by one.
+
+## Addendum (2026-12-18): `@sssb/app-config/server`, a server-only seam module
+
+A seam module the browser bundles cannot read what only the server holds: the deployment's parameters
+(`config/params.ts`, which the static demo must never bundle) or a module that loads server code. The people
+directory's rule, `peopleDirectoryRecords`, sat on the abilities seam, so an app whose admins come from its deployment's
+parameters under a fixed org source could not name them, and they were recorded only once its own data did
+(safeinsights/sssb#558).
+
+**`@sssb/app-config/server` is a new seam module, SERVER-ONLY, and a new entry on the enumerated value-import list**,
+as `preset-operations` became one: nothing the static demo or a client component imports reaches it. Its exports are
+optional and found by lookup, so its empty registration is `export {}`. The first is `peopleDirectoryRecords`, the same
+`PeopleDirectoryRule` as the abilities seam's: the directory asks both, the server's first, and records a person either
+answers `true` for. The abilities seam's stays, for an app whose rule reads only its own data and for apps already on it.
+
+It is one module for every such answer, not one per capability: the next one (an audit list subject that a deployment
+parameter decides, safeinsights/sssb#557) goes here too. Every app has the file, as every seam module is required; the
+conformance suite's `seam-map` check names it when it is missing. The fixture's seam is now **20** modules.
