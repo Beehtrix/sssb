@@ -1,3 +1,5 @@
+import { emailBrand } from '../email/brand'
+
 /**
  * Hand-built twins of the react-email templates in ../email/templates. Rendering the REAL templates
  * in-browser was tried and reverted: @react-email/render (react-dom/server) added ~560 kB to the
@@ -12,11 +14,16 @@ function escapeHtml(value: string): string {
     return value.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;')
 }
 
-/** The one button both emails draw, centred in its own paragraph. `href` is escaped here, so a caller passes it raw. */
+/**
+ * The one button both emails draw, centred in its own paragraph, in the deployment's theme as the server's templates
+ * draw it (`emailBrand`, ../email/brand.ts; safeinsights/sssb#119). `href` is escaped here, so a caller passes it raw.
+ */
 function buttonHtml(href: string, label: string): string {
+    const brand = emailBrand()
     return (
         `<p style="text-align:center;margin:24px 0"><a href="${escapeHtml(href)}" ` +
-        `style="background-color:#4c6ef5;color:#ffffff;border-radius:6px;padding:12px 24px;` +
+        `style="background-color:${escapeHtml(brand.fill)};color:${escapeHtml(brand.text)};` +
+        `border-radius:${escapeHtml(brand.radius)};padding:12px 24px;` +
         `text-decoration:none;display:inline-block">${escapeHtml(label)}</a></p>`
     )
 }

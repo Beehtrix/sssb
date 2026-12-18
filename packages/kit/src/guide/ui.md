@@ -16,7 +16,8 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
 - The deployment's theme tokens (primary color, radius) are `config/theme.ts`, held in `params.ui.theme` and exported
   by the identity seam as `themeTokens`. A tenant whose seed record sets its own keeps them (`themePrimaryColor`,
   `themeRadius`), and the conformance suite's `theme-tokens` check fails a seed token SSSB does not take. Never fork
-  `getTenantTheme` to change either. The rest of its theme is SSSB's: text on a filled control, a link and an outline,
+  `getTenantTheme` to change either. SSSB's invitation and notification emails draw their button in the same theme,
+  as a signed-out page renders it. The rest of its theme is SSSB's: text on a filled control, a link and an outline,
   light or subtle control clears WCAG AA's 4.5:1 in every color, and 7:1 as text where the reader's system asks for more
   contrast. Render it through `ThemeProvider` (`@sssb/kit/components/theme-provider`), never Mantine's provider, which
   writes none of SSSB's text colors (the `theme-provider` check). Anything else of your own (a palette, the text colors

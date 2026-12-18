@@ -17535,6 +17535,86 @@ cannot do: the `chromium` and `destructive` projects still ran one after the oth
     run, so they are load-sensitive tests, not a world crossing; the `a11y` and `audit-list` flakes were seen only in
     parallel runs under load, and passed on retry. `auth-flows`' search-tool test failed on both attempts once, in the
     first run after the merge, and passed alone and in the next full run: filed as safeinsights/sssb#894.
+## SSSB's emails take the deployment's theme (2026-12-18, `fix/email-theme`)
+
+safeinsights/sssb#119, as rescoped on 2026-12-17: the invitation and notification emails, and the static demo's twins
+of them, drew their button in a fixed `#4c6ef5` (Mantine's indigo at shade 6) with a 6px radius, so a change to an
+app's `config/theme.ts` never reached email.
+
+- **The deployment's theme, never a tenant's.** The button takes `getTenantTheme()` with no tenant, the theme a
+  signed-out page renders: the deployment's tokens, else the first seeded tenant's, else SSSB's. Rejected: the
+  recipient's tenant's theme. The invitee has no account and lands on a signed-out page, which shows exactly this; the
+  notification fan-out knows only a tenant id, and would need a lookup inside every deferred send; and the static
+  demo already themes itself as no tenant. A deployment with per-tenant themes sends every tenant the deployment's
+  button, which a later change can revisit if one asks.
+- **Only the button.** The brief names the brand color and radius; the button is the one branded element. The page's
+  gray, the white card's 8px corners and the font stay SSSB's, and the digest email, which has no button, is unchanged.
+  An app that wants its own look registers `notificationEmailHtml`, which already replaces the notification email's
+  HTML.
+- **Computed once, in `packages/kit/src/email/brand.ts` (internal).** `emailBrandFor(theme)` merges the theme over
+  Mantine's defaults, as the provider does, and reads the fill (the primary colour at the light scheme's primary shade,
+  a virtual colour through its light palette), the text (black where `autoContrast` makes a light fill black, as
+  Mantine's filled button does, else the theme's white) and the radius as pixels: mail clients do not resolve
+  `calc(... var(--mantine-scale))`. A radius it cannot read as a length (an app's own CSS variable) falls back to
+  Mantine's `md`, 8px; a length is scaled by the theme's `scale`, as Mantine scales it, and a percentage or an `em`
+  length is kept as written. A fill a mail client could not read (an `oklch()` or a CSS variable in the app's own
+  palette) is SSSB's indigo at shade 8 instead, with white text, and an unreadable `white` or `black` is replaced by
+  `#fff` or `#000`, so the label never sits white on a background the client dropped. The templates call
+  `emailBrand()` themselves rather than taking a prop, so their published props (`@sssb/kit/email/templates/*`) are
+  unchanged and no caller can forget to pass it; `emailBrand()` keeps its last result while the seam's `themeTokens`
+  and `themeOverride` are the same objects, since building the theme takes milliseconds and a fan-out sends one email
+  per admin.
+- **Accepted from the review:** the templates, and so `@sssb/kit/server-lib/notify` and `invite`, now load
+  `@sssb/kit/theme` and with it the seed's `tenants` and the identity seam when imported. A unit test of an app's that
+  mocks `@sssb/app-config/seed` without `tenants` and reaches one of them now fails to import; the seam is an app's in
+  every build, and the static demo and the layouts already load both.
+- **Not followed: the theme's own `Button` settings.** An app whose `themeOverride` sets `components.Button.defaultProps`
+  (a colour, a radius) sees them on its pages' buttons and not in the email, which reads the primary colour and the
+  default radius alone. Reading a component's default props would make the email follow one component's settings
+  among many; an app that wants its own email registers `notificationEmailHtml`.
+- **The test runs in every app** as a third test of the `theme-tokens` conformance check: it renders both templates and
+  both twins and holds each button to `emailBrandFor(getTenantTheme())`. The kit's own test
+  (`packages/kit/src/email/brand.test.ts`) changes the identity seam's `themeTokens` and sees the button change in all
+  four, and sees the check fail for a theme the emails were not drawn in; the check was also seen red with one
+  template put back to the fixed colour.
+
+## The workspace-coder and e-sign recipes put their ports in the app (2026-12-18, `docs/recipes-app-owned-ports`)
+
+safeinsights/sssb#130: both recipes predated app-owned ports and placed port, fake and real adapter under
+`packages/kit/src/`, which an adopter's workspace installs and cannot change. Each was run through the rule in
+`plugins/sssb/commands/new-port.md`, and both ports are the app's.
+
+- **Workspace (Coder)**: it fails both vendor tests and only the app calls it, so the recipe now writes the five files
+  `docs/recipes/app-owned-adapter.md` lays out, under `apps/<app>/src/`, with its variables in the app's own
+  `real/index.ts`. The fake keeps its state in memory (or the app's tables), never under `.data/`, which an app cannot
+  reach (safeinsights/sssb#168). The "real backend in an otherwise simulated app" override moved to a module of its
+  own under `real/`, since the app's registry may not read `process.env`, and the recipe names the two rules it breaks
+  while set. **Erasure is queued, not called**: the `erase` hook is in client code and is handed only SSSB's `db` and
+  `storage`, so an `import()` of the app's registry there may pull a server-only graph into the browser bundle (as
+  would a job handler, whose seam is in client code too). (It is inferred from the import graph, not measured.) So
+  `ensure` records each owner in an app table, the hook marks the person's rows and answers `pending` (at once `done`
+  for a person never provisioned, which keeps the conformance suite's erasure of every seed person passing), and the
+  app's own cron route, the one route SSSB's scheduler and `pnpm tick` call, imports the registry and works the marked
+  rows after SSSB's tick. The seam gap is safeinsights/sssb#885.
+- **E-sign**: the issue asked whether the gate's place beside SSSB's agreement gates in `evaluateGates` makes it SSSB's
+  port. It does not: the evaluator is a pure function the app's own protected layout calls, with the gates the app
+  hands it, and nothing of SSSB's calls the vendor. The rider moves to `apps/<app>/src/domain/`. Widening SSSB's
+  `GateFacts` from an app would take a module augmentation of the kit's type, global to the program, so the rider takes
+  the actor's pending ids as an argument instead, and SSSB's gates module is unchanged. The launcher page sits outside
+  `(protected)` (whose layout would cover it with the gate it resolves), and the layout branches on the blocker's id
+  prefix with agreements listed first. The webhook secret is readable only in `adapters/real/`, so the port gains
+  `verifyWebhook`, which the route calls and its authorization exemption names (`calls`); the route sits outside SSSB's
+  `webhooks/` prefix, whose exemption admits only SSSB's three wrappers, and opens with the cross-site guard, so the
+  vendor must post JSON. The signed PDF is a storage object keyed on the app's row (the old text named the showcase's
+  `attachments` table, which an adopter's app does not have), kept as evidence unless purely the person's own, and the
+  new tables are classified in the personal-data inventory, the append-only one with a proved generated eraser.
+- **Reviewed** in two Opus rounds over what an adopter following the recipes would build. The first found the layout
+  gate, the launcher's place, the webhook's path in the cutover row and the hook's import; the second, only defects in
+  those fixes (a queue that never empties for seed people, a queue route nothing calls, a
+  launcher creating the envelope on a page render). All were fixed, the second set without another general round; a claim-check pass then corrected five claims.
+- **Not done:** neither recipe was built; they stay plans, checked by the doc-path gate. Whether the
+  `@/adapters`-inside-a-hook pattern keeps a static demo under its size budget is unmeasured (the single-file build
+  inlines dynamic imports): safeinsights/sssb#884; safeinsights/sssb#885 asks the same of Next's client graph.
 
 ## The people directory's rule on a server-only seam (2026-12-18, `fix/people-directory-server-rule`)
 
