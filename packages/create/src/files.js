@@ -543,11 +543,11 @@ jobs:
             # "No leaks found" cannot tell a narrow allowlist from a hole: this fails a .gitleaks.toml entry not shaped to
             # skip exactly one value, a .gitleaksignore, and an entry whose near-miss gitleaks does not report. No pnpm
             # command runs in the checkout after the scan (an install, \`pnpm exec\` and setup-node's pnpm cache each run
-            # code a pull request can change: a lifecycle script, a .pnpmfile), so nothing can rewrite what the scan read
-            # before the check reads it. @sssb/tools is fetched instead, into the runner's temp directory, at the
+            # code a pull request can change: a lifecycle script, a .pnpmfile), so nothing outside .github/ can rewrite
+            # what the scan read before the check reads it. @sssb/tools is fetched instead, into the runner's temp directory, at the
             # registry version package.json names (read as data: \`require\` would run a package.json.js), and its
             # command run from there: it loads only Node's own modules. No package-manager cache either: setup-node turns
-            # one on when package.json names a package manager, and runs it in the checkout.
+            # one on when package.json's packageManager names npm, and runs npm in the checkout.
             - uses: ${c.meta.actions['actions/setup-node']}
               with:
                   node-version-file: .nvmrc

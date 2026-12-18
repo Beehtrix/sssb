@@ -128,7 +128,7 @@ describe("the repository's .gitleaks.toml", () => {
         files.push('packages/tools/src/commands/check-gitleaks.js')
         for (const file of files) {
             const text = readFileSync(path.join(ROOT, file), 'utf8')
-            for (const [, specifier] of text.matchAll(/(?:from|import\()\s*'([^']+)'/g)) {
+            for (const [, specifier] of text.matchAll(/(?:\bfrom|\bimport\(?)\s*'([^']+)'/g)) {
                 expect(specifier, file).toMatch(/^(node:|\.\.?\/)/)
             }
         }

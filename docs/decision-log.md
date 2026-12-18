@@ -17857,8 +17857,9 @@ shape, and nothing against a `.gitleaksignore`.
 - **One command for both, in `@sssb/tools`** (`sssb check-gitleaks`), as the issue proposed: the script's logic moved
   to `packages/tools/src/gitleaks-check.js`, and SSSB's job runs `node packages/tools/bin/sssb.js check-gitleaks` from
   the source tree. A copy written into each workspace (as `.github/scripts/secret-scan-range.sh` is) would need no
-  install, but would never take a fix from an upgrade; the command does, for the cost of an install in the job. The
-  command and what it loads stay on Node's own modules (a test holds that), so SSSB's job still installs nothing.
+  install, but would never take a fix from an upgrade; the command does, for the cost of a registry fetch in the job
+  (below). The command and what it loads stay on Node's own modules (a test holds that), so neither job installs
+  anything.
 - **The near-miss half ships too** (the issue's open question). Its cases leave the code for a data file beside the
   config, `.gitleaks-probe.json`, each a file, a rule, the value and a line with `{value}` in it. The shape check alone
   cannot prove that gitleaks reports anything; deriving a case's line from its rule would guess at each default rule's

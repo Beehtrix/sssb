@@ -1,6 +1,7 @@
 // @ts-check
-// The secret scan's allowlist check, `sssb check-gitleaks` (safeinsights/sssb#817, #827): proves that a workspace's
-// `.gitleaks.toml` skips exactly the values it names and nothing beside them. A workspace's `secret-scan` job runs it
+// The secret scan's allowlist check, `sssb check-gitleaks` (safeinsights/sssb#817, #827): proves that the allowlist in a
+// workspace's `.gitleaks.toml` skips exactly the values it names and nothing beside them (what the scan reads at all is
+// another matter: safeinsights/sssb#902). A workspace's `secret-scan` job runs it
 // after the scan, with the gitleaks binary the job has just checked and unpacked; SSSB's own does too.
 //
 // Why: under gitleaks 8.30.1 an `[[allowlists]]` entry that sets `paths` skips every finding in those files, whatever
@@ -15,8 +16,8 @@
 //     a target rule and a literal has a case in the cases file, every case's value is allowlisted for its rule, and no
 //     two cases share a rule and a file;
 //   - the cases file itself (`readCases`): a JSON object `{ "cases": [...] }`, each case exactly `file` (a relative
-//     path, no `..`), `rule`, `allowed` and `line`, a line holding `{value}` once; a workspace with no entries needs no
-//     cases file;
+//     path, no `..`), `rule`, `allowed` (holding a letter or digit, for its near-miss) and `line` (holding `{value}`
+//     once), none holding a control character; a workspace with no entries needs no cases file;
 //   - no `.gitleaksignore` at the workspace's root (`ignoreFileProblems`), whose fingerprints skip findings whatever
 //     the config says;
 //   - gitleaks itself (`runProbe`), unless `--no-scan`: a canary, a Stripe-shaped value made up for this run, must be
@@ -39,10 +40,10 @@ import path from 'node:path'
 /** The workspace files the check reads, relative to its root. */
 export const CONFIG_FILE = '.gitleaks.toml'
 export const CASES_FILE = '.gitleaks-probe.json'
-export const IGNORE_FILE = '.gitleaksignore'
+const IGNORE_FILE = '.gitleaksignore'
 
 /** Where a case's line takes its value. */
-export const VALUE_SLOT = '{value}'
+const VALUE_SLOT = '{value}'
 
 /**
  * One case per pair of an allowlisted value and the rule it is allowed for: the file it was committed in (the check

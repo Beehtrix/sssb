@@ -8,9 +8,10 @@
 //
 // The config is `<root>/.gitleaks.toml`, its cases `<root>/.gitleaks-probe.json` (`../gitleaks-check.js` says what
 // each holds and what is checked). `--no-scan` checks the shapes and the ignore file alone, for a machine with no
-// gitleaks; CI never passes it. Exit 0 when every check passes, 1 when one fails (one line per problem) or the
-// arguments are wrong, 2 when gitleaks cannot be run or its report cannot be read; the shape problems are printed
-// first, so a config gitleaks cannot load still says what to fix.
+// gitleaks: a `secret-scan` job never passes it (pack and consume does, having no binary). Exit 0 when every check
+// passes, 1 when one fails (one line per problem) or the arguments are wrong, 2 when the config cannot be read, gitleaks
+// cannot be run or its report cannot be read; the shape problems are printed first, so a config gitleaks cannot load
+// still says what to fix.
 //
 // Node's own modules only (and `../app.js`, `../gitleaks-check.js`, which are too), so SSSB's CI runs it from the
 // source tree with nothing installed.

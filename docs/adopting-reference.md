@@ -153,7 +153,8 @@ ends as the signal asked.
   it) set to false runs `test:unit` rather than `test:coverage`. `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
   `secret-scan` runs gitleaks with your `.gitleaks.toml` over a pull request's own commits, and over a push to `main`'s whole
   history, never every branch (`.github/scripts/secret-scan-range.sh` picks the range), then `sssb check-gitleaks`
-  (fetched from the registry at your `@sssb/tools` version, so no pnpm command runs after the scan), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
+  (fetched from the registry at the version range your root `package.json` gives `@sssb/tools`, so no pnpm command runs
+  after the scan), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
   one value and one rule, fails a `.gitleaksignore`, and proves each entry with gitleaks: the value is skipped and a
   near-miss of it is reported. Each entry's value and rule needs a case in `.gitleaks-probe.json` (the generated
   `.gitleaks.toml`'s comment shows one); a workspace with no entries needs no file.

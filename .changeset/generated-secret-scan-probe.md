@@ -10,8 +10,8 @@
 **Action.** optional
 
 **What changed.** A scan that reports "no leaks found" cannot tell a narrow allowlist from a hole: under gitleaks
-8.30.1 an entry with `paths` skips every finding in those files, and a `[[rules]]` table, `disabledRules` or a
-committed `.gitleaksignore` skips findings past `.gitleaks.toml` without a word. `@sssb/tools` now ships
+8.30.1 an entry with `paths` skips every finding in those files, a `[[rules]]` table or `disabledRules` turns rules
+off, and a committed `.gitleaksignore` skips findings whatever `.gitleaks.toml` says, each without a word. `@sssb/tools` now ships
 `sssb check-gitleaks <gitleaks binary>`. It fails a `.gitleaks.toml` that holds anything but `[extend]` with
 `useDefault = true` and entries of `targetRules` and anchored `regexes` alone. It fails a `.gitleaksignore` at the
 workspace's root. Then it plants findings for gitleaks to read back. A canary made up for each run must be reported.
@@ -45,7 +45,8 @@ it. The step fetches `@sssb/tools` into the runner's temp directory instead, at 
 ```
 
 Then run `pnpm exec sssb check-gitleaks --no-scan` (or with a gitleaks 8.30.1 binary) and fix what it names. Rewrite
-an entry with `paths` as the earlier `gitleaks:allow` release note shows. For each entry, add a case to
+an entry with `paths` as `targetRules` and an anchored `regexes` alone, as the earlier release note "A gitleaks
+allowlist entry names the value and the rule, never a path" shows. For each entry, add a case to
 `.gitleaks-probe.json`:
 
 ```json
