@@ -37,10 +37,14 @@ afterEach(() => {
     document.body.innerHTML = ''
 })
 
-async function render(client: { verify: () => Promise<SecondFactorChallenge<void>> }, locale: 'en' | 'es' = 'en') {
+async function render(
+    client: { verify: () => Promise<SecondFactorChallenge<void>> },
+    locale: 'en' | 'es' = 'en',
+    signInAgain?: () => Promise<boolean | void>,
+) {
     let run: ((call: () => Promise<Response>) => Promise<Response>) | undefined
     function Harness() {
-        const stepUp = useSecondFactorStepUp(client, { securityHref: '/en/security' })
+        const stepUp = useSecondFactorStepUp(client, { securityHref: '/en/security', signInAgain })
         run = stepUp.run
         return <>{stepUp.dialog}</>
     }
@@ -142,6 +146,31 @@ describe('the step-up dialog', () => {
         await act(async () => close.click())
         expect(await answered).toBe(first)
         expect(call).toHaveBeenCalledTimes(1)
+    })
+
+    it('offers no sign-out of its own when the host gives none', async () => {
+        const { run } = await render(verifier())
+        void run(vi.fn<() => Promise<Response>>().mockResolvedValueOnce(stepUp({ signInAgain: true })))
+        await flush()
+        expect(byId('second-factor-step-up-sign-in-again')).not.toBeNull()
+        expect(byId('second-factor-step-up-sign-in-again-action')).toBeNull()
+    })
+
+    it("offers the host's sign-out and sign-in again, and offers it again when it could not (safeinsights/sssb#956)", async () => {
+        const signInAgain = vi.fn<() => Promise<boolean>>().mockResolvedValueOnce(false).mockResolvedValueOnce(true)
+        const { run } = await render(verifier(), 'en', signInAgain)
+        void run(vi.fn<() => Promise<Response>>().mockResolvedValueOnce(stepUp({ signInAgain: true })))
+        await flush()
+        const action = byId('second-factor-step-up-sign-in-again-action')!
+        expect(action.textContent).toBe(enFramework.auth.stepUpSignInAgainAction)
+        await act(async () => action.click())
+        await flush()
+        expect(signInAgain).toHaveBeenCalledTimes(1)
+        // It could not: the button is offered again, not left spinning.
+        expect(byId('second-factor-step-up-sign-in-again-action')?.hasAttribute('data-loading')).toBe(false)
+        await act(async () => byId('second-factor-step-up-sign-in-again-action')!.click())
+        await flush()
+        expect(signInAgain).toHaveBeenCalledTimes(2)
     })
 
     it('a cancel ends it with the refusal, calls nothing again, and cancels the check', async () => {

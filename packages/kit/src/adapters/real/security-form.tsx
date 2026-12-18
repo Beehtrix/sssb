@@ -5,6 +5,7 @@ import { isClerkAPIResponseError } from '@clerk/nextjs/errors'
 import { useEffect, useMemo, useRef } from 'react'
 import { SecurityScreen, type SecurityScreenProps } from '../../components/auth/security-screen'
 import { hasSecondFactor, secondFactorState, type SecondFactorState } from '../../core/second-factor'
+import { useRealSignOut } from './sign-out'
 import type {
     AuthenticatorKey,
     ProofNeeded,
@@ -87,14 +88,27 @@ export function RealSecurityScreen({
 /**
  * Renders nothing, and hands `onClient` the signed-in person's client over Clerk once it is built (null when it goes):
  * for a component that loads this adapter with `import()` and cannot call a hook of it, as an app's step-up glue does.
- * Mount it under `RealAuthProviders`.
+ * `onSignOut`, when given, gets the way to sign this session out through Clerk's client and land on a URL
+ * (`useRealSignOut`, ./sign-out.ts; null when it goes): the step-up's "sign out and sign in again"
+ * (safeinsights/sssb#956). Mount it under `RealAuthProviders`.
  */
-export function RealSecondFactorClientBridge({ onClient }: { onClient: (client: SecondFactorClient | null) => void }) {
+export function RealSecondFactorClientBridge({
+    onClient,
+    onSignOut,
+}: {
+    onClient: (client: SecondFactorClient | null) => void
+    onSignOut?: ((signOut: ((redirectUrl: string) => Promise<boolean>) | null) => void) | undefined
+}) {
     const client = useRealSecondFactorClient()
+    const signOut = useRealSignOut()
     useEffect(() => {
         onClient(client)
         return () => onClient(null)
     }, [client, onClient])
+    useEffect(() => {
+        onSignOut?.(signOut)
+        return () => onSignOut?.(null)
+    }, [signOut, onSignOut])
     return null
 }
 

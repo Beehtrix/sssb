@@ -57,6 +57,7 @@
         "stepUpEnrolLead": "This needs a code from an authenticator app, and you have none set up yet. Set one up, then try again.",
         "stepUpEnrolLink": "Set up an authenticator app",
         "stepUpSignInAgainLead": "Your session began before a second factor was added to your account, so it cannot confirm this. Sign out and sign in again, then try again.",
+        "stepUpSignInAgainAction": "Sign out and sign in again",
         "stepUpFailed": "Your second factor could not be checked. Try again later.",
         "stepUpClose": "Close",
         "securityTitle": "Security",

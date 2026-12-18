@@ -16,6 +16,12 @@ const h = vi.hoisted(() => ({
     writes: [] as unknown[],
     banned: false,
     sessionReads: 0,
+    listed: [] as Array<Record<string, unknown>>,
+    /** What a fresh read of a user answers, by id, where it differs from the list's copy. */
+    fresh: {} as Record<string, Record<string, unknown>>,
+    /** What a metadata write throws, by user id. */
+    writeErrors: {} as Record<string, unknown>,
+    listCalls: [] as unknown[],
 }))
 
 const account = () => ({
@@ -48,8 +54,15 @@ vi.mock('@clerk/nextjs/server', () => ({
                 ],
                 totalCount: 1,
             }),
-            getUser: async () => account(),
+            getUser: async (userId?: string) =>
+                (userId !== undefined && (h.fresh[userId] ?? h.listed.find((user) => user['id'] === userId))) ||
+                account(),
+            getUserListWithoutCount: async (params: { offset: number; limit: number }) => {
+                h.listCalls.push(params)
+                return { data: h.listed.slice(params.offset, params.offset + params.limit) }
+            },
             updateUserMetadata: async (userId: string, update: { privateMetadata: Record<string, unknown> }) => {
+                if (h.writeErrors[userId]) throw h.writeErrors[userId]
                 h.writes.push([userId, update])
                 Object.assign(h.privateMetadata, update.privateMetadata)
             },
@@ -62,7 +75,11 @@ vi.mock('@clerk/nextjs/server', () => ({
         },
     }),
 }))
-vi.mock('@clerk/nextjs/errors', () => ({ isClerkAPIResponseError: () => false }))
+vi.mock('@clerk/nextjs/errors', () => ({
+    // A Clerk API error, as the tests below throw one: tagged, with its HTTP status.
+    isClerkAPIResponseError: (error: unknown) =>
+        typeof error === 'object' && error !== null && (error as { clerkError?: unknown }).clerkError === true,
+}))
 
 beforeEach(() => {
     h.totpEnabled = undefined
@@ -73,6 +90,10 @@ beforeEach(() => {
     h.writes = []
     h.banned = false
     h.sessionReads = 0
+    h.listed = []
+    h.fresh = {}
+    h.writeErrors = {}
+    h.listCalls = []
     vi.stubEnv('CLERK_SECRET_KEY', 'sk_test_1')
     vi.stubEnv('NEXT_PUBLIC_CLERK_KEYLESS_DISABLED', '1')
 })
@@ -204,5 +225,119 @@ describe('the Clerk adapter says whether this session began before a second fact
         h.privateMetadata = { sssbSecondFactorsSeen: { at: 1_000, factors: 'totp' } }
         expect(await predates()).toEqual(both(undefined))
         expect(h.writes).toEqual([['user_1', { privateMetadata: { sssbSecondFactorsSeen: null } }]])
+    })
+})
+
+/**
+ * One page of the one-time sweep (safeinsights/sssb#956): the instance's users oldest first, each account with factors
+ * and no record written, outside any session; and then a person who signs in passes the step-up's check.
+ */
+describe("the Clerk adapter's page of the second-factor sweep", () => {
+    const user = (id: string, extra: Record<string, unknown> = {}) => ({
+        id,
+        updatedAt: 0,
+        privateMetadata: {},
+        totpEnabled: false,
+        backupCodeEnabled: false,
+        phoneNumbers: [],
+        ...extra,
+    })
+
+    it('reads the users oldest first from the offset, records those with factors and no record, and says the last page', async () => {
+        const { realAuth } = await import('./auth')
+        h.listed = [
+            user('user_a', { totpEnabled: true }),
+            user('user_b'),
+            user('user_c', {
+                totpEnabled: true,
+                privateMetadata: { sssbSecondFactorsSeen: { at: 5, factors: 'totp' } },
+            }),
+            user('user_d', { phoneNumbers: [{ id: 'idn_1', reservedForSecondFactor: true }] }),
+        ]
+        const page = await realAuth.sweepSecondFactorsSeen!({ offset: 0, limit: 3, keepGoing: () => true })
+        expect(page).toEqual({ read: 3, recorded: 1, last: false })
+        expect(h.listCalls).toEqual([{ orderBy: '+created_at', offset: 0, limit: 3 }])
+        expect((h.writes as Array<[string, unknown]>).map(([userId]) => userId)).toEqual(['user_a'])
+
+        const next = await realAuth.sweepSecondFactorsSeen!({ offset: 3, limit: 3, keepGoing: () => true })
+        expect(next).toEqual({ read: 1, recorded: 1, last: true })
+        expect((h.writes as Array<[string, unknown]>).map(([userId]) => userId)).toEqual(['user_a', 'user_d'])
+    })
+
+    it('reads an account again before recording it, and records nothing for a factor removed since the list', async () => {
+        const { realAuth } = await import('./auth')
+        h.listed = [user('user_a', { totpEnabled: true }), user('user_b', { totpEnabled: true })]
+        // user_a removed their app after the list was read.
+        h.fresh['user_a'] = user('user_a')
+        const page = await realAuth.sweepSecondFactorsSeen!({ offset: 0, limit: 10, keepGoing: () => true })
+        expect(page).toEqual({ read: 2, recorded: 1, last: true })
+        expect((h.writes as Array<[string, unknown]>).map(([userId]) => userId)).toEqual(['user_b'])
+    })
+
+    it('skips an account Clerk refuses for good, with a warning, and stops on a rate limit for a later tick', async () => {
+        const { realAuth } = await import('./auth')
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        h.listed = [user('user_a', { totpEnabled: true }), user('user_b', { totpEnabled: true })]
+        h.writeErrors['user_a'] = { clerkError: true, status: 422 }
+        expect(await realAuth.sweepSecondFactorsSeen!({ offset: 0, limit: 10, keepGoing: () => true })).toEqual({
+            read: 2,
+            recorded: 1,
+            last: true,
+        })
+        expect(warn.mock.calls.flat().join('\n')).toContain('skipped user_a')
+
+        h.writes = []
+        h.writeErrors['user_a'] = { clerkError: true, status: 429 }
+        await expect(
+            realAuth.sweepSecondFactorsSeen!({ offset: 0, limit: 10, keepGoing: () => true }),
+        ).rejects.toMatchObject({ status: 429 })
+        expect(h.writes).toEqual([])
+        // The key's refusal says nothing about the account: the page stops, and skips nobody.
+        h.writeErrors['user_a'] = { clerkError: true, status: 403 }
+        await expect(
+            realAuth.sweepSecondFactorsSeen!({ offset: 0, limit: 10, keepGoing: () => true }),
+        ).rejects.toMatchObject({ status: 403 })
+        expect(h.writes).toEqual([])
+        warn.mockRestore()
+    })
+
+    it('skips an account Clerk says is gone (404), and goes on to the next', async () => {
+        const { realAuth } = await import('./auth')
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        h.listed = [user('user_gone', { totpEnabled: true }), user('user_b', { totpEnabled: true })]
+        h.writeErrors['user_gone'] = { clerkError: true, status: 404 }
+        expect(await realAuth.sweepSecondFactorsSeen!({ offset: 0, limit: 10, keepGoing: () => true })).toEqual({
+            read: 2,
+            recorded: 1,
+            last: true,
+        })
+        warn.mockRestore()
+    })
+
+    it('stops at the account where the time runs out, and that page is not the last', async () => {
+        const { realAuth } = await import('./auth')
+        h.listed = [user('user_a', { totpEnabled: true }), user('user_b', { totpEnabled: true })]
+        let left = 1
+        const page = await realAuth.sweepSecondFactorsSeen!({ offset: 0, limit: 10, keepGoing: () => left-- > 0 })
+        expect(page).toEqual({ read: 1, recorded: 1, last: false })
+    })
+
+    it("lets a person who signs in after the sweep reached their account pass the step-up's check", async () => {
+        const { realAuth } = await import('./auth')
+        h.totpEnabled = true
+        h.listed = [{ ...account(), privateMetadata: {} }]
+        vi.useFakeTimers({ toFake: ['Date'] })
+        try {
+            const swept = Date.now()
+            await realAuth.sweepSecondFactorsSeen!({ offset: 0, limit: 10, keepGoing: () => true })
+            // The person signs in a second after the sweep, and their first request comes a minute later: without the
+            // sweep's record that first read would stamp the factor then, after the session began, and refuse it.
+            h.sessionCreatedAt = swept + 1_000
+            vi.setSystemTime(swept + 60_000)
+            const current = await realAuth.getCurrentUser()
+            expect(current?.sessionPredatesSecondFactor).toBe(false)
+        } finally {
+            vi.useRealTimers()
+        }
     })
 })
