@@ -12,7 +12,7 @@ import { i18nParity, i18nPartition } from './i18n'
 import { jobSchedulesCheck } from './job-schedules'
 import { llmStreamFailure } from './llm-stream-failure'
 import { notificationCopyCheck } from './notification-copy'
-import { orgIdSources } from './org-id-sources'
+import { orgIdSources, type OrgIdSources } from './org-id-sources'
 import { personalDataCheck } from './personal-data'
 import { checkOptOut, registerChecks } from './register'
 import { seamMap } from './seam-map'
@@ -82,13 +82,14 @@ export interface ConformanceOptions {
      */
     appContext?: AppContext
     /**
-     * The modules the `org-id-sources` check passes, by their path relative to the app, each with its reason: one that
-     * queries `organizations` or `tenants` itself, caches across requests or keeps module state beside a kit lookup, and
-     * that you know hands `authorize` no id of its own (a join for another org's name, a cache of something else).
-     * `{ 'src/domain/db/reports.ts': 'joins organizations for the name only; the org id comes from orgIdForSlug' }`. An
-     * entry with no reason, or that names a module the check finds nothing in, fails the check.
+     * The modules the `org-id-sources` check passes, by their path relative to the app, then by the kind of finding it
+     * excuses there (`own-query`, `cross-request-cache`, `module-state`), each with its reason: a module you know hands
+     * `authorize` no org or tenant id of its own (a join for another org's name, a cache of something else).
+     * `{ 'src/domain/db/reports.ts': { 'own-query': 'joins organizations for the name only; the org id comes from orgIdForSlug' } }`.
+     * A kind the entry does not name still fails in that module, and an entry with no reason, or for a kind the check
+     * finds none of there, fails the check.
      */
-    orgIdSources?: Readonly<Record<string, string>>
+    orgIdSources?: OrgIdSources
 }
 
 /** The nearest directory at or above `file` that holds a package.json, or null. */

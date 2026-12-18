@@ -1,3 +1,5 @@
+import type { OrgIdSources } from './org-id-sources'
+
 /** What every unit check is handed: the app it is checking. */
 export interface CheckContext {
     /** The app's directory: the one holding its `package.json`, `src/app`, `src/app-config` and `messages/`. */
@@ -5,7 +7,7 @@ export interface CheckContext {
     /** What the checks hand the app's hooks as `context.app`, when the app passes it (`ConformanceOptions.appContext`). */
     appContext?: { readonly value: unknown }
     /** The modules the `org-id-sources` check passes, each with its reason (`ConformanceOptions.orgIdSources`). */
-    orgIdSources?: Readonly<Record<string, string>>
+    orgIdSources?: OrgIdSources
 }
 
 /**

@@ -1,3 +1,4 @@
+import { expect } from 'vitest'
 import { forgetNotedRows, noteOrgRow, noteTenantRow } from '../db/session-org'
 
 /**
@@ -45,7 +46,14 @@ export function noteSessionOrg(row: { tenantSlug: string; tenantId: string; orgS
  * - Next's own caches (`unstable_cache`, `'use cache'`) and its module cache on a cold server: they do not run under
  *   Vitest. The conformance suite's `org-id-sources` check names a cache that outlives a request.
  * - A route the test does not request.
+ *
+ * It throws outside a Vitest test file.
  */
 export function forgetSessionOrgFacts(): void {
+    // Refused outside a Vitest test file: on a server, forgetting would leave the slug branch of the kit's check
+    // without the rows that tell a slug apart from another org's id (safeinsights/sssb#797) until they are read again.
+    if (!expect.getState().testPath) {
+        throw new Error('forgetSessionOrgFacts: call it from a Vitest test file, never from code a server runs')
+    }
     forgetNotedRows()
 }

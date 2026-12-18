@@ -13,8 +13,10 @@ conformanceSuite({
             'with ensureTeamSchedule)',
     },
     orgIdSources: {
-        'src/domain/db/escalations.ts':
-            "joins organizations twice for the two sides' names only; the active org's id it filters by is the route's, " +
-            'from orgIdForSlug (src/app/api/escalations/route.ts)',
+        'src/domain/db/escalations.ts': {
+            'own-query':
+                "joins organizations twice for the two sides' names only; the active org's id it filters by is the " +
+                "route's, from orgIdForSlug (src/app/api/escalations/route.ts)",
+        },
     },
 })

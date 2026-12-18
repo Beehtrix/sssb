@@ -12,7 +12,11 @@ upgrade and kept two checks of its own. It reported that each catches what the o
       `sql.table` or `sql.id`; or any string or template whose SQL names either table after `FROM`, `JOIN`, `UPDATE`
       or `INTO`;
     - `unstable_cache` and `'use cache'` anywhere;
-    - module state in a module that imports a kit lookup or queries the tables itself.
+    - module state (a top-level `let`, a collection, a memoiser's result, an object holding one, a class's static
+      field, a value on `globalThis`) in a module beside a lookup: one that loads it (a type-only import does not
+      count), queries the tables itself, or loads such a module through the app's own relative or `@/` imports. The
+      first review found a memo kept in a route that reached `orgIdForSlug` through an app helper, the showcase's own
+      shape, invisible to a module-by-module reading.
 
     Rejected: flagging caches only beside a lookup, as the first plan said. What a cache wraps may resolve an id through
     another module, which a one-module scan cannot see, and apps rarely use either. Rejected: following the data from
@@ -26,7 +30,9 @@ upgrade and kept two checks of its own. It reported that each catches what the o
 
     Workspace packages are not read; a query there is a later extension.
 
-- **The allowlist is a `conformanceSuite` option, `orgIdSources`**, keyed by module path with a reason. It is not an
+- **The allowlist is a `conformanceSuite` option, `orgIdSources`**, keyed by module path, then by the kind of finding it
+  excuses, each with a reason. Rejected after the first review: one reason for a whole module, which let a memo added
+  beside an excused join pass. It is not an
   app-root file like `authz-exemptions.mjs`: it excuses findings of one check of the suite, so it sits where the suite
   is called, beside `optOut`. A stale entry fails, as an authorization exemption's does, so the list cannot outlive
   what it excuses. The showcase names its escalations join, which reads both sides' org names; the starter needs none.
@@ -38,7 +44,9 @@ upgrade and kept two checks of its own. It reported that each catches what the o
     - Next's caches;
     - routes the test does not request.
 
-    Its test proves three route shapes over the simulated database: the kit's lookups, an own query, and a memo.
+    It throws outside a Vitest test file (`expect.getState().testPath`): on a server, forgetting would leave the slug
+    branch without the rows that tell a slug from another org's id (safeinsights/sssb#797). Its test proves three route
+    shapes over the simulated database: the kit's lookups, an own query, and a memo.
     Rejected: storing the facts on `globalThis` so that a reset could not split them. That would make a reset stop
     modelling a cold start.
 

@@ -17,16 +17,19 @@ a fresh server instance. Two checks now catch that, and each catches what the ot
     - a query of the app's own on `organizations` or `tenants`: a Kysely table argument, `sql.table`, or SQL text in a
       `sql` template or a driver's query;
     - a cache that outlives a request (`unstable_cache`, a `'use cache'` directive), in any module;
-    - module state beside a kit lookup: a top-level `let` or `var`, a `Map`, `Set` or cache, or an empty object or
-      array, in a module that imports `@sssb/kit/db/org-lookup` or `@sssb/kit/db/tenant-lookup` or queries those
-      tables.
+    - module state beside a kit lookup: a top-level `let` or `var`; a `Map`, `Set`, cache, memoiser's result, empty
+      object or array, or an object holding one, as a top-level `const` or a class's static field; anything written on
+      `globalThis`. That counts in a module that loads `@sssb/kit/db/org-lookup` or `@sssb/kit/db/tenant-lookup` (not a
+      type-only import), queries those tables itself, or loads such a module through the app's own modules (a
+      relative path or `@/`).
 
-    A module you know is safe is named in `conformanceSuite`'s new `orgIdSources` option, with its reason. An entry
-    with no reason, or one naming a module the check finds nothing in, fails.
+    A module you know is safe is named in `conformanceSuite`'s new `orgIdSources` option, by the kind of finding it
+    excuses, with its reason. Another kind of finding in that module still fails, and so does an entry with no reason
+    or for a kind the check finds none of there.
 
 - **`forgetSessionOrgFacts()`** (`@sssb/kit/testing/session-org`) forgets every row the kit's lookups noted, as a
   fresh instance starts. A route test makes a request, forgets, and makes it again: a route that leaned on an
-  earlier request's facts answers 403 the second time.
+  earlier request's facts answers 403 the second time. It throws outside a Vitest test file.
 
 **To adopt.** Run the conformance suite. For each module `org-id-sources` names:
 
@@ -40,8 +43,9 @@ conformanceSuite({
     appDir: path.resolve(import.meta.dirname, '..'),
     optOut: {},
     orgIdSources: {
-        'src/domain/db/reports.ts':
-            "joins organizations for the other side's name only; the org id comes from orgIdForSlug",
+        'src/domain/db/reports.ts': {
+            'own-query': "joins organizations for the other side's name only; the org id comes from orgIdForSlug",
+        },
     },
 })
 ```

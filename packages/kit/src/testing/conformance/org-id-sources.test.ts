@@ -48,6 +48,23 @@ describe('the org-id-sources scan: a query of its own on organizations or tenant
         ])
     })
 
+    it("names an update's or a delete's second table, Kysely's dynamic table, sql.ref and FROM ONLY", () => {
+        const text = [
+            "await db.updateTable('items').from('organizations').set({ a: 1 }).execute()",
+            "await db.deleteFrom('items').using('tenants').execute()",
+            "await db.selectFrom(db.dynamic.table('organizations').as('o')).execute()",
+            "const r = sql.ref('organizations.id')",
+            'const s = sql`SELECT id FROM ONLY tenants`',
+        ].join('\n')
+        expect(kinds('src/a.ts', text)).toEqual([
+            "1 own-query from('organizations')",
+            "2 own-query using('tenants')",
+            "3 own-query db.dynamic.table('organizations')",
+            "4 own-query sql.ref('organizations.id')",
+            '5 own-query SQL that names tenants',
+        ])
+    })
+
     it('reads no comment, no other table, no word that only starts with the name, and no module specifier', () => {
         const text = [
             "// const a = await trx.selectFrom('organizations')",
@@ -118,9 +135,43 @@ describe('the org-id-sources scan: module state beside a kit lookup', () => {
         ])
     })
 
+    it("names a memoiser's result, Object.create, a holder object, a class's static state and the global object", () => {
+        const text = [
+            lookup.trim(),
+            'export const orgIdOf = memoize(orgIdForSlug)',
+            'const bare = Object.create(null)',
+            'const store = { ids: new Map<string, string>() }',
+            'class Orgs {',
+            '    static ids = new Map()',
+            '}',
+            'export function remember(id: string) {',
+            '    ;(globalThis as { orgs?: string }).orgs ??= id',
+            '}',
+            "const fine = { retries: 2, label: 'org' }",
+            'const perRequest = cache(async () => 1)',
+        ].join('\n')
+        expect(kinds('src/a.ts', text)).toEqual([
+            '2 module-state orgIdOf = memoize(…)',
+            '3 module-state bare = Object.create(…)',
+            '4 module-state store = { ids: new Map }',
+            '6 module-state static Orgs.ids = new Map',
+            '9 module-state (globalThis as { orgs?: string }).orgs',
+        ])
+    })
+
     it('names no state in a module that neither imports a lookup nor queries those tables, nor state inside a function', () => {
         expect(kinds('src/a.ts', state)).toEqual([])
         expect(kinds('src/a.ts', `${lookup}export function f() {\n    let x = new Map()\n    return x\n}`)).toEqual([])
+    })
+
+    it('does not count a type-only import of a lookup module', () => {
+        const map = '\nconst ids = new Map()'
+        expect(kinds('src/a.ts', `import type { OrgIdentity } from '@sssb/kit/db/org-lookup'${map}`)).toEqual([])
+        expect(kinds('src/a.ts', `import { type OrgIdentity } from '@sssb/kit/db/org-lookup'${map}`)).toEqual([])
+        expect(kinds('src/a.ts', `export type { OrgIdentity } from '@sssb/kit/db/org-lookup'${map}`)).toEqual([])
+        expect(
+            kinds('src/a.ts', `import { type OrgIdentity, orgIdForSlug } from '@sssb/kit/db/org-lookup'${map}`),
+        ).toEqual(['2 module-state ids = new Map'])
     })
 })
 
@@ -153,31 +204,64 @@ describe('the org-id-sources scan over an app', () => {
         expect(orgIdSourceFindings(app).map((f) => f.file)).toEqual(['src/app/api/x/route.ts', 'config/params.ts'])
     })
 
-    it('excuses what orgIdSources names, and fails an entry with no reason, no such module, or nothing to excuse', () => {
+    it("counts state beside a lookup that the module reaches through the app's own modules", () => {
+        const app = scratchApp({
+            'src/app/api/org-context.ts':
+                "import { orgIdForSlug } from '@sssb/kit/db/org-lookup'\nexport const resolve = orgIdForSlug\n",
+            'src/lib/scope.ts': "export { resolve } from '../app/api/org-context'\n",
+            'src/app/api/a/route.ts': "import { resolve } from '@/lib/scope'\nconst ids = new Map()\n",
+            'src/app/api/b/route.ts': "import { resolve } from '../../../lib/scope.js'\nlet last = ''\n",
+            'src/app/api/c/route.ts': "import type { resolve } from '@/lib/scope'\nconst ids = new Map()\n",
+            'src/app/api/d/route.ts': "import { other } from '@/lib/other'\nconst ids = new Map()\n",
+            'src/lib/other.ts': 'export const other = 1\n',
+        })
+        expect(orgIdSourceFindings(app).map((f) => `${f.file} ${f.detail}`)).toEqual([
+            'src/app/api/a/route.ts ids = new Map',
+            'src/app/api/b/route.ts top-level let last',
+        ])
+    })
+
+    it('excuses only the kinds an entry names, and fails an entry that is malformed, for no such module, or stale', () => {
         const app = scratchApp({
             'src/domain/a.ts': OWN_QUERY,
             'src/domain/b.ts': OWN_QUERY,
+            'src/domain/mixed.ts': `${OWN_QUERY}const ids = new Map()\n`,
             'src/domain/clean.ts': 'export const x = 1\n',
             'src/domain/c.test.ts': OWN_QUERY,
         })
         const findings = orgIdSourceFindings(app)
         const allowed = {
-            'src/domain/a.ts': 'joins organizations for the name only',
-            'src/domain/b.ts': ' ',
-            'src/domain/clean.ts': 'was a cache once',
-            'src/domain/c.test.ts': 'a test',
-            'src/domain/gone.ts': 'deleted since',
+            'src/domain/a.ts': { 'own-query': 'joins organizations for the name only' },
+            'src/domain/b.ts': { 'own-query': ' ' },
+            'src/domain/mixed.ts': { 'own-query': 'joins organizations for the name only' },
+            'src/domain/clean.ts': { 'module-state': 'was a cache once' },
+            'src/domain/c.test.ts': { 'own-query': 'a test' },
+            'src/domain/gone.ts': { 'own-query': 'deleted since' },
+            './src/domain/a.ts': { 'own-query': 'a dot path' },
         }
-        expect(unexcusedFindings(findings, allowed)).toEqual([])
+        expect(unexcusedFindings(findings, allowed)).toEqual([
+            expect.stringMatching(/^src\/domain\/mixed\.ts:2: ids = new Map: a memo beside a kit lookup/),
+        ])
         expect(unexcusedFindings(findings, {})).toEqual([
             expect.stringMatching(/^src\/domain\/a\.ts:1: selectFrom\('organizations'\): take the session's org/),
             expect.stringMatching(/^src\/domain\/b\.ts:1: /),
+            expect.stringMatching(/^src\/domain\/mixed\.ts:1: /),
+            expect.stringMatching(/^src\/domain\/mixed\.ts:2: /),
         ])
         expect(allowlistProblems(app, findings, allowed)).toEqual([
-            'src/domain/b.ts: needs a reason',
-            'src/domain/clean.ts: the check names nothing in it, so the entry excuses nothing: remove it',
+            'src/domain/b.ts: own-query needs a reason',
+            'src/domain/clean.ts: the check names no module-state in it, so the entry excuses nothing: remove it',
             'src/domain/c.test.ts: not a module the check reads (a test, a story, src/app-config/db/ or src/demo-static/)',
-            'src/domain/gone.ts: no such module (a path relative to the app, with / separators)',
+            'src/domain/gone.ts: no module the check reads at that path (a path relative to the app, with / separators and no leading ./)',
+            './src/domain/a.ts: no module the check reads at that path (a path relative to the app, with / separators and no leading ./)',
+        ])
+        const malformed = {
+            'src/domain/a.ts': 'a bare reason',
+            'src/domain/b.ts': { 'own-querry': 'a typo' },
+        } as unknown as Parameters<typeof allowlistProblems>[2]
+        expect(allowlistProblems(app, findings, malformed)).toEqual([
+            expect.stringMatching(/^src\/domain\/a\.ts: an entry names the kinds it excuses/),
+            'src/domain/b.ts: own-querry is not a kind the check names (own-query, cross-request-cache, module-state)',
         ])
     })
 })
@@ -191,7 +275,7 @@ describe("the org-id-sources check's tests, on scratch apps", () => {
         expect(() => sources!({ appDir: clean })).not.toThrow()
         expect(() => entries!({ appDir: clean })).not.toThrow()
         const named = scratchApp({ 'src/domain/a.ts': OWN_QUERY })
-        const orgIdSources = { 'src/domain/a.ts': 'joins organizations for the name only' }
+        const orgIdSources = { 'src/domain/a.ts': { 'own-query': 'joins organizations for the name only' } }
         expect(() => sources!({ appDir: named, orgIdSources })).not.toThrow()
         expect(() => entries!({ appDir: named, orgIdSources })).not.toThrow()
     })
@@ -202,8 +286,8 @@ describe("the org-id-sources check's tests, on scratch apps", () => {
         )
         const app = scratchApp({ 'src/domain/a.ts': OWN_QUERY, 'src/domain/b.ts': 'export const x = 1\n' })
         expect(() => sources!({ appDir: app })).toThrow(/passes in development and answers 403 on a fresh server/)
-        expect(() => entries!({ appDir: app, orgIdSources: { 'src/domain/b.ts': 'nothing here' } })).toThrow(
-            /excuses nothing/,
-        )
+        expect(() =>
+            entries!({ appDir: app, orgIdSources: { 'src/domain/b.ts': { 'own-query': 'nothing here' } } }),
+        ).toThrow(/excuses nothing/)
     })
 })

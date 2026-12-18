@@ -123,6 +123,15 @@ describe('forgetSessionOrgFacts', () => {
         }
     })
 
+    test('throws where no Vitest test file is running, as on a server', () => {
+        const state = vi.spyOn(expect, 'getState').mockReturnValue({ ...expect.getState(), testPath: undefined })
+        try {
+            expect(() => forgetSessionOrgFacts()).toThrow(/call it from a Vitest test file/)
+        } finally {
+            state.mockRestore()
+        }
+    })
+
     test('after vi.resetModules, reaches the fresh copy of the kit only when imported again', async () => {
         vi.resetModules()
         const fresh = await import('../db/session-org')

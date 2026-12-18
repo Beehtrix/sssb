@@ -19,28 +19,45 @@ import type { CheckContext, CheckImpl } from './types'
  *   writes it;
  * - **a cache that outlives the request** (`unstable_cache`, a `'use cache'` directive), in any module: what it wraps
  *   may resolve an id through another module, which a scan of one module cannot see;
- * - **module state beside a kit lookup**: a top-level `let` or `var`, a `Map`, `Set`, `WeakMap`, `WeakSet` or a
- *   constructor named like a cache, or an empty object or array, in a module that imports a kit lookup or queries those
- *   tables itself: a memo there can hand a later request an id no lookup of that request read.
- *
+ * - **module state beside a kit lookup**: a top-level `let` or `var`; a `Map`, `Set`, `WeakMap`, `WeakSet`, anything
+ *   constructed with a name like a cache, an empty object or array, an object holding one of those, `Object.create`,
+ *   or a memoiser's result (`memoize(…)`), as a top-level `const` or a class's static field; and anything written on
+ *   `globalThis`. That counts in a module that loads a kit lookup, queries those tables itself, or loads such a module
+ *   through the app's own modules (a relative path or the `@/` alias): a memo there can hand a later request an id no
+ *   lookup of that request read. A type-only import loads nothing, and does not count.
+
  * Left out: tests, specs, stories and declaration files; `src/app-config/db/` (migrations, RLS proofs, seed rows, which
  * the migrator, the proofs and the seeder run, never a request); and `src/demo-static/` (it runs in the browser).
  *
- * A module the app knows to be safe (a join that reads only another org's name, a cache of something else) is named,
- * with its reason, in the suite's `orgIdSources` option: `{ 'src/domain/db/reports.ts': 'joins organizations for the
- * name only; the org id comes from orgIdForSlug' }`. An entry whose reason is empty, or that names a module the scan
- * does not flag, fails, so the list cannot outlive what it excuses.
+ * A module the app knows to be safe (a join that reads only another org's name, a cache of something else) is named
+ * in the suite's `orgIdSources` option, by the kind of finding it excuses, with its reason: `{ 'src/domain/db/reports.ts':
+ * { 'own-query': 'joins organizations for the name only; the org id comes from orgIdForSlug' } }`. Another kind of
+ * finding in that module still fails, and an entry whose reason is empty, or for a kind the scan finds none of there,
+ * fails, so the list cannot outlive what it excuses.
  *
- * A scan reads one module at a time: an id read in one module and memoised by a caller in another is the runtime
- * half's, `forgetSessionOrgFacts` (`@sssb/kit/testing/session-org`), in a route test.
+ * A scan cannot follow a value: an id that reaches `authorize` from another table's row, a memo shape it does not know,
+ * a module it does not read (a workspace package, a path alias other than `@/`). A route test's
+ * `forgetSessionOrgFacts` (`@sssb/kit/testing/session-org`) finds what a request can reach.
  */
+
+/** What the scan names a module for. */
+export type OrgIdSourceKind = 'own-query' | 'cross-request-cache' | 'module-state'
+
+const KINDS: readonly OrgIdSourceKind[] = ['own-query', 'cross-request-cache', 'module-state']
+
+/**
+ * The modules the check passes (`ConformanceOptions.orgIdSources`): by path relative to the app, then by kind of
+ * finding, each with its reason. A kind the entry does not name still fails in that module, so a memo added beside an
+ * excused join is caught.
+ */
+export type OrgIdSources = Readonly<Record<string, Readonly<Partial<Record<OrgIdSourceKind, string>>>>>
 
 /** One thing the scan names: where, and what. */
 export interface OrgIdSourceFinding {
     /** The module, relative to the app, with `/` separators. */
     file: string
     line: number
-    kind: 'own-query' | 'cross-request-cache' | 'module-state'
+    kind: OrgIdSourceKind
     detail: string
 }
 
@@ -66,6 +83,9 @@ const TABLE_METHODS = new Set([
     'innerJoinLateral',
     'leftJoinLateral',
     'crossJoinLateral',
+    // An update's or a delete's second table: `updateTable('items').from('organizations')`, `.using('tenants')`.
+    'from',
+    'using',
 ])
 
 /**
@@ -73,10 +93,16 @@ const TABLE_METHODS = new Set([
  * without the `public` schema. Each part is separated by a literal character or a keyword, so no two quantifiers can
  * share a run of input.
  */
-const BOUND_TABLE_SQL = /\b(?:from|join|update|into)\s+(?:"?public"?\.)?"?(organizations|tenants)\b/i
+const BOUND_TABLE_SQL = /\b(?:from|join|update|into)\s+(?:only\s+)?(?:"?public"?\.)?"?(organizations|tenants)\b/i
 
 /** A constructor whose instance is mutable module state: the collections, and anything named like a cache. */
 const STATEFUL_CONSTRUCTOR = /^(?:Map|Set|WeakMap|WeakSet)$|cache|memo|lru/i
+
+/**
+ * A function whose result keeps what it is given across calls: a memoiser (lodash's `memoize`, `p-memoize`, `moize`)
+ * or an LRU. Not React's `cache`, which keeps a value for one request.
+ */
+const MEMOISING_CALL = /memo|moize|lru/i
 
 /** The directories, relative to the app, whose modules never run on a request. */
 const SKIPPED_DIRS = ['src/app-config/db', 'src/demo-static']
@@ -135,42 +161,121 @@ function templateText(node: ts.TemplateLiteral): string {
     return [node.head.text, ...node.templateSpans.map((span) => span.literal.text)].join(' ')
 }
 
-/** Whether the module imports (or re-exports, or loads with `import()`) one of the kit's lookups. */
-function importsLookup(source: ts.SourceFile): boolean {
-    let found = false
+/** Whether an import or export declaration loads nothing at run time (`import type`, every name `type`). */
+function typeOnly(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
+    if (ts.isExportDeclaration(node)) {
+        if (node.isTypeOnly) return true
+        const clause = node.exportClause
+        return (
+            clause !== undefined &&
+            ts.isNamedExports(clause) &&
+            clause.elements.length > 0 &&
+            clause.elements.every((e) => e.isTypeOnly)
+        )
+    }
+    const clause = node.importClause
+    if (!clause) return false
+    if (clause.isTypeOnly) return true
+    const named = clause.namedBindings
+    return (
+        clause.name === undefined &&
+        named !== undefined &&
+        ts.isNamedImports(named) &&
+        named.elements.length > 0 &&
+        named.elements.every((e) => e.isTypeOnly)
+    )
+}
+
+/**
+ * The specifiers a module loads at run time: its imports and re-exports that are not type-only, and its `import()`s of
+ * a literal specifier.
+ */
+function runtimeSpecifiers(source: ts.SourceFile): string[] {
+    const found: string[] = []
     const visit = (node: ts.Node): void => {
-        if (found) return
-        const specifier =
-            (ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier
-                ? literalText(node.moduleSpecifier)
-                : ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword
-                  ? literalText(node.arguments[0])
-                  : null
-        if (specifier !== null && LOOKUP_MODULES.has(specifier)) found = true
-        else ts.forEachChild(node, visit)
+        if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier) {
+            const specifier = literalText(node.moduleSpecifier)
+            if (specifier !== null && !typeOnly(node)) found.push(specifier)
+            return
+        }
+        if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+            const specifier = literalText(node.arguments[0])
+            if (specifier !== null) found.push(specifier)
+        }
+        ts.forEachChild(node, visit)
     }
     visit(source)
     return found
 }
 
-/** What one module holds that the check names, by its line. */
-export function moduleFindings(file: string, text: string): Omit<OrgIdSourceFinding, 'file'>[] {
+type ModuleFinding = Omit<OrgIdSourceFinding, 'file'>
+
+/** One module's reading: what it holds that the check names, and what it loads. */
+interface ModuleScan {
+    /** Its own queries and its caches that outlive a request: named wherever they are. */
+    findings: ModuleFinding[]
+    /** Its module state: named only when the module is beside a kit lookup. */
+    state: ModuleFinding[]
+    /** Whether it loads one of the kit's lookups itself. */
+    importsLookup: boolean
+    /** The specifiers it loads at run time. */
+    specifiers: string[]
+}
+
+/** Whether an expression, its type assertions dropped, is mutable state: a collection, a cache, an empty object or array, a memoiser's result. */
+function statefulValue(node: ts.Expression, source: ts.SourceFile): string | null {
+    const bare = unwrap(node)
+    if (ts.isNewExpression(bare)) {
+        const callee = bare.expression.getText(source)
+        return STATEFUL_CONSTRUCTOR.test(callee.split('.').pop() ?? '') ? `new ${callee}` : null
+    }
+    if (ts.isObjectLiteralExpression(bare)) {
+        if (bare.properties.length === 0) return '{}'
+        // A holder: `{ ids: new Map() }`.
+        for (const property of bare.properties) {
+            if (ts.isPropertyAssignment(property) && statefulValue(property.initializer, source) !== null) {
+                return `{ ${property.name.getText(source)}: ${statefulValue(property.initializer, source)} }`
+            }
+        }
+        return null
+    }
+    if (ts.isArrayLiteralExpression(bare)) return bare.elements.length === 0 ? '[]' : null
+    if (ts.isCallExpression(bare)) {
+        const callee = bare.expression.getText(source)
+        if (callee === 'Object.create') return 'Object.create(…)'
+        const name = callee.split('.').pop() ?? ''
+        return MEMOISING_CALL.test(name) ? `${callee}(…)` : null
+    }
+    return null
+}
+
+/** Whether an expression names the global object's property: `globalThis.x`, `global.x`, `(globalThis as any).x`. */
+function onGlobal(node: ts.Expression): boolean {
+    const bare = unwrap(node)
+    if (!ts.isPropertyAccessExpression(bare) && !ts.isElementAccessExpression(bare)) return false
+    const target = unwrap(bare.expression)
+    return ts.isIdentifier(target) && (target.text === 'globalThis' || target.text === 'global')
+}
+
+/** Reads one module. */
+function scanModule(file: string, text: string): ModuleScan {
     const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, scriptKind(file))
     const lineOf = (node: ts.Node) => source.getLineAndCharacterOfPosition(node.getStart(source)).line + 1
-    const queries: Omit<OrgIdSourceFinding, 'file'>[] = []
-    const caches: Omit<OrgIdSourceFinding, 'file'>[] = []
+    const findings: ModuleFinding[] = []
+    const state: ModuleFinding[] = []
 
     const visit = (node: ts.Node): void => {
         if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
             const method = node.expression.name.text
             const first = node.arguments[0]
             if (TABLE_METHODS.has(method) && first) {
-                const references =
-                    first && ts.isArrayLiteralExpression(first) ? first.elements.map(literalText) : [literalText(first)]
+                const references = ts.isArrayLiteralExpression(first)
+                    ? first.elements.map(literalText)
+                    : [literalText(first)]
                 for (const reference of references) {
                     const table = reference === null ? null : tableOf(reference)
                     if (table !== null && BOUND_TABLES.has(table)) {
-                        queries.push({
+                        findings.push({
                             line: lineOf(node.expression.name),
                             kind: 'own-query',
                             detail: `${method}('${reference}')`,
@@ -178,14 +283,21 @@ export function moduleFindings(file: string, text: string): Omit<OrgIdSourceFind
                     }
                 }
             }
+            // `sql.table('tenants')`, `sql.id(…)`, `sql.ref('organizations.id')`, and Kysely's `db.dynamic.table(…)`.
             const receiver = node.expression.expression
-            if ((method === 'table' || method === 'id') && ts.isIdentifier(receiver) && receiver.text === 'sql') {
-                const table = literalText(first)
-                if (table !== null && BOUND_TABLES.has(tableOf(table))) {
-                    queries.push({
+            const onSql = ts.isIdentifier(receiver) && receiver.text === 'sql'
+            const onDynamic = ts.isPropertyAccessExpression(receiver) && receiver.name.text === 'dynamic'
+            if (
+                ((method === 'table' || method === 'id' || method === 'ref') && onSql) ||
+                (method === 'table' && onDynamic)
+            ) {
+                const reference = literalText(first)
+                const segments = reference === null ? [] : reference.toLowerCase().replace(/"/g, '').split('.')
+                if (segments.some((segment) => BOUND_TABLES.has(segment.split(/\s+/)[0] ?? ''))) {
+                    findings.push({
                         line: lineOf(node.expression.name),
                         kind: 'own-query',
-                        detail: `sql.${method}('${table}')`,
+                        detail: `${receiver.getText(source)}.${method}('${reference}')`,
                     })
                 }
             }
@@ -205,17 +317,26 @@ export function moduleFindings(file: string, text: string): Omit<OrgIdSourceFind
                   : null
         const table = sqlText === null ? null : BOUND_TABLE_SQL.exec(sqlText)?.[1]
         if (table) {
-            queries.push({ line: lineOf(node), kind: 'own-query', detail: `SQL that names ${table.toLowerCase()}` })
+            findings.push({ line: lineOf(node), kind: 'own-query', detail: `SQL that names ${table.toLowerCase()}` })
         }
         if (ts.isIdentifier(node) && node.text === 'unstable_cache') {
-            caches.push({ line: lineOf(node), kind: 'cross-request-cache', detail: 'unstable_cache' })
+            findings.push({ line: lineOf(node), kind: 'cross-request-cache', detail: 'unstable_cache' })
         }
         if (
             ts.isExpressionStatement(node) &&
             ts.isStringLiteral(node.expression) &&
             /^use cache\b/.test(node.expression.text)
         ) {
-            caches.push({ line: lineOf(node), kind: 'cross-request-cache', detail: `'${node.expression.text}'` })
+            findings.push({ line: lineOf(node), kind: 'cross-request-cache', detail: `'${node.expression.text}'` })
+        }
+        // State on the global object, wherever it is written: `globalThis.orgIds ??= new Map()`.
+        if (
+            ts.isBinaryExpression(node) &&
+            node.operatorToken.kind >= ts.SyntaxKind.FirstAssignment &&
+            node.operatorToken.kind <= ts.SyntaxKind.LastAssignment &&
+            onGlobal(node.left)
+        ) {
+            state.push({ line: lineOf(node), kind: 'module-state', detail: node.left.getText(source) })
         }
         // A template's spans are visited for their substitutions alone: its text was read above, as one.
         if (ts.isTemplateExpression(node)) {
@@ -226,24 +347,12 @@ export function moduleFindings(file: string, text: string): Omit<OrgIdSourceFind
     }
     visit(source)
 
-    // `unstable_cache` imported and then called names it twice: once per line is enough.
-    const seen = new Set<string>()
-    const unique = (finding: Omit<OrgIdSourceFinding, 'file'>) => {
-        const key = `${finding.line}\u0000${finding.kind}\u0000${finding.detail}`
-        if (seen.has(key)) return false
-        seen.add(key)
-        return true
-    }
-
-    const state: Omit<OrgIdSourceFinding, 'file'>[] = []
-    if (queries.length > 0 || importsLookup(source)) {
-        for (const statement of source.statements) {
-            if (!ts.isVariableStatement(statement)) continue
+    for (const statement of source.statements) {
+        if (ts.isVariableStatement(statement)) {
             const list = statement.declarationList
             const constant = (list.flags & ts.NodeFlags.Const) !== 0
             for (const declaration of list.declarations) {
                 const name = declaration.name.getText(source)
-                const init = declaration.initializer
                 if (!constant) {
                     state.push({
                         line: lineOf(declaration),
@@ -252,31 +361,121 @@ export function moduleFindings(file: string, text: string): Omit<OrgIdSourceFind
                     })
                     continue
                 }
-                const bare = init && unwrap(init)
-                if (bare && ts.isNewExpression(bare)) {
-                    const callee = bare.expression.getText(source)
-                    if (STATEFUL_CONSTRUCTOR.test(callee.split('.').pop() ?? '')) {
-                        state.push({
-                            line: lineOf(declaration),
-                            kind: 'module-state',
-                            detail: `${name} = new ${callee}`,
-                        })
-                    }
-                } else if (
-                    bare &&
-                    ((ts.isObjectLiteralExpression(bare) && bare.properties.length === 0) ||
-                        (ts.isArrayLiteralExpression(bare) && bare.elements.length === 0))
-                ) {
+                const value = declaration.initializer && statefulValue(declaration.initializer, source)
+                if (value) state.push({ line: lineOf(declaration), kind: 'module-state', detail: `${name} = ${value}` })
+            }
+        } else if (ts.isClassDeclaration(statement)) {
+            for (const member of statement.members) {
+                const isStatic = ts.getCombinedModifierFlags(member) & ts.ModifierFlags.Static
+                if (!isStatic || !ts.isPropertyDeclaration(member) || !member.initializer) continue
+                const value = statefulValue(member.initializer, source)
+                if (value) {
+                    const owner = statement.name?.text ?? 'class'
                     state.push({
-                        line: lineOf(declaration),
+                        line: lineOf(member),
                         kind: 'module-state',
-                        detail: `${name} = ${bare.getText(source)}`,
+                        detail: `static ${owner}.${member.name.getText(source)} = ${value}`,
                     })
                 }
             }
         }
     }
-    return [...queries, ...caches, ...state].filter(unique).sort((a, b) => a.line - b.line)
+
+    const specifiers = runtimeSpecifiers(source)
+    return {
+        findings,
+        state,
+        importsLookup: specifiers.some((specifier) => LOOKUP_MODULES.has(specifier)),
+        specifiers,
+    }
+}
+
+/** Drops a repeat of a finding on the same line (`unstable_cache` imported and then called is named once per line). */
+function distinct(findings: readonly ModuleFinding[]): ModuleFinding[] {
+    const seen = new Set<string>()
+    return findings
+        .filter((finding) => {
+            const key = `${finding.line}\u0000${finding.kind}\u0000${finding.detail}`
+            if (seen.has(key)) return false
+            seen.add(key)
+            return true
+        })
+        .sort((a, b) => a.line - b.line)
+}
+
+/**
+ * What one module holds that the check names, by its line, read on its own: its state counts when it loads a kit
+ * lookup or queries the tables itself. `besideLookup` overrides that, as the scan of a whole app does for a module that
+ * reaches a lookup through modules of the app's own.
+ */
+export function moduleFindings(file: string, text: string, besideLookup?: boolean): ModuleFinding[] {
+    const scan = scanModule(file, text)
+    const beside = besideLookup ?? (scan.importsLookup || scan.findings.some((f) => f.kind === 'own-query'))
+    return distinct([...scan.findings, ...(beside ? scan.state : [])])
+}
+
+const EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
+
+/**
+ * The module of the app a specifier names, when it is one the check reads: a relative path, or the app's `@/` alias
+ * for `src/`, with or without its extension (a `.js` naming the `.ts` source too) or naming a directory's index.
+ */
+function resolveLocal(appDir: string, from: string, specifier: string, modules: ReadonlySet<string>): string | null {
+    const base = specifier.startsWith('@/')
+        ? path.join(appDir, 'src', specifier.slice(2))
+        : specifier.startsWith('.')
+          ? path.resolve(path.dirname(from), specifier)
+          : null
+    if (base === null) return null
+    const stem = base.replace(/\.[cm]?jsx?$/, '')
+    const candidates = [
+        base,
+        ...EXTENSIONS.map((extension) => stem + extension),
+        ...EXTENSIONS.map((extension) => path.join(base, `index${extension}`)),
+    ]
+    return candidates.find((candidate) => modules.has(candidate)) ?? null
+}
+
+/**
+ * Everything the check names in the app, module by module. A module is beside a kit lookup when it loads one, queries
+ * the tables itself, or loads (through modules of the app's own, by a relative path or the `@/` alias) a module that
+ * is: a route that keeps a `Map` of what an app helper built on `orgIdForSlug` returned is named too.
+ */
+export function orgIdSourceFindings(appDir: string): OrgIdSourceFinding[] {
+    const files = scannedModules(appDir)
+    const modules = new Set(files)
+    const scans = new Map(files.map((file) => [file, scanModule(file, readFileSync(file, 'utf8'))] as const))
+    const beside = new Set(
+        files.filter((file) => {
+            const scan = scans.get(file)!
+            return scan.importsLookup || scan.findings.some((f) => f.kind === 'own-query')
+        }),
+    )
+    const loads = new Map(
+        files.map((file) => [
+            file,
+            scans
+                .get(file)!
+                .specifiers.map((specifier) => resolveLocal(appDir, file, specifier, modules))
+                .filter((target): target is string => target !== null),
+        ]),
+    )
+    for (let grew = true; grew;) {
+        grew = false
+        for (const file of files) {
+            if (!beside.has(file) && loads.get(file)!.some((target) => beside.has(target))) {
+                beside.add(file)
+                grew = true
+            }
+        }
+    }
+    return files.flatMap((file) => {
+        const scan = scans.get(file)!
+        return distinct([...scan.findings, ...(beside.has(file) ? scan.state : [])]).map((finding) => ({
+            file: path.relative(appDir, file).split(path.sep).join('/'),
+            ...finding,
+        }))
+    })
 }
 
 /** An initializer without the type assertions and parentheses around it (`new Map() as Map<…>`, `{} satisfies X`). */
@@ -286,24 +485,15 @@ function unwrap(node: ts.Expression): ts.Expression {
         ts.isAsExpression(current) ||
         ts.isSatisfiesExpression(current) ||
         ts.isParenthesizedExpression(current) ||
-        ts.isTypeAssertionExpression(current)
+        ts.isTypeAssertionExpression(current) ||
+        ts.isNonNullExpression(current)
     ) {
         current = current.expression
     }
     return current
 }
 
-/** Everything the check names in the app, module by module. */
-export function orgIdSourceFindings(appDir: string): OrgIdSourceFinding[] {
-    return scannedModules(appDir).flatMap((file) =>
-        moduleFindings(file, readFileSync(file, 'utf8')).map((finding) => ({
-            file: path.relative(appDir, file).split(path.sep).join('/'),
-            ...finding,
-        })),
-    )
-}
-
-const ADVICE: Record<OrgIdSourceFinding['kind'], string> = {
+const ADVICE: Record<OrgIdSourceKind, string> = {
     'own-query':
         "take the session's org and tenant ids from the kit's lookups (orgIdForSlug, tenantIdForSlug, " +
         'orgIdentityForSlug), on each request',
@@ -315,42 +505,57 @@ const ADVICE: Record<OrgIdSourceFinding['kind'], string> = {
         'each request',
 }
 
-/** The findings no `orgIdSources` entry excuses, one line each. */
-export function unexcusedFindings(
-    findings: readonly OrgIdSourceFinding[],
-    allowed: Readonly<Record<string, string>>,
-): string[] {
+/** The findings no `orgIdSources` entry excuses (by module and kind), one line each. */
+export function unexcusedFindings(findings: readonly OrgIdSourceFinding[], allowed: OrgIdSources): string[] {
     return findings
-        .filter((finding) => !Object.hasOwn(allowed, finding.file))
+        .filter(
+            (finding) =>
+                !(Object.hasOwn(allowed, finding.file) && Object.hasOwn(allowed[finding.file] ?? {}, finding.kind)),
+        )
         .map((finding) => `${finding.file}:${finding.line}: ${finding.detail}: ${ADVICE[finding.kind]}`)
 }
 
-/** What is wrong with the `orgIdSources` entries: an empty reason, a path that is not one module the scan read, or one with nothing to excuse. */
+/**
+ * What is wrong with the `orgIdSources` entries: one that is not an object of kinds, an unknown kind, an empty reason,
+ * a path that is not a module the scan read, or a kind the module holds no finding of.
+ */
 export function allowlistProblems(
     appDir: string,
     findings: readonly OrgIdSourceFinding[],
-    allowed: Readonly<Record<string, string>>,
+    allowed: OrgIdSources,
 ): string[] {
     const problems: string[] = []
     const scanned = new Set(scannedModules(appDir).map((file) => path.relative(appDir, file).split(path.sep).join('/')))
-    for (const [file, reason] of Object.entries(allowed)) {
-        if (typeof reason !== 'string' || reason.trim() === '') {
-            problems.push(`${file}: needs a reason`)
-        } else if (!scanned.has(file)) {
+    for (const [file, entry] of Object.entries(allowed)) {
+        if (!scanned.has(file)) {
             const exists = existsSync(path.join(appDir, file)) && statSync(path.join(appDir, file)).isFile()
             problems.push(
-                exists
+                exists && !/^\.|\\/.test(file)
                     ? `${file}: not a module the check reads (a test, a story, src/app-config/db/ or src/demo-static/)`
-                    : `${file}: no such module (a path relative to the app, with / separators)`,
+                    : `${file}: no module the check reads at that path (a path relative to the app, with / separators and no leading ./)`,
             )
-        } else if (!findings.some((finding) => finding.file === file)) {
-            problems.push(`${file}: the check names nothing in it, so the entry excuses nothing: remove it`)
+            continue
+        }
+        if (typeof entry !== 'object' || entry === null || Array.isArray(entry) || Object.keys(entry).length === 0) {
+            problems.push(
+                `${file}: an entry names the kinds it excuses, each with its reason: { '<kind>': '<why>' }, kinds ${KINDS.join(', ')}`,
+            )
+            continue
+        }
+        for (const [kind, reason] of Object.entries(entry)) {
+            if (!(KINDS as readonly string[]).includes(kind)) {
+                problems.push(`${file}: ${kind} is not a kind the check names (${KINDS.join(', ')})`)
+            } else if (typeof reason !== 'string' || reason.trim() === '') {
+                problems.push(`${file}: ${kind} needs a reason`)
+            } else if (!findings.some((finding) => finding.file === file && finding.kind === kind)) {
+                problems.push(`${file}: the check names no ${kind} in it, so the entry excuses nothing: remove it`)
+            }
         }
     }
     return problems
 }
 
-const allowedOf = (context: CheckContext): Readonly<Record<string, string>> => context.orgIdSources ?? {}
+const allowedOf = (context: CheckContext): OrgIdSources => context.orgIdSources ?? {}
 
 export const orgIdSources: CheckImpl = {
     tests: {
