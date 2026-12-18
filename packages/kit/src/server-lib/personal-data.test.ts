@@ -1072,6 +1072,28 @@ describe('runPersonalDataRequest', () => {
         expect(cancelled.state).toBe('cancelled')
     })
 
+    it("hands the app's precheck and erase hooks its server-only seam's appContext as context.app (#885)", async () => {
+        const seen: unknown[] = []
+        const inventory = withPolicy(
+            { holdDays: 0 },
+            {
+                precheck: async ({ app }) => {
+                    seen.push(app)
+                    return { ok: true as const }
+                },
+                erase: async ({ app }) => {
+                    seen.push(app)
+                    return 'done' as const
+                },
+            },
+        )
+        const { request } = await operatorRequest(person, inventory)
+        await runPersonalDataRequest(port, harbor, request.id, deps(inventory), T0)
+        const { appContext } = await import('@sssb/app-config/server')
+        expect(seen.length).toBeGreaterThanOrEqual(2)
+        expect(seen.every((app) => app === appContext)).toBe(true)
+    })
+
     it("leaves the request running, backed off, while the app's erase hook answers pending", async () => {
         let answer: 'pending' | 'done' = 'pending'
         const inventory = withPolicy({ holdDays: 0 }, { erase: async () => answer })

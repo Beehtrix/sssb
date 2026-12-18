@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Transaction } from 'kysely'
 import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
+import { appContext } from '../adapters/server-seam'
 import type { Credential } from '../core/abilities'
 import { DEFAULT_LOCALE, isLocale, type Locale } from '../core/locale'
 import {
@@ -1830,10 +1831,13 @@ export async function runPersonalDataRequest(
         }
         const input = { userId, emails, pseudonym, unlinked }
         const subject: PersonalDataSubject = { tenantId, tenantSlug, requestId, ...input }
+        // The app's own services, from its server-only seam, loaded only for an app with a hook to hand them to.
+        const app = inventory.precheck || inventory.erase ? await appContext() : undefined
         const context: PersonalDataHookContext = {
             subject,
             db,
             storage: deps.storage,
+            ...(app === undefined ? {} : { app }),
             now,
             pass: settle ? 'settle' : 'first',
         }
@@ -2779,8 +2783,16 @@ async function runExportRequest(
             pseudonym: '',
             unlinked: '',
         }
+        const appServices = inventory.export ? await appContext() : undefined
         const contribution = inventory.export
-            ? await inventory.export({ subject, db, storage, now, pass: 'first' })
+            ? await inventory.export({
+                  subject,
+                  db,
+                  storage,
+                  ...(appServices === undefined ? {} : { app: appServices }),
+                  now,
+                  pass: 'first',
+              })
             : {}
         withinBudget()
 

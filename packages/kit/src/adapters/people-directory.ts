@@ -13,6 +13,7 @@ import { tenantIdForSlug } from '../db/tenant-lookup'
 import type { AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { type AuthOrgSource, type AuthPeopleDirectory, authSettings } from './auth-tenancy'
+import { serverSeam } from './server-seam'
 
 /**
  * The people directory's strategies (safeinsights/sssb#474): what fills `people_directory` (migration 0028), and the
@@ -108,21 +109,6 @@ function ruleOf(seam: unknown): PeopleDirectoryRule | undefined {
 }
 
 /**
- * The server-only seam, loaded the first time a rule is asked for, never while this module loads: a server seam may
- * import the registry (./index.ts, for `isSimulated` or `db`), which builds the strategy as it loads, so a static
- * import here would close a cycle that breaks whichever of the two modules loads first (an error, or a load that never
- * finishes). Loaded once; a load that fails is tried again next time.
- */
-let serverSeamLoad: Promise<unknown> | undefined
-function serverSeam(): Promise<unknown> {
-    serverSeamLoad ??= import('@sssb/app-config/server').catch((error: unknown) => {
-        serverSeamLoad = undefined
-        throw error
-    })
-    return serverSeamLoad
-}
-
-/**
  * The app's `peopleDirectoryRecords` (`PeopleDirectoryRule`), looked up rather than imported by name because it is
  * optional, as `secondFactorRequiredFor` is (./second-factor-rule.ts), in two seam modules: the server-only one
  * (`@sssb/app-config/server`), which may read the deployment's parameters, and the abilities one, which the browser
@@ -143,7 +129,7 @@ export async function appPeopleDirectoryRule(): Promise<PeopleDirectoryRule | un
 
 /**
  * The app's rule as the deployment's strategy asks it: looked up each time a person is asked about, never when the
- * strategy is built, which the registry does while it loads ({@link serverSeam}).
+ * strategy is built, which the registry does while it loads (./server-seam.ts).
  */
 export const askAppPeopleDirectoryRule: PeopleDirectoryRule = async (person, ctx) => {
     const rule = await appPeopleDirectoryRule()

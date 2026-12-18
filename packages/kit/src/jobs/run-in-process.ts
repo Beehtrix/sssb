@@ -2,6 +2,7 @@ import { jobHandlers } from '@sssb/app-config/jobs'
 import { isJobKind } from '../core/jobs'
 import { InvalidTransitionError } from '../core/state-machine'
 import { recordJobStatus } from '../db/jobs'
+import { appContext } from '../adapters/server-seam'
 import { authInTenant } from '../server-lib/auth-in-tenant'
 import type { Locale } from '../core/locale'
 import type { AuthPort } from '../ports/auth'
@@ -73,6 +74,8 @@ export async function runJobInProcess(
     try {
         const handler = jobHandlers[job.kind]
         if (!handler) throw new Error(`no job handler registered for kind: ${job.kind}`)
+        // The app's own services from its server-only seam: a server seam that fails to load fails the job.
+        const app = await appContext()
         const { resultKey } = await handler(job.payload, {
             ...ports,
             // The job's own tenant names its orgs (safeinsights/sssb#802): a team whose slug another tenant holds too.
@@ -82,6 +85,7 @@ export async function runJobInProcess(
             jobId: job.id,
             attempt: job.attempt ?? 1,
             firstJobId: job.firstJobId ?? job.id,
+            ...(app === undefined ? {} : { app }),
         })
         outcome = { status: 'completed', resultKey }
     } catch (error) {

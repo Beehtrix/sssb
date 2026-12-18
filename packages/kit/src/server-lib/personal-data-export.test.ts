@@ -853,6 +853,21 @@ describe('the export run', () => {
         })
     })
 
+    it("hands the app's export hook its server-only seam's appContext as context.app (#885)", async () => {
+        const person = newPerson()
+        const { request } = await ask(person)
+        const hook = vi.fn(async () => ({}))
+        await runPersonalDataRequest(
+            port,
+            harbor,
+            request.id,
+            deps({ inventory: { ...personalData, export: hook } }),
+            T0,
+        )
+        const { appContext } = await import('@sssb/app-config/server')
+        expect(hook).toHaveBeenCalledWith(expect.objectContaining({ app: appContext }))
+    })
+
     it('cancels an export when an erasure of the person is running at its run (gate probe: red without the check)', async () => {
         const person = newPerson()
         const { request } = await ask(person)
