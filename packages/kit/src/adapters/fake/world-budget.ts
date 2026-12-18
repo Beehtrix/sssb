@@ -193,16 +193,20 @@ function charge(bytes: number, files: number): { bytes: number; files: number } 
 }
 
 function usage(): { bytes: number; files: number } {
+    // The `turbopackIgnore` marks here and in `walk`: these are the world's data directories at run time, never code,
+    // and a bundler that traced them as dynamic file access would ship the kit's source with the server (Next's
+    // standalone output), as ./simulator-admin.ts says of its own.
     const root = dataRoot()
     if (state.stores === null) {
         const counted = { bytes: 0, files: 0 }
-        for (const dir of WORLD_DIRS) if (dir !== 'pglite') walk(path.join(root, dir), counted)
+        for (const dir of WORLD_DIRS)
+            if (dir !== 'pglite') walk(path.join(/*turbopackIgnore: true*/ root, dir), counted)
         state.stores = counted
         state.storesReadAt = Date.now()
     }
     if (state.db === null || Date.now() - state.db.at >= DB_MEASURE_INTERVAL_MS) {
         const counted = { bytes: 0, files: 0 }
-        walk(path.join(root, 'pglite'), counted)
+        walk(path.join(/*turbopackIgnore: true*/ root, 'pglite'), counted)
         // Stamped after the walk, so a slow one is not read again at once; what the writes were charged is now on disk.
         state.db = { ...counted, at: Date.now(), pending: 0 }
     }
@@ -237,7 +241,7 @@ function walk(target: string, counted: { bytes: number; files: number }): void {
     } catch {
         return
     }
-    for (const entry of entries) walk(path.join(target, entry), counted)
+    for (const entry of entries) walk(path.join(/*turbopackIgnore: true*/ target, entry), counted)
 }
 
 /** Says so in the server's log, at most once a minute: whoever runs the demo resets it, or raises the bound. */
