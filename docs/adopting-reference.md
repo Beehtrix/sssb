@@ -554,14 +554,18 @@ compares your app's effective config with the preset's for every source file, an
 **A package of your own** (`packages/<name>`, which an app imports as `@acme/shared`) is on the app's module graph, so
 the generated root `eslint.config.mjs` gives every directory under `packages/` the package preset,
 `configs.package({ root: join(import.meta.dirname, 'packages/*') })`: the fences an app's `apps/<app>/src/` keeps, in every file
-of the package (its tests spared the db handle, `process.env` and the origin, as an app's are). It differs from an app in three ways. The whole package is fenced, since its
+of the package but its root's `dist/` and `coverage/` (its tests spared the db handle, `process.env` and the origin, as an
+app's are). A package built into `dist/` from source the preset fences is held through that source; one whose `main` or
+`exports` lands in `dist/` with no such source of its own (a committed build) fails `--packages`, since no fence reads what
+an app loads from it. It differs from an app in three ways. The whole package is fenced, since its
 `main` or `exports` may name any of its files, so a path out of it is refused (`sssb/no-unfenced-import`). It owns no
 real adapters: the vendor ban holds under its `packages/<name>/src/adapters/real/` too, so a shared package holds a port and its fakes,
 and the app's own adapter wraps the SDK. And it takes no `lint-exceptions.mjs`: what needs the raw db handle stays in an
 app. A package's own vendors go in its `package.json`'s `sssb.vendors`, as an app's do. `sssb check-fences --packages`,
 from the workspace root, holds every workspace package that is not an app or inside one (an app's `apps/<app>/infra/`, its seam)
 to the preset, through the config that lints it: a package elsewhere (`libs/*`) needs a `configs.package` entry of
-its own in the root config. SSSB's reusable workflow runs it in `lint-typecheck-unit`.
+its own in the root config, and `--packages` prints the one to add, with the package's own directory as its `root`, when
+no fence holds in it. SSSB's reusable workflow runs it in `lint-typecheck-unit`.
 
 What a package loads is judged where it lands. A path out of it, or into its own `dist/` or `coverage/`, is refused,
 and so is a name or an alias that lands anywhere in an app (its `apps/<app>/src/` too, whose carve-outs the package preset does not

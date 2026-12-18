@@ -1,9 +1,9 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, realpathSync, writeFileSync } from 'node:fs'
+import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { pathToFileURL } from 'node:url'
 import sssb from '@sssb/eslint-plugin'
-import { checkPackageFences } from '@sssb/eslint-plugin/check-fences'
+import { checkPackageFences, packageEntries } from '@sssb/eslint-plugin/check-fences'
 import { ESLint } from 'eslint'
 import { describe, expect, it } from 'vitest'
 import { ownWorkspacePackages } from '../../packages/tools/src/commands/check-fences.js'
@@ -412,5 +412,116 @@ describe('the packages `sssb check-fences --packages` checks', () => {
         expect(run.status).toBe(1)
         expect(run.stderr).toMatch(/does not resolve @sssb\/eslint-plugin/)
         expect(run.stderr).toMatch(/configs\.package/)
+    })
+})
+
+describe('a package whose entry is build output, and a member the root does not fence (safeinsights/sssb#837)', () => {
+    /** A scratch workspace whose root installs the plugin and ESLint, as a real one does, so the CLI runs in it. */
+    function installedWorkspace(extra: Record<string, string>, workspaces = '    - packages/*\n') {
+        const root = scratchWorkspace('', {
+            'pnpm-workspace.yaml': `packages:\n    - apps/*\n    - apps/*/infra\n${workspaces}`,
+            ...extra,
+        })
+        mkdirSync(path.join(root, 'node_modules/@sssb'), { recursive: true })
+        symlinkSync(path.join(repoRoot, 'packages/eslint-plugin'), path.join(root, 'node_modules/@sssb/eslint-plugin'))
+        symlinkSync(realpathSync(path.join(repoRoot, 'node_modules/eslint')), path.join(root, 'node_modules/eslint'))
+        return root
+    }
+    const checkFencesIn = (root: string, ...args: string[]) =>
+        spawnSync(process.execPath, [path.join(repoRoot, 'packages/tools/bin/sssb.js'), 'check-fences', ...args], {
+            cwd: root,
+            encoding: 'utf8',
+        })
+    const ENTRY = /package\.json: its main is dist\/index\.js, where the package preset lints nothing/
+
+    it('fails a package that ships only a committed dist/, whose entry reads process.env, and says what to do', async () => {
+        const root = scratchWorkspace('', {
+            'packages/vendored/package.json': JSON.stringify({ name: '@acme/vendored', main: './dist/index.js' }),
+            'packages/vendored/dist/index.js': READS_ENV,
+        })
+        const problems = await problemsOf(root, 'packages/vendored')
+        expect(problems).toEqual([expect.stringMatching(ENTRY)])
+        expect(problems[0]).toMatch(/commit its source and build the entry from it/)
+    })
+
+    it('passes a package built into dist/ from source the preset fences', async () => {
+        const root = scratchWorkspace('', {
+            'packages/built/package.json': JSON.stringify({ name: '@acme/built', main: './dist/index.js' }),
+            'packages/built/src/index.ts': 'export const built = 1\n',
+            'packages/built/dist/index.js': 'export const built = 1\n',
+        })
+        expect(await problemsOf(root, 'packages/built')).toEqual([])
+    })
+
+    it('counts neither a test, a tool config nor a type declaration as the source behind the entry', async () => {
+        const root = scratchWorkspace('', {
+            'packages/vendored/package.json': JSON.stringify({
+                name: '@acme/vendored',
+                exports: { '.': { types: './index.d.ts', import: './dist/index.mjs' }, './*': './dist/*.js' },
+            }),
+            'packages/vendored/index.d.ts': 'export declare const region: string\n',
+            'packages/vendored/vitest.config.ts': 'export default {}\n',
+            'packages/vendored/src/index.test.ts': 'export {}\n',
+            'packages/vendored/dist/index.mjs': READS_ENV,
+        })
+        expect(await problemsOf(root, 'packages/vendored')).toEqual([
+            expect.stringMatching(/its exports\["\."\] is dist\/index\.mjs, where/),
+            expect.stringMatching(/its exports\["\.\/\*"\] is dist\/\*\.js, where/),
+        ])
+    })
+
+    it('reads every code entry of a manifest, and none of its type declarations or data', () => {
+        expect(
+            packageEntries({
+                main: 'lib/main.cjs',
+                module: './esm/index.mjs',
+                browser: { './x.js': false },
+                types: './index.d.ts',
+                exports: {
+                    '.': [{ types: './a.d.ts', node: { import: './n.mjs', require: './n.cjs' } }, './fallback.js'],
+                    './package.json': './package.json',
+                    './data': './data.json',
+                },
+            }),
+        ).toEqual([
+            { field: 'main', target: 'lib/main.cjs' },
+            { field: 'module', target: 'esm/index.mjs' },
+            { field: 'exports["."]', target: 'n.mjs' },
+            { field: 'exports["."]', target: 'n.cjs' },
+            { field: 'exports["."]', target: 'fallback.js' },
+        ])
+    })
+
+    it('fails the committed dist/ through the CLI too, with the package named', () => {
+        const root = installedWorkspace({
+            'packages/vendored/package.json': JSON.stringify({ name: '@acme/vendored', main: './dist/index.js' }),
+            'packages/vendored/dist/index.js': READS_ENV,
+        })
+        const run = checkFencesIn(root, '--package', 'packages/vendored')
+        expect(run.status).toBe(1)
+        expect(run.stderr).toMatch(ENTRY)
+    })
+
+    it('says in one line how to fence a member outside packages/, instead of a line per file and rule', () => {
+        const root = installedWorkspace(
+            {
+                'tools/scripts/package.json': JSON.stringify({ name: '@acme/scripts', private: true, type: 'module' }),
+                'tools/scripts/src/a.ts': 'export const a = 1\n',
+                'tools/scripts/src/b.ts': 'export const b = 2\n',
+                'tools/scripts/src/c.ts': 'export const c = 3\n',
+            },
+            '    - packages/*\n    - tools/*\n',
+        )
+        const run = checkFencesIn(root, '--packages')
+        expect(run.status).toBe(1)
+        const lines = run.stderr.trim().split('\n')
+        expect(lines).toEqual([
+            'sssb check-fences: tools/scripts is not linted with configs.package, so no fence holds in any of its 3 ' +
+                "files. Add `...(await sssb.configs.package({ root: join(import.meta.dirname, 'tools/scripts') }))` to " +
+                'the root\'s eslint.config.mjs, or, if no app imports it, name "tools/scripts" with that reason in the ' +
+                "root package.json's sssb.unfencedPackages.",
+        ])
+        // The package the root does fence still passes beside it.
+        expect(run.stdout).toMatch(/every fence holds in packages\/shared/)
     })
 })

@@ -29,7 +29,7 @@
 // Reported instead: a symlinked directory holding a file the preset lints (ESLint does not enter it). Typed linting
 // (parserOptions.project or projectService) cannot parse the probe files, which are not in the app's TypeScript
 // project, and is reported as such.
-import { existsSync, readdirSync, realpathSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { basename, dirname, extname, join, relative, resolve } from 'node:path'
 import { isDeepStrictEqual } from 'node:util'
@@ -37,6 +37,10 @@ import { pathToFileURL } from 'node:url'
 import { loadAppLintExceptions, loadAppVendors } from './app-config.js'
 import plugin from './index.js'
 import { EXCEPTION_PROBE_CODE, PACKAGE_PROBES, PROBE, PROBES, vendorProbes } from './probes.js'
+
+/**
+ * @typedef {{ problems: string[], files: number, probes: number, unfenced: boolean, notComposed: string[] }} FenceResult
+ */
 
 const LINTED = new Set(['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'])
 // Never walked, anywhere: where a package manager or git puts files.
@@ -127,7 +131,7 @@ async function holdsLintedFiles(dir, preset, seen = new Set()) {
 /**
  * Probe an app's composed lint config. Resolves ESLint from the app's directory unless one is passed.
  * @param {{ appDir: string, ESLint?: typeof import('eslint').ESLint }} options
- * @returns {Promise<{ problems: string[], files: number, probes: number }>}
+ * @returns {Promise<FenceResult>}
  */
 export async function checkFences({ appDir: given, ESLint: passed }) {
     const appDir = realpathSync.native(resolve(given))
@@ -147,19 +151,95 @@ export async function checkFences({ appDir: given, ESLint: passed }) {
  * one of its own) against `configs.package({ root: packageDir })`: the same four questions, with the package's probes
  * and no exceptions (a package takes none). Resolves ESLint from the package's directory unless one is passed.
  * @param {{ packageDir: string, ESLint?: typeof import('eslint').ESLint }} options
- * @returns {Promise<{ problems: string[], files: number, probes: number }>}
+ * @returns {Promise<FenceResult>}
  */
 export async function checkPackageFences({ packageDir: given, ESLint: passed }) {
     const packageDir = realpathSync.native(resolve(given))
-    return checkComposed({
+    const ESLint = passed ?? (await eslintOf(packageDir))
+    const presetConfig = await plugin.configs.package({ root: packageDir })
+    const result = await checkComposed({
         dir: packageDir,
-        ESLint: passed ?? (await eslintOf(packageDir)),
-        presetConfig: await plugin.configs.package({ root: packageDir }),
+        ESLint,
+        presetConfig,
         probes: [...PACKAGE_PROBES, ...vendorProbes(loadAppVendors(packageDir))],
         exceptions: {},
         whose: "the package's",
         outputs: PACKAGE_ROOT_OUTPUTS,
     })
+    const preset = new ESLint({ cwd: packageDir, overrideConfigFile: true, overrideConfig: presetConfig })
+    result.problems.push(...(await entryProblems(packageDir, preset)))
+    return result
+}
+
+/** The conditions of an `exports` map that name no code an app loads: type declarations. */
+const TYPE_CONDITIONS = new Set(['types', 'typings'])
+
+/**
+ * The files a package's manifest sends an importer to (`main`, `module`, a string `browser`, every target of
+ * `exports` but its type declarations), relative to the package, that are code the fences would read. A pattern's `*`
+ * is kept: it stands for any name under its directory.
+ * @param {Record<string, unknown>} manifest
+ * @returns {{ field: string, target: string }[]}
+ */
+export function packageEntries(manifest) {
+    /** @type {{ field: string, target: string }[]} */
+    const entries = []
+    const add = (field, target) => {
+        if (typeof target !== 'string') return
+        const file = target.replace(/^\.\//, '')
+        if (LINTED.has(extname(file)) && !/\.d\.[cm]?ts$/.test(file)) entries.push({ field, target: file })
+    }
+    for (const field of ['main', 'module', 'browser']) add(field, manifest[field])
+    const walk = (node, field) => {
+        if (typeof node === 'string') add(field, node)
+        else if (Array.isArray(node)) node.forEach((item) => walk(item, field))
+        else if (node && typeof node === 'object') {
+            for (const [key, value] of Object.entries(node)) {
+                if (!TYPE_CONDITIONS.has(key)) walk(value, key.startsWith('.') ? `exports["${key}"]` : field)
+            }
+        }
+    }
+    walk(manifest.exports, 'exports')
+    return entries
+}
+
+/**
+ * A package whose entry lands where the preset lints nothing (its root's `dist/` or `coverage/`), and that holds no
+ * module of its own the preset fences: what an app loads from it is code no fence reads (safeinsights/sssb#837). A
+ * package built into `dist/` from source the preset fences passes: the built files hold what the fenced source
+ * compiles to (a residual the decision log names). One problem per such entry.
+ * @param {string} packageDir
+ * @param {import('eslint').ESLint} preset ESLint with the package preset alone
+ * @returns {Promise<string[]>}
+ */
+async function entryProblems(packageDir, preset) {
+    let manifest
+    try {
+        manifest = JSON.parse(readFileSync(join(packageDir, 'package.json'), 'utf8'))
+    } catch {
+        return []
+    }
+    const unread = []
+    for (const entry of packageEntries(manifest)) {
+        // A pattern's `*` as a name that could be there, so the directory decides.
+        const file = join(packageDir, entry.target.replaceAll('*', 'sssb-entry-probe'))
+        if (relative(packageDir, file).startsWith('..')) continue
+        if (await preset.isPathIgnored(file)) unread.push(entry)
+    }
+    if (unread.length === 0) return []
+    // Source the preset fences: a module of the package the process.env fence reads (the preset spares its tests and
+    // its root's tool configs that one), and not a type declaration, which holds no code.
+    for (const file of sourceFiles(packageDir, [], PACKAGE_ROOT_OUTPUTS)) {
+        if (/\.d\.[cm]?ts$/.test(file) || (await preset.isPathIgnored(file))) continue
+        const rules = (await preset.calculateConfigForFile(file))?.rules ?? {}
+        if (severityOf(rules['sssb/no-process-env']) === 2) return []
+    }
+    return unread.map(
+        ({ field, target }) =>
+            `package.json: its ${field} is ${target}, where the package preset lints nothing (build output), and the ` +
+            'package has no source of its own the preset fences, so no fence reads what an app loads from it: ' +
+            'commit its source and build the entry from it',
+    )
 }
 
 /**
@@ -173,13 +253,20 @@ export async function checkPackageFences({ packageDir: given, ESLint: passed }) 
  *   whose: string,
  *   outputs: ReadonlySet<string>,
  * }} options
- * @returns {Promise<{ problems: string[], files: number, probes: number }>}
+ * @returns {Promise<FenceResult>}
  */
 async function checkComposed({ dir: appDir, ESLint, presetConfig, probes, exceptions, whose, outputs }) {
     const composed = new ESLint({ cwd: appDir })
     const noInlineConfig = new ESLint({ cwd: appDir, allowInlineConfig: false })
     const preset = new ESLint({ cwd: appDir, overrideConfigFile: true, overrideConfig: presetConfig })
     const problems = []
+    // Those of `problems` that say only that the preset is not composed over the file (ignored, a fence not enabled, a
+    // probe unlinted or unreported): where no fence holds anywhere, one line says them all.
+    const notComposed = []
+    const absent = (problem) => {
+        problems.push(problem)
+        notComposed.push(problem)
+    }
     const at = (file) => relative(appDir, file)
 
     // 1. the effective config, file by file
@@ -187,6 +274,9 @@ async function checkComposed({ dir: appDir, ESLint, presetConfig, probes, except
     let unloadable = false
     /** The sssb/* rules the preset enables at `error`, for each file the preset lints. @type {Map<string, Set<string>>} */
     const fenced = new Map()
+    // Whether any of those rules is at `error` on any file through the composed config: none is a directory the config
+    // does not compose the preset over at all (a member outside the root's `configs.package` glob), which one line says.
+    let anyHeld = false
     for (const file of sourceFiles(appDir, linkedDirs, outputs)) {
         if (await preset.isPathIgnored(file)) continue
         const wantedConfig = await preset.calculateConfigForFile(file)
@@ -207,7 +297,7 @@ async function checkComposed({ dir: appDir, ESLint, presetConfig, probes, except
         }
         const actual = actualConfig?.rules
         if (!actual) {
-            problems.push(`${at(file)}: ${whose} config ignores it, and the preset lints it`)
+            absent(`${at(file)}: ${whose} config ignores it, and the preset lints it`)
             continue
         }
         // What reads the file before any rule does. The language is ESLint's own object, so it is the preset's or it is
@@ -225,8 +315,11 @@ async function checkComposed({ dir: appDir, ESLint, presetConfig, probes, except
         }
         for (const rule of rules) {
             const got = actual[rule]
+            if (severityOf(got) === 2) anyHeld = true
             if (severityOf(got) !== 2) {
-                problems.push(`${at(file)}: ${rule} is ${got === undefined ? 'not enabled' : 'switched off or down'}`)
+                const problem = `${at(file)}: ${rule} is ${got === undefined ? 'not enabled' : 'switched off or down'}`
+                if (got === undefined) absent(problem)
+                else problems.push(problem)
             } else if (!isDeepStrictEqual(optionsOf(got), optionsOf(wanted[rule]))) {
                 problems.push(`${at(file)}: ${rule} runs with options the preset does not set`)
             }
@@ -239,7 +332,7 @@ async function checkComposed({ dir: appDir, ESLint, presetConfig, probes, except
     }
     // When the app's config does not load for some file, step 4's lintFiles (every file at once) would throw, and the
     // problem above already fails the check; the probes are skipped rather than run against a config known to be broken.
-    if (unloadable) return { problems, files: fenced.size, probes: 0 }
+    if (unloadable) return { problems, files: fenced.size, probes: 0, unfenced: false, notComposed: [] }
 
     // 4. what a fence finds in the app's own files, as ESLint itself reads them. Only the rules the preset enables for
     // each file count: an app that tightens a fence beyond the preset may relax its own tightening.
@@ -285,9 +378,10 @@ async function checkComposed({ dir: appDir, ESLint, presetConfig, probes, except
             const typed = /project service|parserOptions\.project|TSConfig/i.test(unlinted[0].message)
                 ? ': typed linting cannot parse a file outside the TypeScript project, so check-fences needs the probes untyped'
                 : ''
-            problems.push(
-                `${path}: not linted as ${whose === "the app's" ? 'an app' : 'a package'} file would be (${why})${typed}`,
-            )
+            const problem = `${path}: not linted as ${whose === "the app's" ? 'an app' : 'a package'} file would be (${why})${typed}`
+            // Ignored outright is the preset not composed there; a parse error is a problem of its own.
+            if (/^File ignored/.test(why)) absent(problem)
+            else problems.push(problem)
             return undefined
         }
         return new Set(result.messages.map((m) => m.ruleId))
@@ -296,7 +390,7 @@ async function checkComposed({ dir: appDir, ESLint, presetConfig, probes, except
         const fired = await lint(probe.path, probe.code)
         if (!fired) continue
         for (const rule of probe.fires) {
-            if (!fired.has(rule)) problems.push(`${probe.path}: ${rule} did not report what it fences`)
+            if (!fired.has(rule)) absent(`${probe.path}: ${rule} did not report what it fences`)
         }
     }
 
@@ -318,5 +412,11 @@ async function checkComposed({ dir: appDir, ESLint, presetConfig, probes, except
         }
     }
 
-    return { problems, files: fenced.size, probes: probes.length + exceptionProbes }
+    return {
+        problems,
+        files: fenced.size,
+        probes: probes.length + exceptionProbes,
+        unfenced: fenced.size > 0 && !anyHeld,
+        notComposed,
+    }
 }
