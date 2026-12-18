@@ -19,8 +19,12 @@ Read this before adding a notification kind, a channel, or changing notification
   job's end, a copy of a person's data being ready), not only what the grid offers. The two notices of an erasure that
   must reach someone go out in-app as well, whatever it says: a held erasure's (`personal-data.erasure-held`), from
   whose entry in the bell a team admin pauses it, and the operators' alarm that one keeps failing
-  (`personal-data.erasure-stuck`). They arrive in the bell, `NotificationBell` as your frame's `bell`: an app that
-  announces held erasures, or whose operators read the alarm in the app, renders it. `notifyMember`
+  (`personal-data.erasure-stuck`). They arrive in the bell, `NotificationBell` as your frame's `bell`, which the
+  generated app renders: its frame glue reads the person's feed with `useNotificationFeed`
+  (`@sssb/kit/components/notifications/notification-bell`) from two routes that each re-export a kit handler,
+  `src/app/api/notifications/route.ts` (`notificationsGET`) and `src/app/api/notifications/read/route.ts`
+  (`markNotificationsReadPOST`, `@sssb/kit/server-lib/notification-handlers`). Keep them while the app delivers
+  `in_app`. `notifyMember`
   answers `true` only when a channel took the notice, or when none was due (the member's own preferences turned the kind
   off, or left only email and they have no address). A channel you add (SMS through a provider, say) is
   delivered on only once it is listed. The Simulator shows its SMS tab only to an app that delivers on SMS. The grid

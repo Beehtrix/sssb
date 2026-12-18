@@ -9,7 +9,7 @@ import { seedPeople } from '../people'
  */
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
 
-test('the page frame shows the product, the tenant, the nav and the user menu, and no bell, and its nav reaches the team', async ({
+test('the page frame shows the product, the tenant, the bell, the nav and the user menu, and its nav reaches the team', async ({
     page,
 }) => {
     await page.goto(indexUrl)
@@ -42,4 +42,16 @@ test('the security page is inside the page frame once signed in', async ({ page 
     // The frame's own parts, as on every framed page (`expectPageFrame` also reads the dashboard's greeting).
     await expectFrameParts(page)
     await expect(page.getByRole('main')).toHaveCount(1)
+})
+
+test("a person's ready copy of their data shows in the bell, linked to the profile", async ({ page }) => {
+    await page.goto(indexUrl)
+    await page.getByTestId('dashboard-link').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
+    await clickUserMenuItem(page, 'menu-profile')
+    // The static demo makes a copy at once, and tells the person as the server's tick does.
+    await page.getByTestId('your-data-export-request').click()
+    await expect(page.getByTestId('your-data-export-download')).toBeVisible()
+    await page.getByTestId('notification-bell').click()
+    await expect(page.locator('[data-testid="notification-link"][href="#/profile"]').first()).toBeVisible()
 })
