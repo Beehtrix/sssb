@@ -70,8 +70,8 @@ async function addSettled(page: Page) {
 
 /**
  * True for a request for the list's first page (no cursor), the one the dashboard makes as it loads. Under `next dev`
- * the dashboard asks for it more than once (React's development checks run its effect twice, and the page can mount
- * again), so each spec below holds every such request, not just the first.
+ * the dashboard asks for it more than once in a load (four times, when this was written), so each spec below holds
+ * every such request, not just the first.
  */
 const isFirstPage = (url: string, method: string) => method === 'GET' && new URL(url).search === ''
 

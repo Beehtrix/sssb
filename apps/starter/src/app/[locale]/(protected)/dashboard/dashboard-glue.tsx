@@ -6,8 +6,8 @@ import { ItemsCard, type Item } from '@/components/items-card'
 
 /**
  * The first page with the rows added on this page put back above it, each once. A row can be added before the first
- * page lands: a page read after the insert already holds it, and one read before it does not, so the list takes the
- * page and then each added row the page lacks, newest first.
+ * page lands: a page read after the insert already holds it, and one read before it does not, so each added row the
+ * page lacks goes above the page, newest first.
  */
 function withAdded(page: Item[], added: Item[]): Item[] {
     const onPage = new Set(page.map((item) => item.id))
