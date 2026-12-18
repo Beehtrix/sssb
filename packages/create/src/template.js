@@ -12,6 +12,7 @@
 //   template/app/        apps/starter, its infra/ included: the files git tracks there, as they are in the working tree
 //   template/root/       the workspace-level files that are generic and copied as they are (tracked too)
 //   template/guide.md    @sssb/kit's app guide, which the workspace carries a stamped copy of (`sssb guide`)
+//   template/guide/      its topic files (`guide/<topic>.md`), copied beside it under the same stamp
 //
 // TRACKED FILES ONLY (`git ls-files`), so nothing local reaches a packed template: not build output, and not a file
 // nobody meant to share (an `.npmrc` with a token, a key, an editor's settings or swap file). A symlink is refused,
@@ -84,6 +85,8 @@ function trackedFiles(repoRoot, paths) {
 /** What a template directory holds, beside its files. */
 export const META_FILE = 'meta.json'
 export const GUIDE_FILE = 'guide.md'
+/** The guide's topic files, beside it in the kit and in the template. */
+export const GUIDE_TOPICS_DIR = 'guide'
 
 /**
  * The workspace-level files copied as they are: each is generic (it names nothing of this repository's), which the
@@ -283,7 +286,7 @@ const PLUGIN_FILE = `${PLUGIN_DIR}/.claude-plugin/plugin.json`
  * What the template copies from the working tree, and what the workspace's settings pin at the template's commit (the
  * plugin), which must be that commit's at pack time.
  */
-const TEMPLATE_SOURCES = [STARTER, 'packages/kit/src/guide.md', MARKETPLACE_FILE, PLUGIN_DIR]
+const TEMPLATE_SOURCES = [STARTER, 'packages/kit/src/guide.md', 'packages/kit/src/guide', MARKETPLACE_FILE, PLUGIN_DIR]
 
 /**
  * Why the template's sources may not be the commit it pins, or null when they are: the template is copied from the
@@ -489,6 +492,7 @@ function writeTemplate({ repoRoot, outDir, workflowRef, warn = () => {} }) {
     // The app guide @sssb/kit ships (`@sssb/kit/guide.md`), which the workspace carries a stamped copy of (`sssb
     // guide`); `sssb doctor` fails a workspace without it. The kit is of the generator's version (one fixed group).
     cpSync(at('packages/kit/src/guide.md'), path.join(outDir, GUIDE_FILE))
+    cpSync(at('packages/kit/src/guide'), path.join(outDir, GUIDE_TOPICS_DIR), { recursive: true })
     writeFileSync(path.join(outDir, META_FILE), `${JSON.stringify(meta, null, 4)}\n`)
     return meta
 }
@@ -501,7 +505,7 @@ function writeTemplate({ repoRoot, outDir, workflowRef, warn = () => {} }) {
 export function readTemplate(templateDir) {
     const file = path.join(templateDir, META_FILE)
     if (!existsSync(file)) throw new CreateError(`${templateDir} is not a built template (no ${META_FILE})`)
-    for (const part of ['app/', 'root/', GUIDE_FILE])
+    for (const part of ['app/', 'root/', GUIDE_FILE, `${GUIDE_TOPICS_DIR}/`])
         if (!existsSync(path.join(templateDir, part))) throw new CreateError(`${templateDir} has no ${part}`)
     return readJson(file)
 }

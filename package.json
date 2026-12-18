@@ -130,7 +130,8 @@
                 "CONTRIBUTING.md",
                 "SECURITY.md",
                 "CODE_OF_CONDUCT.md",
-                "packages/kit/src/guide.md"
+                "packages/kit/src/guide.md",
+                "packages/kit/src/guide"
             ],
             "exempt": [
                 "docs/adr/",
@@ -145,7 +146,18 @@
                 "starter"
             ],
             "relativeTo": {
-                "packages/kit/src/guide.md": "apps/starter"
+                "packages/kit/src/guide.md": "apps/starter",
+                "packages/kit/src/guide/authorization.md": "apps/starter",
+                "packages/kit/src/guide/callers-and-tokens.md": "apps/starter",
+                "packages/kit/src/guide/data.md": "apps/starter",
+                "packages/kit/src/guide/jobs.md": "apps/starter",
+                "packages/kit/src/guide/notifications.md": "apps/starter",
+                "packages/kit/src/guide/personal-data.md": "apps/starter",
+                "packages/kit/src/guide/second-factor.md": "apps/starter",
+                "packages/kit/src/guide/teams-and-audit.md": "apps/starter",
+                "packages/kit/src/guide/tests-and-dev-loop.md": "apps/starter",
+                "packages/kit/src/guide/ui.md": "apps/starter",
+                "packages/kit/src/guide/vendors-and-environment.md": "apps/starter"
             }
         }
     }
