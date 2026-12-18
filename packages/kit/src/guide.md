@@ -680,7 +680,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   have added that factor, an authenticator app or a phone, through the identity provider's own API. The dialog asks for
   no code then and tells the person to sign out and sign in again. In real mode SSSB records the factors it sees on the
   account, and when it first saw each, in the account's private metadata under `sssbSecondFactorsSeen`, so a person
-  signs in again once after adding a factor, and once after you upgrade, before a step-up passes. Leave that key alone
+  signs in again once after adding a factor, and a person who already has one once after you upgrade, before a step-up
+  passes. Leave that key alone
   in your own Clerk code, and never replace a user's private metadata whole (`replaceUserMetadata`), which drops it and
   sends everyone with a factor to sign in again.
 - Turning the setting on revokes no token minted before, and credentials with no session, personal tokens and inbound

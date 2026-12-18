@@ -11,8 +11,9 @@ const MAX_STEP_UP_MINUTES = 24 * 60
  * path, after `authorize(...)` and before a sensitive action: minting a token, approving a command-line sign-in,
  * granting anything that outlives the session. The person then proves one on SSSB's own screen
  * (`useSecondFactorStepUp`, `SecondFactorClient.verify`) and the call is tried again. A person with no factor set up gets
- * the error with `enrol`, and so does one whose only factor is a phone, which a step-up cannot ask for: there is nothing
- * to prove one with until they set up an authenticator app. The age is in whole minutes as the provider counts them
+ * the error with `enrol`, and so does one whose only factor is a phone and whose session's check is not recent enough,
+ * since a step-up cannot ask for a texted code: there is nothing to prove one with until they set up an authenticator
+ * app. The age is in whole minutes as the provider counts them
  * (Clerk's `fva`), so a bound of 10 admits a check made up to just under 11 minutes ago, and 0 one made this minute.
  *
  * It reads only the session (`AuthUser.sessionSecondFactor`, Clerk's `fva`), never what the person has set up alone, so

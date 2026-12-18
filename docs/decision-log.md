@@ -16979,8 +16979,8 @@ every step-up with codes from it. Whether Clerk's own reverification stops that 
 (cutover row `auth-second-factor`). The maintainer decided on 2026-12-17 to build the guard hermetically and fail
 closed, without waiting for that observation.
 
-- **Every second factor, not only the app.** The first build watched `totpEnabled` alone. The review's first round showed
-  the same thief adding their own phone, reserving it for second factor and passing the session's check by text: the
+- **Every second factor, not only the app.** The first build watched `totpEnabled` alone. The review's first round pointed
+  out the same thief adding their own phone, reserving it for second factor and passing the session's check by text: the
   session token's `fva` says how long ago a factor was passed, not which. So the record is the set of factors Clerk
   reports (`totp`, `backup`, and `phone:<id>` for each number reserved for second factor, by Clerk's id for it), and a
   step-up refuses a predating session whatever its factors, a phone-only one included.
@@ -17028,8 +17028,9 @@ closed, without waiting for that observation.
 - **What it cannot see, left with the cutover row:**
     - a factor removed and the same kind added again with no read of SSSB's between, so the record never drops it: an
       authenticator app replaced (Clerk names no app), backup codes renewed, or an app removed elsewhere (another product
-      on a shared instance, Clerk's own pages) before a thief adds theirs. A phone added again is caught, since a number
-      gets a new id. Clerk's `user.updated` webhook would show every change; safeinsights/sssb#828 proposes it;
+      on a shared instance, Clerk's own pages) before a thief adds theirs. A phone added again is caught if Clerk gives
+      the number a new id, as it is expected to for each one it creates (the cutover row checks it). Clerk's
+      `user.updated` webhook may show every change; safeinsights/sssb#828 proposes reading it;
     - a record written by a slow request after a concurrent clear, which a later read with no factor clears again;
     - a "sign in again" that asks the thief for no password: if Clerk lets a stale session add a first factor (an
       address of their own for an emailed code, a passkey, a linked account), they can sign in afresh with it and their

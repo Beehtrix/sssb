@@ -8,16 +8,17 @@
  * `backupCodeEnabled`), never since when, so SSSB records them with the moment it first sees one it had not: in the
  * account's private metadata (`privateMetadata`, which only a server with the secret key reads or writes), under
  * `SECOND_FACTORS_SEEN_KEY`, as `{ at, factors }`: `at` in milliseconds since the epoch, `factors` the set it saw, sorted
- * and joined with commas (`totp`, `backup`, and `phone:<id>` for each phone, by Clerk's id for it, so a new number is a
- * new factor). One string, not a list: Clerk deep-merges a metadata update, and a scalar is only ever replaced. A factor in
+ * and joined with commas (`totp`, `backup`, and `phone:<id>` for each phone, by Clerk's id for it, so a number Clerk gives
+ * a new id, as it is expected to for each one added, is a new factor: cutover row `auth-second-factor`). One string, not a list: Clerk deep-merges a metadata update, and a scalar is only ever replaced. A factor in
  * the account that the record lacks sets `at` anew; one the record has and the account no longer does is dropped from
  * the record and keeps `at`, so the same kind added again later is new again; an account with none clears the record.
  * The moment is the later of this server's clock and the account's `updatedAt` (Clerk's clock, which adding a factor is
  * expected to move: cutover row `auth-second-factor`), so a server clock behind Clerk's does not let through a session
  * Clerk made before the factor.
  *
- * Fail-closed: a session whose start cannot be read, that is not the account's own, a record that cannot be written, a
- * phone reserved for second factor with no id, and no session id at all, are all read as predating. Never run against a
+ * Fail-closed: a session whose start cannot be read, that is not the account's own, a factor just seen whose record
+ * cannot be written, a phone reserved for second factor with no usable id, and no session id at all, are all read as
+ * predating. Never run against a
  * real Clerk instance (cutover row `auth-second-factor`). What it cannot see is set down in `docs/decision-log.md`
  * (2026-12-17): a factor removed and the same kind added again with no read of SSSB's between (an authenticator app
  * replaced, backup codes renewed), and a sign-in that asks the thief for no password.

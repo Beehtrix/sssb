@@ -61,7 +61,7 @@ import { assertClerkKeylessClosed } from './clerk-keyless'
  * costs a render at most two calls (more only for a person in over 100 orgs) and `listMyOrgs` adds none. For a person
  * with a second factor, the session's start (`sessions.getSession`) is a third, made once per session on each server,
  * since it never changes, and their factors are written to the account's private metadata when one is added or removed
- * (./second-factors-seen.ts). Every other
+ * (./second-factors-seen.ts, which also keeps, per server, a minute's back-off after a failed read or write). Every other
  * call (a team's members, another person's account or standing, an invitation) is made each time it is asked. Nothing
  * else outlives the request: a role change, a
  * removal from an org or a ban shows on the next one (a banned account is read as no one, though its session token
@@ -265,8 +265,9 @@ const secondFactorsSeenDeps: SecondFactorsSeenDeps = {
     now: () => Date.now(),
     async writeSeen(userId, seen) {
         const client = await guardedClient()
-        // Merged into the private metadata (Clerk deep-merges it), and `null` removes the key. Every value in the record is
-        // a scalar (`storedSeen`), so a merge into a record already there replaces each, leaving nothing of the old one.
+        // Merged into the private metadata (Clerk deep-merges it, and `null` removes the key: @clerk/backend's
+        // `updateUserMetadata`). Both values in the record are scalars (`storedSeen`), so a merge into a record already
+        // there replaces both.
         await client.users.updateUserMetadata(userId, {
             privateMetadata: { [SECOND_FACTORS_SEEN_KEY]: storedSeen(seen) },
         })

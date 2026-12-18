@@ -35,7 +35,7 @@ export class ForbiddenError extends Error {
  * and tries again. `enrol` is true for a person with no authenticator app (nothing set up, or a phone alone, which a
  * step-up cannot ask for), who has nothing to prove one with: they set one up first. `signInAgain` is true for a session
  * that began before a second factor now on the person's account was added (`AuthUser.sessionPredatesSecondFactor`), which no code
- * gets past: they sign in again first. A `ForbiddenError`, so a route
+ * gets past: they sign in again first (`enrol` is then false, whatever they have set up). A `ForbiddenError`, so a route
  * mapper that knows only that one still answers 403; a mapper that names it answers
  * `{ error: 'second-factor-step-up', maxAgeMinutes, enrol, signInAgain? }` (`signInAgain` only when true), which the
  * kit's `useSecondFactorStepUp` reads.
