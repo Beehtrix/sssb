@@ -422,8 +422,8 @@ export function configuredAuth(
     const fixedRestricted = fixed ? isRestricted(undefined, fixed.role) : false
     /**
      * Where a credential's, a member list's or team management's org slug is read (safeinsights/sssb#802): in the tenant
-     * the caller names (`OrgTenant`), and under a single tenancy only ever in the configured one, so naming another names
-     * no row (null). With no tenant named, a single tenancy reads the configured tenant, and a multi tenancy every
+     * the caller names (`OrgTenant`), and under a single tenancy only ever in the configured one: another tenant named by
+     * slug gives no scope (null), and one named by id matches no row. With no tenant named, a single tenancy reads the configured tenant, and a multi tenancy every
      * tenant, where the binding check then needs the slug to be held by one row only.
      */
     const scopeOf = (tenant: OrgTenant | undefined): RowScope | null => {

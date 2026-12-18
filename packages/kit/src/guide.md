@@ -87,7 +87,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `revokeInvite`, `updateOrgName`) names the tenant as its last argument, or as `tenant` in its input (`OrgTenant`,
   `@sssb/kit/ports/auth`): `auth.listMembers(user.orgSlug, { tenantSlug: user.tenantSlug })`, or `{ tenantId }` where
   the code has the id. Named by its slug alone, a slug two tenants hold names no team: no members, no standing,
-  nothing to manage. A job's and an inbound-email handler's `ctx.auth` names their own tenant for them.
+  nothing to manage. A job's and an inbound-email handler's `ctx.auth` names their own tenant where the handler names none.
 - A job kind's completion notifies its team's admins, whoever runs it and whatever it ends as. A routine kind, one a
   schedule runs every hour, says otherwise in the seam's optional `jobNotify` export in `src/app-config/jobs.ts`:
   `export const jobNotify: Partial<Record<AppJobKind, JobNotify>> = { 'sweep-items': 'failure' }`, with `JobNotify` from

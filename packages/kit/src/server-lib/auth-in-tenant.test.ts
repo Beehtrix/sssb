@@ -12,6 +12,9 @@ function port() {
         revokeInvite: vi.fn(async () => null),
         updateOrgName: vi.fn(async () => {}),
         getCurrentUser: vi.fn(async () => null),
+        self(this: unknown) {
+            return this
+        },
         // As the fake adapter's: it reads the user through `this`.
         async requireUser(this: AuthPort) {
             return (await this.getCurrentUser()) ?? { id: 'nobody' }
@@ -62,5 +65,7 @@ describe('authInTenant', () => {
         expect(await scoped.requireUser()).toEqual({ id: 'nobody' })
         expect(auth.getCurrentUser).toHaveBeenCalledOnce()
         expect('refusal' in scoped).toBe(false)
+        // Called as the port itself, never as the view.
+        expect((scoped as unknown as { self: () => unknown }).self()).toBe(auth)
     })
 })

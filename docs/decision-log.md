@@ -17019,8 +17019,8 @@ slug two tenants held named no row, so that team had no members, no standing for
   alone; under a single tenancy only in the configured one, so another named tenant has no row. With none, the port
   reads every tenant as before, so a twin slug still fails closed.
     - Optional rather than required: required, every adopter's `auth.listMembers(user.orgSlug)` stops compiling, for a
-      case only a multi tenancy with a twin slug reaches. The guide's rule says to pass it, and every caller in the kit
-      and the showcase does.
+      case only a multi tenancy with a twin slug reaches. The guide's rule says to pass it, and every caller in the kit's
+      runtime code and the showcase does.
     - Both a slug and an id, because the callers hold one or the other: a session its `tenantSlug`, a job, an inbound
       email and the team handlers' scope a `tenantId`. The id is matched against the binding row's `tenant_id`, which the
       read already returns, so it costs no query.
@@ -17033,11 +17033,11 @@ slug two tenants held named no row, so that team had no members, no standing for
   every port method would change shape; with an optional parameter none does, and the view only fills it in.
 - **`OrgIdentity` carries its row's `tenantId`**, so `abilityActorFromCredential` reads the standing in the org's
   tenant. An identity a test casts from a bare `{ id, slug }` names none and is read by slug alone.
-- **Under a fixed org source** a tenant named by slug other than the configured one has no standing in `getMember`; a
-  tenant named by id is not checked there, since that path reads no row.
+- **Under a fixed org source** a tenant other than the configured one has no standing in `getMember`. One named by slug
+  is refused with no read; one named by id is refused when the home org's row, read in both, is not there.
 - **The provider's own limit stays:** only one of two twin rows can be bound, since a provider organization stands for
   at most one row (0026's unique `provider_org_id`) and the provider holds one organization per slug. The other
-  tenant's team is unbound and has no members, which the proof shows (`intake-twin-slug.test.ts`). No database change.
+  tenant's team is unbound and has no members, which the proof shows (`packages/kit/src/adapters/twin-org-slug.test.ts`). No database change.
 
 ## One every-tenant query, and a cross-tenant org lookup by slug (2026-12-17, `fix/multi-tenant-slugs`)
 
@@ -17046,8 +17046,8 @@ safeinsights/sssb#120.
 - **`allTenantIds` (`@sssb/kit/db/tenant-lookup`) is the one every-tenant query.** It moved from
   `packages/kit/src/db/personal-data-replay.ts`, where the erasure log's replay already used it, and replaced the inline
   `selectFrom('tenants')` in the scheduled tick's drains (jobs, schedules, webhook deliveries, personal-data requests)
-  and both job runners' sweeps: seven copies, not the issue's two. It reads in id order, which the drains did not ask
-  for and do not mind (they rotate or shuffle), and calls `db.ready()` first, which the runners' sweeps did not; a
+  and both job runners' sweeps: six copies, not the issue's two. It reads in id order, which no caller relies on (the
+  drains shuffle the tenants, and the sweeps shuffle them under a bound and walk them all without one), and calls `db.ready()` first, which the runners' sweeps did not; a
   failure there is still caught as "could not list tenants".
 - **`orgsForSlugInEveryTenant` (`@sssb/kit/db/org-lookup`) is the real-mode cross-tenant org lookup.** It returns each
   org holding the slug, in every tenant, as an `OrgIdentity` with its tenant's slug, for a caller with no tenant yet (a

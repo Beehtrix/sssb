@@ -7,7 +7,8 @@ import type { EmailMessage } from '../ports/email'
  * safeinsights/sssb#802: under a multi tenancy, a team whose slug another tenant also holds keeps its members. The
  * fixture's `depot` (tenant `harbor`) is bound to the simulated provider organization holding the slug; this file's
  * world gives `lakeside` a `depot` of its own, which no provider organization can stand for (the provider names its
- * organizations one per slug). Every path goes through the configured auth port, as a deployment's does, with no stand-in:
+ * organizations one per slug). Every path goes through the configured auth port over the simulated provider, as a simulated world's does (the
+ * mocked registry hands over the world's own database and port, and only the digest's copy is stubbed):
  * inbound mail to the fixture's real `support` handler (`ctx.auth.listMembers(ctx.orgSlug)`), a credential's standing
  * (`abilityActorFromCredential`), team management (`renameTeam`) and a job handler's `ctx.auth` (the digest).
  */

@@ -282,7 +282,7 @@ export interface AuthPort {
     /**
      * The members and pending invitations of `orgSlug`, read in `tenant` (`OrgTenant`): pass it wherever the caller
      * knows it (a session's `{ tenantSlug: user.tenantSlug }`, a job's `{ tenantId }`). A job's and an inbound
-     * handler's `ctx.auth` passes their own tenant for them.
+     * handler's `ctx.auth` passes their own tenant where the handler names none.
      */
     listMembers(orgSlug: string, tenant?: OrgTenant): Promise<Membership[]>
     /**
@@ -301,8 +301,8 @@ export interface AuthPort {
     createInvite(invite: InviteInput): Promise<CreatedInvite>
     // ---- Team management (safeinsights/sssb#123) ----
     // None of these authorizes anything: the route that calls one has decided it may (`@sssb/kit/server-lib/team-handlers`
-    // authorizes on `Membership` and `Org`, after reading the target). Each acts on `orgSlug` alone, which the route takes
-    // from the session's active org, never from the request. SSSB's configured port (never the adapters alone) checks the
+    // authorizes on `Membership` and `Org`, after reading the target). Each acts on `orgSlug` in the input's `tenant`, both of which
+    // the route takes from the session's active org, never from the request. SSSB's configured port (never the adapters alone) checks the
     // org is bound to its provider organization (in the input's `tenant`, `OrgTenant`: without one, under a multi tenancy,
     // a slug two tenants share is no bound org), refuses
     // each but the rename under a fixed org source (there are no memberships to manage), and refuses a change that would
