@@ -1,6 +1,5 @@
 import * as notificationsSeam from '@sssb/app-config/notifications'
 import {
-    appNotificationCopy,
     appNotificationKinds,
     type AppNotificationKind,
     type AppNotificationPayloadMap,
@@ -18,7 +17,8 @@ import { DEFAULT_LOCALE, type Locale, LOCALES } from './locale'
  * FRAMEWORK/APP LINE (ADR-0012): the framework owns the channels + the enabled-channel resolver + its
  * OWN kinds (org.invited, job.completed); app kinds register through the seam (appNotificationKinds),
  * composed below like the migration registry. notificationCopy delegates unknown (app) kinds to
- * appNotificationCopy. An adopter adds kinds by editing src/app-config/notifications.ts.
+ * appNotificationCopy, which an app exports once it registers a kind (safeinsights/sssb#115). An adopter adds kinds by
+ * editing src/app-config/notifications.ts.
  */
 
 /** The channels a notification can fan out to. in_app = a `notifications` row (the header bell);
@@ -314,6 +314,45 @@ export interface NotificationCopy {
     namespace?: string
 }
 
+/**
+ * An app's copy for its own kinds: the notifications seam's `appNotificationCopy`, the same shape `notificationCopy`
+ * returns, without the namespace (`notificationCopy` stamps it).
+ */
+export type AppNotificationCopy = (
+    kind: AppNotificationKind,
+    payload: AppNotificationPayloadMap[AppNotificationKind],
+) => NotificationCopy
+
+/**
+ * What the notifications seam must export about copy (safeinsights/sssb#115): an app that registers a kind exports
+ * `appNotificationCopy`, and an app that registers none may leave it out, so an empty registration is the whole off
+ * switch, as every other seam module's is. Assigning the seam to it is the compile-time check: an app with kinds and no
+ * copy fails to build here, naming the missing export, and one whose copy does not take its kinds and payloads fails on
+ * its type. `appNotificationKinds` is in it so the type is never one with only optional properties, which TypeScript
+ * refuses to assign a module to.
+ */
+type NotificationsSeamCopy = [AppNotificationKind] extends [never]
+    ? {
+          readonly appNotificationKinds: readonly AppNotificationKind[]
+          readonly appNotificationCopy?: AppNotificationCopy
+      }
+    : {
+          readonly appNotificationKinds: readonly AppNotificationKind[]
+          readonly appNotificationCopy: AppNotificationCopy
+      }
+
+const seamCopy: NotificationsSeamCopy = notificationsSeam
+
+/**
+ * The app's copy function, or undefined where the seam leaves it out (an app with no kinds). Read behind an `in` guard,
+ * as `notificationEmailHtml` is: a test's mock of the seam that leaves the export out throws on a plain read of it.
+ */
+function appCopy(): AppNotificationCopy | undefined {
+    if (!('appNotificationCopy' in notificationsSeam)) return undefined
+    const copy: unknown = seamCopy.appNotificationCopy
+    return typeof copy === 'function' ? (copy as AppNotificationCopy) : undefined
+}
+
 /** Where a FRAMEWORK kind's copy lives — the framework catalog's own namespace. */
 export const FRAMEWORK_NOTIFICATION_NAMESPACE = 'notifications'
 
@@ -497,7 +536,16 @@ function copyKeys(kind: NotificationKind, payload: NotificationPayload): Notific
                 values: { expiresAt: p.expiresAt },
             }
         }
-        default:
-            return appNotificationCopy(kind, payload as AppNotificationPayloadMap[AppNotificationKind])
+        default: {
+            // Unreachable for an app whose seam type-checks (`NotificationsSeamCopy`); an untyped seam that registers a
+            // kind and no copy is told which export it lacks.
+            const copy = appCopy()
+            if (copy === undefined) {
+                throw new Error(
+                    `SSSB notifications: the kind "${kind}" has no copy: the notifications seam registers it, so it must export appNotificationCopy`,
+                )
+            }
+            return copy(kind, payload as AppNotificationPayloadMap[AppNotificationKind])
+        }
     }
 }

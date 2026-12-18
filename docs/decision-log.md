@@ -16970,3 +16970,30 @@ refused an org…`, once per tenant or id, at most 100 of each per process; only
 - **For the release PR into `main`:** no PR on the branch ran the release rehearsal, since each one's base was
   `int-p2-noise`. The `release-dry-run` jobs on that PR are its first rehearsal of 0.30.0. They are not required
   checks, so read them before approving.
+
+## An app with no notification kinds exports no copy function (2026-12-17, `fix/optional-notification-copy`)
+
+safeinsights/sssb#115. `appNotificationCopy` was the one seam export an empty registration still had to write: the
+framework imported it by name and called it from `copyKeys`'s `default:`, so the starter carried a function whose
+parameters were both `never`. The 2026-11-18 entry deferred this half because a named import has no "absent" form a
+type checker accepts.
+
+- **Read through the namespace, required by a type.** `core/notifications.ts` no longer imports the copy by name: it
+  reads it from the seam's namespace behind an `in` guard (as `notificationEmailHtml` is read, so a test's mock without
+  it does not throw), and assigns the namespace to `NotificationsSeamCopy`, which makes the export optional when
+  `AppNotificationKind` is `never` and required, typed `AppNotificationCopy`, otherwise. Seen to fail: with the
+  fixture's copy renamed away, `tsc -p packages/kit/tsconfig.strict.json` reports `Property 'appNotificationCopy' is
+missing … but required` at the assignment. The type carries `appNotificationKinds` too, since TypeScript refuses to
+  assign a module to a type whose properties are all optional.
+    - Rejected: a default copy the framework falls back to for an app kind with none (the issue's first sketch). It
+      would let an app with kinds forget its copy and render raw keys, which the conformance suite's
+      `notification-copy` check would then be the only thing to catch.
+    - Rejected: dropping the type check and relying on the runtime error alone. A forgotten copy should fail the build,
+      as the named import made it fail before.
+- **The runtime guard stays.** A seam no type checker saw that registers a kind and no copy throws, naming the kind and
+  the export, when the kind's copy is asked for.
+- **The starter** drops the function and its comment's "rough edge"; its header says the copy comes with the first kind.
+  `sssb remove-items`' diffs do not touch the file, and its prose names nothing of this repository's.
+- **Changeset:** Kind `scaffold`, Action `optional`, a `patch` naming `@sssb/kit` and `@sssb/create` (the plugin's
+  `/sssb:new-notification-kind` changed, which ships through the generator's pin). An existing app's placeholder still
+  type-checks: a function of `never` parameters is assignable to `AppNotificationCopy` when the app has no kinds.
