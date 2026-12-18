@@ -22,13 +22,19 @@ import { E2E_BUILD } from './budgets'
  *
  * Only on a production build (`E2E_BUILD=1`): `next dev` refuses a second server for the same app directory whatever
  * the port ("Another next dev server is already running", safeinsights/sssb#113), so under it there is one worker.
+ *
+ * **A run may start past world 0** (`E2E_FIRST_WORLD=<k>`, safeinsights/sssb#113): its workers then take worlds `k` to
+ * `k + E2E_WORKERS - 1`, and the config starts no server at all, because the parallel runner (`scripts/e2e-parallel.ts`)
+ * has started one for each of those worlds, over a build it made once. That is what lets two Playwright runs (the
+ * `chromium` project and the `destructive` one) go at the same time without sharing a world, a port or a moment when
+ * a server copies its static assets into the one standalone directory the others serve from.
  */
 
 /** The app's directory, whatever the working directory: this file is `<app>/tests/e2e/support/worlds.ts`. */
 const APP_DIR = path.resolve(__dirname, '../../..')
 
-/** At most this many workers: each checkout's band of worker ports is this wide. */
-const MAX_WORKERS = 8
+/** At most this many worlds (0 to 7): each checkout's band of worker ports is this wide. */
+export const MAX_WORLDS = 8
 
 /**
  * How many workers, and so how many worlds: `E2E_WORKERS` (1 when unset) on a production build, and always 1 on
@@ -36,11 +42,17 @@ const MAX_WORKERS = 8
  */
 export const E2E_WORKERS = workerCount(process.env['E2E_WORKERS'])
 
+/**
+ * The run's first world: `E2E_FIRST_WORLD` (0 when unset). Past 0 the run's servers are the parallel runner's, and
+ * the config starts none (`startsServers`).
+ */
+const E2E_FIRST_WORLD = firstWorld(process.env['E2E_FIRST_WORLD'])
+
 function workerCount(raw: string | undefined): number {
     if (raw === undefined || raw === '') return 1
     const n = Number(raw)
-    if (!Number.isInteger(n) || n < 1 || n > MAX_WORKERS) {
-        throw new Error(`E2E_WORKERS must be a whole number from 1 to ${MAX_WORKERS}, not "${raw}"`)
+    if (!Number.isInteger(n) || n < 1 || n > MAX_WORLDS) {
+        throw new Error(`E2E_WORKERS must be a whole number from 1 to ${MAX_WORLDS}, not "${raw}"`)
     }
     if (n > 1 && !E2E_BUILD) {
         throw new Error(
@@ -51,16 +63,41 @@ function workerCount(raw: string | undefined): number {
     return n
 }
 
-/** This process's world: Playwright's parallel index in a worker, 0 in the runner itself. */
-export function worldIndex(): number {
+function firstWorld(raw: string | undefined): number {
+    if (raw === undefined || raw === '') return 0
+    const first = Number(raw)
+    if (!Number.isInteger(first) || first < 0 || first + E2E_WORKERS > MAX_WORLDS) {
+        throw new Error(
+            `E2E_FIRST_WORLD must be a whole number from 0 to ${MAX_WORLDS - E2E_WORKERS} with E2E_WORKERS=${E2E_WORKERS} ` +
+                `(worlds ${MAX_WORLDS - 1} at most), not "${raw}"`,
+        )
+    }
+    if (first > 0 && !E2E_BUILD) {
+        throw new Error(
+            `E2E_FIRST_WORLD=${first} needs E2E_BUILD=1: its servers serve a production build (tests/e2e/support/worlds.ts)`,
+        )
+    }
+    return first
+}
+
+/** Playwright's parallel index: the worker's slot in this run, 0 in the runner itself. */
+function parallelIndex(): number {
     return Number(process.env['TEST_PARALLEL_INDEX'] ?? 0)
 }
 
+/** This process's world: the run's first world plus Playwright's parallel index in a worker, the first in the runner. */
+export function worldIndex(): number {
+    return E2E_FIRST_WORLD + parallelIndex()
+}
+
+/** Whether the config starts this run's servers: yes from world 0, and never past it, where the parallel runner has. */
+export const startsServers = E2E_FIRST_WORLD === 0
+
 // A worker past the last world (`--workers=4` on the command line with E2E_WORKERS unset, say) would drive a port no
 // server listens on, or one an earlier run left: refuse it here, in the worker, where the config is loaded again.
-if (worldIndex() >= E2E_WORKERS) {
+if (parallelIndex() >= E2E_WORKERS) {
     throw new Error(
-        `worker ${worldIndex()} has no world: this run has ${E2E_WORKERS}. Raise workers with E2E_WORKERS (and ` +
+        `worker ${parallelIndex()} has no world: this run has ${E2E_WORKERS}. Raise workers with E2E_WORKERS (and ` +
             'E2E_BUILD=1), not --workers, so each one gets a server of its own (tests/e2e/support/worlds.ts)',
     )
 }
@@ -83,7 +120,7 @@ export function worldPath(...segments: string[]): string {
 
 /**
  * The origin of world `index`'s server: `base` itself for world 0, and for the others a port in a band of
- * MAX_WORKERS ports derived from `base`'s port, so each checkout (whose app port `@sssb/tools/ports` already derives)
+ * MAX_WORLDS ports derived from `base`'s port, so each checkout (whose app port `@sssb/tools/ports` already derives)
  * has a band of its own: 10000 to 19999, clear of the app ports (3000-3599), contract Postgres (5439-5639), the custom
  * slots (20000-29999), Ladle (61000 and up) and the ports the OS hands out on its own (Linux from 32768, macOS from
  * 49152). The main checkout's 3000 and every derived 3200-3598 land on bands of their own: 14001 to 14007, and
@@ -92,15 +129,17 @@ export function worldPath(...segments: string[]): string {
 export function worldOrigin(base: string, index = worldIndex()): string {
     if (index === 0) return base
     const url = new URL(base)
-    url.port = String(10_000 + (Number(url.port) % 1250) * MAX_WORKERS + index)
+    url.port = String(10_000 + (Number(url.port) % 1250) * MAX_WORLDS + index)
     return url.origin
 }
 
 /**
  * The web servers of worlds 1 and up, for the config to list after its first: each serves the build the first one
  * made, from an emptied world. None is reused: a server left on the port by an earlier run would serve an older build.
+ * None at all for a run past world 0, whose servers the parallel runner started (`startsServers`).
  */
 export function workerServers(base: string, count = E2E_WORKERS) {
+    if (!startsServers) return []
     return Array.from({ length: count - 1 }, (_, i) => {
         const index = i + 1
         const origin = worldOrigin(base, index)
@@ -109,9 +148,14 @@ export function workerServers(base: string, count = E2E_WORKERS) {
             command: `node -e "require('node:fs').rmSync(process.env.APP_DATA_DIR, { recursive: true, force: true })" && pnpm run start:e2e`,
             url: origin,
             reuseExistingServer: false,
-            env: { DEV_TICK_SECONDS: '', PORT: new URL(origin).port, APP_DATA_DIR: worldRoot(index) },
+            env: worldServerEnv(base, index),
             // A start, not a build: the first server's command built it.
             timeout: 60_000,
         }
     })
+}
+
+/** What a server of world `index` (1 and up) is started with: its port and its world, and a scheduler left alone. */
+export function worldServerEnv(base: string, index: number): Record<string, string> {
+    return { DEV_TICK_SECONDS: '', PORT: new URL(worldOrigin(base, index)).port, APP_DATA_DIR: worldRoot(index) }
 }
