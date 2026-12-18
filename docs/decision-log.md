@@ -17538,6 +17538,7 @@ files; after: 47 clones, 778 of 101,145 (0.77%), 554 files.
 - **`SimulatedSecurityScreen` takes the screen's layout keys** (`headingId`, `embedded`, the parts), so the
   showcase's account page passes its heading's id as a literal from its server page, as it already did for the real
   screen; its page test pins both screens to `ACCOUNT_HEADING_ID`.
+
 ## SSSB's emails take the deployment's theme (2026-12-18, `fix/email-theme`)
 
 safeinsights/sssb#119, as rescoped on 2026-12-17: the invitation and notification emails, and the static demo's twins
