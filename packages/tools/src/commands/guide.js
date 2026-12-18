@@ -150,7 +150,8 @@ export async function run(args) {
                 rmSync(path.join(topicDir, name))
         for (const topic of topics) writeFileSync(path.join(topicDir, topic.name), stamp + topic.body.toString('utf8'))
     }
-    const also = topics.length > 0 ? ` and its ${topics.length} topics (${path.relative(process.cwd(), topicDir)}/)` : ''
+    const also =
+        topics.length > 0 ? ` and its ${topics.length} topics (${path.relative(process.cwd(), topicDir)}/)` : ''
     console.log(`sssb guide: wrote ${path.relative(process.cwd(), target)}${also} from @sssb/kit ${version}`)
     return 0
 }
