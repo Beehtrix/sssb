@@ -33,7 +33,7 @@
 //
 // DEPENDENCY-FREE: Node's own modules only, so SSSB's CI can run it from the source tree with nothing installed.
 import { spawnSync } from 'node:child_process'
-import { randomBytes } from 'node:crypto'
+import { randomInt } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 
@@ -61,7 +61,8 @@ const VALUE_SLOT = '{value}'
  */
 export function canaryCase() {
     const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789'
-    const tail = [...randomBytes(24)].map((byte) => alphabet[byte % alphabet.length]).join('')
+    // `randomInt` draws each character uniformly; a byte taken modulo 62 would favour the first eight.
+    const tail = Array.from({ length: 24 }, () => alphabet[randomInt(alphabet.length)]).join('')
     return {
         file: 'sssb-check-gitleaks/canary.ts',
         rule: 'stripe-access-token',
