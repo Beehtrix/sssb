@@ -10,6 +10,8 @@ import {
     notificationCopy,
 } from '../../core/notifications'
 import { BellIcon } from '../auth/auth-icons'
+import { touchTarget, type ControlSize } from '../control-size'
+import { useFrameControls } from '../frame-controls'
 import { formatWhen } from '../simulator/format-when'
 import { useDisplayTimeZone } from '../time-zone'
 
@@ -104,17 +106,23 @@ export function useNotificationFeed(refreshKey?: unknown): NotificationFeed {
  *
  * `hrefFor` lets the glue make an item a link (a notice that points at a screen): when it returns a string the
  * item's text is wrapped in an `<a href>`; the bell itself stays router-agnostic and does not navigate.
+ *
+ * `size` `'touch'` gives the bell's button a 44 px hit area, from the prop or the nearest `FrameControlsProvider`
+ * (`@sssb/kit/components/frame-controls`), the prop winning (safeinsights/sssb#604).
  */
 export function NotificationBell({
     items,
     unread,
     onOpen,
     hrefFor,
+    size,
 }: {
     items: NotificationItem[]
     unread: number
     onOpen: () => void
     hrefFor?: (item: NotificationItem) => string | null
+    /** `'touch'` for a 44 px button (`ControlSize`). */
+    size?: ControlSize | undefined
 }) {
     const t = useTranslations('notifications')
     // Root translator too: an APP-registered kind's copy lives in the app catalog, and the namespace to
@@ -122,6 +130,8 @@ export function NotificationBell({
     const tRoot = useTranslations()
     const locale = useLocale()
     const timeZone = useDisplayTimeZone()
+    const controls = useFrameControls()
+    const target = touchTarget(size ?? controls.size)
 
     return (
         <Menu position="bottom-end" width={360} onOpen={onOpen}>
@@ -129,7 +139,13 @@ export function NotificationBell({
                 <UnstyledButton
                     aria-label={t('bellLabel', { count: unread })}
                     data-testid="notification-bell"
-                    style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}
+                    style={{
+                        position: 'relative',
+                        display: 'inline-flex',
+                        alignItems: 'center',
+                        justifyContent: 'center',
+                        ...target,
+                    }}
                 >
                     <BellIcon />
                     {unread > 0 ? (
