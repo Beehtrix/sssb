@@ -1,5 +1,6 @@
 import { expect, test, type Page } from '@playwright/test'
 import { clickUserMenuItem } from '../page-frame'
+import { seedPeople } from '../people'
 
 /**
  * The claim this app exists to prove: an item written in one tenant is invisible from the other, through the
@@ -32,32 +33,32 @@ async function addItem(page: Page, title: string) {
 }
 
 test('an item created in one tenant is invisible from the other', async ({ page }) => {
-    const secret = `northwind-item-${Date.now()}`
+    const secret = `first-tenant-item-${Date.now()}`
 
-    // Nadia's home tenant is northwind.
-    await signInAs(page, 'person-owner')
-    await expect(page.getByTestId('active-tenant')).toHaveText('Northwind')
+    // The team admin's tenant.
+    await signInAs(page, seedPeople.teamAdmin.id)
+    await expect(page.getByTestId('active-tenant')).toHaveText(seedPeople.teamAdmin.tenantName)
     await addItem(page, secret)
 
     // Reload proves the row survived a round trip through Postgres rather than living in React state.
     await page.reload()
     await expect(page.getByTestId('items-list')).toContainText(secret)
 
-    // Cross to the other tenant: Wes must not see it, and his own view starts empty.
+    // Cross to the other tenant: the other tenant's admin must not see it, and their own view starts empty.
     await signOut(page)
-    await signInAs(page, 'person-other-tenant')
-    await expect(page.getByTestId('active-tenant')).toHaveText('Westgate')
+    await signInAs(page, seedPeople.otherTenantAdmin.id)
+    await expect(page.getByTestId('active-tenant')).toHaveText(seedPeople.otherTenantAdmin.tenantName)
     await expect(page.getByTestId('items-card')).toBeVisible()
     await expect(page.getByTestId('items-card')).not.toContainText(secret)
 
-    // ...and back again: Nadia's item is still there.
+    // ...and back again: the first item is still there.
     await signOut(page)
-    await signInAs(page, 'person-owner')
+    await signInAs(page, seedPeople.teamAdmin.id)
     await expect(page.getByTestId('items-list')).toContainText(secret)
 })
 
 test('the items list pages, and the endpoint refuses a cursor it cannot read', async ({ page }) => {
-    await signInAs(page, 'person-owner')
+    await signInAs(page, seedPeople.teamAdmin.id)
     await expect(page.getByTestId('items-card')).toBeVisible()
 
     // The default page is 20, so 22 more items guarantee the list is longer than one page whatever else this

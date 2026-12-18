@@ -1,6 +1,7 @@
 import path from 'node:path'
 import ts from 'typescript'
 import { describe, expect, test, vi } from 'vitest'
+import { tenants } from '@/seed'
 import { frameGlueProps } from './frame-glue-props'
 
 /**
@@ -21,7 +22,7 @@ vi.mock('@sssb/kit/adapters/real/user-menu', () => ({
     },
 }))
 
-const USER = { id: 'u1', name: 'Una One', email: 'una@example.test', tenantSlug: 'northwind', orgSlug: 'org-a' }
+const USER = { id: 'u1', name: 'Una One', email: 'una@example.test', tenantSlug: tenants[0]!.slug, orgSlug: 'org-a' }
 
 describe('frameGlueProps', () => {
     test("builds the frame's parts from the person, and leaves the menu to the frame in simulated mode", async () => {

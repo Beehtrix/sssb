@@ -62,7 +62,10 @@ Read this before touching team management, member roles, or anything that shows 
   rule: with neither, every actor is "Someone" and the actor filter is hidden. The list passes `authorizedByApp`
   itself.
 - An audit row is shown through `describeAuditEvent` (`@sssb/kit/core/audit`): label each of your audit verbs in your
-  catalog's `auditActions` namespace (`auditActions.<verb>`), as plain text, and name actors from
+  catalog's `auditActions` namespace (`auditActions.<verb>`), as plain text, in every locale, nested by its dots as
+  next-intl reads a key: `visit.created` is `{ "auditActions": { "visit": { "created": "logged a visit" } } }`, and a
+  key holding `"visit.created"` whole never resolves. The conformance suite's `audit-seam` check fails a verb of your
+  `AppAuditAction` (declared as a union of string literals) without that label. Name actors from
   `loadAuditActors(deps, user, { ids })` (`@sssb/kit/server-lib/audit-actors`), `ids` being the actors of the rows your
   server read for the team (at most 500), never ids a request sends. It authorizes the member list first, then names current members, former members of the team from the people directory (on the team's own rows only), and last the people of an `appPeople` reader of your own (your own table, by id). Under a fixed org source, which lists no members, pass `authorizedByApp: true` after your own authorization (Authorization): the directory, then your reader. `loadPeopleNames`
   (`@sssb/kit/server-lib/people-names`) names people by id the same way for any other screen. An operator acting on a team from the operator org is recorded only in the operator org, so that team's rows name them only if they are, or were, one of its members. Never look up an erased

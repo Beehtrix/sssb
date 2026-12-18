@@ -1,4 +1,5 @@
 import { expect, test } from '@playwright/test'
+import { seedPeople } from '../people'
 
 /**
  * The sign-in page's `returnTo` stays on this origin. A browser reads `/\host` as `//host` and drops a tab
@@ -10,7 +11,7 @@ const OFF_SITE = ['/\\evil.example', '/\t/evil.example', '//evil.example', 'http
 test('a returnTo that would leave the origin lands on the dashboard, signed in or not', async ({ page }) => {
     // Signed out: the picker signs in and goes to the page's normalised target.
     await page.goto(`/en/signin?returnTo=${encodeURIComponent(OFF_SITE[0]!)}`)
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     await page.waitForURL('**/en/dashboard')
 
     // Signed in: the page redirects at once.

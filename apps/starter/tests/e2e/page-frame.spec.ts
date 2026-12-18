@@ -7,6 +7,7 @@ import {
     expectTeamLink,
     openUserMenu,
 } from '../page-frame'
+import { seedPeople } from '../people'
 
 /** Waits until React has attached its handlers: the user menu opens only then, and a press earlier is the plain link's. */
 async function hydrated(page: Page) {
@@ -24,7 +25,7 @@ test('the page frame shows the product, the tenant, the nav and the user menu, a
     page,
 }) => {
     await page.goto('/en/signin')
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     await page.waitForURL('**/dashboard')
     await expectPageFrame(page)
     await expectTeamLink(page)
@@ -32,7 +33,7 @@ test('the page frame shows the product, the tenant, the nav and the user menu, a
 
 test('the security page, opened from the user menu, is inside the page frame', async ({ page }) => {
     await page.goto('/en/signin')
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     await page.waitForURL('**/dashboard')
     await clickUserMenuItem(page, 'menu-security')
     await page.waitForURL('**/en/security')
@@ -42,7 +43,7 @@ test('the security page, opened from the user menu, is inside the page frame', a
 
 test("the header's product name links to the dashboard, and Tab reaches it", async ({ page }) => {
     await page.goto('/en/signin')
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     await page.waitForURL('**/dashboard')
     await expectTeamLink(page)
     await hydrated(page)
@@ -60,7 +61,7 @@ test("the header's product name links to the dashboard, and Tab reaches it", asy
 
 test("the header's product name opens in a new tab with the modifier key, and the page stays", async ({ page }) => {
     await page.goto('/en/signin')
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     await page.waitForURL('**/dashboard')
     await page.goto('/en/org')
     await hydrated(page)

@@ -2,6 +2,7 @@ import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { clickUserMenuItem } from '../page-frame'
 import { TOTP_PERIOD_SECONDS, totpCode } from '@sssb/kit/testing/e2e'
+import { seedPeople } from '../people'
 
 /**
  * The same walk as the simulated app's security spec, from `file://`: set up an authenticator app, sign in with a code
@@ -10,7 +11,7 @@ import { TOTP_PERIOD_SECONDS, totpCode } from '@sssb/kit/testing/e2e'
  * code the person's app would give, which is how the sign-in's code is read without a phone.
  */
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
-const PERSON = 'person-owner'
+const PERSON = seedPeople.teamAdmin.id
 
 const codeField = (page: Page) => page.locator('[data-testid="second-factor-step"] input[name="code"]')
 
