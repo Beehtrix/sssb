@@ -11,6 +11,9 @@ const h = vi.hoisted(() => ({
     totpEnabled: undefined as unknown,
     backupCodeEnabled: undefined as unknown,
     phoneNumbers: undefined as unknown,
+    privateMetadata: {} as Record<string, unknown>,
+    sessionCreatedAt: 0,
+    writes: [] as unknown[],
 }))
 
 const account = () => ({
@@ -23,10 +26,13 @@ const account = () => ({
     totpEnabled: h.totpEnabled,
     backupCodeEnabled: h.backupCodeEnabled,
     phoneNumbers: h.phoneNumbers,
+    id: 'user_1',
+    updatedAt: 0,
+    privateMetadata: h.privateMetadata,
 })
 
 vi.mock('@clerk/nextjs/server', () => ({
-    auth: async () => ({ userId: 'user_1' }),
+    auth: async () => ({ userId: 'user_1', sessionId: 'sess_1' }),
     currentUser: async () => account(),
     clerkClient: async () => ({
         organizations: {
@@ -41,6 +47,17 @@ vi.mock('@clerk/nextjs/server', () => ({
                 totalCount: 1,
             }),
             getUser: async () => account(),
+            updateUserMetadata: async (userId: string, update: { privateMetadata: Record<string, unknown> }) => {
+                h.writes.push([userId, update])
+                Object.assign(h.privateMetadata, update.privateMetadata)
+            },
+        },
+        sessions: {
+            getSession: async (sessionId: string) => ({
+                id: sessionId,
+                userId: 'user_1',
+                createdAt: h.sessionCreatedAt,
+            }),
         },
     }),
 }))
@@ -50,11 +67,15 @@ beforeEach(() => {
     h.totpEnabled = undefined
     h.backupCodeEnabled = undefined
     h.phoneNumbers = undefined
+    h.privateMetadata = {}
+    h.sessionCreatedAt = 0
+    h.writes = []
     vi.stubEnv('CLERK_SECRET_KEY', 'sk_test_1')
     vi.stubEnv('NEXT_PUBLIC_CLERK_KEYLESS_DISABLED', '1')
 })
-afterEach(() => {
+afterEach(async () => {
     vi.unstubAllEnvs()
+    ;(await import('./authenticator-seen')).forgetSessionStarts()
 })
 
 async function reads() {
@@ -121,5 +142,41 @@ describe('the Clerk adapter says which second factors the account has', () => {
         h.phoneNumbers = phoneNumbers
         h.backupCodeEnabled = true
         expect(await reads()).toEqual(both(NONE))
+    })
+})
+
+describe('the Clerk adapter says whether this session began before the authenticator app (safeinsights/sssb#806)', () => {
+    async function predates() {
+        const { realAuth, clerkIdentitySource } = await import('./auth')
+        return {
+            user: (await realAuth.getCurrentUser())?.sessionPredatesAuthenticator,
+            current: (await clerkIdentitySource.current())?.sessionPredatesAuthenticator,
+        }
+    }
+
+    it('says nothing for an account with no app, and writes nothing', async () => {
+        expect(await predates()).toEqual(both(undefined))
+        expect(h.writes).toEqual([])
+    })
+
+    it("records an app it sees for the first time in the account's private metadata, and refuses the session", async () => {
+        h.totpEnabled = true
+        h.sessionCreatedAt = Date.now() - 60_000
+        expect(await predates()).toEqual(both(true))
+        expect(h.writes).toEqual([['user_1', { privateMetadata: { sssbAuthenticatorSeenAt: expect.any(Number) } }]])
+    })
+
+    it('passes a session Clerk created after the recorded moment, on both reads', async () => {
+        h.totpEnabled = true
+        h.privateMetadata = { sssbAuthenticatorSeenAt: 1_000 }
+        h.sessionCreatedAt = 2_000
+        expect(await predates()).toEqual(both(false))
+        expect(h.writes).toEqual([])
+    })
+
+    it('clears the record once the app is gone', async () => {
+        h.privateMetadata = { sssbAuthenticatorSeenAt: 1_000 }
+        expect(await predates()).toEqual(both(undefined))
+        expect(h.writes).toEqual([['user_1', { privateMetadata: { sssbAuthenticatorSeenAt: null } }]])
     })
 })

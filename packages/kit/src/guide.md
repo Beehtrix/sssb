@@ -661,9 +661,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   the stricter choice: it asks every person on that route for a recent factor, the setting off included, and sends one
   with no authenticator app to set one up first. Nothing holds your own routes to it: SSSB's own helpers step up only
   team management (above) and personal data (below). Answer it
-  in `src/app/api/respond.ts` with 403 `{ error: 'second-factor-step-up', maxAgeMinutes, enrol }` (`enrol` is true for a
-  person with no authenticator app: nothing set up, or a phone alone, which a step-up cannot ask for), before the
-  `ForbiddenError` line, and make the call from the browser through
+  in `src/app/api/respond.ts` with 403 `{ error: 'second-factor-step-up', maxAgeMinutes, enrol, signInAgain? }` (`enrol`
+  is true for a person with no authenticator app: nothing set up, or a phone alone, which a step-up cannot ask for), before the
+  `ForbiddenError` line (SSSB's `mapPortError` does both), and make the call from the browser through
   `useSecondFactorStepUp` (`@sssb/kit/components/auth/second-factor-step-up`), which asks for a code on SSSB's own dialog
   and makes the call once more. Its client is the security page's: `useRealSecondFactorClient()` from
   `@sssb/kit/adapters/real/security-form` in real mode, `simulatedSecondFactorClient()` in simulated mode. Where the
@@ -675,6 +675,12 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `stepUpForPersonalData(user)` alone and a 204, after the same lookup and `authorize` as the download
   (`@sssb/kit/server-lib/personal-data-routes`), and let the browser navigate only after that 204, made through the
   hook's `run`.
+- A step-up refuses a session that began before the person's authenticator app was set up, however recent its code
+  (`signInAgain: true`; `AuthUser.sessionPredatesAuthenticator`): someone holding only a stolen session could have added
+  that app through the identity provider's own API. The dialog asks for no code then and tells the person to sign out
+  and sign in again. In real mode SSSB records when it first sees an app on the account, in the account's private
+  metadata under `sssbAuthenticatorSeenAt`, so every person signs in again once after setting one up, and once after
+  you upgrade, before a step-up passes. Leave that key alone in your own Clerk code.
 - Turning the setting on revokes no token minted before, and credentials with no session, personal tokens and inbound
   mail, are not covered by it or by the step-up.
 - An account with no factor set up is protected only once its owner sets one up: whoever holds its password can sign

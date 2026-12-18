@@ -16,7 +16,10 @@ const MAX_STEP_UP_MINUTES = 24 * 60
  * (Clerk's `fva`), so a bound of 10 admits a check made up to just under 11 minutes ago, and 0 one made this minute.
  *
  * It reads only the session (`AuthUser.sessionSecondFactor`, Clerk's `fva`), never what the person has set up alone, so
- * a fresh password is never a fresh second factor.
+ * a fresh password is never a fresh second factor. A session that began before the person's authenticator app was set
+ * up (`AuthUser.sessionPredatesAuthenticator`, safeinsights/sssb#806) gets the error with `signInAgain`, however recent
+ * its code: someone holding only a stolen session could have added that app through the identity provider's own API,
+ * so the person signs in again, with their password, first.
  *
  * @throws Error (a programming error, a 500, never a 403) when `maxAgeMinutes` is not a whole number from 0 to 1440.
  */
@@ -26,9 +29,14 @@ export function requireRecentSecondFactor(user: AuthUser, { maxAgeMinutes }: { m
             `requireRecentSecondFactor: maxAgeMinutes must be a whole number from 0 to ${MAX_STEP_UP_MINUTES}, got ${String(maxAgeMinutes)}`,
         )
     }
-    if (hasSecondFactor(user) && passedSecondFactor(user, maxAgeMinutes)) return
     // `enrol` unless they hold what a step-up proves (`SecondFactorClient.verify`: an authenticator app, or its backup
     // codes): a person whose only factor is a phone cannot prove one there, so they are sent to set one up.
     const provable = user.secondFactor?.factors.includes('authenticator') === true
+    // Before the age: no code from that app counts for this session. Anything but `false` or absent is refused too.
+    const predates = user.sessionPredatesAuthenticator
+    if (provable && predates !== undefined && predates !== false) {
+        throw new SecondFactorStepUpError(maxAgeMinutes, false, true)
+    }
+    if (hasSecondFactor(user) && passedSecondFactor(user, maxAgeMinutes)) return
     throw new SecondFactorStepUpError(maxAgeMinutes, !provable)
 }

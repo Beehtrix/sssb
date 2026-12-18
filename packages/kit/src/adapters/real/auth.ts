@@ -32,6 +32,7 @@ import {
     type ProviderAccounts,
     type ProviderIdentitySource,
 } from '../configured-auth'
+import { AUTHENTICATOR_SEEN_KEY, sessionPredatesAuthenticator, type AuthenticatorSeenDeps } from './authenticator-seen'
 import { assertClerkKeylessClosed } from './clerk-keyless'
 
 /**
@@ -52,8 +53,12 @@ import { assertClerkKeylessClosed } from './clerk-keyless'
  * verified the token; the person's account (`currentUser()`) and their memberships
  * (`users.getOrganizationMembershipList`, a page per 100 orgs) are Backend API calls. Each is read at most once per
  * server render (`requestReads`), however many layouts, pages and components ask, so reading the signed-in person
- * costs a render at most two calls (more only for a person in over 100 orgs) and `listMyOrgs` adds none. Every other
- * call (a team's members, another person's account or standing, an invitation) is made each time it is asked. Nothing outlives the request: a role change, a
+ * costs a render at most two calls (more only for a person in over 100 orgs) and `listMyOrgs` adds none. For a person
+ * with an authenticator app, the session's start (`sessions.getSession`) is a third, made once per session on each
+ * server, since it never changes (./authenticator-seen.ts), and the moment the app was first seen is written to the
+ * account's private metadata once after it is set up and once after it is removed. Every other
+ * call (a team's members, another person's account or standing, an invitation) is made each time it is asked. Nothing
+ * else outlives the request: a role change, a
  * removal from an org or a ban shows on the next one (a banned account is read as no one, though its session token
  * still verifies until it lapses). A route handler is not a render, and reads on each call.
  */
@@ -207,6 +212,8 @@ type UserMembership = Awaited<
 interface PersonReads {
     user?: Promise<ClerkUser>
     memberships?: Promise<UserMembership[]>
+    /** `AuthUser.sessionPredatesAuthenticator`, as a spread: once per request, so a render records the app once. */
+    authenticator?: Promise<{ sessionPredatesAuthenticator?: boolean }>
 }
 
 /**
@@ -246,6 +253,35 @@ function once<K extends keyof PersonReads>(
 /** The signed-in person's Clerk account, once per request. */
 function signedInAccount(userId: string): Promise<ClerkUser> {
     return once(userId, 'user', () => currentUser())
+}
+
+/** What ./authenticator-seen.ts asks of Clerk: the account's private metadata, and a session's start. */
+const authenticatorSeenDeps: AuthenticatorSeenDeps = {
+    now: () => Date.now(),
+    async writeSeenAt(userId, seenAt) {
+        const client = await guardedClient()
+        // Merged into the private metadata (Clerk deep-merges it), and `null` removes the key.
+        await client.users.updateUserMetadata(userId, { privateMetadata: { [AUTHENTICATOR_SEEN_KEY]: seenAt } })
+    },
+    async readSession(sessionId) {
+        const client = await guardedClient()
+        return client.sessions.getSession(sessionId)
+    },
+    warn: (message) => console.warn(message),
+}
+
+/**
+ * Whether this session began before the account's authenticator app was first seen (`AuthUser.sessionPredatesAuthenticator`,
+ * safeinsights/sssb#806), as a spread, once per request: left out for an account with no app.
+ */
+function authenticatorFreshness(
+    user: NonNullable<ClerkUser>,
+    sessionId: string | null | undefined,
+): Promise<{ sessionPredatesAuthenticator?: boolean }> {
+    return once(user.id, 'authenticator', async () => {
+        const predates = await sessionPredatesAuthenticator(user, sessionId, authenticatorSeenDeps)
+        return predates === undefined ? {} : { sessionPredatesAuthenticator: predates }
+    })
 }
 
 /** Every org membership of the signed-in person, once per request. */
@@ -492,7 +528,7 @@ const clerkAccountMethods = () => accountMethods(clerkAccounts, authSettings())
 
 export const realAuth: AuthPort = {
     async getCurrentUser(): Promise<AuthUser | null> {
-        const { userId, factorVerificationAge } = await sessionAuth()
+        const { userId, sessionId, factorVerificationAge } = await sessionAuth()
         if (!userId) return null
         // Both reads at once, each shared with the rest of the request.
         const [user, memberships] = await Promise.all([signedInAccount(userId), myMemberships(userId)])
@@ -501,6 +537,7 @@ export const realAuth: AuthPort = {
         if (!user || user.banned) return null
         const metadata = (user.publicMetadata ?? {}) as AppPublicMetadata
         const locale = localeFrom(metadata)
+        const freshness = await authenticatorFreshness(user, sessionId)
 
         // Resolve the active org membership: the remembered currentOrgSlug if still a membership,
         // else the first one. Role comes from that membership (per-org), not the user object.
@@ -523,6 +560,7 @@ export const realAuth: AuthPort = {
             // Whether THIS session passed a second factor: the session token's `fva`, read locally, never what the
             // account has set up. Its `-1` (none in this session) and anything malformed leave it out.
             ...sessionSecondFactorOf(factorVerificationAge),
+            ...freshness,
             role,
             locale,
             ...timeZoneFrom(metadata),
@@ -805,10 +843,11 @@ export const realAuth: AuthPort = {
 export const clerkIdentitySource: ProviderIdentitySource = {
     accounts: clerkAccounts,
     async current() {
-        const { userId, factorVerificationAge } = await sessionAuth()
+        const { userId, sessionId, factorVerificationAge } = await sessionAuth()
         if (!userId) return null
         const user = await signedInAccount(userId)
         if (!user || user.banned) return null
+        const freshness = await authenticatorFreshness(user, sessionId)
         return {
             id: userId,
             name: user.fullName ?? user.primaryEmailAddress?.emailAddress ?? userId,
@@ -816,6 +855,7 @@ export const clerkIdentitySource: ProviderIdentitySource = {
             emailVerified: primaryEmailVerified(user),
             secondFactor: secondFactorOf(user),
             ...sessionSecondFactorOf(factorVerificationAge),
+            ...freshness,
             locale: localeFrom(user.publicMetadata),
             ...timeZoneFrom(user.publicMetadata),
             tenantClaim: tenantClaim(user.publicMetadata),

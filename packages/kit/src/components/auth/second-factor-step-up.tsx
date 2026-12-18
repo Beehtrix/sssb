@@ -12,13 +12,16 @@ const VERIFY_TIMEOUT_MS = 30_000
 /**
  * A step-up before a sensitive action, on SSSB's own screen (safeinsights/sssb#421). A route that needs a recent second
  * factor (`requireRecentSecondFactor`, `@sssb/kit/server-lib/second-factor`) answers 403 with
- * `{ error: 'second-factor-step-up', maxAgeMinutes, enrol? }`, once the app's route mapper names the error. `run(call)`
+ * `{ error: 'second-factor-step-up', maxAgeMinutes, enrol, signInAgain? }`, once the app's route mapper names the error. `run(call)`
  * makes the call, and on that answer:
  * - asks the person for a code over `client.verify()` (`SecondFactorClient`) in a dialog (`ConfirmIdentityStep`), and
  *   once it is taken makes the call ONCE more and answers with that second answer, whatever it is, so a server that still
  *   refuses is never looped on;
  * - with `enrol` (the person has no authenticator app: nothing set up, or a phone alone), shows a link to the security
  *   page (`securityHref`) instead, and answers with the 403;
+ * - with `signInAgain` (the session began before the person's authenticator app was set up, safeinsights/sssb#806),
+ *   asks for no code, which the server would refuse whatever it is, and says to sign out and sign in again, then
+ *   answers with the 403;
  * - on a cancel, a refusal it cannot get past, or a body it cannot read, answers with the 403 as it came.
  * Any other answer passes through untouched. Render `dialog` once in the component that calls `run`.
  *
@@ -33,6 +36,7 @@ export function useSecondFactorStepUp(
     const [view, setView] = useState<
         | null
         | { kind: 'enrol' }
+        | { kind: 'sign-in-again' }
         | { kind: 'failed' }
         | { kind: 'confirm'; challenge: Extract<SecondFactorChallenge<void>, { status: 'confirm' }> }
     >(null)
@@ -70,6 +74,8 @@ export function useSecondFactorStepUp(
             })
             if (asked.enrol) {
                 setView({ kind: 'enrol' })
+            } else if (asked.signInAgain) {
+                setView({ kind: 'sign-in-again' })
             } else {
                 let challenge: SecondFactorChallenge<void>
                 try {
@@ -152,6 +158,16 @@ export function useSecondFactorStepUp(
                     </Button>
                 </Stack>
             )}
+            {view?.kind === 'sign-in-again' && (
+                <Stack>
+                    <Text size="sm" data-testid="second-factor-step-up-sign-in-again">
+                        {t('stepUpSignInAgainLead')}
+                    </Text>
+                    <Button variant="subtle" onClick={cancel}>
+                        {t('stepUpClose')}
+                    </Button>
+                </Stack>
+            )}
             {view?.kind === 'failed' && (
                 <Stack>
                     <Text size="sm" role="alert" data-testid="second-factor-step-up-failed">
@@ -168,14 +184,14 @@ export function useSecondFactorStepUp(
     return { run, dialog }
 }
 
-/** The step-up a 403 asks for, from its body: `{ enrol }`, or null for any other answer. */
-export async function stepUpOf(response: Response): Promise<{ enrol: boolean } | null> {
+/** The step-up a 403 asks for, from its body: `{ enrol, signInAgain }`, or null for any other answer. */
+export async function stepUpOf(response: Response): Promise<{ enrol: boolean; signInAgain: boolean } | null> {
     if (response.status !== 403) return null
     const body: unknown = await response
         .clone()
         .json()
         .catch(() => null)
     if (typeof body !== 'object' || body === null) return null
-    const { error, enrol } = body as { error?: unknown; enrol?: unknown }
-    return error === 'second-factor-step-up' ? { enrol: enrol === true } : null
+    const { error, enrol, signInAgain } = body as { error?: unknown; enrol?: unknown; signInAgain?: unknown }
+    return error === 'second-factor-step-up' ? { enrol: enrol === true, signInAgain: signInAgain === true } : null
 }

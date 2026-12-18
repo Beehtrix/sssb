@@ -16970,3 +16970,48 @@ refused an org…`, once per tenant or id, at most 100 of each per process; only
 - **For the release PR into `main`:** no PR on the branch ran the release rehearsal, since each one's base was
   `int-p2-noise`. The `release-dry-run` jobs on that PR are its first rehearsal of 0.30.0. They are not required
   checks, so read them before approving.
+
+## A step-up refuses a session older than the person's authenticator app (2026-12-17, `fix/stale-session-step-up`)
+
+safeinsights/sssb#806: someone holding a stolen session of a person whose only factor is a phone could add their own
+authenticator app through Clerk's Frontend API (`createTOTP`, `verifyTOTP`), skipping SSSB's security page, and pass
+every step-up with codes from it. Whether Clerk's own reverification stops `createTOTP` on a stale session has not been
+observed (cutover row `auth-second-factor`). The maintainer decided on 2026-12-17 to build the guard hermetically and
+fail closed, without waiting for that observation.
+
+- **Where the moment is kept: the account's private metadata in Clerk** (`sssbAuthenticatorSeenAt`, milliseconds),
+  written by the real adapter when it reads an account with `totpEnabled` exactly `true` and no valid record, and
+  cleared when it reads one without an app. Only a server holding the secret key reads or writes it.
+    - Rejected: a table of SSSB's own, the issue's sketch. It needs a framework migration, a table keyed by a person
+      outside any tenant, a place in the erasure machinery and the contract proofs, for one timestamp that belongs with
+      the account it describes. The metadata goes when Clerk deletes the account; an erasure that keeps the account
+      keeps a timestamp of when an app was first seen, which is account security state like `totpEnabled` itself.
+- **What is compared: the session's start (`sessions.getSession`'s `createdAt`) against the moment**, strictly earlier
+  refused. The start never changes, so each server keeps it per session id (1000 at most), and a person with an app
+  costs one Backend API read per session per server, plus the first write.
+    - Rejected: the session token's first-factor age (`fva[0]`), which costs nothing. It is in whole minutes, so a
+      session signed in within a minute after the moment stays ambiguous, and a fail-closed reading of it could refuse
+      a person who signed in again promptly for that session's whole life.
+    - Rejected: listing the account's sessions when the app is first seen and refusing those. Exact, and no per-request
+      read, but it misses sessions in other states that later become active, and a long list has to be capped.
+- **The moment is the later of the server's clock and the account's `updatedAt`** (Clerk's clock, which setting up an
+  app moves), so a server whose clock is behind Clerk's lets through no session Clerk created before the app.
+- **Fail-closed everywhere it cannot tell:** a record it cannot write, no session id, a session it cannot read, one
+  owned by another account or with no start are all read as predating the app. A clear it cannot write is only a
+  warning: an account with no app has nothing for a step-up to accept, and the next read tries again.
+- **Only the step-up reads it.** A required second factor (`AUTH_SECOND_FACTOR`) still counts the session: refusing
+  there would hold the person who just set up an app to the security page in the very session they set it up from.
+- **The refusal is `SecondFactorStepUpError` with `signInAgain`**, answered 403 with `signInAgain: true` added to the
+  body (only when true, so every other answer is unchanged), and checked before the factor's age: no code gets such a
+  session past, so the dialog asks for none and says to sign out and sign in again.
+    - Rejected: a sign-out button or a link in the dialog. Signing out is the provider client's in real mode and a
+      route of the app's in simulated mode; the hook knows neither, and the sign-in page sends a signed-in person on to
+      where they were going.
+- **The cost, accepted:** every person signs in again once after setting up an app, and every person who already has
+  one once after the upgrade, before a step-up passes.
+- **The simulated adapter says nothing** (the field is absent, and passes): the Simulator's app is set up only by the
+  person on its own page, and there is no stolen session to model.
+- **Not seen, left with the cutover row:** an app replaced by another while `totpEnabled` stays `true` between two reads
+  (a second `createTOTP` on an account that has one, or a removal and an addition with no read of SSSB's between). Clerk's
+  backend gives no time or identity for the app, so nothing SSSB reads changes. The cutover row asks whether Clerk allows
+  the replacement at all.
