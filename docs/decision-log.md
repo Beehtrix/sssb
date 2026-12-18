@@ -16971,6 +16971,378 @@ refused an org…`, once per tenant or id, at most 100 of each per process; only
   `int-p2-noise`. The `release-dry-run` jobs on that PR are its first rehearsal of 0.30.0. They are not required
   checks, so read them before approving.
 
+## The replay after a restore keeps its progress between ticks (2026-12-17, `feat/erasure-replay-cursor`)
+
+safeinsights/sssb#401: a post-restore replay whose scan of a tenant's values took longer than one tick's window
+started again on every tick and never finished. Decided overnight, without the maintainer, under the backlog push's
+rule to decide and record.
+
+- **Progress in the database, in two framework tables (migration 0034).** `personal_data_replay_targets` holds each
+  stale entry read and verified, and `personal_data_replay_scans` holds the scan's position. The tables live in the
+  database, so a restore resets them, which is right: a restored database's scan starts again. Rejected:
+    - a side table of keyed hashes written as rows are written: every write path in every app would have to keep it, and
+      a restore rolls it back with the rows;
+    - moving the replay to the job runner: under the in-process runner it runs inside the same tick, and the CodeBuild
+      runner is optional;
+    - keeping the progress in storage: storage outlives a restore, so progress from before it would be resumed against
+      a different database.
+- **Sealed, not in the clear.** The scan's matches (the person's id and addresses) and its position are sealed with
+  AES-256-GCM, under a key derived from `ERASURE_LOG_KEY` and bound to the tenant and row, so the tables hold no more
+  in the clear than the log does. Rejected: storing the matches in the clear. A crash between an entry's replay and
+  its target's drop would leave the address of someone just erased, with nothing to remove it. Rejected: storing only
+  positions. A position in a table read by value is itself a value. Progress that does not open under the key is
+  deleted, and the scan starts again.
+- **The scan pages a table by its primary key when that key is `id` alone** (`family.idKeyedTables`, a catalog read in
+  the family's module). Every person column of the table is read in one pass, each page an index range. Any other
+  table is still read by value. Rejected: Kysely's introspector. It sees an `id` column, not whether it is a unique,
+  never-null key, and paging a non-unique or nullable `id` skips rows. The plan is cached per database port for the
+  process. A schema change under a warm server is seen at its restart. Until then two processes can disagree on the
+  plan and restart each other's scan. That costs time, never correctness, and only during a deploy that changes the
+  inventory's keys.
+- **A page holds at most 4,000 fields**, divided among the key and the read's columns, so a wide table cannot pass the
+  RDS Data API's 1 MB response.
+- **Among several tenants, preparing one gets the listing's share (`LISTING_SHARE`) of what is left of the window.**
+  The share covers reading its entries and advancing its scan. So a tenant whose scan takes hours never keeps the other
+  tenants' entries from running. A single tenant (an export run's replay included) gets the whole window. Accepted: the
+  share is taken from the time left, not from `drainFairly`'s own listing cut-off, so a tenant prepared late in a pass
+  can run to about three quarters of the window.
+- **The progress read locks the scan row** (round 2 of the review, a HIGH in round 1's fix). Unlocked, a concurrent
+  replay's new target could be read beside a scan still marked done, skip the scan, and be closed as "nothing matched".
+  A scan done for every target held, under the same plan, reads nothing more.
+- **Leftover progress is deleted when a tenant's log lists entries and none is stale.** That check rides in the same
+  transaction as the request states. Accepted: a tenant whose log lists nothing at all is not checked. SSSB never
+  deletes log objects, and checking every tenant on every tick would cost one transaction each.
+- **Accepted window: rows re-keyed behind the scan's position.** A scan spread over ticks reads no snapshot. A row naming
+  the person that is deleted and re-inserted under a lower id, or a reference moved into a row already read, while the
+  scan runs, is missed. Before, the window was one tick's, and that read had no snapshot either. Requiring a second
+  pass before "nothing matched" was rejected for now: it doubles the scan for the case a restore exists to catch, and
+  the pattern needs an app to rewrite a restored person's rows while the restore's replay runs.
+- **Not met: "within an hour" at a million rows and a thousand entries.** The replay finishes. On an idle laptop it took
+  34 one-second ticks (about 2.8 hours at the five-minute tick): 4 for the scan, and the rest for the entries at 34 a
+  tick, each reopened in about three transactions of its own. Under heavy load it took 221 (docs/build-notes.md,
+  2026-12-17). Batching the reopenings, capping a tick's fixed cost and
+  the other options are safeinsights/sssb#842. The scale proof in CI asserts that the replay finishes and that every
+  tick goes on from the last, not an hour.
+
+## The simulated world is bounded on a dev server's host and on a hosted demo (2026-12-17, `fix/simulator-route-bounds`)
+
+safeinsights/sssb#203. The Simulator's routes gate on the run mode, never a role, which is right on a developer's own
+`next dev` and stays so; what they lacked was a bound on who reaches them there, and on what a hosted demo's visitors
+can grow. Decided overnight without the maintainer, as the batch's brief allows.
+
+- **The DNS-rebinding guard sits in `withAuthProxy`, not only in the Simulator's host.** A rebound page could also sign
+  in through the dev sign-in route and read the showcase's own `webhook-secret`, `service-token` and `actors/*` routes,
+  and once signed in use every page and route as anyone. The proxy sees every `/api` route and every page without a dot in its path
+  (the guide already requires its matcher to), so one check covers them, an adopter's own simulated-only routes included. The host
+  (`simulatorApi`) asks too, so the Simulator stays guarded if an app's matcher misses it; nothing checks the matcher
+  yet (safeinsights/sssb#831). A spec in the showcase's e2e suite proves the wiring through Next.
+    - It asks on every simulated server but a demo build (`guardsLocalHosts`: a developer's `next dev`, and an e2e
+      build, which runs on a developer's machine as well as CI's and is only ever addressed at `localhost`). A hosted
+      demo is reached by its own public name, so a host rule there would only break it. Accepted: a demo build run on a
+      developer's machine (`DEMO_MODE=1 next dev`, `pnpm start:demo`) is not guarded either, since telling it from a
+      hosted one would need another switch; a rebound page can then drive that demo's world.
+    - Allowed: `localhost`, a name under it, and any IP address. An IP address cannot be rebound (a page served from it
+      is that address's), so a phone on the developer's network still reaches the dev server by the machine's LAN
+      address. Refused: every other name, a `.local` mDNS name and a tunnel's hostname included. Rejected for now: a
+      setting that lists more names, which nothing in the issue or the reference apps needs (safeinsights/sssb#830).
+    - The proxy must not load the registry, so `dev-host.ts` reads the demo switch itself; `dev-host.test.ts` holds its
+      reading to the registry's by their source, as `dev-server.test.ts` does for `isSimulatedDevServer`.
+- **On the same servers, a Simulator POST whose `Origin` names another host or port is refused** (403 `cross-origin`),
+  matched against `addressedOrigin` (new in `edge-headers.ts`, beside `addressedHost`, since the request-origin fence
+  keeps `Host` and `request.url` reads in that file). Not the scheme: behind a local TLS proxy the server's idea of it
+  is wrong, and a page on the other scheme of the same host and port is served by the same listener. It cannot stop
+  rebinding, whose `Origin` matches its `Host`, but holds where a browser sends no `Sec-Fetch-Site` (plain HTTP to a dev
+  server by its LAN address). Not on a hosted demo, whose `Host` a proxy in front may rewrite: there `Sec-Fetch-Site`
+  over HTTPS and the JSON rule hold. Not on the app's other routes, which need a session a rebound page no longer gets.
+- **Snapshots: a cap of 20 everywhere, and none saved or deleted on a hosted demo.** The cap is counted in the store,
+  inside the queue that runs saves one at a time, so two saves at once cannot both pass it; overwriting a kept name is
+  allowed at the cap. A hosted demo refuses saves (it has no use for them) and deletes (a visitor could remove the
+  snapshot a tour starts from). Rejected: refusing saves outside `isSimulatedDevServer`, which would also refuse CI's
+  e2e build; and a byte cap, which the count already bounds at twenty copies of one world. The showcase's e2e specs
+  delete the snapshots they save, since a local run shares the developer's world and its cap.
+- **A hosted demo takes at most 200 inbound messages from the Simulator** (409 `inbound-limit`), counted and stored one
+  call at a time so a burst cannot overshoot. Both reviews found `inbound/compose` the Simulator's other unbounded
+  write (each message up to about 100 KB, a row, a handler run and often a reply).
+- **What a visitor writes through the app is not bounded yet** (safeinsights/sssb#829): signed in as anyone through
+  `viewpoint`, they reach the app's uploads, invitations, analytics and jobs, and the showcase's `service-token` hands
+  any visitor a token that reaches its service routes' uploads. The issue's "cannot be made to fill its disk through
+  the Simulator" holds for the Simulator's own writes; the rest needs a byte budget for the whole world, which is
+  #829's design. A reset clears all of it meanwhile.
+- **A hosted demo still accepts the world-rewriting calls** (reset, restore, presets, flags, agreements, the clock,
+  `viewpoint`): its tours start from a reset, a restore or a preset, and a shared world where anyone is anyone is what
+  SECURITY.md already calls a demo deployment, whose exposure the `demo-url` cutover row records. Each reset or restore
+  closes the database for a moment; a visitor can stall the demo that way, which is accepted for a demo.
+- **The showcase's `webhook-secret` route 404s on a hosted demo** (`isDemoMode`), not outside `isSimulatedDevServer`
+  as the issue's comment suggested: CI's e2e build (`E2E_BUILD=1`) runs the spec that proves a build's job cannot be
+  completed with the shared secret. Nothing else simulated is served from a production build (the registry's guard
+  throws), so "not a demo build" is exactly "a dev server or the e2e build". The guide asks the same of an adopter's own
+  route that hands out such a secret. `service-token` and `actors/*` stay: they are the Actors tab's demonstration, and
+  what they hand out reaches only the demo's own service and job routes.
+- **The host never serves `ticker`, `webhook-secret`, `service-token` or `actors/builds`**, now pinned in
+  `simulator-api.test.ts` (the issue's second comment): a later edit to the host's routes that served one without the
+  route's own gates fails there.
+- **Reviews:** two Opus code rounds and one independent Fable security review. Round 1 and Fable agreed on the
+  guard's reach (then `next dev` only), the Origin check's weakness and the inbound write; round 2 found only lows, three
+  in round 1's fixes and one in the original work (`service-token`), which are fixed or recorded above.
+
+## An app with no notification kinds exports no copy function (2026-12-17, `fix/optional-notification-copy`)
+
+safeinsights/sssb#115. `appNotificationCopy` was the one seam export an empty registration still had to write: the
+framework imported it by name and called it from `copyKeys`'s `default:`, so the starter carried a function whose
+parameters were both `never`. The 2026-11-18 entry deferred this half because a named import has no "absent" form a
+type checker accepts.
+
+- **Read through the namespace, required by a type.** `core/notifications.ts` no longer imports the copy by name: it
+  reads it from the seam's namespace behind an `in` guard (as `notificationEmailHtml` is read, so a test's mock without
+  it does not throw), and assigns the namespace to `NotificationsSeamCopy`, which makes the export optional when
+  `AppNotificationKind` is `never` and required, typed `AppNotificationCopy`, otherwise. Seen to fail: with the
+  fixture's copy renamed away, `tsc -p packages/kit/tsconfig.strict.json` reports at the assignment that the property
+  `appNotificationCopy` is missing but required. The type carries `appNotificationKinds` too, since TypeScript refuses
+  to assign a module to a type whose properties are all optional.
+    - **Coverage of the kinds is checked on the parameter list as a tuple** (review round 1, Opus, LOW): assigning the
+      copy to `AppNotificationCopy` compares parameters bivariantly where an adopter compiles the kit with
+      `strictFunctionTypes` off (allowed beside `strict`), so a copy for fewer kinds than the seam registers passed,
+      where the named import's direct call had refused it under every option. `NotificationsSeamCopyCoversKinds` asks
+      that `[AppNotificationKind, AppNotificationPayloadMap[AppNotificationKind]]` extend the copy's `Parameters`, which
+      tuple assignability checks one way. Seen to fail: with the fixture given a second kind and a copy typed for the
+      first only, `tsc -p packages/kit/tsconfig.strict.json --strictFunctionTypes false` reports the copy, naming the
+      rule in the error. The review also compiled the seam under `exactOptionalPropertyTypes` off,
+      `verbatimModuleSyntax` and `isolatedModules`, with `export const`, a re-export under the name, and a generic copy,
+      all as expected.
+    - Rejected: a default copy the framework falls back to for an app kind with none (the issue's first sketch). It
+      would let an app with kinds forget its copy and render raw keys, which the conformance suite's
+      `notification-copy` check would then be the only thing to catch.
+    - Rejected: dropping the type check and relying on the runtime error alone. A forgotten copy should fail the build,
+      as the named import made it fail before.
+- **The runtime guard stays.** A seam no type checker saw that registers a kind and no copy throws, naming the kind and
+  the export, when the kind's copy is asked for.
+- **The starter** drops the function and its comment's "rough edge"; its header says the copy comes with the first kind.
+  `sssb remove-items`' diffs do not touch the file, and its prose names nothing of this repository's.
+- **Changeset:** Kind `scaffold`, Action `optional`, a `patch` naming `@sssb/kit` and `@sssb/create` (the plugin's
+  `/sssb:new-notification-kind` changed, which ships through the generator's pin). An existing app's placeholder still
+  type-checks: a function of `never` parameters is assignable to `AppNotificationCopy` when the app has no kinds.
+
+## A step-up refuses a session older than a second factor on the account (2026-12-17, `fix/stale-session-step-up`)
+
+safeinsights/sssb#806: someone holding a stolen session of a person whose only factor is a phone could add their own
+authenticator app through Clerk's Frontend API (`createTOTP`, `verifyTOTP`), skipping SSSB's security page, and pass
+every step-up with codes from it. Whether Clerk's own reverification stops that on a stale session has not been observed
+(cutover row `auth-second-factor`). The maintainer decided on 2026-12-17 to build the guard hermetically and fail
+closed, without waiting for that observation.
+
+- **Every second factor, not only the app.** The first build watched `totpEnabled` alone. The review's first round pointed
+  out the same thief adding their own phone, reserving it for second factor and passing the session's check by text: the
+  session token's `fva` says how long ago a factor was passed, not which. So the record is the set of factors Clerk
+  reports (`totp`, `backup`, and `phone:<id>` for each number reserved for second factor, by Clerk's id for it), and a
+  step-up refuses a predating session whatever its factors, a phone-only one included.
+- **Where it is kept: the account's private metadata in Clerk**, `sssbSecondFactorsSeen: { at, factors }`, written by
+  the real adapter when it reads an account whose factors are not the record's. A factor the record lacks sets `at` to
+  now; one the record has and the account no longer does is dropped and keeps `at`, so the same kind added later is new
+  again; no factor at all clears the record. `factors` is one comma-joined string, since Clerk deep-merges a metadata
+  update and a list might be merged into the old one. Only a server holding the secret key reads or writes it.
+    - Rejected: a table of SSSB's own, the issue's sketch. It needs a framework migration, a table keyed by a person
+      outside any tenant, a place in the erasure machinery and the contract proofs, for one record that belongs with the
+      account it describes. Clerk deletes it with the account; an erasure that keeps the account keeps it, as it keeps
+      `totpEnabled`.
+- **What is compared: the session's start (`sessions.getSession`'s `createdAt`) against `at`**, strictly earlier
+  refused. The start never changes, so each server keeps it per session id (1000 at most), and a person with a factor
+  costs one Backend API read per session per server, beside the membership read, plus the writes. A failed read or
+  write is tried again after a minute, refused meanwhile, so a call Clerk keeps refusing costs one a minute, not one a
+  request; concurrent requests make one write.
+    - Rejected: the session token's first-factor age (`fva[0]`), which costs nothing. It is in whole minutes, so a
+      session signed in within a minute after the moment stays ambiguous, and a fail-closed reading of it could refuse
+      a person who signed in again promptly for that session's whole life.
+    - Rejected: skipping the check where no second factor is required (`AUTH_SECOND_FACTOR` off). An app may call
+      `requireRecentSecondFactor` without that guard, which the guide offers as the stricter choice.
+- **The moment is the later of the server's clock and the account's `updatedAt`** (Clerk's clock, which adding a factor
+  is expected to move; the cutover row checks it), so a server whose clock is behind Clerk's lets through no session
+  Clerk created before the factor.
+- **Fail-closed everywhere it cannot tell:** a record it cannot write for a factor just seen, no session id, a session
+  it cannot read, one owned by another account or with no start, and a phone reserved for second factor with no usable
+  id are all read as predating. A clear it cannot write is only a warning: an account with no factor has nothing for a
+  step-up to take, and a later read tries again.
+- **Only the step-up reads it.** A required second factor (`AUTH_SECOND_FACTOR`) still counts the session: refusing
+  there would hold the person who just set up an app to the security page in the very session they set it up from.
+- **The refusal is `SecondFactorStepUpError` with `signInAgain`**, answered 403 with `signInAgain: true` added to the
+  body (only when true, so every other answer is unchanged), and checked before the check's age: no code gets such a
+  session past, so the dialog asks for none and says to sign out and sign in again.
+    - Rejected: a sign-out button or a link in the dialog. Signing out is the provider client's in real mode and a
+      route of the app's in simulated mode; the hook knows neither, and the sign-in page sends a signed-in person on to
+      where they were going.
+- **The cost, accepted:** every person signs in again once after adding a factor, and every person who already has one
+  once after the upgrade, before a step-up passes; that includes one whose first request after the upgrade is a fresh
+  sign-in, since the first sighting's moment is later than any session it sees.
+    - Rejected (round 1's suggestion): passing such a session when it passed a second factor at sign-in. A session made
+      before a thief added a factor may also have passed one at sign-in, with the person's own phone.
+- **The simulated adapter says nothing** (the field is absent, and passes): the Simulator's factors are set up only by
+  the person on its own page, and there is no stolen session to model.
+- **What it cannot see, left with the cutover row:**
+    - a factor removed and the same kind added again with no read of SSSB's between, so the record never drops it: an
+      authenticator app replaced (Clerk names no app), backup codes renewed, or an app removed elsewhere (another
+      product on a shared instance, Clerk's own pages) before a thief adds theirs. A phone added again is caught if Clerk gives
+      the number a new id, as it is expected to for each one it creates (the cutover row checks it). Clerk's
+      `user.updated` webhook may show every change; safeinsights/sssb#828 proposes reading it;
+    - a record written by a slow request after a concurrent clear, which a later read with no factor clears again;
+    - a "sign in again" that asks the thief for no password: if Clerk lets a stale session add a first factor (an
+      address of their own for an emailed code, a passkey, a linked account), they can sign in afresh with it and their
+      own second factor. The cutover row asks which of those Clerk's reverification stops.
+
+## The gitleaks allowlist names values and rules, never paths, and CI probes it (2026-12-17, `fix/gitleaks-allowlist`)
+
+safeinsights/sssb#817: under gitleaks 8.30.1 the three `.gitleaks.toml` entries that paired `paths` with `regexes`
+under `condition = "AND"` skipped every finding in their files (probed: a Stripe-shaped value that was not the
+allowlisted one passed in `audit.test.ts` and was reported elsewhere).
+
+- **Every entry is `targetRules` and `regexes` alone, each regex `^…$` around one literal value.** The values were read
+  from a full-history scan without the three entries (`gitleaks git --log-opts=--all`, 2,600 commits): five findings,
+  four values, two rules (`generic-api-key`, `stripe-access-token`). A value is now allowed anywhere, which is what an
+  entry kept for history needs (the files moved from `packages/keel/` to `packages/kit/`, and two no longer hold the
+  literal). Rejected: keeping `paths` and dropping `condition` (OR, the same hole), and a `regexTarget = "line"` regex
+  (it still came with the path).
+- **The probe is a script CI's `secret-scan` job runs** (`scripts/secret-scan-probe.mjs`, after the history scan, with
+  the binary that step checked), not only a unit test, because CI's unit jobs have no gitleaks and installing one there
+  would be a download in the unit run. It checks the config's shape and, for each allowlisted value, runs `gitleaks dir`
+  over the file it came from twice: the exact value must pass, and a near-miss (its last character changed) must be
+  reported by the same rule. `tests/tooling/gitleaks-allowlist.test.ts` runs the shape checks everywhere, and the
+  gitleaks cases where the version CI pins is on the PATH; it also runs the probe against the old entries and expects
+  each near-miss to go unreported, which is the gate seen to fail.
+- **The shape check reads the whole file and refuses what it does not read.** The branch's two reviews (Opus, and an
+  independent one on Fable) each built configs that widened the scan while a reader of `[[allowlists]]` tables alone
+  passed them: a `[[rules]]` table overriding a default rule or carrying an inline allowlist, `disabledRules` or `path`
+  under `[extend]`, and a header TOML reads as `allowlists` but the text does not (`[["allow\u006cists"]]`). Now the
+  file holds `[extend]` with `useDefault = true` and `[[allowlists]]` entries of `description`, `targetRules` and
+  `regexes`, each a one-line value, and nothing else. Every pair of a target rule and a literal needs its own probe
+  case, so `audit.test.ts`'s entry became one per rule. An entry that needs more (a `stopwords` list, a custom rule)
+  extends the script and its test in the same change.
+- **Two ways around any allowlist are closed in SSSB's own scan.** CI's scan passes `--ignore-gitleaks-allow`, so a
+  `gitleaks:allow` comment on a line skips nothing (the full history passes with it), and the probe refuses a
+  `.gitleaksignore` at the repository's root, which `gitleaks git` reads from the directory it runs in. The generated
+  workspace's scan passes `--ignore-gitleaks-allow` too (`create-generate.test.ts` holds its command equal to SSSB's);
+  it has no probe and no `.gitleaksignore` refusal, which is safeinsights/sssb#827.
+- **The probe has a control.** CI only ever hands it the good config, so a probe that could see no hole would pass
+  for ever: it also runs against the config plus an entry that skips every file, and fails unless that shows a hole for
+  every case. Its gitleaks half is tested against a stand-in binary as well (reporting nothing, everything, or writing
+  no report), so the unit jobs, which have no gitleaks, still cover it.
+- **No allowlisted value sits under a key a rule reads.** The probe first held its cases' values under `secret:`,
+  which `generic-api-key` reads, so the script's own commit was a finding (the second review round found it, by running
+  CI's range scan); the field is `allowed`, and the branch was rewritten before it was pushed.
+- **The probe judges the pull request's own config with the pull request's own script.** A change that weakens both
+  passes it; review of `.gitleaks.toml` and `scripts/secret-scan-probe.mjs` is the guard there, as for every other
+  gate in the repository.
+- **The generated `.gitleaks.toml`'s comment advised the AND shape**; it now shows a value-and-rule entry, with a
+  changeset for `@sssb/create` (Kind `scaffold`, Action `optional`) that also corrects v0.2.0-rc.2's advice to keep
+  keel's path-scoped entry.
+- **Not reported upstream.** Whether gitleaks means `condition` to be ignored for `paths` in a global allowlist was not
+  read in its source; only the behaviour was probed. Reporting it to the gitleaks project is left to the maintainer.
+
+## SSSB's notices carry the instant and name its day in the reader's zone (2026-12-17, `fix/notification-time-zone`)
+
+safeinsights/sssb#460. Since #454 the personal-data screens name a held erasure's end and a copy's expiry as a day in
+the display zone, while the notices about the same request carried the UTC day (`YYYY-MM-DD`), so west of UTC the two
+could name different days.
+
+- **The payload carries the instant; the copy formats it when it is shown** (the issue's open question). The bell is
+  read by its recipient, in a page that has already resolved their zone, so it formats there (`useDisplayTimeZone()`);
+  the server's email and SMS format at send time for the recipient. `notificationCopy` takes an optional reader,
+  `{ locale, timeZone }`, and a framework kind's day becomes `formatInstant(…, 'day')` in that zone, with its short name.
+  With no zone, or no reader, it names the UTC day, exactly as before. Rejected: formatting when the row is written,
+  which would freeze the zone of whoever the server resolved at that moment into a row its reader may read after
+  changing theirs, and could only be the server's guess for a person who chose their browser's zone.
+- **A notice stored before the change keeps its bare UTC day, shown as written.** Read as an instant it would be
+  midnight UTC, the day before anywhere west of it. No migration rewrites old rows: they keep the day they always said.
+- **The recipient's zone outside a request.** Their own zone where the fan-out's deps can say it (`resolveTimeZone`,
+  beside `resolveLocale`: the simulated world reads the person's profile), then the zone of the team the notice is in
+  (`organizations.time_zone`, read by the fan-out), then `DISPLAY_TIME_ZONE`. A person's `browser` names no zone
+  outside a browser and is passed over, as the server's request config passes it over. Real mode has no
+  `resolveTimeZone`, as it has no `resolveLocale`: the person's setting is on their identity provider account, which
+  the auth port reads only for the person's own session, and a lookup per recipient would be a provider call per
+  notice. The team's zone covers the common case; a per-recipient lookup for locale and zone together is safeinsights/sssb#825.
+  Each layer that cannot be read (the team's row, a malformed variable, the resolver throwing) is passed over with a
+  log line: a display setting never costs a notice its delivery. The zone is read only for a kind whose copy names a
+  day (`notificationNamesDay`), only when an email or SMS is due, and inside the deferred send: after the response in
+  real mode, inline in simulated mode, where `deferAfterResponse` runs its work at once.
+- **The copy is still made before the hand-off** (review round 1): made only inside the deferred send, a copy that
+  throws (an app's, for a payload it cannot read) failed a send nobody counts, and a member whose preferences left only
+  email counted as reached. The fan-out makes the zone-free copy first, as it did, and remakes a day-naming kind's copy
+  with the zone inside the send.
+- **The static demo** formats its emails and SMS in the demo's one zone (its URL's), which stands for every
+  recipient's there, as its screens do.
+- **App kinds are unchanged**: `appNotificationCopy` is handed its payload alone, and the seam's signature is not
+  widened here (the conformance suite's stand-in call and every app's two-parameter function stay as they are). Handing
+  the app's copy the reader is safeinsights/sssb#826.
+- **Changeset:** Kind and Action `none`, a `patch`: no adopter has to do anything, and the two payload fields' new shape
+  is named in it for an app that reads them.
+
+## A recurring app job is declared for every team, and the tick keeps its schedules (2026-12-17, `feat/job-schedule-upsert`)
+
+safeinsights/sssb#848. An adoption probe's agent built a nightly job the way `/sssb:new-job` said, a seed row in
+`jobSchedules`, and it would have run in `pnpm dev` and never in a deployment: nothing but the seeder wrote
+`job_schedules`, and a deployment has no seed.
+
+- **A seam declaration, kept by the tick.** The jobs seam's optional `teamSchedules`
+  (`Partial<Record<AppJobKind, ScheduleSpec>>`, the shape of `jobNotify` and `jobRetry`) names the kinds every team
+  runs. `reconcileTeamSchedules` gives each team of a tenant a schedule of each such kind it lacks. The tick's
+  per-tenant listing asks, in the listing's transaction, whether any (team, kind) pair is missing; only then does a
+  transaction of its own write them, bounded (at most 500 a tenant, 100 to a statement, within a second, and never
+  past the drain's deadline), so a failure there is logged and cannot take the listing or the tick with it (but the
+  database being unavailable, which stops the tick as before). The seeder calls it at boot. A team created later (an operator's SQL at cutover, an app's route) gets its schedules on the next tick. Rejected:
+  only an API an app calls when it creates a team, since in most deployments teams are made by an operator binding
+  rows, which no app code sees; and a hook in a team-creation path, for the same reason.
+- **One team's opt-in is `ensureTeamSchedule`**, which the reconcile uses too: it checks the spec, adds nothing beside a
+  schedule of the kind the team already has (whoever made it), and inserts under an id derived from the team and kind
+  (a version-8 UUID of a SHA-256), so two ticks, or a tick and a route, that race on one team insert one row and the
+  second does nothing (`ON CONFLICT (id) DO NOTHING`). Rejected: a unique index on `(org_id, kind)` (a migration, and
+  nothing stops an app keeping two schedules of one kind for a team, two cadences say, through its own code), and an
+  advisory lock (a second mechanism, where the derived id already serialises the inserts).
+- **No audit row for a created schedule,** as the seeder writes none: the declaration in code is the record, and the
+  firing is audited (`schedule.fired`) as before. A team's schedule is turned off with `enabled = false`; a deleted one
+  of a declared kind comes back on the next tick, which the guide says.
+- **The operator team gets them too.** A declaration means every team; a handler with nothing to do for a team does
+  nothing. A filter (`teams: 'customers'`) waits for an app that needs it.
+- **A conformance check, `job-schedules`,** fails a `teamSchedules` entry that is not an app kind or whose spec does not
+  parse, and an app kind that the seed alone schedules, naming both ways out. The reference app seeds `export-tickets`
+  for one desk only and opts out with that reason; showing `teamSchedules` and `ensureTeamSchedule` there is a
+  follow-up.
+- **The static demo** takes the same map as `useDemoWorld`'s `teamSchedules` (the jobs seam imports server handlers,
+  which the static bundle cannot carry), and seeds a schedule per seeded team and kind as the seeder does.
+- **Cost on the tick:** with no `teamSchedules`, nothing (no query). With one, one more read per tenant listed, inside
+  the listing's transaction (none of it indexed for the pair: `job_schedules` holds a few rows per team, and an index
+  is a migration, left for when a deployment shows the scan), and a write transaction only while a team lacks a
+  schedule; a tenant the tick's budget does not reach is reconciled on a later tick. A row under a pair's derived id
+  that no longer holds the pair (`app_user` may change a schedule's kind or team) would make the pair's insert conflict
+  forever, so such a pair takes a fresh id.
+- **Changeset:** Kind `seam`, Action `required`, a `minor`: the new check fails an app whose recurring kind exists only
+  in its seed, which is the bug it names.
+
+## The map of what CI runs is a doc held to the workflows (2026-12-17, `docs/ci-checks-map`)
+
+safeinsights/sssb#110: sessions took a local `pnpm verify` green for a CI green, then went red on a check `verify`
+never runs, and CLAUDE.md named some of those checks without saying which job ran them.
+
+- **`docs/ci-checks.md`, linked from CLAUDE.md's `verify` paragraph and `docs/README.md`**, not a table inside
+  CLAUDE.md: the rows are long (what a job runs, its local command, whether `verify` covers it), and CLAUDE.md is read
+  every session. One row per job, under its workflow's heading, and the rule it supports above them: a local green is
+  evidence for the "yes" rows only. The e2e difference (`next dev` locally, a production build on CI) is stated beside
+  it.
+- **`tests/tooling/ci-checks-map.test.ts` holds it to `.github/workflows/checks.yml` and `app-checks.yml`, deny by
+  default.** Every command a job's steps run and every action they use is either named setup in the test (installs,
+  Playwright's browsers, git and the shell's own tools, the checkout, Node and cache actions, and
+  `.github/scripts/docs-only.sh`, which only decides whether a job skips) or named in the job's row, by a key the test
+  derives however the command is spelled (`pnpm -w`, `pnpm run`, `pnpm exec`, `npx`, `-F`/`--filter=`, `./`, a script
+  copied to `$RUNNER_TEMP`). It also fails a job with no row, a row for no job, a "yes" whose local command names no
+  root script or one `verify` does not run, a job that calls a workflow the map does not cover, and a workflow file
+  that is neither mapped nor named as one no pull request is judged on (`release.yml`, the issue-closing one). The first
+  version recognised a few command forms only, read no `uses:` step and skipped any reusable workflow; the review
+  showed a dozen spellings of a new check passing it. A second round found the same shape again (a command after `then`,
+  `do`, `{` or `!`; a `$(` inside double quotes; a pnpm script the root does not define; a key that a longer word in the
+  row contains; `git` allowed whole), so the remaining forms were swept as a class rather than by a third round: block
+  words are dropped from a command's front, `$(` is read inside double quotes, every `pnpm <word>` is a key, keys match
+  whole words, and git is allowed by plumbing subcommand only. Flags are not part of a key, by design: a row names what
+  runs, and `--only` or `--dry-run` changing under it is the review's to see. What each `sssb ci` command runs inside is described, not held: `create-generate.test.ts`
+  already reads it from `packages/tools/src/commands/ci.js` for the generated workspace's `verify`.
+- **Rejected:** generating the table from the workflows (the "local command" and "covered" columns are judgement the
+  workflow does not hold), and a doc-only change (a stale map is worse than none, as the issue says).
+
 ## The whole-branch review of `int-p2-security` (2026-12-17, `fix/p2-security-branch-review`)
 
 Four reviewers read the whole branch against `main` (data and security, auth and UI, infra and tooling on Fable; the
@@ -17013,3 +17385,1034 @@ release notes on Opus). None found a HIGH. What was fixed before the branch's ma
   rough edges), #837 (a package shipped as committed `dist/`, and `check-fences --packages`'s output), and a
   comment on #813 (another app's code reached by name or alias). The uncited AWS fact in `aurora-force-ssl` was
   checked against AWS's reference by the infra reviewer and holds, so it is left as it is.
+
+## The auth port reads an org slug in the caller's tenant (2026-12-17, `fix/multi-tenant-slugs`)
+
+safeinsights/sssb#802. Under a multi tenancy the configured auth port found an org's row by slug in every tenant, and a
+slug two tenants held named no row, so that team had no members, no standing for a credential and nothing to manage.
+
+- **The org-scoped methods take the tenant, optionally** (`OrgTenant`, `@sssb/kit/ports/auth`: `{ tenantSlug }` or
+  `{ tenantId }`): a last argument of `listMembers`, `getMember` and `updateOrgName`, and `tenant` in the inputs of
+  `createInvite`, `updateMemberRole`, `removeMember` and `revokeInvite`. The configured port reads the row in that tenant
+  alone; under a single tenancy only in the configured one, so another named tenant has no row. With none, the port
+  reads every tenant as before, so a twin slug still fails closed.
+    - Optional rather than required: required, every adopter's `auth.listMembers(user.orgSlug)` stops compiling, for a
+      case only a multi tenancy with a twin slug reaches. The guide's rule says to pass it, and every caller in the kit's
+      runtime code and the showcase does.
+    - Both a slug and an id, because the callers hold one or the other: a session its `tenantSlug`, a job, an inbound
+      email and the team handlers' scope a `tenantId`. The id is matched against the binding row's `tenant_id`, which the
+      read already returns, so it costs no query.
+    - The adapters (the fake, Clerk) ignore it: the identity provider names its organizations one per slug per instance,
+      so only the binding check has a tenant to read in.
+- **A job's and an inbound handler's `ctx.auth` is a tenant-scoped view** (`authInTenant`,
+  `packages/kit/src/server-lib/auth-in-tenant.ts`, not published), filling in the job's or the address's tenant where
+  the handler names none. So a handler written as the guide teaches (`ctx.auth.listMembers(ctx.orgSlug)`) is right
+  without a change. A tenant the handler names itself wins. The #211 entry rejected a view built inside intake because
+  every port method would change shape; with an optional parameter none does, and the view only fills it in.
+- **`OrgIdentity` carries its row's `tenantId`**, so `abilityActorFromCredential` reads the standing in the org's
+  tenant. An identity a test casts from a bare `{ id, slug }` names none and is read by slug alone.
+- **Under a fixed org source** a tenant other than the configured one has no standing in `getMember`. One named by slug
+  is refused with no read; one named by id is refused when the home org's row, read in both, is not there.
+- **The provider's own limit stays:** only one of two twin rows can be bound, since a provider organization stands for
+  at most one row (0026's unique `provider_org_id`) and the provider holds one organization per slug. The other
+  tenant's team is unbound and has no members, which the proof shows (`packages/kit/src/adapters/twin-org-slug.test.ts`). No database change.
+
+## One every-tenant query, and a cross-tenant org lookup by slug (2026-12-17, `fix/multi-tenant-slugs`)
+
+safeinsights/sssb#120.
+
+- **`allTenantIds` (`@sssb/kit/db/tenant-lookup`) is the one every-tenant query.** It moved from
+  `packages/kit/src/db/personal-data-replay.ts`, where the erasure log's replay already used it, and replaced the inline
+  `selectFrom('tenants')` in the scheduled tick's drains (jobs, schedules, webhook deliveries, personal-data requests)
+  and both job runners' sweeps: six copies, not the issue's two. It reads in id order, which no caller relies on (the
+  drains shuffle the tenants, and the sweeps shuffle them under a bound and walk them all without one), and calls `db.ready()` first, which the runners' sweeps did not; a
+  failure there is still caught as "could not list tenants".
+- **`orgsForSlugInEveryTenant` (`@sssb/kit/db/org-lookup`) is the real-mode cross-tenant org lookup.** It returns each
+  org holding the slug, in every tenant, as an `OrgIdentity` with its tenant's slug, for a caller with no tenant yet (a
+  service caller whose credential names a team by slug). Its doc comment says why a caller with no tenant may call it:
+  the `organizations` and `tenants` tables are readable across tenants, it returns only what names a team, and it
+  grants nothing. A slug two tenants hold is two rows, and the caller chooses by what its credential proves.
+    - Rejected: un-gating `listOrgsForWorld`. It lists every team of every tenant, which a caller that knows the slug
+      does not need, and its three callers are simulated-only screens.
+- **Checked against safeinsights/sssb#108:** a personal token carrying its tenant's slug needs neither function: it is
+  looked up in that tenant (`tenantIdForSlug`, then `orgIdentityForSlug`). The lookup is for a signed service caller
+  whose key names no tenant.
+
+## An invitation finishes for an existing account that has a second factor (2026-12-17, `feat/accept-invite-second-factor`)
+
+safeinsights/sssb#194: the real accept-invite form signed an existing account in with the invitation's ticket and
+treated every status but `complete` as its error, so an account with a second factor (`needs_second_factor`), or a
+browser Clerk did not know (`needs_client_trust`), ended there with the ticket spent.
+
+- **One module for the step, both forms.** Clerk's statuses, its factors and the `signIn.mfa` calls moved from the
+  sign-in form into `packages/kit/src/adapters/real/sign-in-second-factor.tsx` (`stepFor`, `AttemptSecondFactorStep`,
+  `succeeds`). Each form keeps what follows a code: the password form its held session and reset, the invite form its
+  redirect. The sign-in form's tests pass unchanged. A code that moves the attempt to a status no step can finish leaves
+  the step for the unsupported message, in both forms (round 1 of the review found the invite form asking again for a
+  spent code there).
+    - Rejected: one hook owning the whole flow, the issue's sketch. The two forms differ in everything around the step
+      (a password, a held session the password form offers to sign out, a ticket the invite form must never send
+      twice), so a hook would carry both forms' cases.
+- **The ticket is never sent again from the step.** The step works on the attempt the ticket opened; a wrong code and
+  a failed `finalize` stay on that attempt, and a `finalize` that fails after a code is tried again without verifying the
+  spent code.
+- **Back goes to the sign-in page** (`signInHref`, `/<locale>/signin` from `AcceptInvitationPage`), since the ticket is
+  spent; a session Clerk created for the attempt (a failed `finalize`) is signed out first. The step says "Go to sign
+  in" and that the code comes before joining the team (`auth.secondFactorBackInvitation`,
+  `auth.secondFactorLeadInvitation`).
+- **Whether the invitation counts as accepted when the step is abandoned** is Clerk's to decide; the cutover row
+  `auth-dev` asks it, and whether a later password sign-in joins the team.
+
+## `pnpm verify` runs every check of its group to the end (2026-12-17, `fix/verify-every-failure`)
+
+safeinsights/sssb#111: `verify`'s parallel group ran under concurrently's `--kill-others-on-fail`, so the first check
+to fail stopped the rest, and a session fixed one failure, ran `verify` again, and only then saw the next.
+
+- **Dropped the flag**, in this repository's root `verify` and in the one `@sssb/create` writes, over the issue's
+  other option (fail-fast by default with a `verify:all` mode). `verify` is a gate that sessions run and read as the
+  list of what is broken, and a second, opt-in script is the one nobody runs. Measured with concurrently 10.0.7: without
+  the flag, two commands that fail and one that passes all report, and the exit code is 1; with it, of two that fail,
+  the slower ends `exited with code SIGTERM` and its output never prints. A red run now waits for the slowest
+  check, which already sets the wall clock of a green one. The `&&` steps after the group keep stopping at the first
+  red: they are the expensive ones, and would run against a tree known to be broken.
+- **The cost: a check that hangs now holds the run open.** With the flag, another check's failure stopped it; now the
+  run waits until it is stopped (Ctrl-C locally, the job's timeout on CI), and `--group` holds back the other checks'
+  output until then. Accepted: a hang is rare and visible, a hidden second failure was neither.
+- **Found beside it:** `verifyGateProblems` refused `--success first` but not its short form, `-s first`, which also
+  lets a failed check pass; it refuses both now.
+- **Held by tests.** `tests/tooling/verify-script.test.ts` holds the root's `verify`; the generated one is held by
+  `verifyGateProblems` (`scripts/pack-and-consume/checks.mjs`), which now refuses concurrently's `--kill-others` in a
+  script `verify` reaches beside the forms that let a gate pass unrun, and which `create-generate.test.ts` and pack
+  and consume apply. Both were seen red with the flag put back.
+- **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
+  that did not run, or a check that ends `SIGTERM`, as unknown, not passed.
+
+## The per-app route glue moves into the kit (2026-12-18, `feat/kit-route-glue`)
+
+safeinsights/sssb#114: the showcase and the starter each carried a copy of eleven files (the session's four routes, the
+Simulator's catch-all, the sign-in, security and step-up glue, the static demo's entry and catalog): nine byte for
+byte, the catch-all differing in its comment and the security glue in one prop and its import. Every app a workspace adds with
+`sssb add-app` carries another set; the issue counted eleven jscpd clone pairs between the two apps. Measured before
+(2026-12-18, `pnpm jscpd` at `int-p2-backlog` e4bba353): 58 clones, 1,096 duplicated lines of 101,342 (1.08%), 567
+files; after: 47 clones, 778 of 101,145 (0.77%), 554 files.
+
+- **Promoted, one line each in the app:** the routes `switchTeamPOST` and `signOutPOST`
+  (`@sssb/kit/server-lib/session-handlers`), `devSignInPOST` and `acceptInvitePOST`
+  (`@sssb/kit/server-lib/simulated-session-handlers`), `simulatorGET` and `simulatorPOST`
+  (`@sssb/kit/server-lib/simulator-routes`); the client glue `SimulatedSignInPicker`, `SimulatedAccountRefused`,
+  `SimulatedSecurityScreen` and `useStepUp` (`@sssb/kit/components/auth/*`); and the static demo's
+  `StaticDemo` with `staticDemoMessages` (`@sssb/kit/demo-static/entry`), which the app renders with its own
+  `react-dom`: the kit declares no `react-dom`, and pack and consume refuses an import its manifest leaves out. Seven new published subpaths, no new internal module.
+- **Three server modules, not one.** The simulated handlers import the fake auth adapter statically (the
+  `acceptInvite` gate needs a value import kept under its name), so they sit apart from the two routes real mode
+  serves; the Simulator's pair keeps its own module so its route still loads `simulatorApi` only by `import()` after
+  the 404.
+- **The exemptions stay keyed by path, and the scan judges the kit's body against them.** No new policy: a route that
+  re-exports `switchTeamPOST` at `auth/org/route.ts` passes by `auth.setActiveOrg`, read in the kit's source, and the
+  same re-export at a path with no exemption is an ordinary mutation and fails (seen red with a probe route in the starter, and
+  with the kit's handler stripped of its gate). The fixture's `auth/*` and `simulator/[...path]` routes now re-export
+  the kit's handlers instead of using stand-ins, so the kit's own scan proves them with no app present, and the
+  stand-ins they no longer need (`acceptInvite`, `auth.setActiveOrg`, `auth.signOut`) are gone.
+- **The four session handlers take the kit's `withPortErrors`, not the app's.** None of them throws an error an app
+  maps itself (the showcase's `InvalidTransitionError`), so nothing an app's `respond.ts` added is lost. Each refuses
+  another method (405), as the kit's other handlers do. The Simulator's pair still hands the request to `simulatorApi`
+  after the 404, which runs the guard itself.
+- **Left in the apps, deliberately:** the pages and layouts (`[locale]/layout.tsx`, `(account)/layout.tsx`,
+  `accept-invite/page.tsx`, the sign-in and security pages). They hold what is the app's (its title, which
+  `@sssb/create` renames; its frame glue and seed; its `legal` links), so a kit copy would take as many parameters as
+  the page has lines; whether the page scan would admit a page re-exported from the kit was not tried. The
+  remaining cross-app clones are these pages and layouts, the frame glue, and the RLS migration preamble the docs tell
+  an adopter to copy.
+- **What this does not fix: a third app that is still the starter.** Measured 2026-12-18 with the starter's `src`
+  copied in as a third app: this repository's gate reads 2.40% (80 clones) and fails. In a generated workspace, whose
+  `.jscpd.json` reads only `apps/*/src`, two apps that are both the starter are 50.00% duplicated before this change and
+  after it (1,978 lines of 3,956 before, 1,672 of 3,344 after). That is jscpd being right, and `sssb add-app` already
+  says so and names the interim ignore entry. What this change removes is the part an app cannot make its own: once
+  each app's domain has diverged, the session routes, the sign-in, security and step-up glue and the static demo's entry
+  no longer count against it, since they are one line or gone. So safeinsights/sssb#114's trigger is answered for the glue; a third app
+  in this repository would be an app of its own, not a copy of the starter.
+- **The starter's `respond.ts` no longer re-exports `readJsonObject`.** The auth routes were its importers beside the
+  Items route, so once they were one line and `sssb remove-items` deleted the Items route, the re-export was dead and
+  the adoption probe's `knip` failed on it. The Items route imports it from `@sssb/kit/server-lib/route-respond`, as
+  `respond.ts`'s comment now says a route does, and `remove-items`' code patch was regenerated for that route.
+- **`SimulatedSecurityScreen` takes the screen's layout keys** (`headingId`, `embedded`, the parts), so the
+  showcase's account page passes its heading's id as a literal from its server page, as it already did for the real
+  screen; its page test pins both screens to `ACCOUNT_HEADING_ID`.
+
+## The parallel e2e runner: one build, both projects at once, a world per worker (2026-12-18, `feat/e2e-shard-runner`)
+
+safeinsights/sssb#113 asked for a local runner that shards the showcase's e2e across production-build servers, each
+with its own port and world. safeinsights/sssb#99 had since given each Playwright worker exactly that inside one run
+(`E2E_BUILD=1 E2E_WORKERS=<n>`, `apps/showcase/tests/e2e/support/worlds.ts`), so what was left was the part one run
+cannot do: the `chromium` and `destructive` projects still ran one after the other (they shared world 0), and each
+`playwright test` built the app again.
+
+- **`pnpm test:e2e:parallel`** (`apps/showcase/scripts/e2e-parallel.ts`) builds once, starts a server of that build for
+  each world the two runs use, one after another, each answering before the next starts, and then runs the two projects
+  as two Playwright runs at the same time, three workers for `chromium` and four for `destructive` by default (all seven
+  worlds of the checkout's band; the destructive project is the long pole). It fails if either run fails, and stops
+  every server it started. World 0 (the app's port and `.data`) is never used, so a `pnpm dev` left running is left
+  alone, and a port in the band that something holds is named before the build.
+- **`E2E_FIRST_WORLD=<k>`** tells a run where its worlds start; past 0 the config starts no server, because the runner
+  has. That is what makes the runner start the servers itself rather than each Playwright run starting its own:
+  every `sssb serve-standalone` copies the build's static assets into the one standalone directory all of them serve
+  from, and two runs starting servers on their own could copy while the other's servers already answer requests. Each
+  run has its own `--output` directory under `test-results-parallel/` (`chromium/`, `destructive/`), beside the
+  servers' logs, out of the way of a plain run's `test-results/`; a lock there keeps one runner per checkout.
+- **Not a new `sssb` command**: the worlds are the showcase's (`worlds.ts`), and an adopter's app has none (the app
+  guide keeps its `workers` at 1). **Not in `pnpm verify`**: local `test:e2e` stays on `next dev`, where routes compile
+  as they are hit and a reused server stays warm, and `verify`'s e2e step also runs the starter. Making the showcase's
+  `test:e2e` this runner is a one-line change once a maintainer prefers it.
+- **The `serve-standalone.js` comment** the issue asked to make true already was: since #99 it names the showcase's
+  `worlds.ts`, a server per worker over one build, which the runner reuses unchanged.
+- **Measured locally** (a 10-core machine shared with other agent sessions, so the load average is given; each run
+  `/usr/bin/time`, the whole command):
+
+    | run                                                    | load at start          | wall clock | result                               |
+    | ------------------------------------------------------ | ---------------------- | ---------- | ------------------------------------ |
+    | `pnpm test:e2e:parallel`, 3 + 3 workers                | 4                      | 151 s      | green (1 flaky)                      |
+    | `pnpm --filter showcase test:e2e` (`next dev`, serial) | 44, rising to over 300 | 2,646 s    | 3 failed, 2 flaky                    |
+    | `pnpm test:e2e:parallel`, 3 + 4 workers                | 339                    | 588 s      | 1 failed, 5 flaky                    |
+    | `pnpm test:e2e:parallel`, 3 + 4 workers                | 245                    | 338 s      | green (3 flaky)                      |
+    | `pnpm test:e2e:parallel`, 3 + 4 workers, after review  | 285                    | 307 s      | green (4 flaky)                      |
+    | the same, after merging `int-p2-backlog`               | 58                     | 201 s      | 1 failed (`auth-flows`, search tool) |
+    | the same, again                                        | 40                     | 153 s      | green (no flaky)                     |
+    | `pnpm --filter showcase test:e2e` (`next dev`, serial) | 25                     | 641 s      | green                                |
+
+    The load is `uptime`'s, read just before each run. At the same heavy load the runner took 307 to 588 s against the
+    serial suite's 2,646 s. At low load it took 153 s (load 40, its build warm: 12 s, against 50 s on the run before it)
+    against the serial suite's 641 s (load 25), about four times faster; the issue's older figure of about 230 s for the
+    serial suite was not reproduced on this machine. The failures under
+    load (`simulator-snapshots`' presets, `simulator-webhooks`, the tours) failed the same way on the serial `next dev`
+    run, so they are load-sensitive tests, not a world crossing; the `a11y` and `audit-list` flakes were seen only in
+    parallel runs under load, and passed on retry. `auth-flows`' search-tool test failed on both attempts once, in the
+    first run after the merge, and passed alone and in the next full run: filed as safeinsights/sssb#894.
+
+## The Simulator's LLM tab reads the fake adapter, not the `llm` port (2026-12-18, `feat/llm-fixtures-tab`)
+
+safeinsights/sssb#116 asked for a tab naming the fixture that answered the assistant's last call, the other fixtures,
+and the re-record command, and proposed pairing it with an `llm` port surface for "list recorded conversations".
+
+- **No port surface.** The fixtures and the catch store exist only in the fake adapter, so the readers are
+  simulated-mode exports of `packages/kit/src/adapters/fake/llm.ts` beside `listCaughtLlmRequests`:
+  `listLlmFixtures`, `listRecentLlmRequests` and `llmRecordCommand`. A method on `LlmPort` would oblige the real
+  adapter, and an app's own adapter for the port (ADR-0015), to answer a question only replay can.
+- **What answered is written on the caught request.** After the lookup the adapter writes the caught file again with
+  `answer` (file, entry, request or default match, failure, the recorded turns) or the lookup's error, so the request
+  is still caught before a lookup that throws. The answer holds the fixture's turns, never the live tool results the
+  replay interleaves: the tab shows what the fixture says, and the catch store keeps no world data it did not already
+  hold. The tab reads only the newest 20 caught files, however many a long dev session leaves (it still lists their
+  names).
+- **Shown by data.** The kit's server host cannot read an app's `params.ports.llm`, so the tab shows when the app has
+  a fixture file or a caught call, which the host asks on mount, on each expand, and on every expanded beat while
+  the tab is not shown. A tab wired only once data answers
+  would lose a remembered tab on every reload, so the panel takes `laterTabs`: ids kept across a reload before the
+  host wires them.
+- **The re-record command is the app's script or nothing.** The starter ships no `llm:record` (adopting-reference,
+  root scripts), so the tab names `pnpm llm:record` only where the app's `package.json` has it, and otherwise says the
+  showcase's recorder can be copied.
+- **Served on a hosted demo too.** There the `llm` route shows anyone the last 20 prompts, other visitors' questions
+  included, as the Mail tab and the audit trail already show the shared world's mail and actions: a hosted demo is one
+  world everyone drives, holding no real person's data. The recorded error names the fixture file relative to the app, never the
+  server's own path.
+- **A hand-edited fixture never breaks the panel.** The answer and the listing carry only well-formed turns (a string
+  `content` becomes a text block, anything else unknown is dropped), one odd entry costs only its own file's listing,
+  and a failed second write is swallowed: what answered is for the Simulator, never part of the call.
+- **A reset can race the second write, and that is accepted.** The second write checks the file is still there and
+  then renames a new one over it, so a reset or a restore that lands in the few milliseconds between can leave that
+  one call in the world it emptied. It is a call the person just made, in a development tool; locking the catch store
+  against resets would cost more than the stray row.
+- **No static demo twin** (the issue's other option). Its assistant replays the fixtures the app imports into its own
+  bundle (`@sssb/kit/demo-static/assistant-replay`): there is no catch store or fixture directory to read, and no
+  command to run from a browser. `docs/development-approach.md` says so.
+
+## The inbound webhook verifiers share one replay store, a framework table (2026-12-18, `feat/webhook-replay-store`)
+
+safeinsights/sssb#205: Mailgun's token guard and the Standard Webhooks claim kept their memory in the process, and a
+deployment runs the server on Lambda, where every concurrent execution environment has its own. So a captured signed
+request sent several times at once, inside its five minutes, ran its handler in each environment that received a copy.
+
+- **A framework table, not DynamoDB** (the maintainer's decision for this issue). Migration
+  `0035_webhook_replay_claims`: `key` (the SHA-256, in hex, of the verifier's claim key, held to that shape by a CHECK)
+  and `expires_at`. A claim is one statement, `INSERT … ON CONFLICT (key) DO UPDATE SET expires_at = excluded.expires_at
+WHERE expires_at < now() RETURNING key`, atomic on its own: a held key returns no row, a lapsed one is taken again.
+  A digest rather than the key, so a row is one size whatever a sender put in its id, and holds nothing a sender wrote.
+- **Not tenant-scoped, and not `app_user`'s: the owner writes it.** A webhook is verified before anything says which
+  tenant it is for, so no tenant transaction can make the claim, and the coverage check allows `app_user` a write only
+  under the tenant predicate. So `app_user` is granted nothing, PUBLIC is revoked, and the store writes through the raw
+  handle, the database owner the server connects as (in `SssbApp`, the one login that also migrates). Row-level
+  security is enabled with no policy, so a grant added later still shows `app_user` no row (and the coverage check
+  then fails it for want of FORCE, seen red). Rejected: **a SECURITY DEFINER function** `app_user` may execute, which
+  runs as the owner anyway and would add a framework definer to prove; and **an RLS exemption with a write**, which
+  `SECURITY.md` and the coverage check rule out for a table no tenant predicate can hold. This is the first write the
+  framework makes on the raw handle during a request; a deployment whose server connects as a role that does not own
+  the table refuses every inbound webhook with a 5xx, which the cutover row's live check would show.
+- **The store prunes itself**, on its first claim and every 64th after, deleting lapsed claims on the database's
+  clock; a prune that fails is logged, never thrown. Rejected: **a step of the scheduled tick**, the issue's proposal,
+  which would leave the table growing wherever nothing ticks and add a drain to a tick whose windows are already
+  budgeted to the second. A claim of a lapsed key takes it again anyway, so the prune changes no answer.
+- **Real mode claims in the database by default; simulated mode in the process**, as the issue proposed: one dev
+  server is one process, and the verifiers' unit tests need no database. A route may pass `databaseReplayStore(db)`
+  as `replayStore` in either mode. The default lives in an internal module (`service-auth/replay-claim.ts`) because it
+  reads the adapter registry, which loads `server-only`; the published store module
+  (`@sssb/kit/service-auth/replay-store`) does not, so the isolation proofs can load it in every app's conformance run.
+- **Mailgun gets a new async verifier, `verifyAndClaimMailgunWebhook`, and the synchronous one is deprecated, not
+  changed.** Making `verifyMailgunWebhook` async would have changed its return from `void` to a promise, and an
+  adopter's wrapper that calls it without `await` (it is a statement today) would then verify nothing: a failed
+  signature would reject a promise nobody reads. TypeScript does not flag that. So the old function keeps its
+  in-process guard and logs one warning in real mode, and the changeset shows the new call. The new one is not
+  `async` either, for the same reason (the security review's finding): it checks the signature and freshness before
+  it makes a promise, and throws there, so a call left unawaited still refuses an unsigned request and loses only the
+  claim. The cost (round 2): a `.catch` chained on the call never sees that throw, so its doc and the changeset say to
+  await it inside the `try` that answers the 401.
+- **Keys name their verifier** (`['mailgun', timestamp + token]`, `['standard-webhooks', senders, id, timestamp]`), so
+  the two verifiers sharing one table never share a key; the Standard Webhooks key was `[senders, id, timestamp]`
+  before, and claims are ephemeral, so the change is invisible. Mailgun's is the string Mailgun signed, not the token:
+  it signs `${timestamp}${token}` with no separator, and `verifyMailgunSignature` read the timestamp with `Number()`,
+  so a captured request whose token began `e0` passed again as `1700000000e0` with the token two characters shorter,
+  the same signature under another token (the security review's finding). The timestamp is now whole seconds in digits
+  alone, as Standard Webhooks' already was, which closes it for both Mailgun verifiers (a digit moved across the join
+  multiplies or divides the time by ten, far outside the window); the key on the signed string closes it for the shared
+  store even so. The deprecated verifier keeps its claims apart, keyed by the token, since `forgetMailgunToken` is
+  handed nothing else.
+- **The claim does not share the handler's transaction** (the issue's open question). It commits before the handler
+  runs, so a server that dies between the two leaves the message claimed until its window closes, and a resend of the
+  same signed request inside the window is refused. A Standard Webhooks retry is re-signed with a new timestamp, a new
+  key, so it passes; handlers stay idempotent on the message, as the guide requires. Joining the transaction would
+  need every handler to run inside one the verifier opens, which neither wrapper's handler does.
+- **A database that cannot answer refuses the request** with its own error, a 5xx, never a pass and never a 401, so
+  the sender retries later. The cost is one statement per inbound webhook, one Data API call on that transport (the
+  issue's third question): accepted, against a handler that writes rows of its own anyway.
+- **Proved on every engine.** `webhookReplayProofs` (in the framework's isolation proofs: pglite in each app's
+  conformance run, `pg` and the Data API in the contract suite, as a superuser and as a non-superuser owner) holds the
+  grants, that a request transaction can neither read nor write the table, that two stores built apart over one
+  database share their claims (one of two at once wins, a release frees, a lapse is taken again, a fresh store prunes),
+  and the CHECK. `replay-store.test.ts` runs two server instances, each its own module graph, over one database, for
+  both verifiers. Seen red: a grant of INSERT to `app_user` (the coverage check refuses it, for want of FORCE, before
+  the proofs run), a claim that reclaims a held key (`webhookReplayProofs`), and the timestamp read with `Number()`
+  again (`webhook-hmac.test.ts` and `mailgun.test.ts`, each with its re-split case).
+
+## The active locale set is the app's, chosen from the locales SSSB ships (2026-12-18, `feat/locale-seam`)
+
+safeinsights/sssb#118: `LOCALES` and `DEFAULT_LOCALE` were a literal `['en', 'es']` and `'en'` in
+`packages/kit/src/core/locale.ts`, so an app could not serve fewer languages, or another default, without editing the
+framework.
+
+- **The identity seam carries it, as two optional exports** (`locales`, `defaultLocale` in `src/app-config/identity.ts`),
+  read through the module's namespace, asked with `in` first as the theme's `themeTokens` is
+  (`packages/kit/src/seam-theme-tokens.ts`), so a test's mock of the seam without them still loads. Not a new seam module: a required module
+  would fail every existing app's build on upgrade, and an app that is content with `en` and `es` should write
+  nothing. Not the messages seam, whose module loads catalogs by a template import: `core/locale` is in client
+  bundles (the Simulator panel, the static demo's shell), and the identity seam already is, through the theme.
+  Not `config/params.ts`: which languages an app serves is code (its catalogs), not a deployment parameter.
+- **The set is chosen from the locales SSSB ships copy in (`SUPPORTED_LOCALES`), never beyond them.** The issue's
+  first open question, what the framework's screens say in a locale the app adds, is answered by not allowing one yet:
+  a third language means adding SSSB's own catalog for it first. Letting an app supply the framework's namespaces for
+  a language of its own is a larger change (the `i18n-partition` check, the framework catalog loader, the email and
+  data-copy renderers), filed as safeinsights/sssb#883 rather than guessed at here.
+- **`Locale` stays the union of the supported locales**, the issue's second question. Deriving it from the seam would
+  narrow it per app and break every framework module that names a catalog by its locale (`{ en, es }` objects); the
+  runtime set, `LOCALES`, is what narrows, and `isLocale` is the check against it. `LOCALES` is typed
+  `readonly [Locale, ...Locale[]]`, non-empty for next-intl's routing.
+- **Checked when the module loads, not by a conformance check.** An empty set, a repeated or unsupported locale, or a
+  default outside the set throws from `core/locale` with a message naming the export, so every build, page and test
+  of a misconfigured app fails at once; `resolveLocaleSet` holds the invariants, and its tests are the framework's
+  check of the seam's shape.
+- **What reads the set.** Routing, both auth adapters (a person's stored or seeded locale the app does not serve reads as
+  the default), notifications, the Simulator's viewpoint and preset-load routes, a person's copy of their data (its catalog, README and link), and the conformance suite's catalog
+  checks, which now read only the catalogs of the served locales (the composed parity check compares each served
+  locale with the default; the framework's own en/es parity stays). `ProfileScreen` hides its language field whenever
+  it is handed fewer than two locales, and the Simulator panel its language switch when `LOCALES` has one.
+- **Both apps register `['en', 'es']` with `en` explicitly**, so the generated app shows where the setting lives.
+
+## SSSB's emails take the deployment's theme (2026-12-18, `fix/email-theme`)
+
+safeinsights/sssb#119, as rescoped on 2026-12-17: the invitation and notification emails, and the static demo's twins
+of them, drew their button in a fixed `#4c6ef5` (Mantine's indigo at shade 6) with a 6px radius, so a change to an
+app's `config/theme.ts` never reached email.
+
+- **The deployment's theme, never a tenant's.** The button takes `getTenantTheme()` with no tenant, the theme a
+  signed-out page renders: the deployment's tokens, else the first seeded tenant's, else SSSB's. Rejected: the
+  recipient's tenant's theme. The invitee has no account and lands on a signed-out page, which shows exactly this; the
+  notification fan-out knows only a tenant id, and would need a lookup inside every deferred send; and the static
+  demo already themes itself as no tenant. A deployment with per-tenant themes sends every tenant the deployment's
+  button, which a later change can revisit if one asks.
+- **Only the button.** The brief names the brand color and radius; the button is the one branded element. The page's
+  gray, the white card's 8px corners and the font stay SSSB's, and the digest email, which has no button, is unchanged.
+  An app that wants its own look registers `notificationEmailHtml`, which already replaces the notification email's
+  HTML.
+- **Computed once, in `packages/kit/src/email/brand.ts` (internal).** `emailBrandFor(theme)` merges the theme over
+  Mantine's defaults, as the provider does, and reads the fill (the primary colour at the light scheme's primary shade,
+  a virtual colour through its light palette), the text (black where `autoContrast` makes a light fill black, as
+  Mantine's filled button does, else the theme's white) and the radius as pixels: mail clients do not resolve
+  `calc(... var(--mantine-scale))`. A radius it cannot read as a length (an app's own CSS variable) falls back to
+  Mantine's `md`, 8px; a length is scaled by the theme's `scale`, as Mantine scales it, and a percentage or an `em`
+  length is kept as written. A fill a mail client could not read (an `oklch()` or a CSS variable in the app's own
+  palette) is SSSB's indigo at shade 8 instead, with white text, and an unreadable `white` or `black` is replaced by
+  `#fff` or `#000`, so the label never sits white on a background the client dropped. The templates call
+  `emailBrand()` themselves rather than taking a prop, so their published props (`@sssb/kit/email/templates/*`) are
+  unchanged and no caller can forget to pass it; `emailBrand()` keeps its last result while the seam's `themeTokens`
+  and `themeOverride` are the same objects, since building the theme takes milliseconds and a fan-out sends one email
+  per admin.
+- **Accepted from the review:** the templates, and so `@sssb/kit/server-lib/notify` and `invite`, now load
+  `@sssb/kit/theme` and with it the seed's `tenants` and the identity seam when imported. A unit test of an app's that
+  mocks `@sssb/app-config/seed` without `tenants` and reaches one of them now fails to import; the seam is an app's in
+  every build, and the static demo and the layouts already load both.
+- **Not followed: the theme's own `Button` settings.** An app whose `themeOverride` sets `components.Button.defaultProps`
+  (a colour, a radius) sees them on its pages' buttons and not in the email, which reads the primary colour and the
+  default radius alone. Reading a component's default props would make the email follow one component's settings
+  among many; an app that wants its own email registers `notificationEmailHtml`.
+- **The test runs in every app** as a third test of the `theme-tokens` conformance check: it renders both templates and
+  both twins and holds each button to `emailBrandFor(getTenantTheme())`. The kit's own test
+  (`packages/kit/src/email/brand.test.ts`) changes the identity seam's `themeTokens` and sees the button change in all
+  four, and sees the check fail for a theme the emails were not drawn in; the check was also seen red with one
+  template put back to the fixed colour.
+
+## The workspace-coder and e-sign recipes put their ports in the app (2026-12-18, `docs/recipes-app-owned-ports`)
+
+safeinsights/sssb#130: both recipes predated app-owned ports and placed port, fake and real adapter under
+`packages/kit/src/`, which an adopter's workspace installs and cannot change. Each was run through the rule in
+`plugins/sssb/commands/new-port.md`, and both ports are the app's.
+
+- **Workspace (Coder)**: it fails both vendor tests and only the app calls it, so the recipe now writes the five files
+  `docs/recipes/app-owned-adapter.md` lays out, under `apps/<app>/src/`, with its variables in the app's own
+  `real/index.ts`. The fake keeps its state in memory (or the app's tables), never under `.data/`, which an app cannot
+  reach (safeinsights/sssb#168). The "real backend in an otherwise simulated app" override moved to a module of its
+  own under `real/`, since the app's registry may not read `process.env`, and the recipe names the two rules it breaks
+  while set. **Erasure is queued, not called**: the `erase` hook is in client code and is handed only SSSB's `db` and
+  `storage`, so an `import()` of the app's registry there may pull a server-only graph into the browser bundle (as
+  would a job handler, whose seam is in client code too). (It is inferred from the import graph, not measured.) So
+  `ensure` records each owner in an app table, the hook marks the person's rows and answers `pending` (at once `done`
+  for a person never provisioned, which keeps the conformance suite's erasure of every seed person passing), and the
+  app's own cron route, the one route SSSB's scheduler and `pnpm tick` call, imports the registry and works the marked
+  rows after SSSB's tick. The seam gap is safeinsights/sssb#885.
+- **E-sign**: the issue asked whether the gate's place beside SSSB's agreement gates in `evaluateGates` makes it SSSB's
+  port. It does not: the evaluator is a pure function the app's own protected layout calls, with the gates the app
+  hands it, and nothing of SSSB's calls the vendor. The rider moves to `apps/<app>/src/domain/`. Widening SSSB's
+  `GateFacts` from an app would take a module augmentation of the kit's type, global to the program, so the rider takes
+  the actor's pending ids as an argument instead, and SSSB's gates module is unchanged. The launcher page sits outside
+  `(protected)` (whose layout would cover it with the gate it resolves), and the layout branches on the blocker's id
+  prefix with agreements listed first. The webhook secret is readable only in `adapters/real/`, so the port gains
+  `verifyWebhook`, which the route calls and its authorization exemption names (`calls`); the route sits outside SSSB's
+  `webhooks/` prefix, whose exemption admits only SSSB's three wrappers, and opens with the cross-site guard, so the
+  vendor must post JSON. The signed PDF is a storage object keyed on the app's row (the old text named the showcase's
+  `attachments` table, which an adopter's app does not have), kept as evidence unless purely the person's own, and the
+  new tables are classified in the personal-data inventory, the append-only one with a proved generated eraser.
+- **Reviewed** in two Opus rounds over what an adopter following the recipes would build. The first found the layout
+  gate, the launcher's place, the webhook's path in the cutover row and the hook's import; the second, only defects in
+  those fixes (a queue that never empties for seed people, a queue route nothing calls, a
+  launcher creating the envelope on a page render). All were fixed, the second set without another general round; a claim-check pass then corrected five claims.
+- **Not done:** neither recipe was built; they stay plans, checked by the doc-path gate. Whether the
+  `@/adapters`-inside-a-hook pattern keeps a static demo under its size budget is unmeasured (the single-file build
+  inlines dynamic imports): safeinsights/sssb#884; safeinsights/sssb#885 asks the same of Next's client graph.
+
+## The people directory's rule on a server-only seam (2026-12-18, `fix/people-directory-server-rule`)
+
+safeinsights/sssb#558: under a fixed org source, admins a deployment configures were recorded in the people directory
+only after their first action, and up to an hour late. `peopleDirectoryRecords` sat on the abilities seam, which the
+browser bundles, so it could not read the deployment's parameters; it named them only once the app's own data did, and
+the directory remembered its first "no" for an hour.
+
+- **A server-only seam module, `src/app-config/server.ts` (`@sssb/app-config/server`)**, whose optional
+  `peopleDirectoryRecords` the directory asks beside the abilities seam's: the server's first, and either one's `true`
+  records. It may import `config/params.ts`, so a deployment's admins are recorded at their first sighting. ADR-0012's
+  addendum of the same date records the module. Rejected: an `await import()` of the parameters inside the abilities
+  rule (the browser bundles still emit the chunk, and the static demo must never hold `config/params.ts`); a
+  registration call from the app's server code (ADR-0012's "The seam" rejects runtime registration calls, and an API route reached first
+  after a cold start would find nothing registered); a kit setting listing user ids (`AUTH_PEOPLE_DIRECTORY_*`), which
+  serves only a list of ids and not a rule over the deployment's own parameters; a module per capability, where
+  safeinsights/sssb#557's list subject would add a second.
+- **One module for every server-only answer.** Named for where it runs, not for the directory, so the next answer that
+  needs the server (#557) adds an export rather than a file every app must write.
+- **Every app writes the file.** Seam modules are required (an app without one does not build), so an adopter adds
+  `export {}` on upgrade; the changeset says so, filed `minor`. Rejected: an optional module, which a bundler
+  cannot import when absent.
+- **The same rule type, by the same name.** An app moving its rule to the server moves the export as it is.
+- **A declined sighting is remembered for five minutes, not an hour** (`DECLINED_TTL_MS`). The issue asked that a "no"
+  a server input could turn into a "yes" not hold for an hour. A recorded sighting still holds the hour, its hash
+  catching a renamed person. Under the provider's organizations a decline turns on standing and the binding, which the
+  hash already holds, so the shorter memo there costs no database read; under a fixed org source it asks the app's
+  rule again, once per five minutes per person per process. Rejected: no memo for a "no", which would ask the rule on
+  every request of everyone on a shared instance the rule declines; an invalidation call, which reaches one process of
+  many.
+- **The framework loads the module with `import()` when the rule is first asked, never statically** (review rounds 1
+  to 3, Opus). A server seam that imports the registry, as the guide tells an app to import `isSimulated` and `db`,
+  closes a cycle with the registry, which builds the strategy while it loads: a static import broke whichever loaded
+  first (Node: `Cannot access 'built' before initialization`; Vitest: a load that never finishes). The rule is looked up
+  per question (`askAppPeopleDirectoryRule`), the load is memoized and retried after a failure, which the strategy
+  takes for the rule's throw, and under a fixed org source the strategy starts the load when it is built, unawaited, so
+  the first sighting does not spend its one-second budget on it. Rejected: telling apps not to import the registry from
+  the seam, which no gate could hold.
+- **`sssb check-real-env` gives the bundle an empty server seam.** It bundles the real adapters as CommonJS with
+  esbuild, which bundles an `import()` like a static import and refuses the registry's top-level await in CommonJS.
+  The check asks the seam nothing. Rejected: an ESM preflight bundle, a larger change to a command that works.
+- **Swept, the other loaders of the directory's module**: Next's server build and Vitest load the `import()` lazily;
+  the Migrator's bundle, the static demos and the e2e entry never reach the module.
+
+## The app guide is a core under a byte budget, with topic files read on demand (2026-12-17, `docs/guide-core-topics`)
+
+safeinsights/sssb#846 and #847. The app guide was 92 KB, about 23k tokens, imported into every session and subagent of
+an adopter's agents and growing about 3 KB a day; an adoption probe found under a tenth of it applied to a typical task.
+The maintainer decided the three open questions on 2026-12-17:
+
+- **A core of at most 15 KB** (`tests/docs/guide-budget.test.ts`, seen to fail at 8 KB): the seam, the rules every
+  change keeps, each in a line or two, and a table of the eleven topics with what to touch before reading each. It
+  starts at about 8 KB. The test also holds the table to the topic files that exist.
+- **Topics are stamped files now**: `sssb guide` copies `guide/<topic>.md`, which the kit ships beside `guide.md`, into
+  the directory named for the copy (`.claude/sssb-guide/`), every file under one stamp whose hash covers the set, so a
+  stale topic fails `--check` and doctor as a stale core does. A kit with no topics hashes as the core alone did, so an
+  older kit's copy still checks. Plugin skills built from the same files are a later step.
+- **SSSB's own `CLAUDE.md` imports the core and every topic**: a maintainer holds every rule; only an adopter's agents
+  get the slim core.
+
+How the split was made: every bullet below the seam moved word for word into exactly one topic, by its section and its
+opening words (a script that fails on a bullet placed nowhere or twice), so no rule changed in the move; the core is
+new text stating the rules every change keeps in short, naming the topic for their exceptions (a two-sided subject, a
+machine caller's wrapper, the vendor carve-outs); the topic stays the full statement. Cross-references that pointed at
+a rule "above" or "next" now name the topic that holds it (review round 1). The topics
+take the guide's `relativeTo` in the doc-path gate. Rejected: splitting by an ever finer number of topics (an agent
+must guess the right one from the table), and leaving the core to `CLAUDE.md` of each adopter (it would drift from
+releases).
+
+## The static demo's shell renders the tenant's theme (2026-12-18, `feat/demo-retheme`)
+
+safeinsights/sssb#105: each app's `src/demo-static/main.tsx` wrapped the demo in `ThemeProvider` with
+`getTenantTheme()` once, so becoming a person of another tenant in the Simulator left the page in the theme it loaded
+with, while the server's locale layout re-themes on every request.
+
+- **`DemoShell` renders the provider**, kit-side and in one place, as the issue proposed: the shell holds the world, so
+  it is the one component that knows whose tenant is on screen. The apps' entry modules render none.
+- **The theme follows the signed-in person's tenant, not `world.tenant`.** The issue named `world.tenant`, but the
+  server's layout themes by `getTenantTheme(user?.tenantSlug)`: the session's tenant, and the deployment's theme (else
+  the first seeded tenant's) while nobody is signed in. `world.tenant` also answers for a signed-out page (the
+  viewpoint org's tenant), which would theme a welcome page the server shows in the deployment's theme. The twin keeps
+  the server's rule.
+- **A session that still owes a second factor gets the deployment's theme**, since the server's
+  `auth.getCurrentUser()` answers null for it and its layout themes as for nobody.
+- **The shell passes the provider's other props on** (`themeProvider`, `Omit<MantineProviderProps, 'theme' |
+'children'>`): an app passed its own `cssVariablesResolver` to the provider in its entry module, and would otherwise
+  lose it with that provider. Each shell also gives the provider one `colorSchemeManager` for its life, since it now
+  renders with every change to the world and Mantine's default is a new manager on every render.
+- **An app that keeps its own provider still re-themes**: the shell's is inside it, and the innermost Mantine provider's
+  theme and CSS variables win. The changeset files the removal as optional for that reason.
+- **Held by a static-demo e2e in each app** (`tests/demo-static/tenant-theme.spec.ts`): a person of another tenant
+  changes the painted primary color and default radius, and the first person brings them back. Seen red against the
+  previous shell and entry module. `packages/kit/src/demo-static/shell-theme.test.tsx` holds the signed-out and
+  pending-factor themes and the props passed through, each seen red without its line.
+
+## A hosted demo's world has a size bound (2026-12-18, `feat/demo-world-budget`)
+
+safeinsights/sssb#829, the follow-up #203's review filed: a hosted demo (`DEMO_MODE=1`) is driven by anyone, and
+through `viewpoint` every write of the app is theirs, so the Simulator's own bounds (#203) left the app's writes able
+to fill the host's disk until a reset. Decided overnight without the maintainer, as the batch's brief allows.
+
+- **One bound over the world's live directories, the database's included** (`world-budget.ts` beside the fakes):
+  `DEMO_WORLD_MAX_BYTES` of disk (512 MiB by default) and 50,000 files. The directories are the ones a reset wipes
+  (`WORLD_DIRS`, now the one list `simulator-admin.ts` takes too, and a test fails a `dataDir` the list does not name),
+  never `snapshots/`, which a hosted demo neither saves nor deletes.
+    - Disk, not content: a file is counted by its allocated blocks and a directory as a block, and a write is charged
+      its bytes in whole blocks and one block more, because the independent review showed that a visitor making
+      empty uploads (a directory, a file and a sidecar each) would fill a disk and its inodes at a few hundred bytes of
+      counted content each. The file bound is for the inodes.
+    - Rejected: a cap per store (uploads, mail, rows), which would need a number for each and still leave the database
+      unbounded; and a scheduled reset, which bounds nothing within its period and resets a tour under a visitor.
+- **Counting is never the slow part of a request.** The first version walked the whole world every two seconds on
+  the request path, which the review measured at 1.6 to 2 s for 100,000 files, so a visitor's tiny files would stall
+  the server for everyone. Now the stores are walked once (on the first ask after a start or a reset, and that walk
+  stops past the file bound) and then charged write by write; only `pglite/`, whose files are as many as its tables and
+  indexes whatever a visitor writes, is walked again, at most every two seconds, with each database write charged its
+  values' bytes in between. A delete is not credited back: the count only overstates, until a reset.
+- **Charged before the write, credited back if it fails** (`reserveDemoWorldRoom`), so concurrent uploads cannot all
+  pass against one reading. The fake store (`put`, `copy`), the mail and SMS sends, the fake identity provider's
+  invitations, and the fake database's `INSERT`, `UPDATE` and `MERGE` (a Kysely plugin on its one instance) throw
+  `DemoWorldFullError`; `mapPortError` answers 507 `demo-world-full`, so both apps' routes answer it without a change of
+  theirs, and the Simulator's host does too. Reads and `DELETE` run: a full demo can still be browsed, and a reset
+  (which wipes and reseeds) empties it, the bound reading the fresh world at once.
+    - **The migrations and the seed are never refused** (`exemptFromDemoWorldBound`): the seed's upserts run on every
+      start, so without it a full world that restarted could not open at all, reads included (round 1's finding).
+    - Accepted: a write the database refuses is refused whatever it is, an erasure's or a tick's included, until a
+      reset; the reset removes every personal row anyway. The plugin reads a query's root: a write inside a `WITH`
+      under a `SELECT`, or raw SQL, is not seen, and none of the kit's or SSSB's apps' request paths writes that way.
+    - Accepted: the database's indexes, dead rows and write-ahead log are counted only at its next reading, so a burst
+      overshoots by those.
+    - **A refusal reads the stores again first**, at most once a minute (round 2's finding): the count only overstates,
+      since a delete is never credited back, and without this a long-lived demo's beacons alone would one day read as
+      full. An append to a file that exists (the analytics log) is charged its bytes, not a block. The same re-reading
+      counts a write a reset raced, which the fresh count had missed.
+    - Accepted, with keys only the server builds: a write that partly landed before it failed (a body without its
+      sidecar) is credited back in full, and a `copy` is charged its source's size as read before it is staged. Neither
+      is reachable where a visitor chooses no storage key, as in SSSB's apps.
+- **Observers drop rather than refuse**: a page view's analytics event and the Hooks tab's record of a delivery are
+  not written on a full world, and the request or delivery that made them stands.
+- **#891's LLM tab is not served on a hosted demo** (`GET llm` answers 404, the panel asks once and stops, as it does
+  for the ticker), and the fake llm adapter catches no request there. Reverses #891's "served on a hosted demo too", for
+  a reason that PR did not weigh: what a visitor types to an assistant is free text, more private than the app's own
+  mail the demo already shows, and a public demo's next visitor would read it. It also takes the catch store off a
+  hosted demo's disk.
+- **Not done:** nothing tells a visitor the world is full but the 507 and the server's log; a notice in the panel is
+  safeinsights/sssb#903.
+
+## A generated workspace's secret scan proves its allowlist: `sssb check-gitleaks` (2026-12-18, `feat/generated-secret-scan-probe`)
+
+safeinsights/sssb#827: SSSB's own `secret-scan` job held `.gitleaks.toml` to a closed shape and probed it with
+gitleaks (`scripts/secret-scan-probe.mjs`, #817), while a generated workspace had only a comment showing the safe
+shape, and nothing against a `.gitleaksignore`.
+
+- **One command for both, in `@sssb/tools`** (`sssb check-gitleaks`), as the issue proposed: the script's logic moved
+  to `packages/tools/src/gitleaks-check.js`, and SSSB's job runs `node packages/tools/bin/sssb.js check-gitleaks` from
+  the source tree. A copy written into each workspace (as `.github/scripts/secret-scan-range.sh` is) would need no
+  install, but would never take a fix from an upgrade; the command does, for the cost of a registry fetch in the job
+  (below). The command and what it loads stay on Node's own modules (a test holds that), so neither job installs
+  anything.
+- **The near-miss half ships too** (the issue's open question). Its cases leave the code for a data file beside the
+  config, `.gitleaks-probe.json`, each a file, a rule, the value and a line with `{value}` in it. The shape check alone
+  cannot prove that gitleaks reports anything; deriving a case's line from its rule would guess at each default rule's
+  context (`generic-api-key` needs a keyword before the value), and a guessed line that gitleaks does not flag fails
+  for no fault of the config. A case's `file` must be a relative path with no `..`, since the check writes it under its
+  scratch directory.
+- **A canary every run**: a Stripe-shaped value made up for the run, which the default `stripe-access-token` rule must
+  report. A generated workspace starts with no entries, so without it the gitleaks half would check nothing and its
+  control nothing; with it, a scan that reports nothing, `disabledRules`, or a config that skips everything fails even
+  with no cases. The control now also requires the canary to go unreported under an entry that skips every file.
+- **`--no-scan`** checks the shapes and the ignore file alone, for a machine with no gitleaks: pack and consume's
+  `generated` shape runs the packed command that way on the generated config, and on a copy widened with `paths`
+  outside the workspace, which must fail. Fetching gitleaks there would make the shape need the network; the gitleaks
+  half runs in SSSB's own `secret-scan` job, with the same code.
+- **No pnpm command runs in the checkout after the scan.** The generated job sets up Node (no pnpm cache), then fetches
+  `@sssb/tools` with `npm pack` into the runner's temp directory, at the version the root `package.json` names, and
+  runs `node "$RUNNER_TEMP/package/bin/sssb.js" check-gitleaks ./gitleaks --root "$GITHUB_WORKSPACE"`. The security
+  review reproduced the hole an install leaves: the root `prepare` script, which a pull request can change, rewrote
+  `.gitleaks.toml` after the scan read a widened one, and the check passed the narrow one. The round-2 review then
+  showed that `--ignore-scripts --ignore-pnpmfile` does not close it: `pnpm exec` installs again (running `prepare`)
+  before it runs the tool, every pnpm command loads a `.pnpmfile`, setup-node's pnpm cache runs one in the checkout, and
+  `--ignore-pnpmfile` fails a workspace whose lockfile records a pnpmfile's checksum. The command loads only Node's own
+  modules, so it needs no install. The step refuses a spec that is not a registry version (`^x.y.z`, `~x.y.z`,
+  `x.y.z`), so a pull request cannot point it at a git repository or a tarball; within that range it picks the latest
+  release the registry has, not the lockfile's, which is a version of SSSB's own check either way. Running the check
+  before the scan instead would not help: code run then could rewrite `refs/replace/*` and hide commits from the
+  scan.
+
+## The audit-seam check reads the app's verbs from its type and fails an unlabelled one (2026-12-18, `feat/audit-label-check`)
+
+safeinsights/sssb#850: next-intl reads `auditActions.visit.created` as nesting, so a flat `"visit.created"` key never
+resolves, and nothing noticed until an audit list rendered the bare verb.
+
+- **A test in the existing `audit-seam` check, not a check of its own.** It is the audit list's seam doing what the
+  list needs, beside the group-label test it shares its catalogs with; an app that opts out of one has opted out of
+  the list's seam as a whole.
+- **The verbs come from `AppAuditAction`'s type, read with TypeScript** (a program rooted at the seam file, a module or
+  a directory's `index.ts`, under the tsconfig that includes it, a solution config's referenced project included, so an
+  alias in an import resolves, and with that project's declaration files), because the type is all the seam holds of
+  them; an app's
+  `auditVerbGroups` is optional and need not list every verb. `never` passes; a union of string literals (written out,
+  re-exported, or `(typeof VERBS)[number]` over a const list) is listed; anything else (`string`, a template literal)
+  fails, naming the member, since its verbs cannot be listed and so cannot be held to labels. Rejected: a runtime list
+  the seam must export (one more thing to keep in step with the type), and checking only the grouped verbs.
+- **The failure names the nested form to write**, and says so when a flat key holding the whole verb is present.
+  A member TypeScript could not resolve (an import that did not resolve reads as `any`) is named as such, never passed.
+  One of SSSB's own verbs in the union asks for no app label: the list reads it from `auditTrail.actions`.
+- **Review** (one Opus round): no blocking finding; four LOWs, all fixed. The seam as a directory, a solution
+  tsconfig, an unresolved import's `any`, SSSB's verbs in the union, and two tests: the conformance entry itself
+  rejecting a seam it cannot read, and an aliased import.
+- **Group labels needed nothing new**: a group id has no dot (`GROUP_ID`), so `auditGroups.<id>` is one level and the
+  existing flat lookup is right.
+- Seen red: a flat `ticket.created` in the showcase's `es` catalog, and a template literal member in the fixture's
+  `AppAuditAction`, each failed their app's run; both apps and the fixture pass as they stand (their verbs are labelled
+  nested). About 0.3 to 0.4 s per app for the TypeScript program.
+
+## Personal data's provider operations act only on the tenant's bound orgs (2026-12-18, `fix/personal-data-twin-slugs`)
+
+safeinsights/sssb#839, found in review of #802. An erasure handed the provider the tenant's org slugs as they were:
+`memberOrgs`, `removeFromOrgs`, `revokeInvites` and `deleteAccount`'s list of the tenant's orgs. Under a multi
+tenancy, a tenant holding an unbound twin of another tenant's team slug could revoke that team's invitations to an
+address, and its `deleteAccount` read a provider membership of the other team as one of its own, so `delete` erased an
+account it should have kept.
+
+- **The configured port filters the slugs, once, for every caller** (`boundSlugs` in
+  `packages/kit/src/adapters/configured-auth.ts`): a slug stays only when the tenant's row for it is bound to the
+  provider organization holding the slug, which is the binding check `listMembers` and team management already make.
+- **Only the person's own teams are checked.** `memberOrgs` and `deleteAccount` first ask the provider which of the
+  tenant's teams the account belongs to (the one `orgsOf` call `memberOrgs` always made; `deleteAccount` makes it as well now), then read those teams' rows and ask the
+  provider for each bound one's organization. The first version checked every team of the tenant, one provider call each,
+  before step 3's first deadline check; review found that a tenant of a few hundred teams would run the erasure past its
+  window on every retry. `removeFromOrgs` is handed that short list, and `revokeInvites` one team per call (a row read,
+  and a provider lookup Clerk's adapter remembers for 10 s).
+    - In the port, not the personal-data service: the binding is the port's knowledge, and a later caller of these methods
+      gets it without knowing.
+    - An org left out of `deleteAccount`'s list counts as outside the tenant, so a membership there keeps the account.
+      Keeping is what the tenant's operator would want for an account another tenant's team also holds.
+    - The same list goes to `clearAppData`, less the unbound teams the person belongs to, so the remembered team is
+      cleared over the tenant's other teams as before. A team the person is in whose row is not bound is left out, so
+      its value stays.
+- **A team of the tenant that is not bound yet is skipped too, with a line in the server's log.** The filter cannot tell
+  the tenant's own team awaiting an operator's binding (cutover row `auth-org-binding`) from another tenant's twin, or
+  another product's organization on a shared instance that took the slug. So an erasure run before the binding leaves
+  the person's membership and invitations there, and under `delete` keeps the account. The log line names the tenant and
+  the team, never the person, so an operator can check that team's members before binding it.
+    - Rejected: acting on an unbound row's slug when no other row is bound to the provider organization holding it. It
+      would remove the person from, and revoke their invitations in, an organization nobody has shown is the tenant's,
+      and `deleteAccount` would read another product's membership as the tenant's and delete an account that product's
+      people hold.
+- **Left as it is:** `deleteAccount` now reads the account and its teams at the provider in the port's check, then the
+  adapter reads the account again, and under `delete` its teams again: two calls more on each erasure's step 6, and a
+  team the person joins between the two reads is counted as before the change. Closing it needs the adapter's decision to take the port's list, which the port's
+  shape does not carry.
+- **Left as it is:** the configured port checks the binding against the organization id Clerk's adapter remembers for
+  10 s, and the adapter then acts on the slug looked up afresh. Acting on another tenant's team would need that slug's organization deleted, recreated and
+  rebound within those seconds, and nothing an operator controls brings that about.
+- **`revokeInvites` takes the tenant**, as an optional third argument (the others already take it), and the erasure
+  passes it. Without it, under a multi tenancy, a slug two tenants hold is skipped, as #802's calls are.
+- **Under a fixed org source nothing changes:** those methods act on no provider organization already.
+- **Proof:** `configured-auth.test.ts` (each operation under a multi tenancy, `revokeInvites` under a single one, a look-alike provider organization) and
+  `packages/kit/src/adapters/twin-org-slug.test.ts` (an invitation to `harbor`'s team survives `lakeside`'s revocation
+  and falls to `harbor`'s). Both go red with the filter removed.
+
+## A job handler notifies through `ctx.notify` (2026-12-18, `fix/notify-from-job`)
+
+safeinsights/sssb#851. A job handler that imported `notifyMember` statically crashed at boot: `server-lib/notify.ts`
+read `jobsSeam.appJobKinds` as it loaded, and the seam was still being evaluated (it imports the handler). The only
+workaround, an `await import()` and `NotifyDeps` built by hand, was in a kit comment.
+
+- **Both halves the issue proposed.** `notify.ts` now reads the seam when a job ends (`isNotifiedJobKind`), so a module
+  that imports it while the seam loads no longer throws; and `JobContext` carries `notify` (`JobNotifier`:
+  `member` and `admins`), which every runner builds, so a handler needs no import of the notification
+  modules at all.
+- **The handler must not import them, which the static import fix alone would have invited.** The jobs seam is bundled
+  into client code: `core/jobs.ts` reads its values for `isJobKind`, and the static demo and the Simulator import that.
+  `server-lib/notify` imports `next/server` (through `defer.ts`) and the adapter registry, which starts with
+  `import 'server-only'`, so a handler importing it would put the server's modules in the static demo's bundle. The
+  guide's jobs topic and `/sssb:new-job` say to use `ctx.notify` and why.
+- **`JobNotifier` is `member` and `admins`, bound to the runner's deps**, with the inputs `notifyMember` and
+  `notifyAdmins` take (`NotifyMemberInput`, `NotifyAdminsInput`, now exported). Rejected: carrying `NotifyDeps` on the
+  context, which would still have the handler import `notify.ts`. Rejected: binding the tenant and org for the handler,
+  which would make the job's two calls differ from the request path's for no saving.
+- **Built by whoever builds the runner, never by the runner** (`jobs/run-in-process.ts` passes `ports.notify` through):
+  the notification modules import the adapter registry, and no job path may reach it (`jobs/no-erasure-log.test.ts`,
+  which caught a first version that built the notifier in the shared runner). The registry gives the in-process runner
+  one over the request path's deps (`jobNotifierFromRegistry`, beside `notifyJobTerminalFromRegistry`), and the simulated
+  runner builds its own over the world's deps (its people's locales and zones); each imports the fan-out when a handler
+  first notifies. `notify` is optional in the type, so a test calling a handler directly need not build one, and an
+  adopter's tests that build a context by hand still compile.
+- **Tests, each seen red under its mutation:** `server-lib/notify-boot.test.ts` loads `notify.ts` against a seam
+  whose every read throws a not-yet-initialized `ReferenceError`; `jobs/job-notifier.test.ts` runs a fixture kind,
+  its handler replaced by one that notifies through `ctx.notify`, through the simulated runner (its own notifier) and
+  the in-process runner (handed one), and finds the in-app row.
+- **Review round 1 (Opus), two LOWs, both taken.** `ctx.notify` never throws: the registry's and the simulated
+  runner's notifiers catch a failure to load the fan-out and answer `false` (or `0`), as `notifyMember` and
+  `notifyAdmins` answer for a notice they could not deliver, so a notice never fails, or for a kind that retries repeats,
+  a job. And under the `codebuild` runner, where SSSB ships no code that runs a handler (the app's build harness does),
+  `ctx.notify` is the harness's to set: the guide's jobs topic and the changeset say how, from published modules.
+  Rejected: publishing a ready-made notifier for the harness, a new public subpath for a runner SSSB does not drive.
+- **Changeset:** Kind `seam` (the context's contract grows), Action `optional`, a `patch` naming `@sssb/create` too for
+  the plugin's `/sssb:new-job`.
+
+## The starter's own tests are load-safe, and the conformance suite takes `timeoutMs` (2026-12-18, `fix/starter-load-safe-tests`)
+
+safeinsights/sssb#852. Three of the generated app's own tests failed on a loaded machine and looked like the adopter's
+bug: an e2e press on the user menu before hydration, a tick test whose deadline a cold database wake spent, and the
+conformance suite's RLS proof check at a fixed 30 s.
+
+- **`openUserMenu` lives in each app's `tests/page-frame.ts`, not in `@sssb/kit/testing/e2e`.** That entry is built to
+  import nothing (Playwright included), and a helper without `expect().toPass()` would reimplement its retry. It presses
+  only while the trigger's `aria-expanded` is not `true` (Mantine's target toggles, so a press on an opening menu closes
+  it), scopes the menu to the user menu's own item, and takes the test's own time limit.
+- **`conformanceSuite({ timeoutMs })` raises only the checks that set their own timeout.** Passing a timeout to every
+  check's `it` would replace the app's Vitest `testTimeout`, lowering it where the app set it higher; the rest of the
+  checks already follow that setting. Refused unless finite, above zero and at most 2^31 - 1 ms (a longer timer fires at
+  once). Rejected: an environment variable, which the kit's sources may not read and which hides the setting from the
+  app's own file. The RLS proof check's own timeout is 60 s, up from 30.
+- **The tick test wakes the simulated database in `beforeAll`**, so the tick's wake is warm and its deadline is the
+  tick's own; the unreachable-database test keeps its own rejecting `ready`.
+
+## The replay reopens a restore's erasures in batches (2026-12-18, `feat/erasure-replay-batch`)
+
+safeinsights/sssb#842: once its scan was done, the replay after a restore reopened each entry in about three
+transactions of its own, so a thousand entries took 30 one-second ticks. Decided overnight, without the maintainer,
+under the backlog push's rule to decide and record.
+
+- **Batch the common case only.** An entry with no row of its own (by id or pseudonym) whose person the scan matched by
+  id is reopened with up to 24 others in one transaction, one multi-row insert for the requests
+  (`insertPersonalDataRequestsIn`, `ON CONFLICT DO NOTHING`) and one for their events (`recordAuditEventsIn`). Every
+  other case, and any row the insert skipped, goes through `replayEntry` as before. Rejected: batching the resumes and
+  revivals too. They are rarer after a restore (a backup taken during holds), each needs its own guarded move, and their
+  convergence paths are what #401's review proved.
+- **The events' org is the fallback `requestOrg` would take** (the operator org, else the first), without reading each
+  request's `-requested` event. A request just inserted under an id no row held has none: rows are never deleted, and
+  every version wrote a request's event with or after its row.
+- **The item bound still counts entries.** The drain's items are batches, so the replay counts entries itself, cuts a
+  batch at the bound and lists nothing more once it is spent. Fairness between tenants is now per batch of 25, not per
+  entry. Accepted: under a bound or a deadline, the tenants late in the tick's (shuffled) order may get none that tick.
+- **The replay's default bound is 1,000 entries** (`DEFAULT_ERASURE_REPLAY_MAX_ITEMS`), not the drains' 100. At 100,
+  batching was capped at 100 a tick, and the bound, not the window, set the pace. Its window still bounds it.
+- **The review's HIGH:** an entry a batch replays on its own ran with no deadline check, so a batch of restored held
+  requests could run 25 replays past the deadline (seconds on the RDS Data API). Each is now checked, and one past the
+  deadline is left stale and counted deferred.
+- **Met locally:** a million rows and a thousand entries in 5 one-second ticks on an idle laptop. The Data API is
+  unmeasured (about ten round trips a batch).
+
+## An adoption probe runs before each release, and its tallies are dated records (2026-12-18, `docs/adoption-probe-command`)
+
+safeinsights/sssb#863. The 2026-12-17 adoption probe found two ship-to-production traps and a dozen costs no gate sees;
+`/adoption-probe` (`.claude/commands/adoption-probe.md`) makes it repeatable. Its two open questions, decided:
+
+- **When:** before each integration-to-main release pull request (`.changeset/README.md`, "Before a release"), and on
+  demand after a change to the guide, the generator, the plugin or the starter. Not per pull request: it costs about two
+  agent-hours, and its findings are judgement, not a pass or a fail. A measure that got worse is fixed or filed before
+  the release merges.
+- **Where the tallies live:** `docs/adoption-probes/<date>.md`, a dated record per run, as `adoption-review-2026-11.md`
+  is, each beside the previous probe's numbers, rather than in the release notes, which adopters read and which are
+  assembled from changesets.
+- The feature the agents build rotates (an entity with a job and a notice, a webhook, a page on an existing entity, an
+  upgrade by the release notes alone), with a first-day agent every time, so the probe does not keep measuring one path.
+- **The adopter agents run as sessions of their own**, in the workspace, with the plugin loaded from a copy: a subagent
+  of a session in this repository loads the maintainer `CLAUDE.md` and returns to this checkout between commands, so it
+  would neither see only what an adopter's agent sees nor show whether the plugin's commands are found. The first probe
+  ran them as subagents, told to ignore the maintainer rules; its numbers carry that caveat.
+- **#863 stays open** until a probe runs on a release candidate's head, which its Done when asks: the first probe ran on
+  a commit between releases. The tallies are records, exempt from the doc-path gate.
+
+## The secret scan reads files marked `-diff` and a merge commit's own changes (2026-12-18, `fix/secret-scan-blind-spots`)
+
+safeinsights/sssb#902, from the security review of #827's branch: the `secret-scan` job (SSSB's and every generated
+workspace's) could pass a real secret with "no leaks found" and no change to `.gitleaks.toml`. Each blind spot was
+reproduced with gitleaks 8.30.1 in a scratch repository.
+
+- **`-diff` and `binary` attributes, renames, and merge commits: closed in the scan itself.** gitleaks reads
+  `git log -p -U0 <log-opts>`, which shows a file `.gitattributes` marks `-diff` as "Binary files differ", a rename as
+  no content, and no diff for a merge commit. Both steps now pass `--log-opts="--text --no-textconv --no-ext-diff
+--no-renames --diff-merges=first-parent ${range:?}"`, one gitleaks run. `--text` shows every file's lines;
+  `--no-textconv` and `--no-ext-diff` keep a diff driver from standing in for them, though a pull request cannot
+  configure one (the drivers live in `.git/config`). `--no-renames` shows a rename as a delete and an add, so a value
+  committed in a path gitleaks skips (a lockfile) and renamed into source is read; the Fable review found that route.
+  `--diff-merges=first-parent` shows each merge against its first parent: a resolution's own lines, an octopus's, and a
+  file git's merge moved out of a skipped path by a directory rename, which the same review found an empty
+  `--diff-merges=remerge` hid. The first version of this branch used `remerge`, which shows only what a merge changed
+  beyond git's own merge of its parents: it skips octopus merges (the Opus review's finding) and misses whatever the
+  automatic merge itself put in the tree. First-parent also reads, again, what the merged branch brought: SSSB's whole history (3,888 commits) passes the new
+  line in about 24 s, reading 145 MB, against about 18 s and 36 MB with `remerge` in its place, and it needs no particular git. Rejected: `-m` and `--diff-merges=separate` (each merge read against every parent, twice the reading);
+  `--cc` (missed a secret added in a resolution); failing the step on an octopus merge (a workspace with one in its
+  history could never pass the push scan again); a `gitleaks dir` pass over the tree (it reads only what survives to the
+  last commit, and the untracked binary). `--text` reads a large binary slowly (the review measured minutes for a 15 MB
+  executable on a loaded machine), so the job gets `timeout-minutes: 30`. `tests/tooling/secret-scan-range.test.ts`
+  runs the workflow's own line over a repository with all five routes, and a value a merged branch committed and deleted (which a scan of the first-parent chain alone would miss), against real gitleaks where the pinned version is on the PATH, and the line without the options, which finds none of the five. CI's unit jobs have no gitleaks, so there the
+  case skips and the line's exact text is what is pinned (as for #817's probe cases); `create-generate.test.ts` holds
+  the generated step's line to SSSB's.
+- **The default path allowlist: written down as a limit, not closed.** `useDefault = true` brings gitleaks' own
+  allowlist of paths, which the shape `sssb check-gitleaks` holds the config to cannot remove. In the history scan,
+  measured: `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `poetry.lock`, `node_modules/`, `.pdf`,
+  `.svg`, `.png` and `.woff2` files go unread, while `.env`, `dist/`, `vendor/`, `*.min.js`, `.jar` and the Cargo,
+  Gemfile and composer lockfiles are read. Several of its patterns are unanchored, so source files match too: the Fable
+  review's token went unread in `src/node_modules/cfg/index.ts`, `src/gitleaks.toml.ts`, `src/keys.v2`, `src/seed.bin`
+  and `src/x.gem`. Also not read, before this branch or after: a UTF-16 file (`--text` shows NULs between its
+  characters, which no rule matches), a gzip file, and a value in a file name, commit message or author. Those are on
+  safeinsights/sssb#902 with what was measured. Turning it off means a config that does not extend the defaults, which is
+  every rule copied and kept in step by hand. pnpm and npm write no registry credentials into their lockfiles, so the
+  case that matters most (a token in a tarball URL) needs a hand-edited lockfile. `docs/adopting-reference.md` lists the
+  paths.
+- **The range script stays a file.** `.github/scripts/secret-scan-range.sh` can be changed by a pull request, but so can
+  the workflow that runs it: a `pull_request` run takes both from the pull request's head. Inlining it in the workflow
+  moves the same edit one file over and closes nothing, and a hash check in `sssb check-gitleaks` would be defeated by
+  editing the step that runs the check. What guards both is review of `.github/`, which `CODEOWNERS` can require; the
+  adopter reference says so.
+
+## The team-schedule reconcile skips a pair its own row already holds (2026-12-18, `fix/team-schedule-race`)
+
+A follow-up to "A recurring app job is declared for every team, and the tick keeps its schedules". Review round 2 gave a
+pair whose derived id another row holds a fresh id, for a row moved to another team or kind. CI's contract run then
+caught the case it also took: a reconcile racing another lists the pair as missing, the other commits the pair's own
+row under the derived id, and the first, seeing the id held, inserted the pair a second time under a fresh id. The
+reconcile now reads which pair holds each derived id and skips a pair that holds its own; only an id held by another
+pair takes a fresh one. `keepGoing` may be async, the seam a contract test uses to pause one reconcile between its
+listing and its insert while the other commits, so the race is proved every run, not when the scheduler happens to
+interleave the two.
+
+## A package whose dist/ is committed, or unbuilt by fenced source, fails the check, and an unfenced member gets one line (2026-12-18, `fix/package-fences-dist`)
+
+safeinsights/sssb#837, from the whole-branch review of `int-p2-security`: the package preset ignores a package's root
+`dist/` and `coverage/`, so a package shipped as a committed `dist/` (its `main` there, no source) was loaded by apps
+with no fence over it, while the guide said every file of a package is held. And `--packages` on a member outside
+`packages/` printed a line per file and rule, with a hint that hard-coded `packages/*`.
+
+- **Fail, don't lint `dist/`, and read the directory, not the manifest.** `checkPackageFences` fails a package whose
+  root `dist/` holds code (not `.d.ts`) that git tracks, a committed build whatever source sits beside it, or, where git
+  tracks none of it (or the workspace is no repository yet), code with no module of the package's own the `process.env`
+  fence reads (tests, root tool configs and type declarations are not source), so that nothing fenced can have built
+  it. The first version read the manifest's entries (`main`, `exports`); the review showed an extensionless `main`
+  (`./dist`), a package with no `main`, an object `browser` and a path under the package's name (`@acme/v/dist/x.js`)
+  all reaching `dist/` past it, and an ordinary `scripts/build.mjs` counting as the source behind a committed build. The
+  directory and git close both. Rejected: linting `dist/` (compiled or vendored code full of patterns the fences flag
+  for reasons its source never had), and matching each built file to a source file by name (a bundler's output need not
+  share its input's names). A `dist/` built out of git from fenced source passes, as #820 decided for another package's
+  `dist/` reached by name; the residual (an uncommitted `dist/` that does not match its source, or a decoy source file
+  beside one in a workspace with no git) is the same.
+- **One line for a member no fence holds in.** The engine tells the problems that only say the preset is not composed
+  over a file (ignored, a fence not enabled, a probe ignored or unreported) apart from the rest, as `notComposed`, and
+  says `unfenced` when no fence holds on any file. The command then prints one line, the `configs.package` block with the
+  member's own directory as `root` (never a glob the member may not be in), or `sssb.unfencedPackages`, and only the
+  other problems. The engine classifies rather than the command matching message text, since the two are different
+  packages and could be at different versions.
+- **Round 2** (Opus) found the directory rule's edges, all fixed in one pass: `.d.mts` and `.d.cts` are declarations
+  too (a narrowing in round 1's fix); `coverage/` is read as `dist/` is, since the preset ignores both; an output
+  directory that is a symbolic link fails (git lists the link, not what it points at), and so does one git tracks as a
+  submodule; a git failure other than "not a git repository" (git missing, a `safe.directory` refusal) fails the check
+  rather than passing a committed build; names are compared in NFC (macOS writes NFD, git lists NFC); and the printed
+  block's `root` escapes a newline as well as quotes.
+- **The summary** says the root does not compose the preset over the member or switches every fence off there (both
+  read the same), and writes the block's `root` as a JavaScript string whatever the directory is named.
+- **Review** (one Opus round): two MEDIUMs in the original work (the manifest-reading gaps above), one LOW (a `.d.mts`
+  entry), all closed by the directory rule; the summary's wording and quoting from its deferred prose.
+- Seen red: removing the output check fails the unbuilt-`dist/` cases (the engine's and the CLI's); ignoring what git
+  tracks fails the committed-`dist/` case; reporting an unfenced member line by line fails the one-line case.
+
+## The generated app shows its bell, through kit handlers and a kit hook (2026-12-18, `feat/notification-handlers-565`)
+
+safeinsights/sssb#565, with #594's first half. SSSB tells a person in-app when a copy of their data is ready, and the
+generated app showed in-app notices nowhere: no notifications routes, no bell in its frame. An adoption probe that
+wanted a notice "in the app" copied about 60 lines from the showcase, rewriting around helpers only the showcase has.
+
+- **The issue's open question, answered: the bell ships in the generated app.** SSSB's own notices (a ready copy, and
+  where the app has operators, the stuck-erasure alarm) are sent in-app by default (`notificationChannels` names
+  `in_app` in the starter), so without a bell they reach nobody. An app that delivers no `in_app` drops the two
+  routes and the bell; the guide's notifications topic says to keep them while it does.
+- **One-line handlers, as team management and personal data have.** `@sssb/kit/server-lib/notification-handlers`:
+  `notificationsGET` and `markNotificationsReadPOST`, the showcase's two routes moved into the kit with its route tests
+  (in the fixture's vocabulary). Each opens with `withPortErrors` and refuses another method, authorizes the self-only
+  `Notification` subject on the session's org (as the showcase's did, so a person with the role `none` still reads
+  their own bell), and finds the tenant by the session's slug, a 404 where it names none (the showcase answered its own
+  `unknown tenant` 404). A new published subpath; the internal-module count does not change.
+- **The polling is a kit hook, not glue an app copies.** `useNotificationFeed(refreshKey)` in the bell's own module
+  (`@sssb/kit/components/notifications/notification-bell`): read on mount, every 30 seconds and when `refreshKey`
+  changes (the glue passes `usePathname()`, so a navigation reads it; the kit stays router-agnostic), mark-all-read on
+  open with the badge cleared at once. Unlike the showcase's glue it swallows a failed fetch, which the showcase left
+  as an unhandled rejection. Both apps use it; the showcase mounts the kit's handlers too, so the code lives once.
+- **Review round 1 (Opus), two LOWs in the hook, both taken.**
+    - A read answered after a later one is dropped (a counter in a ref): a poll begun before the bell opened no longer
+      brings back the badge the open cleared.
+    - Opening no longer marks unseen notices read when it need not. While the list holds every unread notice (the
+      feed's `unread` is no more than the listed unread rows), it marks those by id, so a notice that arrived since the
+      last read (an operator's alarm, say) stays unread and shows on the next read. When more are unread than the
+      newest 20 it lists, it still marks them all, as the recorded mark-all-on-open decision did. Rejected: marking only
+      the listed ids always, which the reviewer proposed: with no paging, a person with more than 20 unread could
+      never clear the badge. Paging the list, or saying how many more there are, stays with safeinsights/sssb#594.
+- **Links.** The starter's glue links a ready copy to the profile and a held erasure to nothing: it mounts none of the
+  operators' pages a team admin pauses one from. The static demo's `DemoShell` links a held erasure to its own page,
+  as before; the starter's demo has that page, its server does not.
+- **Specs.** Both hosts' page-frame specs expect the bell (one helper, `apps/starter/tests/page-frame.ts`); the
+  server's profile spec finds the ready copy's notice in the bell, linked to the profile, after the Simulator's
+  run-due makes it; the static demo's page-frame spec does the same through the demo's immediate copy.
+- **#594.** Its first ask (a generated app shows in-app notices, so an operator's alarm reaches someone) holds now for
+  the starter. Its second, the bell listing 20 rows while its badge counts every unread one, is unchanged and stays
+  open there.
+- **`sssb remove-items`.** Its diffs touch none of the files this changes, so they apply as they were
+  (`tests/tooling/remove-items.test.ts`).
+- **Changesets:** two, one per section. The handlers and the hook are Kind `seam` (an `exports` addition), Action
+  `optional`; the starter's bell is Kind `scaffold`, Action `optional`, with the three steps an existing app takes.
+
+## The starter's items glue keeps a row added while the first page loads, once (2026-12-18, `fix/items-glue-first-page-race`)
+
+safeinsights/sssb#857. The starter's dashboard glue prepended the add's row to whatever the list held, so an add made
+before the first page landed showed the row twice (the page read it, and landed first) or lost it (the page read
+before the insert, and landed last, replacing the list). The issue named only the first.
+
+- **Merge by id, not re-read.** The showcase's queue reads its first page again after every change and drops an
+  answer for an older read (`ticketListSeq`). The starter keeps its prepend, which is the pattern an adopter copies
+  for a list that only grows. It remembers the rows added on the page (a ref) and puts back, above the first page,
+  each one that page lacks, and it skips a prepend the list already shows.
+- **"Show older items" skips a row already shown.** An added row the first page lacks is put on top, as the newest.
+  Where 20 or more newer rows were written before that page was read, the row is not the newest, and it comes round
+  again on an older page; `loadMore` now drops ids already on screen, so it shows once (above rows newer than it, a
+  misordering left as it is: it needs a list that busy, read that late).
+- **Specs hold every first-page request.** Under `next dev` the dashboard asked for its first page four times in one
+  load, measured with a log in the route handler; the cause was not traced. Letting only the first through left the
+  list on screen with no page, so each spec holds them all. "Read after the insert": every one waits for the insert,
+  and the add's answer waits until all have landed. "Read before": the insert waits until all have been read, and
+  they land after the add has settled. Each spec notes how many had been asked when it let the add through and fails
+  if one came later, since a late page, landing on its own, could hide either bug (round 1 of the branch's review).
+- **Gate probe.** With the base's glue put back, the first spec saw 2 rows and the second 0. Restored, both pass,
+  12 of 12 at `--retries=0 --repeat-each=3` over the file.
+- **`sssb remove-items`.** Its code diff deletes the spec and edits the glue, so `code.patch` was regenerated as its
+  header says. Only those two files' hunks changed.
+
+## What an app's agent reads cites SSSB's guide, never what a workspace lacks (2026-12-18, `fix/starter-adr-citations`)
+
+safeinsights/sssb#861: an adoption probe found the generated app citing ADRs 38 times and an "ADR-0002 spike", and the
+fence messages ending in "(ADR-0004)" and the like. A workspace has no ADRs and no spikes, so an agent following
+either got nowhere.
+
+- **The pointer is the guide's topic or core section**, written ``(SSSB's guide, topic `data`)`` or
+  `(SSSB's guide, "The seam")`. Every workspace carries the guide: the core in `.claude/sssb-guide.md`, which its
+  `CLAUDE.md` imports and an agent therefore always has, and whose table names the topic files in
+  `.claude/sssb-guide/`. A file path would be wrong in this repository, where the guide is `@sssb/kit`'s source, and a
+  topic's name is the same in both.
+- **A citation was dropped, not replaced, where it said nothing the comment did not**: "the seam side of
+  `@sssb/kit/…`, ADR-0012" already names a module that resolves. Where it carried a rule (tenant isolation, a
+  router-agnostic screen, the theme, personal data), it names the topic that holds that rule.
+- **The messages went further than ADRs**: they also cited SSSB's `CLAUDE.md`, `CONTRIBUTING.md` and
+  `docs/recipes/app-owned-adapter.md`, none of which a workspace has, and all of them now cite the guide's
+  `vendors-and-environment` topic. The pointer ends each message, `sssb/no-unfenced-import`'s six included. `sssb/no-jsx-literals`, which repeats
+  eslint-plugin-react's message, extends it with the fix and its topic.
+- **Held by three tests, each seen red with one citation put back**. `tests/lint/messages-cite-the-guide.test.ts` lints the
+  fence probes `sssb check-fences` runs through an app's config. It fails a finding that cites an ADR, a spike, SSSB's
+  `CLAUDE.md`, its `CONTRIBUTING.md` or a doc under its `docs/`, and one whose guide pointer is missing, is not at its end, or names a topic or
+  section the guide lacks. It lints at the starter's own path, since `sssb/no-unfenced-import` fires only in a real
+  app, fails a probe whose rules did not all fire, and also reads every message of every rule the app and package
+  presets turn on, which covers what no probe provokes, and every message `patterns.js` exports but the framework
+  fence's. `remove-items.test.ts` fails a citation among the lines its
+  patches add to an app (a first regeneration had written one back). `create-generate.test.ts` fails any file of a generated workspace that cites an ADR or a
+  spike, which also caught three cutover rows (`packages/kit/src/cutover/rows.json`).
+- **Beyond the lint messages, the other output an app's agent reads** cited ADRs too: `sssb doctor`, `sssb pin`,
+  `sssb guide` and the kit resolver's error, the authorization check's hint (`NON_SESSION_HINT`) and a gate's reason,
+  the RLS coverage check's reason, and the server's warning when storage is `none`. Each cites the guide's topic, or
+  nothing where the sentence stands on its own. A review's sweep of the shipped packages found more of the same class
+  left: `sssb remove-items`' refusal names a doc under SSSB's `docs/`, two of the kit's READMEs, three packages'
+  `description` fields and two comments cite SSSB-only documents. They are filed as safeinsights/sssb#915.
+- **Left as they were:** the messages of fences that hold only in SSSB's own packages (the framework fence, the kit's
+  edge), whose readers have the ADRs, and SSSB's code comments.
+- `sssb remove-items`' patches were regenerated as their header says: `sssb remove-items` was run on copies of the
+  starter before the edit, the same edits were replayed on both trees, and the patches were rebuilt from them. Run on
+  the unedited trees, the same steps reproduced both patches byte for byte.
+
+## The rest of what the packages ship cites what a workspace can open (2026-12-18, `fix/shipped-citations`)
+
+safeinsights/sssb#915, the remainder of #861. The same class was left in:
+
+- every `@sssb/*` package's `description` (`ADR-0012`, `ADR-0014, rule 4`), which shows in `node_modules` and on npm;
+- the kit's `ports/README.md` (ADR-0003 and the decision log) and `adapters/README.md` (a recipe path);
+- two SMS comments (a recipe path);
+- `sssb remove-items`' refusal (`SSSB's docs/adopting-reference.md`).
+
+- **A guide pointer where the guide holds the rule, a URL where it does not.** The READMEs point at the guide's
+  `callers-and-tokens` and `vendors-and-environment` topics, and the kit's description at the guide's "The seam". The
+  guide covers neither SMS nor taking the Items slice out by hand, so those name SSSB's doc by URL. The refusal pins
+  the release's tag (`v<tools version>`), as the packages' READMEs already do for the adopting guide. The SMS comments
+  link to `main`, since a source comment has no version to pin.
+- **Held by `tests/tooling/shipped-citations.test.ts`**. It reads every package's `description`, and every markdown file
+  a package ships: its README, plus any `.md` under the directories its `files` names, but a changelog. It fails an ADR,
+  a spike, the decision log, or a `docs/` path that is not part of a URL. It found the kit's own description, which
+  the issue had missed.
+- **`remove-items.test.ts`** now holds the refusal to the tagged URL and to no bare `docs/` path.
+- Both were seen red with a citation put back.
+- **Left alone: code comments in the shipped source,** many of which cite ADRs for SSSB's maintainers. An agent reads them
+  less often than a message, and #861 dropped none of them. The SMS ones were the exception, since they tell an
+  adopter how to turn SMS on.
+
+## The whole-branch review of `int-p2-backlog` (2026-12-18, `fix/p2-backlog-branch-review`)
+
+Four reviewers read the whole branch against `main` (data and security, app surface and upgrade, tooling and CI on
+Fable; the release notes on Opus). No code finding above LOW; four release notes would have turned an adopter's
+upgrade red or locked people out. What was fixed, and the calls made:
+
+- **The simulated host guard is a required step** (`simulator-route-bounds`, now `minor`, Action `required`). Every
+  simulated server without `DEMO_MODE=1` answers only `localhost`, `.localhost` names and IP addresses, so a hosted
+  simulated build under any other name (a preview, a container, a tunnel) answers every request 403 until it sets
+  `DEMO_MODE=1`. The note said "hosted demo" as if every hosted build had that variable.
+- **The step-up's `signInAgain` is a required step for an app that maps the error by hand**
+  (`step-up-refuses-session-older-than-second-factor`, now `minor`, Action `required`), since the earlier guide told
+  apps to write that branch. The required step lives in that one entry; `guide-step-up-respond` stays Kind `none` and
+  points to it, so the notes do not list the same action twice.
+- **Samples compile.** The people-directory rule's sample was checked with `tsc` in the starter (it failed as written,
+  TS2345, since `params` is `as const`); the Mailgun and job-notify samples were checked the same way.
+- **The route-glue entry names the three starter tests** that import the deleted glue or read the demo's catalogs.
+- **Filed, not fixed:** safeinsights/sssb#921 (the paged replay scan), #922 (overlapping schedule reconciles), #923
+  (simulated invite acceptance and the second factor), #924 (the static demo's framework catalogs), #925 (the generated
+  secret scan's run-time tools and binary findings), #926 (`check-fences --packages` and a local `coverage/`).

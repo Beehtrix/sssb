@@ -1,9 +1,23 @@
 # SSSB — maintainer guide
 
 @packages/kit/src/guide.md
+@packages/kit/src/guide/authorization.md
+@packages/kit/src/guide/callers-and-tokens.md
+@packages/kit/src/guide/data.md
+@packages/kit/src/guide/jobs.md
+@packages/kit/src/guide/notifications.md
+@packages/kit/src/guide/personal-data.md
+@packages/kit/src/guide/second-factor.md
+@packages/kit/src/guide/teams-and-audit.md
+@packages/kit/src/guide/tests-and-dev-loop.md
+@packages/kit/src/guide/ui.md
+@packages/kit/src/guide/vendors-and-environment.md
 
-The import above is the app guide, the rules every app on SSSB follows, as `@sssb/kit` ships it (`@sssb/kit/guide.md`;
-an adopter's workspace imports the stamped copy `sssb guide` writes). In this repository it holds for BOTH apps,
+The imports above are the app guide, the rules every app on SSSB follows, as `@sssb/kit` ships it: its core
+(`@sssb/kit/guide.md`) and its topic files (`packages/kit/src/guide/`). An adopter's workspace imports only the core's
+stamped copy, which `sssb guide` writes with the topics beside it for agents to read on demand; here every topic is
+imported, so a maintainer holds every rule (safeinsights/sssb#846). The core stays under its byte budget
+(`tests/docs/guide-budget.test.ts`): a new rule names the gate that enforces it, or goes in a topic. In this repository it holds for BOTH apps,
 `apps/showcase` and `apps/starter`, and its paths are relative to each app's directory.
 This file is the other half: what holds for SSSB's own repository, where the framework, the fixture, the packages, the
 release and the gates are made. Nothing the guide says is repeated here. An app-facing rule an adopter needs goes in
@@ -65,7 +79,7 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   neither app's: **never reach for an app's slugs, tables or job kinds in a `packages/kit` test** —
   that regression is what the odd vocabulary exists to make obvious, and it is what used to leave
   deleting the showcase with a red gate.
-- **`@sssb/kit`'s public surface is `packages/kit/package.json`'s `exports` map** — 198 published subpaths
+- **`@sssb/kit`'s public surface is `packages/kit/package.json`'s `exports` map** — 207 published subpaths
   (its `exports` keys minus `.` and `./package.json`; count it, never remember it). Lint-enforced
   (`sssb/public-surface`, which reads that map, so the map is the only list). Adding a module does NOT
   publish it; add the `exports` line deliberately, and never widen the map to silence the rule.
@@ -133,7 +147,8 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
 
 ## Workflow
 
-- **`pnpm verify`** here runs typecheck + lint + unit + knip + `sssb doctor` + `sssb check-e2e` in parallel, then e2e,
+- **`pnpm verify`** here runs typecheck + lint + unit + knip + `sssb doctor` + `sssb check-e2e` in parallel, each to the
+  end (a red run lists every check that failed), then e2e,
   static-demo build, demo size budget, static-demo e2e. E2E needs Playwright chromium installed
   once: `pnpm exec playwright install chromium`. **`sssb doctor`** (`pnpm sssb:doctor`, or `pnpm exec sssb doctor` from the root: one run checks
   every app, starting from the first when the root takes no `@sssb/kit`; never `pnpm doctor`, which is pnpm's own) fails unless the config a bare `vitest` would load for each app
@@ -147,8 +162,11 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   **`sssb check-e2e`** (`pnpm check:e2e`, per app) asks
   Playwright which files each config loads, and fails a spec that reaches the kit other than through
   `@sssb/kit/testing/e2e`, directly or through an app module or a workspace package.
-- `pnpm verify` does NOT run `test:contract`, jscpd, coverage, gitleaks, the licence scan or pack and consume — CI runs those
-  (`.github/workflows/checks.yml`). **CI's app checks are the reusable workflow an adopter calls**
+- `pnpm verify` does NOT run `test:contract`, jscpd, coverage, gitleaks, the licence scan, pack and consume, the synth,
+  the spike or the release rehearsal, which CI runs, and its e2e runs against `next dev` where CI's runs against a
+  production build. **`docs/ci-checks.md` maps every CI job to what it runs, its local command and whether `verify`
+  covers it**: a local green is evidence for its "yes" rows only, and `tests/tooling/ci-checks-map.test.ts` holds it to
+  the workflows. CI's own are `.github/workflows/checks.yml`. **CI's app checks are the reusable workflow an adopter calls**
   (`.github/workflows/app-checks.yml`, ADR-0014 P10): `checks.yml`'s `sssb` job calls it (by its local path), so
   its checks are named `sssb / <job>` (`sssb / all-checks` fails unless every one its inputs ask for ran and passed; SSSB's asks for two unit shards, `sssb / unit (1/2)` and `(2/2)`, beside `sssb / lint-typecheck`), and each job's
   work is one `pnpm exec sssb ci <job>`. A job renamed or added there changes a required check's name: the rulesets
@@ -233,7 +251,11 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   further, and a pull request waits on `lint-typecheck-unit` (6 to 10 min) whatever the e2e shards do. The starter has no
   per-worker worlds: its `workers` stays 1, as the guide says for an adopter's app. Read
   [safeinsights/sssb#99](https://github.com/safeinsights/sssb/issues/99) and the decision log before raising either.
+  Locally, `pnpm test:e2e:parallel` (`apps/showcase/scripts/e2e-parallel.ts`) builds once and runs the showcase's two
+  projects at the same time over those worlds (`E2E_FIRST_WORLD`), each worker on a server and a world of its own.
 - Component workshop: `pnpm ladle` (screens AND react-email templates).
+- **The kit's API index** (`dist/api-index.md`, which the guide names) is built only when the kit is packed; in this
+  repository `pnpm api-index` writes it into the kit's own `dist/`, which git ignores.
 - **The dev ticker** (the guide's dev loop) is `@sssb/tools/ticker` (start, stop, status), policy-free; all of it
   lives in `packages/tools/src/tick`. Here `pnpm tick` ticks the showcase and `pnpm tick:starter` the starter, and
   the showcase's Simulator (Jobs tab) starts and stops it inside the dev server
@@ -284,14 +306,16 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   local marketplace's relative-path plugin in place, uninstalled; check `installPath` in your config's
   `plugins/installed_plugins.json` before trusting either.) **The working tree's**, uncommitted edits included: start the session with
   `claude --plugin-dir plugins/sssb`, which loads `plugins/sssb` as it is for that session and replaces an installed
-  plugin of the same name (Claude Code's plugin docs, "Name conflicts"; `claude plugin list` still shows both). Adopters enable it at a pinned commit: `/sssb:verify`, `/sssb:pre-pr`, `/sssb:new-slice`, `/sssb:new-port` (a port
+  plugin of the same name (Claude Code's plugin docs, "Name conflicts"; `claude plugin list` still shows both). Adopters enable it at a pinned commit: `/sssb:start` (the first day), `/sssb:upgrade`, `/sssb:new-route`,
+  `/sssb:verify`, `/sssb:pre-pr`, `/sssb:new-slice`, `/sssb:new-port` (a port
   the APP owns), `/sssb:a11y-review`, `/sssb:design-review`, and the capability scaffolds `/sssb:new-entity`,
   `/sssb:new-job`, `/sssb:new-actor`, `/sssb:new-notification-kind`, `/sssb:new-webhook-event`, `/sssb:new-tour`,
   `/sssb:new-preset`, `/sssb:new-preset-operation`; and the `sssb:doc-steward` agent. They address the app through the
   root `package.json`'s `sssb.apps`, and must work in a generated workspace: `tests/tooling/plugin.test.ts` fails a
   path, script, `sssb` command, `@sssb/kit` subpath or rule id one names that a generated workspace lacks. Maintainer-only, in `.claude/commands/`:
   `/new-kit-port` (a framework port in `packages/kit`), `/record-fixtures`, `/branch-review`, `/sub-review`,
-  `/repo-health`, `/backlog-triage`.
+  `/repo-health`, `/backlog-triage`, `/adoption-probe` (what adopting this commit costs a coding agent, before each
+  release: `.changeset/README.md`, "Before a release").
 - Record important lessons in `docs/build-notes.md`; unplanned decisions in `docs/decision-log.md`;
   designed-but-unbuilt work as a GitHub issue (below). Amend an ADR by appending a dated addendum — never by editing
   what its body said.

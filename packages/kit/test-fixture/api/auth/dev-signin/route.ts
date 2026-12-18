@@ -1,16 +1,9 @@
-import { isSimulated, withPortErrors } from '../../stand-ins'
-
 /**
  * FIXTURE ROUTE — SCANNED, NEVER SERVED. See ../../dockets/route.ts for what this tree is.
  *
- * THIS FILE backs the `auth/dev-signin/route.ts` EXACT exemption: session lifecycle again, but this
- * one is simulated-mode only, so its exemption carries a `mustMatch` for the `if (!isSimulated)` gate
- * and the scan checks the handler really opens with it. `isSimulated` is imported from
- * ../../stand-ins.ts, for the reason given there.
+ * THIS FILE backs the `auth/dev-signin/route.ts` EXACT exemption with the kit's own handler, as every app mounts it
+ * (safeinsights/sssb#114): session lifecycle, simulated-mode only. The scan follows the re-export and checks that the
+ * kit's body (@sssb/kit/server-lib/simulated-session-handlers) opens with the `if (!isSimulated)` gate, then the
+ * cross-site guard.
  */
-export async function POST(request: Request): Promise<Response> {
-    if (!isSimulated) return new Response(null, { status: 404 })
-    return withPortErrors(request, async () => {
-        return Response.json({ ok: true })
-    })
-}
+export { devSignInPOST as POST } from '@sssb/kit/server-lib/simulated-session-handlers'

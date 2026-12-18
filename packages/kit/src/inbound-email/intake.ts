@@ -21,6 +21,7 @@ import {
     type ResolvedInboundOrg,
 } from '../db/inbound-email'
 import type { AuthPort } from '../ports/auth'
+import { authInTenant } from '../server-lib/auth-in-tenant'
 import type { Alongside, DbPort } from '../ports/db'
 import { type InboundHandlerResult, inboundHandlers } from './handlers'
 
@@ -56,8 +57,8 @@ import { type InboundHandlerResult, inboundHandlers } from './handlers'
  *
  * UNRESOLVED TENANT. The address names its tenant (`<tenant>.<org>+<handler>@`, @sssb/kit/core/inbound-email), and
  * the org is looked up in that tenant alone (`resolveInboundOrg`), so mail is never filed with another tenant's team,
- * nor left unresolved because another tenant holds the slug (safeinsights/sssb#211; a handler's member lookup by slug
- * is the auth port's own limit, safeinsights/sssb#802). The single-tenant shape (`<org>+<handler>@`) names the tenant a fixed
+ * nor left unresolved because another tenant holds the slug (safeinsights/sssb#211), and the handler's `ctx.auth`
+ * names the team in that tenant too (`authInTenant`, safeinsights/sssb#802). The single-tenant shape (`<org>+<handler>@`) names the tenant a fixed
  * tenancy configures, else the deployment's only tenant, and nothing once it has two (with a warning in the log). If
  * the recipient doesn't parse, or names no tenant or team that exists, intake returns an unstored 'unmatched' outcome
  * (the caller still 200s): it files no row, even for a tenant that exists, since an unknown team's mail belongs to no
@@ -358,7 +359,9 @@ export async function intakeInboundEmail(db: DbPort, auth: AuthPort, input: Inta
     try {
         result = await handler({
             db,
-            auth,
+            // The address's tenant names the team (safeinsights/sssb#802), so a handler's `ctx.auth.listMembers(orgSlug)`
+            // reads this tenant's team where another tenant holds the slug too.
+            auth: authInTenant(auth, { tenantId: org.tenantId }),
             tenantId: org.tenantId,
             orgId: org.orgId,
             orgSlug: org.orgSlug,

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto'
-import type { Selectable, Updateable } from 'kysely'
+import type { Selectable, Transaction, Updateable } from 'kysely'
 import type { AccountDeletion } from '../ports/auth'
 import type { Alongside, DbPort } from '../ports/db'
 import { family, type PersonEraserCall } from './family'
@@ -328,6 +328,48 @@ export async function openPersonalDataRequest(
         if (!winner) throw error
         return { request: winner, created: false }
     }
+}
+
+/**
+ * Inserts several requests of the tenant through `trx`, the replay's batch of reopenings (safeinsights/sssb#842), in
+ * one statement that skips any row a unique index refuses (`ON CONFLICT DO NOTHING`): an id another tick took, a person
+ * with another open request of the kind (the open index, between rows of the batch too), a pseudonym or unlinked token
+ * already held. Returns the requests it inserted; the caller takes the others one by one, as `openPersonalDataRequest`
+ * would.
+ */
+export async function insertPersonalDataRequestsIn(
+    trx: Transaction<DB>,
+    tenantId: string,
+    inputs: readonly ({
+        id: string
+        kind: PersonalDataRequestKind
+        subjectUserId: string
+        subjectEmails: readonly string[]
+        requestedBy: string
+        state: (typeof OPEN_PERSONAL_DATA_REQUEST_STATES)[number]
+        createdAt: Date
+    } & PersonalDataRequestFields)[],
+): Promise<PersonalDataRequest[]> {
+    if (inputs.length === 0) return []
+    const rows = await trx
+        .insertInto('personal_data_requests')
+        .values(
+            inputs.map(({ id, kind, subjectUserId, subjectEmails, requestedBy, state, createdAt, ...fields }) => ({
+                id,
+                tenant_id: tenantId,
+                kind,
+                state,
+                subject_user_id: subjectUserId,
+                subject_emails: [...subjectEmails],
+                requested_by: requestedBy,
+                created_at: createdAt.toISOString(),
+                ...columnsOf(fields),
+            })),
+        )
+        .onConflict((oc) => oc.doNothing())
+        .returningAll()
+        .execute()
+    return rows.map(toRequest)
 }
 
 /** One request by its id in the tenant, or null. */

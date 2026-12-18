@@ -743,7 +743,7 @@ describe('the export run', () => {
             {
                 recipient_user_id: person,
                 org_id: orgs['depot'],
-                payload: { requestId: request.id, expiresAt: '2026-12-08' },
+                payload: { requestId: request.id, expiresAt: at(PERSONAL_DATA_EXPORT_TTL_MS).toISOString() },
             },
         ])
         expect(sent).toHaveLength(1)

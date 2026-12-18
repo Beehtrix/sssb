@@ -33,19 +33,45 @@ export class ForbiddenError extends Error {
  * Thrown by `requireRecentSecondFactor` (`@sssb/kit/server-lib/second-factor`) before a sensitive action, when the
  * session has not passed a second factor within `maxAgeMinutes`: the person proves one now (`SecondFactorClient.verify`)
  * and tries again. `enrol` is true for a person with no authenticator app (nothing set up, or a phone alone, which a
- * step-up cannot ask for), who has nothing to prove one with: they set one up first. A `ForbiddenError`, so a route
+ * step-up cannot ask for), who has nothing to prove one with: they set one up first. `signInAgain` is true for a session
+ * that began before a second factor now on the person's account was added (`AuthUser.sessionPredatesSecondFactor`), which no code
+ * gets past: they sign in again first (`enrol` is then false, whatever they have set up). A `ForbiddenError`, so a route
  * mapper that knows only that one still answers 403; a mapper that names it answers
- * `{ error: 'second-factor-step-up', maxAgeMinutes, enrol? }`, which the kit's `useSecondFactorStepUp` reads.
+ * `{ error: 'second-factor-step-up', maxAgeMinutes, enrol, signInAgain? }` (`signInAgain` only when true), which the
+ * kit's `useSecondFactorStepUp` reads.
  */
 export class SecondFactorStepUpError extends ForbiddenError {
     readonly maxAgeMinutes: number
     readonly enrol: boolean
+    readonly signInAgain: boolean
 
-    constructor(maxAgeMinutes: number, enrol: boolean) {
-        super(enrol ? 'a second factor must be set up for this' : 'a recent second factor is required for this')
+    constructor(maxAgeMinutes: number, enrol: boolean, signInAgain = false) {
+        super(
+            enrol
+                ? 'a second factor must be set up for this'
+                : signInAgain
+                  ? 'a session that began after the second factor was added is required for this'
+                  : 'a recent second factor is required for this',
+        )
         this.name = 'SecondFactorStepUpError'
         this.maxAgeMinutes = maxAgeMinutes
         this.enrol = enrol
+        this.signInAgain = signInAgain
+    }
+}
+
+/** The 403 body a route answers `SecondFactorStepUpError` with: `signInAgain` only when it is true. */
+export function stepUpBody(error: SecondFactorStepUpError): {
+    error: 'second-factor-step-up'
+    maxAgeMinutes: number
+    enrol: boolean
+    signInAgain?: true
+} {
+    return {
+        error: 'second-factor-step-up',
+        maxAgeMinutes: error.maxAgeMinutes,
+        enrol: error.enrol,
+        ...(error.signInAgain ? { signInAgain: true as const } : {}),
     }
 }
 
@@ -55,6 +81,19 @@ export class NotFoundError extends Error {
     constructor(message = 'not found') {
         super(message)
         this.name = 'NotFoundError'
+    }
+}
+
+/**
+ * Thrown on a hosted simulated demo (`DEMO_MODE=1`) when a write would grow its world past its bound
+ * (`DEMO_WORLD_MAX_BYTES` of disk, or 50,000 files: safeinsights/sssb#829): the world is full until it is reset from the Simulator. SSSB's
+ * `mapPortError` (@sssb/kit/server-lib/route-respond) answers it with 507 `{ "error": "demo-world-full" }`. Nothing
+ * throws it outside a hosted demo.
+ */
+export class DemoWorldFullError extends Error {
+    constructor(message = 'the demo world is full: reset it from the Simulator') {
+        super(message)
+        this.name = 'DemoWorldFullError'
     }
 }
 

@@ -36,6 +36,10 @@ function loaderFor(file) {
     return ext === '.tsx' ? 'tsx' : ext === '.ts' ? 'ts' : ext === '.jsx' ? 'jsx' : 'js'
 }
 
+/** The app's server-only seam module (`src/app-config/server.ts`), which the check replaces with an empty one. */
+const SERVER_SEAM = /^@sssb\/app-config\/server$/
+const SERVER_SEAM_NS = 'sssb-empty-server-seam'
+
 /** The in-memory entry's name, as the metafile lists it. */
 const ENTRY = 'sssb-check-real-env.ts'
 
@@ -98,6 +102,20 @@ export async function run(args) {
             ...(existsSync(tsconfig) ? { tsconfig } : {}),
             alias: { '@sssb/app-config': seam },
             plugins: [
+                {
+                    // The app's server-only seam module holds answers the framework asks for while serving, never
+                    // during this check, and it may import the framework's registry, whose top-level await a CommonJS
+                    // bundle cannot hold. The framework loads it with `import()`, which esbuild bundles all the same,
+                    // so the check gets an empty module in its place.
+                    name: 'sssb-no-server-seam',
+                    setup(build) {
+                        build.onResolve({ filter: SERVER_SEAM }, () => ({ path: 'server', namespace: SERVER_SEAM_NS }))
+                        build.onLoad({ filter: /.*/, namespace: SERVER_SEAM_NS }, () => ({
+                            contents: 'export {}',
+                            loader: 'js',
+                        }))
+                    },
+                },
                 {
                     name: 'sssb-bundle-only-the-framework-and-the-app',
                     setup(build) {
@@ -167,7 +185,9 @@ export async function run(args) {
         // Every bundled input that is framework source is the app's own instance: nothing reached another copy by a
         // relative path, an alias or a workspace package the plugin above never saw as a bare `@sssb/kit`.
         for (const input of Object.keys(result.metafile.inputs)) {
-            if (input !== ENTRY) assertNoForeignFramework(appDir, path.resolve(appDir, input))
+            if (input !== ENTRY && !input.startsWith(`${SERVER_SEAM_NS}:`)) {
+                assertNoForeignFramework(appDir, path.resolve(appDir, input))
+            }
         }
         const run = spawnSync(process.execPath, [outfile], { stdio: 'inherit', env: process.env, cwd: appDir })
         if (run.error) throw run.error

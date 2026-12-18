@@ -13,6 +13,7 @@ import {
 import { expect } from 'vitest'
 import enFramework from '../../i18n/messages/en.json'
 import esFramework from '../../i18n/messages/es.json'
+import { DEFAULT_LOCALE, LOCALES, type Locale } from '../../core/locale'
 import { composeMessages, type MessageTree } from '../../i18n/messages'
 import { FRAMEWORK_NAMESPACES } from '../../i18n/namespaces'
 import type { CheckImpl } from './types'
@@ -20,6 +21,14 @@ import type { CheckImpl } from './types'
 // The app's half of the catalog arrives through the seam, imported when a test runs rather than when the suite is
 // collected, so a seam that fails to load fails its checks by name instead of the whole file.
 const seamMessages = () => import('@sssb/app-config/messages')
+
+const FRAMEWORK: Readonly<Record<Locale, MessageTree>> = { en: enFramework, es: esFramework }
+
+/** The app's own catalog in each locale it serves (`LOCALES`): a locale it does not serve needs no catalog. */
+async function appCatalogs(): Promise<Readonly<Record<string, MessageTree>>> {
+    const { loadAppMessages } = await seamMessages()
+    return Object.fromEntries(await Promise.all(LOCALES.map(async (l) => [l, await loadAppMessages(l)] as const)))
+}
 
 /** The app catalog's top-level keys, sorted: its own namespaces, and the framework namespaces it overrides keys in. */
 const appCatalogProblems = (app: MessageTree, appNamespaces: readonly string[], locale: string): string[] => {
@@ -52,27 +61,22 @@ export const i18nPartition: CheckImpl = {
             expect(Object.keys(enFramework).sort()).toEqual([...FRAMEWORK_NAMESPACES].sort())
         },
         "the app catalog's top-level keys are APP_NAMESPACES, and framework namespaces it overrides": async () => {
-            const { APP_NAMESPACES, loadAppMessages } = await seamMessages()
-            const problems = [
-                ...appCatalogProblems(await loadAppMessages('en'), APP_NAMESPACES, 'en'),
-                ...appCatalogProblems(await loadAppMessages('es'), APP_NAMESPACES, 'es'),
-            ]
+            const { APP_NAMESPACES } = await seamMessages()
+            const app = await appCatalogs()
+            const problems = LOCALES.flatMap((locale) => appCatalogProblems(app[locale]!, APP_NAMESPACES, locale))
             expect(problems).toEqual([])
         },
         "the app's overrides replace framework messages, in every locale, with no argument or tag the framework lacks":
             async () => {
-                const { loadAppMessages } = await seamMessages()
-                expect(
-                    overrideProblems(
-                        { en: enFramework, es: esFramework },
-                        { en: await loadAppMessages('en'), es: await loadAppMessages('es') },
-                    ),
-                ).toEqual([])
+                expect(overrideProblems(FRAMEWORK, await appCatalogs())).toEqual([])
             },
         "the COMPOSED catalog's top-level keys are exactly FRAMEWORK ∪ APP": async () => {
             const { APP_NAMESPACES, loadAppMessages } = await seamMessages()
             const union = [...FRAMEWORK_NAMESPACES, ...APP_NAMESPACES].sort()
-            const composed = composeMessages({ framework: enFramework, app: await loadAppMessages('en') })
+            const composed = composeMessages({
+                framework: FRAMEWORK[DEFAULT_LOCALE],
+                app: await loadAppMessages(DEFAULT_LOCALE),
+            })
             expect(Object.keys(composed).sort()).toEqual(union)
         },
     },
@@ -308,11 +312,11 @@ export const i18nParity: CheckImpl = {
             expectParity(enFramework, esFramework)
         },
         'the COMPOSED catalog (framework + app) has identical key sets and ICU placeholders': async () => {
-            const { loadAppMessages } = await seamMessages()
-            expectParity(
-                composeMessages({ framework: enFramework, app: await loadAppMessages('en') }),
-                composeMessages({ framework: esFramework, app: await loadAppMessages('es') }),
-            )
+            const app = await appCatalogs()
+            const composed = (locale: Locale) => composeMessages({ framework: FRAMEWORK[locale], app: app[locale]! })
+            for (const locale of LOCALES.filter((l) => l !== DEFAULT_LOCALE)) {
+                expectParity(composed(DEFAULT_LOCALE), composed(locale))
+            }
         },
     },
 }

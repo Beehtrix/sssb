@@ -78,12 +78,12 @@ generated. The removed files stay readable in SSSB's repository at the commit yo
 the `uses:` line in `.github/workflows/checks.yml`), under `apps/starter/`.
 
 Then replace the seed world in `apps/<app>/src/seed/index.ts` with your own, rather than adding yours beside it: every
-sign-in picker lists all of it. `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name one of your teams,
-and the specs that sign in by a person's id, `apps/<app>/tests/e2e/simulator.spec.ts`,
-`apps/<app>/tests/e2e/security.spec.ts`, `apps/<app>/tests/demo-static/security.spec.ts` and
-`apps/<app>/tests/demo-static/static-shell.spec.ts`, must sign in as your people and assert your names: their ids, the
-people's names and the tenant's. The welcome copy is `welcome.subtitle` in `apps/<app>/messages/en.json` and
-`apps/<app>/messages/es.json`.
+sign-in picker lists all of it. `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name one of your teams.
+The tests name the seed's people in one file, `apps/<app>/tests/people.ts`: edit its ids to name your people by the
+roles it lists (an admin of a team, a member of the same team, an admin of another tenant).
+`apps/<app>/src/seed/people.test.ts`, which `pnpm test:unit` runs, fails at a role your seed cannot fill and at a test
+that still names a person or a tenant of your seed, or of the generated one, but through `tests/people.ts`. The welcome
+copy is `welcome.subtitle` in `apps/<app>/messages/en.json` and `apps/<app>/messages/es.json`.
 
 ## 4. Your first entity
 
@@ -148,8 +148,8 @@ open with "Upgrading to this release", which gives steps 2 to 6 below as command
    and `apps/<app>/infra/package.json`), then `pnpm install`, and commit the lockfile. First make any "Scaffold changes
    to apply by hand" entry that touches how packages install, or the install keeps the old release. `sssb doctor` fails
    on packages out of step.
-3. **`pnpm exec sssb guide`** refreshes `.claude/sssb-guide.md`, the rules your agents follow, so their change reaches
-   your diff.
+3. **`pnpm exec sssb guide`** refreshes `.claude/sssb-guide.md` and its topic files beside it, the rules your agents
+   follow, so their change reaches your diff.
 4. **`pnpm exec sssb pin`** raises your CI workflow's pin and your plugin's to the release's commit. Then each person
    runs `claude plugin marketplace update sssb` and `claude plugin update sssb@sssb --scope project`, and restarts
    Claude Code.

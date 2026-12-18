@@ -499,3 +499,50 @@ when they were first and last seen there. The decisions above apply to it as the
   identifies the person by either, as the eraser acts on both.
 
 What fills the table, who may read it and when, are safeinsights/sssb#474's and #469's (the decision log, 2026-12-10).
+
+## Addendum (2026-12-17): the replay keeps its progress between ticks (safeinsights/sssb#401)
+
+Decision 7's replay had to read every value of a tenant that could name a person before it could replay any of the
+tenant's entries, and it kept nothing between ticks. A tenant whose values took longer to read than the replay's
+window was read again from the start on every tick, and its replay never finished.
+
+- **Progress is kept in the database.** Migration 0034 adds two tenant tables. `personal_data_replay_targets` holds
+  each stale entry the replay has read from the store and verified (keyed hashes, pseudonym and MAC, as the log holds
+  them) and what the scan matched to it. `personal_data_replay_scans` holds the scan's position. Each tick goes on from
+  there: it reads the stale entries it does not hold yet, then advances the scan in one transaction with the scan's
+  row locked, until the scan is done or the deadline passes. Only then do the tenant's entries run. A target goes once
+  its entry is replayed, and the scan goes with the tenant's last target. A target added mid-scan starts the scan
+  again, since nothing read before was matched against it.
+- **Nothing in the clear.** What the scan matched (the person's id and addresses) and where it stopped (a row's id, or
+  a value in a table read by value) are sealed with AES-256-GCM, under a key derived from `ERASURE_LOG_KEY` and bound
+  to the tenant and the row. The person's erasure has nothing to remove from the tables, as from the log. Progress
+  that does not open under the key is deleted, and the replay starts again.
+- **The scan is linear.** A table whose primary key is `id` alone is read by its id, all of its person columns in one pass, each
+  page an index range. Before, each (table, column) was paged by its distinct values, and each page sorted what was
+  left of the column: quadratic in its distinct values. At 100,000 audit rows that read took 4.3 s on pglite, against
+  1.5 s by id; at a million rows it had not finished when stopped after 12 minutes. Any other table is still paged by
+  value.
+- **Measured.** At a million rows and a thousand entries the replay finishes, each tick going on from the last: in 34
+  one-second ticks on an idle laptop, 4 of them for the scan (docs/build-notes.md, 2026-12-17). That is not within an
+  hour of five-minute ticks. Once the scan is done,
+  each entry's reopening costs about three transactions, and the window bounds how many run. That cost, and the scan's
+  on the RDS Data API, are safeinsights/sssb#842.
+
+## Addendum (2026-12-18): the replay reopens in batches (safeinsights/sssb#842)
+
+The 2026-12-17 addendum measured the replay at a million rows and a thousand entries: 34 one-second ticks, 30 of them
+for the entries, each reopened in about three transactions of its own.
+
+- **The common case is batched.** An entry whose request the restored database lost (by its id and its pseudonym)
+  and whose person the scan matched by id is reopened with up to 24 others like it in ONE transaction: one statement
+  inserts their requests (`ON CONFLICT DO NOTHING`), one their `-requested` events. Each request and event is the one
+  the entry alone would have written; a request never commits without its event. Every other entry, any row the
+  insert skipped (another tick's, a person with another open erasure) and every entry of a batch whose transaction
+  failed, is replayed on its own as before, so every convergence case is unchanged.
+- **The deadline is still checked per entry.** The drain checks it before each batch, and the batch before each entry
+  it replays on its own: only a batch's one transaction can start after it.
+- **The replay's own item bound.** The tick's replay takes up to 1,000 entries (`DEFAULT_ERASURE_REPLAY_MAX_ITEMS`), no
+  longer the other drains' 100: its window bounds it first.
+- **Measured.** At a million rows and a thousand entries, on an idle laptop: 5 one-second ticks, 4 for the scan and one
+  for every entry (docs/build-notes.md, 2026-12-18). The RDS Data API, where each statement is a round trip, is
+  unmeasured: about ten round trips a batch.

@@ -1,0 +1,86 @@
+# SSSB app guide: Tests and the dev loop
+
+Read this before writing tests, running the app in development, ticking scheduled work, or the Simulator. It is one of the topics of SSSB's app guide, whose core (the `sssb-guide.md` your `CLAUDE.md` imports; `guide.md` in `@sssb/kit`) holds the rules every change keeps.
+
+## Tests
+
+- Keep `src/sssb.conformance.test.ts` (SSSB's conformance suite) and `tests/contract/rls-contract.test.ts` (the
+  contract runner on real Postgres). Leave a check out only by a named opt-out with its reason,
+  `optOut: { '<check id>': '<why>' }`. `sssb doctor` fails when the Vitest config does not run them. The suite's
+  `appDir` is the app's own directory: it refuses, while the file is collected, one that is not the package the suite
+  file sits in. Where a check that sets its own timeout (`rls-pglite`, `migration-order`, `app-roles`, `personal-data`,
+  `demo-presets`) times out on a slow or loaded machine, raise the suite's `timeoutMs` (the least time each of those tests gets, in
+  milliseconds; every other check keeps your Vitest `testTimeout`) rather than opting the check out.
+- A spec that opens a menu or a panel right after a navigation presses again until it is open: before React hydrates
+  the page, a press reaches no handler, and `next dev` compiles a page on its first visit. Press only while it is closed
+  (`aria-expanded` is not `true`), since a press on an opening menu closes it. The generated app's `openUserMenu`
+  (`tests/page-frame.ts`) is the pattern. Never repeat a press that does something (a submit, a create): wait for its
+  result instead.
+- A test that needs a scratch directory calls `makeTestTmpDir()` or `makeTestTmpDirAsync()` from
+  `@sssb/tools/testing/tmp-dir`, never `mkdtemp` directly. A script that runs Vitest as a gate goes through
+  `sssb check-tmpdir-leak`.
+- E2E specs live in `tests/e2e/` and reach the framework only through `@sssb/kit/testing/e2e` (`sssb check-e2e`).
+  Playwright's `workers` stays 1: every worker shares one `.data` behind one dev server.
+- Dead code fails `knip`. Never silence a finding with a broad ignore; add the narrowest entry, with its reason.
+
+## The dev loop
+
+- The simulated world's database is pglite, which `@sssb/kit` takes as a peer, `@electric-sql/pglite`
+  `^0.5.11 || ^0.6.0`: the app declares it in its `dependencies` (a generated app starts on 0.6) and moves between the
+  two when it chooses. Each pglite major runs its own PostgreSQL major (0.5 runs 18, 0.6 runs 19), and neither opens a
+  world the other wrote: after a move, delete `.data/pglite` (or all of `.data`), or reset the world from the
+  Simulator. The dev server says so if you forget, and a snapshot taken under the other is refused. A later pglite major
+  joins the range only once SSSB has tested it, in a release that says so: never install one outside the range.
+- Scheduled work runs in dev only when something ticks it: the app's `pnpm tick` calls the running dev server's cron
+  route once, and `DEV_TICK_SECONDS=<n> pnpm dev` ticks it every n seconds. The ticker is off by default and stays off
+  under e2e. The cron route (`src/app/api/webhooks/cron/route.ts`) stays behind `withWebhookSecret`: never add a
+  bypass for the ticker.
+- The Simulator panel on `pnpm dev` is SSSB's: `src/app/api/simulator/[...path]/route.ts` serves it and the locale
+  layout renders it, both in simulated mode only. The route file is one line that mounts SSSB's handlers,
+  `simulatorGET` and `simulatorPOST` from `@sssb/kit/server-lib/simulator-routes`: each opens with the simulated-mode
+  404 and loads the Simulator after it, which is what exempts the route from `authorize(...)`, and SSSB's handler runs
+  the cross-site guard itself. A simulated-only POST route of your own (a dev sign-in, a Simulator route you add)
+  returns `withPortErrors(request, …)` right after that first line, so the guard refuses what a page on another site
+  sends to a developer's machine without a preflight. The check asks this of every mutation under
+  `src/app/api/simulator/` but the catch-all's, whose guard is in SSSB's handler. A simulated-only stand-in for
+  something a browser posts a form to (an edge gate's password form) opens instead with the 404, then
+  `const refused = refuseCrossSiteAcceptingForms(request)` and `if (refused) return refused` (from
+  `@sssb/kit/server-lib/cross-site`): the same 403 to another site, and a form or multipart body let through; read the
+  body with `request.formData()`, never `request.json()`, which a page can reach with a JSON body labelled a form. The check
+  accepts that guard only right after the 404, so it never reaches a real build; put the route under
+  `src/app/api/simulator/`, where the 404 also exempts it from `authorize(...)`. A simulated build can be hosted, which
+  is why the cross-site rule stays.
+- A simulated world signs anyone in without a credential, so SSSB bounds who can drive it. On every simulated server
+  without `DEMO_MODE=1` (your `next dev`, an e2e build, a simulated build you host under any other name),
+  `withAuthProxy` answers 403 `dev-host` to every page and route addressed to a name other than `localhost`, a name
+  under it (`<name>.app.localhost`) or an IP address, since a page on a DNS name its owner points at your machine is
+  same-origin to the browser and no other guard stops it: reach the server by one of those, never by a `.local` name or
+  a tunnel's, and set `DEMO_MODE=1` on a simulated build you host. A world keeps at most 20 snapshots (a save under a
+  new name past that is 409). A hosted demo (`DEMO_MODE=1`), which anyone who reaches it drives, saves and deletes no
+  snapshot and takes at most 200 inbound messages from the Simulator; it still resets, restores and loads presets. Its
+  world also has a size bound, `DEMO_WORLD_MAX_BYTES` of disk (512 MiB by default; set it below the host's free disk)
+  and 50,000 files: past it, an upload, a send, an invitation and every database insert or update answer 507
+  `demo-world-full` until the world is reset, and the Simulator's LLM tab is not served there, so no visitor reads
+  another's prompts. A
+  simulated-only route of your own that hands out a secret every caller of a `webhooks/` route shares (a copy of a
+  webhook-secret route) answers 404 on a hosted demo too, right after its simulated-mode 404:
+  `if (isDemoMode) return new Response(null, { status: 404 })`, with `isDemoMode` from `@sssb/kit/adapters/index`.
+- An app that serves many hosts under one parent domain, where a page on one posts a form to another, passes that
+  parent to the same guard: `refuseCrossSiteAcceptingForms(request, { siblingsOf: 'app.localhost' })`, the parent
+  written as a string literal there, which the check reads. A same-site post then passes only as a form navigation
+  (`Sec-Fetch-Mode: navigate`) to a route addressed on a host exactly one label under the parent, whose `Origin` is
+  `null` or such a host on the app's own scheme and port, and whose `Referer`, if any, is too. Every other same-site
+  post, and every cross-site one, is still a 403. The parent has at least two labels: browsers treat a single label,
+  `localhost` included, as a public suffix, so `list.localhost` to `page1.localhost` is cross-site and never passes;
+  serve dev and e2e hosts as `<name>.app.localhost` instead. A top-level domain, a wildcard or an IP address throws,
+  and the check refuses it. A post with `Origin: null` names no host, port or depth, so any page of the parent's site
+  can send one: under `app.localhost`, a page another program on the machine serves under it, on any port; under a
+  subdomain of a domain other products share, any of their pages. Choose a parent that is the whole site,
+  `<app>.localhost` or a registrable domain only the app serves.
+- In a linked git worktree the app's ports are derived per checkout, so parallel sessions never adopt each other's dev
+  server; `pnpm exec sssb port`, run from the app, prints its port. An app declares its port slot in its package.json,
+  `"sssb": { "port": { "name": "ledger", "default": 3800 } }`, and reads its override from `LEDGER_PORT`; its scripts and
+  Playwright config name no slot (`sssb tick`, `sssb dev-tick`, `originForApp(__dirname)`), so they read it. Every app of
+  a workspace needs a slot of its own, which `sssb doctor` checks: `pnpm exec sssb add-app <slug>` gives a new app one.
+- Before finishing a change, run `pnpm verify` from the workspace root. Format with `pnpm lint:fix`, never by hand.
+  Commit messages are conventional commits; the commit-msg hook runs commitlint.

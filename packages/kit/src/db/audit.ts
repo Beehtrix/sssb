@@ -355,6 +355,28 @@ export async function recordAuditEventIn(
 }
 
 /**
+ * {@link recordAuditEventIn} for several events at once, in one statement through `trx` (the replay's batch of
+ * reopenings, safeinsights/sssb#842): each recorded in the transaction's tenant, at the database's clock as the
+ * statement writes it (or the world clock's instant, where there is one).
+ */
+export async function recordAuditEventsIn(
+    db: DbPort,
+    trx: Transaction<DB>,
+    inputs: readonly AuditEventInTransaction[],
+): Promise<void> {
+    if (inputs.length === 0) return
+    for (const input of inputs) {
+        if ('tenantId' in input) {
+            throw new Error(
+                'SSSB: recordAuditEventsIn takes no tenantId: each event is recorded in the tenant its transaction is scoped to',
+            )
+        }
+    }
+    const rows = inputs.map((input) => eventRow(db, input, detailToWrite(input.detail)))
+    await trx.insertInto('audit_events').values(rows).execute()
+}
+
+/**
  * Records an audit event in a transaction of its own: for a change that was NOT made in this database (a provider
  * call), once it has been made. A change made in this database records its event in its own transaction, with
  * {@link recordAuditEventIn}.
@@ -377,22 +399,27 @@ async function insertEvent(
 ): Promise<void> {
     await trx
         .insertInto('audit_events')
-        .values({
-            // The tenant the transaction is scoped to, never one the caller names: NULL (refused) outside one.
-            tenant_id: family.scopedTenant(),
-            org_id: input.orgId,
-            actor_user_id: input.actorUserId,
-            action: input.action,
-            subject_type: input.subjectType,
-            subject_id: input.subjectId ?? null,
-            credential_kind: input.credential?.kind ?? null,
-            credential_id: input.credential?.id ?? null,
-            // Without a world clock, the database's own, at this statement: the column's default is the
-            // transaction's start, which two events of one transaction would share.
-            at: db.now?.().toISOString() ?? family.writeTime(),
-            detail: detail === null ? null : family.json(detail),
-        })
+        .values(eventRow(db, input, detail))
         .execute()
+}
+
+/** One event's row. */
+function eventRow(db: DbPort, input: Omit<AuditEventInput, 'tenantId' | 'detail'>, detail: AuditDetail | null) {
+    return {
+        // The tenant the transaction is scoped to, never one the caller names: NULL (refused) outside one.
+        tenant_id: family.scopedTenant(),
+        org_id: input.orgId,
+        actor_user_id: input.actorUserId,
+        action: input.action,
+        subject_type: input.subjectType,
+        subject_id: input.subjectId ?? null,
+        credential_kind: input.credential?.kind ?? null,
+        credential_id: input.credential?.id ?? null,
+        // Without a world clock, the database's own, at this statement: the column's default is the
+        // transaction's start, which two events of one transaction would share.
+        at: db.now?.().toISOString() ?? family.writeTime(),
+        detail: detail === null ? null : family.json(detail),
+    }
 }
 
 /**

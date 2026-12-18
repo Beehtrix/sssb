@@ -34,6 +34,10 @@ const READ_FILES = [
     'packages/kit/src/testing/seam-specifiers.json',
     'packages/kit/src/cutover/rows.json',
     'packages/kit/src/guide.md',
+    // The guide's topic files, which the template carries beside it (safeinsights/sssb#846).
+    ...readdirSync(path.resolve(__dirname, '../../packages/kit/src/guide')).map(
+        (name) => `packages/kit/src/guide/${name}`,
+    ),
     '.claude-plugin/marketplace.json',
     'plugins/sssb/.claude-plugin/plugin.json',
 ]

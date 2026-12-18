@@ -66,7 +66,7 @@ export async function PATCH(request: Request, context: { params: Promise<{ id: s
         // caller is authorized so a denied caller learns nothing about who is a member. A member without standing (the
         // role `none`) is refused too: the assignment notifies them of the ticket, the team's data they may not read.
         if (typeof changes.assigneeUserId === 'string') {
-            const standing = await auth.getMember(user.orgSlug, changes.assigneeUserId)
+            const standing = await auth.getMember(user.orgSlug, changes.assigneeUserId, { tenantId })
             if (!standing || !hasStanding(standing.role)) {
                 return Response.json({ error: 'invalid-assignee' }, { status: 400 })
             }

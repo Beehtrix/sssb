@@ -118,11 +118,14 @@ export const FRAMEWORK_PERSON_TABLES: readonly string[] = [
     'notifications',
     'organizations',
     'people_directory',
+    'personal_data_replay_scans',
+    'personal_data_replay_targets',
     'personal_data_requests',
     'service_keys',
     'tenants',
     'webhook_deliveries',
     'webhook_endpoints',
+    'webhook_replay_claims',
 ]
 
 const MATCHES: readonly string[] = ['id', 'email']

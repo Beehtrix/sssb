@@ -8,6 +8,7 @@ import {
     readdirSync,
     readFileSync,
     realpathSync,
+    rmSync,
     symlinkSync,
     statSync,
     utimesSync,
@@ -314,6 +315,11 @@ describe('sssb guide', () => {
         expect(text.split('\n')[0]).toMatch(STAMP)
         expect(text.split('\n')[0]).toContain('@sssb/kit 1.2.3')
         expect(text.endsWith('# Rules\n\nKeep to the seam.\n')).toBe(true)
+        // A kit that ships no topics stamps the hash of its guide alone, as before topics existed.
+        const { createHash } = createRequire(import.meta.url)('node:crypto') as typeof import('node:crypto')
+        expect(text.split('\n')[0]).toContain(
+            createHash('sha256').update('# Rules\n\nKeep to the seam.\n').digest('hex'),
+        )
 
         expect(sssb(appDir, ['guide', '--check']).status).toBe(0)
 
@@ -321,6 +327,49 @@ describe('sssb guide', () => {
         const stale = sssb(appDir, ['guide', '--check'])
         expect(stale.status).toBe(1)
         expect(stale.stderr).toContain('different guide')
+    })
+
+    // safeinsights/sssb#846: the kit ships topic files beside its guide (`guide/<topic>.md`), copied beside the core.
+    it('copies the topics beside the core under one stamp, and --check fails a missing, stale or extra one', () => {
+        const { root, appDir, kit } = withKit('guide-topics', '# Core\n')
+        write(path.join(kit, 'guide', 'data.md'), '# Data\n')
+        write(path.join(kit, 'guide', 'jobs.md'), '# Jobs\n')
+        const core = path.join(root, '.claude', 'sssb-guide.md')
+        const topic = (name: string) => path.join(root, '.claude', 'sssb-guide', name)
+
+        expect(sssb(appDir, ['guide']).status).toBe(0)
+        const stamp = readFileSync(core, 'utf8').split('\n')[0]
+        expect(readFileSync(topic('data.md'), 'utf8')).toBe(`${stamp}\n\n# Data\n`)
+        expect(readFileSync(topic('jobs.md'), 'utf8').split('\n')[0]).toBe(stamp)
+        expect(sssb(appDir, ['guide', '--check']).status).toBe(0)
+
+        // A topic's change makes the whole set stale, the core's stamp included.
+        writeFileSync(path.join(kit, 'guide', 'jobs.md'), '# Jobs, more\n')
+        expect(sssb(appDir, ['guide', '--check']).status).toBe(1)
+        expect(sssb(appDir, ['guide']).status).toBe(0)
+        expect(sssb(appDir, ['guide', '--check']).status).toBe(0)
+
+        // A copy whose topic was deleted fails, naming it.
+        rmSync(topic('data.md'))
+        const missing = sssb(appDir, ['guide', '--check'])
+        expect(missing.status).toBe(1)
+        expect(missing.stderr).toContain('data.md')
+
+        // A stamped topic the kit does not ship (one a merge brought back, say) fails the check, naming it.
+        expect(sssb(appDir, ['guide']).status).toBe(0)
+        const current = readFileSync(core, 'utf8').split('\n')[0]
+        writeFileSync(topic('old.md'), `${current}\n\n# Old\n`)
+        const extra = sssb(appDir, ['guide', '--check'])
+        expect(extra.status).toBe(1)
+        expect(extra.stderr).toContain('old.md')
+        expect(sssb(appDir, ['guide']).status).toBe(0)
+        expect(existsSync(topic('old.md'))).toBe(false)
+
+        // A topic the kit stops shipping is taken away on the next copy.
+        rmSync(path.join(kit, 'guide', 'data.md'))
+        expect(sssb(appDir, ['guide']).status).toBe(0)
+        expect(existsSync(topic('data.md'))).toBe(false)
+        expect(sssb(appDir, ['guide', '--check']).status).toBe(0)
     })
 
     it('compares the hash, not the bytes, so a reformatted copy still matches', () => {
@@ -336,6 +385,13 @@ describe('sssb guide', () => {
         const result = sssb(appDir, ['guide', '--check'])
         expect(result.status).toBe(1)
         expect(result.stderr).toContain('missing or carries no stamp')
+    })
+
+    it('refuses an --out that is not a .md file, since its topics go in the directory named for it', () => {
+        const { root, appDir } = withKit('guide-out-md', '# Rules\n')
+        const result = sssb(appDir, ['guide', '--out', path.join(root, 'guide-copy.txt')])
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('must name a .md file')
     })
 
     it('honours --out', () => {
@@ -387,11 +443,11 @@ describe('sssb guide', () => {
         expect(sssb(appDir, ['guide', '--check']).status).toBe(1)
     })
 
-    it('exits 1, pointing at P7, when the installed kit ships no guide', () => {
+    it('exits 1, saying to upgrade the kit, when the installed kit ships no guide', () => {
         const { appDir } = withKit('guide-absent', undefined)
         const result = sssb(appDir, ['guide'])
         expect(result.status).toBe(1)
-        expect(result.stderr).toContain('P7')
+        expect(result.stderr).toContain('upgrade @sssb/kit to a release that ships it')
     })
 
     // The real thing: the starter's installed @sssb/kit publishes `./guide.md` (ADR-0014 P7), so the command finds it

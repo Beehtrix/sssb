@@ -1,9 +1,17 @@
 import { expect, test, type Page } from '@playwright/test'
-import { expectFrameParts, expectHomeLink, expectPageFrame, expectTeamLink } from '../page-frame'
+import {
+    clickUserMenuItem,
+    expectFrameParts,
+    expectHomeLink,
+    expectPageFrame,
+    expectTeamLink,
+    openUserMenu,
+} from '../page-frame'
+import { seedPeople } from '../people'
 
 /** Waits until React has attached its handlers: the user menu opens only then, and a press earlier is the plain link's. */
 async function hydrated(page: Page) {
-    await page.getByTestId('user-menu').click()
+    await openUserMenu(page)
     await expect(page.getByTestId('menu-security')).toBeVisible()
     await page.keyboard.press('Escape')
     await expect(page.getByTestId('menu-security')).toBeHidden()
@@ -13,11 +21,11 @@ async function hydrated(page: Page) {
  * The page frame (`src/components/app-frame.tsx`) around a signed-in page, as the server renders it. The static demo's
  * spec of the same name checks the same parts, through the same `expectPageFrame`.
  */
-test('the page frame shows the product, the tenant, the nav and the user menu, and no bell, and its nav reaches the team', async ({
+test('the page frame shows the product, the tenant, the bell, the nav and the user menu, and its nav reaches the team', async ({
     page,
 }) => {
     await page.goto('/en/signin')
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     await page.waitForURL('**/dashboard')
     await expectPageFrame(page)
     await expectTeamLink(page)
@@ -25,10 +33,9 @@ test('the page frame shows the product, the tenant, the nav and the user menu, a
 
 test('the security page, opened from the user menu, is inside the page frame', async ({ page }) => {
     await page.goto('/en/signin')
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     await page.waitForURL('**/dashboard')
-    await page.getByTestId('user-menu').click()
-    await page.getByTestId('menu-security').click()
+    await clickUserMenuItem(page, 'menu-security')
     await page.waitForURL('**/en/security')
     await expect(page.getByTestId('security-screen')).toBeVisible()
     await expectFrameParts(page)
@@ -36,7 +43,7 @@ test('the security page, opened from the user menu, is inside the page frame', a
 
 test("the header's product name links to the dashboard, and Tab reaches it", async ({ page }) => {
     await page.goto('/en/signin')
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     await page.waitForURL('**/dashboard')
     await expectTeamLink(page)
     await hydrated(page)
@@ -54,7 +61,7 @@ test("the header's product name links to the dashboard, and Tab reaches it", asy
 
 test("the header's product name opens in a new tab with the modifier key, and the page stays", async ({ page }) => {
     await page.goto('/en/signin')
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     await page.waitForURL('**/dashboard')
     await page.goto('/en/org')
     await hydrated(page)

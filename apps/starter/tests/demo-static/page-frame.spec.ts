@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
-import { expectFrameParts, expectHomeLink, expectPageFrame, expectTeamLink } from '../page-frame'
+import { clickUserMenuItem, expectFrameParts, expectHomeLink, expectPageFrame, expectTeamLink } from '../page-frame'
+import { seedPeople } from '../people'
 
 /**
  * The page frame (`src/components/app-frame.tsx`) around a signed-in page, as the static demo renders it through
@@ -8,12 +9,12 @@ import { expectFrameParts, expectHomeLink, expectPageFrame, expectTeamLink } fro
  */
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
 
-test('the page frame shows the product, the tenant, the nav and the user menu, and no bell, and its nav reaches the team', async ({
+test('the page frame shows the product, the tenant, the bell, the nav and the user menu, and its nav reaches the team', async ({
     page,
 }) => {
     await page.goto(indexUrl)
     await page.getByTestId('dashboard-link').click()
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     await expectPageFrame(page)
     await expectTeamLink(page)
 })
@@ -21,7 +22,7 @@ test('the page frame shows the product, the tenant, the nav and the user menu, a
 test("the header's product name links to the welcome route, and Tab reaches it", async ({ page }) => {
     await page.goto(indexUrl)
     await page.getByTestId('dashboard-link').click()
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     await expectTeamLink(page)
     await expectHomeLink(page, {
         href: '#/',
@@ -35,11 +36,22 @@ test("the header's product name links to the welcome route, and Tab reaches it",
 test('the security page is inside the page frame once signed in', async ({ page }) => {
     await page.goto(indexUrl)
     await page.getByTestId('dashboard-link').click()
-    await page.getByTestId('person-person-owner').click()
-    await page.getByTestId('user-menu').click()
-    await page.getByTestId('menu-security').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
+    await clickUserMenuItem(page, 'menu-security')
     await expect(page.getByTestId('security-screen')).toBeVisible()
     // The frame's own parts, as on every framed page (`expectPageFrame` also reads the dashboard's greeting).
     await expectFrameParts(page)
     await expect(page.getByRole('main')).toHaveCount(1)
+})
+
+test("a person's ready copy of their data shows in the bell, linked to the profile", async ({ page }) => {
+    await page.goto(indexUrl)
+    await page.getByTestId('dashboard-link').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
+    await clickUserMenuItem(page, 'menu-profile')
+    // The static demo makes a copy at once, and tells the person as the server's tick does.
+    await page.getByTestId('your-data-export-request').click()
+    await expect(page.getByTestId('your-data-export-download')).toBeVisible()
+    await page.getByTestId('notification-bell').click()
+    await expect(page.locator('[data-testid="notification-link"][href="#/profile"]').first()).toBeVisible()
 })

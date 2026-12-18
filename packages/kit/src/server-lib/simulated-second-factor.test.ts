@@ -29,6 +29,7 @@ vi.mock('../adapters/index', async () => ({
     get isSimulated() {
         return mode.simulated
     },
+    isDemoMode: false,
     auth: (await import('../adapters/fake/auth')).fakeAuth,
     db: (await import('../adapters/fake/db')).fakeDb,
     jobs: (await import('../adapters/fake/jobs')).fakeJobs,

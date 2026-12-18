@@ -515,6 +515,8 @@ describe('createPackageProblems', () => {
         'template/app/src/sssb.conformance.test.ts',
         'template/app/_dot_env.example',
         'template/root/_dot_editorconfig',
+        'template/guide.md',
+        'template/guide/data.md',
     ]
 
     it('passes the generator with its template and no dependency', () => {
@@ -548,6 +550,8 @@ describe('createPackageProblems', () => {
             'template/meta.json: the template is not packed whole',
             'template/app/package.json: the template is not packed whole',
             'template/app/src/sssb.conformance.test.ts: the template is not packed whole',
+            'template/guide.md: the template is not packed whole',
+            "template/guide/: the template carries none of the app guide's topic files",
         ])
     })
 
@@ -741,6 +745,7 @@ describe('verifyGateProblems', () => {
                 '&& pnpm e2e:demo-static',
         }
         expect(verifyGateProblems(narrow).problems.map((p) => p.replace(/ \(.*$/, ''))).toEqual([
+            "verify uses concurrently's `--kill-others`",
             'verify does not run jscpd',
             'verify does not run check-fences',
             'verify does not run contract tests',
@@ -767,6 +772,15 @@ describe('verifyGateProblems', () => {
         [
             "concurrently's `--success`",
             { checks: scripts.checks!.replace('concurrently', 'concurrently --success=last') },
+        ],
+        ["concurrently's `--success`", { checks: scripts.checks!.replace('concurrently', 'concurrently -s first') }],
+        [
+            "concurrently's `--kill-others`",
+            { checks: scripts.checks!.replace('concurrently', 'concurrently --kill-others-on-fail') },
+        ],
+        [
+            "concurrently's `--kill-others`",
+            { checks: scripts.checks!.replace('concurrently', 'concurrently --kill-others') },
         ],
         ['`echo`', { verify: scripts.verify!.replace('pnpm run test:contract', "echo 'pnpm run test:contract'") }],
         ['`#`', { verify: `${scripts.verify!.replace(' && pnpm run test:contract', '')} # pnpm run test:contract` }],

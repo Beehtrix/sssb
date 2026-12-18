@@ -118,10 +118,18 @@ the interesting reports are about that shape being wrong:
   every key. A token is not single-use: whoever captures one can use it until it expires, at most 15 minutes after it
   was issued, or 5 where it carries no audience, or less where the route sets `maxTokenAge`.
 - **Webhook signatures.** Outbound deliveries are signed; inbound webhooks are verified before the
-  handler runs, including freshness and single-use tokens. Note the recorded limit on the single-use
-  half: the inbound replay store is an in-process map (`packages/kit/src/service-auth/mailgun.ts`), so
-  it dedupes within one process, not across a multi-instance deployment. Timestamp freshness is the
-  primary, stateless guard; making the token guard global is a cutover item, not a finding.
+  handler runs, including freshness and single use. Timestamp freshness is the primary, stateless guard; inside the
+  window each verified request is claimed in the database every server instance shares
+  (`webhook_replay_claims`, `packages/kit/src/db/migrations/0035_webhook_replay_claims.ts`), so a captured request
+  sent to several instances at once runs its handler once. That table is not tenant-scoped and is not `app_user`'s:
+  the server writes it as the database owner before any tenant is known, and no request transaction can read or
+  write it (the framework's isolation proofs hold that). Recorded limits, not findings: a claim is released when the
+  handler throws or answers 5xx, so a captured copy of a message whose handler fails can run it again inside the
+  window; a claim lapses on the database's clock, a minute after the signature's window closes on the server's, so a
+  database clock more than a minute ahead shortens it; simulated mode keeps the claims in the process; an app's own
+  Mailgun wrapper that still calls the deprecated synchronous `verifyMailgunWebhook` keeps them in the process too,
+  with a warning in the server's log; and one that calls `verifyAndClaimMailgunWebhook` without awaiting it still
+  refuses a bad signature, which throws at the call, but claims nothing.
 - **The production fail-closed guard.** A production build refuses to boot with fake adapters. See
   below — this is the one most worth understanding before you report on it.
 
@@ -141,8 +149,25 @@ It is gated by **mode, not by role**, and the mode is fail-closed:
   server's final environment pins `APP_MODE=real` and carries neither flag
   (`packages/cdk/src/sssb-app.test.js` sees it fail).
 
+Inside a simulated world the surface is still bounded (safeinsights/sssb#203):
+
+- On every simulated server but a hosted demo (a developer's `next dev`, an e2e build), every page and route answers
+  only a request addressed to `localhost`, a name under it or an IP address (`packages/kit/src/adapters/dev-host.ts`),
+  so a page on a DNS name rebound to the developer's machine cannot drive their world. A demo build (`DEMO_MODE=1`) is
+  not guarded, wherever it runs.
+- A world keeps at most 20 snapshots. A hosted demo saves and deletes none and takes at most 200 inbound messages from
+  the Simulator, and the showcase's `webhook-secret` route, which hands out the cron route's credential, answers 404
+  there.
+- A hosted demo's world may take at most `DEMO_WORLD_MAX_BYTES` of disk (512 MiB by default) and hold at most 50,000
+  files across its live directories, the database's included (`packages/kit/src/adapters/fake/world-budget.ts`): past
+  either, the writes that grow the world are refused with 507 until the world is reset, so no visitor can fill the
+  host's disk or its inodes, whether through the Simulator or through the app, signed in as anyone
+  (safeinsights/sssb#829). Each write is charged before it lands; the database's indexes, dead rows and write-ahead log
+  are counted when its files are read again, at most every two seconds, so a burst can overshoot by those. A hosted
+  demo also keeps no visitor's prompts to the assistant, and shows no LLM tab.
+
 **In scope:** any way to reach a simulator route, or fake adapters generally, in a build that has not
-explicitly opted in. That is a real vulnerability and we want to hear about it.
+explicitly opted in, and any way past the bounds above. That is a real vulnerability and we want to hear about it.
 
 **Not in scope:** the simulator surface being open in a build that _has_ opted in — a demo deployment
 is a shared world by construction, and `docs/cutover-checklist.md` carries a row (`demo-url`) requiring

@@ -25,8 +25,8 @@ export async function expectFrameParts(page: Page) {
     await expect(nav).toHaveCount(1)
     await expect(nav.getByTestId('nav-dashboard')).toBeVisible()
     await expect(nav.getByTestId('nav-org')).toBeVisible()
-    // No bell: this app's server shows no notifications yet.
-    await expect(page.getByTestId('notification-bell')).toHaveCount(0)
+    // The bell, where a person sees the notices SSSB sends them (a ready copy of their data).
+    await expect(page.getByTestId('notification-bell')).toBeVisible()
 }
 
 /** The nav's Team link leads to the team page, in whichever host the page is. */
@@ -58,4 +58,35 @@ export async function expectHomeLink(page: Page, { href, arrived }: { href: stri
     await expect(link).toBeFocused()
     await page.keyboard.press('Enter')
     await arrived()
+}
+
+/** One try at opening the user menu: a press only while the trigger says it is closed, then up to 2 s for the menu. */
+async function openUserMenuOnce(page: Page) {
+    const trigger = page.getByTestId('user-menu')
+    const menu = page.getByRole('menu').filter({ has: page.getByTestId('menu-signout') })
+    if (await menu.isVisible()) return
+    if ((await trigger.getAttribute('aria-expanded')) !== 'true') await trigger.click({ timeout: 2_000 })
+    await expect(menu).toBeVisible({ timeout: 2_000 })
+}
+
+/**
+ * Opens the user menu once React has hydrated the header. A press before hydration reaches no handler and opens
+ * nothing, and `next dev` compiles a page on its first visit, which under load takes seconds: so it presses again until
+ * the menu is open, rather than pressing once and waiting. It presses only while the trigger says the menu is closed
+ * (`aria-expanded`), since a press on an opening menu closes it, and it waits as long as the test allows.
+ */
+export async function openUserMenu(page: Page) {
+    await expect(() => openUserMenuOnce(page)).toPass()
+}
+
+/**
+ * Opens the user menu and presses one of its entries (`menu-signout`, `menu-security`), as one step that is tried again
+ * whole: the menu can close between the two (the frame mounts again when the session changes, as it does after a
+ * second factor is set up), and pressing an entry of a menu that has closed waits for it forever.
+ */
+export async function clickUserMenuItem(page: Page, testId: string) {
+    await expect(async () => {
+        await openUserMenuOnce(page)
+        await page.getByTestId(testId).click({ timeout: 5_000 })
+    }).toPass()
 }

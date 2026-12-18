@@ -147,6 +147,8 @@ const ROSTER: Record<string, Membership[]> = {
 /** A recording auth port: the accounts it finds, and every personal-data call it gets, in order. */
 function recordingAuth() {
     const calls: string[] = []
+    // The tenant each revocation named (safeinsights/sssb#839): the configured port reads a slug's binding in it.
+    const revokedIn: (string | undefined)[] = []
     const accounts = new Map<string, Account>()
     const failures = { removeFromOrgs: 0, listMembers: 0 }
     // How long each of step 3's provider calls takes, in milliseconds, and the most of them in flight at once.
@@ -171,6 +173,7 @@ function recordingAuth() {
     const deletions: AccountDeletion[] = ['deleted']
     return {
         calls,
+        revokedIn,
         deletions,
         accounts,
         failures,
@@ -200,8 +203,9 @@ function recordingAuth() {
                         : [],
                 )
             },
-            async revokeInvites(email: string, orgSlugs: readonly string[]) {
+            async revokeInvites(email: string, orgSlugs: readonly string[], tenantSlug?: string) {
                 calls.push(`revoke:${email}@${orgSlugs.join(',')}`)
+                revokedIn.push(tenantSlug)
                 return slow(() => 0)
             },
             async removeFromOrgs(_tenantSlug: string, _userId: string, orgSlugs: readonly string[]) {
@@ -496,9 +500,7 @@ describe('notifications during the hold', () => {
         expect(desk!.payload).toEqual({
             requestId: request.id,
             email: `p${counter}@example.test`,
-            holdUntil: at(3 * DAY_MS)
-                .toISOString()
-                .slice(0, 10),
+            holdUntil: at(3 * DAY_MS).toISOString(),
         })
     })
 
@@ -1444,6 +1446,8 @@ describe('runPersonalDataRequest', () => {
             expect(revocations.sort()).toEqual(
                 addresses.flatMap((email) => teams.map((team) => `revoke:${email}@${team}`)).sort(),
             )
+            // Each in the request's tenant, so the configured port checks each team's binding there.
+            expect(new Set(auth.revokedIn)).toEqual(new Set(['harbor']))
             expect(auth.step3.mostInFlight).toBe(4)
         } finally {
             await db
@@ -2383,9 +2387,7 @@ describe('the start of an erasure is announced and recorded', () => {
         expect(await actions(id)).toEqual(REQUESTED_HELD)
         expect(await heldNotices(id)).toHaveLength(3)
         expect((await heldNotices(id))[0]!.payload).toMatchObject({
-            holdUntil: at(6 * DAY_MS)
-                .toISOString()
-                .slice(0, 10),
+            holdUntil: at(6 * DAY_MS).toISOString(),
         })
         // Nothing erased, and nothing runs before the new end.
         expect((await runPersonalDataRequest(port, harbor, id, deps(), at(5 * DAY_MS))).outcome).toBe('skipped')

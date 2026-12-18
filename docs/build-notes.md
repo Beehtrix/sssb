@@ -2571,3 +2571,68 @@ now say so in their `AUTHORED — CUTOVER` headers. Their rows stay open.
   `"use client"`; called from a server component they are client references, and the page fails. `createTheme`,
   `mergeMantineTheme`, `darken`, `luminance`, `toRgba` and `isVirtualColor` are not. Unit tests run them as plain code
   and pass either way: only e2e, or `packages/kit/src/theme-server.test.ts`, sees it.
+
+## The replay's scan at size, and its progress across ticks (2026-12-17, `feat/erasure-replay-cursor`)
+
+- **Paging a column by its distinct values is quadratic without an index.** The old scan read each page with
+  `SELECT DISTINCT`, after the last value, ordered by the value, which sorts what is left of the column on every page.
+  At 100,000 audit rows (a distinct subject each) it took 4.3 s on pglite, against 1.5 s paged by `id`. At a million
+  it had not finished when stopped after 12 minutes. Paged by a primary key, each page is an index range and the read
+  is linear. The scan now reads every person column of a table in that one pass.
+- **Measured at size** with `personal-data-replay-scale.contract.test.ts`, its size and tick cap raised by
+  `SSSB_REPLAY_SCALE_ROWS=1000000`, `SSSB_REPLAY_SCALE_ENTRIES=1000` and `SSSB_REPLAY_SCALE_TICKS=400`: local Postgres
+  through the `pg` driver, a memory store, one-second windows, the tick's item bound of 100.
+    - On an idle laptop (load average 4 to 13): seeding took 14 s, the scan 4 ticks, and the entries then ran at a steady
+      34 a tick, so 34 ticks in all, every one going on from the last. That is about 2.8 hours at the five-minute tick.
+    - Under load averages of 220 to 420 from parallel sessions, the same run took 221 ticks: 24 for the scan, then about
+      5 entries a tick.
+
+    The entries' throughput is the bound now, not the scan: safeinsights/sssb#842. CI runs the same test at 20,000 rows
+    and 50 entries.
+
+- **A tick's fixed cost grows with the stale entries.** Before any entry runs, a tick reads every target's row and opens
+  it (a MAC check, a decryption). Under load, only 1 to 3 entries ran a tick at first, more as the targets thinned; on
+  an idle laptop the rate held at 34 from the first tick, so the fixed cost matters mainly under load (#842).
+- **pglite cannot show a race between two statements.** pglite runs on one connection, so two replays never
+  interleave there. The review found the unlocked progress read on paper. Only a contract test on real Postgres can show
+  one, and none does yet.
+- **Under a load average above 200, pglite suites time out in their setup hook at 10 s.** Vitest's `--hookTimeout` on
+  the command line does not reach the projects in `vitest.config.ts`. Raising `hookTimeout` in a local, uncommitted copy
+  of the config is what ran them.
+
+## A gitleaks allowlist entry with `paths` skips the whole file, AND or not (2026-12-17, `fix/gitleaks-allowlist`)
+
+- **The 2026-11-17 note above ("unless it says AND") was wrong.** Under gitleaks 8.30.1 an `[[allowlists]]` entry that
+  sets `paths` and `regexes` skips every finding in its paths with `condition = "AND"` too, and with
+  `regexTarget = "line"` (safeinsights/sssb#817). The note was believed because a scan said "no leaks found", which is
+  what a hole says as well. An entry now names the value (`^…$`) and the rule (`targetRules`), and
+  `scripts/secret-scan-probe.mjs` plants a near-miss of each value to prove the scan still reports it.
+- **`gitleaks dir` reproduces an allowlist question in a second**, against a scratch directory holding the file at the
+  path the entry names: the full-history `gitleaks git` takes about 40 s here.
+- **`knip.json` ignores the `gitleaks` binary at the root.** `tests/tooling/gitleaks-allowlist.test.ts` runs it when the
+  version CI pins is on the PATH, and skips those cases otherwise; no package provides it (CI's `secret-scan` job
+  downloads the release and checks its digest).
+
+## The replay's reopenings in batches (2026-12-18, `feat/erasure-replay-batch`)
+
+- **Measured** with `personal-data-replay-scale.contract.test.ts` at a million rows and a thousand entries (local
+  Postgres, the `pg` driver, one-second windows, the replay's new bound of 1,000), on an idle laptop (load average
+  about 10): 5 ticks. The scan took 4, as before. Then every entry ran in one 925 ms tick, which includes the tick's
+  listing and the read of the progress. With the old bound of 100, the entries ran at 100 a tick in 23 to 43 ms, so
+  the bound, not the window, had become the limit.
+- **Under a load average near 60** the scan took 21 ticks and the entries 3 (50, 875 and 75). The scan is now what
+  load slows.
+- **`ON CONFLICT DO NOTHING` with no target** skips a row any unique index refuses, the partial open index included,
+  and a second row of the same `INSERT` that conflicts with an earlier one. `DO UPDATE` would fail on the latter
+  ("cannot affect row a second time").
+
+## A dynamic file walk in the kit ships the kit's source with a consumer's server (2026-12-18, `feat/demo-world-budget`)
+
+- **Mark every path a run-time walk builds, not only the `fs` call.** The demo world's size bound
+  (`packages/kit/src/adapters/fake/world-budget.ts`) walks `.data` with `statSync` and `readdirSync`. With the marks on
+  those calls alone, a consumer's `next build` traced the walk's `path.join(root, dir)` and shipped every file of the
+  kit's `src/adapters/fake/` as TypeScript in `.next/standalone`, which pack and consume refuses. Marking each
+  `path.join` argument `/*turbopackIgnore: true*/`, as `simulator-admin.ts` does, stopped it.
+- **Only a consumer shows it.** In this repository the kit is a workspace link, and a starter `next build` ships the
+  same 79 TypeScript files (the app's own) with the walk and without it: run pack and consume, or let CI's
+  `pack-and-consume` job judge a new `fs` walk.

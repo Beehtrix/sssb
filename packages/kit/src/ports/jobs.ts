@@ -1,4 +1,5 @@
 import type { Locale } from '../core/locale'
+import type { NotifyAdminsInput, NotifyMemberInput } from '../server-lib/notify'
 import type { AuthPort } from './auth'
 import type { DbPort } from './db'
 import type { EmailPort } from './email'
@@ -15,6 +16,19 @@ export interface SubmittedJob {
     attempt?: number
     /** The first attempt's id, the key that stays the same across a job's retries; absent means `id`. */
     firstJobId?: string
+}
+
+/**
+ * How a job handler notifies people (safeinsights/sssb#851): SSSB's `notifyMember` and `notifyAdmins`
+ * (`@sssb/kit/server-lib/notify`), bound to the dependencies the runner built for this run, so a handler imports
+ * nothing of the notification modules. A handler must not import them itself: the seam that registers it is bundled into
+ * client code too (the static demo reads the job kinds), and those modules are the server's.
+ */
+export interface JobNotifier {
+    /** `notifyMember`: one named member of an org; whether they were reached. */
+    member(input: NotifyMemberInput): Promise<boolean>
+    /** `notifyAdmins`: every active admin of an org; how many were reached. */
+    admins(input: NotifyAdminsInput): Promise<number>
 }
 
 /**
@@ -45,6 +59,13 @@ interface JobContext {
      * the app's default, as the jobs' notifications do.
      */
     resolveLocale?: ((userId: string) => Locale | undefined) | undefined
+    /**
+     * Notifies people from the job (`JobNotifier`): `await ctx.notify?.member({ members, tenantId: ctx.tenantId, ... })`,
+     * the members from `ctx.auth.listMembers(orgSlug)`. SSSB's in-process and simulated runners set it; under the
+     * `codebuild` runner the app's build harness builds the context and sets it. It is optional so that a test calling a
+     * handler directly need not, and a handler reads an absent one as nobody to tell.
+     */
+    notify?: JobNotifier | undefined
     tenantId: string
     orgId: string | null
     jobId: string

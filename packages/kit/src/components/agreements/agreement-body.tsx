@@ -17,7 +17,10 @@ export function AgreementBody({ bodyMd }: { bodyMd: string }) {
         >
             <Stack gap="sm">
                 {blocks.map((block, index) => {
-                    const heading = /^#{1,6}\s+(.*)$/.exec(block.trim())
+                    // `\s+` then `\S`: no character can go to either side, so a block of many spaces or tabs after the `#`
+                    // that ends in a line break is refused in one pass, not tried once per split of its run (a trimmed
+                    // block ends in no white space, so the text after the `#`'s white space starts with `\S`).
+                    const heading = /^#{1,6}\s+(\S.*)$/.exec(block.trim())
                     return heading ? (
                         <Text key={`${index}-h`} fw={700} size="md">
                             {heading[1]}

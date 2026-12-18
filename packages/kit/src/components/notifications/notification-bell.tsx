@@ -2,6 +2,7 @@
 
 import { Anchor, Box, Menu, ScrollArea, Stack, Text, UnstyledButton } from '@mantine/core'
 import { useLocale, useTranslations } from 'next-intl'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import {
     FRAMEWORK_NOTIFICATION_NAMESPACE,
     type NotificationKind,
@@ -20,11 +21,84 @@ export interface NotificationItem {
     createdAt: string
 }
 
+/** How often the bell's feed is read again while a page is open (a product bell, so not the Simulator's pace). */
+const NOTIFICATION_FEED_POLL_MS = 30_000
+
+/** What `useNotificationFeed` hands `NotificationBell`: its rows, its badge, and what opening it does. */
+export interface NotificationFeed {
+    items: NotificationItem[]
+    unread: number
+    onOpen: () => void
+}
+
 /**
- * The header notification bell — router-agnostic (no fetch, no navigation): the glue owns the
- * poll + the mark-read POST and passes data + callbacks. An unread pill sits on the bell (the
- * simulator-panel count-pill pattern); opening the popover fires `onOpen` (the glue marks all read, so
- * the badge clears on open — the recorded mark-all-on-open decision). Copy is rendered from each item's
+ * The bell's data from the app's server (safeinsights/sssb#565): the signed-in person's feed from the route the kit's
+ * `notificationsGET` serves (`/api/notifications`), read on mount, every 30 seconds, and again whenever `refreshKey`
+ * changes (the glue passes the router's pathname, so a navigation reads it too). Opening the bell clears the badge at once
+ * and marks the person's notices read through `markNotificationsReadPOST` (`/api/notifications/read`), then reads the
+ * feed again. While the list holds every unread notice it marks those, by id, so one that arrived since the last read
+ * stays unread and the badge counts it again; when there are more unread than the newest 20 it lists, it marks them all,
+ * since the bell cannot show the rest and the badge would otherwise never clear (safeinsights/sssb#594 tracks paging it). A failed read leaves the bell as it was, a failed mark is corrected
+ * by the next read, and a read answered after a later one is dropped, so it never brings back a badge already cleared.
+ * The server's page-frame glue spreads it onto the bell: `<NotificationBell {...feed} hrefFor={…} />`.
+ */
+export function useNotificationFeed(refreshKey?: unknown): NotificationFeed {
+    const [items, setItems] = useState<NotificationItem[]>([])
+    const [unread, setUnread] = useState(0)
+    // The rows the bell lists now, for marking them read; and the number of the latest read, so an older answer that
+    // arrives after it is dropped.
+    const shown = useRef<{ items: NotificationItem[]; unread: number }>({ items: [], unread: 0 })
+    const latest = useRef(0)
+
+    const refresh = useCallback(async () => {
+        const mine = ++latest.current
+        try {
+            const response = await fetch('/api/notifications')
+            if (!response.ok || mine !== latest.current) return
+            const data = (await response.json()) as { items: NotificationItem[]; unread: number }
+            if (mine !== latest.current) return
+            shown.current = data
+            setItems(data.items)
+            setUnread(data.unread)
+        } catch {
+            // Offline, or a body that does not parse: the bell keeps what it showed until the next read.
+        }
+    }, [])
+
+    useEffect(() => {
+        // Sets state only after an awaited fetch: the "sync with an external system" case.
+        // eslint-disable-next-line react-hooks/set-state-in-effect
+        void refresh()
+        const id = setInterval(() => void refresh(), NOTIFICATION_FEED_POLL_MS)
+        return () => clearInterval(id)
+    }, [refresh, refreshKey])
+
+    const onOpen = useCallback(() => {
+        const ids = shown.current.items.filter((item) => item.readAt === null).map((item) => item.id)
+        // Every unread notice is listed: mark those. More are unread than the list holds: mark them all.
+        const body = ids.length >= shown.current.unread ? { ids } : {}
+        setUnread(0)
+        // A read already on its way began before the mark: it is dropped, and the one after the mark decides.
+        latest.current++
+        const marked =
+            ids.length === 0 && shown.current.unread === 0
+                ? Promise.resolve()
+                : fetch('/api/notifications/read', {
+                      method: 'POST',
+                      headers: { 'content-type': 'application/json' },
+                      body: JSON.stringify(body),
+                  }).catch(() => undefined)
+        void marked.then(() => refresh())
+    }, [refresh])
+
+    return { items, unread, onOpen }
+}
+
+/**
+ * The header notification bell — router-agnostic (no fetch, no navigation): its host reads the feed and marks it read
+ * (the server's glue through `useNotificationFeed`, the static demo from its world) and passes data + callbacks. An
+ * unread pill sits on the bell (the simulator-panel count-pill pattern); opening the popover fires `onOpen`, which
+ * marks the listed notices read, so the badge clears on open. Copy is rendered from each item's
  * kind + payload via the SHARED core `notificationCopy` mapper, so the list, the emails, and the SMS can
  * never drift. Reused verbatim by the static-demo twin.
  *
@@ -92,7 +166,7 @@ export function NotificationBell({
                     <ScrollArea.Autosize mah={360} type="auto">
                         <Stack gap={0}>
                             {items.map((item) => {
-                                const copy = notificationCopy(item.kind, item.payload)
+                                const copy = notificationCopy(item.kind, item.payload, { locale, timeZone })
                                 const ns = copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE
                                 const href = hrefFor?.(item) ?? null
                                 const text = (

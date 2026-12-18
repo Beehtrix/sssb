@@ -2,11 +2,12 @@ import { jobHandlers, serviceManagedOrgSlugs } from '@sssb/app-config/jobs'
 import { isJobKind, type JobStatus } from '../../core/jobs'
 import { type JobTimelineEntry, loadTimelines, toIso } from '../../db/jobs'
 import { runJobInProcess } from '../../jobs/run-in-process'
+import { authInTenant } from '../../server-lib/auth-in-tenant'
 import { NotFoundError } from '../../ports/errors'
-import type { JobsPort, SubmittedJob } from '../../ports/jobs'
+import type { JobNotifier, JobsPort, SubmittedJob } from '../../ports/jobs'
 import { jobCompletionToken } from '../../service-auth/job-completion'
 import { readFlags } from './analytics'
-import { personLocale } from './auth'
+import { personLocale, personTimeZone } from './auth'
 import { devWebhookSecret } from './service-auth'
 import { worldNow } from './clock'
 import { fakeDb } from './db'
@@ -23,6 +24,39 @@ function isHeld(): boolean {
     return readFlags()[JOBS_HELD_FLAG] === true
 }
 
+/** The simulated world's notification deps, the request path's twin, with its people's locales and zones. */
+const fakeNotifyDeps = () => ({
+    db: fakeDb,
+    email: fakeEmail,
+    sms: fakeSendSms,
+    resolveLocale: personLocale,
+    resolveTimeZone: personTimeZone,
+})
+
+/**
+ * A simulated job handler's `ctx.notify` (safeinsights/sssb#851), over the world's deps. The fan-out is imported when a
+ * handler first notifies, as `notifyTerminal` imports it below.
+ */
+const fakeJobNotifier: JobNotifier = {
+    async member(input) {
+        try {
+            const { notifyMember } = await import('../../server-lib/notify')
+            return await notifyMember(fakeNotifyDeps(), input)
+        } catch {
+            // Never load-bearing for the job, as `notifyMember` itself is not: the notice was not delivered.
+            return false
+        }
+    },
+    async admins(input) {
+        try {
+            const { notifyAdmins } = await import('../../server-lib/notify')
+            return await notifyAdmins(fakeNotifyDeps(), input)
+        } catch {
+            return 0
+        }
+    },
+}
+
 /**
  * Notify the job's org admins that a user-facing job reached a terminal state. Best-effort:
  * a notification failure must never fail the job. The fan-out module is DYNAMICALLY imported so this
@@ -33,11 +67,7 @@ function isHeld(): boolean {
 async function notifyTerminal(job: SubmittedJob, status: 'completed' | 'failed'): Promise<void> {
     try {
         const { notifyJobTerminal } = await import('../../server-lib/notify')
-        await notifyJobTerminal(
-            { db: fakeDb, email: fakeEmail, sms: fakeSendSms, resolveLocale: personLocale },
-            simulatedAuth(),
-            { tenantId: job.tenantId, jobId: job.id, status },
-        )
+        await notifyJobTerminal(fakeNotifyDeps(), simulatedAuth(), { tenantId: job.tenantId, jobId: job.id, status })
     } catch {
         // Notification is a side effect of a completed job, never a reason to fail it.
     }
@@ -59,6 +89,7 @@ async function executeJob(job: SubmittedJob): Promise<boolean> {
         llm: fakeLlm,
         auth: simulatedAuth(),
         resolveLocale: personLocale,
+        notify: fakeJobNotifier,
         // A failure's retry is armed on the world clock, which the tick's retry drain reads too, so a demo reaches it by
         // moving the clock.
         now: worldNow,
@@ -265,8 +296,9 @@ export async function produceJobArtifact(
             storage: fakeStorage,
             email: fakeEmail,
             llm: fakeLlm,
-            auth: simulatedAuth(),
+            auth: authInTenant(simulatedAuth(), { tenantId: row.tenant_id }),
             resolveLocale: personLocale,
+            notify: fakeJobNotifier,
             tenantId: row.tenant_id,
             orgId: row.org_id,
             jobId: row.id,

@@ -2,7 +2,7 @@ import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { describe, expect, it, vi } from 'vitest'
 import { abilityActorFromUser } from '../authz/authorize'
 import { defineAbilitiesFor } from '../core/abilities'
-import type { AuthPort, AuthUser, SecondFactorPerson } from '../ports/auth'
+import type { AuthPort, AuthUser, OrgTenant, SecondFactorPerson } from '../ports/auth'
 import {
     AuthRequiredError,
     ForbiddenError,
@@ -325,6 +325,166 @@ describe('a credential under a multi tenancy names its org by slug alone', () =>
         expect(await setup({ tenancy: MULTI, orgSource: PROVIDER }).auth.getMember('depot', 'user_a')).toMatchObject({
             role: 'member',
         })
+    })
+})
+
+describe("a personal-data request's provider operations act only on the tenant's bound orgs (safeinsights/sssb#839)", () => {
+    // As #802's: `harbor`'s `depot` is bound to the provider organization holding the slug, and `lakeside`'s twin is not.
+    const TWIN: OrgBinding[] = [
+        ...BOUND_ROWS,
+        { id: 'row-depot-2', tenantId: 'tenant-lakeside', slug: 'depot', providerOrgId: null },
+    ]
+
+    function withAccountOps(tenancy: typeof MULTI | typeof SINGLE) {
+        const made = setup({ tenancy, orgSource: PROVIDER }, null, { user_a: undefined }, undefined, TWIN)
+        // Under a multi tenancy the adapter's own methods; under a single one, `accountMethods` over the source's.
+        Object.assign(made.base, {
+            revokeInvites: vi.fn(async (_email: string, orgSlugs: readonly string[]) => orgSlugs.length),
+            removeFromOrgs: vi.fn(async (_t: string, _u: string, orgSlugs: readonly string[]) => orgSlugs.length),
+            memberOrgs: vi.fn(async (_t: string, _u: string, orgSlugs: readonly string[]) => [...orgSlugs]),
+            deleteAccount: vi.fn(async () => 'kept' as const),
+        })
+        return made
+    }
+
+    it("under a multi tenancy, leaves another tenant's team of the same slug out of every operation", async () => {
+        const { auth, base } = withAccountOps(MULTI)
+        expect(await auth.memberOrgs('lakeside', 'user_a', ['depot', 'wharf'])).toEqual(['wharf'])
+        expect(await auth.removeFromOrgs('lakeside', 'user_a', ['depot', 'wharf'])).toBe(1)
+        expect(base.removeFromOrgs).toHaveBeenCalledWith('lakeside', 'user_a', ['wharf'])
+        expect(await auth.revokeInvites('x@example.test', ['depot'], 'lakeside')).toBe(0)
+        expect(base.revokeInvites).toHaveBeenCalledWith('x@example.test', [], 'lakeside')
+        await auth.deleteAccount('lakeside', 'user_a', ['depot', 'wharf'])
+        // `depot` left out of the tenant's orgs: a membership there is elsewhere, which keeps the account.
+        expect(base.deleteAccount).toHaveBeenCalledWith('lakeside', 'user_a', ['wharf'])
+    })
+
+    it("acts on the bound tenant's team as before", async () => {
+        const { auth, base } = withAccountOps(MULTI)
+        expect(await auth.memberOrgs('harbor', 'user_a', ['depot', 'annex'])).toEqual(['depot', 'annex'])
+        expect(await auth.revokeInvites('x@example.test', ['depot'], 'harbor')).toBe(1)
+        await auth.deleteAccount('harbor', 'user_a', ['depot', 'annex'])
+        expect(base.deleteAccount).toHaveBeenCalledWith('harbor', 'user_a', ['depot', 'annex'])
+    })
+
+    it('revokes nothing for a slug two tenants hold when no tenant is named', async () => {
+        const { auth, base } = withAccountOps(MULTI)
+        expect(await auth.revokeInvites('x@example.test', ['depot', 'wharf'])).toBe(1)
+        expect(base.revokeInvites).toHaveBeenCalledWith('x@example.test', ['wharf'], undefined)
+    })
+
+    it('leaves out an org held by a look-alike provider organization', async () => {
+        const { auth, source } = withAccountOps(MULTI)
+        vi.mocked(source.orgId).mockImplementation(async (slug) => (slug === 'annex' ? 'org_lookalike' : `org_${slug}`))
+        expect(await auth.memberOrgs('harbor', 'user_a', ['depot', 'annex'])).toEqual(['depot'])
+    })
+
+    it("asks the provider about the account's own teams only, and logs a team it leaves", async () => {
+        const { auth, base, source } = withAccountOps(MULTI)
+        vi.mocked(base.memberOrgs).mockResolvedValue(['depot'])
+        const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        expect(await auth.memberOrgs('lakeside', 'user_a', ['depot', 'wharf'])).toEqual([])
+        // `wharf` is bound, but the account is not in it: no provider lookup. `depot` is unbound: none either.
+        expect(source.orgId).not.toHaveBeenCalled()
+        expect(warned).toHaveBeenCalledWith(expect.stringMatching(/tenant lakeside .* team depot/))
+        expect(String(warned.mock.calls[0]?.[0])).not.toContain('user_a')
+        warned.mockRestore()
+    })
+
+    it('under a single tenancy, revokes only in the configured tenant', async () => {
+        const { auth, source } = withAccountOps(SINGLE)
+        vi.mocked(source.accounts.revokeInvites).mockImplementation(
+            (async (_email: string, orgSlugs: readonly string[]) => orgSlugs.length) as never,
+        )
+        expect(await auth.revokeInvites('x@example.test', ['depot', 'annex'], 'harbor')).toBe(2)
+        expect(await auth.revokeInvites('x@example.test', ['depot'], 'lakeside')).toBe(0)
+        expect(source.accounts.revokeInvites).toHaveBeenLastCalledWith('x@example.test', ['depot', 'annex'])
+    })
+})
+
+describe('an org slug two tenants hold, read in the tenant the caller names (safeinsights/sssb#802)', () => {
+    // `depot` of `harbor` is bound to the provider organization holding the slug; `lakeside` holds a `depot` of its own,
+    // which no provider organization can stand for (the provider's slugs are one per instance).
+    const TWIN: OrgBinding[] = [
+        ...BOUND_ROWS,
+        { id: 'row-depot-2', tenantId: 'tenant-lakeside', slug: 'depot', providerOrgId: null },
+    ]
+    const twin = () => setup({ tenancy: MULTI, orgSource: PROVIDER }, null, {}, undefined, TWIN)
+    const HARBOR = [{ tenantSlug: 'harbor' }, { tenantId: 'tenant-harbor' }] as const
+    const LAKESIDE = [{ tenantSlug: 'lakeside' }, { tenantId: 'tenant-lakeside' }] as const
+
+    it.each(HARBOR)('gives the bound tenant its members and standing, named by %o', async (tenant) => {
+        const { auth } = twin()
+        expect(await auth.listMembers('depot', tenant)).toHaveLength(1)
+        expect(await auth.getMember('depot', 'user_a', tenant)).toMatchObject({ role: 'member' })
+    })
+
+    it.each(LAKESIDE)(
+        "gives the other tenant's team nothing of the provider organization's, named by %o",
+        async (tenant) => {
+            const { auth, base } = twin()
+            expect(await auth.listMembers('depot', tenant)).toEqual([])
+            expect(base.listMembers).not.toHaveBeenCalled()
+            expect(await auth.getMember('depot', 'user_a', tenant)).toBeNull()
+            await expect(auth.createInvite({ ...INVITE, tenant })).rejects.toThrow(ForbiddenError)
+            await expect(auth.updateOrgName('depot', 'Renamed', tenant)).rejects.toThrow(ForbiddenError)
+            await expect(
+                auth.removeMember({ orgSlug: 'depot', userId: 'user_b', actorUserId: 'user_a', tenant }),
+            ).rejects.toThrow(ForbiddenError)
+        },
+    )
+
+    it("manages the bound tenant's team, its last-admin check reading the same tenant", async () => {
+        const { auth, base } = twin()
+        vi.mocked(base.listMembers).mockResolvedValue([
+            { id: 'user_admin', name: 'Admin', email: 'a@example.test', role: 'admin', status: 'active' },
+            { id: 'user_b', name: 'B', email: 'b@example.test', role: 'admin', status: 'active' },
+        ])
+        vi.mocked(base.getMember).mockResolvedValue({ role: 'admin', restricted: false, providerOrgId: 'org_depot' })
+        base.removeMember = vi.fn(async () => true)
+        base.updateOrgName = vi.fn(async () => {})
+        const tenant = { tenantSlug: 'harbor' }
+        expect(await auth.removeMember({ orgSlug: 'depot', userId: 'user_b', actorUserId: 'user_admin', tenant })).toBe(
+            true,
+        )
+        await auth.updateOrgName('depot', 'Renamed', tenant)
+        expect(base.updateOrgName).toHaveBeenCalledWith('depot', 'Renamed')
+        await auth.createInvite({ ...INVITE, tenant })
+        expect(base.createInvite).toHaveBeenCalled()
+    })
+
+    it('still names no team by the slug alone, and nothing in a tenant that holds no such row', async () => {
+        const { auth } = twin()
+        expect(await auth.listMembers('depot')).toEqual([])
+        expect(await auth.getMember('depot', 'user_a')).toBeNull()
+        expect(await auth.listMembers('depot', { tenantSlug: 'elsewhere' })).toEqual([])
+        expect(await auth.listMembers('depot', { tenantId: 'tenant-elsewhere' })).toEqual([])
+    })
+
+    it('under a single tenancy, reads the configured tenant and nothing in another one named', async () => {
+        const { auth } = setup({ tenancy: SINGLE, orgSource: PROVIDER }, null, { user_a: 'harbor' }, undefined, TWIN)
+        expect(await auth.listMembers('depot')).toHaveLength(1)
+        expect(await auth.listMembers('depot', { tenantSlug: 'harbor' })).toHaveLength(1)
+        expect(await auth.listMembers('depot', { tenantId: 'tenant-harbor' })).toHaveLength(1)
+        expect(await auth.listMembers('depot', { tenantSlug: 'lakeside' })).toEqual([])
+        expect(await auth.listMembers('depot', { tenantId: 'tenant-lakeside' })).toEqual([])
+        expect(await auth.getMember('depot', 'user_a', { tenantSlug: 'lakeside' })).toBeNull()
+    })
+
+    it("applies both a slug and an id where a caller's value carries both", async () => {
+        const { auth } = twin()
+        const both = (tenantSlug: string, tenantId: string) => ({ tenantSlug, tenantId }) as unknown as OrgTenant
+        expect(await auth.listMembers('depot', both('harbor', 'tenant-harbor'))).toHaveLength(1)
+        expect(await auth.listMembers('depot', both('harbor', 'tenant-lakeside'))).toEqual([])
+        expect(await auth.listMembers('depot', both('lakeside', 'tenant-harbor'))).toEqual([])
+    })
+
+    it('under a fixed org source, gives no standing in a tenant named by id that is not the configured one', async () => {
+        const { auth } = setup({ tenancy: SINGLE, orgSource: FIXED }, null, { user_a: 'harbor' }, undefined, TWIN)
+        expect(await auth.getMember('depot', 'user_a', { tenantId: 'tenant-harbor' })).toMatchObject({ role: 'none' })
+        expect(await auth.getMember('depot', 'user_a', { tenantId: 'tenant-lakeside' })).toBeNull()
+        expect(await auth.getMember('depot', 'user_a', { tenantSlug: 'lakeside' })).toBeNull()
+        expect(await auth.getMember('depot', 'user_a')).toMatchObject({ role: 'none' })
     })
 })
 
@@ -833,6 +993,25 @@ describe('a required second factor under a fixed org source', () => {
             sessionSecondFactor: { ageMinutes: 2 },
         })
         expect(await auth.getCurrentUser()).toMatchObject({ orgSlug: 'depot', sessionSecondFactor: { ageMinutes: 2 } })
+    })
+
+    it("carries whether the session predates the person's authenticator app, which a step-up reads (#806)", async () => {
+        for (const predates of [true, false]) {
+            const { auth } = setup(FIXED_ALL, {
+                ...NOBODY_SPECIAL,
+                secondFactor: ENROLLED,
+                sessionSecondFactor: { ageMinutes: 0 },
+                sessionPredatesSecondFactor: predates,
+            })
+            expect(await auth.getCurrentUser()).toMatchObject({ sessionPredatesSecondFactor: predates })
+            expect(await auth.requireUser()).toMatchObject({ sessionPredatesSecondFactor: predates })
+        }
+        const { auth } = setup(FIXED_ALL, {
+            ...NOBODY_SPECIAL,
+            secondFactor: ENROLLED,
+            sessionSecondFactor: { ageMinutes: 0 },
+        })
+        expect(await auth.getCurrentUser()).not.toHaveProperty('sessionPredatesSecondFactor')
     })
 
     it("asks the app's rule about the home org and its role", async () => {

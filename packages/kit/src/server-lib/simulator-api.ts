@@ -1,7 +1,8 @@
 import { findOrg } from '@sssb/app-config/seed'
 import { authSettings } from '../adapters/auth-tenancy'
-import { publicOrigin } from '../adapters/edge-headers'
-import { auth, db, isSimulated, jobs } from '../adapters/index'
+import { refuseNonLocalDevHost } from '../adapters/dev-host'
+import { addressedOrigin, publicOrigin } from '../adapters/edge-headers'
+import { auth, db, isDemoMode, isSimulated, jobs } from '../adapters/index'
 import { bumpWorldAgreement, listWorldAgreements } from '../adapters/fake/agreements'
 import { KNOWN_FLAGS, listCapturedEvents, readFlags, setFlag } from '../adapters/fake/analytics'
 import { listWorldAuditEvents } from '../adapters/fake/audit'
@@ -9,6 +10,7 @@ import { findInvite, listAllPeople, readInvites } from '../adapters/fake/auth'
 import { advanceClockMs, readClockOffsetMs, resetClock, worldNow } from '../adapters/fake/clock'
 import { type CaughtEmail, clearCaughtEmails, listCaughtEmails } from '../adapters/fake/email'
 import { JOBS_HELD_FLAG, listWorldJobs, runPendingJobs } from '../adapters/fake/jobs'
+import { listLlmFixtures, listRecentLlmRequests, llmRecordCommand } from '../adapters/fake/llm'
 import { currentAuthenticatorCode, secondFactorStateFor } from '../adapters/fake/second-factor-store'
 import { listCaughtSms } from '../adapters/fake/sms'
 import {
@@ -24,6 +26,7 @@ import {
     resetWorld,
     restoreSnapshot,
     saveSnapshot,
+    SnapshotLimitError,
 } from '../adapters/fake/simulator-admin'
 import { listCaughtWebhooks, readFailingEndpoints, setEndpointFailing } from '../adapters/fake/webhooks'
 import { signInAsWorldControl } from '../adapters/fake/world-sign-in'
@@ -33,16 +36,17 @@ import type { AnalyticsEvent, AuditEntry } from '../components/simulator/events-
 import type { HookDeliveryRow, HookEndpointRow } from '../components/simulator/hooks-app'
 import type { InboundEmailRow } from '../components/simulator/inbound-app'
 import type { WorldJobLike, ScheduleRowLike } from '../components/simulator/jobs-app'
+import type { LlmAppProps, LlmCallRow } from '../components/simulator/llm-app'
 import type { MailItem } from '../components/simulator/mail-app'
 import type { SmsMessageRow } from '../components/simulator/messages-app'
 import type { Person, PersonSighting } from '../components/simulator/people-app'
 import type { FeatureFlag, Snapshot, SnapshotAgreement } from '../components/simulator/snapshots-app'
 import { DEMO_INBOUND_DOMAIN, formatInboundRecipient, simulatedSenderVerdict } from '../core/inbound-email'
-import { LOCALES } from '../core/locale'
+import { isLocale } from '../core/locale'
 import { WORLD_START_NAME_PATTERN } from '../core/presets'
 import { sameOriginPath } from '../core/same-origin-path'
 import { WEBHOOK_SIGNATURE_HEADER } from '../core/webhook-signing'
-import { listInboundForWorld } from '../db/inbound-email'
+import { countInboundForWorld, listInboundForWorld } from '../db/inbound-email'
 import { runDueRetries } from '../db/jobs'
 import { listOrgsForWorld } from '../db/org-lookup'
 import { runPersonalDataTick } from './personal-data-tick'
@@ -54,10 +58,12 @@ import { intakeInboundEmail } from '../inbound-email/intake'
 import { scrubEvent } from '../observability/scrub'
 import {
     AuthRequiredError,
+    DemoWorldFullError,
     ForbiddenError,
     NotFoundError,
     SecondFactorRequiredError,
     SecondFactorStepUpError,
+    stepUpBody,
 } from '../ports/errors'
 import { refuseCrossSite } from './cross-site'
 import { applyDemoPreset } from './demo-presets'
@@ -73,7 +79,8 @@ import { dispatchWebhook } from './webhook-dispatch'
  * (`reset`), named snapshots (`snapshots`, `snapshots/restore`, `snapshots/delete`), the feature flags (`flags`), the
  * access-gate agreements (`agreements`, `agreements/bump`) and the app's demo presets (`presets`), which with a reset
  * and a restore are also how a tour starts its world; and the subsystems' tabs, which watch what the world did:
- * Events (`events`, with `audit` beneath it), Messages (`messages`), inbound mail beside the Mail tab (`inbound`,
+ * Events (`events`, with `audit` beneath it), Messages (`messages`), LLM (`llm`: which fixture answered the fake llm's
+ * recent calls, every fixture, the re-record command), inbound mail beside the Mail tab (`inbound`,
  * `inbound/compose`), Hooks (`webhooks`, `webhooks/fail`, `webhooks/run-due`) and Errors (`error-scenario`); and the
  * simulated identity provider's second factor for the signed-in person (`second-factor/*`,
  * ./simulated-second-factor.ts), which is no tab: the security screen's simulated client calls it. Any other
@@ -86,6 +93,16 @@ import { dispatchWebhook } from './webhook-dispatch'
  * fails the scan) and import this module only after it, as SSSB's starter does; and this handler opens with the same
  * check, so in a real build it answers 404 however it is reached. Inside a simulated world it is a mode gate, never a
  * role gate: every path works signed out, so switching to a low-privilege person can never strand the operator.
+ *
+ * BOUNDS (safeinsights/sssb#203). On every simulated server but a hosted demo (a developer's `next dev`, an e2e
+ * build) every call, a read too, must be addressed to `localhost`, a name under it or an IP address
+ * (`refuseNonLocalDevHost`, @sssb/kit/adapters/dev-host), as the request proxy also asks of every page and route
+ * there: a page on a rebound DNS name is same-origin to the browser, so nothing else here would stop it from resetting
+ * the world or reading its mail; and a POST there whose `Origin` is not the origin it was addressed to is 403
+ * `cross-origin`. A world keeps at most `MAX_SNAPSHOTS` snapshots (a save under a new name past it is 409
+ * `snapshot-limit`). A hosted demo (`DEMO_MODE=1`), which anyone who reaches it drives, saves and deletes no snapshot
+ * (403 `hosted-demo`) and composes no inbound message past `HOSTED_DEMO_INBOUND_LIMIT` (409 `inbound-limit`): it still
+ * resets, restores and loads presets, which its tours start from, and the rest of the world's knobs.
  *
  * Every POST passes the cross-site guard (`refuseCrossSite`, ./cross-site.ts) first: it must say
  * `content-type: application/json`, and a browser's `Sec-Fetch-Site`, when sent, must be `same-origin` or `none`. These
@@ -150,6 +167,8 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 /** The most `inbound/compose` takes, in characters: an address's limit, a long subject line, a long email's text. */
 const COMPOSE_LIMITS = { address: 320, subject: 1_000, body: 100_000 }
+/** The most inbound messages a hosted demo's world holds before `inbound/compose` refuses another (409). */
+export const HOSTED_DEMO_INBOUND_LIMIT = 200
 
 /** GET `events`: every analytics event the world captured. The flags are on `flags`: the Snapshots tab owns them. */
 export interface SimulatorEvents {
@@ -174,6 +193,14 @@ export interface SimulatorInbound {
     handlers: string[]
     domain: string
 }
+
+/** GET `llm`: the fake llm's recent calls, newest first, with what answered each; every fixture; the re-record command. */
+export type SimulatorLlm = LlmAppProps
+
+/** How many of the newest calls the LLM tab shows. */
+const LLM_CALLS_SHOWN = 20
+/** How long a caught call may go unanswered before the LLM tab stops calling it pending: replay answers at once. */
+const LLM_PENDING_MS = 30_000
 
 /** GET `webhooks`: every endpoint and delivery in the world, each delivery with what was signed and sent. */
 export interface SimulatorHooks {
@@ -211,6 +238,7 @@ const ROUTES: Readonly<Record<string, Readonly<{ GET?: Handler; POST?: Handler }
     events: { GET: events },
     audit: { GET: audit },
     messages: { GET: messages },
+    llm: { GET: llm },
     inbound: { GET: inbound },
     'inbound/compose': { POST: inboundCompose },
     webhooks: { GET: webhooks },
@@ -225,6 +253,11 @@ const ROUTES: Readonly<Record<string, Readonly<{ GET?: Handler; POST?: Handler }
 /** The one handler behind `src/app/api/simulator/[...path]/route.ts`: GET and POST both call it. */
 export async function simulatorApi(request: Request, context: SimulatorRouteContext): Promise<Response> {
     if (!isSimulated) return new Response(null, { status: 404 })
+    // Every simulated server but a hosted demo is addressed at a local name (@sssb/kit/adapters/dev-host).
+    if (!isDemoMode) {
+        const refusedHost = refuseNonLocalDevHost(request)
+        if (refusedHost) return refusedHost
+    }
     const { path } = await context.params
     const key = path.join('/')
     const route = Object.hasOwn(ROUTES, key) ? ROUTES[key] : undefined
@@ -234,11 +267,16 @@ export async function simulatorApi(request: Request, context: SimulatorRouteCont
     if (!handler) {
         return new Response(null, { status: 405, headers: { allow: Object.keys(route).join(', ') } })
     }
-    const refused = refuseCrossSite(request)
+    const refused = refuseCrossSite(request) ?? (method === 'POST' && !isDemoMode ? refuseForeignOrigin(request) : null)
     if (refused) return refused
     try {
         return await handler(request)
     } catch (error) {
+        // A hosted demo's world at its size bound (@sssb/kit/adapters/fake/world-budget), as `mapPortError` answers it.
+        if (error instanceof DemoWorldFullError) return Response.json({ error: 'demo-world-full' }, { status: 507 })
+        if (error instanceof SnapshotLimitError) {
+            return Response.json({ error: 'snapshot-limit', limit: error.limit }, { status: 409 })
+        }
         // Before AuthRequiredError, which it extends: a client sends this person to the security page, not to sign in.
         if (error instanceof SecondFactorRequiredError) {
             return Response.json({ error: 'second-factor-required' }, { status: 401 })
@@ -247,15 +285,41 @@ export async function simulatorApi(request: Request, context: SimulatorRouteCont
         // Before ForbiddenError, which it extends: a client asks for a code and tries again, or sends a person with no
         // factor set up to the security page (`enrol`).
         if (error instanceof SecondFactorStepUpError) {
-            return Response.json(
-                { error: 'second-factor-step-up', maxAgeMinutes: error.maxAgeMinutes, enrol: error.enrol },
-                { status: 403 },
-            )
+            return Response.json(stepUpBody(error), { status: 403 })
         }
         if (error instanceof ForbiddenError) return Response.json({ error: 'forbidden' }, { status: 403 })
         if (error instanceof NotFoundError) return Response.json({ error: 'not found' }, { status: 404 })
         throw error
     }
+}
+
+/**
+ * A POST whose `Origin` is not the origin the call was addressed to: 403 `cross-origin`. Asked only where the host guard
+ * is (every simulated server but a hosted demo), since there `Host` is what the browser addressed, with no proxy in
+ * front to rewrite it (`addressedOrigin`, @sssb/kit/adapters/edge-headers): the origin must name its host and port.
+ * `Origin: null` (a sandboxed frame, a `data:` page) names no origin, and is refused too. A call with no `Origin`
+ * (curl, a test's request) passes: the cross-site guard has already asked a browser what it can. This holds where
+ * `Sec-Fetch-Site` is not sent: plain HTTP to a dev server by its network address, an older browser.
+ */
+function refuseForeignOrigin(request: Request): Response | null {
+    const origin = request.headers.get('origin')
+    if (origin === null) return null
+    // Host and port, never the scheme: the server's idea of it (`request.url`'s) is wrong behind a local TLS proxy, and a
+    // page on the other scheme of the same host and port is served by this same listener. Both sides go through `URL`,
+    // which drops a scheme's default port, as a browser's Origin never carries it.
+    const addressed = addressedOrigin(request)
+    try {
+        const from = new URL(origin)
+        if (addressed !== null && from.origin === origin && from.host === new URL(addressed).host) return null
+    } catch {
+        // `null`, or an origin that does not parse, names no host.
+    }
+    return Response.json({ error: 'cross-origin' }, { status: 403 })
+}
+
+/** A hosted demo (`DEMO_MODE=1`) keeps the snapshots it was deployed with: none saved, none deleted, by anyone. */
+function refuseOnHostedDemo(): Response | null {
+    return isDemoMode ? Response.json({ error: 'hosted-demo' }, { status: 403 }) : null
 }
 
 /** The body as a plain object, or null when it is not one (absent, not JSON, an array, a scalar). */
@@ -329,7 +393,7 @@ async function viewpoint(request: Request): Promise<Response> {
     const body = await jsonObject(request)
     const person = body?.['person']
     const locale = body?.['locale']
-    if (typeof locale !== 'string' || !(LOCALES as readonly string[]).includes(locale)) {
+    if (typeof locale !== 'string' || !isLocale(locale)) {
         return badRequest('unknown locale')
     }
     if (typeof person !== 'string') return badRequest('unsupported person key')
@@ -510,9 +574,12 @@ async function snapshotName(request: Request): Promise<string | null> {
 
 /**
  * POST `snapshots` `{ name }`: saves (or overwrites) a named snapshot of the world. A name the store refuses, one
- * outside the world-start pattern or one a reset or a registered preset already means, answers 403.
+ * outside the world-start pattern or one a reset or a registered preset already means, answers 403; so does every save
+ * on a hosted demo (`hosted-demo`). A new name while the world keeps `MAX_SNAPSHOTS` answers 409 `snapshot-limit`.
  */
 async function snapshotSave(request: Request): Promise<Response> {
+    const refused = refuseOnHostedDemo()
+    if (refused) return refused
     const name = await snapshotName(request)
     if (name === null) return badRequest('name is required')
     await saveSnapshot(name)
@@ -527,8 +594,10 @@ async function snapshotRestore(request: Request): Promise<Response> {
     return new Response(null, { status: 204 })
 }
 
-/** POST `snapshots/delete` `{ name }`: 404 when there is no snapshot of that name. */
+/** POST `snapshots/delete` `{ name }`: 404 when there is no snapshot of that name; 403 on a hosted demo. */
 async function snapshotDelete(request: Request): Promise<Response> {
+    const refused = refuseOnHostedDemo()
+    if (refused) return refused
     const name = await snapshotName(request)
     if (name === null) return badRequest('name is required')
     await deleteSnapshot(name)
@@ -582,7 +651,7 @@ async function presetLoad(request: Request): Promise<Response> {
     const locale = body?.['locale']
     // The shape a saved snapshot's name takes, checked before the registry is asked.
     if (typeof name !== 'string' || !WORLD_START_NAME_PATTERN.test(name)) return badRequest('invalid name')
-    if (typeof locale !== 'string' || !(LOCALES as readonly string[]).includes(locale)) {
+    if (typeof locale !== 'string' || !isLocale(locale)) {
         return badRequest('unknown locale')
     }
     const { signedIn } = await applyDemoPreset(name, { baseUrl: publicOrigin(request) })
@@ -601,6 +670,30 @@ async function audit(): Promise<Response> {
 
 async function messages(): Promise<Response> {
     const body: SimulatorMessages = { messages: listCaughtSms() }
+    return Response.json(body)
+}
+
+/**
+ * GET `llm`: the newest caught calls and the app's fixtures. 404 on a hosted demo, which shows no LLM tab: its visitors
+ * are anyone, and what one asked the assistant is no other's to read (safeinsights/sssb#829; the fake adapter keeps no
+ * catch there either). The panel wires the tab only once this answers, so the 404 is how it stays absent.
+ */
+async function llm(): Promise<Response> {
+    if (isDemoMode) return new Response(null, { status: 404 })
+    const now = Date.now()
+    const calls = listRecentLlmRequests(LLM_CALLS_SHOWN).map((caught): LlmCallRow => ({
+        id: caught.id,
+        at: caught.at,
+        purpose: caught.purpose,
+        call: caught.call ?? null,
+        question:
+            (Array.isArray(caught.messages) ? [...caught.messages] : [])
+                .reverse()
+                .find((message) => message?.role === 'user')?.content ?? null,
+        answer: caught.answer ?? null,
+        pending: !caught.answer && caught.call !== undefined && now - Date.parse(caught.at) < LLM_PENDING_MS,
+    }))
+    const body: SimulatorLlm = { calls, fixtures: listLlmFixtures(), recordCommand: llmRecordCommand() }
     return Response.json(body)
 }
 
@@ -643,16 +736,37 @@ async function inboundCompose(request: Request): Promise<Response> {
         (typeof subject === 'string' && subject.length > COMPOSE_LIMITS.subject) ||
         (typeof text === 'string' && text.length > COMPOSE_LIMITS.body)
     if (oversized) return badRequest('too-large')
-    const outcome = await intakeInboundEmail(db, auth, {
-        to: formatInboundRecipient({ tenantSlug, orgSlug, handler, domain: DEMO_INBOUND_DOMAIN }),
-        from,
-        // The simulated world's mail is signed by its sender's domain: the same intake, verdict and all.
-        senderVerdict: simulatedSenderVerdict(from),
-        subject: typeof subject === 'string' ? subject : '',
-        bodyText: typeof text === 'string' ? text : '',
+    const compose = () =>
+        intakeInboundEmail(db, auth, {
+            to: formatInboundRecipient({ tenantSlug, orgSlug, handler, domain: DEMO_INBOUND_DOMAIN }),
+            from,
+            // The simulated world's mail is signed by its sender's domain: the same intake, verdict and all.
+            senderVerdict: simulatedSenderVerdict(from),
+            subject: typeof subject === 'string' ? subject : '',
+            bodyText: typeof text === 'string' ? text : '',
+        })
+    if (!isDemoMode) return Response.json({ ok: true, outcome: await compose() })
+    // A hosted demo's visitors are anyone: bounded, as its snapshots are, until a reset empties the world again. Counted
+    // and composed one call at a time, so a burst of calls cannot all count below the limit before any of them stores.
+    return demoComposeQueue.run(async () => {
+        if ((await countInboundForWorld(db)) >= HOSTED_DEMO_INBOUND_LIMIT) {
+            return Response.json({ error: 'inbound-limit', limit: HOSTED_DEMO_INBOUND_LIMIT }, { status: 409 })
+        }
+        return Response.json({ ok: true, outcome: await compose() })
     })
-    return Response.json({ ok: true, outcome })
 }
+
+/** Runs one call at a time, in call order: a hosted demo's `inbound/compose`, its count and its write together. */
+const demoComposeQueue = (() => {
+    let tail: Promise<unknown> = Promise.resolve()
+    return {
+        run<T>(fn: () => Promise<T>): Promise<T> {
+            const next = tail.then(fn, fn)
+            tail = next.catch(() => undefined)
+            return next
+        },
+    }
+})()
 
 async function webhooks(): Promise<Response> {
     const caught = new Map(listCaughtWebhooks().map((webhook) => [webhook.deliveryId, webhook]))

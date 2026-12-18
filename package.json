@@ -26,11 +26,13 @@
         "test:unit": "sssb check-tmpdir-leak vitest run",
         "test:coverage": "sssb check-tmpdir-leak vitest run --coverage",
         "test:e2e": "pnpm --filter './apps/*' --workspace-concurrency=1 test:e2e",
+        "test:e2e:parallel": "pnpm --filter showcase test:e2e:parallel",
         "knip": "knip",
         "jscpd": "jscpd",
+        "api-index": "node packages/kit/scripts/api-index.mjs",
         "sssb:doctor": "sssb doctor",
         "check:e2e": "pnpm --filter './apps/*' check:e2e",
-        "verify": "concurrently --kill-others-on-fail --group 'pnpm:typecheck' 'pnpm:lint' 'pnpm:test:unit' 'pnpm:knip' 'pnpm:sssb:doctor' 'pnpm:check:e2e' && pnpm test:e2e && pnpm build:demo-static && pnpm check:demo-size && pnpm e2e:demo-static",
+        "verify": "concurrently --group 'pnpm:typecheck' 'pnpm:lint' 'pnpm:test:unit' 'pnpm:knip' 'pnpm:sssb:doctor' 'pnpm:check:e2e' && pnpm test:e2e && pnpm build:demo-static && pnpm check:demo-size && pnpm e2e:demo-static",
         "ladle": "pnpm --filter showcase ladle",
         "pre:commit": "pnpm exec lint-staged",
         "build:demo": "pnpm --filter showcase build:demo",
@@ -129,7 +131,8 @@
                 "CONTRIBUTING.md",
                 "SECURITY.md",
                 "CODE_OF_CONDUCT.md",
-                "packages/kit/src/guide.md"
+                "packages/kit/src/guide.md",
+                "packages/kit/src/guide"
             ],
             "exempt": [
                 "docs/adr/",
@@ -137,14 +140,26 @@
                 "docs/decision-log.md",
                 "docs/releases/",
                 ".claude/future-tasks/resolved/",
-                ".claude/worktrees/"
+                ".claude/worktrees/",
+                "docs/adoption-probes/"
             ],
             "referenceApps": [
                 "showcase",
                 "starter"
             ],
             "relativeTo": {
-                "packages/kit/src/guide.md": "apps/starter"
+                "packages/kit/src/guide.md": "apps/starter",
+                "packages/kit/src/guide/authorization.md": "apps/starter",
+                "packages/kit/src/guide/callers-and-tokens.md": "apps/starter",
+                "packages/kit/src/guide/data.md": "apps/starter",
+                "packages/kit/src/guide/jobs.md": "apps/starter",
+                "packages/kit/src/guide/notifications.md": "apps/starter",
+                "packages/kit/src/guide/personal-data.md": "apps/starter",
+                "packages/kit/src/guide/second-factor.md": "apps/starter",
+                "packages/kit/src/guide/teams-and-audit.md": "apps/starter",
+                "packages/kit/src/guide/tests-and-dev-loop.md": "apps/starter",
+                "packages/kit/src/guide/ui.md": "apps/starter",
+                "packages/kit/src/guide/vendors-and-environment.md": "apps/starter"
             }
         }
     }

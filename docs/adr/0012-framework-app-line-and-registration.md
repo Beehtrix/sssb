@@ -1424,3 +1424,42 @@ written for any app; the demonstration app's developer-facing sign-in subtitle i
 every app would have to wire and every load site to read, where the app's catalog already reaches each one. Copy as
 screen props (a `subtitle` prop on `SignInScreen`): it reaches one screen and leaves every other framework string,
 the emails' included, fixed.
+
+## Addendum (2026-12-17): `appNotificationCopy` is optional where no kind is registered
+
+The 2026-07-31 exception ("`appNotificationCopy` must exist even for an app registering zero kinds") and the 2026-11-18
+addendum's last sentence no longer hold (safeinsights/sssb#115). The framework reads the copy through the seam's
+namespace, as it reads `notificationChannels` and `notificationEmailHtml`, so an app that registers no notification
+kinds exports no copy function, and every seam module's empty registration is its whole off switch.
+
+What the named import gave, the build still gives where it matters. The kit assigns the seam to a type that depends on
+the app's kinds (`NotificationsSeamCopy`, `@sssb/kit/core/notifications`): with no kinds the export is optional, and
+with one it is required and must take the app's kinds and payloads (`AppNotificationCopy`). An app that registers a
+kind and forgets its copy fails to build, the error naming the missing export. A seam no type checker saw (an untyped
+one, a test's mock) is told the same when the kind's copy is first asked for. The app's own copy function keeps its own
+exhaustive `switch`, which is where its kinds are checked one by one.
+
+## Addendum (2026-12-18): `@sssb/app-config/server`, a server-only seam module
+
+A seam module the browser bundles cannot read what only the server holds: the deployment's parameters
+(`config/params.ts`, which the static demo must never bundle) or a module that loads server code. The people
+directory's rule, `peopleDirectoryRecords`, sat on the abilities seam, so an app whose admins come from its deployment's
+parameters under a fixed org source could not name them, and they were recorded only once its own data did
+(safeinsights/sssb#558).
+
+**`@sssb/app-config/server` is a new seam module, SERVER-ONLY, and a new entry on the enumerated value-import list**,
+as `preset-operations` became one: nothing the static demo or a client component imports reaches it. Its exports are
+optional and found by lookup, so its empty registration is `export {}`. The first is `peopleDirectoryRecords`, the same
+`PeopleDirectoryRule` as the abilities seam's: the directory asks both, the server's first, and records a person either
+answers `true` for. The abilities seam's stays, for an app whose rule reads only its own data and for apps already on it.
+
+It is one module for every such answer, not one per capability: the next one (an audit list subject that a deployment
+parameter decides, safeinsights/sssb#557) goes here too. Every app has the file, as every seam module is required: an
+app without it does not build. The fixture's seam is now **20** modules.
+
+Unlike every other seam module, **the framework loads it with `import()` when it first needs an answer, never with a
+static import.** A server seam may import the registry (`@sssb/kit/adapters/index`, for `isSimulated` or `db`), and the
+registry builds the people directory's strategy while it loads, so a static import closes a cycle that breaks whichever
+of the two modules loads first. For the same reason `sssb check-real-env`, which bundles the real adapters as CommonJS,
+replaces the module with an empty one: the registry's top-level await cannot be bundled there, and the check asks the
+module nothing.

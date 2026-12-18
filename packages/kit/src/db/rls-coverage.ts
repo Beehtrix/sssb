@@ -149,6 +149,8 @@ const MUST_APPEAR = [
     'public.notifications',
     'public.organizations',
     'public.people_directory',
+    'public.personal_data_replay_scans',
+    'public.personal_data_replay_targets',
     'public.personal_data_requests',
     'public.service_keys',
     'public.tenants',
@@ -192,11 +194,14 @@ const FRAMEWORK_RELATIONS = new Set(
         'notifications',
         'organizations',
         'people_directory',
+        'personal_data_replay_scans',
+        'personal_data_replay_targets',
         'personal_data_requests',
         'service_keys',
         'tenants',
         'webhook_deliveries',
         'webhook_endpoints',
+        'webhook_replay_claims',
     ].map((table) => `public.${table}`),
 )
 
@@ -210,8 +215,8 @@ const ERASER_ARGUMENTS = 'text, text[], text, text'
  */
 const FRAMEWORK_DEFINERS: Record<string, string> = {
     [`public.sssb_erase_person(${ERASER_ARGUMENTS})`]:
-        "erases a person from SSSB's append-only tables for a running erase request of the tenant (migration 0023; " +
-        'ADR-0004, 2026-12-01), proved by frameworkRlsProofs (./personal-data-proofs.ts)',
+        "erases a person from SSSB's append-only tables for a running erase request of the tenant (migration 0023), " +
+        'proved by frameworkRlsProofs (./personal-data-proofs.ts)',
 }
 
 /** The name `createPersonEraser` gives an eraser (`personEraserName`, ./person-eraser.ts), whose table follows. */

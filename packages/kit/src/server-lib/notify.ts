@@ -1,5 +1,6 @@
 import * as jobsSeam from '@sssb/app-config/jobs'
 import { getTranslations } from 'next-intl/server'
+import { deploymentTimeZone } from '../adapters/display-time-zone'
 import { isJobNotify, type JobNotify, notifiesOn } from '../core/jobs'
 import { DEFAULT_LOCALE, type Locale } from '../core/locale'
 import {
@@ -7,15 +8,20 @@ import {
     notificationEmailAction,
     FRAMEWORK_NOTIFICATION_NAMESPACE,
     type NotificationChannel,
+    type NotificationCopy,
+    type NotificationDisplay,
     type NotificationKind,
     type NotificationPayload,
     notificationCopy,
+    notificationNamesDay,
     resolveEnabledChannels,
 } from '../core/notifications'
 import { canManageOrg, type Role } from '../core/roles'
+import { BROWSER_TIME_ZONE, resolveDisplayTimeZone } from '../core/time-zone'
 import { jobKindAndOrg } from '../db/jobs'
 import { insertNotification, readPrefRows } from '../db/notifications'
 import { orgForId } from '../db/org-lookup'
+import { orgTimeZone } from '../db/org-time-zone'
 import { sendTemplate } from '../email/send'
 import { NotificationEmail } from '../email/templates/notification-email'
 import type { AuthPort, Membership } from '../ports/auth'
@@ -50,6 +56,55 @@ export interface NotifyDeps {
      * real instance closes by enriching from its IdP. Never affects in_app (rendered client-side).
      */
     resolveLocale?: ((userId: string) => Locale | undefined) | undefined
+    /**
+     * Optional, beside `resolveLocale`: a recipient's own display time zone (an IANA name, or `browser`), so the days
+     * their email and SMS name are shown in it (safeinsights/sssb#460). Simulated mode fills it from the person's
+     * profile; real mode omits it, as it omits `resolveLocale`, so a recipient's team's zone, then the deployment's
+     * (`DISPLAY_TIME_ZONE`), applies. `browser` names no zone outside a browser, so it is passed over the same way.
+     */
+    resolveTimeZone?: ((userId: string) => string | undefined) | undefined
+}
+
+/**
+ * The recipient's locale and display zone, for the days and times their email and SMS name (safeinsights/sssb#460):
+ * their own zone where `deps` can say it, then the zone of the team the notice is in, then the deployment's, as the
+ * screens resolve it (`@sssb/kit/core/time-zone`); none set, the copy names days as it did before. A layer that cannot
+ * be read (the team's row, a malformed `DISPLAY_TIME_ZONE`) is passed over, with a line in the log: a display setting
+ * never costs a notice its delivery.
+ */
+async function recipientDisplay(
+    deps: NotifyDeps,
+    input: { tenantId: string; orgId: string; recipientUserId: string },
+    locale: Locale,
+): Promise<NotificationDisplay> {
+    const passOver = (layer: string, error: unknown) => {
+        const message = error instanceof Error ? error.message : String(error)
+        console.warn(`SSSB notification: the recipient's ${layer} display time zone could not be read (${message})`)
+    }
+    let person: string | undefined
+    let org: string | null | undefined
+    let deployment: string | undefined
+    try {
+        person = deps.resolveTimeZone?.(input.recipientUserId)
+    } catch (error) {
+        passOver('own', error)
+    }
+    try {
+        org = await orgTimeZone(deps.db, input.tenantId, input.orgId)
+    } catch (error) {
+        passOver("team's", error)
+    }
+    try {
+        deployment = deploymentTimeZone()
+    } catch (error) {
+        passOver("deployment's", error)
+    }
+    const timeZone = resolveDisplayTimeZone({
+        person: person === BROWSER_TIME_ZONE ? undefined : person,
+        org,
+        deployment,
+    })
+    return { locale, timeZone }
 }
 
 interface NotifyInput {
@@ -128,8 +183,20 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
         }
     }
 
-    const copy = notificationCopy(input.kind, input.payload)
+    // The copy is made here, before any hand-off, so a copy that throws (an app's, for a payload it cannot read) still
+    // fails the notice rather than a deferred send nobody counts.
+    const zoneless = notificationCopy(input.kind, input.payload)
     const locale = deps.resolveLocale?.(input.recipientUserId) ?? DEFAULT_LOCALE
+    // A kind whose copy names a day (`notificationNamesDay`) is made again with the recipient's display zone, read once
+    // for the email and the SMS, inside the deferred send. The bell's row stores the payload alone: its reader's own page
+    // formats it.
+    let zoned: Promise<NotificationCopy> | undefined
+    const copyForRecipient = (): Promise<NotificationCopy> => {
+        if (!notificationNamesDay(input.kind)) return Promise.resolve(zoneless)
+        return (zoned ??= recipientDisplay(deps, input, locale).then((display) =>
+            notificationCopy(input.kind, input.payload, display),
+        ))
+    }
 
     // email — deferred (a slow provider must not add request latency); deferAfterResponse isolates
     // failures. Skipped when the recipient has no address to send to.
@@ -140,6 +207,7 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
             // Root translator, not a namespace-scoped one: an APP kind's copy lives in the app's own
             // catalog, so the namespace comes from the copy itself (core/notifications.ts).
             const t = await getTranslations({ locale })
+            const copy = await copyForRecipient()
             const ns = copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE
             const labels = {
                 preview: t(`${ns}.${copy.titleKey}`, copy.values),
@@ -179,6 +247,7 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
         const to = input.recipientName ?? input.recipientEmail ?? input.recipientUserId
         await deferAfterResponse(`notify-sms:${input.kind}`, async () => {
             const t = await getTranslations({ locale })
+            const copy = await copyForRecipient()
             const ns = copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE
             await deps.sms({
                 to,
@@ -193,6 +262,31 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
     return { enabled: channels, written }
 }
 
+/** What `notifyAdmins` is handed: the org's member list (the auth port's `listMembers`) and the notice. */
+export interface NotifyAdminsInput {
+    members: Membership[]
+    tenantId: string
+    orgId: string
+    kind: NotificationKind
+    payload: NotificationPayload
+    excludeUserId?: string
+    /** The email's link, for a kind whose copy has one (`NotifyInput.actionUrl`), the same for every admin. */
+    actionUrl?: string | undefined
+}
+
+/** What `notifyMember` is handed: the org's member list, the member to tell, and the notice. */
+export interface NotifyMemberInput {
+    members: Membership[]
+    tenantId: string
+    orgId: string
+    recipientUserId: string
+    kind: NotificationKind
+    payload: NotificationPayload
+    excludeUserId?: string
+    /** The email's link, for a kind whose copy has one (`NotifyInput.actionUrl`). */
+    actionUrl?: string | undefined
+}
+
 /**
  * Fan a notification out to every ADMIN of an org (the recipient decision for org.invited / job.completed
  * and the app's own admin-addressed kinds — see the decision log). `members` is the auth port's
@@ -202,19 +296,7 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
  * recipient never stalls the rest (the fan-out already isolates per channel). Returns how many admins were reached,
  * as `notifyMember` counts one.
  */
-export async function notifyAdmins(
-    deps: NotifyDeps,
-    input: {
-        members: Membership[]
-        tenantId: string
-        orgId: string
-        kind: NotificationKind
-        payload: NotificationPayload
-        excludeUserId?: string
-        /** The email's link, for a kind whose copy has one (`NotifyInput.actionUrl`), the same for every admin. */
-        actionUrl?: string | undefined
-    },
-): Promise<number> {
+export async function notifyAdmins(deps: NotifyDeps, input: NotifyAdminsInput): Promise<number> {
     const admins = input.members.filter(
         (m) => m.status === 'active' && canManageOrg(m.role as Role) && m.id !== input.excludeUserId,
     )
@@ -256,20 +338,7 @@ const reached = ({ enabled, written }: Fanned): boolean => written.length > 0 ||
  * (its in-app row could not be written, or their preferences could not be read). A member due nothing (their own
  * preferences turn the kind off, or leave only email and they have no address) counts as reached.
  */
-export async function notifyMember(
-    deps: NotifyDeps,
-    input: {
-        members: Membership[]
-        tenantId: string
-        orgId: string
-        recipientUserId: string
-        kind: NotificationKind
-        payload: NotificationPayload
-        excludeUserId?: string
-        /** The email's link, for a kind whose copy has one (`NotifyInput.actionUrl`). */
-        actionUrl?: string | undefined
-    },
-): Promise<boolean> {
+export async function notifyMember(deps: NotifyDeps, input: NotifyMemberInput): Promise<boolean> {
     if (input.recipientUserId === input.excludeUserId) return false
     const member = input.members.find((m) => m.status === 'active' && m.id === input.recipientUserId)
     if (!member) return false
@@ -294,7 +363,11 @@ export async function notifyMember(
 /** Job kinds whose terminal state can notify the team. The app's OWN job kinds (appJobKinds,
  *  the seam) are user-submitted work someone is waiting on; the framework's scheduled kinds (e.g.
  *  digest-email) are internal machinery and would just be noise (see the decision log). */
-const NOTIFIED_JOB_KINDS = new Set<string>(jobsSeam.appJobKinds)
+function isNotifiedJobKind(kind: string): boolean {
+    // Read when a job ends, never as this module loads (safeinsights/sssb#851): a job handler the seam imports may load
+    // this module while the seam is still being evaluated, when its exports cannot be read yet.
+    return (jobsSeam.appJobKinds as readonly string[]).includes(kind)
+}
 
 /**
  * When a kind's terminal state notifies: the app's `jobNotify` entry (`@sssb/app-config/jobs`, optional as an
@@ -333,14 +406,14 @@ export async function notifyJobTerminal(
     // notification AND lying to the vendor. Swallow instead; the job outcome itself is already durable.
     try {
         const job = await jobKindAndOrg(deps.db, input.tenantId, input.jobId)
-        if (!job || job.orgId === null || !NOTIFIED_JOB_KINDS.has(job.kind)) return
+        if (!job || job.orgId === null || !isNotifiedJobKind(job.kind)) return
         // A failure that armed a retry is not the job's end (safeinsights/sssb#135): its timeline says so, and the last
         // attempt's outcome is what notifies, so `failure` means a failure with no attempts left.
         if (input.status === 'failed' && job.retried) return
         if (!notifiesOn(notifyModeFor(job.kind), input.status)) return
         const org = await orgForId(deps.db, job.orgId)
         if (!org) return
-        const members = await authPort.listMembers(org.slug)
+        const members = await authPort.listMembers(org.slug, { tenantId: input.tenantId })
         const payload = {
             jobId: input.jobId,
             jobKind: job.kind,
@@ -359,7 +432,7 @@ export async function notifyJobTerminal(
         }
         if (!job.requestedBy) return
         // Read afresh, like a credential: someone removed from the org, or barred, is told nothing more.
-        const requester = await authPort.getMember(org.slug, job.requestedBy)
+        const requester = await authPort.getMember(org.slug, job.requestedBy, { tenantId: input.tenantId })
         if (!requester) return
         const recipient: Membership = {
             id: job.requestedBy,

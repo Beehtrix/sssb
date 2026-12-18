@@ -5,4 +5,4 @@ Arrives with the ports-and-adapters phase: `auth`, `db`, `storage`, `llm`, `emai
 
 Machine-to-machine callers (service tokens, inbound webhooks) are verified by `packages/kit/src/service-auth/`,
 a sibling seam beside the `auth` port, not a port itself — it checks app-owned signatures over
-app-owned state, not a vendor SDK. See ADR-0003 and `docs/decision-log.md`.
+app-owned state, not a vendor SDK. See SSSB's guide, topic `callers-and-tokens`.

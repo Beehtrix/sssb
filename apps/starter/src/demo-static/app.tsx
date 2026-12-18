@@ -16,7 +16,7 @@ import { WelcomeScreen } from '@/components/welcome-screen'
 /**
  * The static demo's COMPOSITION ROOT — the `file://` twin of the server-side glue, and the same job:
  * take the framework's simulated world (@sssb/kit/demo-static/world), add THIS app's own rows, hand the
- * shell its screens, and get out of the way (ADR-0006, ADR-0012).
+ * shell its screens, and get out of the way.
  *
  * This is what the twin costs an app that owns ONE table: a row type, a piece of state, an ability
  * check and a card. Everything else on screen — routing, sign-in, the people, mail, jobs, schedules,

@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import {
     AuthRequiredError,
     DatabaseUnavailableError,
+    DemoWorldFullError,
     ForbiddenError,
     LlmUnavailableError,
     NotFoundError,
@@ -60,11 +61,21 @@ describe('mapPortError', () => {
             status: 403,
             body: { error: 'second-factor-step-up', maxAgeMinutes: 10, enrol: true },
         })
+        // A session older than the authenticator app (safeinsights/sssb#806): the flag only when it is set.
+        expect(await answer(mapPortError(new SecondFactorStepUpError(10, false, true)))).toEqual({
+            status: 403,
+            body: { error: 'second-factor-step-up', maxAgeMinutes: 10, enrol: false, signInAgain: true },
+        })
         expect(await answer(mapPortError(new ForbiddenError()))).toEqual({ status: 403, body: { error: 'forbidden' } })
         expect(await answer(mapPortError(new NotFoundError()))).toEqual({ status: 404, body: { error: 'not found' } })
         expect(await answer(mapPortError(new PreconditionFailedError()))).toEqual({
             status: 409,
             body: { error: 'conflict' },
+        })
+        // A hosted demo's world at its size bound (safeinsights/sssb#829).
+        expect(await answer(mapPortError(new DemoWorldFullError()))).toEqual({
+            status: 507,
+            body: { error: 'demo-world-full' },
         })
         expect(mapPortError(new Error('anything else'))).toBeUndefined()
         expect(mapPortError('not even an error')).toBeUndefined()

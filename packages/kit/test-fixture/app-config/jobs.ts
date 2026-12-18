@@ -10,7 +10,7 @@ import { noopDocketsHandler } from '../domain/noop-dockets'
  *
  * THREE app kinds, one for each value of `jobNotify` (below): `export-dockets` says nothing, so it takes the
  * default, `always`; `sweep-dockets` is `failure`; `quiet-dockets` is `never`. @sssb/kit/server-lib/notify.ts builds
- * NOTIFIED_JOB_KINDS out of `appJobKinds`, so `server-lib/notify.test.ts` needs an app kind that notifies AND the
+ * the kinds that notify out of `appJobKinds` (`isNotifiedJobKind`), so `server-lib/notify.test.ts` needs an app kind that notifies AND the
  * framework's own `digest-email` that does not — a distinction an empty registration cannot express — and
  * `server-lib/notify-opt-out.test.ts` needs all three modes, each run on every runner. A FOURTH, `flaky-dockets`, is the
  * one kind with a `jobRetry` entry (below), for the retry proofs (`db/job-retries.test.ts`).

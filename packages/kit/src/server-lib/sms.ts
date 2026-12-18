@@ -5,7 +5,7 @@ import { isSimulated } from '../adapters/index'
  * vendor code). It is the same shape as the outbound-webhook DISPATCH seam (packages/kit/src/server-lib/webhook-
  * dispatch.ts): a thin interface with the fake selected behind `isSimulated`. The fake records each
  * message into `.data/sms/` (the mail/webhooks catch-store pattern) for the Simulator Messages tab; the
- * real branch is a deliberate NO-OP stub — an instance turns SMS on by following docs/recipes/sms-twilio.md
+ * real branch is a deliberate NO-OP stub — an instance turns SMS on by following SSSB's SMS recipe (https://github.com/safeinsights/sssb/blob/main/docs/recipes/sms-twilio.md)
  * (drop a Twilio adapter behind THIS function and add the credential cutover rows). Keeping the fake as
  * the only shipped consumer is what keeps the channel abstraction honest without a vendor adapter nobody
  * in the template uses. See the decision log for why this lives in server-lib + adapters/fake, not a port.
@@ -29,7 +29,7 @@ export type SmsChannel = (message: SmsMessage) => Promise<void>
  * Send an SMS through whichever channel run mode selects. Simulated mode dynamically imports the catch-store
  * recorder (its node `fs` code is never reached in a real build — the /api/simulator first-line-404
  * containment shape, and the dispatchWebhook precedent). Real mode is a no-op stub: an instance replaces
- * this branch with a Twilio adapter per docs/recipes/sms-twilio.md.
+ * this branch with a Twilio adapter per SSSB's SMS recipe (https://github.com/safeinsights/sssb/blob/main/docs/recipes/sms-twilio.md).
  */
 export const sendSms: SmsChannel = async (message) => {
     if (isSimulated) {
@@ -39,5 +39,5 @@ export const sendSms: SmsChannel = async (message) => {
     }
     // REAL MODE: no vendor is shipped. An instance wires Twilio (or another gateway) here — the seam is
     // the single swap point. Until then, real mode drops SMS silently rather than pretending to send.
-    // See docs/recipes/sms-twilio.md for the adapter shape and the credential cutover rows.
+    // See SSSB's SMS recipe (https://github.com/safeinsights/sssb/blob/main/docs/recipes/sms-twilio.md) for the adapter shape and the credential cutover rows.
 }

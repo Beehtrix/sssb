@@ -6,8 +6,10 @@ import {
     LlmUnavailableError,
     NotFoundError,
     PreconditionFailedError,
+    DemoWorldFullError,
     SecondFactorRequiredError,
     SecondFactorStepUpError,
+    stepUpBody,
 } from '../ports/errors'
 import { refuseCrossSite } from './cross-site'
 
@@ -92,12 +94,7 @@ function retryLater(
 const ANSWERS: readonly Answer[] = [
     answer(SecondFactorRequiredError, () => Response.json({ error: 'second-factor-required' }, { status: 401 })),
     answer(AuthRequiredError, () => Response.json({ error: 'unauthorized' }, { status: 401 })),
-    answer(SecondFactorStepUpError, (error) =>
-        Response.json(
-            { error: 'second-factor-step-up', maxAgeMinutes: error.maxAgeMinutes, enrol: error.enrol },
-            { status: 403 },
-        ),
-    ),
+    answer(SecondFactorStepUpError, (error) => Response.json(stepUpBody(error), { status: 403 })),
     answer(ForbiddenError, () => Response.json({ error: 'forbidden' }, { status: 403 })),
     answer(NotFoundError, () => Response.json({ error: 'not found' }, { status: 404 })),
     // A change to a team that would leave it with no admin (a subclass of the next, so it comes first).
@@ -105,6 +102,8 @@ const ANSWERS: readonly Answer[] = [
     // A request function that found the thing in another state than it needs (a race lost, a second click).
     answer(PreconditionFailedError, () => Response.json({ error: 'conflict' }, { status: 409 })),
     answer(InvalidPayloadError, () => Response.json({ error: 'invalid-payload' }, { status: 400 })),
+    // A hosted demo's world at its size bound (safeinsights/sssb#829): writes wait for a reset.
+    answer(DemoWorldFullError, () => Response.json({ error: 'demo-world-full' }, { status: 507 })),
     // It may serve soon (a paused database waking, say). Repeat a GET by itself; a write may have happened.
     answer(DatabaseUnavailableError, (error) => retryLater(error, 'database-unavailable')),
     // The model provider's rate limit, its overload, or a call that outran its deadline.

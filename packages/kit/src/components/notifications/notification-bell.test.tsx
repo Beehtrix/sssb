@@ -4,6 +4,7 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { afterEach, describe, expect, it } from 'vitest'
 import enFramework from '../../i18n/messages/en.json'
+import { DisplayTimeZoneProvider } from '../time-zone'
 import { NotificationBell, type NotificationItem } from './notification-bell'
 
 const unmounts: Array<() => void> = []
@@ -28,7 +29,7 @@ const items: NotificationItem[] = [
     },
 ]
 
-async function mount(hrefFor?: (item: NotificationItem) => string | null) {
+async function mount(hrefFor?: (item: NotificationItem) => string | null, timeZone?: string) {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const container = document.createElement('div')
     document.body.append(container)
@@ -36,9 +37,16 @@ async function mount(hrefFor?: (item: NotificationItem) => string | null) {
     await act(async () => {
         root.render(
             <NextIntlClientProvider locale="en" messages={enFramework}>
-                <MantineProvider>
-                    <NotificationBell items={items} unread={2} onOpen={() => {}} {...(hrefFor ? { hrefFor } : {})} />
-                </MantineProvider>
+                <DisplayTimeZoneProvider timeZone={timeZone}>
+                    <MantineProvider>
+                        <NotificationBell
+                            items={items}
+                            unread={2}
+                            onOpen={() => {}}
+                            {...(hrefFor ? { hrefFor } : {})}
+                        />
+                    </MantineProvider>
+                </DisplayTimeZoneProvider>
             </NextIntlClientProvider>,
         )
     })
@@ -66,5 +74,36 @@ describe('NotificationBell hrefFor', () => {
         const body = await mount()
         expect(body.querySelectorAll('[data-testid="notification-item"]')).toHaveLength(2)
         expect(body.querySelector('[data-testid="notification-link"]')).toBeNull()
+    })
+})
+
+describe('NotificationBell days (safeinsights/sssb#460)', () => {
+    const held = () => document.body.querySelectorAll('[data-testid="notification-item"]')[0]!.textContent ?? ''
+
+    it("names the hold's end as a day in the reader's display zone, with the zone's short name", async () => {
+        // 09:00 UTC on the 15th is 03:00 on the 15th in Chicago; the instant in the row, not its UTC day, decides.
+        await mount(undefined, 'America/Chicago')
+        expect(held()).toContain('erased on Dec 15, 2026 CST')
+    })
+
+    it('names the day before west of UTC when the instant falls before midnight there', async () => {
+        items[0] = {
+            ...items[0]!,
+            payload: { requestId: 'r1', email: 'cy@example.test', holdUntil: '2026-12-15T03:00:00Z' },
+        }
+        try {
+            await mount(undefined, 'America/Chicago')
+            expect(held()).toContain('erased on Dec 14, 2026 CST')
+        } finally {
+            items[0] = {
+                ...items[0]!,
+                payload: { requestId: 'r1', email: 'cy@example.test', holdUntil: '2026-12-15T09:00:00Z' },
+            }
+        }
+    })
+
+    it('names the UTC day, as before, when no zone is set', async () => {
+        await mount()
+        expect(held()).toContain('erased on 2026-12-15.')
     })
 })

@@ -121,6 +121,19 @@ describe('the exact patch applier', () => {
 })
 
 describe('sssb remove-items', () => {
+    // What it writes into an adopter's app cites what the workspace has (safeinsights/sssb#861), as the generated app
+    // does (create-generate.test.ts): never an ADR or a spike of SSSB's.
+    it('writes no ADR or spike citation into the app', () => {
+        const cites = ['code', 'database'].flatMap((name) =>
+            read(path.resolve('packages/tools/src/remove-items'), `${name}.patch`)
+                .split('\n')
+                .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
+                .filter((line) => /\bADR-?\d{4}\b|\bADRs?\b|\bspikes?\b/i.test(line))
+                .map((line) => `${name}.patch: ${line}`),
+        )
+        expect(cites).toEqual([])
+    })
+
     it('says what it would do with --dry-run, and writes nothing', () => {
         const app = fresh()
         const before = snapshot(app)
@@ -223,6 +236,10 @@ describe('sssb remove-items', () => {
         expect(status).toBe(1)
         expect(err).toContain('nothing was changed')
         expect(err).toContain('src/components/items-card.tsx: it holds more than the starter wrote')
+        // The way by hand is a URL the workspace can open, at this release's tag, never a path into SSSB's repository.
+        const version = JSON.parse(read(path.resolve('packages/tools'), 'package.json')).version
+        expect(err).toContain(`https://github.com/safeinsights/sssb/blob/v${version}/docs/adopting-reference.md`)
+        expect(err).not.toMatch(/(?<!https:\/\/\S*)\bdocs\//)
         expect(snapshot(app)).toEqual(before)
     })
 

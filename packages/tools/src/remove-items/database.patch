@@ -1,13 +1,13 @@
 diff --git a/src/app-config/db/migrations/1001_items.ts b/src/app-config/db/migrations/1001_items.ts
 deleted file mode 100644
-index e7e98352..00000000
+index 749a447b..00000000
 --- a/src/app-config/db/migrations/1001_items.ts
 +++ /dev/null
 @@ -1,37 +0,0 @@
 -import { Kysely, sql } from 'kysely'
 -
 -/**
-- * The `items` table — this app's only tenant-scoped table, carrying SSSB's RLS pattern (ADR-0004). It runs after every framework migration (name-sorted, 0001–0999
+- * The `items` table — this app's only tenant-scoped table, carrying SSSB's RLS pattern (SSSB's guide, topic `data`). It runs after every framework migration (name-sorted, 0001–0999
 - * first), so it can reference `tenants` and `organizations` directly.
 - *
 - * Two deliberate differences from SSSB's reference app's `1001_tickets`: `org_id` is NOT NULL (this
@@ -29,7 +29,7 @@ index e7e98352..00000000
 -    await sql`ALTER TABLE items ENABLE ROW LEVEL SECURITY`.execute(db)
 -    await sql`ALTER TABLE items FORCE ROW LEVEL SECURITY`.execute(db)
 -    // NULLIF: unset tenant context must mean zero rows, never a cast error — a session that has
--    // ever SET LOCAL this GUC reports '' (not NULL) afterwards. See ADR-0002 spike findings.
+-    // ever SET LOCAL this GUC reports '' (not NULL) afterwards.
 -    await sql`
 -        CREATE POLICY tenant_isolation ON items
 -        FOR ALL
@@ -77,7 +77,7 @@ index 63c03d38..00000000
 -    await db.schema.dropIndex('items_keyset_idx').execute()
 -}
 diff --git a/src/app-config/db/migrations/index.ts b/src/app-config/db/migrations/index.ts
-index 5f35c0f4..7edcf7b9 100644
+index edc6137b..6f488e1c 100644
 --- a/src/app-config/db/migrations/index.ts
 +++ b/src/app-config/db/migrations/index.ts
 @@ -1,13 +1,8 @@
@@ -86,7 +86,7 @@ index 5f35c0f4..7edcf7b9 100644
 -import * as m1002 from './1002_items_keyset_index'
  
  /**
-  * The APP's migrations (the seam side of @sssb/kit/db/migrations, ADR-0012). Numbering convention: framework
+  * The APP's migrations (the seam side of @sssb/kit/db/migrations). Numbering convention: framework
   * 0001–0999, app ≥1001. Composed into the framework registry, which Kysely runs NAME-SORTED — so these
 - * run AFTER every framework table exists. Add new app migrations here in order.
 + * run AFTER every framework table exists. Add new app migrations here in order. None yet: this app owns no table.
@@ -97,7 +97,7 @@ index 5f35c0f4..7edcf7b9 100644
 -}
 +export const appMigrations: Record<string, Migration> = {}
 diff --git a/src/app-config/db/rls-proofs.ts b/src/app-config/db/rls-proofs.ts
-index 153b3457..df13ef4c 100644
+index 5f9f27c7..4fbfb3d4 100644
 --- a/src/app-config/db/rls-proofs.ts
 +++ b/src/app-config/db/rls-proofs.ts
 @@ -1,6 +1,4 @@
@@ -106,15 +106,15 @@ index 153b3457..df13ef4c 100644
 -import { runWithTenant } from '@sssb/kit/db/with-tenant'
  
  /**
-  * The APP's tenant-isolation proofs (the seam side of @sssb/kit/db/rls-proofs.ts, ADR-0004 + ADR-0012) —
+  * The APP's tenant-isolation proofs (the seam side of @sssb/kit/db/rls-proofs.ts; SSSB's guide, topic `data`) —
 @@ -9,73 +7,8 @@ import { runWithTenant } from '@sssb/kit/db/with-tenant'
   * per-table privilege grants.
   *
   * @sssb/kit/db/rls-proof-runner.ts composes this with the framework half and runs the union, so these
 - * assertions execute wherever that runner does. An adopter with no tenant tables leaves the body empty
-- * (ADR-0012, "unused capability = empty registration"). Kept in lockstep with ./migrations.
+- * (an unused capability is an empty registration). Kept in lockstep with ./migrations.
 + * assertions execute wherever that runner does. This app owns no tenant table yet, so the body is empty
-+ * (ADR-0012, "unused capability = empty registration"): `pnpm test:contract` runs only the framework's half.
++ * (an unused capability is an empty registration): `pnpm test:contract` runs only the framework's half.
 + * Kept in lockstep with ./migrations.
   */
 -export const appRlsProofs: RlsProofSuite = async ({
@@ -186,14 +186,14 @@ index 153b3457..df13ef4c 100644
 -}
 +export const appRlsProofs: RlsProofSuite = async () => {}
 diff --git a/src/app-config/db/schema.ts b/src/app-config/db/schema.ts
-index e9fb0b53..c36b51e0 100644
+index 68e0dc4d..14c32c4f 100644
 --- a/src/app-config/db/schema.ts
 +++ b/src/app-config/db/schema.ts
 @@ -1,23 +1,9 @@
 -import type { Generated } from 'kysely'
 -
  /**
-  * The APP's tenant-scoped tables (the seam side of @sssb/kit/db/schema.ts, ADR-0012). The framework owns its
+  * The APP's tenant-scoped tables (the seam side of @sssb/kit/db/schema.ts). The framework owns its
   * tables + the `DB` interface, which `extends AppTables` (a type-only seam import). Kept in lockstep
 - * with the migrations in ./migrations (numbered ≥1001).
 + * with the migrations in ./migrations (numbered ≥1001). None yet: this app owns no table, and an empty
@@ -217,7 +217,7 @@ index e9fb0b53..c36b51e0 100644
 -}
 +export type AppTables = Record<never, never>
 diff --git a/src/app-config/personal-data.ts b/src/app-config/personal-data.ts
-index 524940f0..3c621d3d 100644
+index 1690a8a6..72e2a4fc 100644
 --- a/src/app-config/personal-data.ts
 +++ b/src/app-config/personal-data.ts
 @@ -25,15 +25,7 @@ import type { AppPersonalData } from '@sssb/kit/core/personal-data'

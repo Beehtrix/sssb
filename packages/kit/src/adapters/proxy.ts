@@ -1,4 +1,5 @@
 import type { NextFetchEvent, NextProxy, NextRequest } from 'next/server'
+import { guardsLocalHosts, refuseNonLocalDevHost } from './dev-host'
 import { isSimulated } from './run-mode'
 
 type ProxyResult = Awaited<ReturnType<NextProxy>>
@@ -14,12 +15,20 @@ type ProxyResult = Awaited<ReturnType<NextProxy>>
  * matcher leaves out a page path with a dot in it, so a page path has none.) Next runs a
  * proxy on the Node.js runtime, so the `import()` here is an ordinary one.
  *
+ * On a simulated server that is not a hosted demo (a developer's `next dev`, an e2e build) it also refuses, before the
+ * app's proxy runs, a request addressed to a host name a DNS server could point at the developer's machine
+ * (./dev-host.ts): the guard against a rebound page driving the simulated world, its pages and its Simulator alike,
+ * which signs anyone in without a credential.
+ *
  * Use it as the default export of `src/proxy.ts`:
  *
  *     export default withAuthProxy((request) => locales(request))
  */
 export function withAuthProxy(proxy: NextProxy): (request: NextRequest, event: NextFetchEvent) => Promise<ProxyResult> {
-    if (isSimulated) return async (request, event) => proxy(request, event)
+    if (isSimulated) {
+        return async (request, event) =>
+            (guardsLocalHosts ? refuseNonLocalDevHost(request) : null) ?? proxy(request, event)
+    }
     let real: Promise<(request: NextRequest, event: NextFetchEvent) => Promise<ProxyResult>> | undefined
     return async (request, event) => {
         // A failed load is forgotten, so the next request tries again rather than failing until a restart.

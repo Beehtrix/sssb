@@ -87,6 +87,15 @@ describe('real-auth-provider', () => {
         expect(realAuthProviderGaps(appDir).gaps).toEqual(['src/app/accept/page.tsx'])
     })
 
+    it("sees SSSB's step-up hook, which loads the security form's client bridge in real mode, through a page's glue", () => {
+        const appDir = app({
+            'layout.tsx': PLAIN_LAYOUT,
+            'team/glue.tsx': `'use client'\nimport { useStepUp } from '@sssb/kit/components/auth/step-up'\nexport function Glue() { useStepUp({ simulated: false, locale: 'en' }); return null }\n`,
+            'team/page.tsx': `import { Glue } from './glue'\nexport default function Page() { return <Glue /> }\n`,
+        })
+        expect(realAuthProviderGaps(appDir).gaps).toEqual(['src/app/team/page.tsx'])
+    })
+
     it('sees the refused-account form', () => {
         const appDir = app({
             'layout.tsx': PLAIN_LAYOUT,

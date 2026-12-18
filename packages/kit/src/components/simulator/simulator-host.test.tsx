@@ -381,6 +381,138 @@ describe('SimulatorHost: the subsystem tabs', () => {
         return renderHost()
     }
 
+    const LLM_TURNS = [
+        {
+            role: 'assistant',
+            content: [{ type: 'tool_use', id: 'tu_1', name: 'lookup_depot', input: { slug: 'annex' } }],
+        },
+        { role: 'assistant', content: [{ type: 'text', text: 'The annex is open.' }] },
+    ]
+    const LLM = {
+        calls: [
+            {
+                id: 'c2',
+                at: '2026-11-27T12:01:00.000Z',
+                purpose: 'fixture-dockets',
+                call: 'tool-loop',
+                question: 'Is the annex open?',
+                pending: false,
+                answer: {
+                    file: 'fixtures/llm/fixture-dockets.json',
+                    entry: 'annex-status',
+                    index: 1,
+                    match: 'request',
+                    failure: null,
+                    turns: LLM_TURNS,
+                },
+            },
+            {
+                id: 'c1',
+                at: '2026-11-27T12:00:00.000Z',
+                purpose: 'fixture-unrecorded',
+                call: 'complete',
+                question: 'lost',
+                pending: false,
+                answer: { file: 'fixtures/llm/fixture-unrecorded.json', error: 'no llm fixtures for purpose' },
+            },
+        ],
+        fixtures: [
+            {
+                purpose: 'fixture-dockets',
+                file: 'fixtures/llm/fixture-dockets.json',
+                error: null,
+                entries: [
+                    { name: 'default', note: null, match: 'default', question: null, turns: [], failure: null },
+                    {
+                        name: 'annex-status',
+                        note: null,
+                        match: 'request',
+                        question: 'Is the annex open?',
+                        turns: LLM_TURNS,
+                        failure: null,
+                    },
+                ],
+            },
+        ],
+        recordCommand: 'pnpm llm:record',
+    }
+
+    it('LLM shows which fixture answered the newest call, turn by turn, every fixture, and the re-record command', async () => {
+        answers['GET llm'] = { body: LLM }
+        const container = await openTab('llm')
+        // Remembered across the reload, though the host wires the tab only once its data answers (`laterTabs`).
+        expect(byTestId(container, 'simulator-llm')).toBeTruthy()
+        expect(byTestId(container, 'simulator-llm-record-command').textContent).toContain('pnpm llm:record')
+        // The newest call is open without a click: its entry, its file, the tool it asks for.
+        const answer = byTestId(container, 'simulator-llm-call-c2-answer')
+        expect(byTestId(answer, 'simulator-llm-call-c2-answer-entry').textContent).toContain('annex-status')
+        expect(answer.textContent).toContain('fixtures/llm/fixture-dockets.json')
+        expect(answer.querySelectorAll('[data-testid="simulator-llm-call-c2-answer-turns-turn"]')).toHaveLength(2)
+        expect(byTestId(answer, 'simulator-llm-call-c2-answer-turns-tool-use').textContent).toContain('lookup_depot')
+        expect(container.querySelector('[data-testid="simulator-llm-call-c1-answer"]')).toBeNull()
+        // An older call that nothing answered says why, once opened.
+        await click(container, 'simulator-llm-call-c1-toggle')
+        expect(byTestId(container, 'simulator-llm-call-c1-answer-error').textContent).toContain('no llm fixtures')
+        // Every fixture, the entry that answered the newest call marked.
+        expect(byTestId(container, 'simulator-llm-entry-fixture-dockets-1-answered-last')).toBeTruthy()
+        expect(
+            container.querySelector('[data-testid="simulator-llm-entry-fixture-dockets-0-answered-last"]'),
+        ).toBeNull()
+    })
+
+    it('has no LLM tab for an app with no fixture and no call', async () => {
+        answers['GET llm'] = { body: { calls: [], fixtures: [], recordCommand: null } }
+        const container = await openTab('llm')
+        expect(container.querySelector('[data-testid="simulator-tab-llm"]')).toBeNull()
+        expect(container.querySelector('[data-testid="simulator-llm"]')).toBeNull()
+        expect(gets).toContain('llm')
+    })
+
+    it("the LLM tab appears with an app's first call, on the expanded panel's next beat", async () => {
+        vi.useFakeTimers({ toFake: ['setInterval'] })
+        try {
+            answers['GET llm'] = { body: { calls: [], fixtures: [], recordCommand: null } }
+            const container = await openTab('mail')
+            expect(container.querySelector('[data-testid="simulator-tab-llm"]')).toBeNull()
+            answers['GET llm'] = { body: LLM }
+            await act(async () => vi.advanceTimersByTime(4_000))
+            await settle()
+            expect(byTestId(container, 'simulator-tab-llm')).toBeTruthy()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('a hosted demo, which serves no LLM tab (404), is not asked again on every beat after it said so', async () => {
+        vi.useFakeTimers({ toFake: ['setInterval'] })
+        try {
+            answers['GET llm'] = { status: 404 }
+            const container = await openTab('mail')
+            const asked = gets.filter((path) => path === 'llm').length
+            await act(async () => vi.advanceTimersByTime(12_000))
+            await settle()
+            // What mounting asked before its first 404 came back, and nothing on any beat after it.
+            expect(asked).toBeGreaterThan(0)
+            expect(gets.filter((path) => path === 'llm')).toHaveLength(asked)
+            expect(container.querySelector('[data-testid="simulator-tab-llm"]')).toBeNull()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('LLM says a call has no record of what answered it, rather than looking it up for ever', async () => {
+        const old = { ...LLM.calls[1]!, id: 'c0', call: null, answer: null, pending: false }
+        answers['GET llm'] = { body: { ...LLM, calls: [old] } }
+        const container = await openTab('llm')
+        expect(byTestId(container, 'simulator-llm-call-c0-answer-unknown')).toBeTruthy()
+    })
+
+    it('LLM says where an app has no re-record script', async () => {
+        answers['GET llm'] = { body: { ...LLM, recordCommand: null } }
+        const container = await openTab('llm')
+        expect(byTestId(container, 'simulator-llm-record-command').textContent).toContain('scripts/llm-record.ts')
+    })
+
     it('Messages lists the caught SMS', async () => {
         const container = await openTab('messages')
         expect(byTestId(container, 'message-item-m1')).toBeTruthy()

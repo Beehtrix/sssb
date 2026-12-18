@@ -682,6 +682,8 @@ jobs:
 
     secret-scan:
         runs-on: ubuntu-latest
+        # `--text` reads a binary file's bytes as lines, which is slow for a large one: a run that hangs fails here.
+        timeout-minutes: 30
         permissions:
             contents: read
         steps:
@@ -705,4 +707,24 @@ jobs:
                   echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
                   tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
                   range=$(bash .github/scripts/secret-scan-range.sh)
-                  ./gitleaks git --redact --config .gitleaks.toml --log-opts="${range:?}"
+                  ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --no-renames --diff-merges=first-parent ${range:?}"
+            # `--ignore-gitleaks-allow`: a `gitleaks:allow` comment on a line would skip its finding whatever the allowlist
+            # says; a value is allowed only in .gitleaks.toml, where the probe below holds it.
+            # The log options ahead of the range (safeinsights/sssb#902): gitleaks reads `git log -p`, which shows a file
+            # marked `-diff` or `binary` in .gitattributes as "Binary files differ", a rename as no content (so a value
+            # committed in a path gitleaks skips, a lockfile, could be renamed into source unread), and a merge commit's
+            # changes not at all. `--text` (with no textconv or external diff driver) shows every file's bytes as
+            # lines, though a secret stored in a file as UTF-16 or compressed (gzip, zip) is still not readable text
+            # there, `--no-renames` shows a renamed file as deleted and added, and `--diff-merges=first-parent` shows each
+            # merge against its first parent: whatever it brought that the branch did not have, a resolution's own
+            # lines, an octopus's, and a file git's merge moved included.
+            # The allowlist probe, `sssb check-gitleaks` (safeinsights/sssb#817, #827), the command a generated
+            # workspace's secret-scan job runs too: "no leaks found" cannot tell a narrow allowlist from a hole, so it
+            # fails an entry not shaped to skip exactly one value and a .gitleaksignore, plants a canary that must be
+            # reported, and plants a near-miss of each allowlisted value (.gitleaks-probe.json's cases) in the file it
+            # came from, which must be reported too. Run from the source tree: Node's own modules only, no install.
+            - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+              with:
+                  node-version-file: .nvmrc
+            - name: secret-scan allowlist probe
+              run: node packages/tools/bin/sssb.js check-gitleaks ./gitleaks

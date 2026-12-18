@@ -16,7 +16,7 @@ export interface ItemPage {
 
 /**
  * Lists ONE PAGE of a team's items, newest first. Tenant-scoped by RLS AND filtered to the org: the same
- * two boundaries as every list (ADR-0004).
+ * two boundaries as every list (SSSB's guide, topic `data`).
  *
  * A list that can grow pages through the framework primitive (`@sssb/kit/db/keyset`), never a hand-rolled
  * `LIMIT`/`OFFSET`. The callback is THE query, run once per page with the cursor added as one more

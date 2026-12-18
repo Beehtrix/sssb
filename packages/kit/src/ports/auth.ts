@@ -33,6 +33,17 @@ export interface AuthUser {
      * all (`pendingSecondFactor`); a person it does not cover reaches it either way.
      */
     sessionSecondFactor?: SessionSecondFactor
+    /**
+     * That THIS session began before a second factor now on the person's account was added (safeinsights/sssb#806), as
+     * the identity provider's adapter tells it: SSSB's Clerk adapter records the factors it sees on the account, and when
+     * it first saw each. A step-up (`requireRecentSecondFactor`, `@sssb/kit/server-lib/second-factor`) refuses such a
+     * session with `signInAgain`, whatever its `sessionSecondFactor`: someone holding a stolen session could have added
+     * the factor themselves (an authenticator app, a phone), so a check with it proves nothing until the person signs in
+     * again. `false` when the session began after every one; absent when the person has no factor, or the adapter does
+     * not say (the simulated one, whose factors are only ever set up by the person, never does). Nothing else reads it:
+     * a required second factor (`AUTH_SECOND_FACTOR`) still counts the session.
+     */
+    sessionPredatesSecondFactor?: boolean
     /** Role in the ACTIVE org (the Clerk org-membership role analog). */
     role: Role
     locale: Locale
@@ -109,6 +120,17 @@ export interface Membership {
     status: 'active' | 'invited'
 }
 
+/**
+ * The tenant an org-scoped call names its org in (safeinsights/sssb#802): its slug (a session's `user.tenantSlug`) or
+ * its id (a job's or an inbound email's `tenantId`). Org slugs are unique within a tenant, not across tenants, so under
+ * a multi tenancy a slug alone can name two teams. SSSB's configured port reads the org row in this tenant alone, so a
+ * team whose slug another tenant also holds is still found; without it, the slug is read in every tenant, and a slug
+ * two tenants hold names no team (no members, no standing, nothing to manage). Under a single tenancy the tenant is
+ * the configured one, and naming another finds nothing. The adapters ignore it: the identity provider names its
+ * organizations per instance, never per tenant.
+ */
+export type OrgTenant = { readonly tenantSlug: string } | { readonly tenantId: string }
+
 export interface ProfileUpdate {
     name?: string
     locale?: Locale
@@ -129,6 +151,8 @@ export interface InviteInput {
      * lands. The adapter builds the link it returns from it, with whatever that page reads to find the invitation.
      */
     acceptPageUrl: string
+    /** The tenant `orgSlug` is read in (`OrgTenant`): the inviter's, `user.tenantSlug`. */
+    tenant?: OrgTenant
 }
 
 /** `AuthPort.updateMemberRole`'s input: who in which org gets which role, and who is asking. */
@@ -145,6 +169,8 @@ export interface MemberRoleChange {
      * against a member must never reach one an admin promoted meanwhile.
      */
     expectedRole?: Role
+    /** The tenant `orgSlug` is read in (`OrgTenant`): the session's, `user.tenantSlug`. */
+    tenant?: OrgTenant
 }
 
 /** `AuthPort.removeMember`'s input. */
@@ -155,6 +181,8 @@ export interface MemberRemoval {
     actorUserId: string
     /** The role the caller read them holding, as for `MemberRoleChange.expectedRole`. */
     expectedRole?: Role
+    /** As `MemberRoleChange.tenant`. */
+    tenant?: OrgTenant
 }
 
 /** `AuthPort.revokeInvite`'s input. */
@@ -162,6 +190,8 @@ export interface InviteRevocation {
     orgSlug: string
     /** The invitation's id (`Membership.id` of an invited row). */
     inviteId: string
+    /** As `MemberRoleChange.tenant`. */
+    tenant?: OrgTenant
 }
 
 /** A recorded invitation, and the link that lets its invitee accept it. */
@@ -260,16 +290,21 @@ export interface AuthPort {
     signInPath(returnTo?: string): string
     signOut(): Promise<void>
     updateProfile(update: ProfileUpdate): Promise<AuthUser>
-    listMembers(orgSlug: string): Promise<Membership[]>
+    /**
+     * The members and pending invitations of `orgSlug`, read in `tenant` (`OrgTenant`): pass it wherever the caller
+     * knows it (a session's `{ tenantSlug: user.tenantSlug }`, a job's `{ tenantId }`). A job's and an inbound
+     * handler's `ctx.auth` passes their own tenant where the handler names none.
+     */
+    listMembers(orgSlug: string, tenant?: OrgTenant): Promise<Membership[]>
     /**
      * `userId`'s current standing in `orgSlug`, or null when they have none: not an ACTIVE member of it
      * (never joined, removed, or only invited), or barred from the app altogether. A banned account has
      * no standing; a merely locked one keeps it, since anyone failing its sign-ins can lock it. The caller
      * is `abilityActorFromCredential` (@sssb/kit/authz/authorize), which asks on every call from a person who
      * arrived without a session, so removing a person from an org stops every credential they hold at
-     * once.
+     * once. `tenant` as for `listMembers`.
      */
-    getMember(orgSlug: string, userId: string): Promise<MemberStanding | null>
+    getMember(orgSlug: string, userId: string, tenant?: OrgTenant): Promise<MemberStanding | null>
     /**
      * Records the invitation (per-org) and returns the link to accept it; sending the invitation email is the caller's
      * job (email port), with that link.
@@ -277,9 +312,10 @@ export interface AuthPort {
     createInvite(invite: InviteInput): Promise<CreatedInvite>
     // ---- Team management (safeinsights/sssb#123) ----
     // None of these authorizes anything: the route that calls one has decided it may (`@sssb/kit/server-lib/team-handlers`
-    // authorizes on `Membership` and `Org`, after reading the target). Each acts on `orgSlug` alone, which the route takes
-    // from the session's active org, never from the request. SSSB's configured port (never the adapters alone) checks the
-    // org is bound to its provider organization (a slug two tenants share, under a multi tenancy, is no bound org), refuses
+    // authorizes on `Membership` and `Org`, after reading the target). Each acts on `orgSlug` in the input's `tenant`, both of which
+    // the route takes from the session's active org, never from the request. SSSB's configured port (never the adapters alone) checks the
+    // org is bound to its provider organization (in the input's `tenant`, `OrgTenant`: without one, under a multi tenancy,
+    // a slug two tenants share is no bound org), refuses
     // each but the rename under a fixed org source (there are no memberships to manage), and refuses a change that would
     // leave the org with no active admin who has standing (`LastAdminError`) or that was decided against a role the
     // member no longer holds (`expectedRole`, `PreconditionFailedError`).
@@ -307,7 +343,7 @@ export interface AuthPort {
      * do). The org's row in the database is the caller's to rename too (`@sssb/kit/server-lib/team`'s `renameTeam` does
      * both), since what reads a team's name without a session (a digest, a non-member) reads the row.
      */
-    updateOrgName(orgSlug: string, name: string): Promise<void>
+    updateOrgName(orgSlug: string, name: string, tenant?: OrgTenant): Promise<void>
     /** Orgs the current user belongs to (drives the OrgSwitcher). */
     listMyOrgs(): Promise<OrgRef[]>
     /** @throws ForbiddenError when the user has no membership in that org */
@@ -352,16 +388,21 @@ export interface AuthPort {
     findAccount(tenantSlug: string, lookup: AccountLookup): Promise<Account | null>
     /**
      * Revokes every pending invitation to `email` in each of `orgSlugs` (the tenant's orgs: the caller reads them from
-     * its own `organizations` rows, so the revocation never leaves the tenant), reading every page of each org's
-     * invitations. Matches the address case-insensitively; an org the provider does not have is skipped. Returns how
-     * many it revoked. Under a fixed org source there are no invitations: 0.
+     * its own `organizations` rows), reading every page of each org's invitations. Matches the address
+     * case-insensitively; an org the provider does not have is skipped. Returns how many it revoked. Under a fixed org
+     * source there are no invitations: 0. SSSB's configured port acts only on an org whose row in `tenantSlug` is bound
+     * to the provider organization holding its slug (safeinsights/sssb#839), so the revocation never reaches another
+     * tenant's team of the same slug. A slug whose row in the tenant is unbound, or bound to another organization, is
+     * skipped, and without `tenantSlug`, under a multi tenancy, so is a slug two tenants hold.
      */
-    revokeInvites(email: string, orgSlugs: readonly string[]): Promise<number>
+    revokeInvites(email: string, orgSlugs: readonly string[], tenantSlug?: string): Promise<number>
     /**
      * Which of `orgSlugs` (the tenant's orgs, as for `revokeInvites`) the account belongs to, in their order: what an
      * erasure takes the person off (`removeFromOrgs`), asked of the provider once rather than once per org of the
      * tenant. Confined as `removeFromOrgs` is: none for an account that claims another tenant, and none under a fixed
-     * org source.
+     * org source. SSSB's configured port answers only the teams whose rows are bound to the provider organization
+     * holding the slug (safeinsights/sssb#839), and `removeFromOrgs` acts only on those. `deleteAccount` counts a team
+     * the account belongs to whose row is not bound as outside the tenant, so it keeps the account.
      */
     memberOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<string[]>
     /**

@@ -3,7 +3,7 @@ import path from 'node:path'
 import { findOrg, people, type SeedPerson } from '@sssb/app-config/seed'
 import { jwtVerify } from 'jose'
 import { cookies } from 'next/headers'
-import { LOCALES, type Locale } from '../../core/locale'
+import { DEFAULT_LOCALE, isLocale, type Locale } from '../../core/locale'
 import { simulatedProviderOrgId } from '../../core/org-binding'
 import { canonicalPersonTimeZone } from '../../core/time-zone'
 import { isRestricted, isRole, type Role } from '../../core/roles'
@@ -32,6 +32,7 @@ import {
 import type { SessionSecondFactor } from '../../core/second-factor'
 import type { SecondFactorProof } from '../../ports/second-factor'
 import { writeJsonAtomic, writeJsonAtomicSync } from './atomic-write'
+import { reserveDemoWorldRoom } from './world-budget'
 import { forgetActiveOrg, forgetPerson, updatePersonState, writeViewpointCookie } from './simulator'
 import { dataDir } from './data-dir'
 import {
@@ -193,18 +194,35 @@ function findPerson(id: string | undefined): SeedPerson | undefined {
     return id ? listAllPeople().find((p) => p.id === id) : undefined
 }
 
+/** A person's locale if the app serves it, else the default: a seed may name one the app does not register. */
+function servedLocale(locale: Locale): Locale {
+    return isLocale(locale) ? locale : DEFAULT_LOCALE
+}
+
 /**
  * Simulated-mode-only locale lookup (NOT part of AuthPort) — the notification fan-out's `resolveLocale`
  * enrichment, and the job context's (`JobContext.resolveLocale`, which the simulated runner fills, so the
  * digest email follows it too), so a recipient's email/SMS render in their language. Honours a
- * profile-override locale first, then the person's seed locale; undefined for an unknown id (callers then
- * fall back to the app default). Real mode has no analog (Clerk memberships carry no locale), so this
- * stays fake-only and behind those optional dependencies.
+ * profile-override locale first, then the person's seed locale, either one the app does not serve read as the
+ * default; undefined for an unknown id (callers then fall back to the app default). Real mode has no analog (Clerk
+ * memberships carry no locale), so this stays fake-only and behind those optional dependencies.
  */
 export function personLocale(userId: string): Locale | undefined {
     const person = findPerson(userId)
     if (!person) return undefined
-    return readOverrides()[person.id]?.locale ?? person.locale
+    return servedLocale(readOverrides()[person.id]?.locale ?? person.locale)
+}
+
+/**
+ * Simulated-mode-only time zone lookup (NOT part of AuthPort), beside {@link personLocale}: the person's own display
+ * zone as their profile set it (an IANA name, or `browser`), for the notification fan-out's `resolveTimeZone`, so the
+ * days their email and SMS name are shown in it (safeinsights/sssb#460). Undefined for an unknown id or a person who
+ * set none, whose team's zone, then the deployment's, applies.
+ */
+export function personTimeZone(userId: string): string | undefined {
+    const person = findPerson(userId)
+    if (!person) return undefined
+    return readOverrides()[person.id]?.timeZone
 }
 
 /**
@@ -224,7 +242,7 @@ function toUser(person: SeedPerson, activeOrgSlug: string, secondFactorAt?: numb
         secondFactor: secondFactorStateFor(person.id),
         ...sessionSecondFactorAt(secondFactorAt),
         role,
-        locale: override.locale ?? person.locale,
+        locale: servedLocale(override.locale ?? person.locale),
         ...(override.timeZone === undefined ? {} : { timeZone: override.timeZone }),
         // Ambient site: a person's tenant is fixed, never the active org's business.
         tenantSlug: person.tenantSlug,
@@ -394,7 +412,7 @@ export async function acceptInvite(
         name,
         email: invite.email,
         // The new person starts life in the language they accepted the invite in.
-        locale: LOCALES.includes(profile.locale as Locale) ? (profile.locale as Locale) : 'en',
+        locale: isLocale(profile.locale) ? profile.locale : DEFAULT_LOCALE,
         // Ambient site is the tenant that owns the org they were invited into.
         tenantSlug,
         memberships: [{ orgSlug: invite.orgSlug, role: invite.role }],
@@ -447,7 +465,7 @@ export const fakeAuth: AuthPort = {
         // stored, so a body with anything else in it cannot reach every page that renders this person. A display time
         // zone that is neither an IANA name nor `browser` is refused too; null clears it.
         if (update.name !== undefined && !isProfileName(update.name)) throw new ForbiddenError('invalid name')
-        if (update.locale !== undefined && !LOCALES.includes(update.locale)) throw new ForbiddenError('unknown locale')
+        if (update.locale !== undefined && !isLocale(update.locale)) throw new ForbiddenError('unknown locale')
         const timeZone =
             update.timeZone === undefined
                 ? undefined
@@ -508,6 +526,8 @@ export const fakeAuth: AuthPort = {
             orgSlug: invite.orgSlug,
             invitedAt: new Date().toISOString(),
         }
+        // A hosted demo's world has a size bound (./world-budget.ts): a full one takes no invitation.
+        reserveDemoWorldRoom(Buffer.byteLength(JSON.stringify(stored)), 0)
         await writeJsonAtomic(invitesFile(), [...readInvites(), stored])
         // The accept page finds the invitation by its id (`findInvite`).
         const acceptUrl = new URL(invite.acceptPageUrl)

@@ -11,7 +11,7 @@ export interface Item {
 
 /**
  * The app's ONE screen component: a list of the active team's items with an add box. Router-agnostic
- * (ADR-0006) so the Next route and the `file://` static twin render the same component; `canCreate`
+ * (SSSB's guide, topic `ui`) so the Next route and the `file://` static twin render the same component; `canCreate`
  * comes from the same pure ability model on both sides.
  */
 export function ItemsCard({

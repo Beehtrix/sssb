@@ -11,10 +11,13 @@ import { yamlString } from './yaml.js'
  * workflow's jobs (lint, typecheck and the coverage run, each app's fences, doctor and e2e-import check; the contract
  * tests; the e2e suites; the static demo; the synth) and the workspace's own (knip, jscpd). Only the secret scan
  * (gitleaks, a binary CI downloads) is CI's alone. The contract tests run on their own, after the parallel group:
- * embedded Postgres starting under a loaded machine is the one step here that times out.
+ * embedded Postgres starting under a loaded machine is the one step here that times out. Every check of the parallel
+ * group runs to the end, so a red run lists every check that failed, not only the first (no `--kill-others-on-fail`,
+ * which stops the others, so a second failure shows only once the first is fixed); the steps after the group stop at
+ * the first red, since they would run against a tree known to be broken.
  */
 const VERIFY =
-    "concurrently --kill-others-on-fail --group 'pnpm:typecheck' 'pnpm:lint' 'pnpm:test:coverage' 'pnpm:knip' " +
+    "concurrently --group 'pnpm:typecheck' 'pnpm:lint' 'pnpm:test:coverage' 'pnpm:knip' " +
     "'pnpm:jscpd' 'pnpm:check:fences' 'pnpm:sssb:doctor' 'pnpm:check:e2e' 'pnpm:synth' && pnpm test:contract && " +
     'pnpm test:e2e && pnpm build:demo-static && pnpm check:demo-size && pnpm e2e:demo-static'
 
@@ -109,8 +112,8 @@ export function pnpmWorkspace(c) {
             ([pkg, allowed]) => `    ${/^[a-z0-9][a-z0-9._-]*$/.test(pkg) ? pkg : yamlString(pkg)}: ${allowed}`,
         ),
         '',
-        '# Each importer of @sssb/kit gets an instance of its own, linked to its own @sssb/app-config, or none (ADR-0014',
-        "# part 5). Without it a package that takes the framework and links no seam silently shares an app's; after",
+        '# Each importer of @sssb/kit gets an instance of its own, linked to its own @sssb/app-config, or none. Without',
+        "# it a package that takes the framework and links no seam silently shares an app's; after",
         '# changing it, reinstall from a fresh lockfile. `pnpm exec sssb doctor` checks it.',
         'dedupePeerDependents: false',
         '',
@@ -344,7 +347,23 @@ export const JSCPD = formatJson({
 })
 
 export const GITLEAKS = `# gitleaks' default rules (the secret-scan job in .github/workflows/checks.yml). Add an allowlist entry only with a
-# justification, scoped to one file AND one string (\`condition = "AND"\`), so a real leak elsewhere is still caught.
+# justification, scoped to the one value it allows and the rule that flags it, so any other value is still caught:
+#
+#   [[allowlists]]
+#   description = "why this value is not a credential"
+#   targetRules = ["generic-api-key"]
+#   regexes = ['''^the-whole-flagged-value$''']
+#
+# Never \`paths\`: under gitleaks 8.30.1 an entry with \`paths\` skips every finding in those files, whatever its
+# \`regexes\` say, with \`condition = "AND"\` or without it.
+#
+# The secret-scan job then runs \`sssb check-gitleaks\`, which fails this file unless it holds \`[extend]\`
+# and entries of exactly that shape, fails a .gitleaksignore, and proves each entry with gitleaks: the value is not
+# reported, and a near-miss of it is. Each pair of a rule and a value needs a case in .gitleaks-probe.json: the file
+# the value was flagged in, and a line like the one flagged, with {value} where it stands:
+#
+#   { "cases": [{ "file": "src/x.test.ts", "rule": "generic-api-key", "allowed": "the-whole-flagged-value",
+#                 "line": "const token = '{value}'" }] }
 [extend]
 useDefault = true
 `
@@ -498,6 +517,8 @@ jobs:
     # history, never every branch on the remote (.github/scripts/secret-scan-range.sh picks the range).
     secret-scan:
         runs-on: ubuntu-latest
+        # \`--text\` reads a binary file's bytes as lines, which is slow for a large one: a run that hangs fails here.
+        timeout-minutes: 30
         permissions:
             contents: read
         steps:
@@ -509,6 +530,14 @@ jobs:
               # The range is captured on its own line, so a failure of the script stops the step: inside the gitleaks
               # command's arguments it would not, and gitleaks would run with no range, which is \`--all\`.
               # The digest is the one gitleaks publishes for this asset; the binary runs only if the download matches it.
+              # \`--ignore-gitleaks-allow\`: a \`gitleaks:allow\` comment on a line would skip its finding whatever
+              # .gitleaks.toml says, so a value is allowed only there.
+              # The log options ahead of the range: gitleaks reads \`git log -p\`, which shows a file marked \`-diff\` or
+              # \`binary\` in .gitattributes as "Binary files differ", a rename as no content, and a merge commit's changes
+              # not at all. \`--text\` (with no textconv or external diff driver) shows every file's bytes as lines,
+              # though a secret stored as UTF-16 or compressed (gzip, zip) is still not readable text there,
+              # \`--no-renames\` shows a rename as a delete and an add, and \`--diff-merges=first-parent\` shows each
+              # merge against its first parent.
               env:
                   EVENT_NAME: \${{ github.event_name }}
                   BASE_SHA: \${{ github.event.pull_request.base.sha }}
@@ -518,7 +547,29 @@ jobs:
                   echo "${c.meta.gitleaksSha256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
                   tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
                   range=$(bash .github/scripts/secret-scan-range.sh)
-                  ./gitleaks git --redact --config .gitleaks.toml --log-opts="\${range:?}"
+                  ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --no-renames --diff-merges=first-parent \${range:?}"
+            # "No leaks found" cannot tell a narrow allowlist from a hole: this fails a .gitleaks.toml entry not shaped to
+            # skip exactly one value, a .gitleaksignore, and an entry whose near-miss gitleaks does not report. No pnpm
+            # command runs in the checkout after the scan (an install, \`pnpm exec\` and setup-node's pnpm cache each run
+            # code a pull request can change: a lifecycle script, a .pnpmfile), so nothing outside .github/ can rewrite
+            # what the scan read before the check reads it. @sssb/tools is fetched instead, into the runner's temp directory, at the
+            # registry version package.json names (read as data: \`require\` would run a package.json.js), and its
+            # command run from there: it loads only Node's own modules. No package-manager cache either: setup-node turns
+            # one on when package.json's packageManager names npm, and runs npm in the checkout.
+            - uses: ${c.meta.actions['actions/setup-node']}
+              with:
+                  node-version-file: .nvmrc
+                  package-manager-cache: false
+            - name: gitleaks allowlist check (sssb check-gitleaks)
+              run: |
+                  spec=$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).devDependencies?.['@sssb/tools'] ?? ''")
+                  if ! [[ "$spec" =~ ^[~^]?[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then
+                      echo "package.json's @sssb/tools is not a registry version (^x.y.z, ~x.y.z or x.y.z): $spec" >&2
+                      exit 1
+                  fi
+                  tarball=$(cd "$RUNNER_TEMP" && npm pack "@sssb/tools@$spec" --silent)
+                  tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP"
+                  node "$RUNNER_TEMP/package/bin/sssb.js" check-gitleaks ./gitleaks --root "$GITHUB_WORKSPACE"
 `
 }
 
@@ -552,6 +603,25 @@ SSSB's app guide, the rules every app on SSSB follows, from the copy \`pnpm exec
 marketplace's pins to the release's commit):
 
 @.claude/sssb-guide.md
+
+## SSSB's commands
+
+SSSB's Claude Code plugin, which \`.claude/settings.json\` enables, walks the common changes file by file. It needs Claude
+Code ${CLAUDE_CODE_FLOOR} or later, and each person installs it once per clone, after trusting the folder (\`pnpm exec sssb doctor\`
+says when it is not):
+
+\`\`\`sh
+claude plugin install sssb@sssb --scope project
+\`\`\`
+
+Then:
+
+- \`/sssb:start\`: the first day: take out the generated Items example, put in your own world, make the gates green.
+- \`/sssb:new-entity\` and \`/sssb:new-slice\`: a new record with its table, then its screen; \`/sssb:new-route\`: a route or
+  page on a record you have.
+- \`/sssb:new-job\`, \`/sssb:new-notification-kind\`, \`/sssb:new-webhook-event\`, \`/sssb:new-port\` and more: the
+  rest of the seam (the plugin's commands list all of them).
+- \`/sssb:upgrade\`: move to a new release; \`/sssb:verify\` and \`/sssb:pre-pr\`: before you push.
 
 ## This workspace
 
@@ -653,7 +723,8 @@ card and its tests). When you have read it, \`pnpm exec sssb remove-items --app 
 - \`docs/cutover-checklist.md\`: what the app defers until it has real accounts.
 - \`.claude/sssb-guide.md\`: SSSB's app guide (the rules an app on SSSB follows), a stamped copy of the one
   \`@sssb/kit\` ships, which \`CLAUDE.md\` imports (\`@.claude/sssb-guide.md\`; keep that line when you make the file
-  your own). After an upgrade, \`pnpm exec sssb guide\` refreshes it; \`pnpm exec sssb doctor\` fails until you do, so
+  your own). It is a short core, always loaded; its topic files, in \`.claude/sssb-guide/\`, are read on demand, as
+  the core's table says. After an upgrade, \`pnpm exec sssb guide\` refreshes it; \`pnpm exec sssb doctor\` fails until you do, so
   the change reaches your diff.
 - \`.claude/settings.json\`: SSSB's Claude Code plugin, enabled (below).
 - The root: the workspace's config on SSSB's presets (\`@sssb/tools\`, \`@sssb/eslint-plugin\`).

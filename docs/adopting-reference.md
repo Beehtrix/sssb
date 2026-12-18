@@ -152,14 +152,28 @@ ends as the signal asked.
   alone): worth it once the unit tests are your pull requests' longest job. Its `coverage` input (true unless you set
   it) set to false runs `test:unit` rather than `test:coverage`. `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
   `secret-scan` runs gitleaks with your `.gitleaks.toml` over a pull request's own commits, and over a push to `main`'s whole
-  history, never every branch (`.github/scripts/secret-scan-range.sh` picks the range).
+  history, never every branch (`.github/scripts/secret-scan-range.sh` picks the range), then `sssb check-gitleaks`
+  (fetched from the registry at the version range your root `package.json` gives `@sssb/tools`, so no pnpm command runs
+  after the scan), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
+  one value and one rule, fails a `.gitleaksignore`, and proves each entry with gitleaks: the value is skipped and a
+  near-miss of it is reported. Each entry's value and rule needs a case in `.gitleaks-probe.json` (the generated
+  `.gitleaks.toml`'s comment shows one); a workspace with no entries needs no file. The scan reads every changed line:
+  a file `.gitattributes` marks `-diff` or `binary` (`--text`), a renamed file (`--no-renames`), and each merge against
+  its first parent (`--diff-merges=first-parent`). It does not read the paths gitleaks' default rules skip, which
+  include `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `poetry.lock`, `node_modules/` at any depth,
+  `.pdf`, `.svg`, `.png`, font and `.bin` files, and any path containing `gitleaks.toml` (gitleaks 8.30.1; SSSB's
+  allowlist shape cannot turn that list off), nor a UTF-16 or gzipped file, nor a value in a file name or commit
+  message. The range script and the
+  workflow run as the pull request writes them, so review a change under `.github/` as you would the workflow itself:
+  `CODEOWNERS` is the place to require it.
 - **The owner files**, from `--repo` and `--owner`: `CODEOWNERS`, `SECURITY.md` (your own short policy, which
   points at SSSB only for a root cause in a shape SSSB gave the app), `CODE_OF_CONDUCT.md`, and under
   `.github/ISSUE_TEMPLATE/` a two-field bug form and a `config.yml` linking the security advisory form.
 - **A `README.md`** of your own, **`docs/cutover-checklist.md`** and **`apps/<app>/DEMO-SIZE.md`** (both under
   "What the generator leaves for you" below).
-- **`.claude/sssb-guide.md`**, SSSB's app guide as `pnpm exec sssb guide` writes it: a stamped copy of the one
-  `@sssb/kit` ships, which `sssb doctor` requires, and a short **`CLAUDE.md`** that imports it (below, "Your README
+- **`.claude/sssb-guide.md`**, SSSB's app guide as `pnpm exec sssb guide` writes it: a stamped copy of the core
+  `@sssb/kit` ships, which `sssb doctor` requires, with its topic files beside it, in its `sssb-guide/` directory (read
+  on demand: the core says which before what), and a short **`CLAUDE.md`** that imports the core (below, "Your README
   and agent guide").
 - **`.claude/settings.json`**: SSSB's Claude Code plugin marketplace (`sssb`), pinned to the same commit as the
   workflow, and its plugin enabled (`sssb@sssb`; below, "Your README and agent guide").
@@ -412,7 +426,8 @@ against your app's world.
 What does run against your app is the conformance suite, `@sssb/kit/testing` — the authorization scan of
 your route tree, the i18n partition/parity checks, each notification kind's label and copy, the pglite RLS suite, migration order, the app's named roles, the
 demo-presets check, the seam map and the stream-failure check — which your app runs from its own tree: `apps/<app>/src/sssb.conformance.test.ts` calls
-`conformanceSuite({ appDir, optOut })`, against your catalog, your tables, your routes and your presets. Leaving a
+`conformanceSuite({ appDir, optOut })` (and `timeoutMs`, for the checks that set their own timeout, on a slow
+machine), against your catalog, your tables, your routes and your presets. Leaving a
 check out takes a named opt-out with a reason (the check ids are in `@sssb/kit/testing/checks.json`); a typo in one
 fails the run, and so does a check that is skipped without one. That is what stops the fixture becoming the only world
 the framework is ever proved against.
@@ -479,7 +494,8 @@ apps/<app>/messages/          your i18n namespaces (the framework ships its own 
 apps/<app>/tests/             your e2e, static-demo and contract specs
 apps/<app>/infra/             the app's deployment: a CDK app holding SSSB's SssbApp construct (@sssb/cdk)
 docs/cutover-checklist.md     what the app defers until it has real accounts
-.claude/sssb-guide.md         SSSB's app guide, a stamped copy that `sssb guide` refreshes; CLAUDE.md imports it
+.claude/sssb-guide.md         SSSB's app guide's core, a stamped copy that `sssb guide` refreshes; CLAUDE.md imports it
+.claude/sssb-guide/           its topic files, under the same stamp, read on demand
 .github/workflows/checks.yml  your CI, calling SSSB's reusable workflow at a pinned commit
 ```
 
@@ -488,9 +504,9 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 198 subpaths your app may
+lists the 207 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 182 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 195 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -551,14 +567,19 @@ compares your app's effective config with the preset's for every source file, an
 **A package of your own** (`packages/<name>`, which an app imports as `@acme/shared`) is on the app's module graph, so
 the generated root `eslint.config.mjs` gives every directory under `packages/` the package preset,
 `configs.package({ root: join(import.meta.dirname, 'packages/*') })`: the fences an app's `apps/<app>/src/` keeps, in every file
-of the package (its tests spared the db handle, `process.env` and the origin, as an app's are). It differs from an app in three ways. The whole package is fenced, since its
+of the package but its root's `dist/` and `coverage/` (its tests spared the db handle, `process.env` and the origin, as an
+app's are). A package built into `dist/`, out of git, from source the preset fences is held through that source; a
+`dist/` (or `coverage/`) holding code that git tracks, or that no fenced source of the package could have built, or one
+that is a symbolic link, fails `--packages`,
+since no fence reads what an app loads from it (by its `main`, its `exports` or a path under its name alike). It differs from an app in three ways. The whole package is fenced, since its
 `main` or `exports` may name any of its files, so a path out of it is refused (`sssb/no-unfenced-import`). It owns no
 real adapters: the vendor ban holds under its `packages/<name>/src/adapters/real/` too, so a shared package holds a port and its fakes,
 and the app's own adapter wraps the SDK. And it takes no `lint-exceptions.mjs`: what needs the raw db handle stays in an
 app. A package's own vendors go in its `package.json`'s `sssb.vendors`, as an app's do. `sssb check-fences --packages`,
 from the workspace root, holds every workspace package that is not an app or inside one (an app's `apps/<app>/infra/`, its seam)
 to the preset, through the config that lints it: a package elsewhere (`libs/*`) needs a `configs.package` entry of
-its own in the root config. SSSB's reusable workflow runs it in `lint-typecheck-unit`.
+its own in the root config, and `--packages` prints the one to add, with the package's own directory as its `root`, when
+no fence holds in it. SSSB's reusable workflow runs it in `lint-typecheck-unit`.
 
 What a package loads is judged where it lands. A path out of it, or into its own `dist/` or `coverage/`, is refused,
 and so is a name or an alias that lands anywhere in an app (its `apps/<app>/src/` too, whose carve-outs the package preset does not
@@ -592,6 +613,7 @@ a lint fence enforces the direction. Each module there is the app-side half of o
 | `tours.ts`                                    | scripted Simulator walkthroughs of your product                                                                     | `tours = []` (no Tours tab)                         |
 | `notifications.ts`, `webhooks.ts`, `audit.ts` | your event vocabularies                                                                                             | `[] as const` / `never`                             |
 | `inbound-email.ts`                            | your `<tenant>.<org>+<slug>@domain` email handlers                                                                  | `{}`                                                |
+| `server.ts`                                   | what SSSB asks on the server alone, which may read your deployment parameters: `peopleDirectoryRecords`             | `export {}`                                         |
 | `assistant.ts`                                | your LLM tools + system prompt                                                                                      | omit the module and its route                       |
 | `messages.ts`                                 | your i18n namespaces + catalog loader (partitioned)                                                                 | (every app registers some)                          |
 | `identity.ts`                                 | `APP_SLUG`, re-exported from the app's app config; optionally `themeTokens` ("The deployment's theme")              | (every app registers it)                            |
@@ -939,6 +961,12 @@ that calls it lives in the app you keep: `apps/<app>/src/app/api/webhooks/cron/r
 tick and answers 200 with what it did, or 503 with `Retry-After` for a tick to run again (below). The generator writes
 it with the rest of the app and nothing deletes it; the showcase carries the same route over the same function.
 
+Where a schedule comes from: the seed's `jobSchedules` exist only in a simulated world. In a deployment, each tick
+gives every team of each tenant it reaches a schedule of each kind the jobs seam's `teamSchedules` names, where the team
+has none of that kind (`reconcileTeamSchedules`, `@sssb/kit/db/schedules`); a team's opt-in schedule comes from
+`ensureTeamSchedule`, called by the app's own route. The app guide's rule on recurring jobs says how to declare each, and
+the conformance suite's `job-schedules` check fails an app kind the seed alone schedules.
+
 - **Who may call it** is a machine, not a person. The route is guarded by the shared webhook secret, sent in
   `x-sssb-webhook-secret` (compared in constant time; anything else is an opaque 401 before the tick runs).
   `Authorization: Bearer …` is accepted too when that header is absent, but never send it through your deployment's
@@ -1030,7 +1058,13 @@ A route under `apps/<app>/src/app/api/webhooks/` is called by a machine, not a p
 it from `authorize(...)` only when its handler IS a call to one of the signature wrappers the exemption names,
 imported under that name: `export const POST = withWebhookSecret(…)`, `withStandardWebhookSignature(…)`, or a
 `withMailgunSignature(…)` your app defines (SSSB's showcase has one). Each answers an opaque 401 before your handler
-runs.
+runs, and refuses a signed request it has seen before: inside the five minutes a signature stays fresh, each verified
+request is claimed in a table of SSSB's (`webhook_replay_claims`) that every server instance shares, so a captured
+request sent to several Lambda environments at once runs your handler once. In `pnpm dev` the claims are kept in the
+process; a route passes `replayStore: databaseReplayStore(db)` (`@sssb/kit/service-auth/replay-store`) to use the table
+there too. A `withMailgunSignature` of your own calls `verifyAndClaimMailgunWebhook` (`@sssb/kit/service-auth/mailgun`)
+and its `release()` when the handler throws or answers 5xx, as SSSB's showcase does; the older synchronous
+`verifyMailgunWebhook` keeps its claims in the process, and in real mode says so in the server's log.
 
 - **A shared secret** (`withWebhookSecret`, `@sssb/kit/service-auth/webhook`): the caller sends the secret in
   `x-sssb-webhook-secret`. Real mode reads it from `WEBHOOK_SECRET`, which every deployment sets (the cron route uses
@@ -1056,13 +1090,9 @@ runs.
   To rotate, put the new secret beside the old one, space-separated in the same variable or in a second one
   (`secretEnv: ['PARTNER_WEBHOOK_SECRET', 'PARTNER_WEBHOOK_SECRET_NEXT']`); either verifies until you remove the old.
   A sender retries a delivery with a new timestamp, so a retry reaches your handler: treat `webhook.id` as the
-  idempotency key and answer 2xx for one you have already processed. Make the handler idempotent even so: the guard
-  against the same signed message sent twice is in memory, per server instance, and `SssbApp` runs your server on
-  Lambda, where every concurrent execution environment is an instance of its own; and when your handler throws or
-  answers 5xx the message is released, so a copy of it can run the handler again. `replayStore` (a `claim` and a
-  `release` over a table of your own) makes the guard hold across instances; SSSB does not ship one yet
-  (safeinsights/sssb#205). In `pnpm dev` both wrappers verify against the per-checkout dev secret instead of the
-  variable.
+  idempotency key and answer 2xx for one you have already processed. Make the handler idempotent even so: when your
+  handler throws or answers 5xx the message is released, so a copy of it can run the handler again. In `pnpm dev` both
+  wrappers verify against the per-checkout dev secret instead of the variable.
 
 ## People who call with a token of your own
 
@@ -1415,7 +1445,9 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
 
 The auth port's `findAccount`, `memberOrgs`, `removeFromOrgs` and `deleteAccount` are what an erasure calls for the
 account, and `revokeInvites` for its addresses; each is confined to the tenant it is given, so an account whose tenant
-claim names another tenant is never found, removed or deleted, and only the tenant's own orgs are touched. Only
+claim names another tenant is never found, removed or deleted, and only the tenant's own orgs are touched: of those, only
+the ones whose row is bound to the identity provider's organization holding the slug, so a team of the same slug in
+another tenant is never reached (safeinsights/sssb#839). Only
 addresses the provider has verified count. None of them authorizes anything: the route that starts an erasure does.
 Under a single tenancy an account that claims no tenant is found too, so on a shared instance your operators, finding a
 person by address or id, see the name and verified addresses of any such account, another product's users included,
@@ -1428,7 +1460,10 @@ sets `AUTH_PEOPLE_DIRECTORY` from it.
 - **`'sign-in'`** (the default): the auth port records each signed-in person in `people_directory` from their own
   session, per team they act in: their name and, only while the provider says it is verified, their primary address.
   Under the provider's organizations it records a person with standing in a bound team; under a fixed org source,
-  only those your abilities seam's `peopleDirectoryRecords` admits, and nobody without it. `loadPeopleNames` and
+  only those a `peopleDirectoryRecords` admits, and nobody without one: export it from
+  `apps/<app>/src/app-config/server.ts`, the server-only seam, where it may read your deployment's parameters (admins
+  the deployment configures), or from the abilities seam, which the browser bundles too (safeinsights/sssb#558).
+  `loadPeopleNames` and
   `loadAuditActors` then name people from it, former members included, on their own team's records (under a fixed org
   source, only for a caller that authorized on a subject of its own and passes `authorizedByApp: true`). Say so in
   your privacy notice.
@@ -1510,7 +1545,10 @@ identity seam's `themeTokens`, an export of that same object (`apps/<app>/src/ap
 dev` as in a deployment; `SssbApp` fails synth on a token or choice the app would throw on. They are built into the
 app: a change needs a new build. The conformance suite's `theme-tokens` check fails an app where the parameter and
 the export differ. The generated app's static demo is themed as no tenant, as a signed-out page is, so it shows the
-deployment's tokens.
+deployment's tokens. So are SSSB's invitation and notification emails, on the server and in the static demo: their
+button takes that theme's primary fill, its text color and its radius (in pixels, which mail clients read), and the
+`theme-tokens` check fails an app whose emails do not (safeinsights/sssb#119). The rest of an email (its gray page,
+white card and font) is SSSB's; an app that wants its own notification email registers `notificationEmailHtml`.
 
 Each token is taken from the first that has it:
 
@@ -1536,8 +1574,9 @@ take, naming the tenant (safeinsights/sssb#466).
 - under forced colors, with an outline or border in a system color where Mantine shows a state by its fill alone (a
   select's highlighted option, a segmented control's chosen segment, a switch).
 
-The layout and the static demo render `ThemeProvider` where an app would render Mantine's `MantineProvider`, and an
-app's own `cssVariablesResolver` is passed to it, which merges it over SSSB's; the `theme-provider` check fails a module
+The layout renders `ThemeProvider` where an app would render Mantine's `MantineProvider`, and the static demo's
+`DemoShell` renders it with the signed-in person's tenant's theme; an app's own `cssVariablesResolver` is passed to it
+(to the shell as `themeProvider`), which merges it over SSSB's; the `theme-provider` check fails a module
 of `src` that names Mantine's provider, and an app that imports SSSB's nowhere. The dark scheme is neither derived nor
 checked. An app changes the rest of the theme
 through the identity seam's optional `themeOverride` (`apps/<app>/src/app-config/identity.ts`), a Mantine theme override
@@ -1559,8 +1598,11 @@ stays UTC: this is display only. The zone is the first of these that is set:
 3. the deployment's: `params.ui.timeZone` in `apps/<app>/config/params.ts`, an IANA name such as `America/Chicago`.
 
 With none set, every time renders exactly as it did before the zone existed: no short name, the personal-data screens'
-days in UTC, and everything else in the runtime's own zone. Emails, notification copy and schedule summaries keep
-their UTC days and times whatever is set (safeinsights/sssb#460).
+days in UTC, and everything else in the runtime's own zone. SSSB's notices (a held erasure's, a ready copy's) carry the
+instant and name its day in the reader's zone: the bell in the zone its page resolved, an email or SMS in the
+recipient's team's zone, else the deployment's, since a person's own zone is read only in their session (the simulated
+world reads it too). Schedule summaries keep UTC, and an app kind's copy (`appNotificationCopy`) is handed its payload
+alone, so a time it names is formatted as the app chooses.
 
 The deployment's layer is read from the server's environment alone, `DISPLAY_TIME_ZONE`, which `SssbApp` sets from
 `params.ui.timeZone` and refuses at synth when it is no zone. **`pnpm dev` ignores `params.ui.timeZone`**: set
@@ -1596,7 +1638,7 @@ its own link back to the app (`homeHref`), for a session pending a second factor
   on. It has run only with Clerk faked; cutover row `auth-dev` lists the live walk and what to note.
 - **To adopt it in an app generated before it existed**, copy the starter's `(account)/` directory, its
   `(protected)/frame-glue-props.tsx` with its test (the `(account)` layout imports it, and the `(protected)` layout uses
-  it too), the `[locale]/layout.tsx` entry of its `authz-exemptions.mjs`, and the two link lines described above. In simulated mode, apply the release's dev sign-in route and picker-glue change first (its release notes, "Scaffold changes to apply by hand"): without it, a person who sets up an app on the page is sent on still signed out at every later sign-in.
+  it too), the `[locale]/layout.tsx` entry of its `authz-exemptions.mjs`, and the two link lines described above. In simulated mode, mount the dev sign-in route and the sign-in picker from SSSB first (`devSignInPOST`, `@sssb/kit/server-lib/simulated-session-handlers`, and `SimulatedSignInPicker`, `@sssb/kit/components/auth/simulated-sign-in`, as the starter does): without it, a person who sets up an app on the page is sent on still signed out at every later sign-in.
   An app with a profile page passes `onSecurity` and the person's `secondFactor` to `ProfileScreen`.
 - **Requiring one** is the deployment's choice, `params.auth.secondFactor` (below), enforced in the auth port from the
   session itself; `hasSecondFactor(user)` (`@sssb/kit/core/second-factor`) says only that a person has one set up, never

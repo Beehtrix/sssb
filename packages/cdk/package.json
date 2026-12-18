@@ -8,7 +8,7 @@
         "directory": "packages/cdk"
     },
     "type": "module",
-    "description": "SSSB's deployment construct: SssbApp, an app's server, migrator, database and CDN, composed inside the adopter's own CDK stack. Plain JavaScript; it never depends on @sssb/kit, and reaches it only from the app's own directory (ADR-0014, rule 4).",
+    "description": "SSSB's deployment construct: SssbApp, an app's server, migrator, database and CDN, composed inside the adopter's own CDK stack. Plain JavaScript; it never depends on @sssb/kit, and reaches it only from the app's own directory.",
     "files": [
         "src",
         "!src/**/*.test.*"

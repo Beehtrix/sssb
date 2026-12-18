@@ -1,4 +1,5 @@
 import { Body, Button, Container, Head, Heading, Html, Preview, Section, Text } from '@react-email/components'
+import { emailBrand } from '../brand'
 
 interface NotificationEmailLabels {
     preview: string
@@ -28,6 +29,8 @@ export interface NotificationEmailProps {
  * renders the plain-text part.
  */
 export function NotificationEmail({ labels, action }: NotificationEmailProps) {
+    // The button takes the deployment's theme (safeinsights/sssb#119), as the static demo's twin does.
+    const brand = emailBrand()
     return (
         <Html lang="en">
             <Head />
@@ -42,9 +45,9 @@ export function NotificationEmail({ labels, action }: NotificationEmailProps) {
                                 <Button
                                     href={action.href}
                                     style={{
-                                        backgroundColor: '#4c6ef5',
-                                        color: '#ffffff',
-                                        borderRadius: 6,
+                                        backgroundColor: brand.fill,
+                                        color: brand.text,
+                                        borderRadius: brand.radius,
                                         padding: '12px 24px',
                                     }}
                                 >

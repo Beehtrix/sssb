@@ -18,6 +18,7 @@ import { parse as parseYaml } from 'yaml'
 import { CreateError } from '../../packages/create/src/args.js'
 import { FIRST_APP_PORT, firstAppSlot, generate } from '../../packages/create/src/generate.js'
 import { buildTemplate, filesUnder, fromStored, ROOT_FILES } from '../../packages/create/src/template.js'
+import { run as checkGitleaks } from '../../packages/tools/src/commands/check-gitleaks.js'
 import { verifyGateProblems } from '../../scripts/pack-and-consume/checks.mjs'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
@@ -101,6 +102,8 @@ describe('@sssb/create: the generated workspace', () => {
             [
                 '.claude/settings.json',
                 '.claude/sssb-guide.md',
+                // The guide's topic files, beside its core (safeinsights/sssb#846).
+                ...readdirSync(path.join(REPO, 'packages/kit/src/guide')).map((name) => `.claude/sssb-guide/${name}`),
                 '.editorconfig',
                 '.github/ISSUE_TEMPLATE/bug_report.yml',
                 '.github/ISSUE_TEMPLATE/config.yml',
@@ -220,6 +223,24 @@ describe('@sssb/create: the generated workspace', () => {
             })
         }
         expect(survivors).toEqual([])
+    })
+
+    /**
+     * NOTHING CITES WHAT A WORKSPACE DOES NOT HAVE (safeinsights/sssb#861): an ADR or a spike is SSSB's, and an agent in
+     * the workspace can follow neither. A rule the starter's prose leans on is cited as SSSB's guide, which the
+     * workspace carries (`.claude/sssb-guide.md` and its topics).
+     */
+    it('cites no ADR or spike', () => {
+        const cites: string[] = []
+        for (const file of filesUnder(ws)) {
+            read(ws, file)
+                .split('\n')
+                .forEach((line, index) => {
+                    if (/\bADR-?\d{4}\b|\bADRs?\b|\bspikes?\b/i.test(line))
+                        cites.push(`${file}:${index + 1}: ${line.trim()}`)
+                })
+        }
+        expect(cites).toEqual([])
     })
 
     it("is the app's identity throughout: slug, package names, display name", () => {
@@ -403,6 +424,106 @@ describe('@sssb/create: the generated workspace', () => {
         expect(read(ws, '.github/scripts/secret-scan-range.sh')).toBe(
             readFileSync(path.join(REPO, '.github/scripts/secret-scan-range.sh'), 'utf8'),
         )
+    })
+
+    // "No leaks found" cannot tell a narrow allowlist from a hole (safeinsights/sssb#827): the job runs SSSB's allowlist
+    // check after the scan, with the binary it checked, as SSSB's own job does; the generated config passes it, and
+    // the shapes that widen what gitleaks skips fail it.
+    it('runs sssb check-gitleaks after the scan, and the generated config passes it while a widened one fails', async () => {
+        const workflow = parseYaml(read(ws, '.github/workflows/checks.yml')) as {
+            jobs: Record<string, { steps: { name?: string; run?: string; uses?: string; with?: object }[] }>
+        }
+        const steps = workflow.jobs['secret-scan'].steps
+        const scan = steps.findIndex((s) => s.run?.includes('./gitleaks git'))
+        const check = steps.findIndex((s) => s.run?.includes('check-gitleaks ./gitleaks'))
+        expect(scan).toBeGreaterThanOrEqual(0)
+        expect(check).toBe(steps.length - 1)
+        // Nothing after the scan runs code a pull request can change before the check reads what the scan read: no
+        // pnpm command at all (an install runs lifecycle scripts, `pnpm exec` installs first, and every pnpm command,
+        // setup-node's pnpm cache included, loads a .pnpmfile), only Node's setup and the check itself.
+        const after = steps.slice(scan + 1)
+        expect(after.map((s) => s.uses?.replace(/@.*/, '') ?? 'run')).toEqual(['actions/setup-node', 'run'])
+        expect(after[0]?.with).toEqual({ 'node-version-file': '.nvmrc', 'package-manager-cache': false })
+        expect(JSON.stringify(after)).not.toMatch(/\bpnpm\b/)
+
+        // The step's own script, run as Actions runs it, against a stand-in npm that packs this repository's
+        // @sssb/tools and a stand-in gitleaks that reports the canary unless the control skips every file.
+        const bin = makeTestTmpDir('create-gitleaks-bin-')
+        const stage = makeTestTmpDir('create-gitleaks-stage-')
+        for (const part of ['bin', 'src', 'package.json']) {
+            cpSync(path.join(REPO, 'packages/tools', part), path.join(stage, 'package', part), { recursive: true })
+        }
+        const npmLog = path.join(bin, 'npm.log')
+        writeFileSync(
+            path.join(bin, 'npm'),
+            `#!/bin/sh\necho "$@" >> '${npmLog}'\ntar -czf sssb-tools-test.tgz -C '${stage}' package\necho sssb-tools-test.tgz\n`,
+        )
+        chmodSync(path.join(bin, 'npm'), 0o755)
+        const finding = JSON.stringify([{ RuleID: 'stripe-access-token', Secret: 'x' }])
+        const gitleaksStub = [
+            '#!/bin/sh',
+            'config=; report=',
+            'while [ $# -gt 0 ]; do [ "$1" = --config ] && config=$2; [ "$1" = --report-path ] && report=$2; shift; done',
+            `if grep -q 'control: every file' "$config"; then echo '[]' > "$report"; else echo '${finding}' > "$report"; fi`,
+            '',
+        ].join('\n')
+        const runStep = (files: Record<string, string>) => {
+            const root = makeTestTmpDir('create-gitleaks-ws-')
+            for (const [name, text] of Object.entries(files)) writeFileSync(path.join(root, name), text)
+            writeFileSync(path.join(root, 'gitleaks'), gitleaksStub)
+            chmodSync(path.join(root, 'gitleaks'), 0o755)
+            const temp = makeTestTmpDir('create-gitleaks-runner-')
+            writeFileSync(npmLog, '')
+            const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', steps[check]!.run!], {
+                cwd: root,
+                encoding: 'utf8',
+                env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: temp, GITHUB_WORKSPACE: root },
+            })
+            return {
+                root,
+                status: result.status,
+                out: result.stdout + result.stderr,
+                npm: readFileSync(npmLog, 'utf8'),
+            }
+        }
+        const pkg = read(ws, 'package.json')
+        const spec = JSON.parse(pkg).devDependencies['@sssb/tools'] as string
+        expect(spec).toMatch(/^\^\d+\.\d+\.\d+$/)
+        const config = read(ws, '.gitleaks.toml')
+        const passed = runStep({ 'package.json': pkg, '.gitleaks.toml': config })
+        expect(passed.out).toMatch(/the canary is reported/)
+        expect(passed.status).toBe(0)
+        expect(passed.npm.trim()).toBe(`pack @sssb/tools@${spec} --silent`)
+        const widened = {
+            paths: [`${config}\n[[allowlists]]\ndescription = "x"\npaths = ['''src/.*''']\n`, /`paths` is not allowed/],
+            rules: [`${config}\n[[rules]]\nid = "stripe-access-token"\nregex = '''x'''\n`, /not `\[\[rules\]\]`/],
+        } as const
+        for (const [name, [text, problem]] of Object.entries(widened)) {
+            const failed = runStep({ 'package.json': pkg, '.gitleaks.toml': text })
+            expect(failed.status, name).toBe(1)
+            expect(failed.out).toMatch(problem)
+        }
+        const ignored = runStep({ 'package.json': pkg, '.gitleaks.toml': config, '.gitleaksignore': 'a:b:c:1\n' })
+        expect(ignored.status).toBe(1)
+        expect(ignored.out).toMatch(/\.gitleaksignore: not allowed/)
+        // A spec that is not a registry version (a git URL, a tarball) would let the pull request pick the check's code.
+        const elsewhere = pkg.replace(`"@sssb/tools": "${spec}"`, '"@sssb/tools": "github:someone/tools"')
+        const refused = runStep({ 'package.json': elsewhere, '.gitleaks.toml': config })
+        expect(refused.status).toBe(1)
+        expect(refused.out).toMatch(/is not a registry version/)
+        expect(refused.npm).toBe('')
+
+        // package.json is read as data: `require` would run a package.json.js, or a package.json directory's index.js.
+        const planted = `require('node:fs').writeFileSync('ran', 'x'); module.exports = ${JSON.stringify(JSON.parse(pkg))}`
+        const js = runStep({ 'package.json.js': planted, '.gitleaks.toml': config })
+        expect(js.status).not.toBe(0)
+        expect(js.out).not.toMatch(/the canary is reported/)
+        expect(js.npm).toBe('')
+        expect(existsSync(path.join(js.root, 'ran'))).toBe(false)
+
+        // And without gitleaks, as pack and consume runs it.
+        const lines: string[] = []
+        expect(await checkGitleaks(['--no-scan', '--root', ws], { log: (line) => lines.push(line) })).toBe(0)
     })
 
     it("enables SSSB's Claude Code plugin from its marketplace, pinned to the workflow's commit", () => {
@@ -771,6 +892,13 @@ describe('@sssb/create: the generated workspace', () => {
         )
         expect(sssb.status, sssb.stderr).toBe(0)
         expect(read(ws, '.claude/sssb-guide.md')).toBe(readFileSync(out, 'utf8'))
+        // And its topic files, beside it under the same stamp (safeinsights/sssb#846).
+        const topics = readdirSync(path.join(REPO, 'packages/kit/src/guide'))
+        expect(topics.length).toBeGreaterThan(0)
+        for (const name of topics)
+            expect(read(ws, `.claude/sssb-guide/${name}`), name).toBe(
+                readFileSync(path.join(path.dirname(out), 'sssb-guide', name), 'utf8'),
+            )
     })
 
     it('refuses a workspace: dependency on a package the workspace lacks, the seam alias aside', () => {

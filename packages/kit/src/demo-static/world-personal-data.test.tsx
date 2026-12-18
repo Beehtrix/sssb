@@ -6,6 +6,7 @@ import { createRoot } from 'react-dom/client'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import enFramework from '../i18n/messages/en.json'
 import { mergeMessages } from '../i18n/messages'
+import { DisplayTimeZoneProvider } from '../components/time-zone'
 import { totpCode } from '../core/totp'
 import { useDemoWorld } from './world'
 import type { DemoWorldOptions } from './contracts'
@@ -61,7 +62,7 @@ type World = ReturnType<typeof useDemoWorld>
 
 const DAY_MS = 86_400_000
 
-async function renderWorld(options: DemoWorldOptions = {}): Promise<{ current: World }> {
+async function renderWorld(options: DemoWorldOptions = {}, timeZone?: string): Promise<{ current: World }> {
     const messages = mergeMessages(enFramework, await loadAppMessages('en'))
     const result = {} as { current: World }
     function Probe() {
@@ -73,7 +74,9 @@ async function renderWorld(options: DemoWorldOptions = {}): Promise<{ current: W
     await act(async () => {
         root.render(
             <NextIntlClientProvider locale="en" messages={messages}>
-                <Probe />
+                <DisplayTimeZoneProvider timeZone={timeZone}>
+                    <Probe />
+                </DisplayTimeZoneProvider>
             </NextIntlClientProvider>,
         )
     })
@@ -186,7 +189,7 @@ describe('an erasure asked for under each policy', () => {
         expect(told[0]?.payload).toEqual({
             requestId,
             email: 'cy.rigger@example.test',
-            holdUntil: new Date(Date.parse(world.current.clock.worldNowIso) + 3 * DAY_MS).toISOString().slice(0, 10),
+            holdUntil: new Date(Date.parse(world.current.clock.worldNowIso) + 3 * DAY_MS).toISOString(),
         })
     })
 
@@ -462,7 +465,7 @@ describe("a copy of a person's data", () => {
         const ready = world.current.notifications.filter((n) => n.kind === 'personal-data.export-ready')
         expect(ready.map((n) => n.recipientPersonId)).toEqual(['fixture-crew'])
         expect(ready[0]?.payload).toMatchObject({
-            expiresAt: new Date(worldNow + 7 * DAY_MS).toISOString().slice(0, 10),
+            expiresAt: new Date(worldNow + 7 * DAY_MS).toISOString(),
         })
 
         // Expired a week on: it says so, and downloading saves nothing.
@@ -471,6 +474,21 @@ describe("a copy of a person's data", () => {
         expect(world.current.personalData.selfView?.export?.state).toBe('expired')
         act(() => world.current.personalData.downloadExport())
         expect(saved).toEqual([])
+    })
+
+    it("names the copy's last day in the demo's display zone in the email it sends, else the UTC day (#460)", async () => {
+        const bodyOf = (world: { current: World }) =>
+            world.current.mail.all.find((m) => m.subject === 'A copy of your data is ready')?.html ?? ''
+        const zoned = await renderWorld({}, 'Asia/Tokyo')
+        await as(zoned, 'fixture-crew', (data) => data.requestExport())
+        const expires = Date.parse(zoned.current.clock.worldNowIso) + 7 * DAY_MS
+        const shown = new Intl.DateTimeFormat('en', { dateStyle: 'medium', timeZone: 'Asia/Tokyo' }).format(expires)
+        expect(bodyOf(zoned)).toContain(`until ${shown} GMT+9.`)
+
+        const unzoned = await renderWorld()
+        await as(unzoned, 'fixture-crew', (data) => data.requestExport())
+        const utcDay = new Date(Date.parse(unzoned.current.clock.worldNowIso) + 7 * DAY_MS).toISOString().slice(0, 10)
+        expect(bodyOf(unzoned)).toContain(`until ${utcDay}.`)
     })
 
     it('downloads as a zip of what the world holds about the person, and names neither the product nor the demo', async () => {

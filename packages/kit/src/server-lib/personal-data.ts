@@ -3,7 +3,7 @@ import type { Transaction } from 'kysely'
 import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
 import type { Credential } from '../core/abilities'
-import { DEFAULT_LOCALE, type Locale } from '../core/locale'
+import { DEFAULT_LOCALE, isLocale, type Locale } from '../core/locale'
 import {
     type AnyAppPersonalData,
     type PersonalDataHookContext,
@@ -13,12 +13,13 @@ import {
 import { isErasableAddress } from '../core/personal-data-view'
 import { canManageOrg, hasStanding } from '../core/roles'
 import { backoffDelayMs } from '../core/webhook-events'
-import { recordAuditEvent, recordAuditEventIn } from '../db/audit'
+import { recordAuditEvent, recordAuditEventIn, recordAuditEventsIn } from '../db/audit'
 import {
     claimPersonalDataRequest,
     type ErasureAccountOutcome,
     erasePersonRows,
     getPersonalDataRequest,
+    insertPersonalDataRequestsIn,
     newErasureToken,
     OPEN_PERSONAL_DATA_REQUEST_STATES,
     openPersonalDataRequest,
@@ -66,6 +67,9 @@ import {
 // loads without the server's adapter registry, which `./notify` reaches (through `./defer`) and which refuses to load
 // outside a server: the conformance suite's `personal-data` check runs the service in every app's unit tests.
 import type { NotifyDeps } from './notify'
+
+/** A person's locale if the app serves it, else the default: a resolver may answer one the app has no catalog for. */
+const servedLocale = (locale: Locale | undefined): Locale => (isLocale(locale) ? locale : DEFAULT_LOCALE)
 
 /**
  * The personal-data request service (safeinsights/sssb#101, ADR-0016): opening, approving, pausing, resuming and
@@ -517,7 +521,7 @@ async function notifyHold(
     const orgs = (await tenantOrgs(db, tenantId)).filter((org) => org.slug === staffOrgSlug || policy === 'team-admins')
     // A few teams at once (the tick's window is not spent one provider call after another, nor the provider's rate limit
     // on a tenant of many teams); the first failure throws.
-    const lists = await mapBounded(orgs, MEMBER_LISTS_AT_ONCE, (org) => deps.auth.listMembers(org.slug))
+    const lists = await mapBounded(orgs, MEMBER_LISTS_AT_ONCE, (org) => deps.auth.listMembers(org.slug, { tenantId }))
     const recipients = new Map<string, { orgId: string; member: Membership; email: string }>()
     for (const [i, org] of orgs.entries()) {
         const operators = org.slug === staffOrgSlug
@@ -539,7 +543,9 @@ async function notifyHold(
     if (recipients.size === 0) return 0
     const notifyDeps = typeof deps.notify === 'function' ? await deps.notify() : deps.notify
     const { notifyMember } = await import('./notify')
-    const until = holdUntil.toISOString().slice(0, 10)
+    // The instant, not its UTC day: the bell shows the day in its reader's display zone, and the email in the zone the
+    // fan-out resolves for its recipient (`server-lib/notify.ts`, `recipientDisplay`).
+    const until = holdUntil.toISOString()
     for (const { orgId, member, email } of recipients.values()) {
         // `notifyMember` swallows its own failure and answers false; the member is the active one it was handed, so
         // false means a notice due to them was not delivered (one due nothing answers true).
@@ -597,7 +603,8 @@ async function reportStuckErasure(
         if (deps.notify === undefined)
             throw new Error('SSSB personal data: `notify` is required (null: nobody is told)')
         const operators = (await tenantOrgs(db, tenantId)).find((org) => org.slug === staffOrgSlug)
-        const members = operators && deps.notify ? await deps.auth.listMembers(operators.slug) : ([] as Membership[])
+        const members =
+            operators && deps.notify ? await deps.auth.listMembers(operators.slug, { tenantId }) : ([] as Membership[])
         const chosen = members.filter(
             (m) => m.status === 'active' && hasStanding(m.role) && m.id !== request.subjectUserId,
         )
@@ -848,12 +855,18 @@ export async function requestErasure(
  */
 async function memberAddresses(
     auth: PersonalDataAuth,
+    tenantId: string,
     orgSlugs: readonly string[],
     emails: readonly string[],
     before?: () => void,
 ): Promise<Set<string>> {
     const wanted = new Set(emails)
-    const lists = await mapBounded(orgSlugs, MEMBER_LISTS_AT_ONCE, (slug) => auth.listMembers(slug), before)
+    const lists = await mapBounded(
+        orgSlugs,
+        MEMBER_LISTS_AT_ONCE,
+        (slug) => auth.listMembers(slug, { tenantId }),
+        before,
+    )
     const found = new Set<string>()
     for (const member of lists.flat()) {
         const email = member.email.toLowerCase()
@@ -946,7 +959,7 @@ export async function requestErasureWithoutAccount(
     }
     // A member of one of the tenant's teams by the address, whom the lookup above does not place in the tenant.
     const orgSlugs = (await tenantOrgs(deps.db, input.tenantId)).map((org) => org.slug)
-    if ((await memberAddresses(deps.auth, orgSlugs, emails)).size > 0) throw held
+    if ((await memberAddresses(deps.auth, input.tenantId, orgSlugs, emails)).size > 0) throw held
     // A fresh stand-in never meets the open index: an open erasure that holds any of the addresses is looked for here.
     // Another erasure without an account that holds all of them is this one again (a second click, a second operator),
     // and is converged on; any other (a person's own erasure that still lists an address, one holding only some of them)
@@ -1065,7 +1078,7 @@ export async function pauseRequest(
         const org = (await tenantOrgs(deps.db, input.tenantId)).find((candidate) => candidate.id === input.orgId)
         if (!org) throw new ForbiddenError("the org is not one of the tenant's")
         const subject = current.subjectUserId
-        const members = await deps.auth.listMembers(org.slug)
+        const members = await deps.auth.listMembers(org.slug, { tenantId: input.tenantId })
         if (subject === null || !members.some((m) => m.status === 'active' && m.id === subject)) {
             throw new ForbiddenError('a team admin may pause only the erasure of a member of their team')
         }
@@ -1799,7 +1812,7 @@ export async function runPersonalDataRequest(
             // cancelled, so failing it here would leave the restored rows for good. A first pass retried after it wrote
             // its own entry (`log`) is asked as any run: its rows may be the new holder's.
             const orgSlugs = (await tenantOrgs(db, tenantId)).map((org) => org.slug)
-            const members = await memberAddresses(deps.auth, orgSlugs, emails, beforeDeadline)
+            const members = await memberAddresses(deps.auth, tenantId, orgSlugs, emails, beforeDeadline)
             if (emails.filter((email) => !members.has(email)).length < stored.length) {
                 if (!prechecked) {
                     throw new Error('SSSB personal data: an address of this erasure without an account is held now')
@@ -1849,11 +1862,13 @@ export async function runPersonalDataRequest(
         const orgSlugs = (await tenantOrgs(db, tenantId)).map((org) => org.slug)
         if (!replayed) {
             // Off the tenant's teams the person is in, asked of the provider once (not a membership list per team of
-            // the tenant); then every invitation to each address the provider places with them (`revocable`: not one
-            // the log alone kept), a call per address and team (each call lists one team's invitations, so a tenant
-            // of many teams cannot carry a call far past the deadline), a few at once; the deadline checked before
-            // each call, none cut short. Clerk's adapter looks each team's id up by its slug in every call: as many
-            // lookups as when one call took every team, so nothing is cached across calls.
+            // the tenant), then those few teams' bindings checked by the configured port (safeinsights/sssb#839); then
+            // every invitation to each address the provider places with them (`revocable`: not one the log alone
+            // kept), a call per address and team (each call lists one team's invitations, so a tenant of many teams
+            // cannot carry a call far past the deadline), a few at once; the deadline checked before each call, none
+            // cut short. Each call reads its team's row and checks the binding against the id Clerk's adapter remembers
+            // for 10 s, then the adapter looks the team's id up afresh by its slug: as many fresh lookups as when one
+            // call took every team.
             const theirs = noAccount ? [] : await deps.auth.memberOrgs(tenantSlug, userId, orgSlugs)
             beforeDeadline()
             if (theirs.length > 0) {
@@ -1870,7 +1885,7 @@ export async function runPersonalDataRequest(
                 pairs,
                 MEMBER_LISTS_AT_ONCE,
                 async (pair) => {
-                    await deps.auth.revokeInvites(pair.email, [pair.slug])
+                    await deps.auth.revokeInvites(pair.email, [pair.slug], tenantSlug)
                     step3Done.add(step3Key(pair))
                     step3Unsaved += 1
                     if (step3Unsaved >= MEMBER_LISTS_AT_ONCE) await saveStep3()
@@ -2332,7 +2347,8 @@ async function tellExportReady(
     const orgId = await db.withTenant(tenantId, (trx) => requestOrg(trx, tenantId, request.id, EXPORT_VERB.requested))
     let actionUrl: string | undefined
     try {
-        if (deps.publicOrigin) actionUrl = new URL(personalDataPagePath(person.locale), deps.publicOrigin()).toString()
+        if (deps.publicOrigin)
+            actionUrl = new URL(personalDataPagePath(servedLocale(person.locale)), deps.publicOrigin()).toString()
     } catch {
         // No origin to build a link on (no PUBLIC_ORIGIN outside a request): the email says where to look.
     }
@@ -2343,7 +2359,7 @@ async function tellExportReady(
         orgId,
         recipientUserId: person.userId,
         kind: 'personal-data.export-ready',
-        payload: { requestId: request.id, expiresAt: expiresAt.toISOString().slice(0, 10) },
+        payload: { requestId: request.id, expiresAt: expiresAt.toISOString() },
         ...(actionUrl !== undefined && { actionUrl }),
     })
 }
@@ -2402,7 +2418,8 @@ function exportBudgetOf(deps: PersonalDataRunDeps, started: number): number {
  *    `personal-data.export-cancelled` with its reason;
  * 2. `running`; the framework's sections (`readFrameworkExport`), the inventory's (`readInventoryExport`) and the
  *    app's export hook, for the person's id and the addresses the provider has verified for them now;
- * 3. the zip (`buildArchive`), in the person's locale (the notify deps' `resolveLocale`, else the default); past
+ * 3. the zip (`buildArchive`), in the person's locale (the notify deps' `resolveLocale`, else, or when the app does not serve
+ *    it, the default); past
  *    `exportMaxBytes` → `blocked`, `last_error` `export.too-large`, nobody told;
  * 4. an earlier attempt's copy (the key the row names) deleted, a fresh key of this run's own
  *    (`personal-data/<tenantId>/<requestId>/<uuid>.zip`) written to the row, and only then the copy put there
@@ -2770,7 +2787,7 @@ async function runExportRequest(
         step = 'export.build'
         const max = exportMaxBytesOf(deps)
         const notifyDeps = await notifyDepsOf(deps)
-        const locale = notifyDeps?.resolveLocale?.(userId) ?? DEFAULT_LOCALE
+        const locale = servedLocale(notifyDeps?.resolveLocale?.(userId))
         const bytes = await buildArchive({
             locale,
             account: { name: account.name, emails },
@@ -2890,6 +2907,62 @@ export async function recordReplayEvent(
     detail: Record<string, string | number | boolean>,
 ): Promise<void> {
     await audit(db, tenantId, request, VERB[event], null, { detail })
+}
+
+/**
+ * The replay's batch of reopenings (./personal-data-replay.ts, safeinsights/sssb#842): each logged erasure whose request
+ * the restored database does not hold, and whose person the scan matched by id, reopened under the entry's id,
+ * `running` and due at once, with its `-requested` event (`by: 'replay'`, `matched: true`), all in ONE tenant
+ * transaction: every request commits with its event, or none does. A row a unique index refuses (an id another tick
+ * took, a person with another open erasure, in the batch or not) is skipped, not an error; the requests returned are
+ * those it opened, and the caller takes the rest one by one. The events are recorded in the tenant's operator org, else
+ * its first, as `requestOrg` does for a request with no `-requested` event: a request just opened under an id no row
+ * held has none.
+ */
+export async function reopenReplayedErasures(
+    db: DbPort,
+    tenantId: string,
+    inputs: readonly {
+        id: string
+        subjectUserId: string
+        subjectEmails: readonly string[]
+        pseudonym: string
+        unlinked: string
+        now: Date
+    }[],
+): Promise<PersonalDataRequest[]> {
+    if (inputs.length === 0) return []
+    return db.withTenant(tenantId, async (trx) => {
+        const opened = await insertPersonalDataRequestsIn(
+            trx,
+            tenantId,
+            inputs.map(({ id, subjectUserId, subjectEmails, pseudonym, unlinked, now }) => ({
+                id,
+                kind: 'erase' as const,
+                subjectUserId,
+                subjectEmails,
+                requestedBy: ERASURE_REPLAY_ACTOR,
+                state: 'running' as const,
+                pseudonym,
+                unlinked,
+                nextRunAt: now,
+                createdAt: now,
+            })),
+        )
+        if (opened.length === 0) return []
+        const orgs = await tenantOrgsIn(trx, tenantId)
+        const org = orgs.find((o) => o.slug === staffOrgSlug) ?? orgs[0]
+        if (!org) throw new Error('SSSB personal data: the tenant has no org to record the event in')
+        await recordAuditEventsIn(
+            db,
+            trx,
+            opened.map((request) => ({
+                orgId: org.id,
+                ...eventOf(request, VERB.requested, null, { detail: { by: 'replay', matched: true } }),
+            })),
+        )
+        return opened
+    })
 }
 
 export { type ErasureLogDeps, findErasedPseudonyms } from './erasure-log'

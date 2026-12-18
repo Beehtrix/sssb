@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { seedPeople } from '../people'
 
 /**
  * The Simulator panel on this app's own server: SSSB's panel, fed through `src/app/api/simulator/[...path]/route.ts`.
@@ -26,18 +27,19 @@ test('the Simulator signs you in as anyone, and serves its mail, jobs and errors
     // Signed out: the panel is there anyway, and picking a person signs this browser in as them.
     await page.goto('/en/signin')
     await openPanel(page)
-    await page.getByTestId('people-person-other-tenant').click()
+    await page.getByTestId(`people-${seedPeople.otherTenantAdmin.id}`).click()
     await page.waitForURL('**/dashboard')
-    await expect(page.getByTestId('active-tenant')).toHaveText('Westgate')
+    await expect(page.getByTestId('active-tenant')).toHaveText(seedPeople.otherTenantAdmin.tenantName)
 
     // The panel remembers it was open across that reload. It shows the tabs its server serves, and no others: this app
-    // registers no tab of its own (Actors) and no tours, and delivers no SMS (`notificationChannels`), so it has no
-    // Messages tab.
+    // registers no tab of its own (Actors) and no tours, delivers no SMS (`notificationChannels`), so it has no
+    // Messages tab, and makes no model call from a fixture, so it has no LLM tab.
     await expect(page.getByTestId('simulator-panel')).toBeVisible()
     for (const tab of ['mail', 'events', 'jobs', 'hooks', 'errors', 'snapshots']) {
         await expect(page.getByTestId(`simulator-tab-${tab}`)).toBeVisible()
     }
     await expect(page.getByTestId('simulator-tab-messages')).toHaveCount(0)
+    await expect(page.getByTestId('simulator-tab-llm')).toHaveCount(0)
     await expect(page.getByTestId('simulator-tab-actors')).toHaveCount(0)
     await expect(page.getByTestId('simulator-tab-tours')).toHaveCount(0)
 

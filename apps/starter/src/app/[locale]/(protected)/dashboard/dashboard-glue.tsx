@@ -1,8 +1,18 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { DashboardScreen, type DashboardUser } from '@/components/dashboard-screen'
 import { ItemsCard, type Item } from '@/components/items-card'
+
+/**
+ * The first page with the rows added on this page put back above it, each once. A row can be added before the first
+ * page lands: a page read after the insert already holds it, and one read before it does not, so each added row the
+ * page lacks goes above the page, newest first.
+ */
+function withAdded(page: Item[], added: Item[]): Item[] {
+    const onPage = new Set(page.map((item) => item.id))
+    return [...added.filter((item) => !onPage.has(item.id)), ...page]
+}
 
 /** One page of items; no cursor is the first page. Null when the request failed, so a flaky network is a page that does not grow, not an unhandled rejection. */
 async function fetchItemsPage(after: string | null): Promise<{ items: Item[]; nextCursor: string | null } | null> {
@@ -18,13 +28,15 @@ export function DashboardGlue({ user, canCreateItem }: { user: DashboardUser; ca
     const [items, setItems] = useState<Item[]>([])
     // The cursor for the NEXT page, or null at the end. The glue owns fetching; the card stays a plain list.
     const [cursor, setCursor] = useState<string | null>(null)
+    // The rows added on this page, newest first, for the first page to keep when it lands after them.
+    const added = useRef<Item[]>([])
 
     useEffect(() => {
         // Sets state only once the response lands — the legitimate "sync with an external system"
         // case, so the react-hooks set-state-in-effect rule does not fire here.
         void fetchItemsPage(null).then((page) => {
             if (!page) return
-            setItems(page.items)
+            setItems(withAdded(page.items, added.current))
             setCursor(page.nextCursor)
         })
     }, [])
@@ -33,7 +45,12 @@ export function DashboardGlue({ user, canCreateItem }: { user: DashboardUser; ca
     async function loadMore() {
         const page = await fetchItemsPage(cursor)
         if (!page) return
-        setItems((previous) => [...previous, ...page.items])
+        // A row added on this page can come round again on an older page when many newer rows were written before the
+        // first page was read, so a row already shown is not appended twice.
+        setItems((previous) => {
+            const shown = new Set(previous.map((item) => item.id))
+            return [...previous, ...page.items.filter((item) => !shown.has(item.id))]
+        })
         setCursor(page.nextCursor)
     }
 
@@ -53,7 +70,9 @@ export function DashboardGlue({ user, canCreateItem }: { user: DashboardUser; ca
                     // A refusal rejects, so the card keeps the draft and shows its error.
                     if (!response.ok) throw new Error(`POST /api/items answered ${response.status}`)
                     const { item } = (await response.json()) as { item: Item }
-                    setItems((prev) => [item, ...prev])
+                    added.current = [item, ...added.current]
+                    // A first page that landed first, read after the insert, already shows it.
+                    setItems((prev) => (prev.some((shown) => shown.id === item.id) ? prev : [item, ...prev]))
                 }}
             />
         </DashboardScreen>

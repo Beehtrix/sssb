@@ -1,5 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
+import { clickUserMenuItem } from '../page-frame'
 import { TOTP_PERIOD_SECONDS, totpCode } from '@sssb/kit/testing/e2e'
+import { seedPeople } from '../people'
 
 /**
  * A person sets up an authenticator app from the security page, signs in with a code and with a backup code, replaces
@@ -10,7 +12,7 @@ import { TOTP_PERIOD_SECONDS, totpCode } from '@sssb/kit/testing/e2e'
  * NEXT step's (within the one step either way it allows) and no step of this spec waits for the clock. Wrong codes count
  * towards a lockout of five minutes, so this spec gives none: the one refusal it looks for is a backup code used a second time.
  */
-const PERSON = 'person-teammate'
+const PERSON = seedPeople.member.id
 
 const codeField = (page: Page) => page.locator('[data-testid="second-factor-step"] input[name="code"]')
 
@@ -20,8 +22,7 @@ async function startSignIn(page: Page) {
 }
 
 async function signOut(page: Page) {
-    await page.getByTestId('user-menu').click()
-    await page.getByTestId('menu-signout').click()
+    await clickUserMenuItem(page, 'menu-signout')
     await page.waitForURL(/\/en\/?$/)
 }
 
@@ -67,8 +68,7 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     // Signed in, the menu leads to the security page.
     await startSignIn(page)
     await page.waitForURL('**/dashboard')
-    await page.getByTestId('user-menu').click()
-    await page.getByTestId('menu-security').click()
+    await clickUserMenuItem(page, 'menu-security')
     await page.waitForURL('**/en/security')
     // The page is framed for a person who is signed in: the app's header, and its user menu, are there.
     await expect(page.getByTestId('user-menu')).toBeVisible()

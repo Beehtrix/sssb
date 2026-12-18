@@ -36,6 +36,7 @@ By task. The list under Doctrine is by document.
 | Deciding whether SSSB should ship a thing    | [app-coverage-gaps.md](app-coverage-gaps.md)                                                                         |
 | Cutting over to real credentials             | [cutover-checklist.md](cutover-checklist.md)                                                                         |
 | Running or showing the demo                  | [runbooks/demo.md](runbooks/demo.md)                                                                                 |
+| Judging whether a local green covers CI      | [ci-checks.md](ci-checks.md): every CI job, what it runs, and what `pnpm verify` covers of it                        |
 | Releasing                                    | `.changeset/README.md`, and [runbooks/release-app.md](runbooks/release-app.md) (setting up the release App)          |
 | Looking for what was decided without a plan  | [decision-log.md](decision-log.md)                                                                                   |
 | Debugging something that behaves strangely   | [build-notes.md](build-notes.md)                                                                                     |
@@ -66,6 +67,8 @@ By task. The list under Doctrine is by document.
   [deploy.md](runbooks/deploy.md), the deploy shape, [data-api.md](runbooks/data-api.md), the live proof
   that closes the RDS Data API driver's cutover row, and [release-app.md](runbooks/release-app.md), making the
   GitHub App that SSSB's own release workflow pushes with
+- [ci-checks.md](ci-checks.md) — the map of CI's jobs: what each runs, the command that runs it locally, and
+  whether `pnpm verify` covers it, held to the workflows by a test
 - [cutover-checklist.md](cutover-checklist.md) — SSSB's own list of deferred credential-needing items and
   what unlocks each; a generated workspace gets a checklist of its own
 
@@ -76,6 +79,8 @@ By task. The list under Doctrine is by document.
   most useful file in the repo when something behaves strangely
 - [releases/](releases/) — one file per release, `v<version>.md`, written by `release.yml`'s `plan` job from the release's
   changesets (`.changeset/README.md`, "Release notes")
+- [adoption-probes/](adoption-probes/) — one tally per `/adoption-probe` run, `<date>.md`: what adopting that commit
+  cost a coding agent, beside the previous run's numbers
 
 The records name branches, dates and slices from SSSB's own construction. That is what makes them
 worth keeping — a lesson without its circumstances is a slogan — but it also means they describe a repo

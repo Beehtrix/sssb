@@ -8,7 +8,7 @@
         "directory": "packages/kit"
     },
     "type": "module",
-    "description": "SSSB — the framework half of this template: ports/adapters, RLS tenancy, authz, jobs, service auth, i18n and the Simulator harness. Apps extend it through the @sssb/app-config/* seam (ADR-0012).",
+    "description": "SSSB — the framework half of this template: ports/adapters, RLS tenancy, authz, jobs, service auth, i18n and the Simulator harness. Apps extend it through the @sssb/app-config/* seam (SSSB's guide, \"The seam\").",
     "files": [
         "src",
         "!src/**/*.test.*",
@@ -16,7 +16,7 @@
         "dist"
     ],
     "scripts": {
-        "prepack": "node scripts/build-testing-e2e.mjs && node scripts/stamp-release.mjs"
+        "prepack": "node scripts/build-testing-e2e.mjs && node scripts/stamp-release.mjs && node scripts/api-index.mjs"
     },
     "exports": {
         "./package.json": "./package.json",
@@ -68,6 +68,9 @@
         "./components/auth/second-factor-step-up": "./src/components/auth/second-factor-step-up.tsx",
         "./components/auth/security-screen": "./src/components/auth/security-screen.tsx",
         "./components/auth/sign-in-screen": "./src/components/auth/sign-in-screen.tsx",
+        "./components/auth/simulated-security-screen": "./src/components/auth/simulated-security-screen.tsx",
+        "./components/auth/simulated-sign-in": "./src/components/auth/simulated-sign-in.tsx",
+        "./components/auth/step-up": "./src/components/auth/step-up.tsx",
         "./components/auth/user-menu": "./src/components/auth/user-menu.tsx",
         "./components/simulator/actor-runtime": "./src/components/simulator/actor-runtime.ts",
         "./components/simulator/actor-shell": "./src/components/simulator/actor-shell.tsx",
@@ -151,6 +154,7 @@
         "./db/with-tenant": "./src/db/with-tenant.ts",
         "./demo-static/assistant-replay": "./src/demo-static/assistant-replay.ts",
         "./demo-static/contracts": "./src/demo-static/contracts.ts",
+        "./demo-static/entry": "./src/demo-static/entry.tsx",
         "./demo-static/hash-route": "./src/demo-static/hash-route.ts",
         "./demo-static/shell": "./src/demo-static/shell.tsx",
         "./demo-static/tour/contracts": "./src/demo-static/tour/contracts.ts",
@@ -198,6 +202,7 @@
         "./server-lib/personal-data-handlers": "./src/server-lib/personal-data-handlers.ts",
         "./server-lib/team": "./src/server-lib/team.ts",
         "./server-lib/team-handlers": "./src/server-lib/team-handlers.ts",
+        "./server-lib/notification-handlers": "./src/server-lib/notification-handlers.ts",
         "./server-lib/personal-data-operator-handlers": "./src/server-lib/personal-data-operator-handlers.ts",
         "./server-lib/personal-data-routes": "./src/server-lib/personal-data-routes.ts",
         "./server-lib/personal-data-views": "./src/server-lib/personal-data-views.ts",
@@ -205,10 +210,14 @@
         "./server-lib/route-respond": "./src/server-lib/route-respond.ts",
         "./server-lib/scheduled-tick": "./src/server-lib/scheduled-tick.ts",
         "./server-lib/second-factor": "./src/server-lib/second-factor.ts",
+        "./server-lib/session-handlers": "./src/server-lib/session-handlers.ts",
+        "./server-lib/simulated-session-handlers": "./src/server-lib/simulated-session-handlers.ts",
         "./server-lib/simulator-api": "./src/server-lib/simulator-api.ts",
+        "./server-lib/simulator-routes": "./src/server-lib/simulator-routes.ts",
         "./server-lib/sms": "./src/server-lib/sms.ts",
         "./server-lib/webhook-dispatch": "./src/server-lib/webhook-dispatch.ts",
         "./service-auth/mailgun": "./src/service-auth/mailgun.ts",
+        "./service-auth/replay-store": "./src/service-auth/replay-store.ts",
         "./service-auth/standard-webhooks": "./src/service-auth/standard-webhooks.ts",
         "./service-auth/verify": "./src/service-auth/verify.ts",
         "./service-auth/webhook": "./src/service-auth/webhook.ts",

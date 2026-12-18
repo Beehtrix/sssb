@@ -37,7 +37,7 @@ export const params = {
         // cutover: data-api — how the app reaches Postgres; infra/ (SssbApp) builds the matching network shape
         // and sets DATABASE_TRANSPORT from it.
         // 'pg' (the default): node-postgres from a Lambda inside the database's VPC. 'data-api' (opt-in):
-        // the RDS Data API from a Lambda outside any VPC, with no NAT (ADR-0002, addendum 2026-11-16).
+        // the RDS Data API from a Lambda outside any VPC, with no NAT.
         transport: 'pg' as 'pg' | 'data-api',
     },
     ports: {
@@ -83,8 +83,9 @@ export const params = {
         // What fills the people directory, which names people on audit rows; SssbApp sets AUTH_PEOPLE_DIRECTORY from
         // it. cutover: auth-tenancy
         // 'sign-in': each person is recorded from their own session as they use the app, their name and verified
-        // address per team (under a fixed org source, only those your abilities seam's `peopleDirectoryRecords`
-        // admits); 'off': nobody is, for an app that names people from a table of its own.
+        // address per team (under a fixed org source, only those a `peopleDirectoryRecords` admits, exported from
+        // `src/app-config/server.ts`, which may read these parameters, or from the abilities seam); 'off': nobody
+        // is, for an app that names people from a table of its own.
         peopleDirectory: 'sign-in' as const,
     },
     ui: {

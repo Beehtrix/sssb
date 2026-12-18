@@ -1,7 +1,7 @@
 import type { Generated } from 'kysely'
 
 /**
- * The APP's tenant-scoped tables (the seam side of @sssb/kit/db/schema.ts, ADR-0012). The framework owns its
+ * The APP's tenant-scoped tables (the seam side of @sssb/kit/db/schema.ts). The framework owns its
  * tables + the `DB` interface, which `extends AppTables` (a type-only seam import). Kept in lockstep
  * with the migrations in ./migrations (numbered ≥1001).
  */

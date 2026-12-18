@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest'
+import { LOCALES } from '@sssb/kit/core/locale'
 import type { MessageTree } from '@sssb/kit/i18n/messages'
 import enApp from '../../messages/en.json'
 import esApp from '../../messages/es.json'
@@ -13,12 +14,16 @@ function leaves(tree: MessageTree, prefix = ''): [string, string][] {
 }
 
 describe("the static demo's catalog", () => {
+    it('has a catalog for each locale the app serves, and none for another', () => {
+        expect(Object.keys(MESSAGES).sort()).toEqual([...LOCALES].sort())
+    })
+
     it("serves every message of the app's catalog as the app wrote it, a framework key it overrides included", () => {
         for (const [locale, app] of [
             ['en', enApp],
             ['es', esApp],
         ] as const) {
-            const served = new Map(leaves(MESSAGES[locale]))
+            const served = new Map(leaves(MESSAGES[locale]!))
             for (const [key, message] of leaves(app)) expect(served.get(key), `${locale} ${key}`).toBe(message)
         }
     })

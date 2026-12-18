@@ -7,7 +7,7 @@ import type {
     PersonalDataOperatorRow,
     PersonalDataPersonFound,
 } from '@sssb/kit/core/personal-data-view'
-import { useStepUp } from '../../step-up-glue'
+import { useStepUp } from '@sssb/kit/components/auth/step-up'
 
 type Run = (call: () => Promise<Response>) => Promise<Response>
 

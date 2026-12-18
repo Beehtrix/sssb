@@ -14,6 +14,7 @@ import type {
     SimulatorHooks,
     SimulatorInbound,
     SimulatorJobs,
+    SimulatorLlm,
     SimulatorMail,
     SimulatorMessages,
     SimulatorSchedules,
@@ -41,6 +42,9 @@ const EMPTY_AGREEMENTS: SimulatorAgreements = { agreements: [] }
 const EMPTY_INBOUND: SimulatorInbound = { inbound: [], orgs: [], people: [], handlers: [], domain: '' }
 const EMPTY_MESSAGES: SimulatorMessages = { messages: [] }
 const SMS_IN_USE = NOTIFICATION_CHANNELS_IN_USE.includes('sms')
+const EMPTY_LLM: SimulatorLlm = { calls: [], fixtures: [], recordCommand: null }
+/** The LLM tab is wired once its data answers, so a reload on it stays on it (the panel's `laterTabs`). */
+const LATER_TABS = ['llm']
 const EMPTY_EVENTS: SimulatorEvents = { events: [] }
 const EMPTY_AUDIT: SimulatorAudit = { audit: [] }
 const EMPTY_HOOKS: SimulatorHooks = { endpoints: [], deliveries: [], failingEndpointIds: [] }
@@ -164,7 +168,8 @@ function readStoredScope(): 'person' | 'all' | null {
  * It wires the tabs that host serves: People (switch to anyone, signed in or not), Mail (each person's inbox, or all
  * of it, with the inbound mail the world sent the app and a form to send more), Messages (every SMS), Events (analytics
  * events, with the audit trail beneath), Jobs with the world clock (run what is queued, move the clock, run what is
- * due), Hooks (every webhook endpoint and delivery, an endpoint made to fail, due deliveries run), Errors (an error's
+ * due), Hooks (every webhook endpoint and delivery, an endpoint made to fail, due deliveries run), LLM (which fixture
+ * answered each recent model call, every fixture, the re-record command; only for an app that has either), Errors (an error's
  * event before and after scrubbing), Snapshots (reset the world, save, restore and delete snapshots, flip a feature
  * flag, bump an agreement, load a demo preset) and, when the app registers any, Tours. A reset, a restore and a preset load each reload the page, since every page shows the world
  * they replaced; a tour that starts from one of them resumes itself after the reload. The panel leaves out every tab it
@@ -228,12 +233,14 @@ export function SimulatorHost({
     const [busyAgreement, setBusyAgreement] = useState<string | null>(null)
     const [inboundData, setInboundData] = useState<SimulatorInbound>(EMPTY_INBOUND)
     const [messagesData, setMessagesData] = useState<SimulatorMessages>(EMPTY_MESSAGES)
+    const [llmData, setLlmData] = useState<SimulatorLlm>(EMPTY_LLM)
     const [eventsData, setEventsData] = useState<SimulatorEvents>(EMPTY_EVENTS)
     const [auditData, setAuditData] = useState<SimulatorAudit>(EMPTY_AUDIT)
     const [hooksData, setHooksData] = useState<SimulatorHooks>(EMPTY_HOOKS)
     // Null until the app's ticker route answers, and never asked again once it answers 404 (no such route).
     const [tickerData, setTickerData] = useState<TickerStatus | null>(null)
     const tickerOffered = useRef(true)
+    const llmOffered = useRef(true)
     const [notices, setNotices] = useState<SimulatorNotice[]>([])
     const noticeSeq = useRef(0)
     const prevUnread = useRef<Map<string, number> | null>(null)
@@ -246,6 +253,7 @@ export function SimulatorHost({
     const tickerTickets = useTickets()
     const inboundTickets = useTickets()
     const messagesTickets = useTickets()
+    const llmTickets = useTickets()
     const eventsTickets = useTickets()
     const auditTickets = useTickets()
     const hooksTickets = useTickets()
@@ -373,6 +381,19 @@ export function SimulatorHost({
         if (next && messagesTickets.fresh(ticket)) setMessagesData(next)
     }, [messagesTickets])
 
+    const refreshLlm = useCallback(async () => {
+        if (!llmOffered.current) return
+        const ticket = llmTickets.take()
+        const response = await fetch(`${API}/llm`).catch(() => null)
+        // A hosted demo serves no LLM tab (404): asked once, as the ticker is.
+        if (response?.status === 404) {
+            llmOffered.current = false
+            return
+        }
+        const next = response?.ok ? ((await response.json().catch(() => null)) as SimulatorLlm | null) : null
+        if (next && llmTickets.fresh(ticket)) setLlmData(next)
+    }, [llmTickets])
+
     // The audit trail renders on the Events tab, beneath the events, so the two are fetched together; each lands on its
     // own, so one that fails never holds the other back.
     const refreshEvents = useCallback(async () => {
@@ -411,6 +432,8 @@ export function SimulatorHost({
     // A boolean, not the array: an app that builds `extraTabs` afresh on each render must not restart the poll.
     const appTabOpen = extraTabs?.some((tab) => tab.id === activeTab) ?? false
 
+    const llmWired = llmData.fixtures.length > 0 || llmData.calls.length > 0
+
     /** The open tab's own data, when the panel is expanded. */
     const refreshOpenTab = useCallback(() => {
         if (!expanded) return
@@ -420,6 +443,8 @@ export function SimulatorHost({
             void refreshInbound()
         }
         if (activeTab === 'messages') void refreshMessages()
+        // And while the tab is not wired, on every expanded beat: an app's first call shows it without a reload.
+        if (activeTab === 'llm' || !llmWired) void refreshLlm()
         if (activeTab === 'events') void refreshEvents()
         if (activeTab === 'jobs') {
             void refreshJobs()
@@ -435,6 +460,8 @@ export function SimulatorHost({
         refreshMail,
         refreshInbound,
         refreshMessages,
+        refreshLlm,
+        llmWired,
         refreshEvents,
         refreshJobs,
         refreshTicker,
@@ -446,6 +473,9 @@ export function SimulatorHost({
         // browser's storage), which is what setting state from an effect is for.
         // eslint-disable-next-line react-hooks/set-state-in-effect
         void refresh()
+        // Whether the LLM tab shows at all is its own data's: asked on mount, on each expand, and on every expanded beat
+        // while the tab is not wired (`refreshOpenTab`).
+        void refreshLlm()
         const storedScope = readStoredScope()
         if (storedScope) setMailScope(storedScope)
         // What the reload before this mount did, if a reset, a restore or a preset load started it.
@@ -589,7 +619,17 @@ export function SimulatorHost({
     function handleComposeInbound(input: InboundComposeInput) {
         void post('inbound/compose', input)
             .then(async (response) => {
-                if (!response.ok) return
+                if (!response.ok) {
+                    // A hosted demo's world holds a bounded number of inbound messages; say so rather than nothing.
+                    const body = (await response.json().catch(() => null)) as {
+                        error?: unknown
+                        limit?: unknown
+                    } | null
+                    if (body?.error === 'inbound-limit') {
+                        pushNotice(t('noticeInboundLimit', { limit: Number(body.limit) }))
+                    }
+                    return
+                }
                 const { outcome } = (await response.json()) as { outcome: { status: string } }
                 // The new row, and any mail a handler sent in reply (a person's unread badge too).
                 await Promise.all([refreshInbound(), refreshMail(), refresh()])
@@ -716,11 +756,18 @@ export function SimulatorHost({
         )
     }
 
+    /** Says why the server kept a save or a delete from happening, where it says why: the cap, or a hosted demo. */
+    async function noticeSnapshotRefusal(response: Response) {
+        const body = (await response.json().catch(() => null)) as { error?: unknown; limit?: unknown } | null
+        if (body?.error === 'snapshot-limit') pushNotice(t('noticeSnapshotLimit', { limit: Number(body.limit) }))
+        else if (body?.error === 'hosted-demo') pushNotice(t('noticeSnapshotsHostedDemo'))
+    }
+
     function handleSaveSnapshot(name: string) {
         setSnapshotsBusy(true)
         void post('snapshots', { name })
-            .then((response) => {
-                if (!response.ok) return
+            .then(async (response) => {
+                if (!response.ok) return noticeSnapshotRefusal(response)
                 pushNotice(t('noticeSnapshotSaved', { name }))
                 void refreshSnapshots()
             })
@@ -732,8 +779,8 @@ export function SimulatorHost({
     function handleDeleteSnapshot(name: string) {
         setBusySnapshot(name)
         void post('snapshots/delete', { name })
-            .then((response) => {
-                if (!response.ok) return
+            .then(async (response) => {
+                if (!response.ok) return noticeSnapshotRefusal(response)
                 pushNotice(t('noticeSnapshotDeleted', { name }))
                 void refreshSnapshots()
             })
@@ -788,7 +835,10 @@ export function SimulatorHost({
                     onRefresh={refresh}
                     onExpandedChange={(value) => {
                         setExpanded(value)
-                        if (value) void refresh()
+                        if (value) {
+                            void refresh()
+                            void refreshLlm()
+                        }
                     }}
                     onTabChange={setActiveTab}
                     onLocaleChange={handleLocaleChange}
@@ -830,6 +880,10 @@ export function SimulatorHost({
                         onToggleFail: handleToggleFail,
                         onRunDue: handleRunDueDeliveries,
                     }}
+                    // The LLM tab, for an app with an LLM fixture or a call to show: an app with neither has made no
+                    // model call in this world (safeinsights/sssb#116).
+                    llm={llmWired ? llmData : undefined}
+                    laterTabs={LATER_TABS}
                     runServerErrorScenario={handleServerErrorScenario}
                     jobs={{
                         jobs: jobsData.jobs,

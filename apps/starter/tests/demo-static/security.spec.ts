@@ -1,6 +1,8 @@
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
+import { clickUserMenuItem } from '../page-frame'
 import { TOTP_PERIOD_SECONDS, totpCode } from '@sssb/kit/testing/e2e'
+import { seedPeople } from '../people'
 
 /**
  * The same walk as the simulated app's security spec, from `file://`: set up an authenticator app, sign in with a code
@@ -9,7 +11,7 @@ import { TOTP_PERIOD_SECONDS, totpCode } from '@sssb/kit/testing/e2e'
  * code the person's app would give, which is how the sign-in's code is read without a phone.
  */
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
-const PERSON = 'person-owner'
+const PERSON = seedPeople.teamAdmin.id
 
 const codeField = (page: Page) => page.locator('[data-testid="second-factor-step"] input[name="code"]')
 
@@ -20,8 +22,7 @@ async function startSignIn(page: Page) {
 
 async function signOut(page: Page) {
     // The security page is inside the page frame for a signed-in person, so its menu is there.
-    await page.getByTestId('user-menu').click()
-    await page.getByTestId('menu-signout').click()
+    await clickUserMenuItem(page, 'menu-signout')
     await expect(page.getByTestId('dashboard-link')).toBeVisible()
 }
 
@@ -51,8 +52,7 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     await startSignIn(page)
     await expect(page.getByTestId('signed-in-as')).toBeVisible()
 
-    await page.getByTestId('user-menu').click()
-    await page.getByTestId('menu-security').click()
+    await clickUserMenuItem(page, 'menu-security')
     await page.getByTestId('security-set-up').click()
     const secret = (await page.getByTestId('security-secret').textContent())!.trim()
     expect(secret).toMatch(/^[A-Z2-7]{32}$/)
@@ -94,8 +94,7 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     await expect(page.getByTestId('signed-in-as')).toBeVisible()
 
     // New backup codes ask first, and replace the set.
-    await page.getByTestId('user-menu').click()
-    await page.getByTestId('menu-security').click()
+    await clickUserMenuItem(page, 'menu-security')
     await page.getByTestId('security-new-codes').click()
     await expect(page.getByTestId('security-backup-codes')).toHaveCount(0)
     await proveWithBackupCode(page, first[2]!)

@@ -33,10 +33,11 @@
         {
             "id": "theme-tokens",
             "runner": "unit",
-            "title": "the app renders the theme its deployment declares",
+            "title": "the app renders the theme its deployment declares, in its pages and its emails",
             "tests": [
                 "params.ui.theme and the identity seam's themeTokens agree",
-                "every seed tenant's theme tokens are ones SSSB takes"
+                "every seed tenant's theme tokens are ones SSSB takes",
+                "SSSB's emails draw their button in the deployment's theme"
             ]
         },
         {
@@ -165,7 +166,17 @@
             "tests": [
                 "the app's verb groups are well formed",
                 "every group of the app’s has a plain label in every locale",
+                "every audit verb of the app’s has a plain label, nested by its dots, in every locale",
                 "the app's auditListSubject admits no one the app has not granted"
+            ]
+        },
+        {
+            "id": "job-schedules",
+            "runner": "unit",
+            "title": "every recurring app job runs in a deployment, not only in the seed",
+            "tests": [
+                "every teamSchedules entry names an app job kind and a schedule SSSB takes",
+                "no app job kind is scheduled by the seed alone"
             ]
         },
         {

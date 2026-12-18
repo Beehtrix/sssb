@@ -1,12 +1,12 @@
 import * as notificationsSeam from '@sssb/app-config/notifications'
 import {
-    appNotificationCopy,
     appNotificationKinds,
     type AppNotificationKind,
     type AppNotificationPayloadMap,
 } from '@sssb/app-config/notifications'
 import { personalData } from '@sssb/app-config/personal-data'
-import { DEFAULT_LOCALE, type Locale, LOCALES } from './locale'
+import { DEFAULT_LOCALE, isLocale, type Locale } from './locale'
+import { formatInstant, isIanaTimeZone } from './time-zone'
 
 /**
  * The notification registry. PURE TypeScript — imports only the app-config seam (ADR-0006/
@@ -18,7 +18,8 @@ import { DEFAULT_LOCALE, type Locale, LOCALES } from './locale'
  * FRAMEWORK/APP LINE (ADR-0012): the framework owns the channels + the enabled-channel resolver + its
  * OWN kinds (org.invited, job.completed); app kinds register through the seam (appNotificationKinds),
  * composed below like the migration registry. notificationCopy delegates unknown (app) kinds to
- * appNotificationCopy. An adopter adds kinds by editing src/app-config/notifications.ts.
+ * appNotificationCopy, which an app exports once it registers a kind (safeinsights/sssb#115). An adopter adds kinds by
+ * editing src/app-config/notifications.ts.
  */
 
 /** The channels a notification can fan out to. in_app = a `notifications` row (the header bell);
@@ -55,7 +56,7 @@ export const NOTIFICATION_CHANNELS_IN_USE: readonly NotificationChannel[] = (() 
  * recipient's locale, and the email's copy, already translated. **Every label is already HTML-escaped**, for text and
  * for a quoted attribute alike (`&`, `<`, `>`, `"` and `'`), and `action.href` is an absolute `http:` or `https:` URL,
  * escaped the same way, so a template interpolates them as they are and never escapes them again. `kind` is one of the
- * registry's kinds and `locale` one of SSSB's (`LOCALES`), so neither carries markup either. The copy carries what people
+ * registry's kinds and `locale` one the app serves (`LOCALES`), so neither carries markup either. The copy carries what people
  * typed (an invited address, a ticket's subject), and this is the only form of it a template is ever given.
  */
 export interface NotificationEmailInput {
@@ -149,7 +150,7 @@ export function appNotificationEmailHtml(
     // `kind` and `locale` go to the template unescaped, so only the registry's kinds and SSSB's locales do: a locale
     // a deployment's own resolver read from a person's account is never markup.
     if (!isNotificationKind(copy.kind)) return undefined
-    const locale: Locale = (LOCALES as readonly string[]).includes(copy.locale) ? copy.locale : DEFAULT_LOCALE
+    const locale: Locale = isLocale(copy.locale) ? copy.locale : DEFAULT_LOCALE
     const href = copy.action ? emailHref(copy.action.href) : undefined
     const input: NotificationEmailInput = Object.freeze({
         kind: copy.kind,
@@ -273,8 +274,9 @@ interface FrameworkNotificationPayloadMap {
     'job.completed': { jobId: string; jobKind: string; status: 'completed' | 'failed'; attempts?: number }
     /**
      * `email`: the person's address, the one thing that tells a reader who it is (no name: an erasure replaces
-     * an address or an id in another person's notification, never a name). `holdUntil`: the day the hold ends,
-     * `YYYY-MM-DD` (UTC).
+     * an address or an id in another person's notification, never a name). `holdUntil`: the instant the hold ends,
+     * an ISO 8601 string in UTC, shown as a day in its reader's display zone (`notificationCopy`); a notice written
+     * before safeinsights/sssb#460 carries the UTC day, `YYYY-MM-DD`, shown as written.
      */
     'personal-data.erasure-held': { requestId: string; email: string; holdUntil: string }
     /**
@@ -282,7 +284,10 @@ interface FrameworkNotificationPayloadMap {
      * attempts spent so far. No address: the request id is what an operator looks it up by.
      */
     'personal-data.erasure-stuck': { requestId: string; code: string; attempts: number }
-    /** `expiresAt`: the last day the copy can be downloaded, `YYYY-MM-DD` (UTC). */
+    /**
+     * `expiresAt`: the instant the copy stops being downloadable, an ISO 8601 string in UTC, shown as a day as
+     * `holdUntil` is; a notice written before safeinsights/sssb#460 carries the UTC day, `YYYY-MM-DD`.
+     */
     'personal-data.export-ready': { requestId: string; expiresAt: string }
 }
 
@@ -312,6 +317,61 @@ export interface NotificationCopy {
     actionKey?: string
     /** Set by notificationCopy; absent from what the seam returns. Callers resolve `${namespace}.${key}`. */
     namespace?: string
+}
+
+/**
+ * An app's copy for its own kinds: the notifications seam's `appNotificationCopy`, the same shape `notificationCopy`
+ * returns, without the namespace (`notificationCopy` stamps it).
+ */
+export type AppNotificationCopy = (
+    kind: AppNotificationKind,
+    payload: AppNotificationPayloadMap[AppNotificationKind],
+) => NotificationCopy
+
+/**
+ * What the notifications seam must export about copy (safeinsights/sssb#115): an app that registers a kind exports
+ * `appNotificationCopy`, and an app that registers none may leave it out, so an empty registration is the whole off
+ * switch, as every other seam module's is. Assigning the seam to it is the compile-time check: an app with kinds and no
+ * copy fails to build here, naming the missing export, and one whose copy does not take its kinds and payloads fails on
+ * its type. `appNotificationKinds` is in it so the type is never one with only optional properties, which TypeScript
+ * refuses to assign a module to.
+ */
+type NotificationsSeamCopy = [AppNotificationKind] extends [never]
+    ? {
+          readonly appNotificationKinds: readonly AppNotificationKind[]
+          readonly appNotificationCopy?: AppNotificationCopy
+      }
+    : {
+          readonly appNotificationKinds: readonly AppNotificationKind[]
+          readonly appNotificationCopy: AppNotificationCopy
+      }
+
+/**
+ * That the seam's copy takes every registered kind with its payload, checked on its parameter list as a tuple. Assigning
+ * the copy to `AppNotificationCopy` alone compares parameters bivariantly where an app compiles the kit with
+ * `strictFunctionTypes` off, which would let a copy for fewer kinds through; a tuple's elements are compared one way
+ * under every option, as the direct call this replaced was.
+ */
+type NotificationsSeamCopyCoversKinds = typeof notificationsSeam extends {
+    readonly appNotificationCopy: (...args: infer Parameters) => unknown
+}
+    ? [AppNotificationKind, AppNotificationPayloadMap[AppNotificationKind]] extends Parameters
+        ? unknown
+        : {
+              readonly appNotificationCopy: 'appNotificationCopy must take every kind the seam registers, with its payload'
+          }
+    : unknown
+
+const seamCopy: NotificationsSeamCopy & NotificationsSeamCopyCoversKinds = notificationsSeam
+
+/**
+ * The app's copy function, or undefined where the seam leaves it out (an app with no kinds). Read behind an `in` guard,
+ * as `notificationEmailHtml` is: a test's mock of the seam that leaves the export out throws on a plain read of it.
+ */
+function appCopy(): AppNotificationCopy | undefined {
+    if (!('appNotificationCopy' in notificationsSeam)) return undefined
+    const copy: unknown = seamCopy.appNotificationCopy
+    return typeof copy === 'function' ? (copy as AppNotificationCopy) : undefined
 }
 
 /** Where a FRAMEWORK kind's copy lives — the framework catalog's own namespace. */
@@ -425,6 +485,49 @@ export function unreadCount(items: { readAt: string | null }[]): number {
 }
 
 /**
+ * Who reads a notification's copy, for the days and times it names (safeinsights/sssb#460): their locale, and their
+ * display time zone (`@sssb/kit/core/time-zone`), undefined when no layer of it is set. The bell passes its reader's
+ * (`useDisplayTimeZone()`); the server's email and SMS pass their recipient's, resolved as the screens resolve it (their
+ * own zone where the deployment can say it, then their team's, then the deployment's).
+ */
+export interface NotificationDisplay {
+    readonly locale: string
+    readonly timeZone: string | undefined
+}
+
+const UTC_DAY = /^\d{4}-\d{2}-\d{2}$/
+
+/** The framework's kinds whose copy names a day (`holdUntil`, `expiresAt`), shown in the reader's zone. */
+const KINDS_NAMING_A_DAY: ReadonlySet<NotificationKind> = new Set<NotificationKind>([
+    'personal-data.erasure-held',
+    'personal-data.export-ready',
+])
+
+/**
+ * Whether `kind`'s copy names a day, and so reads its reader's display zone (`NotificationDisplay`): the server's fan-out
+ * resolves a recipient's zone only for these, since every other kind's copy is the same in any zone.
+ */
+export function notificationNamesDay(kind: NotificationKind): boolean {
+    return KINDS_NAMING_A_DAY.has(kind)
+}
+
+/**
+ * A day a framework notice names (`holdUntil`, `expiresAt`), for its reader: with a display zone, the day in that zone
+ * with the zone's short name ("Dec 5, 2026 CST"), as the personal-data screens show it; without one, or with no reader
+ * given, the UTC day `YYYY-MM-DD`, as every notice showed it before there was a display zone. A notice written before
+ * the payload carried the instant holds the UTC day already, and is shown as written: re-reading a bare day as an
+ * instant would move it to the day before, west of UTC.
+ */
+function noticeDay(value: string, display: NotificationDisplay | undefined): string {
+    if (UTC_DAY.test(value)) return value
+    const at = Date.parse(value)
+    if (Number.isNaN(at)) return value
+    const timeZone = display?.timeZone
+    if (timeZone === undefined || !isIanaTimeZone(timeZone)) return new Date(at).toISOString().slice(0, 10)
+    return formatInstant(at, { locale: display?.locale ?? DEFAULT_LOCALE, style: 'day', timeZone })
+}
+
+/**
  * Map a notification (kind + payload) to the i18n message keys and interpolation values that render it.
  * PURE and framework-free: it returns RELATIVE keys in the `notifications` namespace plus a values bag,
  * so the SAME mapping drives the email/SMS copy (server, `getTranslations`), the header bell list
@@ -434,11 +537,19 @@ export function unreadCount(items: { readAt: string | null }[]): number {
  * the returned `namespace` tells the caller which CATALOG to resolve those keys in, so app copy stays
  * out of the framework's catalog too.
  */
-export function notificationCopy(kind: NotificationKind, payload: NotificationPayload): NotificationCopy {
-    return { ...copyKeys(kind, payload), namespace: notificationNamespace(kind) }
+export function notificationCopy(
+    kind: NotificationKind,
+    payload: NotificationPayload,
+    display?: NotificationDisplay,
+): NotificationCopy {
+    return { ...copyKeys(kind, payload, display), namespace: notificationNamespace(kind) }
 }
 
-function copyKeys(kind: NotificationKind, payload: NotificationPayload): NotificationCopy {
+function copyKeys(
+    kind: NotificationKind,
+    payload: NotificationPayload,
+    display: NotificationDisplay | undefined,
+): NotificationCopy {
     switch (kind) {
         case 'org.invited': {
             const p = payload as FrameworkNotificationPayloadMap['org.invited']
@@ -470,7 +581,7 @@ function copyKeys(kind: NotificationKind, payload: NotificationPayload): Notific
                 bodyKey: 'bodyPersonalDataErasureHeld',
                 smsKey: 'smsPersonalDataErasureHeld',
                 subjectKey: 'subjectPersonalDataErasureHeld',
-                values: { email: p.email, holdUntil: p.holdUntil },
+                values: { email: p.email, holdUntil: noticeDay(p.holdUntil, display) },
             }
         }
         case 'personal-data.erasure-stuck': {
@@ -494,10 +605,19 @@ function copyKeys(kind: NotificationKind, payload: NotificationPayload): Notific
                 smsKey: 'smsPersonalDataExportReady',
                 subjectKey: 'subjectPersonalDataExportReady',
                 actionKey: 'actionPersonalDataExportReady',
-                values: { expiresAt: p.expiresAt },
+                values: { expiresAt: noticeDay(p.expiresAt, display) },
             }
         }
-        default:
-            return appNotificationCopy(kind, payload as AppNotificationPayloadMap[AppNotificationKind])
+        default: {
+            // Unreachable for an app whose seam type-checks (`NotificationsSeamCopy`); an untyped seam that registers a
+            // kind and no copy is told which export it lacks.
+            const copy = appCopy()
+            if (copy === undefined) {
+                throw new Error(
+                    `SSSB notifications: the kind "${kind}" has no copy: the notifications seam registers it, so it must export appNotificationCopy as a function`,
+                )
+            }
+            return copy(kind, payload as AppNotificationPayloadMap[AppNotificationKind])
+        }
     }
 }
