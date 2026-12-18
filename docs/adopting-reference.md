@@ -490,9 +490,9 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 198 subpaths your app may
+lists the 199 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 190 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 193 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -1039,7 +1039,13 @@ A route under `apps/<app>/src/app/api/webhooks/` is called by a machine, not a p
 it from `authorize(...)` only when its handler IS a call to one of the signature wrappers the exemption names,
 imported under that name: `export const POST = withWebhookSecret(…)`, `withStandardWebhookSignature(…)`, or a
 `withMailgunSignature(…)` your app defines (SSSB's showcase has one). Each answers an opaque 401 before your handler
-runs.
+runs, and refuses a signed request it has seen before: inside the five minutes a signature stays fresh, each verified
+request is claimed in a table of SSSB's (`webhook_replay_claims`) that every server instance shares, so a captured
+request sent to several Lambda environments at once runs your handler once. In `pnpm dev` the claims are kept in the
+process; a route passes `replayStore: databaseReplayStore(db)` (`@sssb/kit/service-auth/replay-store`) to use the table
+there too. A `withMailgunSignature` of your own calls `verifyAndClaimMailgunWebhook` (`@sssb/kit/service-auth/mailgun`)
+and its `release()` when the handler throws or answers 5xx, as SSSB's showcase does; the older synchronous
+`verifyMailgunWebhook` keeps its claims in the process, and in real mode says so in the server's log.
 
 - **A shared secret** (`withWebhookSecret`, `@sssb/kit/service-auth/webhook`): the caller sends the secret in
   `x-sssb-webhook-secret`. Real mode reads it from `WEBHOOK_SECRET`, which every deployment sets (the cron route uses
@@ -1065,13 +1071,9 @@ runs.
   To rotate, put the new secret beside the old one, space-separated in the same variable or in a second one
   (`secretEnv: ['PARTNER_WEBHOOK_SECRET', 'PARTNER_WEBHOOK_SECRET_NEXT']`); either verifies until you remove the old.
   A sender retries a delivery with a new timestamp, so a retry reaches your handler: treat `webhook.id` as the
-  idempotency key and answer 2xx for one you have already processed. Make the handler idempotent even so: the guard
-  against the same signed message sent twice is in memory, per server instance, and `SssbApp` runs your server on
-  Lambda, where every concurrent execution environment is an instance of its own; and when your handler throws or
-  answers 5xx the message is released, so a copy of it can run the handler again. `replayStore` (a `claim` and a
-  `release` over a table of your own) makes the guard hold across instances; SSSB does not ship one yet
-  (safeinsights/sssb#205). In `pnpm dev` both wrappers verify against the per-checkout dev secret instead of the
-  variable.
+  idempotency key and answer 2xx for one you have already processed. Make the handler idempotent even so: when your
+  handler throws or answers 5xx the message is released, so a copy of it can run the handler again. In `pnpm dev` both
+  wrappers verify against the per-checkout dev secret instead of the variable.
 
 ## People who call with a token of your own
 

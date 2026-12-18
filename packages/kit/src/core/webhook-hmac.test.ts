@@ -175,4 +175,17 @@ describe('mailgun signature verification', () => {
             reason: 'malformed',
         })
     })
+
+    it('reads the timestamp as digits alone, so a signature cannot be re-split between timestamp and token', () => {
+        // The signed string has no separator: `1700000000e0` + `abc` signs the same bytes as `1700000000` + `e0abc`.
+        const token = 'e0' + base.token
+        const signature = mailgunSignature(base.signingKey, timestamp, token)
+        expect(verifyMailgunSignature({ ...base, token, signature, now })).toEqual({ ok: true })
+        for (const shifted of [`${timestamp}e0`, `${timestamp}.0`, ` ${timestamp}`, `+${timestamp}`, '0x1']) {
+            expect(verifyMailgunSignature({ ...base, timestamp: shifted, token: base.token, signature, now })).toEqual({
+                ok: false,
+                reason: 'malformed',
+            })
+        }
+    })
 })
