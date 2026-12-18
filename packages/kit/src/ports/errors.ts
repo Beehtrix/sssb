@@ -84,6 +84,19 @@ export class NotFoundError extends Error {
     }
 }
 
+/**
+ * Thrown on a hosted simulated demo (`DEMO_MODE=1`) when a write would grow its world past its bound
+ * (`DEMO_WORLD_MAX_BYTES`, safeinsights/sssb#829): the world is full until it is reset from the Simulator. SSSB's
+ * `mapPortError` (@sssb/kit/server-lib/route-respond) answers it with 507 `{ "error": "demo-world-full" }`. Nothing
+ * throws it outside a hosted demo.
+ */
+export class DemoWorldFullError extends Error {
+    constructor(message = 'the demo world is full: reset it from the Simulator') {
+        super(message)
+        this.name = 'DemoWorldFullError'
+    }
+}
+
 /** Thrown when a precondition the caller supplied no longer holds: a storage `copy` whose `ifMatch` names a
  *  version of the source that has since changed, or a personal-data request found in another state than a move needs
  *  (a race lost). The caller read something, decided, and the thing moved, so it should read again rather than retry.

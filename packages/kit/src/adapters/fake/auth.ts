@@ -32,6 +32,7 @@ import {
 import type { SessionSecondFactor } from '../../core/second-factor'
 import type { SecondFactorProof } from '../../ports/second-factor'
 import { writeJsonAtomic, writeJsonAtomicSync } from './atomic-write'
+import { assertDemoWorldRoom } from './world-budget'
 import { forgetActiveOrg, forgetPerson, updatePersonState, writeViewpointCookie } from './simulator'
 import { dataDir } from './data-dir'
 import {
@@ -525,6 +526,8 @@ export const fakeAuth: AuthPort = {
             orgSlug: invite.orgSlug,
             invitedAt: new Date().toISOString(),
         }
+        // A hosted demo's world has a size bound (./world-budget.ts): a full one takes no invitation.
+        assertDemoWorldRoom(Buffer.byteLength(JSON.stringify(stored)))
         await writeJsonAtomic(invitesFile(), [...readInvites(), stored])
         // The accept page finds the invitation by its id (`findInvite`).
         const acceptUrl = new URL(invite.acceptPageUrl)

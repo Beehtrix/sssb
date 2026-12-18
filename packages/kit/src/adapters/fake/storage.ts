@@ -14,6 +14,7 @@ import type {
 } from '../../ports/storage'
 import { stageCopy, writeFileAtomic, writeFileAtomicSync, type StagedCopy } from './atomic-write'
 import { dataDir } from './data-dir'
+import { assertDemoWorldRoom, noteDemoWorldWrite } from './world-budget'
 
 const META_SUFFIX = '.meta.json'
 const UPLOAD_SECRET_FILE = 'upload-secret'
@@ -161,8 +162,11 @@ export const fakeStorage: StoragePort = {
     async put(key, body, contentType) {
         if (isReserved(key)) throw new Error(`invalid storage key: ${key} (reserved by the fake store)`)
         const file = resolveKey(key)
+        const bytes = typeof body === 'string' ? Buffer.byteLength(body) : body.byteLength
+        assertDemoWorldRoom(bytes)
         await mkdir(path.dirname(file), { recursive: true })
         await writeFileAtomic(file, body)
+        noteDemoWorldWrite(bytes)
         // Not JSON.stringify(..., null, 2) — this sidecar has never been pretty-printed and nothing
         // reads it by hand, so writeFileAtomic (not writeJsonAtomic) keeps the byte-for-byte format.
         await writeFileAtomic(`${file}.meta.json`, JSON.stringify({ contentType }))
@@ -212,6 +216,8 @@ export const fakeStorage: StoragePort = {
         // adapter refuses it before any request and so cannot know whether the key exists.
         if (source === target) throw new Error(`storage copy: source and destination are the same key: ${from}`)
         if (isReserved(from) || !isFile(source)) throw new NotFoundError(`storage object not found: ${from}`)
+        const copied = statSync(/*turbopackIgnore: true*/ source, { throwIfNoEntry: false })?.size ?? 0
+        assertDemoWorldRoom(copied)
         await mkdir(path.dirname(target), { recursive: true })
         // STAGE both files first, then publish. Nothing is visible at the destination until both copies exist
         // whole, so a failure while staging (a full disk, a source deleted mid-copy) leaves no orphan sidecar.
@@ -247,6 +253,7 @@ export const fakeStorage: StoragePort = {
             // is invisible to `get` and `list`, and `put` fails on such a key the same way. It is a fake.
             await sidecar.publish()
             await body.publish()
+            noteDemoWorldWrite(copied)
         } catch (error) {
             await Promise.all(staged.map((copy) => copy.discard()))
             throw error
