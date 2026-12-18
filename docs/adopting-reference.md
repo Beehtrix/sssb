@@ -1760,8 +1760,8 @@ addendum of that date.
       in the namespace `SSSB/<stack name>/<slug>`:
         - an erasure that keeps failing;
         - personal-data requests due for a day or more;
-        - the tick finding the database unavailable (three lines in 15 minutes, or in two of the tick's intervals where
-          they are longer, since a database waking from a pause says it once or twice);
+        - the tick finding the database unavailable, when two ticks in a row meet it (a database waking from a pause
+          says it once or twice, on one tick);
         - where the app takes inbound email, an inbound email whose outcome was never recorded.
     - **Where the terms come from.** The filters' terms are `@sssb/kit/core/log-terms`, read from your app's own kit at
       synth, so an alarm follows the wording of the release you run. Without `SssbApp`, build the same filters from
@@ -1769,7 +1769,7 @@ addendum of that date.
     - **Adding your own action.** All of them are `sssbApp.alarms`, by id.
 - **Where they alert.** `alerts: { emails: [...] }` (at most 10) makes a topic with one subscription per address. Each
   address confirms by email. `alerts: { topic }` uses yours. Every alarm alerts it, and so does the budget: it mails
-  the addresses, or publishes to your topic. The construct never changes your topic's policy. Let
+  the addresses, or publishes to your topic. The construct never changes your topic's policy, and warns at synth. Let
   `budgets.amazonaws.com` publish in it, and, since a topic policy replaces SNS's default, `cloudwatch.amazonaws.com`
   too. Left out, nothing alerts anyone.
 - **The budget** is named per region, stack and construct path, as the CloudFront names are, so one slug and

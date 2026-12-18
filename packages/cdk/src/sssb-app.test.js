@@ -13,7 +13,7 @@ import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import vm from 'node:vm'
 import * as cdk from 'aws-cdk-lib'
-import { Template } from 'aws-cdk-lib/assertions'
+import { Annotations, Match, Template } from 'aws-cdk-lib/assertions'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeTestTmpDir } from '../../../tests/support/tmp-dir'
 import { dataApiShapeProblems, lambdaBundles, lambdaFunction, secretGrantProblems } from '@sssb/tools/assembly-checks'
@@ -1355,9 +1355,9 @@ describe("alarms on the kit's warning lines, and where they alert (safeinsights/
             extra: typeof props === 'function' ? props : () => props ?? {},
         })
     }
-    /** @param {Resources} all @param {string} type */
+    /** @param {Resources} all @param {string} type @returns {[string, any][]} */
     const ofType = (all, type) => Object.entries(all).filter(([, r]) => r.Type === type)
-    /** @param {Resources} all @param {string} prefix */
+    /** @param {Resources} all @param {string} prefix @returns {[string, any]} */
     const byPrefix = (all, prefix) => {
         const found = Object.entries(all).find(([id]) => id.startsWith(prefix))
         if (!found) throw new Error(`no resource ${prefix}* in the template`)
@@ -1366,11 +1366,11 @@ describe("alarms on the kit's warning lines, and where they alert (safeinsights/
 
     it("gives each function a log group of its own, kept three months, and filters the server's for each warning line", () => {
         const { all } = withProps()
-        for (const [fn, group] of [
+        for (const [fn, group] of /** @type {[string, string][]} */ ([
             ['Server', 'ServerLogs'],
             ['Migrator', 'MigratorLogs'],
             ['ScheduledTick', 'ScheduledTickLogs'],
-        ]) {
+        ])) {
             const [groupId, resource] = byPrefix(all, group)
             expect(resource.Type).toBe('AWS::Logs::LogGroup')
             expect(resource.Properties?.['RetentionInDays'], group).toBe(90)
@@ -1412,8 +1412,8 @@ describe("alarms on the kit's warning lines, and where they alert (safeinsights/
         expect(JSON.stringify(budget['Budget']['BudgetName'])).toContain('AWS::Region')
     })
 
-    it("counts the tick's database line over two of the tick's intervals where they are longer than 15 minutes", () => {
-        const period = (/** @type {cdk.Duration} */ every) =>
+    it("counts the tick's database line so that two ticks failing set it off, at any tick interval", () => {
+        const alarmFor = (/** @type {cdk.Duration} */ every) =>
             byPrefix(
                 synthesize({
                     appDir,
@@ -1426,11 +1426,36 @@ describe("alarms on the kit's warning lines, and where they alert (safeinsights/
                     }),
                 }).all,
                 'TickDatabaseUnavailableAlarm',
-            )[1].Properties?.['Period']
-        expect(period(cdk.Duration.minutes(5))).toBe(900)
-        expect(period(cdk.Duration.hours(1))).toBe(7200)
-        // CloudWatch's longest period for one evaluation.
-        expect(period(cdk.Duration.days(1))).toBe(86_400)
+            )[1].Properties
+        // Two attempts per tick: three lines in 15 minutes is two ticks at 7.5 minutes or less.
+        expect(alarmFor(cdk.Duration.minutes(5))).toMatchObject({ Period: 900, Threshold: 3, EvaluationPeriods: 1 })
+        // Slower: a line in each of two periods in a row, a period being the tick's interval (at least 15 minutes).
+        expect(alarmFor(cdk.Duration.minutes(10))).toMatchObject({
+            Period: 900,
+            Threshold: 1,
+            EvaluationPeriods: 2,
+            DatapointsToAlarm: 2,
+        })
+        expect(alarmFor(cdk.Duration.hours(1))).toMatchObject({ Period: 3600, Threshold: 1, EvaluationPeriods: 2 })
+        expect(alarmFor(cdk.Duration.days(1))).toMatchObject({ Period: 86_400, Threshold: 1, EvaluationPeriods: 2 })
+        // Slower than a day, CloudWatch's longest period here: any line.
+        expect(alarmFor(cdk.Duration.days(2))).toMatchObject({ Period: 86_400, Threshold: 1, EvaluationPeriods: 1 })
+    })
+
+    it('warns at synth that a topic of your own must let AWS Budgets and CloudWatch publish', () => {
+        const app = new cdk.App({ context: { 'aws:cdk:bundling-stacks': [] } })
+        const stack = new cdk.Stack(app, 'Warned')
+        new SssbApp(stack, 'Default', {
+            appDir,
+            slug,
+            params: { database: { transport: 'pg' } },
+            environment: 'Staging',
+            production: false,
+            alerts: { topic: new cdk.aws_sns.Topic(stack, 'OpsTopic') },
+        })
+        const warnings = Annotations.fromStack(stack).findWarning('*', Match.stringLikeRegexp('alerts.topic'))
+        expect(warnings).toHaveLength(1)
+        expect(JSON.stringify(warnings[0]?.entry.data)).toContain('budgets.amazonaws.com')
     })
 
     it('alarms on an inbound email outcome lost only where the app takes inbound email', () => {

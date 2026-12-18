@@ -12,14 +12,13 @@
 
 - **Logs.** `SssbApp` makes a log group for each of its functions: the server, the migrator and, with `scheduledTick`,
   the tick. Each is kept for `logRetention` (one of `aws_logs.RetentionDays`, three months when left out) and exposed
-  as `sssbApp.logGroups`. Two new stateful logical ids are in the release snapshot (`ServerLogs…`, `MigratorLogs…`),
-  hence the minor.
+  as `sssbApp.logGroups`. Their logical ids are new stateful ids in the release snapshot (`ServerLogs…`,
+  `MigratorLogs…`, `ScheduledTickLogs…`), hence the minor.
 - **Alarms on warning lines.** A metric filter on the server's group and an alarm watch each of the kit's warning lines
   (`@sssb/kit/core/log-terms`), read from your app's own kit at synth:
     - an erasure that keeps failing;
     - personal-data requests due for a day or more;
-    - the tick finding the database unavailable (three lines in 15 minutes, or in two of the tick's intervals where
-      they are longer);
+    - the tick finding the database unavailable, when two ticks in a row meet it;
     - where the app takes inbound email, an inbound email whose outcome was never recorded.
 - **Where they alert.** `alerts` (`{ emails: [...] }`, for which the construct makes a topic, or `{ topic }`, yours) is
   the action of every alarm: these, the server's errors and throttles, and the tick's errors. It is also where the
@@ -31,8 +30,8 @@
 
 - **Alerts.** Pass `alerts: { emails: ['ops@example.com'] }` (at most 10; each address confirms its subscription by
   email), or a topic: `alerts: { topic }`.
-    - The construct leaves your topic's policy as it is: let `budgets.amazonaws.com` publish in it, and, since a topic
-      policy replaces SNS's default, `cloudwatch.amazonaws.com` too.
+    - The construct leaves your topic's policy as it is, and warns at synth: let `budgets.amazonaws.com` publish in it,
+      and, since a topic policy replaces SNS's default, `cloudwatch.amazonaws.com` too.
     - Left out, nothing alerts anyone, as before.
 - **Retention.** Pass `logRetention` to keep logs other than three months.
 - **The old log groups.** After the first deploy, the groups Lambda made (`/aws/lambda/<function name>`) receive

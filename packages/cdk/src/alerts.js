@@ -21,7 +21,7 @@ const KIT_LOG_TERMS = 'core/log-terms.json'
  * - `erasureStuck`, `personalDataOverdue` and `inboundOutcomeLost` say something a person must act on: one line is enough.
  * - `tickDatabaseUnavailable` is said once or twice by a database waking from a pause (the tick's two attempts); a
  *   database that stays down says it on every tick, so three lines in 15 minutes (two ticks at the default rate) is an
- *   outage, not a wake.
+ *   outage, not a wake. A slower tick counts it otherwise (`evaluationOf`).
  * `inboundOutcomeLost` is alarmed on only where the app takes inbound email.
  */
 export const LOG_ALARMS = /** @type {const} */ ({
@@ -68,6 +68,7 @@ export function alertTarget(scope, alerts) {
     if (alerts == null) return undefined
     const given = /** @type {{ topic?: unknown, emails?: unknown }} */ (alerts)
     const topic = /** @type {{ topicArn?: unknown, addToResourcePolicy?: unknown } | undefined} */ (given.topic)
+    // `addToResourcePolicy` is never called: checking for it tells a topic from any other construct with an ARN.
     if (topic !== undefined && given.emails !== undefined) {
         throw new Error('SssbApp: alerts takes a topic or emails, not both (subscribe the addresses to your topic)')
     }
@@ -76,6 +77,12 @@ export function alertTarget(scope, alerts) {
         if (typeof topic.topicArn !== 'string' || typeof topic.addToResourcePolicy !== 'function') {
             throw new Error('SssbApp: alerts.topic must be an SNS topic')
         }
+        // The construct never changes a topic's policy it did not make (budgetSubscribers): say what the topic needs.
+        cdk.Annotations.of(scope).addWarningV2(
+            '@sssb/cdk:alertsTopicPolicy',
+            "SssbApp: alerts.topic's policy must let budgets.amazonaws.com and cloudwatch.amazonaws.com publish " +
+                '(sns:Publish), or the budget and the alarms reach nobody; SssbApp leaves the policy as it is.',
+        )
         return { topic: /** @type {cdk.aws_sns.ITopic} */ (/** @type {unknown} */ (topic)), emails: [] }
     }
     const emails = given.emails
@@ -143,12 +150,14 @@ export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail,
             metricName: name,
             metricValue: '1',
         })
+        const evaluation = evaluationOf(name, known?.threshold ?? 1, tickEvery)
         alarms[alarmId] = new aws_cloudwatch.Alarm(scope, alarmId, {
             alarmDescription: `SSSB's "${list.join(' … ')}" warning, in the server's log (@sssb/kit/core/log-terms: ${name})`,
-            metric: filter.metric({ statistic: 'Sum', period: periodOf(name, tickEvery) }),
-            threshold: known?.threshold ?? 1,
+            metric: filter.metric({ statistic: 'Sum', period: evaluation.period }),
+            threshold: evaluation.threshold,
+            evaluationPeriods: evaluation.evaluationPeriods,
+            ...(evaluation.datapointsToAlarm !== undefined && { datapointsToAlarm: evaluation.datapointsToAlarm }),
             comparisonOperator: aws_cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
-            evaluationPeriods: 1,
             treatMissingData: aws_cloudwatch.TreatMissingData.NOT_BREACHING,
         })
     }
@@ -156,18 +165,28 @@ export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail,
 }
 
 /**
- * The period a warning line is counted over: 15 minutes, but for the tick's database line, which a tick says at most
- * twice (its two attempts), so three lines must span two ticks: two of the tick's intervals where that is longer, up to
- * a day, CloudWatch's longest period for one evaluation.
+ * How a warning line's alarm counts it: over 15 minutes, at its threshold. The tick's database line is said at most
+ * twice by one tick (its two attempts), so its threshold of three lines in 15 minutes means two ticks failing only for
+ * a tick that runs every 7.5 minutes or more often. A slower tick's alarm asks instead for a line in each of two periods
+ * in a row, each period one of the tick's intervals (at least 15 minutes, at most a day, CloudWatch's longest for this):
+ * two ticks failing in a row. A tick slower than a day alarms on any line.
  * @param {string} name
+ * @param {number} threshold
  * @param {cdk.Duration | undefined} tickEvery
+ * @returns {{ period: cdk.Duration, threshold: number, evaluationPeriods: number, datapointsToAlarm?: number }}
  */
-export function periodOf(name, tickEvery) {
-    const minutes =
-        name === 'tickDatabaseUnavailable' && tickEvery !== undefined
-            ? Math.min(24 * 60, Math.max(15, 2 * tickEvery.toMinutes()))
-            : 15
-    return cdk.Duration.minutes(minutes)
+export function evaluationOf(name, threshold, tickEvery) {
+    const minutes = tickEvery?.toMinutes({ integral: false })
+    if (name !== 'tickDatabaseUnavailable' || minutes === undefined || minutes <= 7.5) {
+        return { period: cdk.Duration.minutes(15), threshold, evaluationPeriods: 1 }
+    }
+    if (minutes > 24 * 60) return { period: cdk.Duration.days(1), threshold: 1, evaluationPeriods: 1 }
+    return {
+        period: cdk.Duration.minutes(Math.max(15, Math.ceil(minutes))),
+        threshold: 1,
+        evaluationPeriods: 2,
+        datapointsToAlarm: 2,
+    }
 }
 
 /**
