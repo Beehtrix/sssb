@@ -151,8 +151,10 @@ ends as the signal asked.
   typecheck and the checks into a `lint-typecheck` job beside them (`split-lint-typecheck: true` makes that move
   alone): worth it once the unit tests are your pull requests' longest job. Its `coverage` input (true unless you set
   it) set to false runs `test:unit` rather than `test:coverage`. `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
-  `secret-scan` runs gitleaks with your `.gitleaks.toml` over a pull request's own commits, and over a push to `main`'s whole
-  history, never every branch (`.github/scripts/secret-scan-range.sh` picks the range), then `sssb check-gitleaks`
+  `secret-scan` runs gitleaks with your `.gitleaks.toml` over every commit a pull request would bring to your default
+  branch (measured from that branch, not the pull request's base, so a pull request opened into another branch and
+  retargeted later was already read in full), and over a push to `main`'s whole history, never every branch
+  (`.github/scripts/secret-scan-range.sh` picks the range), then `sssb check-gitleaks`
   (fetched from the registry at the version range your root `package.json` gives `@sssb/tools`, so no pnpm command runs
   after the scan), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
   one value and one rule, fails a `.gitleaksignore`, and proves each entry with gitleaks: the value is skipped and a
@@ -162,8 +164,9 @@ ends as the signal asked.
   its first parent (`--diff-merges=first-parent`). It does not read the paths gitleaks' default rules skip, which
   include `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `poetry.lock`, `node_modules/` at any depth,
   `.pdf`, `.svg`, `.png`, font and `.bin` files, and any path containing `gitleaks.toml` (gitleaks 8.30.1; SSSB's
-  allowlist shape cannot turn that list off), nor a UTF-16 or gzipped file, nor a value in a file name or commit
-  message. The range script and the
+  allowlist shape cannot turn that list off), nor a compressed file (gzip; a stored zip or tar is read), nor a value in
+  a file name, a commit message or an author. A UTF-16 file, which the scan cannot read as committed, is decoded and
+  read by `sssb check-gitleaks --range`. The range script and the
   workflow run as the pull request writes them, so review a change under `.github/` as you would the workflow itself:
   `CODEOWNERS` is the place to require it.
 - **The owner files**, from `--repo` and `--owner`: `CODEOWNERS`, `SECURITY.md` (your own short policy, which

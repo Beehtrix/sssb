@@ -18416,3 +18416,33 @@ upgrade red or locked people out. What was fixed, and the calls made:
 - **Filed, not fixed:** safeinsights/sssb#921 (the paged replay scan), #922 (overlapping schedule reconciles), #923
   (simulated invite acceptance and the second factor), #924 (the static demo's framework catalogs), #925 (the generated
   secret scan's run-time tools and binary findings), #926 (`check-fences --packages` and a local `coverage/`).
+
+## The secret scan reads UTF-16 files, and a pull request from the default branch (2026-12-18, `fix/secret-scan-utf16-retarget`)
+
+safeinsights/sssb#902's next items, as the maintainer chose them on 2026-12-18: "Do UTF-16 and retarget next; document
+the limits; accept the range script; trial the second pass."
+
+- **UTF-16: decoded and read, not refused.** The brief named failing the job on an added blob with a byte-order mark or
+  alternating NULs. That fails the push-to-main scan, which reads the whole history, for good once a legitimate UTF-16
+  file was ever committed (as the octopus refusal would have, on #914). So `sssb check-gitleaks <gitleaks> --range
+<range>` (`packages/tools/src/gitleaks-utf16.js`) reads the blobs git counts as binary in the range's commits
+  (`git log --raw --numstat --no-renames --diff-merges=first-parent`, the scan's own view), picks the UTF-16 ones (a
+  byte-order mark, or, with none, at least 9 in 10 of the first 1,024 bytes' high bytes NUL and at most 1 in 10 of the
+  low), decodes each, and runs one `gitleaks dir` over the decoded files with the workspace's config. A finding fails
+  the job, naming the file and commit, never the value. A UTF-16 file of non-ASCII text (mostly CJK, say) has few NULs
+  and is found only by its byte-order mark. SSSB's own history holds no binary blob at all, so the pass costs it
+  nothing. The range reaches the check through `$GITHUB_ENV` (`SCAN_RANGE`, which the range script prints as one
+  token); `--range` takes only `HEAD` or `<commit id>..<commit id>`, so it can never carry a git option.
+- **Retarget: the range is measured from the default branch.** A pull request's range was `base.sha..head.sha`.
+  Opened into a branch that holds a secret (a collaborator's own) and retargeted at the default branch later, it runs
+  no new scan (`on: pull_request` has no `edited` type), so the secret was never read before merging. The range script
+  now prints `<default branch tip>..<head>` for every pull request, the tip read from the clone's
+  `refs/remotes/origin/<DEFAULT_BRANCH>` (`github.event.repository.default_branch`, a full-depth checkout fetches every
+  branch), so the first run already reads everything the default branch lacks. Rejected: adding `edited` to the
+  trigger (every title or body edit would rerun the whole checks workflow). The cost: a pull request into an `int-*` branch now
+  reads that branch's commits not yet on `main` too, again on every run; SSSB's history scans in about 24 s whole, so
+  that is seconds.
+- **Limits written down, not closed**: a compressed file (gzip; a stored zip or tar is read), and a value in a file
+  name, a commit message or an author, which gitleaks does not read (`docs/adopting-reference.md`).
+- **The range script stays a file: accepted** by the maintainer on 2026-12-18, as the previous entry argued (the
+  workflow and the script both come from the pull request's head, so review of `.github/` is the guard).
