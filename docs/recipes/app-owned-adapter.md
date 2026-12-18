@@ -182,6 +182,13 @@ it would load the vendor in every mode and let the caller skip the fake. Two exc
 - **The fake may be imported directly** by a simulated-only surface, such as a Simulator tab's route
   behind its `isSimulated` 404, as apps import SSSB's fakes today.
 
+A personal-data hook and a job handler cannot import the registry at all, not even with `import()`: their seam modules
+(`apps/<app>/src/app-config/personal-data.ts`, `apps/<app>/src/app-config/jobs.ts`) are in the browser's graph too, so Next refuses the build (for the jobs seam, where a client component imports
+`@sssb/kit/core/jobs`) and the static demo inlines the whole server graph (safeinsights/sssb#885 measured both). They
+are handed the registry instead, as `context.app`: export what they need from the server-only seam,
+`apps/<app>/src/app-config/server.ts`, as `appContext` (`export const appContext = { edgeKv }`), and SSSB's runners pass
+it on (under the `codebuild` jobs runner, your build harness does).
+
 ## 7. The static demo
 
 The `file://` demo never runs your registry. Your static twin (`apps/<app>/src/demo-static/app.tsx`)

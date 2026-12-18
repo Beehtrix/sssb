@@ -7,6 +7,7 @@ import { NotFoundError } from '../../ports/errors'
 import type { JobNotifier, JobsPort, SubmittedJob } from '../../ports/jobs'
 import { jobCompletionToken } from '../../service-auth/job-completion'
 import { readFlags } from './analytics'
+import { appContextOrNone } from '../server-seam'
 import { personLocale, personTimeZone } from './auth'
 import { devWebhookSecret } from './service-auth'
 import { worldNow } from './clock'
@@ -291,6 +292,8 @@ export async function produceJobArtifact(
     try {
         const handler = jobHandlers[row.kind]
         if (!handler) throw new Error(`no job handler registered for kind: ${row.kind}`)
+        // The app's own services from its server-only seam, if it loads (./server-seam.ts says why it may not).
+        const app = await appContextOrNone()
         const { resultKey } = await handler(row.payload, {
             db: fakeDb,
             storage: fakeStorage,
@@ -304,6 +307,7 @@ export async function produceJobArtifact(
             jobId: row.id,
             attempt: row.attempt,
             firstJobId: row.retry_of ?? row.id,
+            ...(app === undefined ? {} : { app }),
         })
         if (!resultKey) return { error: 'handler produced no artifact' }
         return { resultKey }

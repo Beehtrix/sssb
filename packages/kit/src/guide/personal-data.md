@@ -7,8 +7,15 @@ Read this before adding a table, a column that names a person, storage objects, 
   `tables` (it names a person), `noPersonalData`, or `covers` (the app's `erase` hook takes care of it). Classify a new
   table in the change that creates it; the conformance suite's `personal-data` check fails one that is not. The module is
   bundled into client code too (`@sssb/kit/core/abilities` reads its policy, and the static demo imports it), so it
-  imports types only, and a hook loads anything with a runtime (an outside tool's client) with `await import()` inside
-  the hook.
+  imports types only, and a hook reaches anything with a runtime (the app's own ports, an outside tool's client)
+  through `context.app`: what the server-only seam, `src/app-config/server.ts`, exports as `appContext`
+  (`export const appContext = { crm }`, importing your registry there), which SSSB's runner hands every hook. Never
+  import it in the hook, not even with `await import()`: Next refuses the build (the module is in the browser's graph),
+  and the static demo inlines the whole server graph (measured at about 52 MB against a budget near 1 MB). A seam that fails to load fails the erasure's step (`app-context`) or the export's (`export.hook`), with the
+  error in the server's log, so no hook runs without it: the step is retried, an erasure that keeps failing is reported
+  as stuck, and an export is blocked after five attempts. Under Vitest your seam cannot load (your registry imports SSSB's, which imports `server-only`): give
+  the conformance suite your fakes, `conformanceSuite({ appDir, appContext: { crm: fakeCrm } })`, and a test that
+  calls a hook passes its own `app`.
 - An entry says which columns name the person (`match`: `id` or `email`), what each column of a kept row becomes
   (`erase`: `pseudonym`, which the operator can find again, for evidence; `unlinked`, a token the key and the erasure
   log alone never lead back to; `blank`; `null`), whether the rows are kept or deleted (`rows`), and what goes into the person's copy of their data
