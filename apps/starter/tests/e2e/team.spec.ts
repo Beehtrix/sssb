@@ -1,6 +1,7 @@
 import { rmSync } from 'node:fs'
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
+import { seedPeople } from '../people'
 
 /**
  * The team page's invitation, end to end: an admin invites an address, the invitation's mail link (read in the
@@ -30,7 +31,7 @@ test('an invitation sent from the team page is accepted from its mail link, into
     const invitee = `joiner-${Date.now()}@example.test`
     await page.context().clearCookies()
     await page.goto('/en/signin')
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     await page.waitForURL('**/en/dashboard')
 
     await page.goto('/en/org')

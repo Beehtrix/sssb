@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
 import { noteSessionOrg } from '@sssb/kit/testing/session-org'
+import { tenants } from '@/seed'
 import { GET, POST } from './route'
 
 // Real authorize (pure abilities) runs — only the adapters and data modules are faked. Low-entropy
@@ -25,7 +26,7 @@ function user(overrides: Partial<AuthUser> = {}): AuthUser {
         emailVerified: true,
         role: 'member',
         locale: 'en',
-        tenantSlug: 'northwind',
+        tenantSlug: tenants[0]!.slug,
         orgSlug: 'frontline',
         restricted: false,
         ...overrides,
@@ -47,12 +48,12 @@ function post(body: string): Promise<Response> {
 beforeEach(() => {
     for (const fn of Object.values(h)) fn.mockReset()
     h.requireUser.mockResolvedValue(user())
-    h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
+    h.tenantIdForSlug.mockResolvedValue('tenant-1')
     h.orgIdForSlug.mockResolvedValue('org-frontline')
     // The mocked lookups read no row, so the test tells the kit which row the session's org is.
     noteSessionOrg({
-        tenantSlug: 'northwind',
-        tenantId: 'tenant-northwind',
+        tenantSlug: tenants[0]!.slug,
+        tenantId: 'tenant-1',
         orgSlug: 'frontline',
         orgId: 'org-frontline',
     })
@@ -67,7 +68,7 @@ describe('GET /api/items (list)', () => {
 
         expect(response.status).toBe(200)
         expect(await response.json()).toEqual({ items: [{ id: 'item-1', title: 'First' }], nextCursor: null })
-        expect(h.listItems).toHaveBeenCalledWith(expect.anything(), 'tenant-northwind', 'org-frontline', {
+        expect(h.listItems).toHaveBeenCalledWith(expect.anything(), 'tenant-1', 'org-frontline', {
             after: null,
             limit: expect.any(Number),
         })

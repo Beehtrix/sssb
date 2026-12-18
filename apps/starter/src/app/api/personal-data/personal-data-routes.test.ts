@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
 import { noteSessionOrg } from '@sssb/kit/testing/session-org'
+import { tenants } from '@/seed'
 import { GET as getView } from './route'
 import { POST as postErase } from './erase/route'
 import { POST as postExport } from './export/route'
@@ -39,7 +40,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({
     erasureLog: null,
     isSimulated: false,
 }))
-vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: async () => 'tenant-northwind' }))
+vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: async () => 'tenant-1' }))
 vi.mock('@sssb/kit/db/org-lookup', () => ({
     orgIdForSlug: async (_db: unknown, _tenantId: string, slug: string) =>
         ({ frontline: 'org-frontline', ops: 'org-ops' })[slug] ?? null,
@@ -65,7 +66,7 @@ const user: AuthUser = {
     emailVerified: true,
     role: 'member',
     locale: 'en',
-    tenantSlug: 'northwind',
+    tenantSlug: tenants[0]!.slug,
     orgSlug: 'frontline',
     restricted: false,
 }
@@ -88,12 +89,12 @@ const row = (kind: 'erase' | 'export', subjectUserId = user.id) => ({
 // The mocked lookups read no row, so the test tells the kit which row the session's org is.
 beforeEach(() => {
     noteSessionOrg({
-        tenantSlug: 'northwind',
-        tenantId: 'tenant-northwind',
+        tenantSlug: tenants[0]!.slug,
+        tenantId: 'tenant-1',
         orgSlug: 'frontline',
         orgId: 'org-frontline',
     })
-    noteSessionOrg({ tenantSlug: 'northwind', tenantId: 'tenant-northwind', orgSlug: 'ops', orgId: 'org-ops' })
+    noteSessionOrg({ tenantSlug: tenants[0]!.slug, tenantId: 'tenant-1', orgSlug: 'ops', orgId: 'org-ops' })
     for (const fn of Object.values(h)) fn.mockReset()
     h.requireUser.mockResolvedValue(user)
     h.listPersonalDataRequestsOfPerson.mockResolvedValue([])

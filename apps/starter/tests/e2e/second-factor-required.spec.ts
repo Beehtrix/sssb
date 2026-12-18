@@ -4,6 +4,7 @@ import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
 import { TOTP_PERIOD_SECONDS, totpCode } from '@sssb/kit/testing/e2e'
 import { APP_SLUG } from '../../config/app'
+import { seedPeople } from '../people'
 
 /**
  * A server that requires a second factor of every session (the `second-factor-required` project's own, with
@@ -11,7 +12,7 @@ import { APP_SLUG } from '../../config/app'
  * set up an authenticator app, give its next code on the same page, and continue where they were going without signing
  * in again.
  */
-const PERSON = 'person-owner'
+const PERSON = seedPeople.teamAdmin.id
 
 /**
  * Makes the browser's session `minutes` older, as if it had passed its second factor that long ago: the simulated

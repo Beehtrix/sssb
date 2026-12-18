@@ -17,7 +17,9 @@ import type { SeedAgreement, SeedJobSchedule, SeedOrg, SeedPerson, SeedTenant } 
  *
  * This content came with the generated app, and every sign-in picker lists all of it. Replace it with
  * your own world rather than adding yours beside it (SSSB's adoption guide says what else the generated
- * app still shows).
+ * app still shows). The tests name these people only through `tests/people.ts`, which `src/seed/people.test.ts` holds to
+ * this file. The frame takes a tenant's display name from `tenants` below (`findTenant`), so a tenant the app serves
+ * must be listed here to be named.
  */
 
 export type {
