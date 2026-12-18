@@ -136,7 +136,7 @@ export const erasureLog: ErasureLogDeps | null =
     storageInUse === null ? null : { storage: storageInUse, key: real ? real.erasureLogKey : devErasureLogKey }
 if (real && storageInUse === null) {
     console.warn(
-        'SSSB: storage is `none`, so no erasure log is kept: an erasure is not replayed after a database restore (ADR-0016)',
+        "SSSB: storage is `none`, so no erasure log is kept: an erasure is not replayed after a database restore (SSSB's guide, topic `personal-data`)",
     )
 }
 export const llm: LlmPort = real?.llm ?? fakeLlm

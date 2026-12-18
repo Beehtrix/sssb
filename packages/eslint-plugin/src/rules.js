@@ -87,7 +87,7 @@ const vendorStatic = withAppVendors((group) =>
 
 const vendorDeclarationlessRule =
     "Vendor SDKs live only in packages/kit/src/adapters/ (SSSB's ports) or apps/<app>/src/adapters/real/ " +
-    '(a port the app owns) — code against the port instead (docs/recipes/app-owned-adapter.md).'
+    "(a port the app owns) — code against the port instead (SSSB's guide, topic `vendors-and-environment`)."
 const vendorDynamic = withAppVendors((group) =>
     declarationlessImportBan({
         description: 'Vendor SDKs are not imported dynamically outside an adapters directory.',
@@ -160,9 +160,18 @@ const reactJsxNoLiteralsCreate = reactJsxNoLiterals.create
 const jsxLiterals = {
     meta: {
         type: 'problem',
-        docs: { description: 'UI code holds no hard-coded strings: all copy goes through next-intl (ADR-0008).' },
+        docs: {
+            description:
+                "UI code holds no hard-coded strings: all copy goes through next-intl (SSSB's guide, topic `ui`).",
+        },
         schema: [],
-        messages: reactJsxNoLiterals.meta.messages,
+        // react's own messages, each ended with the fix and where the rule is written, since an app's agent reads them.
+        messages: Object.fromEntries(
+            Object.entries(reactJsxNoLiterals.meta.messages ?? {}).map(([id, message]) => [
+                id,
+                `${message}. Put the copy in the app's catalog and render it with next-intl's t() (SSSB's guide, topic \`ui\`).`,
+            ]),
+        ),
     },
     create(context) {
         // Every other property (report, sourceCode, filename, …) is the real context's, through the prototype.
@@ -226,7 +235,7 @@ const directMkdtemp = {
                 'makeTestTmpDirAsync() from @sssb/tools/testing/tmp-dir (in the framework, makeTestTmpDir() from ' +
                 'packages/kit/src/testing/tmp-dir.ts), which removes the directory when the test file finishes — ' +
                 'or, in a Playwright spec, testInfo.outputPath(), which Playwright ' +
-                'clears at the start of every run.',
+                "clears at the start of every run (SSSB's guide, topic `tests-and-dev-loop`).",
         },
     },
     create(context) {
@@ -433,7 +442,7 @@ const publicSurface = {
                 "`{{specifier}}` is not part of SSSB's public surface — it is an internal of packages/kit, " +
                 'reachable only by relative import inside the package. Import a published subpath ' +
                 '(packages/kit/package.json `exports`) instead, or promote this module by adding it there ' +
-                'if it is genuinely part of the contract (ADR-0012).',
+                'if it is genuinely part of the contract (SSSB\'s guide, "The seam").',
         },
     },
     create(context) {
@@ -737,10 +746,10 @@ const pathIntoKit = {
         messages: {
             kit:
                 '`{{specifier}}` is a path into @sssb/kit ({{landing}}), past its exports map. Import `@sssb/kit` by ' +
-                'a published subpath (its package.json `exports`) instead.',
+                'a published subpath (its package.json `exports`) instead (SSSB\'s guide, "The seam").',
             nodeModules:
                 '`{{specifier}}` is a path through node_modules. Import a package by its name, and `@sssb/kit` by a ' +
-                'published subpath (its package.json `exports`).',
+                'published subpath (its package.json `exports`) instead (SSSB\'s guide, "The seam").',
         },
     },
     create(context) {
@@ -1019,27 +1028,30 @@ const unfencedImport = {
         messages: {
             unfencedMember:
                 '`{{specifier}}` loads {{landing}}, which no fence holds: {{why}}. What it does would reach this module ' +
-                'unchecked: load code the fences hold instead (another workspace package, or a module of your own).',
+                "unchecked: load code the fences hold instead (another workspace package, or a module of your own) (SSSB's guide, topic `vendors-and-environment`).",
             unresolvedAlias:
                 "`{{specifier}}`: this package's tsconfig `paths` do not map `@/*`, so `@/` is no alias of the package's " +
                 "own, and a bundler would read it through an app's `paths`, landing where no fence can see. Map `@/*` " +
-                "in the package's tsconfig, or import by a relative path.",
+                "in the package's tsconfig, or import by a relative path (SSSB's guide, topic `vendors-and-environment`).",
             outsidePackage:
                 '`{{specifier}}` loads {{landing}}, code beside this workspace package. The fences hold in the ' +
                 "package and in each app's src/ and config/, not beside them, so what it does reaches this module " +
-                'unchecked. Move it into the package, or into a package of its own and import that by its name.',
+                'unchecked. Move it into the package, or into a package of its own and import that by its name' +
+                " (SSSB's guide, topic `vendors-and-environment`).",
             outside:
                 "`{{specifier}}` loads {{landing}}, code outside the app's src/ and config/. The app's fences (the raw " +
                 "db handle, process.env, the request's own origin, vendor SDKs and SSSB's real adapters) do not hold " +
-                'there, so what it does reaches this module unchecked. Move it under src/ (or config/).',
+                'there, so what it does reaches this module unchecked. Move it under src/ (or config/)' +
+                " (SSSB's guide, topic `vendors-and-environment`).",
             dynamic:
                 '`{{specifier}}` loads a module chosen when it runs, which no fence can judge. A module in src/ or ' +
                 'config/ loads code only by a specifier written out in full; one chosen at run time may load only ' +
-                "data files (a template of a catalog's `.json` names).",
+                "data files (a template of a catalog's `.json` names) (SSSB's guide, topic `vendors-and-environment`).",
             relay:
                 '`{{specifier}}` loads {{landing}}, a test, a story, an instrumentation hook or a package tool config, which the fences ' +
                 'exempt: what it does reaches ' +
-                'this module unchecked. Move what this module needs into a module of its own.',
+                'this module unchecked. Move what this module needs into a module of its own' +
+                " (SSSB's guide, topic `vendors-and-environment`).",
         },
     },
     create(context) {

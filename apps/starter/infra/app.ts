@@ -6,7 +6,7 @@ import { params } from '../config/params'
 import { addTags, TAGS } from './lib/tags'
 
 /**
- * This app's deployment (ADR-0014, D8): one stack holding SSSB's `SssbApp` construct, built from this app's
+ * This app's deployment: one stack holding SSSB's `SssbApp` construct, built from this app's
  * own directory and `config/params.ts`. Environment-agnostic until cutover (`cloud-accounts`) fills
  * config/params.ts — no account/region is bound, so `pnpm synth` runs offline with zero credentials.
  *
@@ -27,12 +27,12 @@ if (!environment || !ENVIRONMENTS.includes(environment)) {
 const stackId = `${APP_SLUG.charAt(0).toUpperCase()}${APP_SLUG.slice(1)}AppStack`
 
 const stack = new cdk.Stack(app, stackId, {
-    description: `${APP_SLUG} application stack (Next standalone on Lambda via Web Adapter, ADR-0001)`,
+    description: `${APP_SLUG} application stack (Next standalone on Lambda via Web Adapter)`,
 })
 addTags(stack, { ...TAGS, Environment: environment })
 
 // The id `Default` is left out of every logical id under it, so the resources keep the ids they had when
-// they were this stack's own children (before ADR-0014's P9) and a deployed stack updates in place. A second
+// they were this stack's own children (before SSSB moved them into `SssbApp`) and a deployed stack updates in place. A second
 // SssbApp in the same stack needs an id of its own.
 new SssbApp(stack, 'Default', {
     appDir: path.join(__dirname, '..'),

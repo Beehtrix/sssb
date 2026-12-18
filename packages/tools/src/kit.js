@@ -155,7 +155,7 @@ export function assertAppsKitFile(appDir, file) {
         throw new UsageError(
             `sssb: ${real} is not part of the ${KIT} that ${path.resolve(appDir)} resolves (${kitDir}). ` +
                 'A tool reached the framework some other way than from the app, so it may be running on another ' +
-                "app's instance and seam (ADR-0014, rule 4).",
+                "app's instance and seam.",
         )
     }
     return real

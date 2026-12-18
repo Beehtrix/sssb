@@ -18,7 +18,7 @@
         },
         {
             "id": "auth-erasure",
-            "what": "The auth port's personal-data methods against a real Clerk instance (ADR-0016)"
+            "what": "The auth port's personal-data methods against a real Clerk instance (SSSB's guide, topic `personal-data`)"
         },
         {
             "id": "auth-team",
@@ -26,11 +26,11 @@
         },
         {
             "id": "erasure-log-key",
-            "what": "The erasure log's HMAC key, `ERASURE_LOG_KEY` (ADR-0016 decision 7), wherever the app uses storage"
+            "what": "The erasure log's HMAC key, `ERASURE_LOG_KEY` (SSSB's guide, topic `personal-data`), wherever the app uses storage"
         },
         {
             "id": "erasure-restore-drill",
-            "what": "A database restore followed by the replay of the erasure log (ADR-0016 decision 7)"
+            "what": "A database restore followed by the replay of the erasure log (SSSB's guide, topic `personal-data`)"
         },
         {
             "id": "auth-prod",

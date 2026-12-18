@@ -443,11 +443,11 @@ describe('sssb guide', () => {
         expect(sssb(appDir, ['guide', '--check']).status).toBe(1)
     })
 
-    it('exits 1, pointing at P7, when the installed kit ships no guide', () => {
+    it('exits 1, saying to upgrade the kit, when the installed kit ships no guide', () => {
         const { appDir } = withKit('guide-absent', undefined)
         const result = sssb(appDir, ['guide'])
         expect(result.status).toBe(1)
-        expect(result.stderr).toContain('P7')
+        expect(result.stderr).toContain('upgrade @sssb/kit to a release that ships it')
     })
 
     // The real thing: the starter's installed @sssb/kit publishes `./guide.md` (ADR-0014 P7), so the command finds it

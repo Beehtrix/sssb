@@ -18260,3 +18260,42 @@ wanted a notice "in the app" copied about 60 lines from the showcase, rewriting 
   (`tests/tooling/remove-items.test.ts`).
 - **Changesets:** two, one per section. The handlers and the hook are Kind `seam` (an `exports` addition), Action
   `optional`; the starter's bell is Kind `scaffold`, Action `optional`, with the three steps an existing app takes.
+
+## What an app's agent reads cites SSSB's guide, never what a workspace lacks (2026-12-18, `fix/starter-adr-citations`)
+
+safeinsights/sssb#861: an adoption probe found the generated app citing ADRs 38 times and an "ADR-0002 spike", and the
+fence messages ending in "(ADR-0004)" and the like. A workspace has no ADRs and no spikes, so an agent following
+either got nowhere.
+
+- **The pointer is the guide's topic or core section**, written ``(SSSB's guide, topic `data`)`` or
+  `(SSSB's guide, "The seam")`. Every workspace carries the guide: the core in `.claude/sssb-guide.md`, which its
+  `CLAUDE.md` imports and an agent therefore always has, and whose table names the topic files in
+  `.claude/sssb-guide/`. A file path would be wrong in this repository, where the guide is `@sssb/kit`'s source, and a
+  topic's name is the same in both.
+- **A citation was dropped, not replaced, where it said nothing the comment did not**: "the seam side of
+  `@sssb/kit/…`, ADR-0012" already names a module that resolves. Where it carried a rule (tenant isolation, a
+  router-agnostic screen, the theme, personal data), it names the topic that holds that rule.
+- **The messages went further than ADRs**: they also cited SSSB's `CLAUDE.md`, `CONTRIBUTING.md` and
+  `docs/recipes/app-owned-adapter.md`, none of which a workspace has, and all of them now cite the guide's
+  `vendors-and-environment` topic. The pointer ends each message, `sssb/no-unfenced-import`'s six included. `sssb/no-jsx-literals`, which repeats
+  eslint-plugin-react's message, extends it with the fix and its topic.
+- **Held by three tests, each seen red with one citation put back**. `tests/lint/messages-cite-the-guide.test.ts` lints the
+  fence probes `sssb check-fences` runs through an app's config. It fails a finding that cites an ADR, a spike, SSSB's
+  `CLAUDE.md`, its `CONTRIBUTING.md` or a doc under its `docs/`, and one whose guide pointer is missing, is not at its end, or names a topic or
+  section the guide lacks. It lints at the starter's own path, since `sssb/no-unfenced-import` fires only in a real
+  app, fails a probe whose rules did not all fire, and also reads every message of every rule the app and package
+  presets turn on, which covers what no probe provokes, and every message `patterns.js` exports but the framework
+  fence's. `remove-items.test.ts` fails a citation among the lines its
+  patches add to an app (a first regeneration had written one back). `create-generate.test.ts` fails any file of a generated workspace that cites an ADR or a
+  spike, which also caught three cutover rows (`packages/kit/src/cutover/rows.json`).
+- **Beyond the lint messages, the other output an app's agent reads** cited ADRs too: `sssb doctor`, `sssb pin`,
+  `sssb guide` and the kit resolver's error, the authorization check's hint (`NON_SESSION_HINT`) and a gate's reason,
+  the RLS coverage check's reason, and the server's warning when storage is `none`. Each cites the guide's topic, or
+  nothing where the sentence stands on its own. A review's sweep of the shipped packages found more of the same class
+  left: `sssb remove-items`' refusal names a doc under SSSB's `docs/`, two of the kit's READMEs, three packages'
+  `description` fields and two comments cite SSSB-only documents. They are filed as safeinsights/sssb#915.
+- **Left as they were:** the messages of fences that hold only in SSSB's own packages (the framework fence, the kit's
+  edge), whose readers have the ADRs, and SSSB's code comments.
+- `sssb remove-items`' patches were regenerated as their header says: `sssb remove-items` was run on copies of the
+  starter before the edit, the same edits were replayed on both trees, and the patches were rebuilt from them. Run on
+  the unedited trees, the same steps reproduced both patches byte for byte.
