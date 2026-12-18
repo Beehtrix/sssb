@@ -989,7 +989,7 @@ the conformance suite's `job-schedules` check fails an app kind the seed alone s
     - **A time of day.** `schedule: Schedule.cron({ hour: '3', minute: '0' })` (UTC) runs it there instead of on a
       rate, and only then takes `retries` (1 or 2): Lambda tries a failed tick again a minute and then two minutes
       later. A daily tick that fails loses a day's work, while on a rate the next tick covers a failed one and a retry
-      would overlap it.
+      would overlap it. A cron that fires every few minutes is a rate in effect: give it no retries.
     - **More rules.** `extraSchedules` runs the same tick on schedules of its own: a follow-up a few minutes after a
       long daily job, so the personal-data work that job's tick had no time for runs soon (safeinsights/sssb#475,
       #486). Ticks that overlap both run every drain (safeinsights/sssb#922), so space them further apart than a tick

@@ -29,9 +29,18 @@ job meanwhile (D4).
     - `code` is a Lambda `Code`; `staticAssets` are deployment sources copied into the assets bucket at their own keys,
       never pruned, so a page loaded before a deploy still finds its scripts.
     - One deploy then updates the Migrator and the server together, while the runbook runs the Migrator before the
-      code update, which is the traffic shift. So with `serverCode` a CDK trigger runs the Migrator before the server's
-      update, whenever the Migrator's published version changed (its code: the migrations it carries), and a failed
-      migration fails the deploy.
+      code update, which is the traffic shift. So with `serverCode` a custom resource of the construct's own
+      (`packages/cdk/src/assets/migrate-before-server`) runs the Migrator before the server's update, whenever the
+      Migrator's published version changed (its code: the migrations it carries), and a failed migration fails the
+      deploy.
+    - **The custom resource, rather than CDK's `triggers.Trigger`** (round 1 of the branch's review). A rollback is an
+      update back to the old version, and the Trigger runs it. The older bundle then refuses the database it left ahead
+      of it, and the stack sticks in UPDATE_ROLLBACK_FAILED. The construct's handler runs nothing on an update to a
+      lower version, nor on a delete.
+    - **It waits for the whole cluster, writer included.** On a first deploy the cluster is complete before its
+      writer exists.
+    - **The server's function waits for it and for the static files.** The dependency is on the function alone: its
+      security group is one the cluster admits, and a dependency there is a cycle.
     - Rejected: leaving migration order to the adopter, which would make the prop's default path ship code before its
       schema.
     - ADR-0001 has an addendum.

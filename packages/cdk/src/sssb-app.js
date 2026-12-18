@@ -23,7 +23,7 @@ import { distributionOptions, serverCodeOf } from './distribution-options.js'
 import { alertOn, alertTarget, budgetSubscribers, kitLogTerms, logRetentionOf, logTermAlarms } from './alerts.js'
 
 const { aws_budgets, aws_cloudfront, aws_cloudfront_origins, aws_cloudwatch, aws_ec2, aws_lambda, aws_logs } = cdk
-const { aws_lambda_nodejs, aws_rds, aws_s3, aws_s3_deployment, aws_secretsmanager } = cdk
+const { aws_lambda_nodejs, aws_rds, aws_s3, aws_s3_deployment, aws_secretsmanager, custom_resources } = cdk
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
@@ -733,6 +733,8 @@ export class SssbApp extends Construct {
             },
         })
         grantDatabase(server)
+        /** The server's function resource, for what its code must wait on (`serverCode`, below). */
+        const serverFunction = /** @type {cdk.CfnResource} */ (server.node.defaultChild)
         storageBucket?.grantReadWrite(server)
         erasureLogKey?.grantRead(server)
 
@@ -786,15 +788,34 @@ export class SssbApp extends Construct {
         grantDatabase(migrator)
         // Where the stack ships the server's code (`serverCode`), one deploy updates the server and the Migrator
         // together, and the server's update is the traffic shift (docs/runbooks/deploy.md, which runs the Migrator
-        // first). So a trigger runs the Migrator in the deploy, before the server's code changes, and fails the deploy
-        // when it fails. It runs when the Migrator's code changed, which is when there are migrations it has not run:
-        // the bundle carries them.
+        // first). So a custom resource runs the Migrator in the deploy, before the server's code changes, and fails the
+        // deploy when it fails (assets/migrate-before-server). It names the Migrator's published version, so it runs
+        // whenever the Migrator's code changed, which is when the bundle carries migrations not yet run. It waits for
+        // the whole cluster, writer included: on a first deploy the cluster is complete before its writer exists. A
+        // rollback to an older version runs nothing, since that bundle would refuse the database it left ahead of it.
         if (serverCode) {
-            new cdk.triggers.Trigger(this, 'MigrateBeforeServer', {
-                handler: migrator,
-                executeBefore: [server],
-                timeout: cdk.Duration.minutes(5),
+            const migrateHandler = new aws_lambda.Function(this, 'MigrateBeforeServerHandler', {
+                description: `${slug}: runs the Migrator before the server's new code, in a deploy that ships it`,
+                runtime: aws_lambda.Runtime.NODEJS_22_X,
+                architecture: aws_lambda.Architecture.ARM_64,
+                code: aws_lambda.Code.fromAsset(path.join(HERE, 'assets/migrate-before-server')),
+                handler: 'index.onEvent',
+                memorySize: 256,
+                // The Migrator's 5 minutes, and the invoke around it.
+                timeout: cdk.Duration.minutes(7),
             })
+            migrator.grantInvoke(migrateHandler)
+            const provider = new custom_resources.Provider(this, 'MigrateBeforeServerProvider', {
+                onEventHandler: migrateHandler,
+            })
+            const migrate = new cdk.CustomResource(this, 'MigrateBeforeServer', {
+                serviceToken: provider.serviceToken,
+                resourceType: 'Custom::SssbMigrateBeforeServer',
+                properties: { HandlerArn: migrator.currentVersion.functionArn },
+            })
+            migrate.node.addDependency(db)
+            // The function itself, not its security group: the cluster admits that group, and waits on nothing here.
+            serverFunction.node.addDependency(migrate)
         }
 
         // ---- the request body's hash (Lambda@Edge) ------------------------------------------
@@ -967,12 +988,16 @@ export class SssbApp extends Construct {
 
         // The server's static files, where the stack ships the code (`serverCode.staticAssets`): copied into the assets
         // bucket at their own keys, never pruned, so a page a browser loaded before a deploy still finds its scripts.
+        // The server waits for them: its new pages name the new files.
         if (serverCode?.staticAssets) {
-            new aws_s3_deployment.BucketDeployment(this, 'StaticAssets', {
+            const staticAssets = new aws_s3_deployment.BucketDeployment(this, 'StaticAssets', {
                 sources: [...serverCode.staticAssets],
                 destinationBucket: assetsBucket,
                 prune: false,
+                // A Next build's static files run to thousands; 128 MB, the default, is short of what the copy needs.
+                memoryLimit: 512,
             })
+            serverFunction.node.addDependency(staticAssets)
         }
 
         // ---- scheduled-work tick (cutover `scheduled-tick`) ------------------------------

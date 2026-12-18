@@ -20,9 +20,11 @@
   requires TLS 1.2 or later (`TLSv1.2_2021`), by SNI. A certificate known to be in another region fails synth.
 - **`webAclArn`.** A WAFv2 web ACL of CloudFront scope on the distribution.
 - **`serverCode: { code, staticAssets? }`.** The stack ships the server's code in place of the placeholder, and copies
-  the static files into the assets bucket, never pruning. With it, a trigger runs the Migrator in the deploy before
-  the server's new code goes live, whenever the Migrator's code changed, and fails the deploy when it fails. Left
-  out, the placeholder stays, and the pipeline ships the code with `update-function-code` as before.
+  the static files into the assets bucket, never pruning. With it, the stack runs the Migrator in the deploy before
+  the server's new code goes live, whenever the Migrator's code changed. It fails the deploy when migrating fails,
+  and runs nothing on a rollback. Left out, the placeholder stays, and the pipeline ships the code with
+  `update-function-code` as before. Never take it out of a deployed stack: the placeholder would replace the live
+  code.
 - **Not a prop: the server's timeout.** The tick's windows are written for 30 seconds and do not yet follow another
   (safeinsights/sssb#951).
 

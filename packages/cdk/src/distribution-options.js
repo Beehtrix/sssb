@@ -4,25 +4,23 @@ import * as cdk from 'aws-cdk-lib'
 const { aws_cloudfront } = cdk
 
 /** A host name CloudFront takes as an alternate domain name: labels of letters, digits and dashes, or a leading `*.`. */
-const HOST_NAME = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$/i
+const HOST_NAME = /^(\*\.)?([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+([a-z]{2,63}|xn--[a-z0-9-]{1,59})$/i
 
 /** A WAF web ACL CloudFront can use: WAFv2, global scope, which lives in us-east-1. */
 const GLOBAL_WEB_ACL_ARN = /^arn:aws[a-z-]*:wafv2:us-east-1:\d{12}:global\/webacl\/[^/]+\/[^/]+$/
 
 /**
- * The region an ACM certificate lives in, read from its ARN, or from its stack when the ARN is a token (a `Certificate`
- * made in the template): `undefined` when neither says.
+ * The region an ACM certificate lives in, read from its ARN, or, when the ARN is a token, from its stack where the
+ * certificate is made in that stack (a `Certificate`, whose resource is its own): `undefined` when neither says. An
+ * imported certificate's token ARN (a parameter, an SSM value) says nothing of its region, whatever its stack's.
  * @param {cdk.aws_certificatemanager.ICertificate} certificate
  */
 function certificateRegion(certificate) {
     const arn = certificate.certificateArn
     if (!cdk.Token.isUnresolved(arn)) return arn.split(':')[3]
-    try {
-        const region = cdk.Stack.of(certificate).region
-        return cdk.Token.isUnresolved(region) ? undefined : region
-    } catch {
-        return undefined
-    }
+    if (!(certificate.node?.defaultChild instanceof cdk.aws_certificatemanager.CfnCertificate)) return undefined
+    const region = cdk.Stack.of(certificate).region
+    return cdk.Token.isUnresolved(region) ? undefined : region
 }
 
 /**

@@ -1701,18 +1701,45 @@ describe("the distribution's domain and web ACL, and the server's code (safeinsi
         expect(deployments).toHaveLength(1)
         expect(deployments[0]?.Properties?.['Prune']).toBe(false)
         expect(JSON.stringify(deployments[0]?.Properties?.['DestinationBucketName'])).toContain('AssetsBucket')
-        // The Migrator runs in the deploy, before the server's new code goes live.
-        const [triggerId, trigger] = /** @type {[string, any]} */ (
-            Object.entries(all).find(([, r]) => r.Type === 'Custom::Trigger')
+        // The Migrator runs in the deploy, before the server's new code goes live, after the cluster's writer exists.
+        const [migrateId, migrate] = /** @type {[string, any]} */ (
+            Object.entries(all).find(([, r]) => r.Type === 'Custom::SssbMigrateBeforeServer')
         )
-        // The Migrator's published version, which changes with its code: what the trigger runs, and when.
-        expect(JSON.stringify(trigger.Properties['HandlerArn'])).toContain('MigratorCurrentVersion')
-        expect(/** @type {any} */ (all[server.id])?.DependsOn).toContain(triggerId)
+        // The Migrator's published version, which changes with its code: what the step runs, and when.
+        expect(JSON.stringify(migrate.Properties['HandlerArn'])).toContain('MigratorCurrentVersion')
+        const serverDependsOn = /** @type {any} */ (all[server.id])?.DependsOn ?? []
+        expect(serverDependsOn).toContain(migrateId)
+        const writerId = Object.keys(all).find((id) => all[id]?.Type === 'AWS::RDS::DBInstance')
+        expect(migrate.DependsOn).toContain(writerId)
+        // And the static files are in the bucket before it.
+        const deploymentId = Object.keys(all).find((id) => all[id]?.Type === 'Custom::CDKBucketDeployment')
+        expect(serverDependsOn).toContain(deploymentId)
     })
 
-    it('runs no migration trigger where the deploy pipeline ships the code', () => {
+    it('runs no migration step where the deploy pipeline ships the code', () => {
         const all = withProps(() => ({}))
-        expect(Object.values(all).filter((r) => r.Type === 'Custom::Trigger')).toEqual([])
+        expect(Object.values(all).filter((r) => r.Type === 'Custom::SssbMigrateBeforeServer')).toEqual([])
+    })
+
+    it('takes a certificate imported by a token ARN in a stack of another region, which says nothing of its own', () => {
+        const all = synthesize({
+            appDir,
+            slug,
+            transport: 'pg',
+            bundle: false,
+            region: 'eu-west-1',
+            extra: (stack) => ({
+                domain: {
+                    names: ['app.example.com'],
+                    certificate: cdk.aws_certificatemanager.Certificate.fromCertificateArn(
+                        stack,
+                        'Certificate',
+                        new cdk.CfnParameter(stack, 'CertificateArn').valueAsString,
+                    ),
+                },
+            }),
+        }).all
+        expect(config(all).ViewerCertificate.MinimumProtocolVersion).toBe('TLSv1.2_2021')
     })
 
     it('refuses server code that is no Lambda code, and static files that are no deployment source', () => {

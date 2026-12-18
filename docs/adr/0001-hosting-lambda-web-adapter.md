@@ -199,8 +199,9 @@ hatches over the construct's ids. The maintainer accepted an optional prop for i
   pruning them. The placeholder stays the default, so a deployment that ships the code with its pipeline sees no
   change.
 - With it, one deploy updates the Migrator and the server together, and the server's update is the traffic shift. So
-  the construct runs the Migrator in the deploy, with a trigger, before the server's code changes, whenever the
-  Migrator's code changed (which is when it carries migrations not yet run), and fails the deploy when migrating fails.
+  the construct runs the Migrator in the deploy, with a custom resource, before the server's code changes, whenever
+  the Migrator's code changed (which is when it carries migrations not yet run), and fails the deploy when migrating
+  fails. A rollback runs nothing, since the older Migrator would refuse a database already past it.
   The runbook's order, migrations before traffic, holds on both paths.
 - A stack that ships its code must not also have it shipped with `update-function-code`: its next deploy puts its own
   code back (`docs/runbooks/deploy.md`).

@@ -30,9 +30,18 @@ sequence below ships it with `update-function-code`:
 - `staticAssets` are sources copied into the assets bucket at their own keys (a directory holding `_next/static/...`
   and `assets/...`), never pruned.
 
-A deploy is then `cdk deploy` alone. The stack runs the Migrator before the server's new code goes live (a trigger,
-whenever the Migrator's code changed), and fails the deploy when it fails. Never also run steps 2 to 4 on such a
-stack: its next deploy would put its own code back.
+A deploy is then `cdk deploy` alone:
+
+- **Migrations first.** The stack runs the Migrator before the server's new code goes live, whenever the Migrator's
+  code changed, and fails the deploy when it fails. It runs after the cluster's writer exists.
+- **Rollbacks.** A rollback runs nothing: the older Migrator would refuse a database already migrated past it.
+- **Static files.** They are in the bucket before the code that names them.
+
+Two cautions:
+
+- Never also run steps 2 to 4 on such a stack: its next deploy would put its own code back.
+- Never take `serverCode` out of a deployed stack's props: the server's code would go back to the placeholder, and
+  every request would fail until the pipeline shipped the code again.
 
 ## Deploy sequence
 
