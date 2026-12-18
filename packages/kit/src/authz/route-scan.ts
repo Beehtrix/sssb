@@ -4386,6 +4386,10 @@ const PAGE_IMPORTS: Readonly<Record<string, readonly string[]>> = {
     '@sssb/kit/theme': ['getTenantTheme'],
     // The attributes Mantine's document shell spreads on <html>: constants.
     '@mantine/core': ['mantineHtmlProps'],
+    // The request's Content-Security-Policy nonce, for the locale layout's own scripts (safeinsights/sssb#453): one
+    // request header the app's proxy set, checked to be a nonce, and nothing else of the request (decision record
+    // `docs/decisions/2026-12-18-csp-nonce.md`).
+    '@sssb/kit/server-lib/csp-nonce': ['cspNonce'],
 }
 
 /** How a page may use an allowed member: call it (`auth.getCurrentUser()`), or read it (`routing.locales`). */
