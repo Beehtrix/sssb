@@ -17445,3 +17445,28 @@ to fail stopped the rest, and a session fixed one failure, ran `verify` again, a
   and consume apply. Both were seen red with the flag put back.
 - **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
   that did not run, or a check that ends `SIGTERM`, as unknown, not passed.
+
+## The workspace-coder and e-sign recipes put their ports in the app (2026-12-18, `docs/recipes-app-owned-ports`)
+
+safeinsights/sssb#130: both recipes predated app-owned ports and placed port, fake and real adapter under
+`packages/kit/src/`, which an adopter's workspace installs and cannot change. Each was run through the rule in
+`plugins/sssb/commands/new-port.md`, and both ports are the app's.
+
+- **Workspace (Coder)**: it fails both vendor tests and only the app calls it, so the recipe now writes the five files
+  `docs/recipes/app-owned-adapter.md` lays out, under `apps/<app>/src/`, with its variables in the app's own
+  `real/index.ts`. The fake keeps its state in memory (or the app's tables), never under `.data/`, which an app cannot
+  reach (safeinsights/sssb#168). The "real backend in an otherwise simulated app" override moved to a module of its own
+  under `real/`, since the app's registry may not read `process.env`. The `erase` hook loads the registry with
+  `import()`, as the personal-data recipe loads its outside tool, because the inventory module imports types only.
+- **E-sign**: the issue asked whether the gate's place beside SSSB's agreement gates in `evaluateGates` makes it SSSB's
+  port. It does not: the evaluator is a pure function the app's own protected layout calls, with the gates the app
+  hands it, and nothing of SSSB's calls the vendor. The rider moves to `apps/<app>/src/domain/`. SSSB's `GateFacts`
+  names only SSSB's keys and an app cannot add one, so the rider takes the actor's pending ids as an argument instead
+  of a new fact key, and SSSB's gates module is unchanged. The webhook secret is readable only in `adapters/real/`, so
+  the port gains `verifyWebhook`, which the route calls and its authorization exemption names (`calls`); the route sits
+  outside SSSB's `webhooks/` prefix, whose exemption admits only SSSB's three wrappers, and opens with the cross-site
+  guard. The signed PDF is a storage object keyed on the app's row (the old text named the showcase's `attachments`
+  table, which an adopter's app does not have), and the new tables are classified in the personal-data inventory.
+- **Not done:** neither recipe was built; they stay plans, checked by the doc-path gate. Whether the
+  `@/adapters`-inside-a-hook pattern keeps a static demo under its size budget is unmeasured (the single-file build
+  inlines dynamic imports); filed as a follow-up.
