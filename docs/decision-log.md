@@ -17951,6 +17951,7 @@ to fill the host's disk until a reset. Decided overnight without the maintainer,
   hosted demo's disk.
 - **Not done:** nothing tells a visitor the world is full but the 507 and the server's log; a notice in the panel is
   safeinsights/sssb#903.
+
 ## Personal data's provider operations act only on the tenant's bound orgs (2026-12-18, `fix/personal-data-twin-slugs`)
 
 safeinsights/sssb#839, found in review of #802. An erasure handed the provider the tenant's org slugs as they were:
