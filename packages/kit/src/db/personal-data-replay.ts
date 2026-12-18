@@ -236,7 +236,7 @@ export async function personCandidates(
 const FRAMEWORK_TABLES: ReadonlySet<string> = new Set(FRAMEWORK_PERSON_COLUMNS.map(({ table }) => table))
 
 /** How many ids one `loggedRequests` call takes. */
-export const LOGGED_REQUESTS_CHUNK = 500
+const LOGGED_REQUESTS_CHUNK = 500
 
 /** What the database says about a request a log entry names. */
 export interface LoggedRequestRow {
