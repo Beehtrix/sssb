@@ -218,7 +218,7 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   judged only in each app's scan, since the fixture renders none: their cases are `route-scan.test.ts`'s and
   `app-exemptions.test.ts`'s, and the page allow-list (`PAGE_IMPORTS`, `PAGE_MEMBERS` in `route-scan.ts`) grows only by a
   case the decision log names.
-- A `knip.json` entry is justified in `docs/build-notes.md`. CI additionally runs coverage reporting, jscpd
+- A `knip.json` entry is justified in a build note (`docs/build-notes/`; older ones in the frozen `docs/build-notes.md`). CI additionally runs coverage reporting, jscpd
   duplication, gitleaks secret scanning and the licence scan (`scripts/licence-scan.mjs` against
   `.github/licence-policy.json`: a new copyleft, source-available or unknown licence in the installed closure fails
   it unless the policy names it with a reason; `pnpm install` first, then `node scripts/licence-scan.mjs`) — see
@@ -316,8 +316,11 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   `/new-kit-port` (a framework port in `packages/kit`), `/record-fixtures`, `/branch-review`, `/sub-review`,
   `/repo-health`, `/backlog-triage`, `/adoption-probe` (what adopting this commit costs a coding agent, before each
   release: `.changeset/README.md`, "Before a release").
-- Record important lessons in `docs/build-notes.md`; unplanned decisions in `docs/decision-log.md`;
-  designed-but-unbuilt work as a GitHub issue (below). Amend an ADR by appending a dated addendum — never by editing
+- Record important lessons and unplanned decisions as a file each: `docs/build-notes/<yyyy-mm-dd>-<slug>.md` and
+  `docs/decisions/<yyyy-mm-dd>-<slug>.md`, opening with the entry's `# Title`, then a line with its date, branch and
+  issue (`tests/docs/records.test.ts` checks the name and the one heading). Never append to `docs/build-notes.md` or `docs/decision-log.md`:
+  they are frozen (safeinsights/sssb#932), and `pnpm notes [term]` and `pnpm decisions [term]` list both homes, newest
+  first. Designed-but-unbuilt work goes in a GitHub issue (below). Amend an ADR by appending a dated addendum — never by editing
   what its body said.
 - **The backlog is this repository's GitHub issues**, ranked on the [SSSB backlog Project](https://github.com/orgs/safeinsights/projects/6): its **Do next**
   status, in row order, is what to work on now. Anything found and not done in a session (a review aside, a deferred
@@ -335,7 +338,8 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   that doesn't exist. The doc set and its exemptions are `sssb.docPaths` in the root `package.json`, read by
   `@sssb/tools/doc-paths` (`sssb check-doc-paths` runs the same engine) through `tests/docs/doc-set.ts`; the app guide
   is read against `apps/starter` (`sssb.docPaths.relativeTo`). The dated
-  records (`build-notes.md`, `decision-log.md`, ADR bodies and anything appended to them) are exempt — see
+  records (`docs/decisions/`, `docs/build-notes/`, the frozen `decision-log.md` and `build-notes.md`, ADR bodies and
+  anything appended to them) are exempt — see
   `docs/README.md` for the split. If you move a directory, the gate is what tells you which docs you
   just falsified. A citation of `apps/showcase` or `apps/starter` is checked strictly while that app
   exists and passes where it does not (it then names SSSB's reference app; `sssb.docPaths.referenceApps` lists
@@ -354,6 +358,6 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   doc's, say) passes it, so say it is SSSB's. The app guide is held to the same test: the workspace carries a copy.
   See `docs/adopting-reference.md`, "`pnpm create @sssb`".
 - At the end of a slice or before a PR, run the `sssb:doc-steward` agent on the branch diff — it
-  proposes updates to development-approach, an ADR addendum, decision-log, build-notes, and the
+  proposes updates to development-approach, an ADR addendum, a decision and a build note, and the
   cutover checklist so the docs keep telling the truth. It also reports the net line delta of each doctrine doc
   the diff touches, and proposes deleting superseded text in the same pass (records excepted).

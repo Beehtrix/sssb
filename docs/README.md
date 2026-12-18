@@ -38,8 +38,8 @@ By task. The list under Doctrine is by document.
 | Running or showing the demo                  | [runbooks/demo.md](runbooks/demo.md)                                                                                 |
 | Judging whether a local green covers CI      | [ci-checks.md](ci-checks.md): every CI job, what it runs, and what `pnpm verify` covers of it                        |
 | Releasing                                    | `.changeset/README.md`, and [runbooks/release-app.md](runbooks/release-app.md) (setting up the release App)          |
-| Looking for what was decided without a plan  | [decision-log.md](decision-log.md)                                                                                   |
-| Debugging something that behaves strangely   | [build-notes.md](build-notes.md)                                                                                     |
+| Looking for what was decided without a plan  | `pnpm decisions [term]`: [decisions/](decisions/), then the frozen [decision-log.md](decision-log.md)                |
+| Debugging something that behaves strangely   | `pnpm notes [term]`: [build-notes/](build-notes/), then the frozen [build-notes.md](build-notes.md)                  |
 | Looking for designed-but-unbuilt work        | [the issues](https://github.com/safeinsights/sssb/issues)                                                            |
 
 ## Doctrine
@@ -74,9 +74,11 @@ By task. The list under Doctrine is by document.
 
 ## Records
 
-- [decision-log.md](decision-log.md) — running log of unplanned decisions, appended as they happen
-- [build-notes.md](build-notes.md) — running log of hard-won lessons ("wish someone had told me"). The
-  most useful file in the repo when something behaves strangely
+- [decisions/](decisions/) — unplanned decisions, one file each, `<yyyy-mm-dd>-<slug>.md`; before 2026-12-18 they were
+  appended to [decision-log.md](decision-log.md), now frozen. `pnpm decisions [term]` lists both, newest first
+- [build-notes/](build-notes/) — hard-won lessons ("wish someone had told me"), one file each, the same way; before
+  2026-12-18, [build-notes.md](build-notes.md), now frozen. `pnpm notes [term]` lists both. The most useful record in
+  the repo when something behaves strangely
 - [releases/](releases/) — one file per release, `v<version>.md`, written by `release.yml`'s `plan` job from the release's
   changesets (`.changeset/README.md`, "Release notes")
 - [adoption-probes/](adoption-probes/) — one tally per `/adoption-probe` run, `<date>.md`: what adopting that commit

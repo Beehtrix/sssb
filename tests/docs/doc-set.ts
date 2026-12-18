@@ -14,8 +14,8 @@ import type { Citation } from '@sssb/tools/doc-paths'
  * corrected opportunistically but never gated:
  *
  *   - `docs/adr/`: dated decisions; amended by appending a dated addendum, never by editing the body.
- *   - `docs/build-notes.md`: running log of dated lessons.
- *   - `docs/decision-log.md`: running log of dated decisions.
+ *   - `docs/build-notes/`, and before it the frozen `docs/build-notes.md`: dated lessons, one file each.
+ *   - `docs/decisions/`, and before it the frozen `docs/decision-log.md`: dated decisions, one file each.
  *   - `docs/releases/`: one file per release, written by the release workflow from that release's changesets; it
  *     cites paths in an adopter's tree.
  *   - `.claude/future-tasks/resolved/`: finished tasks; the work that resolved one routinely moved
