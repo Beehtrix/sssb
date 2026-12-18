@@ -1701,6 +1701,18 @@ describe("the distribution's domain and web ACL, and the server's code (safeinsi
         expect(deployments).toHaveLength(1)
         expect(deployments[0]?.Properties?.['Prune']).toBe(false)
         expect(JSON.stringify(deployments[0]?.Properties?.['DestinationBucketName'])).toContain('AssetsBucket')
+        // The Migrator runs in the deploy, before the server's new code goes live.
+        const [triggerId, trigger] = /** @type {[string, any]} */ (
+            Object.entries(all).find(([, r]) => r.Type === 'Custom::Trigger')
+        )
+        // The Migrator's published version, which changes with its code: what the trigger runs, and when.
+        expect(JSON.stringify(trigger.Properties['HandlerArn'])).toContain('MigratorCurrentVersion')
+        expect(/** @type {any} */ (all[server.id])?.DependsOn).toContain(triggerId)
+    })
+
+    it('runs no migration trigger where the deploy pipeline ships the code', () => {
+        const all = withProps(() => ({}))
+        expect(Object.values(all).filter((r) => r.Type === 'Custom::Trigger')).toEqual([])
     })
 
     it('refuses server code that is no Lambda code, and static files that are no deployment source', () => {

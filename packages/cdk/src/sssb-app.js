@@ -784,6 +784,18 @@ export class SssbApp extends Construct {
             },
         })
         grantDatabase(migrator)
+        // Where the stack ships the server's code (`serverCode`), one deploy updates the server and the Migrator
+        // together, and the server's update is the traffic shift (docs/runbooks/deploy.md, which runs the Migrator
+        // first). So a trigger runs the Migrator in the deploy, before the server's code changes, and fails the deploy
+        // when it fails. It runs when the Migrator's code changed, which is when there are migrations it has not run:
+        // the bundle carries them.
+        if (serverCode) {
+            new cdk.triggers.Trigger(this, 'MigrateBeforeServer', {
+                handler: migrator,
+                executeBefore: [server],
+                timeout: cdk.Duration.minutes(5),
+            })
+        }
 
         // ---- the request body's hash (Lambda@Edge) ------------------------------------------
         // Lambda takes no unsigned payload behind origin access control: a request with a body must carry its
