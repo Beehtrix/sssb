@@ -17539,6 +17539,39 @@ files; after: 47 clones, 778 of 101,145 (0.77%), 554 files.
   showcase's account page passes its heading's id as a literal from its server page, as it already did for the real
   screen; its page test pins both screens to `ACCOUNT_HEADING_ID`.
 
+## The active locale set is the app's, chosen from the locales SSSB ships (2026-12-18, `feat/locale-seam`)
+
+safeinsights/sssb#118: `LOCALES` and `DEFAULT_LOCALE` were a literal `['en', 'es']` and `'en'` in
+`packages/kit/src/core/locale.ts`, so an app could not serve fewer languages, or another default, without editing the
+framework.
+
+- **The identity seam carries it, as two optional exports** (`locales`, `defaultLocale` in `src/app-config/identity.ts`),
+  read through the module's namespace, asked with `in` first as the theme's `themeTokens` is
+  (`packages/kit/src/seam-theme-tokens.ts`), so a test's mock of the seam without them still loads. Not a new seam module: a required module
+  would fail every existing app's build on upgrade, and an app that is content with `en` and `es` should write
+  nothing. Not the messages seam, whose module loads catalogs by a template import: `core/locale` is in client
+  bundles (the Simulator panel, the static demo's shell), and the identity seam already is, through the theme.
+  Not `config/params.ts`: which languages an app serves is code (its catalogs), not a deployment parameter.
+- **The set is chosen from the locales SSSB ships copy in (`SUPPORTED_LOCALES`), never beyond them.** The issue's
+  first open question, what the framework's screens say in a locale the app adds, is answered by not allowing one yet:
+  a third language means adding SSSB's own catalog for it first. Letting an app supply the framework's namespaces for
+  a language of its own is a larger change (the `i18n-partition` check, the framework catalog loader, the email and
+  data-copy renderers), filed as safeinsights/sssb#883 rather than guessed at here.
+- **`Locale` stays the union of the supported locales**, the issue's second question. Deriving it from the seam would
+  narrow it per app and break every framework module that names a catalog by its locale (`{ en, es }` objects); the
+  runtime set, `LOCALES`, is what narrows, and `isLocale` is the check against it. `LOCALES` is typed
+  `readonly [Locale, ...Locale[]]`, non-empty for next-intl's routing.
+- **Checked when the module loads, not by a conformance check.** An empty set, a repeated or unsupported locale, or a
+  default outside the set throws from `core/locale` with a message naming the export, so every build, page and test
+  of a misconfigured app fails at once; `resolveLocaleSet` holds the invariants, and its tests are the framework's
+  check of the seam's shape.
+- **What reads the set.** Routing, both auth adapters (a person's stored or seeded locale the app does not serve reads as
+  the default), notifications, the Simulator's viewpoint and preset-load routes, a person's copy of their data (its catalog, README and link), and the conformance suite's catalog
+  checks, which now read only the catalogs of the served locales (the composed parity check compares each served
+  locale with the default; the framework's own en/es parity stays). `ProfileScreen` hides its language field whenever
+  it is handed fewer than two locales, and the Simulator panel its language switch when `LOCALES` has one.
+- **Both apps register `['en', 'es']` with `en` explicitly**, so the generated app shows where the setting lives.
+
 ## SSSB's emails take the deployment's theme (2026-12-18, `fix/email-theme`)
 
 safeinsights/sssb#119, as rescoped on 2026-12-17: the invitation and notification emails, and the static demo's twins

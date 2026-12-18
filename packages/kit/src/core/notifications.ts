@@ -5,7 +5,7 @@ import {
     type AppNotificationPayloadMap,
 } from '@sssb/app-config/notifications'
 import { personalData } from '@sssb/app-config/personal-data'
-import { DEFAULT_LOCALE, type Locale, LOCALES } from './locale'
+import { DEFAULT_LOCALE, isLocale, type Locale } from './locale'
 import { formatInstant, isIanaTimeZone } from './time-zone'
 
 /**
@@ -56,7 +56,7 @@ export const NOTIFICATION_CHANNELS_IN_USE: readonly NotificationChannel[] = (() 
  * recipient's locale, and the email's copy, already translated. **Every label is already HTML-escaped**, for text and
  * for a quoted attribute alike (`&`, `<`, `>`, `"` and `'`), and `action.href` is an absolute `http:` or `https:` URL,
  * escaped the same way, so a template interpolates them as they are and never escapes them again. `kind` is one of the
- * registry's kinds and `locale` one of SSSB's (`LOCALES`), so neither carries markup either. The copy carries what people
+ * registry's kinds and `locale` one the app serves (`LOCALES`), so neither carries markup either. The copy carries what people
  * typed (an invited address, a ticket's subject), and this is the only form of it a template is ever given.
  */
 export interface NotificationEmailInput {
@@ -150,7 +150,7 @@ export function appNotificationEmailHtml(
     // `kind` and `locale` go to the template unescaped, so only the registry's kinds and SSSB's locales do: a locale
     // a deployment's own resolver read from a person's account is never markup.
     if (!isNotificationKind(copy.kind)) return undefined
-    const locale: Locale = (LOCALES as readonly string[]).includes(copy.locale) ? copy.locale : DEFAULT_LOCALE
+    const locale: Locale = isLocale(copy.locale) ? copy.locale : DEFAULT_LOCALE
     const href = copy.action ? emailHref(copy.action.href) : undefined
     const input: NotificationEmailInput = Object.freeze({
         kind: copy.kind,

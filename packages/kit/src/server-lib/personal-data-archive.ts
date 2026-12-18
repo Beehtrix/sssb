@@ -1,5 +1,5 @@
 import { strToU8, type Zippable, zipSync } from 'fflate'
-import { DEFAULT_LOCALE, type Locale } from '../core/locale'
+import { DEFAULT_LOCALE, isLocale, type Locale } from '../core/locale'
 import type { PersonalDataExportContribution } from '../core/personal-data'
 import { type InventoryExport, EXPORT_SECTION } from '../db/personal-data-inventory'
 import { type ExportRow, FRAMEWORK_EXPORT_SECTIONS, type FrameworkExport } from '../db/personal-data-export'
@@ -70,8 +70,12 @@ function lookup(tree: MessageTree, key: string): string | undefined {
     return typeof node === 'string' ? node : undefined
 }
 
-/** The merged catalog for `locale`, over the default locale's (so a missing key reads the default's). */
-async function catalogFor(locale: Locale): Promise<MessageTree> {
+/**
+ * The merged catalog for `locale`, over the default locale's (so a missing key reads the default's). A locale the app
+ * does not serve, which a resolver may still answer, reads as the default: the app has no catalog for it.
+ */
+async function catalogFor(requested: Locale): Promise<MessageTree> {
+    const locale = isLocale(requested) ? requested : DEFAULT_LOCALE
     const locales = locale === DEFAULT_LOCALE ? [DEFAULT_LOCALE] : [DEFAULT_LOCALE, locale]
     const trees = await Promise.all(locales.map(loadMessages))
     return mergeMessages(...trees)
