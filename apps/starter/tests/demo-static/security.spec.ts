@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
+import { openUserMenu } from '../page-frame'
 import { TOTP_PERIOD_SECONDS, totpCode } from '@sssb/kit/testing/e2e'
 
 /**
@@ -20,7 +21,7 @@ async function startSignIn(page: Page) {
 
 async function signOut(page: Page) {
     // The security page is inside the page frame for a signed-in person, so its menu is there.
-    await page.getByTestId('user-menu').click()
+    await openUserMenu(page)
     await page.getByTestId('menu-signout').click()
     await expect(page.getByTestId('dashboard-link')).toBeVisible()
 }
@@ -51,7 +52,7 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     await startSignIn(page)
     await expect(page.getByTestId('signed-in-as')).toBeVisible()
 
-    await page.getByTestId('user-menu').click()
+    await openUserMenu(page)
     await page.getByTestId('menu-security').click()
     await page.getByTestId('security-set-up').click()
     const secret = (await page.getByTestId('security-secret').textContent())!.trim()
@@ -94,7 +95,7 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     await expect(page.getByTestId('signed-in-as')).toBeVisible()
 
     // New backup codes ask first, and replace the set.
-    await page.getByTestId('user-menu').click()
+    await openUserMenu(page)
     await page.getByTestId('menu-security').click()
     await page.getByTestId('security-new-codes').click()
     await expect(page.getByTestId('security-backup-codes')).toHaveCount(0)

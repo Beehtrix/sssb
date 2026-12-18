@@ -39,6 +39,13 @@ describe('conformanceSuite refuses, while the file is collected', () => {
         )
     })
 
+    it('a timeoutMs that is not a number of milliseconds above zero, or that no timer can hold', () => {
+        for (const timeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31])
+            expect(() => conformanceSuite({ appDir: '.', timeoutMs }), String(timeoutMs)).toThrow(
+                /timeoutMs must be a number of milliseconds above zero/,
+            )
+    })
+
     it("an appDir that is not the calling file's app, naming both", () => {
         const starter = path.resolve(import.meta.dirname, '../../../../apps/starter')
         expect(() => conformanceSuite({ appDir: starter })).toThrow(

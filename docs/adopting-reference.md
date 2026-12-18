@@ -418,7 +418,8 @@ against your app's world.
 What does run against your app is the conformance suite, `@sssb/kit/testing` — the authorization scan of
 your route tree, the i18n partition/parity checks, each notification kind's label and copy, the pglite RLS suite, migration order, the app's named roles, the
 demo-presets check, the seam map and the stream-failure check — which your app runs from its own tree: `apps/<app>/src/sssb.conformance.test.ts` calls
-`conformanceSuite({ appDir, optOut })`, against your catalog, your tables, your routes and your presets. Leaving a
+`conformanceSuite({ appDir, optOut })` (and `timeoutMs`, for the checks that set their own timeout, on a slow
+machine), against your catalog, your tables, your routes and your presets. Leaving a
 check out takes a named opt-out with a reason (the check ids are in `@sssb/kit/testing/checks.json`); a typo in one
 fails the run, and so does a check that is skipped without one. That is what stops the fixture becoming the only world
 the framework is ever proved against.

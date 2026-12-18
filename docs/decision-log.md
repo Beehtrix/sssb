@@ -17887,3 +17887,59 @@ shape, and nothing against a `.gitleaksignore`.
   release the registry has, not the lockfile's, which is a version of SSSB's own check either way. Running the check
   before the scan instead would not help: code run then could rewrite `refs/replace/*` and hide commits from the
   scan.
+## A job handler notifies through `ctx.notify` (2026-12-18, `fix/notify-from-job`)
+
+safeinsights/sssb#851. A job handler that imported `notifyMember` statically crashed at boot: `server-lib/notify.ts`
+read `jobsSeam.appJobKinds` as it loaded, and the seam was still being evaluated (it imports the handler). The only
+workaround, an `await import()` and `NotifyDeps` built by hand, was in a kit comment.
+
+- **Both halves the issue proposed.** `notify.ts` now reads the seam when a job ends (`isNotifiedJobKind`), so a module
+  that imports it while the seam loads no longer throws; and `JobContext` carries `notify` (`JobNotifier`:
+  `member` and `admins`), which every runner builds, so a handler needs no import of the notification
+  modules at all.
+- **The handler must not import them, which the static import fix alone would have invited.** The jobs seam is bundled
+  into client code: `core/jobs.ts` reads its values for `isJobKind`, and the static demo and the Simulator import that.
+  `server-lib/notify` imports `next/server` (through `defer.ts`) and the adapter registry, which starts with
+  `import 'server-only'`, so a handler importing it would put the server's modules in the static demo's bundle. The
+  guide's jobs topic and `/sssb:new-job` say to use `ctx.notify` and why.
+- **`JobNotifier` is `member` and `admins`, bound to the runner's deps**, with the inputs `notifyMember` and
+  `notifyAdmins` take (`NotifyMemberInput`, `NotifyAdminsInput`, now exported). Rejected: carrying `NotifyDeps` on the
+  context, which would still have the handler import `notify.ts`. Rejected: binding the tenant and org for the handler,
+  which would make the job's two calls differ from the request path's for no saving.
+- **Built by whoever builds the runner, never by the runner** (`jobs/run-in-process.ts` passes `ports.notify` through):
+  the notification modules import the adapter registry, and no job path may reach it (`jobs/no-erasure-log.test.ts`,
+  which caught a first version that built the notifier in the shared runner). The registry gives the in-process runner
+  one over the request path's deps (`jobNotifierFromRegistry`, beside `notifyJobTerminalFromRegistry`), and the simulated
+  runner builds its own over the world's deps (its people's locales and zones); each imports the fan-out when a handler
+  first notifies. `notify` is optional in the type, so a test calling a handler directly need not build one, and an
+  adopter's tests that build a context by hand still compile.
+- **Tests, each seen red under its mutation:** `server-lib/notify-boot.test.ts` loads `notify.ts` against a seam
+  whose every read throws a not-yet-initialized `ReferenceError`; `jobs/job-notifier.test.ts` runs a fixture kind,
+  its handler replaced by one that notifies through `ctx.notify`, through the simulated runner (its own notifier) and
+  the in-process runner (handed one), and finds the in-app row.
+- **Review round 1 (Opus), two LOWs, both taken.** `ctx.notify` never throws: the registry's and the simulated
+  runner's notifiers catch a failure to load the fan-out and answer `false` (or `0`), as `notifyMember` and
+  `notifyAdmins` answer for a notice they could not deliver, so a notice never fails, or for a kind that retries repeats,
+  a job. And under the `codebuild` runner, where SSSB ships no code that runs a handler (the app's build harness does),
+  `ctx.notify` is the harness's to set: the guide's jobs topic and the changeset say how, from published modules.
+  Rejected: publishing a ready-made notifier for the harness, a new public subpath for a runner SSSB does not drive.
+- **Changeset:** Kind `seam` (the context's contract grows), Action `optional`, a `patch` naming `@sssb/create` too for
+  the plugin's `/sssb:new-job`.
+
+## The starter's own tests are load-safe, and the conformance suite takes `timeoutMs` (2026-12-18, `fix/starter-load-safe-tests`)
+
+safeinsights/sssb#852. Three of the generated app's own tests failed on a loaded machine and looked like the adopter's
+bug: an e2e press on the user menu before hydration, a tick test whose deadline a cold database wake spent, and the
+conformance suite's RLS proof check at a fixed 30 s.
+
+- **`openUserMenu` lives in each app's `tests/page-frame.ts`, not in `@sssb/kit/testing/e2e`.** That entry is built to
+  import nothing (Playwright included), and a helper without `expect().toPass()` would reimplement its retry. It presses
+  only while the trigger's `aria-expanded` is not `true` (Mantine's target toggles, so a press on an opening menu closes
+  it), scopes the menu to the user menu's own item, and takes the test's own time limit.
+- **`conformanceSuite({ timeoutMs })` raises only the checks that set their own timeout.** Passing a timeout to every
+  check's `it` would replace the app's Vitest `testTimeout`, lowering it where the app set it higher; the rest of the
+  checks already follow that setting. Refused unless finite, above zero and at most 2^31 - 1 ms (a longer timer fires at
+  once). Rejected: an environment variable, which the kit's sources may not read and which hides the setting from the
+  app's own file. The RLS proof check's own timeout is 60 s, up from 30.
+- **The tick test wakes the simulated database in `beforeAll`**, so the tick's wake is warm and its deadline is the
+  tick's own; the unreachable-database test keeps its own rejecting `ready`.

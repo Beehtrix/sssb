@@ -9,7 +9,7 @@ import type { JobHandler } from '@sssb/kit/ports/jobs'
  * tenant-scoped read through `withTenant`, a storage write, and a `resultKey` the adapter records on
  * the completed job. `adapters/fake/jobs.test.ts` drives it end to end (timeline, artifact,
  * re-runnable artifact production) and `server-lib/notify.test.ts` needs it to exist at all, because
- * NOTIFIED_JOB_KINDS is built from `appJobKinds`: without one app kind, "an app kind notifies while the
+ * the kinds that notify are read from `appJobKinds` (`isNotifiedJobKind`): without one app kind, "an app kind notifies while the
  * framework's own digest-email does not" is not a distinction the suite can make.
  *
  * Deliberately NOT a copy of the showcase's CSV escaping: the artifact's exact bytes are the app's
