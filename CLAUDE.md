@@ -147,7 +147,10 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   **`sssb check-e2e`** (`pnpm check:e2e`, per app) asks
   Playwright which files each config loads, and fails a spec that reaches the kit other than through
   `@sssb/kit/testing/e2e`, directly or through an app module or a workspace package.
-- `pnpm verify` does NOT run `test:contract`, jscpd, coverage, gitleaks, the licence scan or pack and consume — CI runs those
+- `pnpm verify` does NOT run `test:contract`, jscpd, coverage, gitleaks, the licence scan, pack and consume, the synth, the
+  spike or the release rehearsal, and its e2e runs against `next dev` where CI's runs against a production build: **`docs/ci-checks.md`
+  maps every CI job to what it runs, its local command and whether `verify` covers it** (a local green is evidence for
+  its "yes" rows only; `tests/tooling/ci-checks-map.test.ts` holds it to the workflows). CI runs those
   (`.github/workflows/checks.yml`). **CI's app checks are the reusable workflow an adopter calls**
   (`.github/workflows/app-checks.yml`, ADR-0014 P10): `checks.yml`'s `sssb` job calls it (by its local path), so
   its checks are named `sssb / <job>` (`sssb / all-checks` fails unless every one its inputs ask for ran and passed; SSSB's asks for two unit shards, `sssb / unit (1/2)` and `(2/2)`, beside `sssb / lint-typecheck`), and each job's

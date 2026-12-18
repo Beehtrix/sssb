@@ -17121,3 +17121,23 @@ could name different days.
   the app's copy the reader is safeinsights/sssb#826.
 - **Changeset:** Kind and Action `none`, a `patch`: no adopter has to do anything, and the two payload fields' new shape
   is named in it for an app that reads them.
+
+## The map of what CI runs is a doc held to the workflows (2026-12-17, `docs/ci-checks-map`)
+
+safeinsights/sssb#110: sessions took a local `pnpm verify` green for a CI green, then went red on a check `verify`
+never runs, and CLAUDE.md named some of those checks without saying which job ran them.
+
+- **`docs/ci-checks.md`, linked from CLAUDE.md's `verify` paragraph and `docs/README.md`**, not a table inside
+  CLAUDE.md: the rows are long (what a job runs, its local command, whether `verify` covers it), and CLAUDE.md is read
+  every session. One row per job, under its workflow's heading, and the rule it supports above them: a local green is
+  evidence for the "yes" rows only. The e2e difference (`next dev` locally, a production build on CI) is stated beside
+  it.
+- **`tests/tooling/ci-checks-map.test.ts` holds it to `.github/workflows/checks.yml` and `app-checks.yml`.** It fails a
+  job with no row, a row for no job, a command a job runs that its row does not name, and a "yes" row whose local
+  command names a root script `verify` does not run. The commands it reads are the ones that check something: `sssb ci`
+  commands, root scripts run by `pnpm`, `pnpm --filter` runs, the repository's own scripts and `gitleaks git`; setup
+  (installs, Playwright's browsers, git) is not, and `.github/scripts/docs-only.sh`, which only decides whether a job
+  skips, is a named exception. What each `sssb ci` command runs inside is described, not held: `create-generate.test.ts`
+  already reads it from `packages/tools/src/commands/ci.js` for the generated workspace's `verify`.
+- **Rejected:** generating the table from the workflows (the "local command" and "covered" columns are judgement the
+  workflow does not hold), and a doc-only change (a stale map is worse than none, as the issue says).
