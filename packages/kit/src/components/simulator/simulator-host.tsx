@@ -589,7 +589,17 @@ export function SimulatorHost({
     function handleComposeInbound(input: InboundComposeInput) {
         void post('inbound/compose', input)
             .then(async (response) => {
-                if (!response.ok) return
+                if (!response.ok) {
+                    // A hosted demo's world holds a bounded number of inbound messages; say so rather than nothing.
+                    const body = (await response.json().catch(() => null)) as {
+                        error?: unknown
+                        limit?: unknown
+                    } | null
+                    if (body?.error === 'inbound-limit') {
+                        pushNotice(t('noticeInboundLimit', { limit: Number(body.limit) }))
+                    }
+                    return
+                }
                 const { outcome } = (await response.json()) as { outcome: { status: string } }
                 // The new row, and any mail a handler sent in reply (a person's unread badge too).
                 await Promise.all([refreshInbound(), refreshMail(), refresh()])
