@@ -21,6 +21,7 @@ import { buildTemplate, filesUnder, fromStored, ROOT_FILES } from '../../package
 import { run as checkGitleaks } from '../../packages/tools/src/commands/check-gitleaks.js'
 import { verifyGateProblems } from '../../scripts/pack-and-consume/checks.mjs'
 import { makeTestTmpDir } from '../support/tmp-dir'
+import { jobsWithoutTimeout } from '../support/workflow-timeouts'
 
 /**
  * `@sssb/create` (packages/create, ADR-0014 P12), generating from THIS repository's live tree: the template is built
@@ -371,6 +372,12 @@ describe('@sssb/create: the generated workspace', () => {
     // No job of the generated workflow pushes or calls the API after its checkout, so none leaves the token in
     // .git/config, where any later step (a dependency's install script, say) could read it. The jobs the reusable
     // workflow runs are SSSB's, and pinned the same way in its own test.
+    // A hung step fails at its job's timeout, not GitHub's six-hour default (safeinsights/sssb#981); the `sssb` job
+    // calls the reusable workflow, whose own jobs carry theirs.
+    it('sets timeout-minutes on every job it writes that runs steps', () => {
+        expect(jobsWithoutTimeout(read(ws, '.github/workflows/checks.yml'))).toEqual([])
+    })
+
     it('checks out with persist-credentials: false in every job it writes', () => {
         const workflow = parseYaml(read(ws, '.github/workflows/checks.yml')) as {
             jobs: Record<string, { steps?: { uses?: string; with?: Record<string, unknown> }[] }>
