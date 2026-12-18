@@ -283,17 +283,23 @@ export async function simulatorApi(request: Request, context: SimulatorRouteCont
 /**
  * A POST whose `Origin` is not the origin the call was addressed to: 403 `cross-origin`. Asked only where the host guard
  * is (every simulated server but a hosted demo), since there `Host` is what the browser addressed, with no proxy in
- * front to rewrite it (`addressedOrigin`, @sssb/kit/adapters/edge-headers): the origin must be its scheme, host and
- * port. `Origin: null` (a sandboxed frame, a `data:` page) names no origin, and is refused too. A call with
+ * front to rewrite it (`addressedOrigin`, @sssb/kit/adapters/edge-headers): the origin must name its host and port. `Origin: null` (a sandboxed frame, a `data:` page) names no origin, and is refused too. A call with
  * no `Origin` (curl, a test's request) passes: the cross-site guard has already asked a browser what it can. This
  * holds where `Sec-Fetch-Site` is not sent: plain HTTP to a dev server by its network address, an older browser.
  */
 function refuseForeignOrigin(request: Request): Response | null {
     const origin = request.headers.get('origin')
     if (origin === null) return null
-    // `addressedOrigin` normalizes the Host's default port away, as a browser's Origin never carries it.
+    // Host and port, never the scheme: the server's idea of it (`request.url`'s) is wrong behind a local TLS proxy, and a
+    // page on the other scheme of the same host and port is served by this same listener. Both sides go through `URL`,
+    // which drops a scheme's default port, as a browser's Origin never carries it.
     const addressed = addressedOrigin(request)
-    if (addressed !== null && origin === addressed) return null
+    try {
+        const from = new URL(origin)
+        if (addressed !== null && from.origin === origin && from.host === new URL(addressed).host) return null
+    } catch {
+        // `null`, or an origin that does not parse, names no host.
+    }
     return Response.json({ error: 'cross-origin' }, { status: 403 })
 }
 
@@ -692,20 +698,37 @@ async function inboundCompose(request: Request): Promise<Response> {
         (typeof subject === 'string' && subject.length > COMPOSE_LIMITS.subject) ||
         (typeof text === 'string' && text.length > COMPOSE_LIMITS.body)
     if (oversized) return badRequest('too-large')
-    // A hosted demo's visitors are anyone: bounded, as its snapshots are, until a reset empties the world again.
-    if (isDemoMode && (await countInboundForWorld(db)) >= HOSTED_DEMO_INBOUND_LIMIT) {
-        return Response.json({ error: 'inbound-limit', limit: HOSTED_DEMO_INBOUND_LIMIT }, { status: 409 })
-    }
-    const outcome = await intakeInboundEmail(db, auth, {
-        to: formatInboundRecipient({ tenantSlug, orgSlug, handler, domain: DEMO_INBOUND_DOMAIN }),
-        from,
-        // The simulated world's mail is signed by its sender's domain: the same intake, verdict and all.
-        senderVerdict: simulatedSenderVerdict(from),
-        subject: typeof subject === 'string' ? subject : '',
-        bodyText: typeof text === 'string' ? text : '',
+    const compose = () =>
+        intakeInboundEmail(db, auth, {
+            to: formatInboundRecipient({ tenantSlug, orgSlug, handler, domain: DEMO_INBOUND_DOMAIN }),
+            from,
+            // The simulated world's mail is signed by its sender's domain: the same intake, verdict and all.
+            senderVerdict: simulatedSenderVerdict(from),
+            subject: typeof subject === 'string' ? subject : '',
+            bodyText: typeof text === 'string' ? text : '',
+        })
+    if (!isDemoMode) return Response.json({ ok: true, outcome: await compose() })
+    // A hosted demo's visitors are anyone: bounded, as its snapshots are, until a reset empties the world again. Counted
+    // and composed one call at a time, so a burst of calls cannot all count below the limit before any of them stores.
+    return demoComposeQueue.run(async () => {
+        if ((await countInboundForWorld(db)) >= HOSTED_DEMO_INBOUND_LIMIT) {
+            return Response.json({ error: 'inbound-limit', limit: HOSTED_DEMO_INBOUND_LIMIT }, { status: 409 })
+        }
+        return Response.json({ ok: true, outcome: await compose() })
     })
-    return Response.json({ ok: true, outcome })
 }
+
+/** Runs one call at a time, in call order: a hosted demo's `inbound/compose`, its count and its write together. */
+const demoComposeQueue = (() => {
+    let tail: Promise<unknown> = Promise.resolve()
+    return {
+        run<T>(fn: () => Promise<T>): Promise<T> {
+            const next = tail.then(fn, fn)
+            tail = next.catch(() => undefined)
+            return next
+        },
+    }
+})()
 
 async function webhooks(): Promise<Response> {
     const caught = new Map(listCaughtWebhooks().map((webhook) => [webhook.deliveryId, webhook]))

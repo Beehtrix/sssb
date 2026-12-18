@@ -692,7 +692,6 @@ describe('bounds (safeinsights/sssb#203)', () => {
     test.each([
         ['another host', 'http://evil.example:3000'],
         ['another port of the same host', 'http://localhost:8080'],
-        ['another scheme', 'https://localhost:3000'],
         ['no origin at all', 'null'],
         ['one that does not parse', 'not a url'],
     ])('a POST whose Origin is %s (%s) is refused before it runs', async (_, origin) => {
@@ -711,6 +710,8 @@ describe('bounds (safeinsights/sssb#203)', () => {
         ['192.168.1.20:3000', 'http://192.168.1.20:3000'],
         ['localhost:80', 'http://localhost'],
         ['localhost:3000', undefined],
+        // The scheme is not compared: behind a local TLS proxy the server cannot tell it.
+        ['localhost:3000', 'https://localhost:3000'],
     ])('a POST addressed to %s from %s runs', async (host, origin) => {
         const response = await call('mail/clear', {
             method: 'POST',
@@ -927,5 +928,36 @@ describe('a hosted demo composes a bounded number of inbound messages (safeinsig
         } finally {
             count.mockRestore()
         }
+    })
+
+    test('a burst of calls at the limit stores one message, not one per call', async () => {
+        const { HOSTED_DEMO_INBOUND_LIMIT } = await import('./simulator-api')
+        const inboundEmail = await import('../db/inbound-email')
+        const real = inboundEmail.countInboundForWorld
+        const before = await real((await import('../adapters/fake/db')).fakeDb)
+        // One place left: the count is the real one, offset so the next stored message reaches the limit.
+        const count = vi
+            .spyOn(inboundEmail, 'countInboundForWorld')
+            .mockImplementation(async (db) => (await real(db)) - before + HOSTED_DEMO_INBOUND_LIMIT - 1)
+        const compose = { from: 'someone@outside.test', tenantSlug: 'harbor', orgSlug: 'depot', handler: 'support' }
+        mode.demo = true
+        try {
+            const statuses = await Promise.all(
+                Array.from({ length: 5 }, async () => (await call('inbound/compose', { json: compose })).status),
+            )
+            expect(statuses.sort()).toEqual([200, 409, 409, 409, 409])
+        } finally {
+            mode.demo = false
+            count.mockRestore()
+        }
+    })
+
+    test('countInboundForWorld counts what compose stores, in the real database', async () => {
+        const { countInboundForWorld } = await import('../db/inbound-email')
+        const { fakeDb } = await import('../adapters/fake/db')
+        const before = await countInboundForWorld(fakeDb)
+        const compose = { from: 'someone@outside.test', tenantSlug: 'harbor', orgSlug: 'depot', handler: 'support' }
+        expect((await call('inbound/compose', { json: compose })).status).toBe(200)
+        expect(await countInboundForWorld(fakeDb)).toBe(before + 1)
     })
 })
