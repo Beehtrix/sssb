@@ -17485,7 +17485,7 @@ files; after: 47 clones, 778 of 101,138 (0.77%), 554 files.
   after it (1,978 lines of 3,956 before, 1,672 of 3,344 after). That is jscpd being right, and `sssb add-app` already
   says so and names the interim ignore entry. What this change removes is the part an app cannot make its own: once
   each app's domain has diverged, the session routes, the sign-in, security and step-up glue and the static demo's entry
-  no longer count against it, since they are one line or gone. So #114's trigger is answered for the glue; a third app
+  no longer count against it, since they are one line or gone. So safeinsights/sssb#114's trigger is answered for the glue; a third app
   in this repository would be an app of its own, not a copy of the starter.
 - **`SimulatedSecurityScreen` takes the screen's layout keys** (`headingId`, `embedded`, the parts), so the
   showcase's account page passes its heading's id as a literal from its server page, as it already did for the real
