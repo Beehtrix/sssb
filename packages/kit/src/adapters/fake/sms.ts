@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import type { SmsMessage } from '../../server-lib/sms'
 import { writeJsonAtomic } from './atomic-write'
+import { reserveDemoWorldRoom } from './world-budget'
 import { dataDir } from './data-dir'
 
 /**
@@ -29,7 +30,13 @@ export async function fakeSendSms(message: SmsMessage): Promise<void> {
         at: new Date().toISOString(),
         ...message,
     }
-    await writeJsonAtomic(path.join(dataDir('sms'), `${caught.id}.json`), caught)
+    // A hosted demo's world has a size bound (./world-budget.ts): a full one refuses the send.
+    const bytes = Buffer.byteLength(JSON.stringify(caught))
+    const release = reserveDemoWorldRoom(bytes)
+    await writeJsonAtomic(path.join(dataDir('sms'), `${caught.id}.json`), caught).catch((error: unknown) => {
+        release()
+        throw error
+    })
 }
 
 /** Simulated-mode-only surface for the Simulator Messages tab (NOT part of the SMS seam). The tab is
