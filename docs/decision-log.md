@@ -18144,6 +18144,7 @@ safeinsights/sssb#863. The 2026-12-17 adoption probe found two ship-to-productio
   ran them as subagents, told to ignore the maintainer rules; its numbers carry that caveat.
 - **#863 stays open** until a probe runs on a release candidate's head, which its Done when asks: the first probe ran on
   a commit between releases. The tallies are records, exempt from the doc-path gate.
+
 ## The team-schedule reconcile skips a pair its own row already holds (2026-12-18, `fix/team-schedule-race`)
 
 A follow-up to "A recurring app job is declared for every team, and the tick keeps its schedules". Review round 2 gave a
