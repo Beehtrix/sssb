@@ -17552,6 +17552,7 @@ WHERE expires_at < now() RETURNING key`, atomic on its own: a held key returns n
   both verifiers. Seen red: a grant of INSERT to `app_user` (the coverage check refuses it, for want of FORCE, before
   the proofs run), a claim that reclaims a held key (`webhookReplayProofs`), and the timestamp read with `Number()`
   again (`webhook-hmac.test.ts` and `mailgun.test.ts`, each with its re-split case).
+
 ## The people directory's rule on a server-only seam (2026-12-18, `fix/people-directory-server-rule`)
 
 safeinsights/sssb#558: under a fixed org source, admins a deployment configures were recorded in the people directory
