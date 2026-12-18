@@ -36,8 +36,11 @@ const SETUP_ACTIONS = new Set([
 
 /**
  * The keys of commands that set a job up, plan it or report on it rather than check anything (see `commandKey`):
- * installs, Playwright's browsers, git plumbing, the shell's own words and tools, an inline `node -e` summary, and
- * `.github/scripts/docs-only.sh`, which only decides whether a job skips (the map says so once).
+ * installs, Playwright's browsers, the git plumbing the workflows use (by subcommand: `git diff --exit-code` would be
+ * a check), the shell's own tools and the words that end a block, an inline `node -e` summary, and
+ * `.github/scripts/docs-only.sh`, which only decides whether a job skips (the map says so once). The words that open a
+ * block or negate (`if`, `then`, `do`, `{`, `!`) are not here: `commandsIn` drops them, so the command after one is
+ * read.
  */
 const SETUP_COMMANDS = new Set([
     'pnpm install',
@@ -46,9 +49,10 @@ const SETUP_COMMANDS = new Set([
     'playwright install-deps',
     'node -e',
     '.github/scripts/docs-only.sh',
-    ...['git', 'echo', 'printf', 'cp', 'mv', 'mkdir', 'ls', 'rm', 'cat', 'cd', 'jq', 'curl', 'tar', 'sha256sum'],
-    ...['set', 'export', 'exit', 'true', 'false', 'test', '[', '[[', 'if', 'then', 'else', 'elif', 'fi'],
-    ...['for', 'do', 'done', 'while', 'case', 'esac', '{', '}', 'shift'],
+    ...['git add', 'git bundle', 'git checkout', 'git commit', 'git fetch', 'git merge', 'git merge-base'],
+    ...['git rev-parse', 'git tag'],
+    ...['echo', 'printf', 'cp', 'mv', 'mkdir', 'ls', 'rm', 'cat', 'cd', 'jq', 'curl', 'tar', 'sha256sum'],
+    ...['set', 'export', 'exit', 'true', 'false', 'test', '[', '[[', 'fi', 'for', 'done', 'case', 'esac', '}', 'shift'],
 ])
 
 type Step = { uses?: string; run?: string }
@@ -57,14 +61,16 @@ type Workflow = { jobs: Record<string, Job> }
 
 /**
  * The commands of a `run` block, read as a shell would split them, near enough: lines continued with `\\` joined,
- * comments dropped, the text of quoted strings and of `[[ … ]]` tests blanked (a separator there is text, or a
- * regular expression's), then split at newlines, `&&`, `||`, `;`, `|`, `&` and `$(`, with a subshell's `(` and a
- * trailing `)` dropped.
+ * comments dropped, the separators inside quoted strings and the text of `[[ … ]]` tests blanked (a separator there is
+ * text, or a regular expression's; a `$(` inside double quotes still runs, so it stays), then split at newlines, `&&`,
+ * `||`, `;`, `|`, `&` and `$(`, with a subshell's `(`, a trailing `)` and the words that open a block or negate
+ * (`if`, `then`, `else`, `elif`, `do`, `while`, `until`, `{`, `!`, `time`) dropped from the front.
  */
 export function commandsIn(run: string): string[] {
     const joined = run.replace(/\\\n/g, ' ')
     const blanked = joined
-        .replace(/'[^']*'|"(?:[^"\\]|\\.)*"/g, (quoted) => quoted.replace(/[;|&\n#]|\$\(/g, ' '))
+        .replace(/'[^']*'/g, (quoted) => quoted.replace(/[;|&\n#]|\$\(/g, ' '))
+        .replace(/"(?:[^"\\]|\\.)*"/g, (quoted) => quoted.replace(/[;|&\n#]/g, ' '))
         .replace(/\[\[.*?\]\]/g, '[[ ]]')
         .replace(/(^|\s)#.*$/gm, '$1')
     return blanked
@@ -72,8 +78,9 @@ export function commandsIn(run: string): string[] {
         .map((command) =>
             command
                 .replace(/^\s*\(/, '')
-                .replace(/\)\s*$/, '')
-                .trim(),
+                .replace(/\)["']*\s*$/, '')
+                .trim()
+                .replace(/^(?:(?:if|then|else|elif|do|while|until|!|\{|time)(?:\s+|$))+/, ''),
         )
         .filter(Boolean)
 }
@@ -82,22 +89,24 @@ export function commandsIn(run: string): string[] {
  * What names a command in the map:
  * - a repository script, by its path (`scripts/release.mjs`, `.github/scripts/check-bidi.sh`), run by `node`, `bash`
  *   or `sh` or directly;
- * - a root script, `pnpm <script>` (`pnpm run`, `-w` and `--workspace-root` dropped);
+ * - a script, `pnpm <script>` (`pnpm run`, `-w` and `--workspace-root` dropped), or one of pnpm's commands;
  * - another package's script, `pnpm --filter <selector> <script>` (`-F` and `--filter=` written that way, quotes
  *   dropped);
  * - a tool, by its name and its first word that is no flag (`sssb ci` by three: `sssb ci contract`), however it is
  *   run (`pnpm exec`, `npx`, a binary in the job's directory: `gitleaks git`).
- * Variable assignments before a command are dropped; a command that is only an assignment has no key.
+ * - git, by its subcommand (`git merge`).
+ * Flags and arguments are not part of a key: a row names what runs, not how it is called. Variable assignments before
+ * a command are dropped; a command that is only an assignment has no key.
  */
-export function commandKey(command: string, rootScripts: Record<string, string>): string | undefined {
-    const tokens = command.split(/\s+/).map((token) => token.replace(/^['"]|['"]$/g, ''))
+export function commandKey(command: string): string | undefined {
+    const tokens = command.split(/\s+/).map((token) => token.replace(/^['"]+|[)'"]+$/g, ''))
     while (tokens.length > 0 && /^[A-Za-z_]\w*=/.test(tokens[0]!)) tokens.shift()
     if (tokens.length === 0) return undefined
     const path = (token: string) => token.replace(/^\.\//, '')
     const isScript = (token: string | undefined) => token !== undefined && /^(\.\/)?(\.github\/)?scripts\//.test(token)
     if (['node', 'bash', 'sh'].includes(tokens[0]!) && isScript(tokens[1])) return path(tokens[1]!)
-    // A script copied elsewhere first (`node "$RUNNER_TEMP/release.mjs"`), by its file's name.
-    if (['node', 'bash', 'sh'].includes(tokens[0]!) && tokens[1]?.startsWith('$')) return tokens[1].replace(/^.*\//, '')
+    // A script copied elsewhere first (`node "$RUNNER_TEMP/release.mjs"`), by the path as written.
+    if (['node', 'bash', 'sh'].includes(tokens[0]!) && tokens[1]?.startsWith('$')) return tokens[1]
     if (isScript(tokens[0])) return path(tokens[0]!)
     if (tokens[0] === 'node' && tokens[1] === '-e') return 'node -e'
     let rest = tokens
@@ -120,7 +129,14 @@ export function commandKey(command: string, rootScripts: Record<string, string>)
         if (rest[0] === 'install' || rest[0] === 'store') return `pnpm ${rest[0]}`
         if (filter !== undefined) return `pnpm --filter ${filter} ${rest.filter((t) => !t.startsWith('-'))[0] ?? ''}`
         if (rest[0] === 'exec') rest = rest.slice(1)
-        else if (rest[0] !== undefined && Object.hasOwn(rootScripts, rest[0])) return `pnpm ${rest[0]}`
+        // A script or one of pnpm's own commands (`pnpm pack`), whether or not the root defines it.
+        else if (rest[0] !== undefined && !rest[0].startsWith('-')) return `pnpm ${rest[0]}`
+    }
+    if (rest[0] === 'git') {
+        // git's own options before the subcommand (`git -c user.name=x merge`).
+        let at = 1
+        while (rest[at]?.startsWith('-')) at += rest[at] === '-c' || rest[at] === '-C' ? 2 : 1
+        return `git ${rest[at] ?? ''}`
     }
     const tool = path(rest[0] ?? '').replace(/^.*\//, '')
     const words = rest.slice(1).filter((t) => !t.startsWith('-'))
@@ -159,6 +175,10 @@ export function mapRows(doc: string): Map<string, Row[]> {
     return sections
 }
 
+/** Whether a cell names a key: as a whole, not as part of a longer word (`pnpm test` is not in `pnpm test:contract`). */
+const names = (cell: string, key: string) =>
+    new RegExp(`(?<![\\w./:$-])${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w:.-])`).test(cell)
+
 /** The problems with a map against the workflows, one line each. */
 export function mapProblems(
     doc: string,
@@ -171,6 +191,9 @@ export function mapProblems(
         if (!Object.hasOwn(workflows, file) && !Object.hasOwn(NOT_MAPPED, file)) {
             problems.push(`${file}: a workflow the map does not cover and NOT_MAPPED does not name`)
         }
+    }
+    for (const file of Object.keys(NOT_MAPPED)) {
+        if (!files.includes(file)) problems.push(`${file}: named in NOT_MAPPED, and no such workflow exists`)
     }
     const sections = mapRows(doc)
     const verify = rootScripts['verify'] ?? ''
@@ -198,12 +221,12 @@ export function mapProblems(
             }
             for (const step of job.steps ?? []) {
                 const action = step.uses?.replace(/@.*$/, '')
-                if (action !== undefined && !SETUP_ACTIONS.has(action) && !row.runs.includes(action)) {
+                if (action !== undefined && !SETUP_ACTIONS.has(action) && !names(row.runs, action)) {
                     problems.push(`${file}: ${name} uses \`${action}\`, which its row does not name`)
                 }
                 for (const command of commandsIn(step.run ?? '')) {
-                    const key = commandKey(command, rootScripts)
-                    if (key === undefined || SETUP_COMMANDS.has(key) || row.runs.includes(key)) continue
+                    const key = commandKey(command)
+                    if (key === undefined || SETUP_COMMANDS.has(key) || names(row.runs, key)) continue
                     problems.push(`${file}: ${name} runs \`${key}\`, which its row does not name`)
                 }
             }
@@ -259,7 +282,7 @@ describe('docs/ci-checks.md, the map of what CI runs', () => {
         const keys = Object.values(workflows)
             .flatMap((w) => Object.values(w.jobs))
             .flatMap((job) => job.steps ?? [])
-            .flatMap((step) => commandsIn(step.run ?? '').map((c) => commandKey(c, rootScripts)))
+            .flatMap((step) => commandsIn(step.run ?? '').map((c) => commandKey(c)))
         for (const key of ['sssb ci lint-typecheck-unit', 'pnpm knip', 'scripts/licence-scan.mjs', 'gitleaks git']) {
             expect(keys).toContain(key)
         }
@@ -282,6 +305,15 @@ describe('docs/ci-checks.md, the map of what CI runs', () => {
         ['pnpm -F x lint', 'pnpm --filter x lint'],
         ['set -e\nout=$(pnpm test:contract) || exit 1', 'pnpm test:contract'],
         ['echo "a; b" && ./tool check', 'tool check'],
+        ['if [ "$X" = push ]; then pnpm lint; fi', 'pnpm lint'],
+        ['[ -n "$X" ] || { pnpm lint; exit 1; }', 'pnpm lint'],
+        ['for f in a b; do pnpm lint; done', 'pnpm lint'],
+        ['if ! node scripts/new-check.mjs; then exit 1; fi', 'scripts/new-check.mjs'],
+        ['[ "$(node scripts/new-check.mjs)" = ok ] || exit 1', 'scripts/new-check.mjs'],
+        ['test -z "$(pnpm lint)"', 'pnpm lint'],
+        ['pnpm test', 'pnpm test'],
+        ['pnpm release', 'pnpm release'],
+        ['git diff --exit-code', 'git diff'],
     ])('names `%s` as `%s`, which a row must then name', (run, key) => {
         expect(withStep({ run })).toEqual([
             `${WORKFLOWS[1]}: release-plan runs \`${key}\`, which its row does not name`,
@@ -300,9 +332,13 @@ describe('docs/ci-checks.md, the map of what CI runs', () => {
         ])
     })
 
-    it('fails a workflow file that is neither mapped nor named as one no pull request is judged on', () => {
+    it('fails a workflow file that is neither mapped nor named as one no pull request is judged on, and a name for none', () => {
         expect(mapProblems(doc, workflows, rootScripts, [...files, '.github/workflows/codeql.yml'])).toEqual([
             '.github/workflows/codeql.yml: a workflow the map does not cover and NOT_MAPPED does not name',
+        ])
+        const without = files.filter((file) => !file.endsWith('/release.yml'))
+        expect(mapProblems(doc, workflows, rootScripts, without)).toEqual([
+            '.github/workflows/release.yml: named in NOT_MAPPED, and no such workflow exists',
         ])
     })
 

@@ -17141,7 +17141,12 @@ never runs, and CLAUDE.md named some of those checks without saying which job ra
   root script or one `verify` does not run, a job that calls a workflow the map does not cover, and a workflow file
   that is neither mapped nor named as one no pull request is judged on (`release.yml`, the issue-closing one). The first
   version recognised a few command forms only, read no `uses:` step and skipped any reusable workflow; the review
-  showed a dozen spellings of a new check passing it. What each `sssb ci` command runs inside is described, not held: `create-generate.test.ts`
+  showed a dozen spellings of a new check passing it. A second round found the same shape again (a command after `then`,
+  `do`, `{` or `!`; a `$(` inside double quotes; a pnpm script the root does not define; a key that a longer word in the
+  row contains; `git` allowed whole), so the remaining forms were swept as a class rather than by a third round: block
+  words are dropped from a command's front, `$(` is read inside double quotes, every `pnpm <word>` is a key, keys match
+  whole words, and git is allowed by plumbing subcommand only. Flags are not part of a key, by design: a row names what
+  runs, and `--only` or `--dry-run` changing under it is the review's to see. What each `sssb ci` command runs inside is described, not held: `create-generate.test.ts`
   already reads it from `packages/tools/src/commands/ci.js` for the generated workspace's `verify`.
 - **Rejected:** generating the table from the workflows (the "local command" and "covered" columns are judgement the
   workflow does not hold), and a doc-only change (a stale map is worse than none, as the issue says).
