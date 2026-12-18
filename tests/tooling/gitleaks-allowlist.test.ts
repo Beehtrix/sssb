@@ -157,8 +157,10 @@ describe('readCases', () => {
         ['a backslash', one({ ...good, file: 'src\\..\\x' }), /relative path inside/],
         ['a line with no slot', one({ ...good, line: 'k = x' }), /exactly once/],
         ['a line with two slots', one({ ...good, line: '{value}{value}' }), /exactly once/],
-        ['two lines', one({ ...good, line: "a\nk = '{value}'" }), /one line/],
-        ['a control character in the path', one({ ...good, file: 'src/a\n::error::x.ts' }), /relative path inside/],
+        ['two lines', one({ ...good, line: "a\nk = '{value}'" }), /control character/],
+        ['a line break in the rule', one({ ...good, rule: 'x\n::error::y' }), /control character/],
+        ['a value with no letter or digit', one({ ...good, allowed: '==' }), /no letter or digit/],
+        ['a control character in the path', one({ ...good, file: 'src/a\n::error::x.ts' }), /control character/],
     ])('refuses %s', (_name, text, problem) => {
         expect(readCases(text).problems.join('\n')).toMatch(problem)
     })
@@ -327,7 +329,10 @@ describe('nearMiss and the canary', () => {
         expect(nearMiss('ab1z')).toBe('ab1a')
         expect(nearMiss('ab1Y')).toBe('ab1Z')
         for (const c of CASES) expect(nearMiss(c.allowed)).not.toBe(c.allowed)
-        expect(() => nearMiss('abc-')).toThrow(/does not end in a letter or a digit/)
+        // what follows the last letter or digit (base64's padding, a dash) is kept
+        expect(nearMiss('dGhpcw==')).toBe('dGhpcx==')
+        expect(nearMiss('abc-')).toBe('abd-')
+        expect(() => nearMiss('--')).toThrow(/holds no letter or digit/)
     })
 
     it('makes a new Stripe-shaped canary for each run', () => {
@@ -417,7 +422,53 @@ function stubGitleaks(kind: 'blind' | 'loud' | 'silent'): string {
     return file
 }
 
+/**
+ * A stand-in that answers as gitleaks would for a narrow config, anywhere: no finding when the planted file holds one
+ * of SSSB's allowlisted values exactly (followed by its closing quote), none under the control's skip-every-file entry,
+ * and a finding by each probed rule otherwise. So a run's probe and control pass, and only the shape check or the
+ * ignore file can fail it.
+ */
+function realisticGitleaks(): string {
+    const file = path.join(makeTestTmpDir('sssb-gitleaks-stub-'), 'gitleaks')
+    const rules = new Set([...CASES.map((c) => c.rule), canaryCase().rule])
+    const loud = JSON.stringify([...rules].map((rule) => ({ RuleID: rule, Secret: 'x' })))
+    const allowed = CASES.map((c) => `-e "${c.allowed}['\\"]"`).join(' ')
+    writeFileSync(
+        file,
+        [
+            '#!/bin/sh',
+            'config=; report=',
+            'while [ $# -gt 0 ]; do',
+            '  [ "$1" = --config ] && config=$2',
+            '  [ "$1" = --report-path ] && report=$2',
+            '  shift',
+            'done',
+            `if grep -q 'control: every file' "$config" || grep -rqE ${allowed} .; then echo '[]' > "$report"`,
+            `else echo '${loud}' > "$report"; fi`,
+            '',
+        ].join('\n'),
+    )
+    chmodSync(file, 0o755)
+    return file
+}
+
 describe('sssb check-gitleaks, against a stand-in gitleaks', () => {
+    it('passes what the realistic stand-in passes, and fails on the shape alone or the ignore file alone', async () => {
+        const cases = readFileSync(path.join(ROOT, CASES_FILE), 'utf8')
+        const stub = realisticGitleaks()
+        expect((await check([stub])).code).toBe(0)
+        // an entry for a file no case covers: the probe is clean, and only the shape check sees the `paths`
+        const widened = `${config}\n[[allowlists]]\ndescription = "x"\ntargetRules = ["stripe-access-token"]\npaths = ['''^src/payments\\.ts$''']\n`
+        const shape = await check([stub, '--root', workspace({ [CONFIG_FILE]: widened, [CASES_FILE]: cases })])
+        expect(shape.code).toBe(1)
+        expect(shape.out).toMatch(/`paths` is not allowed/)
+        expect(shape.out).not.toMatch(/NOT reported|saw no hole/)
+        const ignore = workspace({ [CONFIG_FILE]: config, [CASES_FILE]: cases, '.gitleaksignore': 'abc:f:x:1\n' })
+        const ignored = await check([stub, '--root', ignore])
+        expect(ignored.code).toBe(1)
+        expect(ignored.out.split('\n')).toEqual([expect.stringMatching(/\.gitleaksignore: not allowed/)])
+    })
+
     it('fails a gitleaks that reports nothing: neither the canary nor any near-miss is reported', async () => {
         const { code, out } = await check([stubGitleaks('blind')])
         expect(code).toBe(1)

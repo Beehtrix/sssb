@@ -80,19 +80,21 @@ export function plant(c, value) {
 }
 
 /**
- * The value with its last character changed to another of the same kind (digit, lower or upper case letter), so it
- * keeps the shape and roughly the entropy that made a rule flag it.
+ * The value with its last letter or digit changed to another of the same kind (digit, lower or upper case letter), so
+ * it keeps the shape and roughly the entropy that made a rule flag it; what follows that character (a base64 `=`, a
+ * `-`) is kept as it is.
  *
  * @param {string} value
  * @returns {string}
  */
 export function nearMiss(value) {
-    const last = value.at(-1) ?? ''
-    for (const alphabet of ['0123456789', 'abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']) {
-        const at = alphabet.indexOf(last)
-        if (at >= 0) return value.slice(0, -1) + alphabet[(at + 1) % alphabet.length]
+    for (let i = value.length - 1; i >= 0; i--) {
+        for (const alphabet of ['0123456789', 'abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']) {
+            const at = alphabet.indexOf(/** @type {string} */ (value[i]))
+            if (at >= 0) return value.slice(0, i) + alphabet[(at + 1) % alphabet.length] + value.slice(i + 1)
+        }
     }
-    throw new CheckError(`nearMiss: ${JSON.stringify(value)} does not end in a letter or a digit`)
+    throw new CheckError(`nearMiss: ${JSON.stringify(value)} holds no letter or digit`)
 }
 
 /** A failure that stops the check before it can judge the config (exit 2). */
@@ -135,11 +137,24 @@ export function readCases(text, name = CASES_FILE) {
             continue
         }
         const c = /** @type {ProbeCase} */ (item)
-        if (!safeRelativePath(c.file)) {
-            problems.push(`${where}: \`file\` is a relative path inside the workspace, without \`..\`: ${c.file}`)
+        // Each field is printed in the check's messages, where a line break would start a line of its own (one a CI
+        // runner may read as a command).
+        // eslint-disable-next-line no-control-regex -- a control character is what this refuses
+        if ([c.file, c.rule, c.allowed, c.line].some((v) => /[\u0000-\u001f\u007f]/.test(v))) {
+            problems.push(`${where}: a field holds a control character (a line break, a tab)`)
             continue
         }
-        if (c.line.split(VALUE_SLOT).length !== 2 || /[\n\r]/.test(c.line)) {
+        if (!safeRelativePath(c.file)) {
+            problems.push(
+                `${where}: \`file\` is a relative path inside the workspace, without \`..\`: ${JSON.stringify(c.file)}`,
+            )
+            continue
+        }
+        if (!/[A-Za-z0-9]/.test(c.allowed)) {
+            problems.push(`${where}: \`allowed\` holds no letter or digit, so no near-miss of it can be made`)
+            continue
+        }
+        if (c.line.split(VALUE_SLOT).length !== 2) {
             problems.push(`${where}: \`line\` is one line holding \`${VALUE_SLOT}\` exactly once`)
             continue
         }
