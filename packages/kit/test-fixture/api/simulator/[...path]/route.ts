@@ -1,14 +1,10 @@
-import { isSimulated } from '../../stand-ins'
-
 /**
  * FIXTURE ROUTE — SCANNED, NEVER SERVED. See ../../dockets/route.ts for what this tree is.
  *
  * THIS FILE backs the cross-site guard's `simulator/[...path]/route.ts` entry (`MUTATION_GUARD` in
- * @sssb/kit/authz/route-policy.ts): the Simulator's catch-all, whose real handler (@sssb/kit/server-lib/simulator-api)
- * runs the guard itself and is loaded with `import()` after the simulated-mode 404, where the scan cannot follow it. So
- * this POST, which opens with the 404 and does not open with the guard, passes only by that entry.
+ * @sssb/kit/authz/route-policy.ts) with the kit's own Simulator catch-all, as every app mounts it
+ * (safeinsights/sssb#114): its handlers (@sssb/kit/server-lib/simulator-routes) open with the simulated-mode 404 and
+ * load SSSB's `simulatorApi`, which runs the guard itself, with `import()` after it, where the scan cannot follow. So
+ * the POST, which does not open with the guard, passes only by that entry.
  */
-export async function POST(): Promise<Response> {
-    if (!isSimulated) return new Response(null, { status: 404 })
-    return Response.json({ ok: true })
-}
+export { simulatorGET as GET, simulatorPOST as POST } from '@sssb/kit/server-lib/simulator-routes'

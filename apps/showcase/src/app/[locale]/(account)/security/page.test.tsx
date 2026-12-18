@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import { ACCOUNT_HEADING_ID, AccountPage } from '@/components/account-page'
 import SecurityPage from './page'
-import { SecurityGlue } from './security-glue'
+import { SimulatedSecurityScreen } from '@sssb/kit/components/auth/simulated-security-screen'
 
 const h = vi.hoisted(() => ({
     getCurrentUser: vi.fn(),
@@ -63,7 +63,7 @@ describe('the security page', () => {
     test('shows a signed-in person their own state, and offers Continue to a path on this origin they arrived with', async () => {
         h.getCurrentUser.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
         const shown = await page('/en/profile?tab=1')
-        expect(shown.type).toBe(SecurityGlue)
+        expect(shown.type).toBe(SimulatedSecurityScreen)
         expect(shown.props).toMatchObject({ initial: FACTOR, continueTo: '/en/profile?tab=1' })
         // Not pending: nothing says they are on the way anywhere, so no `returnTo`, which is a pending person's.
         expect(shown.props.returnTo).toBeUndefined()
@@ -78,9 +78,10 @@ describe('the security page', () => {
         expect((await wrapped('/en/profile')).type).toBe(AccountPage)
     })
 
-    test('names the account page’s heading to the real screen, which a server page cannot import as a value', async () => {
-        h.simulated = false
+    test('names the account page’s heading to either screen, which a server page cannot import as a value', async () => {
         h.getCurrentUser.mockResolvedValue({ id: 'user-one', secondFactor: FACTOR })
+        expect((await page()).props.headingId).toBe(ACCOUNT_HEADING_ID)
+        h.simulated = false
         expect((await page()).props.headingId).toBe(ACCOUNT_HEADING_ID)
     })
 

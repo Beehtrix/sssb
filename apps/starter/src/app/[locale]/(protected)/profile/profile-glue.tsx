@@ -4,7 +4,7 @@ import { useCallback, useEffect, useState } from 'react'
 import { YourDataSection } from '@sssb/kit/components/personal-data/your-data-section'
 import type { PersonalDataSelfView } from '@sssb/kit/core/personal-data-view'
 import { ProfileScreen } from '@/components/profile-screen'
-import { useStepUp } from '../../step-up-glue'
+import { useStepUp } from '@sssb/kit/components/auth/step-up'
 
 type Run = (call: () => Promise<Response>) => Promise<Response>
 

@@ -472,18 +472,19 @@ index c347a41a..00000000
 -})
 diff --git a/src/app/api/items/route.ts b/src/app/api/items/route.ts
 deleted file mode 100644
-index 6c375765..00000000
+index acaff237..00000000
 --- a/src/app/api/items/route.ts
 +++ /dev/null
-@@ -1,62 +0,0 @@
+@@ -1,63 +0,0 @@
 -import { auth, db } from '@sssb/kit/adapters/index'
 -import { authorize } from '@sssb/kit/authz/authorize'
 -import { clampKeysetLimit } from '@sssb/kit/core/keyset'
 -import { parseDbKeysetCursor } from '@sssb/kit/db/keyset'
 -import { orgIdForSlug } from '@sssb/kit/db/org-lookup'
 -import { tenantIdForSlug } from '@sssb/kit/db/tenant-lookup'
+-import { readJsonObject } from '@sssb/kit/server-lib/route-respond'
 -import { listItems } from '@/domain/db/items'
--import { readJsonObject, withPortErrors } from '../respond'
+-import { withPortErrors } from '../respond'
 -
 -/**
 - * The app's only product route. Items are tenant-scoped by RLS (the hostile-isolation boundary) AND
