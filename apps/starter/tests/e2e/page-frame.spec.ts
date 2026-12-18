@@ -1,5 +1,12 @@
 import { expect, test, type Page } from '@playwright/test'
-import { expectFrameParts, expectHomeLink, expectPageFrame, expectTeamLink, openUserMenu } from '../page-frame'
+import {
+    clickUserMenuItem,
+    expectFrameParts,
+    expectHomeLink,
+    expectPageFrame,
+    expectTeamLink,
+    openUserMenu,
+} from '../page-frame'
 
 /** Waits until React has attached its handlers: the user menu opens only then, and a press earlier is the plain link's. */
 async function hydrated(page: Page) {
@@ -27,8 +34,7 @@ test('the security page, opened from the user menu, is inside the page frame', a
     await page.goto('/en/signin')
     await page.getByTestId('person-person-owner').click()
     await page.waitForURL('**/dashboard')
-    await openUserMenu(page)
-    await page.getByTestId('menu-security').click()
+    await clickUserMenuItem(page, 'menu-security')
     await page.waitForURL('**/en/security')
     await expect(page.getByTestId('security-screen')).toBeVisible()
     await expectFrameParts(page)

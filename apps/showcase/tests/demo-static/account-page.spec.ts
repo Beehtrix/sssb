@@ -1,7 +1,7 @@
 import path from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
-import { openUserMenu } from '../page-frame'
+import { clickUserMenuItem } from '../page-frame'
 
 /**
  * The security screen inside the app's own account page, in the static demo (safeinsights/sssb#650 and #652): `appRoute`
@@ -17,8 +17,7 @@ async function openSecurity(page: Page, personId = 'person-admin') {
     await page.getByTestId('dashboard-link').click()
     await page.getByTestId(`person-${personId}`).click()
     await expect(page.getByTestId('signed-in-as')).toBeVisible()
-    await openUserMenu(page)
-    await page.getByTestId('menu-security').click()
+    await clickUserMenuItem(page, 'menu-security')
     await expect(page.getByTestId('security-screen')).toBeVisible()
 }
 

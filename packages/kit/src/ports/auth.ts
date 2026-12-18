@@ -388,16 +388,21 @@ export interface AuthPort {
     findAccount(tenantSlug: string, lookup: AccountLookup): Promise<Account | null>
     /**
      * Revokes every pending invitation to `email` in each of `orgSlugs` (the tenant's orgs: the caller reads them from
-     * its own `organizations` rows, so the revocation never leaves the tenant), reading every page of each org's
-     * invitations. Matches the address case-insensitively; an org the provider does not have is skipped. Returns how
-     * many it revoked. Under a fixed org source there are no invitations: 0.
+     * its own `organizations` rows), reading every page of each org's invitations. Matches the address
+     * case-insensitively; an org the provider does not have is skipped. Returns how many it revoked. Under a fixed org
+     * source there are no invitations: 0. SSSB's configured port acts only on an org whose row in `tenantSlug` is bound
+     * to the provider organization holding its slug (safeinsights/sssb#839), so the revocation never reaches another
+     * tenant's team of the same slug. A slug whose row in the tenant is unbound, or bound to another organization, is
+     * skipped, and without `tenantSlug`, under a multi tenancy, so is a slug two tenants hold.
      */
-    revokeInvites(email: string, orgSlugs: readonly string[]): Promise<number>
+    revokeInvites(email: string, orgSlugs: readonly string[], tenantSlug?: string): Promise<number>
     /**
      * Which of `orgSlugs` (the tenant's orgs, as for `revokeInvites`) the account belongs to, in their order: what an
      * erasure takes the person off (`removeFromOrgs`), asked of the provider once rather than once per org of the
      * tenant. Confined as `removeFromOrgs` is: none for an account that claims another tenant, and none under a fixed
-     * org source.
+     * org source. SSSB's configured port answers only the teams whose rows are bound to the provider organization
+     * holding the slug (safeinsights/sssb#839), and `removeFromOrgs` acts only on those. `deleteAccount` counts a team
+     * the account belongs to whose row is not bound as outside the tenant, so it keeps the account.
      */
     memberOrgs(tenantSlug: string, userId: string, orgSlugs: readonly string[]): Promise<string[]>
     /**
