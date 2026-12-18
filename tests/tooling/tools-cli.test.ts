@@ -8,6 +8,7 @@ import {
     readdirSync,
     readFileSync,
     realpathSync,
+    rmSync,
     symlinkSync,
     statSync,
     utimesSync,
@@ -321,6 +322,39 @@ describe('sssb guide', () => {
         const stale = sssb(appDir, ['guide', '--check'])
         expect(stale.status).toBe(1)
         expect(stale.stderr).toContain('different guide')
+    })
+
+    // safeinsights/sssb#846: the kit ships topic files beside its guide (`guide/<topic>.md`), copied beside the core.
+    it('copies the topics beside the core under one stamp, and --check fails a missing, stale or extra one', () => {
+        const { root, appDir, kit } = withKit('guide-topics', '# Core\n')
+        write(path.join(kit, 'guide', 'data.md'), '# Data\n')
+        write(path.join(kit, 'guide', 'jobs.md'), '# Jobs\n')
+        const core = path.join(root, '.claude', 'sssb-guide.md')
+        const topic = (name: string) => path.join(root, '.claude', 'sssb-guide', name)
+
+        expect(sssb(appDir, ['guide']).status).toBe(0)
+        const stamp = readFileSync(core, 'utf8').split('\n')[0]
+        expect(readFileSync(topic('data.md'), 'utf8')).toBe(`${stamp}\n\n# Data\n`)
+        expect(readFileSync(topic('jobs.md'), 'utf8').split('\n')[0]).toBe(stamp)
+        expect(sssb(appDir, ['guide', '--check']).status).toBe(0)
+
+        // A topic's change makes the whole set stale, the core's stamp included.
+        writeFileSync(path.join(kit, 'guide', 'jobs.md'), '# Jobs, more\n')
+        expect(sssb(appDir, ['guide', '--check']).status).toBe(1)
+        expect(sssb(appDir, ['guide']).status).toBe(0)
+        expect(sssb(appDir, ['guide', '--check']).status).toBe(0)
+
+        // A copy whose topic was deleted fails, naming it.
+        rmSync(topic('data.md'))
+        const missing = sssb(appDir, ['guide', '--check'])
+        expect(missing.status).toBe(1)
+        expect(missing.stderr).toContain('data.md')
+
+        // A topic the kit stops shipping is taken away on the next copy.
+        rmSync(path.join(kit, 'guide', 'data.md'))
+        expect(sssb(appDir, ['guide']).status).toBe(0)
+        expect(existsSync(topic('data.md'))).toBe(false)
+        expect(sssb(appDir, ['guide', '--check']).status).toBe(0)
     })
 
     it('compares the hash, not the bytes, so a reformatted copy still matches', () => {
