@@ -515,6 +515,8 @@ describe('createPackageProblems', () => {
         'template/app/src/sssb.conformance.test.ts',
         'template/app/_dot_env.example',
         'template/root/_dot_editorconfig',
+        'template/guide.md',
+        'template/guide/data.md',
     ]
 
     it('passes the generator with its template and no dependency', () => {
@@ -548,6 +550,8 @@ describe('createPackageProblems', () => {
             'template/meta.json: the template is not packed whole',
             'template/app/package.json: the template is not packed whole',
             'template/app/src/sssb.conformance.test.ts: the template is not packed whole',
+            'template/guide.md: the template is not packed whole',
+            "template/guide/: the template carries none of the app guide's topic files",
         ])
     })
 
