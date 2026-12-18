@@ -65,8 +65,10 @@ export interface ConformanceOptions {
     /** Checks this app leaves out, each with the reason: `{ '<check id>': '<why>' }`. */
     optOut?: Readonly<Record<string, string>>
     /**
-     * The least time, in milliseconds, each check's test gets (a check that needs more keeps its own). Raise it where
-     * the suite runs on a slow or loaded machine, rather than opting a check out: `timeoutMs: 120_000`.
+     * The least time, in milliseconds, given to each test of a check that sets its own timeout (`rls-pglite`, `migration-order`,
+     * `app-roles`, `personal-data`, `demo-presets`); every other check keeps your Vitest
+     * `testTimeout`, which you raise in your Vitest config. Raise this where those time out on a slow or loaded machine,
+     * rather than opting a check out: `timeoutMs: 180_000`.
      */
     timeoutMs?: number
 }
@@ -108,7 +110,7 @@ export function appDirMismatch(appDir: string, testPath: string): string | null 
 
 /** Registers the conformance suite in the calling test file. Call it once, at the file's top level. */
 export function conformanceSuite(options: ConformanceOptions): void {
-    // Only the two published options are read: anything else an app passes is ignored, so nothing it writes can turn
+    // Only the published options are read: anything else an app passes is ignored, so nothing it writes can turn
     // the appDir check below off.
     registerConformanceSuite({
         appDir: options.appDir,
@@ -126,9 +128,10 @@ export function registerConformanceSuite(options: ConformanceOptions & { appDirO
     const optOut = options.optOut ?? {}
     checkOptOut('conformanceSuite', 'unit', optOut)
     const timeoutMs = options.timeoutMs
-    if (timeoutMs !== undefined && !(Number.isFinite(timeoutMs) && timeoutMs > 0)) {
+    // Node fires a timer longer than 2^31 - 1 ms at once, so a "practically none" timeout would fail every check.
+    if (timeoutMs !== undefined && !(Number.isFinite(timeoutMs) && timeoutMs > 0 && timeoutMs <= 2_147_483_647)) {
         throw new Error(
-            `conformanceSuite: timeoutMs must be a number of milliseconds above zero (got ${String(timeoutMs)})`,
+            `conformanceSuite: timeoutMs must be a number of milliseconds above zero and at most 2147483647 (got ${String(timeoutMs)})`,
         )
     }
     if (typeof options.appDir !== 'string' || options.appDir === '') {

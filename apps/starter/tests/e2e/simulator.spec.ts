@@ -32,13 +32,14 @@ test('the Simulator signs you in as anyone, and serves its mail, jobs and errors
     await expect(page.getByTestId('active-tenant')).toHaveText(seedPeople.otherTenantAdmin.tenantName)
 
     // The panel remembers it was open across that reload. It shows the tabs its server serves, and no others: this app
-    // registers no tab of its own (Actors) and no tours, and delivers no SMS (`notificationChannels`), so it has no
-    // Messages tab.
+    // registers no tab of its own (Actors) and no tours, delivers no SMS (`notificationChannels`), so it has no
+    // Messages tab, and makes no model call from a fixture, so it has no LLM tab.
     await expect(page.getByTestId('simulator-panel')).toBeVisible()
     for (const tab of ['mail', 'events', 'jobs', 'hooks', 'errors', 'snapshots']) {
         await expect(page.getByTestId(`simulator-tab-${tab}`)).toBeVisible()
     }
     await expect(page.getByTestId('simulator-tab-messages')).toHaveCount(0)
+    await expect(page.getByTestId('simulator-tab-llm')).toHaveCount(0)
     await expect(page.getByTestId('simulator-tab-actors')).toHaveCount(0)
     await expect(page.getByTestId('simulator-tab-tours')).toHaveCount(0)
 

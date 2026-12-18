@@ -39,8 +39,8 @@ describe('conformanceSuite refuses, while the file is collected', () => {
         )
     })
 
-    it('a timeoutMs that is not a number of milliseconds above zero', () => {
-        for (const timeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY])
+    it('a timeoutMs that is not a number of milliseconds above zero, or that no timer can hold', () => {
+        for (const timeoutMs of [0, -1, Number.NaN, Number.POSITIVE_INFINITY, 2 ** 31])
             expect(() => conformanceSuite({ appDir: '.', timeoutMs }), String(timeoutMs)).toThrow(
                 /timeoutMs must be a number of milliseconds above zero/,
             )

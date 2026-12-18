@@ -17487,6 +17487,44 @@ to fail stopped the rest, and a session fixed one failure, ran `verify` again, a
 - **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
   that did not run, or a check that ends `SIGTERM`, as unknown, not passed.
 
+## The Simulator's LLM tab reads the fake adapter, not the `llm` port (2026-12-18, `feat/llm-fixtures-tab`)
+
+safeinsights/sssb#116 asked for a tab naming the fixture that answered the assistant's last call, the other fixtures,
+and the re-record command, and proposed pairing it with an `llm` port surface for "list recorded conversations".
+
+- **No port surface.** The fixtures and the catch store exist only in the fake adapter, so the readers are
+  simulated-mode exports of `packages/kit/src/adapters/fake/llm.ts` beside `listCaughtLlmRequests`:
+  `listLlmFixtures`, `listRecentLlmRequests` and `llmRecordCommand`. A method on `LlmPort` would oblige the real
+  adapter, and an app's own adapter for the port (ADR-0015), to answer a question only replay can.
+- **What answered is written on the caught request.** After the lookup the adapter writes the caught file again with
+  `answer` (file, entry, request or default match, failure, the recorded turns) or the lookup's error, so the request
+  is still caught before a lookup that throws. The answer holds the fixture's turns, never the live tool results the
+  replay interleaves: the tab shows what the fixture says, and the catch store keeps no world data it did not already
+  hold. The tab reads only the newest 20 caught files, however many a long dev session leaves (it still lists their
+  names).
+- **Shown by data.** The kit's server host cannot read an app's `params.ports.llm`, so the tab shows when the app has
+  a fixture file or a caught call, which the host asks on mount, on each expand, and on every expanded beat while
+  the tab is not shown. A tab wired only once data answers
+  would lose a remembered tab on every reload, so the panel takes `laterTabs`: ids kept across a reload before the
+  host wires them.
+- **The re-record command is the app's script or nothing.** The starter ships no `llm:record` (adopting-reference,
+  root scripts), so the tab names `pnpm llm:record` only where the app's `package.json` has it, and otherwise says the
+  showcase's recorder can be copied.
+- **Served on a hosted demo too.** There the `llm` route shows anyone the last 20 prompts, other visitors' questions
+  included, as the Mail tab and the audit trail already show the shared world's mail and actions: a hosted demo is one
+  world everyone drives, holding no real person's data. The recorded error names the fixture file relative to the app, never the
+  server's own path.
+- **A hand-edited fixture never breaks the panel.** The answer and the listing carry only well-formed turns (a string
+  `content` becomes a text block, anything else unknown is dropped), one odd entry costs only its own file's listing,
+  and a failed second write is swallowed: what answered is for the Simulator, never part of the call.
+- **A reset can race the second write, and that is accepted.** The second write checks the file is still there and
+  then renames a new one over it, so a reset or a restore that lands in the few milliseconds between can leave that
+  one call in the world it emptied. It is a call the person just made, in a development tool; locking the catch store
+  against resets would cost more than the stray row.
+- **No static demo twin** (the issue's other option). Its assistant replays the fixtures the app imports into its own
+  bundle (`@sssb/kit/demo-static/assistant-replay`): there is no catch store or fixture directory to read, and no
+  command to run from a browser. `docs/development-approach.md` says so.
+
 ## The inbound webhook verifiers share one replay store, a framework table (2026-12-18, `feat/webhook-replay-store`)
 
 safeinsights/sssb#205: Mailgun's token guard and the Standard Webhooks claim kept their memory in the process, and a
@@ -17760,3 +17798,21 @@ with, while the server's locale layout re-themes on every request.
   changes the painted primary color and default radius, and the first person brings them back. Seen red against the
   previous shell and entry module. `packages/kit/src/demo-static/shell-theme.test.tsx` holds the signed-out and
   pending-factor themes and the props passed through, each seen red without its line.
+
+## The starter's own tests are load-safe, and the conformance suite takes `timeoutMs` (2026-12-18, `fix/starter-load-safe-tests`)
+
+safeinsights/sssb#852. Three of the generated app's own tests failed on a loaded machine and looked like the adopter's
+bug: an e2e press on the user menu before hydration, a tick test whose deadline a cold database wake spent, and the
+conformance suite's RLS proof check at a fixed 30 s.
+
+- **`openUserMenu` lives in each app's `tests/page-frame.ts`, not in `@sssb/kit/testing/e2e`.** That entry is built to
+  import nothing (Playwright included), and a helper without `expect().toPass()` would reimplement its retry. It presses
+  only while the trigger's `aria-expanded` is not `true` (Mantine's target toggles, so a press on an opening menu closes
+  it), scopes the menu to the user menu's own item, and takes the test's own time limit.
+- **`conformanceSuite({ timeoutMs })` raises only the checks that set their own timeout.** Passing a timeout to every
+  check's `it` would replace the app's Vitest `testTimeout`, lowering it where the app set it higher; the rest of the
+  checks already follow that setting. Refused unless finite, above zero and at most 2^31 - 1 ms (a longer timer fires at
+  once). Rejected: an environment variable, which the kit's sources may not read and which hides the setting from the
+  app's own file. The RLS proof check's own timeout is 60 s, up from 30.
+- **The tick test wakes the simulated database in `beforeAll`**, so the tick's wake is warm and its deadline is the
+  tick's own; the unreachable-database test keeps its own rejecting `ready`.
