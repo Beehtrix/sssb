@@ -1427,7 +1427,9 @@ mode seeds nothing: create the tenant and org rows the slugs below name (cutover
 
 The auth port's `findAccount`, `memberOrgs`, `removeFromOrgs` and `deleteAccount` are what an erasure calls for the
 account, and `revokeInvites` for its addresses; each is confined to the tenant it is given, so an account whose tenant
-claim names another tenant is never found, removed or deleted, and only the tenant's own orgs are touched. Only
+claim names another tenant is never found, removed or deleted, and only the tenant's own orgs are touched: of those, only
+the ones whose row is bound to the identity provider's organization holding the slug, so a team of the same slug in
+another tenant is never reached (safeinsights/sssb#839). Only
 addresses the provider has verified count. None of them authorizes anything: the route that starts an erasure does.
 Under a single tenancy an account that claims no tenant is found too, so on a shared instance your operators, finding a
 person by address or id, see the name and verified addresses of any such account, another product's users included,

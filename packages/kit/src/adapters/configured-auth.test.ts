@@ -328,6 +328,80 @@ describe('a credential under a multi tenancy names its org by slug alone', () =>
     })
 })
 
+describe("a personal-data request's provider operations act only on the tenant's bound orgs (safeinsights/sssb#839)", () => {
+    // As #802's: `harbor`'s `depot` is bound to the provider organization holding the slug, and `lakeside`'s twin is not.
+    const TWIN: OrgBinding[] = [
+        ...BOUND_ROWS,
+        { id: 'row-depot-2', tenantId: 'tenant-lakeside', slug: 'depot', providerOrgId: null },
+    ]
+
+    function withAccountOps(tenancy: typeof MULTI | typeof SINGLE) {
+        const made = setup({ tenancy, orgSource: PROVIDER }, null, { user_a: undefined }, undefined, TWIN)
+        // Under a multi tenancy the adapter's own methods; under a single one, `accountMethods` over the source's.
+        Object.assign(made.base, {
+            revokeInvites: vi.fn(async (_email: string, orgSlugs: readonly string[]) => orgSlugs.length),
+            removeFromOrgs: vi.fn(async (_t: string, _u: string, orgSlugs: readonly string[]) => orgSlugs.length),
+            memberOrgs: vi.fn(async (_t: string, _u: string, orgSlugs: readonly string[]) => [...orgSlugs]),
+            deleteAccount: vi.fn(async () => 'kept' as const),
+        })
+        return made
+    }
+
+    it("under a multi tenancy, leaves another tenant's team of the same slug out of every operation", async () => {
+        const { auth, base } = withAccountOps(MULTI)
+        expect(await auth.memberOrgs('lakeside', 'user_a', ['depot', 'wharf'])).toEqual(['wharf'])
+        expect(await auth.removeFromOrgs('lakeside', 'user_a', ['depot', 'wharf'])).toBe(1)
+        expect(base.removeFromOrgs).toHaveBeenCalledWith('lakeside', 'user_a', ['wharf'])
+        expect(await auth.revokeInvites('x@example.test', ['depot'], 'lakeside')).toBe(0)
+        expect(base.revokeInvites).toHaveBeenCalledWith('x@example.test', [], 'lakeside')
+        await auth.deleteAccount('lakeside', 'user_a', ['depot', 'wharf'])
+        // `depot` left out of the tenant's orgs: a membership there is elsewhere, which keeps the account.
+        expect(base.deleteAccount).toHaveBeenCalledWith('lakeside', 'user_a', ['wharf'])
+    })
+
+    it("acts on the bound tenant's team as before", async () => {
+        const { auth, base } = withAccountOps(MULTI)
+        expect(await auth.memberOrgs('harbor', 'user_a', ['depot', 'annex'])).toEqual(['depot', 'annex'])
+        expect(await auth.revokeInvites('x@example.test', ['depot'], 'harbor')).toBe(1)
+        await auth.deleteAccount('harbor', 'user_a', ['depot', 'annex'])
+        expect(base.deleteAccount).toHaveBeenCalledWith('harbor', 'user_a', ['depot', 'annex'])
+    })
+
+    it('revokes nothing for a slug two tenants hold when no tenant is named', async () => {
+        const { auth, base } = withAccountOps(MULTI)
+        expect(await auth.revokeInvites('x@example.test', ['depot', 'wharf'])).toBe(1)
+        expect(base.revokeInvites).toHaveBeenCalledWith('x@example.test', ['wharf'], undefined)
+    })
+
+    it('leaves out an org held by a look-alike provider organization', async () => {
+        const { auth, source } = withAccountOps(MULTI)
+        vi.mocked(source.orgId).mockImplementation(async (slug) => (slug === 'annex' ? 'org_lookalike' : `org_${slug}`))
+        expect(await auth.memberOrgs('harbor', 'user_a', ['depot', 'annex'])).toEqual(['depot'])
+    })
+
+    it("asks the provider about the account's own teams only, and logs a team it leaves", async () => {
+        const { auth, base, source } = withAccountOps(MULTI)
+        vi.mocked(base.memberOrgs).mockResolvedValue(['depot'])
+        const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        expect(await auth.memberOrgs('lakeside', 'user_a', ['depot', 'wharf'])).toEqual([])
+        // `wharf` is bound, but the account is not in it: no provider lookup. `depot` is unbound: none either.
+        expect(source.orgId).not.toHaveBeenCalled()
+        expect(warned).toHaveBeenCalledWith(expect.stringMatching(/tenant lakeside .* team depot/))
+        expect(String(warned.mock.calls[0]?.[0])).not.toContain('user_a')
+        warned.mockRestore()
+    })
+
+    it('under a single tenancy, revokes only in the configured tenant', async () => {
+        const { auth, source } = withAccountOps(SINGLE)
+        vi.mocked(source.accounts.revokeInvites).mockImplementation(
+            (async (_email: string, orgSlugs: readonly string[]) => orgSlugs.length) as never,
+        )
+        expect(await auth.revokeInvites('x@example.test', ['depot', 'annex'], 'harbor')).toBe(2)
+        expect(await auth.revokeInvites('x@example.test', ['depot'], 'lakeside')).toBe(0)
+        expect(source.accounts.revokeInvites).toHaveBeenLastCalledWith('x@example.test', ['depot', 'annex'])
+    })
+})
+
 describe('an org slug two tenants hold, read in the tenant the caller names (safeinsights/sssb#802)', () => {
     // `depot` of `harbor` is bound to the provider organization holding the slug; `lakeside` holds a `depot` of its own,
     // which no provider organization can stand for (the provider's slugs are one per instance).
