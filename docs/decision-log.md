@@ -17002,4 +17002,9 @@ release notes on Opus). None found a HIGH. What was fixed before the branch's ma
   `@sssb/kit` for a guide change; the cutover rows cited are SSSB's checklist's; the eslint plugin is added at the apps'
   version, with an adopter's blocks after the preset, as the generated root config says; and `.changeset/README.md`
   names the third release snapshot.
-- **Filed, not fixed:** the review's LOW and LOW-MEDIUM findings, listed in the fix PR.
+- **Filed, not fixed:** the review's LOW and LOW-MEDIUM findings: safeinsights/sssb#832 (a started erasure without an
+  account stuck at `subject`), #833 (old-shape inbound mail once a second tenant exists), #834 (the registration-time
+  webhook target check is opt-in), #835 (the theme contrast check's gaps), #836 (the security page's second-factor
+  rough edges), #837 (a package shipped as committed `dist/`, and `check-fences --packages`'s output), and two
+  comments on #813 (another app's code reached by name or alias). The uncited AWS fact in `aurora-force-ssl` was
+  checked against AWS's reference by the infra reviewer and holds, so it is left as it is.
