@@ -112,8 +112,8 @@ export function pnpmWorkspace(c) {
             ([pkg, allowed]) => `    ${/^[a-z0-9][a-z0-9._-]*$/.test(pkg) ? pkg : yamlString(pkg)}: ${allowed}`,
         ),
         '',
-        '# Each importer of @sssb/kit gets an instance of its own, linked to its own @sssb/app-config, or none (ADR-0014',
-        "# part 5). Without it a package that takes the framework and links no seam silently shares an app's; after",
+        '# Each importer of @sssb/kit gets an instance of its own, linked to its own @sssb/app-config, or none. Without',
+        "# it a package that takes the framework and links no seam silently shares an app's; after",
         '# changing it, reinstall from a fresh lockfile. `pnpm exec sssb doctor` checks it.',
         'dedupePeerDependents: false',
         '',
@@ -517,6 +517,8 @@ jobs:
     # history, never every branch on the remote (.github/scripts/secret-scan-range.sh picks the range).
     secret-scan:
         runs-on: ubuntu-latest
+        # \`--text\` reads a binary file's bytes as lines, which is slow for a large one: a run that hangs fails here.
+        timeout-minutes: 30
         permissions:
             contents: read
         steps:
@@ -530,6 +532,11 @@ jobs:
               # The digest is the one gitleaks publishes for this asset; the binary runs only if the download matches it.
               # \`--ignore-gitleaks-allow\`: a \`gitleaks:allow\` comment on a line would skip its finding whatever
               # .gitleaks.toml says, so a value is allowed only there.
+              # The log options ahead of the range: gitleaks reads \`git log -p\`, which shows a file marked \`-diff\` or
+              # \`binary\` in .gitattributes as "Binary files differ", a rename as no content, and a merge commit's changes
+              # not at all. \`--text\` (with no textconv or external diff driver) shows every file's lines, \`--no-renames\`
+              # shows a rename as a delete and an add, and \`--diff-merges=first-parent\` shows each merge against its
+              # first parent.
               env:
                   EVENT_NAME: \${{ github.event_name }}
                   BASE_SHA: \${{ github.event.pull_request.base.sha }}
@@ -539,7 +546,7 @@ jobs:
                   echo "${c.meta.gitleaksSha256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
                   tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
                   range=$(bash .github/scripts/secret-scan-range.sh)
-                  ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="\${range:?}"
+                  ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --no-renames --diff-merges=first-parent \${range:?}"
             # "No leaks found" cannot tell a narrow allowlist from a hole: this fails a .gitleaks.toml entry not shaped to
             # skip exactly one value, a .gitleaksignore, and an entry whose near-miss gitleaks does not report. No pnpm
             # command runs in the checkout after the scan (an install, \`pnpm exec\` and setup-node's pnpm cache each run

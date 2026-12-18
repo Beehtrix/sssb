@@ -1,6 +1,6 @@
 # infra/ — this app's CDK app (DRAFT)
 
-This app's deployment, per ADR-0001 and ADR-0014 (D8): one stack holding SSSB's `SssbApp` construct
+This app's deployment: one stack holding SSSB's `SssbApp` construct
 (`@sssb/cdk`, `packages/cdk` in SSSB's repository). The construct builds the Next standalone server in one
 Lambda via the AWS Lambda Web Adapter, its Function URL behind CloudFront, static assets from S3, the
 framework's migrator bundled with this app's own migrations, Aurora PostgreSQL Serverless v2 (min-capacity 0
@@ -31,8 +31,7 @@ its own there.
 
 ## Two network shapes — decide before the first deploy
 
-`params.database.transport` in the app's `config/params.ts` picks one (ADR-0001 and ADR-0002, addenda
-2026-11-16). On an existing stack a switch does not replace anything: it fails on overlapping subnet
+`params.database.transport` in the app's `config/params.ts` picks one. On an existing stack a switch does not replace anything: it fails on overlapping subnet
 CIDRs and rolls back. Changing shape later means a new stack and a snapshot restore.
 
 - **`pg` (default):** both Lambdas inside the VPC, reaching Aurora over a socket. One NAT gateway carries

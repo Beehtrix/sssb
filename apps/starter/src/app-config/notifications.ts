@@ -1,7 +1,7 @@
 import type { NotificationChannel } from '@sssb/kit/core/notifications'
 
 /**
- * The APP's notification kinds (the seam side of @sssb/kit/core/notifications.ts, ADR-0012). The framework
+ * The APP's notification kinds (the seam side of @sssb/kit/core/notifications.ts). The framework
  * owns the channels, the resolver, and its own kinds (org.invited, job.completed).
  *
  * EMPTY REGISTRATION: no app kinds, and so no copy for them. The bell, the prefs screen and the email fan-out all

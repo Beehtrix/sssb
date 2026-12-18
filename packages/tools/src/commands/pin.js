@@ -337,7 +337,7 @@ export async function run(args) {
         throw new UsageError(
             `sssb pin: ${kit} ` +
                 (stamp === null
-                    ? 'carries no release stamp (dist/release.json): it was packed by hand, or before ADR-0014 P13 stamped one'
+                    ? 'carries no release stamp (dist/release.json): it was packed by hand, or by a release from before the stamp'
                     : 'has a release stamp (dist/release.json) that names no commit') +
                 ', so there is no release commit to pin SSSB to. Nothing was changed',
         )

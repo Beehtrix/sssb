@@ -121,6 +121,19 @@ describe('the exact patch applier', () => {
 })
 
 describe('sssb remove-items', () => {
+    // What it writes into an adopter's app cites what the workspace has (safeinsights/sssb#861), as the generated app
+    // does (create-generate.test.ts): never an ADR or a spike of SSSB's.
+    it('writes no ADR or spike citation into the app', () => {
+        const cites = ['code', 'database'].flatMap((name) =>
+            read(path.resolve('packages/tools/src/remove-items'), `${name}.patch`)
+                .split('\n')
+                .filter((line) => line.startsWith('+') && !line.startsWith('+++'))
+                .filter((line) => /\bADR-?\d{4}\b|\bADRs?\b|\bspikes?\b/i.test(line))
+                .map((line) => `${name}.patch: ${line}`),
+        )
+        expect(cites).toEqual([])
+    })
+
     it('says what it would do with --dry-run, and writes nothing', () => {
         const app = fresh()
         const before = snapshot(app)
