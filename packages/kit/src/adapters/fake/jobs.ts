@@ -1,7 +1,7 @@
 import { jobHandlers, serviceManagedOrgSlugs } from '@sssb/app-config/jobs'
 import { isJobKind, type JobStatus } from '../../core/jobs'
 import { type JobTimelineEntry, loadTimelines, toIso } from '../../db/jobs'
-import { runJobInProcess } from '../../jobs/run-in-process'
+import { jobNotifier, runJobInProcess } from '../../jobs/run-in-process'
 import { authInTenant } from '../../server-lib/auth-in-tenant'
 import { NotFoundError } from '../../ports/errors'
 import type { JobsPort, SubmittedJob } from '../../ports/jobs'
@@ -31,20 +31,22 @@ function isHeld(): boolean {
  * dispatchWebhook dynamic-import trick that keeps the fake off the @/adapters cycle. The seam filters
  * to user-facing kinds and resolves the org itself, so passing the three facts is enough.
  */
+/** The simulated world's notification deps, the request path's twin, with its people's locales and zones. */
+const fakeNotifyDeps = () => ({
+    db: fakeDb,
+    email: fakeEmail,
+    sms: fakeSendSms,
+    resolveLocale: personLocale,
+    resolveTimeZone: personTimeZone,
+})
+
+/** A simulated job handler's `ctx.notify`. */
+const fakeJobNotifier = jobNotifier(async () => fakeNotifyDeps())
+
 async function notifyTerminal(job: SubmittedJob, status: 'completed' | 'failed'): Promise<void> {
     try {
         const { notifyJobTerminal } = await import('../../server-lib/notify')
-        await notifyJobTerminal(
-            {
-                db: fakeDb,
-                email: fakeEmail,
-                sms: fakeSendSms,
-                resolveLocale: personLocale,
-                resolveTimeZone: personTimeZone,
-            },
-            simulatedAuth(),
-            { tenantId: job.tenantId, jobId: job.id, status },
-        )
+        await notifyJobTerminal(fakeNotifyDeps(), simulatedAuth(), { tenantId: job.tenantId, jobId: job.id, status })
     } catch {
         // Notification is a side effect of a completed job, never a reason to fail it.
     }
@@ -66,6 +68,7 @@ async function executeJob(job: SubmittedJob): Promise<boolean> {
         llm: fakeLlm,
         auth: simulatedAuth(),
         resolveLocale: personLocale,
+        notify: fakeJobNotifier,
         // A failure's retry is armed on the world clock, which the tick's retry drain reads too, so a demo reaches it by
         // moving the clock.
         now: worldNow,
@@ -274,6 +277,7 @@ export async function produceJobArtifact(
             llm: fakeLlm,
             auth: authInTenant(simulatedAuth(), { tenantId: row.tenant_id }),
             resolveLocale: personLocale,
+            notify: fakeJobNotifier,
             tenantId: row.tenant_id,
             orgId: row.org_id,
             jobId: row.id,

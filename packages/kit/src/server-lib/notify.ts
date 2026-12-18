@@ -262,6 +262,31 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
     return { enabled: channels, written }
 }
 
+/** What `notifyAdmins` is handed: the org's member list (the auth port's `listMembers`) and the notice. */
+export interface NotifyAdminsInput {
+    members: Membership[]
+    tenantId: string
+    orgId: string
+    kind: NotificationKind
+    payload: NotificationPayload
+    excludeUserId?: string
+    /** The email's link, for a kind whose copy has one (`NotifyInput.actionUrl`), the same for every admin. */
+    actionUrl?: string | undefined
+}
+
+/** What `notifyMember` is handed: the org's member list, the member to tell, and the notice. */
+export interface NotifyMemberInput {
+    members: Membership[]
+    tenantId: string
+    orgId: string
+    recipientUserId: string
+    kind: NotificationKind
+    payload: NotificationPayload
+    excludeUserId?: string
+    /** The email's link, for a kind whose copy has one (`NotifyInput.actionUrl`). */
+    actionUrl?: string | undefined
+}
+
 /**
  * Fan a notification out to every ADMIN of an org (the recipient decision for org.invited / job.completed
  * and the app's own admin-addressed kinds — see the decision log). `members` is the auth port's
@@ -271,19 +296,7 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
  * recipient never stalls the rest (the fan-out already isolates per channel). Returns how many admins were reached,
  * as `notifyMember` counts one.
  */
-export async function notifyAdmins(
-    deps: NotifyDeps,
-    input: {
-        members: Membership[]
-        tenantId: string
-        orgId: string
-        kind: NotificationKind
-        payload: NotificationPayload
-        excludeUserId?: string
-        /** The email's link, for a kind whose copy has one (`NotifyInput.actionUrl`), the same for every admin. */
-        actionUrl?: string | undefined
-    },
-): Promise<number> {
+export async function notifyAdmins(deps: NotifyDeps, input: NotifyAdminsInput): Promise<number> {
     const admins = input.members.filter(
         (m) => m.status === 'active' && canManageOrg(m.role as Role) && m.id !== input.excludeUserId,
     )
@@ -325,20 +338,7 @@ const reached = ({ enabled, written }: Fanned): boolean => written.length > 0 ||
  * (its in-app row could not be written, or their preferences could not be read). A member due nothing (their own
  * preferences turn the kind off, or leave only email and they have no address) counts as reached.
  */
-export async function notifyMember(
-    deps: NotifyDeps,
-    input: {
-        members: Membership[]
-        tenantId: string
-        orgId: string
-        recipientUserId: string
-        kind: NotificationKind
-        payload: NotificationPayload
-        excludeUserId?: string
-        /** The email's link, for a kind whose copy has one (`NotifyInput.actionUrl`). */
-        actionUrl?: string | undefined
-    },
-): Promise<boolean> {
+export async function notifyMember(deps: NotifyDeps, input: NotifyMemberInput): Promise<boolean> {
     if (input.recipientUserId === input.excludeUserId) return false
     const member = input.members.find((m) => m.status === 'active' && m.id === input.recipientUserId)
     if (!member) return false
@@ -363,7 +363,11 @@ export async function notifyMember(
 /** Job kinds whose terminal state can notify the team. The app's OWN job kinds (appJobKinds,
  *  the seam) are user-submitted work someone is waiting on; the framework's scheduled kinds (e.g.
  *  digest-email) are internal machinery and would just be noise (see the decision log). */
-const NOTIFIED_JOB_KINDS = new Set<string>(jobsSeam.appJobKinds)
+function isNotifiedJobKind(kind: string): boolean {
+    // Read when a job ends, never as this module loads (safeinsights/sssb#851): a job handler the seam imports may load
+    // this module while the seam is still being evaluated, when its exports cannot be read yet.
+    return (jobsSeam.appJobKinds as readonly string[]).includes(kind)
+}
 
 /**
  * When a kind's terminal state notifies: the app's `jobNotify` entry (`@sssb/app-config/jobs`, optional as an
@@ -402,7 +406,7 @@ export async function notifyJobTerminal(
     // notification AND lying to the vendor. Swallow instead; the job outcome itself is already durable.
     try {
         const job = await jobKindAndOrg(deps.db, input.tenantId, input.jobId)
-        if (!job || job.orgId === null || !NOTIFIED_JOB_KINDS.has(job.kind)) return
+        if (!job || job.orgId === null || !isNotifiedJobKind(job.kind)) return
         // A failure that armed a retry is not the job's end (safeinsights/sssb#135): its timeline says so, and the last
         // attempt's outcome is what notifies, so `failure` means a failure with no attempts left.
         if (input.status === 'failed' && job.retried) return

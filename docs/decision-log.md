@@ -17760,3 +17760,34 @@ with, while the server's locale layout re-themes on every request.
   changes the painted primary color and default radius, and the first person brings them back. Seen red against the
   previous shell and entry module. `packages/kit/src/demo-static/shell-theme.test.tsx` holds the signed-out and
   pending-factor themes and the props passed through, each seen red without its line.
+
+## A job handler notifies through `ctx.notify` (2026-12-18, `fix/notify-from-job`)
+
+safeinsights/sssb#851. A job handler that imported `notifyMember` statically crashed at boot: `server-lib/notify.ts`
+read `jobsSeam.appJobKinds` as it loaded, and the seam was still being evaluated (it imports the handler). The only
+workaround, an `await import()` and `NotifyDeps` built by hand, was in a kit comment.
+
+- **Both halves the issue proposed.** `notify.ts` now reads the seam when a job ends (`isNotifiedJobKind`), so a module
+  that imports it while the seam loads no longer throws; and `JobContext` carries `notify` (`JobNotifier`:
+  `member` and `admins`), which every runner builds, so a handler needs no import of the notification
+  modules at all.
+- **The handler must not import them, which the static import fix alone would have invited.** The jobs seam is bundled
+  into client code: `core/jobs.ts` reads its values for `isJobKind`, and the static demo and the Simulator import that.
+  `server-lib/notify` imports `next/server` (through `defer.ts`) and the adapter registry, which starts with
+  `import 'server-only'`, so a handler importing it would put the server's modules in the static demo's bundle. The
+  guide's jobs topic and `/sssb:new-job` say to use `ctx.notify` and why.
+- **`JobNotifier` is `member` and `admins`, bound to the runner's deps**, with the inputs `notifyMember` and
+  `notifyAdmins` take (`NotifyMemberInput`, `NotifyAdminsInput`, now exported). Rejected: carrying `NotifyDeps` on the
+  context, which would still have the handler import `notify.ts`. Rejected: binding the tenant and org for the handler,
+  which would make the job's two calls differ from the request path's for no saving.
+- **Built lazily in every runner** (`jobNotifier` in `jobs/run-in-process.ts`, no new module): the notification modules
+  import the adapter registry, which a runner is loaded from, so they are imported when a handler first notifies. The
+  simulated runner binds the world's deps (its people's locales and zones); the in-process runner the request path's
+  (`makeNotifyDeps`). `notify` is optional in the type, so a test calling a handler directly need not build one, and
+  an adopter's tests that build a context by hand still compile.
+- **Tests, each seen red under its mutation:** `server-lib/notify-boot.test.ts` loads `notify.ts` against a seam
+  whose every read throws a not-yet-initialized `ReferenceError`; `jobs/job-notifier.test.ts` runs a fixture kind,
+  its handler replaced by one that notifies through `ctx.notify`, through the simulated runner and the in-process
+  runner, and finds the in-app row.
+- **Changeset:** Kind `seam` (the context's contract grows), Action `optional`, a `patch` naming `@sssb/create` too for
+  the plugin's `/sssb:new-job`.

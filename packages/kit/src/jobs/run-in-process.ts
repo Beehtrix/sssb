@@ -7,9 +7,28 @@ import type { Locale } from '../core/locale'
 import type { AuthPort } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import type { EmailPort } from '../ports/email'
-import type { SubmittedJob } from '../ports/jobs'
+import type { JobNotifier, SubmittedJob } from '../ports/jobs'
+import type { NotifyDeps } from '../server-lib/notify'
 import type { LlmPort } from '../ports/llm'
 import type { StoragePort } from '../ports/storage'
+
+/**
+ * A job handler's `ctx.notify` (safeinsights/sssb#851): `notifyMember` and `notifyAdmins` over the deps `loadDeps`
+ * builds. The notification modules are imported when a handler first notifies, never as a runner loads: they import the
+ * adapter registry, which a runner may be loaded from.
+ */
+export function jobNotifier(loadDeps: () => Promise<NotifyDeps>): JobNotifier {
+    return {
+        async member(input) {
+            const { notifyMember } = await import('../server-lib/notify')
+            return notifyMember(await loadDeps(), input)
+        },
+        async admins(input) {
+            const { notifyAdmins } = await import('../server-lib/notify')
+            return notifyAdmins(await loadDeps(), input)
+        },
+    }
+}
 
 /** The ports a job's handler runs with (its `JobContext`, less the job's own ids). */
 export interface JobRunPorts {
@@ -19,6 +38,8 @@ export interface JobRunPorts {
     llm: LlmPort
     auth: AuthPort
     resolveLocale?: ((userId: string) => Locale | undefined) | undefined
+    /** The handler's `ctx.notify` (`jobNotifier`). */
+    notify?: JobNotifier | undefined
     /**
      * The clock a failure's retry delay is measured from: the simulated world's (so a demo whose clock was moved reaches
      * the retry by moving it again), else the real one.
