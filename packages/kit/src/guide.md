@@ -100,7 +100,8 @@ a line each: search it before you read a source file. SSSB's Claude Code plugin 
 ## UI
 
 - No hard-coded UI strings: all copy, accessible names and alt text included, goes through next-intl, in
-  `messages/en.json` and `messages/es.json`, key- and placeholder-identical.
+  `messages/<locale>.json` for each locale the app serves (the identity seam's `locales`), key- and
+  placeholder-identical.
 - Screens are router-agnostic, in `src/components`; files under `src/app` are thin wrappers, so the `file://` static
   demo still builds. The signed-in frame is one component, `src/components/app-frame.tsx`.
 - Render the theme through SSSB's `ThemeProvider` (`@sssb/kit/components/theme-provider`), never Mantine's provider.

@@ -1,3 +1,5 @@
+import type { Locale } from '@sssb/kit/core/locale'
+
 /**
  * Host identity — the app half of the seam the framework reads its slug through (ADR-0012).
  *
@@ -10,3 +12,10 @@ export { APP_SLUG } from '../../config/app'
  * The deployment's theme tokens (`params.ui.theme`), which SSSB's `getTenantTheme` looks up here by name.
  */
 export { theme as themeTokens } from '../../config/theme'
+/**
+ * The languages the app serves, in the order a person is offered them, and the one a request with none is given. Each
+ * needs the app's catalog (`messages/<locale>.json`) and is one SSSB ships its own copy in (`SUPPORTED_LOCALES`). With
+ * one locale the language field and the Simulator's language switch are not shown.
+ */
+export const locales: readonly Locale[] = ['en', 'es']
+export const defaultLocale: Locale = 'en'

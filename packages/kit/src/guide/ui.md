@@ -3,10 +3,20 @@
 Read this before writing a screen, a page, copy, the theme, the page frame, times, or legal text. It is one of the topics of SSSB's app guide, whose core (the `sssb-guide.md` your `CLAUDE.md` imports; `guide.md` in `@sssb/kit`) holds the rules every change keeps.
 
 - No hard-coded UI strings: all copy goes through next-intl, accessible names, placeholders, titles and alt text
-  included (`sssb/no-jsx-literals`, `sssb/no-literal-a11y-copy`). The app's namespaces live in `messages/en.json` and
-  `messages/es.json`; the framework ships its own catalog, and the two are composed wherever messages load, with
+  included (`sssb/no-jsx-literals`, `sssb/no-literal-a11y-copy`). The app's namespaces live in `messages/<locale>.json`, one
+  per locale it serves (below); the framework ships its own catalog, and the two are composed wherever messages load, with
   `composeMessages` from `@sssb/kit/i18n/messages` (the static demo's `src/demo-static/messages.ts`): the app's over the
   framework's. The composed catalogs stay key- and placeholder-identical.
+- The languages the app serves are the identity seam's `locales` and `defaultLocale` (`src/app-config/identity.ts`),
+  chosen from those SSSB ships copy in (`SUPPORTED_LOCALES`, `@sssb/kit/core/locale`): `LOCALES`, `DEFAULT_LOCALE` and
+  `isLocale` from the same module follow them, in routing, the auth adapters and the Simulator (pass `LOCALES` to
+  `ProfileScreen`'s `locales`). Write the locales as strings in the seam, importing only the type `Locale` from
+  `@sssb/kit/core/locale`: that module reads the seam as it loads, so a value imported from it there is not yet
+  defined. Without the exports the app serves every supported locale, defaulting to the first. A set that is empty,
+  names a locale twice or one SSSB ships no copy in, or a default outside it, fails to load. Each locale served needs
+  the app's catalog for it (and an entry in the static demo's `src/demo-static/messages.ts`), and the conformance suite
+  checks the catalogs of those it serves; with one locale the profile screen shows no language field and the Simulator
+  no language switch. A locale a person's account or the seed names that the app does not serve reads as the default.
 - To change the framework's copy (the sign-in screen's subtitle, the team switcher's label), put the key in your own
   catalog under its framework namespace, `"auth": { "signInSubtitle": "…" }`, in every locale: your message wins on the
   server, in emails, in a person's copy of their data and in the static demo. An override names a message the

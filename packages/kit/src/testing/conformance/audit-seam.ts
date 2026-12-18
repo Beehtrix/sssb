@@ -5,6 +5,7 @@ import enFramework from '../../i18n/messages/en.json'
 import esFramework from '../../i18n/messages/es.json'
 import { authorize } from '../../authz/authorize'
 import type { AbilitySubject } from '../../core/abilities'
+import { LOCALES, type Locale } from '../../core/locale'
 import { auditVerbGroupProblems, seamAuditVerbGroups } from '../../core/audit-list'
 import { composeMessages, type MessageTree } from '../../i18n/messages'
 import type { AuthUser } from '../../ports/auth'
@@ -37,10 +38,18 @@ export const auditSeam: CheckImpl = {
         },
         'every group of the app’s has a plain label in every locale': async () => {
             const { loadAppMessages } = await import('@sssb/app-config/messages')
-            const catalogs = {
-                en: composeMessages({ framework: enFramework, app: await loadAppMessages('en') }),
-                es: composeMessages({ framework: esFramework, app: await loadAppMessages('es') }),
-            }
+            const framework: Readonly<Record<Locale, MessageTree>> = { en: enFramework, es: esFramework }
+            const catalogs = Object.fromEntries(
+                await Promise.all(
+                    LOCALES.map(
+                        async (locale) =>
+                            [
+                                locale,
+                                composeMessages({ framework: framework[locale], app: await loadAppMessages(locale) }),
+                            ] as const,
+                    ),
+                ),
+            )
             expect(auditGroupLabelProblems(seamAuditVerbGroups(), catalogs)).toEqual([])
         },
         "the app's auditListSubject admits no one the app has not granted": async ({ appDir }) => {

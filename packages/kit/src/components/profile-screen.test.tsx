@@ -20,6 +20,7 @@ afterEach(() => {
 async function renderScreen(
     onSave: (values: ProfileValues) => Promise<void>,
     security: { secondFactor?: SecondFactorState; onSecurity?: () => void } = {},
+    locales: string[] = ['en', 'es'],
 ) {
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const container = document.createElement('div')
@@ -32,7 +33,7 @@ async function renderScreen(
                     <ProfileScreen
                         initial={{ name: 'Ada Keeper', locale: 'en' }}
                         email="ada@example.test"
-                        locales={['en', 'es']}
+                        locales={locales}
                         onSave={onSave}
                         {...security}
                     />
@@ -60,6 +61,14 @@ async function renderScreen(
 }
 
 describe('ProfileScreen', () => {
+    it('offers the language field only when there is more than one locale to choose', async () => {
+        const two = await renderScreen(() => Promise.resolve())
+        expect(two.container.querySelector('[data-testid="profile-locale"]')).not.toBeNull()
+        const one = await renderScreen(() => Promise.resolve(), {}, ['en'])
+        expect(one.container.querySelector('[data-testid="profile-locale"]')).toBeNull()
+        expect(one.container.querySelector('[data-testid="profile-name"]')).not.toBeNull()
+    })
+
     it('does not submit a blank name, and says why', async () => {
         const onSave = vi.fn(() => Promise.resolve())
         const screen = await renderScreen(onSave)
