@@ -49,6 +49,21 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   not in (a token bound to it) is built with `abilityActorFromCredential`, which reads their standing there. A unit
   test that mocks those lookups tells the kit which row the session's org is with `noteSessionOrg` from
   `@sssb/kit/testing/session-org`, passing the ids the mocks answer; never call it outside a test.
+- Two checks hold the rule above, and each catches what the other misses. The conformance suite's `org-id-sources`
+  check reads each module of `src` and `config` (tests, `src/app-config/db/` and `src/demo-static/` aside) and fails
+  three things:
+    - a query of the app's own on `organizations` or `tenants`;
+    - a cache that outlives a request (`unstable_cache`, `'use cache'`);
+    - module state (a top-level `let`, a `Map`, an empty object) in a module that imports a kit lookup.
+
+    A module you know hands `authorize` no such id (a join for another org's name) goes in the suite's `orgIdSources`
+    option, with its reason: `conformanceSuite({ appDir, orgIdSources: { 'src/domain/db/reports.ts': '...' } })`. The
+    check reads one module at a time, so an id memoised by a caller in another module is a route test's to find.
+    `forgetSessionOrgFacts()` (`@sssb/kit/testing/session-org`) forgets every row the kit's lookups noted, as a fresh
+    instance starts. Over the simulated database, make each kind of caller's request, forget, and make it again: a route
+    that leaned on an earlier request's facts answers 403 the second time. It forgets the kit's facts, not your modules'
+    state. After `vi.resetModules()`, import it again to reach the kit's new copy. It models none of Next's caches.
+
 - The check proves that a handler can reach `authorize(...)`, not that every path through it does, nor that it
   comes before the mutation. Call it before the mutation and before any `try` (except one whose `catch` always
   rethrows, as in the next rule), on a path every request takes: after `auth.requireUser()` and the lookups that give it the org, never
