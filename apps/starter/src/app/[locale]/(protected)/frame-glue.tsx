@@ -6,6 +6,7 @@ import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
 import { OrgSwitcher, type SwitcherOrg } from '@sssb/kit/components/auth/org-switcher'
 import { UserMenu, type MenuUser } from '@sssb/kit/components/auth/user-menu'
+import { useKitFetch, WakingNotice } from '@sssb/kit/components/kit-fetch'
 import {
     NotificationBell,
     type NotificationItem,
@@ -51,6 +52,9 @@ export function FrameGlue({
     const router = useRouter()
     // Read on mount, every 30 seconds and on every navigation; opening the bell marks everything read.
     const feed = useNotificationFeed(usePathname())
+    // `fetch` that rides out a waking database and sends a refused session to sign in; `WakingNotice` below says when a
+    // call through it is waiting on the database (`@sssb/kit/components/kit-fetch`).
+    const fetchJson = useKitFetch()
     return (
         <AppFrame
             appName={t('appName')}
@@ -65,7 +69,7 @@ export function FrameGlue({
                     orgs={orgs}
                     activeSlug={activeSlug}
                     onSwitch={(orgSlug) => {
-                        void fetch('/api/auth/org', {
+                        void fetchJson('/api/auth/org', {
                             method: 'POST',
                             headers: { 'content-type': 'application/json' },
                             body: JSON.stringify({ orgSlug }),
@@ -82,7 +86,7 @@ export function FrameGlue({
                         onProfile={() => window.location.assign(`/${locale}/profile`)}
                         onSecurity={() => window.location.assign(`/${locale}/security`)}
                         onSignOut={() => {
-                            void fetch('/api/auth/signout', {
+                            void fetchJson('/api/auth/signout', {
                                 method: 'POST',
                                 headers: { 'content-type': 'application/json' },
                             }).then((response) => {
@@ -94,6 +98,7 @@ export function FrameGlue({
             }
         >
             {children}
+            <WakingNotice />
         </AppFrame>
     )
 }

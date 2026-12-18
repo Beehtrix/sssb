@@ -1,7 +1,8 @@
 {
     "shell": {
         "demoBadge": "demo",
-        "staticDemoBadge": "static demo"
+        "staticDemoBadge": "static demo",
+        "waking": "The database may be waking up. This can take up to a minute."
     },
     "auth": {
         "signInTitle": "Sign in",

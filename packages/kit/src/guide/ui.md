@@ -38,13 +38,14 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   renders the provider itself, with the signed-in person's tenant's theme): the `theme-contrast` check holds every theme the app renders (the
   deployment's and each seed tenant's, with your override, in the light scheme) to those minimums, and names the control
   that falls short. Opt out of it only with a reason. Theme parts that are functions or class maps (a
-  `variantColorResolver`, a component's `vars` function, `classNames` from a CSS module) are not plain data, so they
-  cannot cross from the layout to the provider: on the server, a client glue of your own takes the theme the layout
-  computed and renders `ThemeProvider` with Mantine's `mergeThemeOverrides(theme, override)`; in the static demo, hand
-  the same object, defined once at module level, to `DemoShell` as `themeOverride`. Keep colors, shades and other data
-  in the seam's `themeOverride`, which the text colors are derived from; the `theme-contrast` check does not see
-  functions. The demo merges a component's `styles` function over SSSB's styles for it (a select's highlighted option
-  keeps its contrast); Mantine's merge replaces them, so on the server keep the `option` style a function drops.
+  `variantColorResolver`, a component's `vars` or `styles` function, `classNames`) cannot cross from the layout to the
+  provider as data, and do not belong in a seam module, which the server and the proxy load too (a component's `extend`
+  is a client reference there). Define them once in a `'use client'` module of your own and pass them as
+  `themeFunctions`: to `ThemeProvider` from a client glue the locale layout renders with its theme, and to `DemoShell`
+  as `themeProvider={{ themeFunctions }}`; the provider merges them over the theme (a `styles` function over SSSB's
+  styles for that component). Pass the same object to the conformance suite as `themeFunctions`, and your own variants'
+  names as `themeVariants`: the `theme-contrast` check then judges your resolver's colours, Mantine's variants and
+  yours in every colour. Keep colors and shades in `themeOverride`, which the text colors are derived from.
 - Your own overlays in the static demo (a toast region, a floating help button) go in `DemoShell`'s `overlays`, one
   node rendered inside its theme provider on every screen. Layers by z-index: Mantine's own at 100 to 400 (app, modal,
   popover, overlay); the Simulator (pill, panel, coachmark) and the demo badge at 1000; a running tour at 1100 to 1300.
@@ -103,3 +104,9 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   wherever you render `SignInScreen`, `AcceptInviteScreen`, `AcceptInviteShell` or `AcceptInvitationPage`, in every branch of the page, and to
   `DemoShell` in your static demo. Make it a `'use client'` component, since a page
   may render one without authorizing, with its copy and accessible names from your catalog. Nothing renders without it.
+- Client glue calls the app's routes through `useKitFetch()` (`@sssb/kit/components/kit-fetch`) in place of `fetch`,
+  and the frame glue renders its `WakingNotice` once. A 503 `database-unavailable` (a paused database resuming) is asked
+  again after its `Retry-After`, for up to 70 seconds, with the notice after 3: a GET or HEAD by itself, a write only
+  when the call says `{ repeatable: true }`, since a write that answered 503 may have happened. A 401 sends the person
+  to the security page (`second-factor-required`) or to sign in (any other), with `returnTo`. Every other answer, the
+  last 503 included, comes back to the caller as `fetch`'s would.

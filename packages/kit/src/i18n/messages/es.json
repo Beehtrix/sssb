@@ -1,7 +1,8 @@
 {
     "shell": {
         "demoBadge": "demo",
-        "staticDemoBadge": "demo estática"
+        "staticDemoBadge": "demo estática",
+        "waking": "Es posible que la base de datos se esté activando. Puede tardar hasta un minuto."
     },
     "auth": {
         "signInTitle": "Iniciar sesión",
