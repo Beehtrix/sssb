@@ -1,5 +1,6 @@
+// @vitest-environment node
 import { NextRequest, NextResponse, type NextFetchEvent } from 'next/server'
-import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
 // The run mode, and a stand-in for the real half (realHalf): its factory runs only when the module is loaded, so
 // `loads` is the module-load spy that proves simulated mode never reaches Clerk's code.
@@ -37,6 +38,10 @@ async function load() {
     return (await import('./proxy')).withAuthProxy(appProxy)
 }
 
+afterEach(() => {
+    vi.unstubAllEnvs()
+})
+
 beforeEach(() => {
     vi.resetModules()
     // Registered afresh for each test (a hoisted vi.mock's factory result outlives vi.resetModules), so `loads`
@@ -58,6 +63,57 @@ describe('withAuthProxy in simulated mode', () => {
         expect(appProxy).toHaveBeenCalledWith(request, event)
         expect(h.seen).toEqual(['app /en/items'])
         expect(h.loads).toBe(0)
+    })
+
+    describe('on a simulated server that is not a hosted demo: next dev, an e2e build (safeinsights/sssb#203)', () => {
+        beforeEach(() => {
+            h.simulated = true
+        })
+
+        test.each(['http://rebound.example:3100', 'http://devbox.local:3100'])(
+            'refuses a request addressed to %s before the app proxy runs, pages and API routes alike',
+            async (origin) => {
+                const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+                const proxy = await load()
+                for (const path of ['/api/simulator/reset', '/en/items']) {
+                    const response = await proxy(new NextRequest(`${origin}${path}`, { method: 'POST' }), event)
+                    expect(response?.status).toBe(403)
+                    expect(await response?.json()).toEqual({ error: 'dev-host' })
+                }
+                expect(appProxy).not.toHaveBeenCalled()
+                expect(warn).toHaveBeenCalledTimes(1)
+                warn.mockRestore()
+            },
+        )
+
+        test.each([
+            'http://localhost:3100',
+            'http://showcase.app.localhost:3100',
+            'http://127.0.0.1:3100',
+            'http://[::1]:3100',
+            'http://192.168.1.20:3100',
+        ])('lets a request addressed to %s through', async (origin) => {
+            const proxy = await load()
+            const response = await proxy(new NextRequest(`${origin}/api/simulator/summary`), event)
+            expect(response?.headers.get('x-app-proxy')).toBe('ran')
+        })
+
+        test('reads the Host the browser sent, not the URL the server was bound to', async () => {
+            vi.spyOn(console, 'warn').mockImplementation(() => {})
+            const proxy = await load()
+            const request = new NextRequest('http://localhost:3100/api/simulator/summary', {
+                headers: { host: 'rebound.example:3100' },
+            })
+            expect((await proxy(request, event))?.status).toBe(403)
+        })
+    })
+
+    test('leaves every host alone on a hosted demo (DEMO_MODE=1), which is served under a name of its own', async () => {
+        h.simulated = true
+        vi.stubEnv('DEMO_MODE', '1')
+        const proxy = await load()
+        const response = await proxy(new NextRequest('https://demo.example.org/api/simulator/summary'), event)
+        expect(response?.headers.get('x-app-proxy')).toBe('ran')
     })
 })
 

@@ -89,6 +89,28 @@ export function addressedHostFrom(env: Env, request: HasHeaders & { readonly url
 }
 
 /**
+ * The origin (`http://localhost:3000`, scheme, host and port) the browser addressed this request to, for the same kind
+ * of narrowing check as {@link addressedHost}, and by the same rule: behind `SssbApp`, `https://` and the forwarded host
+ * on a request shown to have crossed the distribution; anywhere else, the request's own scheme and its `Host` (or
+ * `request.url`'s host when there is none). Null when it cannot be read.
+ */
+export function addressedOrigin(request: HasHeaders & { readonly url: string }): string | null {
+    return addressedOriginFrom(process.env, request)
+}
+
+/** {@link addressedOrigin} against an explicit environment, for tests. */
+export function addressedOriginFrom(env: Env, request: HasHeaders & { readonly url: string }): string | null {
+    try {
+        if (behindSssbEdge(env)) return new URL(publicOriginFrom({ ...env, PUBLIC_ORIGIN: undefined }, request)).origin
+        const url = new URL(request.url)
+        const host = request.headers.get('host')
+        return host === null ? url.origin : new URL(`${url.protocol}//${host.trim()}`).origin
+    } catch {
+        return null
+    }
+}
+
+/**
  * The address the visitor connects from (`198.51.100.7`, `2001:db8::1`), for what keys on it: a rate limit, a
  * lockout, an audit record's "from". `undefined` where the server cannot know it: in `pnpm dev`, on a server that is
  * not behind `SssbApp` (`SSSB_EDGE` unset), and on a request that did not cross the distribution. A caller must treat
