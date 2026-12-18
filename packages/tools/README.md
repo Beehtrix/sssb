@@ -12,7 +12,7 @@ import { workspaceAppProjects } from '@sssb/tools/vitest'
 
 ## Where the rules and the API are
 
-- **The app guide**, every rule an app follows: `.claude/sssb-guide.md` in a generated workspace, written by
+- **The app guide**, the rules an app follows, a short core and topic files beside it: `.claude/sssb-guide.md` in a generated workspace, written by
   `pnpm exec sssb guide` (the package's source is `@sssb/kit/guide.md`).
 - **`pnpm exec sssb --help`** lists the commands; each helper is an `exports` entry of this package with a `.d.ts`.
 - **SSSB's docs at the installed version**:

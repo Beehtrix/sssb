@@ -492,7 +492,12 @@ function writeTemplate({ repoRoot, outDir, workflowRef, warn = () => {} }) {
     // The app guide @sssb/kit ships (`@sssb/kit/guide.md`), which the workspace carries a stamped copy of (`sssb
     // guide`); `sssb doctor` fails a workspace without it. The kit is of the generator's version (one fixed group).
     cpSync(at('packages/kit/src/guide.md'), path.join(outDir, GUIDE_FILE))
-    cpSync(at('packages/kit/src/guide'), path.join(outDir, GUIDE_TOPICS_DIR), { recursive: true })
+    // Its topic files, the ones git tracks only, as for the starter: a draft beside them never reaches a workspace.
+    for (const file of trackedFiles(repoRoot, ['packages/kit/src/guide/'])) {
+        if (!file.endsWith('.md')) continue
+        mkdirSync(path.join(outDir, GUIDE_TOPICS_DIR), { recursive: true })
+        cpSync(at(file), path.join(outDir, GUIDE_TOPICS_DIR, path.basename(file)))
+    }
     writeFileSync(path.join(outDir, META_FILE), `${JSON.stringify(meta, null, 4)}\n`)
     return meta
 }

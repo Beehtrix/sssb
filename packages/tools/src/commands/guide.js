@@ -95,6 +95,8 @@ export async function run(args) {
     const out = takeOption(args, '--out')
     if (args.length > 0) throw new UsageError('usage: sssb guide [--app <dir>] [--out <file>] [--check]')
     const target = path.resolve(out ?? path.join(workspaceRootOf(appDir), '.claude', 'sssb-guide.md'))
+    // The topics go in the directory named as the copy without `.md`, so the copy must be named so.
+    if (!target.endsWith('.md')) throw new UsageError(`sssb guide: --out must name a .md file (${target})`)
 
     const kitDir = kitDirOf(appDir)
     const version = readJson(path.join(kitDir, 'package.json')).version
@@ -116,7 +118,14 @@ export async function run(args) {
 
     if (check) {
         const stamped = stampOf(target)
-        const staleTopics = topics.filter((topic) => stampOf(path.join(topicDir, topic.name)) !== hash)
+        const names = new Set(topics.map((topic) => topic.name))
+        const staleTopics = [
+            ...topics.filter((topic) => stampOf(path.join(topicDir, topic.name)) !== hash).map((topic) => topic.name),
+            // A stamped topic the kit no longer ships (restored by a merge, say) still steers agents: it is stale too.
+            ...(existsSync(topicDir) ? readdirSync(topicDir) : []).filter(
+                (name) => name.endsWith('.md') && !names.has(name) && stampOf(path.join(topicDir, name)) !== undefined,
+            ),
+        ]
         if (stamped === hash && staleTopics.length === 0) {
             console.log(`sssb guide: ${path.relative(process.cwd(), target)} matches @sssb/kit ${version}'s guide`)
             return 0
@@ -124,7 +133,7 @@ export async function run(args) {
         if (stamped === hash) {
             console.error(
                 `sssb guide: the guide's topic files beside ${target} are missing or stale ` +
-                    `(${staleTopics.map((topic) => topic.name).join(', ')}). Run \`pnpm exec sssb guide\` and commit them.`,
+                    `(${staleTopics.join(', ')}). Run \`pnpm exec sssb guide\` and commit them.`,
             )
             return 1
         }

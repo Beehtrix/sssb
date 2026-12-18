@@ -483,8 +483,12 @@ export function createPackageProblems(manifest, files) {
         'template/meta.json',
         'template/app/package.json',
         'template/app/src/sssb.conformance.test.ts',
+        'template/guide.md',
     ])
         if (!files.includes(entry)) problems.push(`${entry}: the template is not packed whole`)
+    // The guide's topic files (safeinsights/sssb#846): a generated workspace's doctor fails without them.
+    if (!files.some((file) => /^template\/guide\/[^/]+\.md$/.test(file)))
+        problems.push("template/guide/: the template carries none of the app guide's topic files")
     for (const entry of Object.values(bin ?? {}))
         if (!files.includes(entry.replace(/^\.\//, ''))) problems.push(`${entry}: the bin is not shipped`)
     return problems

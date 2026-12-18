@@ -22,6 +22,17 @@ describe("the app guide's core", () => {
         ).toBeLessThanOrEqual(CORE_BUDGET_BYTES)
     })
 
+    it("is imported, with every topic, by SSSB's own CLAUDE.md, so a maintainer holds every rule", () => {
+        const imports = readFileSync(path.resolve(__dirname, '../../CLAUDE.md'), 'utf8')
+            .split('\n')
+            .filter((line) => line.startsWith('@packages/kit/src/guide'))
+            .sort()
+        const topics = readdirSync(TOPICS)
+            .filter((name) => name.endsWith('.md'))
+            .map((name) => `@packages/kit/src/guide/${name}`)
+        expect(imports).toEqual(['@packages/kit/src/guide.md', ...topics].sort())
+    })
+
     it('names every topic file in its table, and no topic it does not ship', () => {
         const core = readFileSync(GUIDE, 'utf8')
         const named = [...core.matchAll(/\|\s*`([a-z-]+)`\s*\|\s*$/gm)].map((match) => match[1]).sort()

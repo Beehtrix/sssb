@@ -11,7 +11,7 @@ pnpm create @sssb my-workspace
 
 ## Where the rules and the API are
 
-- **The app guide**, every rule an app follows: `.claude/sssb-guide.md` in the generated workspace, written by
+- **The app guide**, the rules an app follows, a short core and topic files beside it: `.claude/sssb-guide.md` in the generated workspace, written by
   `pnpm exec sssb guide` (the package's source is `@sssb/kit/guide.md`). Rerun it after an upgrade.
 - **The API index** of the framework the workspace installs: `node_modules/@sssb/kit/dist/api-index.md`, from an
   app's directory.

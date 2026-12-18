@@ -11,19 +11,19 @@ workspace the `sssb-guide/` directory beside this copy (`sssb-guide/data.md`, sa
 directory beside `guide.md`. **Before you
 touch what a row names, read its topic in full**: each rule there has bitten someone.
 
-| Before you touch                                                                                      | Read                      |
-| ----------------------------------------------------------------------------------------------------- | ------------------------- |
-| a vendor SDK, `process.env`, `config/params.ts`, a URL you build, a webhook target, `src/proxy.ts`    | `vendors-and-environment` |
-| a job kind, its handler, schedule, retries or who its end notifies                                    | `jobs`                    |
-| a query, a migration, a table, a database role or function, a paged list                              | `data`                    |
-| a table or column that names a person, storage objects, erasing or exporting a person's data          | `personal-data`           |
-| any `route.ts`, page, layout, Server Action, ability rule or authorization exemption                  | `authorization`           |
-| a personal API token, a service key, a machine upload, inbound email, a grant by email address        | `callers-and-tokens`      |
-| team management, member roles, anything that shows or records audit events                            | `teams-and-audit`         |
-| sign-in, the security page, the second-factor setting, an action that asks for a recent second factor | `second-factor`           |
-| a screen, a page's look, copy, the theme, the page frame, times, legal text                           | `ui`                      |
-| a notification kind, a channel, notification emails, the preferences grid                             | `notifications`           |
-| tests, the dev server, the dev ticker, the Simulator                                                  | `tests-and-dev-loop`      |
+| Before you touch                                                                                                                 | Read                      |
+| -------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| a vendor SDK, an LLM call, `process.env`, `config/params.ts`, a URL you build, a webhook target, an upload limit, `src/proxy.ts` | `vendors-and-environment` |
+| a job kind, its handler, schedule, retries or who its end notifies                                                               | `jobs`                    |
+| a query, a migration, a table, a database role or function, a paged list                                                         | `data`                    |
+| a table or column that names a person, storage objects, erasing or exporting a person's data                                     | `personal-data`           |
+| any `route.ts`, page, layout, Server Action, ability rule or authorization exemption                                             | `authorization`           |
+| a personal API token, a service key, a machine upload, inbound email, a grant by email address                                   | `callers-and-tokens`      |
+| team management, member roles, anything that shows or records audit events                                                       | `teams-and-audit`         |
+| sign-in, the security page, the second-factor setting, an action that asks for a recent second factor                            | `second-factor`           |
+| a screen, a page's look, copy, the theme, the page frame, times, legal text                                                      | `ui`                      |
+| a notification kind, a channel, notification emails, the preferences grid                                                        | `notifications`           |
+| tests, the dev server, the dev ticker, the Simulator                                                                             | `tests-and-dev-loop`      |
 
 `node_modules/@sssb/kit/dist/api-index.md` lists every published subpath of `@sssb/kit` with the names it exports and
 a line each: search it before you read a source file. SSSB's Claude Code plugin (`/sssb:new-entity`, `/sssb:new-slice`, `/sssb:new-job`,
@@ -41,7 +41,7 @@ a line each: search it before you read a source file. SSSB's Claude Code plugin 
 
 - Vendor SDKs (`@clerk/*`, `@aws-sdk/*`, `@anthropic-ai/*`, `@sentry/*`, `posthog-*`, `mailgun.js`, `pg`) are imported
   only in an app's real adapters, `adapters/real/`, loaded with `import()` when `!isSimulated`
-  (`@sssb/kit/adapters/index`). Everything else codes against a port: SSSB's (`@sssb/kit/ports/*`) or one the app owns.
+  (`@sssb/kit/adapters/index`), and in the few places that run outside the request path (the topic names them). Everything else codes against a port: SSSB's (`@sssb/kit/ports/*`) or one the app owns.
 - Read `process.env` only in `adapters/real/`, Next's instrumentation hooks, tests and the app-root tool configs.
   Deployment parameters live only in `config/params.ts`; secrets never enter the repository.
 - `pnpm dev` stays hermetic: no docker, no credentials, no network, nothing that phones home. Anything that needs real
@@ -64,16 +64,23 @@ a line each: search it before you read a source file. SSSB's Claude Code plugin 
 ## Authorization
 
 - Every exported handler in a `route.ts` under `src/app`, reads and mutations alike, calls `authorize(...)` from
-  `@sssb/kit/authz/authorize` on its own path, before it reads or changes anything, as the generated app's
+  `@sssb/kit/authz/authorize` on its own path, on a path every request takes (never inside a condition, a loop or a
+  `try` that swallows its refusal), before it changes anything, as the generated app's
   `src/app/api/items/route.ts` does. A page, layout or metadata route that reads data is a read too. The conformance
   suite's `authz-mutations` check reads every handler and page.
 - The actor is the caller the handler resolved for its own request (`const user = await auth.requireUser()`), never a
   parameter or a value from the body. The org is the session's active org (`user.orgSlug`, or the id
   `orgIdForSlug` resolves for it), never one the request names.
-- Every mutation runs inside `return withPortErrors(request, async () => …)` from `src/app/api/respond.ts`, whose first
-  lines are SSSB's cross-site guard; send `content-type: application/json` on every mutating `fetch`.
+- Every mutation a browser can send runs inside `return withPortErrors(request, async () => …)` from
+  `src/app/api/respond.ts`, whose first lines are SSSB's cross-site guard; send `content-type: application/json` on
+  every mutating `fetch`. (Machine callers under `webhooks/` and `service/` have wrappers of their own: the topic.)
 - A person who may not act gets the same answer whether or not the thing the request names exists: authorize on the
-  session's org first, then look the row up scoped to it.
+  session's org first, then look the row up scoped to it (a two-sided subject, which only its row can judge, is the
+  topic's exception).
+- Before an action that outlives the session or reaches what a stolen session should not (minting a personal token,
+  approving a command-line sign-in, granting a role, sending an invitation, creating a webhook endpoint), ask for a
+  recent second factor after `authorize(...)`, as the `second-factor` topic says: nothing enforces it on your routes.
+- Grant anything by email address only when `user.emailVerified` is `true`.
 - A Server Action is a POST endpoint: it resolves the user inside itself and authorizes, like a route.
 - A route may instead be one line that re-exports a handler SSSB's kit declares (team management, personal data); an
   exemption is an entry, with its reason and gate, in the app's `authz-exemptions.mjs`.
@@ -102,4 +109,5 @@ a line each: search it before you read a source file. SSSB's Claude Code plugin 
   live in `tests/e2e/`, reach the kit only through `@sssb/kit/testing/e2e`, and run with one worker.
 - Dead code fails `knip`: never silence it with a broad ignore.
 - Before finishing a change, run `pnpm verify` from the workspace root; format with `pnpm lint:fix`. Commit messages
-  are conventional commits with a lowercase subject of at most 100 characters (the commit-msg hook runs commitlint).
+  are conventional commits, lowercase, with a header line (type, scope and subject) of at most 100 characters (the
+  commit-msg hook runs commitlint).

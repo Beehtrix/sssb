@@ -315,6 +315,11 @@ describe('sssb guide', () => {
         expect(text.split('\n')[0]).toMatch(STAMP)
         expect(text.split('\n')[0]).toContain('@sssb/kit 1.2.3')
         expect(text.endsWith('# Rules\n\nKeep to the seam.\n')).toBe(true)
+        // A kit that ships no topics stamps the hash of its guide alone, as before topics existed.
+        const { createHash } = createRequire(import.meta.url)('node:crypto') as typeof import('node:crypto')
+        expect(text.split('\n')[0]).toContain(
+            createHash('sha256').update('# Rules\n\nKeep to the seam.\n').digest('hex'),
+        )
 
         expect(sssb(appDir, ['guide', '--check']).status).toBe(0)
 
@@ -350,6 +355,16 @@ describe('sssb guide', () => {
         expect(missing.status).toBe(1)
         expect(missing.stderr).toContain('data.md')
 
+        // A stamped topic the kit does not ship (one a merge brought back, say) fails the check, naming it.
+        expect(sssb(appDir, ['guide']).status).toBe(0)
+        const current = readFileSync(core, 'utf8').split('\n')[0]
+        writeFileSync(topic('old.md'), `${current}\n\n# Old\n`)
+        const extra = sssb(appDir, ['guide', '--check'])
+        expect(extra.status).toBe(1)
+        expect(extra.stderr).toContain('old.md')
+        expect(sssb(appDir, ['guide']).status).toBe(0)
+        expect(existsSync(topic('old.md'))).toBe(false)
+
         // A topic the kit stops shipping is taken away on the next copy.
         rmSync(path.join(kit, 'guide', 'data.md'))
         expect(sssb(appDir, ['guide']).status).toBe(0)
@@ -370,6 +385,13 @@ describe('sssb guide', () => {
         const result = sssb(appDir, ['guide', '--check'])
         expect(result.status).toBe(1)
         expect(result.stderr).toContain('missing or carries no stamp')
+    })
+
+    it('refuses an --out that is not a .md file, since its topics go in the directory named for it', () => {
+        const { root, appDir } = withKit('guide-out-md', '# Rules\n')
+        const result = sssb(appDir, ['guide', '--out', path.join(root, 'guide-copy.txt')])
+        expect(result.status).toBe(1)
+        expect(result.stderr).toContain('must name a .md file')
     })
 
     it('honours --out', () => {

@@ -17362,7 +17362,9 @@ The maintainer decided the three open questions on 2026-12-17:
 
 How the split was made: every bullet below the seam moved word for word into exactly one topic, by its section and its
 opening words (a script that fails on a bullet placed nowhere or twice), so no rule changed in the move; the core is
-new text summarising them, and a rule in it never contradicts its topic, which stays the full statement. The topics
+new text stating the rules every change keeps in short, naming the topic for their exceptions (a two-sided subject, a
+machine caller's wrapper, the vendor carve-outs); the topic stays the full statement. Cross-references that pointed at
+a rule "above" or "next" now name the topic that holds it (review round 1). The topics
 take the guide's `relativeTo` in the doc-path gate. Rejected: splitting by an ever finer number of topics (an agent
 must guess the right one from the table), and leaving the core to `CLAUDE.md` of each adopter (it would drift from
 releases).

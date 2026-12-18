@@ -45,7 +45,7 @@ Read this before touching team management, member roles, or anything that shows 
   (`@sssb/kit/server-lib/audit-list`) on its own path before it reads anything; its page sends a person
   `canReadAuditList(user)` refuses elsewhere, then authorizes the same. Under a fixed org source `AuditEvent` admits no
   one: export `auditListSubject` from `src/app-config/audit.ts`, returning a subject of your own that your rules grant
-  to your admins (the rule above), never one of SSSB's. The conformance suite's `audit-seam` check fails one that
+  to your admins (the fixed-org-source rule in the authorization topic), never one of SSSB's. The conformance suite's `audit-seam` check fails one that
   admits a stranger: of role `none`, or `restricted` unless the org source is `provider`, in an org of nobody's, and of
   the source's `defaultRole` in your home org. Your `AppSubjectType` names no subject of SSSB's, or the kit does not compile. Under a fixed org source
   the list names people only from your `appPeople` reader (passed to `loadAuditPage`) or a `peopleDirectoryRecords`

@@ -28,7 +28,7 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   from a module of your own is followed the same way and judged there.
 - The actor `authorize(...)` is handed is the caller the handler resolved for its own request, or the call does not
   count: `const user = await auth.requireUser()` (or `auth.getCurrentUser()`) in the handler, `abilityActorFromUser`
-  over such a user, a service route's `withServiceCaller` `actor`, the `actor` of `requirePersonCaller` (the next rule),
+  over such a user, a service route's `withServiceCaller` `actor`, the `actor` of `requirePersonCaller` (the callers-and-tokens topic),
   a helper imported from another module that is handed nothing of the request (`await currentUser()`; no parameter,
   body, `headers()` or `cookies()`), or a module-level value. Never `auth.pendingSecondFactor()`, whose person has not
   passed a required second factor. Never a parameter of the handler or of another wrapper's

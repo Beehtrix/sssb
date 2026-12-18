@@ -13,7 +13,7 @@ import { withPortErrors } from '@sssb/kit/server-lib/route-respond'
 
 ## Where the rules and the API are
 
-- **The app guide**, every rule an app follows: `node_modules/@sssb/kit/src/guide.md` (`@sssb/kit/guide.md`). In a
+- **The app guide**, the rules an app follows, a short core and topic files beside it: `node_modules/@sssb/kit/src/guide.md` (`@sssb/kit/guide.md`). In a
   generated workspace `pnpm exec sssb guide` writes it to `.claude/sssb-guide.md`.
 - **The API index**, every published subpath with the names it exports and one line each:
   `node_modules/@sssb/kit/dist/api-index.md`. Search it before opening a source file.

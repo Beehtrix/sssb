@@ -10,7 +10,7 @@ Read this before touching sign-in, the security page, the second-factor setting,
   asked in the page: someone holding a stolen session who calls the identity provider's own API is stopped only by the
   provider (cutover row `auth-second-factor`). The security page
   (`src/app/[locale]/(account)/security/page.tsx`) reads only the session and passes the person's `secondFactor` through
-  to the screen, so by the page rules above it needs no `authorize`.
+  to the screen, so by the page rules (the authorization topic) it needs no `authorize`.
 - A deployment requires a second factor of sessions with `params.auth.secondFactor`: `'off'` (the default), `'all'`, or
   `{ some: { orgs?, roles?, people? } }` (`people: true` asks the app's own `secondFactorRequiredFor`, exported from the
   abilities seam). Under `some` a person any of whose teams matches any scope is covered in every team of theirs, and
@@ -44,7 +44,7 @@ Read this before touching sign-in, the security page, the second-factor setting,
   (`@sssb/kit/ports/errors`) unless the session passed a second factor that recently. Called without the guard it is
   the stricter choice: it asks every person on that route for a recent factor, the setting off included, and sends one
   with no authenticator app to set one up first. Nothing holds your own routes to it: SSSB's own helpers step up only
-  team management (above) and personal data (below). `src/app/api/respond.ts` already answers it, through the kit's
+  team management (the teams-and-audit topic) and personal data (below). `src/app/api/respond.ts` already answers it, through the kit's
   `mapPortError`, with 403 `{ error: 'second-factor-step-up', maxAgeMinutes, enrol, signInAgain? }` (`enrol` is true for
   a person with no authenticator app: nothing set up, or a phone alone, which a step-up cannot ask for): add no mapping
   of your own for it (an error of your own goes in `mapPortErrors`, before the kit's). Make the call from the browser through
