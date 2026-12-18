@@ -65,6 +65,21 @@ describe('the org-id-sources scan: a query of its own on organizations or tenant
         ])
     })
 
+    it("names sql.id's parts given as arguments of their own", () => {
+        expect(kinds('src/a.ts', "const t = sql.id('public', 'organizations')")).toEqual([
+            "1 own-query sql.id('public.organizations')",
+        ])
+    })
+
+    it("reads neither prose that says 'from organizations' nor a from that is no builder's", () => {
+        const text = [
+            "throw new Error('Remove the person from organizations they left')",
+            "const b = Buffer.from('tenants')",
+            "const c = Array.from('organizations')",
+        ].join('\n')
+        expect(kinds('src/a.ts', text)).toEqual([])
+    })
+
     it('reads no comment, no other table, no word that only starts with the name, and no module specifier', () => {
         const text = [
             "// const a = await trx.selectFrom('organizations')",
@@ -159,6 +174,23 @@ describe('the org-id-sources scan: module state beside a kit lookup', () => {
         ])
     })
 
+    it('names no value whose name only contains a cache-like word: PluralRules, React memo, memoryUsage', () => {
+        const text = [
+            lookup.trim(),
+            "const plural = new Intl.PluralRules('en')",
+            'export const Row = memo(function Row() { return null })',
+            'const base = process.memoryUsage()',
+            'const limiter = createInMemoryRateLimiter()',
+            'const perRequest = cache(async () => 1)',
+            'const lru = new LRUCache({ max: 10 })',
+            'const slow = pMemoize(orgIdForSlug)',
+        ].join('\n')
+        expect(kinds('src/a.ts', text)).toEqual([
+            '7 module-state lru = new LRUCache',
+            '8 module-state slow = pMemoize(…)',
+        ])
+    })
+
     it('names no state in a module that neither imports a lookup nor queries those tables, nor state inside a function', () => {
         expect(kinds('src/a.ts', state)).toEqual([])
         expect(kinds('src/a.ts', `${lookup}export function f() {\n    let x = new Map()\n    return x\n}`)).toEqual([])
@@ -214,10 +246,17 @@ describe('the org-id-sources scan over an app', () => {
             'src/app/api/c/route.ts': "import type { resolve } from '@/lib/scope'\nconst ids = new Map()\n",
             'src/app/api/d/route.ts': "import { other } from '@/lib/other'\nconst ids = new Map()\n",
             'src/lib/other.ts': 'export const other = 1\n',
+            'src/app-config/abilities.ts': "export { resolve } from '../lib/scope'\n",
+            'src/app/api/e/route.ts': "import { resolve } from '@sssb/app-config/abilities'\nlet last = ''\n",
+            'src/app/api/f/route.cjs': "const { resolve } = require('../../../lib/scope.ts')\nlet last = ''\n",
+            'src/app/api/g/route.ts': "import { resolve } from '../../../lib/scope?v=1'\nlet last = ''\n",
         })
         expect(orgIdSourceFindings(app).map((f) => `${f.file} ${f.detail}`)).toEqual([
             'src/app/api/a/route.ts ids = new Map',
             'src/app/api/b/route.ts top-level let last',
+            'src/app/api/e/route.ts top-level let last',
+            'src/app/api/f/route.cjs top-level let last',
+            'src/app/api/g/route.ts top-level let last',
         ])
     })
 

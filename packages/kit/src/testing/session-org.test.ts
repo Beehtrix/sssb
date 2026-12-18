@@ -124,7 +124,11 @@ describe('forgetSessionOrgFacts', () => {
     })
 
     test('throws where no Vitest test file is running, as on a server', () => {
-        const state = vi.spyOn(expect, 'getState').mockReturnValue({ ...expect.getState(), testPath: undefined })
+        const state = vi
+            .spyOn(expect, 'getState')
+            .mockReturnValue({ ...expect.getState(), testPath: undefined } as unknown as ReturnType<
+                typeof expect.getState
+            >)
         try {
             expect(() => forgetSessionOrgFacts()).toThrow(/call it from a Vitest test file/)
         } finally {

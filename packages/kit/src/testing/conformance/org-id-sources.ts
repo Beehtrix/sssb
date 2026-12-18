@@ -95,14 +95,32 @@ const TABLE_METHODS = new Set([
  */
 const BOUND_TABLE_SQL = /\b(?:from|join|update|into)\s+(?:only\s+)?(?:"?public"?\.)?"?(organizations|tenants)\b/i
 
-/** A constructor whose instance is mutable module state: the collections, and anything named like a cache. */
-const STATEFUL_CONSTRUCTOR = /^(?:Map|Set|WeakMap|WeakSet)$|cache|memo|lru/i
+/** A name's words, by its camel case and underscores, lower-cased: `LRUCache` is `lru cache`, `pMemoize` `p memoize`. */
+function words(name: string): string[] {
+    return name
+        .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+        .replace(/([A-Z]+)([A-Z][a-z])/g, '$1 $2')
+        .toLowerCase()
+        .split(/[\s_$]+/)
+}
+
+/** A constructor whose instance is mutable module state: the collections, and a class named as a cache (`LRUCache`). */
+const statefulConstructor = (name: string): boolean =>
+    ['Map', 'Set', 'WeakMap', 'WeakSet'].includes(name) ||
+    words(name).some((word) => word === 'cache' || word === 'lru')
 
 /**
- * A function whose result keeps what it is given across calls: a memoiser (lodash's `memoize`, `p-memoize`, `moize`)
- * or an LRU. Not React's `cache`, which keeps a value for one request.
+ * A function whose result keeps what it is given across calls: a memoiser (lodash's `memoize`, `p-memoize`, `moize`).
+ * Not React's `memo` (a component) or `cache` (a value for one request).
  */
-const MEMOISING_CALL = /memo|moize|lru/i
+const memoisingCall = (name: string): boolean =>
+    words(name).some((word) => word === 'memoize' || word === 'memoise' || word === 'moize')
+
+/**
+ * Text that is SQL rather than prose: a statement's verb or a join, besides a table after `FROM`, `JOIN`, `UPDATE` or
+ * `INTO` ({@link BOUND_TABLE_SQL}). An error message that says "from organizations" has neither.
+ */
+const SQL_VERB = /\b(?:select|update|delete|insert|merge|with|join|returning)\b/i
 
 /** The directories, relative to the app, whose modules never run on a request. */
 const SKIPPED_DIRS = ['src/app-config/db', 'src/demo-static']
@@ -187,8 +205,8 @@ function typeOnly(node: ts.ImportDeclaration | ts.ExportDeclaration): boolean {
 }
 
 /**
- * The specifiers a module loads at run time: its imports and re-exports that are not type-only, and its `import()`s of
- * a literal specifier.
+ * The specifiers a module loads at run time: its imports and re-exports that are not type-only, and its `import()`s and
+ * `require`s of a literal specifier.
  */
 function runtimeSpecifiers(source: ts.SourceFile): string[] {
     const found: string[] = []
@@ -198,8 +216,17 @@ function runtimeSpecifiers(source: ts.SourceFile): string[] {
             if (specifier !== null && !typeOnly(node)) found.push(specifier)
             return
         }
-        if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+        // `import()`, `require(…)` and `import x = require(…)`.
+        if (
+            ts.isCallExpression(node) &&
+            (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+                (ts.isIdentifier(node.expression) && node.expression.text === 'require'))
+        ) {
             const specifier = literalText(node.arguments[0])
+            if (specifier !== null) found.push(specifier)
+        }
+        if (ts.isExternalModuleReference(node)) {
+            const specifier = literalText(node.expression)
             if (specifier !== null) found.push(specifier)
         }
         ts.forEachChild(node, visit)
@@ -227,7 +254,7 @@ function statefulValue(node: ts.Expression, source: ts.SourceFile): string | nul
     const bare = unwrap(node)
     if (ts.isNewExpression(bare)) {
         const callee = bare.expression.getText(source)
-        return STATEFUL_CONSTRUCTOR.test(callee.split('.').pop() ?? '') ? `new ${callee}` : null
+        return statefulConstructor(callee.split('.').pop() ?? '') ? `new ${callee}` : null
     }
     if (ts.isObjectLiteralExpression(bare)) {
         if (bare.properties.length === 0) return '{}'
@@ -244,7 +271,7 @@ function statefulValue(node: ts.Expression, source: ts.SourceFile): string | nul
         const callee = bare.expression.getText(source)
         if (callee === 'Object.create') return 'Object.create(…)'
         const name = callee.split('.').pop() ?? ''
-        return MEMOISING_CALL.test(name) ? `${callee}(…)` : null
+        return memoisingCall(name) ? `${callee}(…)` : null
     }
     return null
 }
@@ -268,7 +295,10 @@ function scanModule(file: string, text: string): ModuleScan {
         if (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) {
             const method = node.expression.name.text
             const first = node.arguments[0]
-            if (TABLE_METHODS.has(method) && first) {
+            // `from` and `using` are a builder's second table only on a chain (`updateTable('items').from(…)`), never
+            // `Buffer.from('tenants')`.
+            const chained = ts.isCallExpression(node.expression.expression)
+            if (TABLE_METHODS.has(method) && first && ((method !== 'from' && method !== 'using') || chained)) {
                 const references = ts.isArrayLiteralExpression(first)
                     ? first.elements.map(literalText)
                     : [literalText(first)]
@@ -291,8 +321,10 @@ function scanModule(file: string, text: string): ModuleScan {
                 ((method === 'table' || method === 'id' || method === 'ref') && onSql) ||
                 (method === 'table' && onDynamic)
             ) {
-                const reference = literalText(first)
-                const segments = reference === null ? [] : reference.toLowerCase().replace(/"/g, '').split('.')
+                // `sql.id('public', 'organizations')` names its parts as arguments of their own.
+                const parts = node.arguments.map(literalText).filter((part): part is string => part !== null)
+                const reference = parts.join('.')
+                const segments = reference.toLowerCase().replace(/"/g, '').split('.')
                 if (segments.some((segment) => BOUND_TABLES.has(segment.split(/\s+/)[0] ?? ''))) {
                     findings.push({
                         line: lineOf(node.expression.name),
@@ -315,7 +347,7 @@ function scanModule(file: string, text: string): ModuleScan {
                 : ts.isNoSubstitutionTemplateLiteral(node) || ts.isTemplateExpression(node)
                   ? templateText(node)
                   : null
-        const table = sqlText === null ? null : BOUND_TABLE_SQL.exec(sqlText)?.[1]
+        const table = sqlText === null || !SQL_VERB.test(sqlText) ? null : BOUND_TABLE_SQL.exec(sqlText)?.[1]
         if (table) {
             findings.push({ line: lineOf(node), kind: 'own-query', detail: `SQL that names ${table.toLowerCase()}` })
         }
@@ -417,15 +449,20 @@ export function moduleFindings(file: string, text: string, besideLookup?: boolea
 const EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs']
 
 /**
- * The module of the app a specifier names, when it is one the check reads: a relative path, or the app's `@/` alias
- * for `src/`, with or without its extension (a `.js` naming the `.ts` source too) or naming a directory's index.
+ * The module of the app a specifier names, when it is one the check reads: a relative path, the app's `@/` alias for
+ * `src/`, or the seam's `@sssb/app-config/` for `src/app-config/`, with or without its extension (a `.js` naming the
+ * `.ts` source too) or naming a directory's index, a query or a hash dropped. An app that maps `@/` elsewhere is read
+ * by its relative imports alone.
  */
 function resolveLocal(appDir: string, from: string, specifier: string, modules: ReadonlySet<string>): string | null {
-    const base = specifier.startsWith('@/')
-        ? path.join(appDir, 'src', specifier.slice(2))
-        : specifier.startsWith('.')
-          ? path.resolve(path.dirname(from), specifier)
-          : null
+    const bare = specifier.replace(/[?#].*$/, '')
+    const base = bare.startsWith('@/')
+        ? path.join(appDir, 'src', bare.slice(2))
+        : bare.startsWith('@sssb/app-config/')
+          ? path.join(appDir, 'src', 'app-config', bare.slice('@sssb/app-config/'.length))
+          : bare.startsWith('.')
+            ? path.resolve(path.dirname(from), bare)
+            : null
     if (base === null) return null
     const stem = base.replace(/\.[cm]?jsx?$/, '')
     const candidates = [
