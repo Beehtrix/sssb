@@ -175,9 +175,11 @@ export function mapRows(doc: string): Map<string, Row[]> {
     return sections
 }
 
+/** `text` as a regular expression that matches it literally: every metacharacter, the backslash included, escaped. */
+const literal = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
 /** Whether a cell names a key: as a whole, not as part of a longer word (`pnpm test` is not in `pnpm test:contract`). */
-const names = (cell: string, key: string) =>
-    new RegExp(`(?<![\\w./:$-])${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w:.-])`).test(cell)
+const names = (cell: string, key: string) => new RegExp(`(?<![\\w./:$-])${literal(key)}(?![\\w:.-])`).test(cell)
 
 /** The problems with a map against the workflows, one line each. */
 export function mapProblems(
@@ -198,8 +200,7 @@ export function mapProblems(
     const sections = mapRows(doc)
     const verify = rootScripts['verify'] ?? ''
     const verifyRuns = (script: string) =>
-        verify.includes(`'pnpm:${script}'`) ||
-        new RegExp(`(?:^| )pnpm ${script.replace(/[.:]/g, '\\$&')}(?:$| )`).test(verify)
+        verify.includes(`'pnpm:${script}'`) || new RegExp(`(?:^| )pnpm ${literal(script)}(?:$| )`).test(verify)
     for (const [file, workflow] of Object.entries(workflows)) {
         const rows = sections.get(file)
         if (!rows) {
