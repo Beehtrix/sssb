@@ -17939,6 +17939,7 @@ shape, and nothing against a `.gitleaksignore`.
   release the registry has, not the lockfile's, which is a version of SSSB's own check either way. Running the check
   before the scan instead would not help: code run then could rewrite `refs/replace/*` and hide commits from the
   scan.
+
 ## Personal data's provider operations act only on the tenant's bound orgs (2026-12-18, `fix/personal-data-twin-slugs`)
 
 safeinsights/sssb#839, found in review of #802. An erasure handed the provider the tenant's org slugs as they were:
