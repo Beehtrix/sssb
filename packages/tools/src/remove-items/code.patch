@@ -260,7 +260,7 @@ index f20afc2b..7e96bb76 100644
  /**
   * The app's catalog for one locale. Framework code (the next-intl request config, the parity tests)
 diff --git a/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx b/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
-index 82e0a91c..874f935a 100644
+index d335cfe1..874f935a 100644
 --- a/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
 +++ b/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
 @@ -1,94 +1,7 @@
@@ -290,7 +290,7 @@ index 82e0a91c..874f935a 100644
 -    try {
 -        const response = await fetchJson(
 -            after === null ? '/api/items' : `/api/items?cursor=${encodeURIComponent(after)}`,
--            { signal },
+-            { signal: signal ?? null },
 -        )
 -        return response.ok ? ((await response.json()) as { items: Item[]; nextCursor: string | null }) : null
 -    } catch {
