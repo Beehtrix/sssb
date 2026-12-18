@@ -18082,6 +18082,7 @@ reconcile now reads which pair holds each derived id and skips a pair that holds
 pair takes a fresh one. `keepGoing` may be async, the seam a contract test uses to pause one reconcile between its
 listing and its insert while the other commits, so the race is proved every run, not when the scheduler happens to
 interleave the two.
+
 ## The generated app shows its bell, through kit handlers and a kit hook (2026-12-18, `feat/notification-handlers-565`)
 
 safeinsights/sssb#565, with #594's first half. SSSB tells a person in-app when a copy of their data is ready, and the
