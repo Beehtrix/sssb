@@ -17458,14 +17458,14 @@ the directory remembered its first "no" for an hour.
   records. It may import `config/params.ts`, so a deployment's admins are recorded at their first sighting. ADR-0012's
   addendum of the same date records the module. Rejected: an `await import()` of the parameters inside the abilities
   rule (the browser bundles still emit the chunk, and the static demo must never hold `config/params.ts`); a
-  registration call from the app's server code (ADR-0012 rejects runtime registration, and an API route reached first
+  registration call from the app's server code (ADR-0012's "The seam" rejects runtime registration calls, and an API route reached first
   after a cold start would find nothing registered); a kit setting listing user ids (`AUTH_PEOPLE_DIRECTORY_*`), which
   serves only a list of ids and not a rule over the deployment's own parameters; a module per capability, where
   safeinsights/sssb#557's list subject would add a second.
 - **One module for every server-only answer.** Named for where it runs, not for the directory, so the next answer that
   needs the server (#557) adds an export rather than a file every app must write.
-- **Every app writes the file.** Seam modules are required (the `seam-map` check names a missing one), so an adopter
-  adds `export {}` on upgrade; the changeset says so, filed `minor`. Rejected: an optional module, which a bundler
+- **Every app writes the file.** Seam modules are required (an app without one does not build), so an adopter adds
+  `export {}` on upgrade; the changeset says so, filed `minor`. Rejected: an optional module, which a bundler
   cannot import when absent.
 - **The same rule type, by the same name.** An app moving its rule to the server moves the export as it is.
 - **A declined sighting is remembered for five minutes, not an hour** (`DECLINED_TTL_MS`). The issue asked that a "no"
@@ -17475,3 +17475,16 @@ the directory remembered its first "no" for an hour.
   rule again, once per five minutes per person per process. Rejected: no memo for a "no", which would ask the rule on
   every request of everyone on a shared instance the rule declines; an invalidation call, which reaches one process of
   many.
+- **The framework loads the module with `import()` when the rule is first asked, never statically** (review rounds 1
+  to 3, Opus). A server seam that imports the registry, as the guide tells an app to import `isSimulated` and `db`,
+  closes a cycle with the registry, which builds the strategy while it loads: a static import broke whichever loaded
+  first (Node: `Cannot access 'built' before initialization`; Vitest: a load that never finishes). The rule is looked up
+  per question (`askAppPeopleDirectoryRule`), the load is memoized and retried after a failure, which the strategy
+  takes for the rule's throw, and under a fixed org source the strategy starts the load when it is built, unawaited, so
+  the first sighting does not spend its one-second budget on it. Rejected: telling apps not to import the registry from
+  the seam, which no gate could hold.
+- **`sssb check-real-env` gives the bundle an empty server seam.** It bundles the real adapters as CommonJS with
+  esbuild, which bundles an `import()` like a static import and refuses the registry's top-level await in CommonJS.
+  The check asks the seam nothing. Rejected: an ESM preflight bundle, a larger change to a command that works.
+- **Swept, the other loaders of the directory's module**: Next's server build and Vitest load the `import()` lazily;
+  the Migrator's bundle, the static demos and the e2e entry never reach the module.

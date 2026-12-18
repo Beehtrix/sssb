@@ -16,10 +16,11 @@ its optional `peopleDirectoryRecords` beside the abilities seam's, and records a
 admin your deployment's parameters name is recorded at their first sighting. A person no rule admitted is asked again
 five minutes later, not an hour.
 
-**To adopt.** Add `src/app-config/server.ts` holding `export {}` (the conformance suite's `seam-map` check names it
-until you do). To name admins your deployment configures, export the rule from it:
-`export const peopleDirectoryRecords: PeopleDirectoryRule = (person) => params.admins.includes(person.userId)`, with
-`PeopleDirectoryRule` from `@sssb/kit/core/people-directory` and your admins' user ids in `config/params.ts`.
+**To adopt.** Add `src/app-config/server.ts` holding `export {}`: until you do, the app does not build, since the kit
+imports `@sssb/app-config/server`. To name admins your deployment configures, export the rule from it, with
+`PeopleDirectoryRule` from `@sssb/kit/core/people-directory` and a list of your admins' user ids that you add to
+`config/params.ts` (here `params.directoryAdmins`):
+`export const peopleDirectoryRecords: PeopleDirectoryRule = (person) => params.directoryAdmins.includes(person.userId)`.
 
 **Now deletable.** A row of your own written on an admin's first action only so that `peopleDirectoryRecords` on the
 abilities seam would admit them.

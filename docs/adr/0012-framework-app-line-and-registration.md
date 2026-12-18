@@ -1454,5 +1454,12 @@ optional and found by lookup, so its empty registration is `export {}`. The firs
 answers `true` for. The abilities seam's stays, for an app whose rule reads only its own data and for apps already on it.
 
 It is one module for every such answer, not one per capability: the next one (an audit list subject that a deployment
-parameter decides, safeinsights/sssb#557) goes here too. Every app has the file, as every seam module is required; the
-conformance suite's `seam-map` check names it when it is missing. The fixture's seam is now **20** modules.
+parameter decides, safeinsights/sssb#557) goes here too. Every app has the file, as every seam module is required: an
+app without it does not build. The fixture's seam is now **20** modules.
+
+Unlike every other seam module, **the framework loads it with `import()` when it first needs an answer, never with a
+static import.** A server seam may import the registry (`@sssb/kit/adapters/index`, for `isSimulated` or `db`), and the
+registry builds the people directory's strategy while it loads, so a static import closes a cycle that breaks whichever
+of the two modules loads first. For the same reason `sssb check-real-env`, which bundles the real adapters as CommonJS,
+replaces the module with an empty one: the registry's top-level await cannot be bundled there, and the check asks the
+module nothing.

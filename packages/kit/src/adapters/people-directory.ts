@@ -110,8 +110,8 @@ function ruleOf(seam: unknown): PeopleDirectoryRule | undefined {
 /**
  * The server-only seam, loaded the first time a rule is asked for, never while this module loads: a server seam may
  * import the registry (./index.ts, for `isSimulated` or `db`), which builds the strategy as it loads, so a static
- * import here would close a cycle that throws whichever of the two modules loads first. Loaded once; a load that fails
- * is tried again next time.
+ * import here would close a cycle that breaks whichever of the two modules loads first (an error, or a load that never
+ * finishes). Loaded once; a load that fails is tried again next time.
  */
 let serverSeamLoad: Promise<unknown> | undefined
 function serverSeam(): Promise<unknown> {
