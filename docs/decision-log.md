@@ -16971,6 +16971,43 @@ refused an org…`, once per tenant or id, at most 100 of each per process; only
   `int-p2-noise`. The `release-dry-run` jobs on that PR are its first rehearsal of 0.30.0. They are not required
   checks, so read them before approving.
 
+## An app with no notification kinds exports no copy function (2026-12-17, `fix/optional-notification-copy`)
+
+safeinsights/sssb#115. `appNotificationCopy` was the one seam export an empty registration still had to write: the
+framework imported it by name and called it from `copyKeys`'s `default:`, so the starter carried a function whose
+parameters were both `never`. The 2026-11-18 entry deferred this half because a named import has no "absent" form a
+type checker accepts.
+
+- **Read through the namespace, required by a type.** `core/notifications.ts` no longer imports the copy by name: it
+  reads it from the seam's namespace behind an `in` guard (as `notificationEmailHtml` is read, so a test's mock without
+  it does not throw), and assigns the namespace to `NotificationsSeamCopy`, which makes the export optional when
+  `AppNotificationKind` is `never` and required, typed `AppNotificationCopy`, otherwise. Seen to fail: with the
+  fixture's copy renamed away, `tsc -p packages/kit/tsconfig.strict.json` reports at the assignment that the property
+  `appNotificationCopy` is missing but required. The type carries `appNotificationKinds` too, since TypeScript refuses
+  to assign a module to a type whose properties are all optional.
+    - **Coverage of the kinds is checked on the parameter list as a tuple** (review round 1, Opus, LOW): assigning the
+      copy to `AppNotificationCopy` compares parameters bivariantly where an adopter compiles the kit with
+      `strictFunctionTypes` off (allowed beside `strict`), so a copy for fewer kinds than the seam registers passed,
+      where the named import's direct call had refused it under every option. `NotificationsSeamCopyCoversKinds` asks
+      that `[AppNotificationKind, AppNotificationPayloadMap[AppNotificationKind]]` extend the copy's `Parameters`, which
+      tuple assignability checks one way. Seen to fail: with the fixture given a second kind and a copy typed for the
+      first only, `tsc -p packages/kit/tsconfig.strict.json --strictFunctionTypes false` reports the copy, naming the
+      rule in the error. The review also compiled the seam under `exactOptionalPropertyTypes` off,
+      `verbatimModuleSyntax` and `isolatedModules`, with `export const`, a re-export under the name, and a generic copy,
+      all as expected.
+    - Rejected: a default copy the framework falls back to for an app kind with none (the issue's first sketch). It
+      would let an app with kinds forget its copy and render raw keys, which the conformance suite's
+      `notification-copy` check would then be the only thing to catch.
+    - Rejected: dropping the type check and relying on the runtime error alone. A forgotten copy should fail the build,
+      as the named import made it fail before.
+- **The runtime guard stays.** A seam no type checker saw that registers a kind and no copy throws, naming the kind and
+  the export, when the kind's copy is asked for.
+- **The starter** drops the function and its comment's "rough edge"; its header says the copy comes with the first kind.
+  `sssb remove-items`' diffs do not touch the file, and its prose names nothing of this repository's.
+- **Changeset:** Kind `scaffold`, Action `optional`, a `patch` naming `@sssb/kit` and `@sssb/create` (the plugin's
+  `/sssb:new-notification-kind` changed, which ships through the generator's pin). An existing app's placeholder still
+  type-checks: a function of `never` parameters is assignable to `AppNotificationCopy` when the app has no kinds.
+
 ## A step-up refuses a session older than a second factor on the account (2026-12-17, `fix/stale-session-step-up`)
 
 safeinsights/sssb#806: someone holding a stolen session of a person whose only factor is a phone could add their own
