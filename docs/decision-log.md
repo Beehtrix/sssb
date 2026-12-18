@@ -17900,6 +17900,46 @@ with, while the server's locale layout re-themes on every request.
   previous shell and entry module. `packages/kit/src/demo-static/shell-theme.test.tsx` holds the signed-out and
   pending-factor themes and the props passed through, each seen red without its line.
 
+## A generated workspace's secret scan proves its allowlist: `sssb check-gitleaks` (2026-12-18, `feat/generated-secret-scan-probe`)
+
+safeinsights/sssb#827: SSSB's own `secret-scan` job held `.gitleaks.toml` to a closed shape and probed it with
+gitleaks (`scripts/secret-scan-probe.mjs`, #817), while a generated workspace had only a comment showing the safe
+shape, and nothing against a `.gitleaksignore`.
+
+- **One command for both, in `@sssb/tools`** (`sssb check-gitleaks`), as the issue proposed: the script's logic moved
+  to `packages/tools/src/gitleaks-check.js`, and SSSB's job runs `node packages/tools/bin/sssb.js check-gitleaks` from
+  the source tree. A copy written into each workspace (as `.github/scripts/secret-scan-range.sh` is) would need no
+  install, but would never take a fix from an upgrade; the command does, for the cost of a registry fetch in the job
+  (below). The command and what it loads stay on Node's own modules (a test holds that), so neither job installs
+  anything.
+- **The near-miss half ships too** (the issue's open question). Its cases leave the code for a data file beside the
+  config, `.gitleaks-probe.json`, each a file, a rule, the value and a line with `{value}` in it. The shape check alone
+  cannot prove that gitleaks reports anything; deriving a case's line from its rule would guess at each default rule's
+  context (`generic-api-key` needs a keyword before the value), and a guessed line that gitleaks does not flag fails
+  for no fault of the config. A case's `file` must be a relative path with no `..`, since the check writes it under its
+  scratch directory.
+- **A canary every run**: a Stripe-shaped value made up for the run, which the default `stripe-access-token` rule must
+  report. A generated workspace starts with no entries, so without it the gitleaks half would check nothing and its
+  control nothing; with it, a scan that reports nothing, `disabledRules`, or a config that skips everything fails even
+  with no cases. The control now also requires the canary to go unreported under an entry that skips every file.
+- **`--no-scan`** checks the shapes and the ignore file alone, for a machine with no gitleaks: pack and consume's
+  `generated` shape runs the packed command that way on the generated config, and on a copy widened with `paths`
+  outside the workspace, which must fail. Fetching gitleaks there would make the shape need the network; the gitleaks
+  half runs in SSSB's own `secret-scan` job, with the same code.
+- **No pnpm command runs in the checkout after the scan.** The generated job sets up Node (no pnpm cache), then fetches
+  `@sssb/tools` with `npm pack` into the runner's temp directory, at the version the root `package.json` names, and
+  runs `node "$RUNNER_TEMP/package/bin/sssb.js" check-gitleaks ./gitleaks --root "$GITHUB_WORKSPACE"`. The security
+  review reproduced the hole an install leaves: the root `prepare` script, which a pull request can change, rewrote
+  `.gitleaks.toml` after the scan read a widened one, and the check passed the narrow one. The round-2 review then
+  showed that `--ignore-scripts --ignore-pnpmfile` does not close it: `pnpm exec` installs again (running `prepare`)
+  before it runs the tool, every pnpm command loads a `.pnpmfile`, setup-node's pnpm cache runs one in the checkout, and
+  `--ignore-pnpmfile` fails a workspace whose lockfile records a pnpmfile's checksum. The command loads only Node's own
+  modules, so it needs no install. The step refuses a spec that is not a registry version (`^x.y.z`, `~x.y.z`,
+  `x.y.z`), so a pull request cannot point it at a git repository or a tarball; within that range it picks the latest
+  release the registry has, not the lockfile's, which is a version of SSSB's own check either way. Running the check
+  before the scan instead would not help: code run then could rewrite `refs/replace/*` and hide commits from the
+  scan.
+
 ## The audit-seam check reads the app's verbs from its type and fails an unlabelled one (2026-12-18, `feat/audit-label-check`)
 
 safeinsights/sssb#850: next-intl reads `auditActions.visit.created` as nesting, so a flat `"visit.created"` key never
@@ -18069,3 +18109,46 @@ with no fence over it, while the guide said every file of a package is held. And
   entry), all closed by the directory rule; the summary's wording and quoting from its deferred prose.
 - Seen red: removing the output check fails the unbuilt-`dist/` cases (the engine's and the CLI's); ignoring what git
   tracks fails the committed-`dist/` case; reporting an unfenced member line by line fails the one-line case.
+## The generated app shows its bell, through kit handlers and a kit hook (2026-12-18, `feat/notification-handlers-565`)
+
+safeinsights/sssb#565, with #594's first half. SSSB tells a person in-app when a copy of their data is ready, and the
+generated app showed in-app notices nowhere: no notifications routes, no bell in its frame. An adoption probe that
+wanted a notice "in the app" copied about 60 lines from the showcase, rewriting around helpers only the showcase has.
+
+- **The issue's open question, answered: the bell ships in the generated app.** SSSB's own notices (a ready copy, and
+  where the app has operators, the stuck-erasure alarm) are sent in-app by default (`notificationChannels` names
+  `in_app` in the starter), so without a bell they reach nobody. An app that delivers no `in_app` drops the two
+  routes and the bell; the guide's notifications topic says to keep them while it does.
+- **One-line handlers, as team management and personal data have.** `@sssb/kit/server-lib/notification-handlers`:
+  `notificationsGET` and `markNotificationsReadPOST`, the showcase's two routes moved into the kit with its route tests
+  (in the fixture's vocabulary). Each opens with `withPortErrors` and refuses another method, authorizes the self-only
+  `Notification` subject on the session's org (as the showcase's did, so a person with the role `none` still reads
+  their own bell), and finds the tenant by the session's slug, a 404 where it names none (the showcase answered its own
+  `unknown tenant` 404). A new published subpath; the internal-module count does not change.
+- **The polling is a kit hook, not glue an app copies.** `useNotificationFeed(refreshKey)` in the bell's own module
+  (`@sssb/kit/components/notifications/notification-bell`): read on mount, every 30 seconds and when `refreshKey`
+  changes (the glue passes `usePathname()`, so a navigation reads it; the kit stays router-agnostic), mark-all-read on
+  open with the badge cleared at once. Unlike the showcase's glue it swallows a failed fetch, which the showcase left
+  as an unhandled rejection. Both apps use it; the showcase mounts the kit's handlers too, so the code lives once.
+- **Review round 1 (Opus), two LOWs in the hook, both taken.**
+    - A read answered after a later one is dropped (a counter in a ref): a poll begun before the bell opened no longer
+      brings back the badge the open cleared.
+    - Opening no longer marks unseen notices read when it need not. While the list holds every unread notice (the
+      feed's `unread` is no more than the listed unread rows), it marks those by id, so a notice that arrived since the
+      last read (an operator's alarm, say) stays unread and shows on the next read. When more are unread than the
+      newest 20 it lists, it still marks them all, as the recorded mark-all-on-open decision did. Rejected: marking only
+      the listed ids always, which the reviewer proposed: with no paging, a person with more than 20 unread could
+      never clear the badge. Paging the list, or saying how many more there are, stays with safeinsights/sssb#594.
+- **Links.** The starter's glue links a ready copy to the profile and a held erasure to nothing: it mounts none of the
+  operators' pages a team admin pauses one from. The static demo's `DemoShell` links a held erasure to its own page,
+  as before; the starter's demo has that page, its server does not.
+- **Specs.** Both hosts' page-frame specs expect the bell (one helper, `apps/starter/tests/page-frame.ts`); the
+  server's profile spec finds the ready copy's notice in the bell, linked to the profile, after the Simulator's
+  run-due makes it; the static demo's page-frame spec does the same through the demo's immediate copy.
+- **#594.** Its first ask (a generated app shows in-app notices, so an operator's alarm reaches someone) holds now for
+  the starter. Its second, the bell listing 20 rows while its badge counts every unread one, is unchanged and stays
+  open there.
+- **`sssb remove-items`.** Its diffs touch none of the files this changes, so they apply as they were
+  (`tests/tooling/remove-items.test.ts`).
+- **Changesets:** two, one per section. The handlers and the hook are Kind `seam` (an `exports` addition), Action
+  `optional`; the starter's bell is Kind `scaffold`, Action `optional`, with the three steps an existing app takes.

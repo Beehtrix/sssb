@@ -40,6 +40,10 @@ test('a person asks for a copy of their data and downloads it', async ({ page })
     })
     expect(download.status()).toBe(303)
     expect(download.headers()['location']).toBeTruthy()
+
+    // SSSB told them the copy was ready, in the page frame's bell, with a link to the profile they download it from.
+    await page.getByTestId('notification-bell').click()
+    await expect(page.locator('[data-testid="notification-link"][href="/en/profile"]').first()).toBeVisible()
 })
 
 test('a person asks to be erased, sees when, and cancels it during the hold', async ({ page }) => {
