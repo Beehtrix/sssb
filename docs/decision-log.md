@@ -17132,12 +17132,16 @@ never runs, and CLAUDE.md named some of those checks without saying which job ra
   every session. One row per job, under its workflow's heading, and the rule it supports above them: a local green is
   evidence for the "yes" rows only. The e2e difference (`next dev` locally, a production build on CI) is stated beside
   it.
-- **`tests/tooling/ci-checks-map.test.ts` holds it to `.github/workflows/checks.yml` and `app-checks.yml`.** It fails a
-  job with no row, a row for no job, a command a job runs that its row does not name, and a "yes" row whose local
-  command names a root script `verify` does not run. The commands it reads are the ones that check something: `sssb ci`
-  commands, root scripts run by `pnpm`, `pnpm --filter` runs, the repository's own scripts and `gitleaks git`; setup
-  (installs, Playwright's browsers, git) is not, and `.github/scripts/docs-only.sh`, which only decides whether a job
-  skips, is a named exception. What each `sssb ci` command runs inside is described, not held: `create-generate.test.ts`
+- **`tests/tooling/ci-checks-map.test.ts` holds it to `.github/workflows/checks.yml` and `app-checks.yml`, deny by
+  default.** Every command a job's steps run and every action they use is either named setup in the test (installs,
+  Playwright's browsers, git and the shell's own tools, the checkout, Node and cache actions, and
+  `.github/scripts/docs-only.sh`, which only decides whether a job skips) or named in the job's row, by a key the test
+  derives however the command is spelled (`pnpm -w`, `pnpm run`, `pnpm exec`, `npx`, `-F`/`--filter=`, `./`, a script
+  copied to `$RUNNER_TEMP`). It also fails a job with no row, a row for no job, a "yes" whose local command names no
+  root script or one `verify` does not run, a job that calls a workflow the map does not cover, and a workflow file
+  that is neither mapped nor named as one no pull request is judged on (`release.yml`, the issue-closing one). The first
+  version recognised a few command forms only, read no `uses:` step and skipped any reusable workflow; the review
+  showed a dozen spellings of a new check passing it. What each `sssb ci` command runs inside is described, not held: `create-generate.test.ts`
   already reads it from `packages/tools/src/commands/ci.js` for the generated workspace's `verify`.
 - **Rejected:** generating the table from the workflows (the "local command" and "covered" columns are judgement the
   workflow does not hold), and a doc-only change (a stale map is worse than none, as the issue says).
