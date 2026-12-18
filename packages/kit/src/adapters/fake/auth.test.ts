@@ -211,6 +211,25 @@ describe("updateProfile, the person's display time zone", () => {
         expect((await fakeAuth.getCurrentUser())?.name).toBe('Crew Renamed')
     })
 
+    test("is what the notification fan-out reads as the person's own zone, outside their session (#460)", async () => {
+        const { devSignIn, fakeAuth, personTimeZone } = await import('./auth')
+        // The registry is `server-only`: stand in the simulated-mode answer `makeNotifyDeps` reads from it.
+        vi.doMock('../index', () => ({ db: {}, email: {}, isSimulated: true }))
+        const { makeNotifyDeps } = await import('../../server-lib/notify-deps')
+        vi.doUnmock('../index')
+        await devSignIn('fixture-crew')
+        const crew = (await fakeAuth.getCurrentUser())!.id
+        await fakeAuth.updateProfile({ timeZone: 'America/Chicago' })
+        expect(personTimeZone(crew)).toBe('America/Chicago')
+        // Simulated mode wires it into the fan-out's deps, beside the locale.
+        expect((await makeNotifyDeps()).resolveTimeZone?.(crew)).toBe('America/Chicago')
+        await fakeAuth.updateProfile({ timeZone: 'browser' })
+        expect(personTimeZone(crew)).toBe('browser')
+        await fakeAuth.updateProfile({ timeZone: null })
+        expect(personTimeZone(crew)).toBeUndefined()
+        expect(personTimeZone('nobody')).toBeUndefined()
+    })
+
     test.each(['Mars/Olympus', '+05:00', ' ', 42])('refuses %j and stores nothing', async (timeZone) => {
         const { devSignIn, fakeAuth } = await import('./auth')
         await devSignIn('fixture-crew')

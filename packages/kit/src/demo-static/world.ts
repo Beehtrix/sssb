@@ -17,6 +17,7 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'react'
 import type { PickerChallenge, PickerVerifyResult } from '../components/auth/people-picker'
 import type { SecondFactorKind } from '../components/auth/second-factor-step'
+import { useDisplayTimeZone } from '../components/time-zone'
 import { NO_SECOND_FACTOR } from '../core/second-factor'
 import { demoRequiresSecondFactor } from './second-factor-requirement'
 import { createDemoSecondFactors } from './second-factors'
@@ -307,6 +308,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     } = options
     const route = useHashRoute()
     const locale = useLocale()
+    const displayTimeZone = useDisplayTimeZone()
     const tEmail = useTranslations('email')
     const tSimulator = useTranslations('simulator')
     const tOrg = useTranslations('org')
@@ -577,7 +579,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
             ])
         }
         if (channels.includes('email') || channels.includes('sms')) {
-            const copy = notificationCopy(kind, payload)
+            // The days a notice names, in the demo's display zone (its URL's), which stands for every recipient's.
+            const copy = notificationCopy(kind, payload, { locale, timeZone: displayTimeZone })
             // Same rule as the server: an app kind's copy resolves in the app catalog's namespace.
             const c = (key: string, values?: Record<string, string>) =>
                 tRoot(`${copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE}.${key}`, values)
@@ -1182,7 +1185,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                     notifyPerson(to.recipient, to.orgSlug, 'personal-data.erasure-held', {
                         requestId: request.id,
                         email: to.email,
-                        holdUntil: (request.holdUntil ?? '').slice(0, 10),
+                        holdUntil: request.holdUntil ?? '',
                     })
                 }
             } else {
@@ -1193,7 +1196,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                     'personal-data.export-ready',
                     {
                         requestId: request.id,
-                        expiresAt: (request.expiresAt ?? '').slice(0, 10),
+                        expiresAt: request.expiresAt ?? '',
                     },
                 )
             }

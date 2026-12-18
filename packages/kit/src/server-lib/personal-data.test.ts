@@ -496,9 +496,7 @@ describe('notifications during the hold', () => {
         expect(desk!.payload).toEqual({
             requestId: request.id,
             email: `p${counter}@example.test`,
-            holdUntil: at(3 * DAY_MS)
-                .toISOString()
-                .slice(0, 10),
+            holdUntil: at(3 * DAY_MS).toISOString(),
         })
     })
 
@@ -2383,9 +2381,7 @@ describe('the start of an erasure is announced and recorded', () => {
         expect(await actions(id)).toEqual(REQUESTED_HELD)
         expect(await heldNotices(id)).toHaveLength(3)
         expect((await heldNotices(id))[0]!.payload).toMatchObject({
-            holdUntil: at(6 * DAY_MS)
-                .toISOString()
-                .slice(0, 10),
+            holdUntil: at(6 * DAY_MS).toISOString(),
         })
         // Nothing erased, and nothing runs before the new end.
         expect((await runPersonalDataRequest(port, harbor, id, deps(), at(5 * DAY_MS))).outcome).toBe('skipped')
