@@ -8,7 +8,8 @@ import { headers } from 'next/headers'
  *
  * It reads the request's `x-nonce` header, the convention Next's own guide to a nonce uses, else the `'nonce-…'` source
  * of the request's `Content-Security-Policy` (its `script-src`, else its `default-src`), which is where Next reads the
- * nonce it puts on its own scripts. Either is a request header only the app's proxy sets: a browser sends neither. SSSB's
+ * nonce it puts on its own scripts. A client could send either itself, so `withAuthProxy` (`@sssb/kit/adapters/proxy`)
+ * deletes both before the app's proxy runs, and an app that sends a policy sets them again. SSSB's
  * recipe `docs/recipes/csp.md` sets both. Only a base64 or base64url value is answered, so nothing else reaches an
  * attribute.
  *

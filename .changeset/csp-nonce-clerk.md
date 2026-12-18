@@ -17,6 +17,8 @@ everything SSSB renders a script with (safeinsights/sssb#453):
   Clerk's script and preload;
 - `SimulatorHost` takes `nonce` for its mail viewer, whose frame inherits the page's policy;
 - `isDevServer` (`@sssb/kit/adapters/proxy`) tells a proxy it runs on `next dev`.
+- `withAuthProxy` now deletes a client's `x-nonce` and `Content-Security-Policy` request headers before your proxy
+  runs, so a page reads only the nonce your proxy sets.
 
 SSSB still sends no policy of its own; its recipe `docs/recipes/csp.md` gives one, with a production-build test.
 

@@ -48,10 +48,16 @@ export default withAuthProxy((request) =>
 )
 ```
 
-`withContentSecurityPolicy` and the policy are `apps/showcase/src/csp.ts`; copy them into your app's `apps/<app>/src/csp.ts`. The
-request is rebuilt with the two headers added (`new NextRequest(request, { headers })`). next-intl's middleware copies
-the request's headers into its rewrite, and Clerk's middleware (real mode, `withAuthProxy`) adds its own beside them,
-so both reach the page.
+`withContentSecurityPolicy` and the policy are `apps/showcase/src/csp.ts`; copy them into your app's
+`apps/<app>/src/csp.ts`. It sets the two headers on the incoming request itself. next-intl's middleware copies the
+request's headers into what it hands the page, and Clerk's middleware (real mode, `withAuthProxy`) adds its own beside
+them, so both reach the page. Do not rebuild the request (`new NextRequest(request, { headers })`): that drops the
+request's Next settings (`basePath`, `trailingSlash`), which only Next passes in.
+
+A client could send `x-nonce` or a `Content-Security-Policy` request header itself. `withAuthProxy` deletes both before
+your proxy runs, so your pages see only the values your proxy sets. A page request your proxy answers with a bare
+`NextResponse.next()`, rather than through next-intl, still reaches the page with what the client sent, which only that
+client's own response reads.
 
 ## The policy
 
@@ -75,14 +81,23 @@ frame-ancestors 'none'
 - **`'unsafe-eval'` on `next dev` only.** React's development build needs it. `isDevServer`
   (`@sssb/kit/adapters/proxy`) is true there and false in every `next build`, so a production build never sends it.
 - **Styles are `'unsafe-inline'`.** Mantine and Clerk write style attributes and `<style>` tags at run time. A nonce
-  for styles would cover the tags, not the attributes.
+  for styles would cover the tags, not the attributes. The cost is that injected markup can still style the page, and
+  read attribute values through CSS selectors, but it can only send what it reads to the hosts `img-src` names.
 - **Clerk's hosts.** Your Frontend API host is the domain your publishable key encodes: `<name>.clerk.accounts.dev` on
-  a development instance, `clerk.<your domain>` on a production one. Clerk also needs `img.clerk.com` for avatars and
+  a development instance, `clerk.<your domain>` on a production one. Name that one host: a wildcard such as
+  `*.clerk.accounts.dev` would let a script that got in send data to anyone's Clerk instance. Clerk also needs `img.clerk.com` for avatars and
   `challenges.cloudflare.com` for its bot protection. Clerk's own guide, "Content Security Policy", lists them.
 - **`frame-ancestors 'none'`** refuses every framing of the app. An app that frames its own pages sends `'self'`, as
   the showcase does for the Simulator's actor frames. One that another site frames names that site.
-- What the policy does not cover: the static files under `/_next/` and `public/`, which the proxy's matcher leaves out,
-  and API routes, whose JSON a browser does not render.
+- **What the policy does not cover.** The proxy sets it on page requests only:
+    - the static files under `/_next/` and `public/`, and any path with a dot in it, which the proxy's matcher leaves out;
+    - API routes. A route that serves a stored file, HTML or SVG a browser renders sends its own restrictive policy on
+      that response (`default-src 'none'; sandbox`);
+    - Next's built-in not-found page. It is rendered at build time, so its scripts carry no nonce. Under the policy it
+      shows but does not hydrate, and the console reports its scripts refused. An app whose 404 must be interactive renders
+      its own under the locale layout: a `[locale]/[...rest]/page.tsx` that calls `notFound()`, and a
+      `[locale]/not-found.tsx`.
+    - SSSB's own answers that do not reach your proxy, such as the refusal of a host the dev-host guard does not know.
 
 ## The proof: a production-build spec
 

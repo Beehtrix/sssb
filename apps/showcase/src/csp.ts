@@ -8,9 +8,10 @@ import type { NextRequest, NextResponse } from 'next/server'
  * and sends the policy on the response. A page is rendered per request here anyway (the layout reads the session), so a
  * nonce costs no static rendering.
  *
- * `devServer` adds `'unsafe-eval'`, which React's development build needs and a production build never gets.
- * `frame-ancestors 'none'` refuses every framing of the app by another page, its own included; the Simulator's actor
- * frames are this app's pages framed by this app, so `'self'` is what the showcase sends. The Clerk hosts are the ones a
+ * `devServer` adds `'unsafe-eval'`, which React's development build needs and a production build never gets. The
+ * recipe sends `frame-ancestors 'none'`, which would refuse every framing of the app, its own included; the Simulator's
+ * actor frames are this app's pages framed by this app, so the showcase sends `'self'`. `connect-src` allows every Clerk
+ * development instance (`*.clerk.accounts.dev`), since the showcase names none; a deployment names its own host. The Clerk hosts are the ones a
  * Clerk development instance uses; a deployment names its own Frontend API host (the recipe says where to find it).
  */
 export function contentSecurityPolicy(nonce: string, { devServer }: { devServer: boolean }): string {
