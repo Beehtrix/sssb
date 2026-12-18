@@ -5,6 +5,7 @@ import { llmTimeoutMs } from '../../core/llm-timeout'
 import { LlmUnavailableError, type LlmUnavailableReason } from '../../ports/errors'
 import type { LlmMessage, LlmPort, LlmRequest, LlmToolDef, LlmToolLoopRequest, LlmTurn } from '../../ports/llm'
 import { writeJsonAtomic } from './atomic-write'
+import { isHostedDemo } from './world-budget'
 import { dataDir } from './data-dir'
 
 /**
@@ -117,6 +118,10 @@ async function catchRequest(
         messages: request.messages,
         tools: tools && tools.map((t) => ({ name: t.name, description: t.description, inputSchema: t.inputSchema })),
     }
+    // A hosted demo keeps no catch: its visitors are anyone, and the Simulator's LLM tab, which alone reads the store,
+    // is not served there (what one visitor asked is no other's to read; safeinsights/sssb#829). Without the file the
+    // answer is not recorded either (`recordAnswer`).
+    if (isHostedDemo()) return caught
     await writeJsonAtomic(caughtPath(caught.id), caught)
     return caught
 }

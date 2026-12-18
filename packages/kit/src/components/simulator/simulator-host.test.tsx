@@ -483,6 +483,23 @@ describe('SimulatorHost: the subsystem tabs', () => {
         }
     })
 
+    it('a hosted demo, which serves no LLM tab (404), is not asked again on every beat after it said so', async () => {
+        vi.useFakeTimers({ toFake: ['setInterval'] })
+        try {
+            answers['GET llm'] = { status: 404 }
+            const container = await openTab('mail')
+            const asked = gets.filter((path) => path === 'llm').length
+            await act(async () => vi.advanceTimersByTime(12_000))
+            await settle()
+            // What mounting asked before its first 404 came back, and nothing on any beat after it.
+            expect(asked).toBeGreaterThan(0)
+            expect(gets.filter((path) => path === 'llm')).toHaveLength(asked)
+            expect(container.querySelector('[data-testid="simulator-tab-llm"]')).toBeNull()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
     it('LLM says a call has no record of what answered it, rather than looking it up for ever', async () => {
         const old = { ...LLM.calls[1]!, id: 'c0', call: null, answer: null, pending: false }
         answers['GET llm'] = { body: { ...LLM, calls: [old] } }

@@ -1,5 +1,6 @@
 import { isSimulated, storage } from '@sssb/kit/adapters/index'
 import { verifyUploadFields } from '@sssb/kit/adapters/fake/storage'
+import { mapPortError } from '@sssb/kit/server-lib/route-respond'
 import { ATTACHMENT_MAX_BYTES } from '@/domain/attachments'
 import { JOB_ARTIFACT } from '@/domain/job-artifacts'
 
@@ -14,6 +15,7 @@ import { JOB_ARTIFACT } from '@/domain/job-artifacts'
  *   - file over the ceiling    → 400 (S3 EntityTooLarge)
  *   - missing file part        → 400
  *   - success                  → 204 (S3's default, no success_action_status)
+ *   - a hosted demo whose world is full → 507 `demo-world-full` (safeinsights/sssb#829; the fake store's own refusal)
  *
  * There is no user session here: the target was AUTHORIZED when POST /api/attachments minted it (a
  * create-Attachment ability check), and the HMAC signature over {key, content-type, max-bytes,
@@ -68,7 +70,8 @@ export async function POST(request: Request): Promise<Response> {
     const bytes = new Uint8Array(await file.arrayBuffer())
     if (bytes.byteLength > verified.maxBytes) return Response.json({ error: 'too-large' }, { status: 400 })
 
-    await storage.put(verified.key, bytes, verified.contentType)
+    const refused = await put(verified.key, bytes, verified.contentType)
+    if (refused) return refused
     return new Response(null, { status: 204 })
 }
 
@@ -100,6 +103,19 @@ export async function PUT(request: Request): Promise<Response> {
     const bytes = new Uint8Array(await request.arrayBuffer())
     if (bytes.byteLength !== verified.size) return Response.json({ error: 'incomplete-body' }, { status: 400 })
 
-    await storage.put(verified.key, bytes, verified.contentType)
+    const refused = await put(verified.key, bytes, verified.contentType)
+    if (refused) return refused
     return new Response(null, { status: 200 })
+}
+
+/** Stores the bytes, or answers why not: a hosted demo's full world (507), as `mapPortError` answers it. */
+async function put(key: string, bytes: Uint8Array, contentType: string): Promise<Response | null> {
+    try {
+        await storage.put(key, bytes, contentType)
+        return null
+    } catch (error) {
+        const answer = mapPortError(error)
+        if (answer) return answer
+        throw error
+    }
 }
