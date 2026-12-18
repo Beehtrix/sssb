@@ -21,6 +21,9 @@ Read this before writing a query, a migration, a table, a database role or funct
   `orderBy` column per route, never from the client. `orderBy` is optional for a table with a `created_at` and required
   for one without (one whose time column has another name); when you pass it, type `build`'s parameter
   (`(trx: Transaction<DB>) => …`) so TypeScript reads the table before it checks the column.
+- The keyset's order column is a NOT NULL `timestamptz` (`created_at` unless `orderBy` names another). A list in the
+  order of a date of your own (a visit's day) keeps a `timestamptz` column for it, written with the date (its midnight
+  UTC, say), and orders by that; ordering by `created_at` instead lists by when rows were written, not by that date.
 - App migrations live in `src/app-config/db/migrations/`, numbered 1001 and up (0001–0999 are the framework's), and
   are listed in `src/app-config/db/migrations/index.ts`. A new tenant table copies the RLS pattern of
   `src/app-config/db/migrations/1001_items.ts`, the generated app's first migration (once you have removed it, read it

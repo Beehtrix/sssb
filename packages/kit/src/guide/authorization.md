@@ -81,6 +81,11 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   check still counts the call. The check cannot see the order of a lookup and an `authorize`, so this rule is kept by
   hand; pin it with a route test that sends an existing id and a missing one as a person who may not act, and expects
   identical answers.
+- A request that names a person a record will point at (an assignee, a reviewer) is checked after `authorize`, so a
+  refused caller learns nothing about who is a member: the person must be a member of the session's team with standing,
+  `const standing = await auth.getMember(user.orgSlug, personId, { tenantSlug: user.tenantSlug })` and
+  `hasStanding(standing.role)` (`@sssb/kit/core/roles`), or the request is a 400. An id from the body is otherwise
+  anyone's, and a notice to them would show them the team's data.
 - A Server Action is a POST endpoint: every export of a `'use server'` file, and every function whose body opens
   with `'use server'`, calls `authorize(...)` by the same rules, lives under `src`, and can match no exemption. It
   resolves the user inside the action, `const user = await auth.requireUser()` as its first line, never from a closure
