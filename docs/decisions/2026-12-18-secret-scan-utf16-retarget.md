@@ -9,8 +9,8 @@ the limits; accept the range script; trial the second pass."
   or alternating NULs. That fails the push-to-main scan, which reads the whole history, for good once a legitimate
   UTF-16 file was ever committed (as the octopus refusal would have, on #914). So `sssb check-gitleaks <gitleaks>
 --range <range>` (`packages/tools/src/gitleaks-utf16.js`) reads the diff the scan itself reads (the same log options
-  over the same range), takes every added line that holds a NUL, pulls out each run of at least 8 printable ASCII
-  characters encoded as UTF-16 or UTF-32 (either byte order, every alignment, as `strings -el` does), and runs one
+  over the same range), takes every added line that holds a NUL, pulls out each run of printable ASCII characters
+  encoded as UTF-16 or UTF-32 (at least 8 of them on a line that is mostly binary) (either byte order, every alignment, as `strings -el` does), and runs one
   `gitleaks dir --ignore-gitleaks-allow` over them, one file per commit and path, with the workspace's config. A finding
   fails the job, naming the file and commit, never the value. A secret is ASCII, so stored wide it always holds a NUL,
   wherever it sits in the file and whatever `.gitattributes` says. A UTF-16 canary, made up for each run, goes through
@@ -25,7 +25,7 @@ the limits; accept the range script; trial the second pass."
   removed from a key (runs now keep their order); and a key wrapped in short lines, which the 8-character minimum
   dropped (a line that is mostly wide text now keeps every run). The whole diff is still read into memory before it is
   parsed (221 MB for SSSB's history), which a much larger history would outgrow; that is on safeinsights/sssb#902. SSSB's
-  whole history takes the pass about 21 s. The range reaches the check through `$GITHUB_ENV` (`SCAN_RANGE`, which the
+  whole history takes the pass about 18 s. The range reaches the check through `$GITHUB_ENV` (`SCAN_RANGE`, which the
   range script prints as one token); `--range` takes only `HEAD` or `<commit id>..<commit id>`, so it can never carry a
   git option.
 - **Retarget: the range is measured from the default branch.** A pull request's range was `base.sha..head.sha`.
