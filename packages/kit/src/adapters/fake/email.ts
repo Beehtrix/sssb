@@ -3,6 +3,7 @@ import path from 'node:path'
 import type { EmailMessage, EmailPort } from '../../ports/email'
 import { assertSendableMessage } from '../email-message'
 import { writeJsonAtomic } from './atomic-write'
+import { reserveDemoWorldRoom } from './world-budget'
 import { dataDir } from './data-dir'
 
 /**
@@ -26,7 +27,13 @@ export const fakeEmail: EmailPort = {
             at: new Date().toISOString(),
             ...message,
         }
-        await writeJsonAtomic(path.join(dataDir('emails'), `${caught.id}.json`), caught)
+        // A hosted demo's world has a size bound (./world-budget.ts): a full one refuses the send.
+        const bytes = Buffer.byteLength(JSON.stringify(caught))
+        const release = reserveDemoWorldRoom(bytes)
+        await writeJsonAtomic(path.join(dataDir('emails'), `${caught.id}.json`), caught).catch((error: unknown) => {
+            release()
+            throw error
+        })
     },
 }
 

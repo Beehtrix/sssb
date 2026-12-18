@@ -240,6 +240,7 @@ export function SimulatorHost({
     // Null until the app's ticker route answers, and never asked again once it answers 404 (no such route).
     const [tickerData, setTickerData] = useState<TickerStatus | null>(null)
     const tickerOffered = useRef(true)
+    const llmOffered = useRef(true)
     const [notices, setNotices] = useState<SimulatorNotice[]>([])
     const noticeSeq = useRef(0)
     const prevUnread = useRef<Map<string, number> | null>(null)
@@ -381,8 +382,15 @@ export function SimulatorHost({
     }, [messagesTickets])
 
     const refreshLlm = useCallback(async () => {
+        if (!llmOffered.current) return
         const ticket = llmTickets.take()
-        const next = await getJson<SimulatorLlm>('llm')
+        const response = await fetch(`${API}/llm`).catch(() => null)
+        // A hosted demo serves no LLM tab (404): asked once, as the ticker is.
+        if (response?.status === 404) {
+            llmOffered.current = false
+            return
+        }
+        const next = response?.ok ? ((await response.json().catch(() => null)) as SimulatorLlm | null) : null
         if (next && llmTickets.fresh(ticket)) setLlmData(next)
     }, [llmTickets])
 
