@@ -1048,8 +1048,9 @@ export class SssbApp extends Construct {
             terms: logTerms,
             namespace: `SSSB/${stack.stackName}/${slug}`,
             inboundEmail: (portsEnv['INBOUND_EMAIL_PROVIDER'] ?? 'mailgun') !== 'none',
-            // The tick's interval where it runs on a rate; a cron's is not one number (./alerts.js).
+            // The tick's interval where it runs on a rate; a cron's is not one number, and counts otherwise (./alerts.js).
             ...(tick?.rateMinutes !== undefined && { tickEvery: cdk.Duration.minutes(tick.rateMinutes) }),
+            ...(tick && tick.rateMinutes === undefined && { cronTick: true }),
         })
         /** @type {Record<string, cdk.aws_cloudwatch.Alarm>} */
         const alarms = {

@@ -133,10 +133,11 @@ export function budgetSubscribers(target) {
  *   namespace: string,
  *   inboundEmail: boolean,
  *   tickEvery?: cdk.Duration | undefined,
+ *   cronTick?: boolean | undefined,
  * }} options
  * @returns {Record<string, cdk.aws_cloudwatch.Alarm>}
  */
-export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail, tickEvery }) {
+export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail, tickEvery, cronTick }) {
     /** @type {Record<string, cdk.aws_cloudwatch.Alarm>} */
     const alarms = {}
     for (const [name, list] of Object.entries(terms)) {
@@ -150,7 +151,7 @@ export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail,
             metricName: name,
             metricValue: '1',
         })
-        const evaluation = evaluationOf(name, known?.threshold ?? 1, tickEvery)
+        const evaluation = evaluationOf(name, known?.threshold ?? 1, tickEvery, cronTick === true)
         alarms[alarmId] = new aws_cloudwatch.Alarm(scope, alarmId, {
             alarmDescription: `SSSB's "${list.join(' … ')}" warning, in the server's log (@sssb/kit/core/log-terms: ${name})`,
             metric: filter.metric({ statistic: 'Sum', period: evaluation.period }),
@@ -170,13 +171,19 @@ export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail,
  * a tick that runs every 7.5 minutes or more often. A slower tick's alarm asks instead for a line in each of two periods
  * in a row, each period one of the tick's intervals (at least 15 minutes, at most a day, so two periods stay well inside
  * CloudWatch's seven-day evaluation range):
- * two ticks failing in a row. A tick slower than a day alarms on any line.
+ * two ticks failing in a row. A tick slower than a day alarms on any line. A tick on a cron has no one interval, and
+ * usually runs once a day or so, so one failed tick is a missed run: its alarm asks for two lines in an hour, one tick's
+ * two attempts both failing (Lambda's retries add more), never the one line a database waking from a pause says.
  * @param {string} name
  * @param {number} threshold
  * @param {cdk.Duration | undefined} tickEvery
+ * @param {boolean} cronTick
  * @returns {{ period: cdk.Duration, threshold: number, evaluationPeriods: number, datapointsToAlarm?: number }}
  */
-function evaluationOf(name, threshold, tickEvery) {
+function evaluationOf(name, threshold, tickEvery, cronTick) {
+    if (name === 'tickDatabaseUnavailable' && cronTick) {
+        return { period: cdk.Duration.hours(1), threshold: 2, evaluationPeriods: 1 }
+    }
     const minutes = tickEvery?.toMinutes({ integral: false })
     if (name !== 'tickDatabaseUnavailable' || minutes === undefined || minutes <= 7.5) {
         return { period: cdk.Duration.minutes(15), threshold, evaluationPeriods: 1 }
