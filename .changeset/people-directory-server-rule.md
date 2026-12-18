@@ -1,6 +1,7 @@
 ---
 '@sssb/kit': minor
 '@sssb/create': minor
+'@sssb/tools': minor
 ---
 
 ### A server-only seam module, and the people directory's rule on it

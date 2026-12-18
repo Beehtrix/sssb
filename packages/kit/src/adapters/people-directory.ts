@@ -494,6 +494,10 @@ export function peopleDirectoryOf(db: DbPort): PeopleDirectoryStrategy {
             settings.peopleDirectory === 'off'
                 ? noDirectory
                 : signInDirectory(db, { orgSource: settings.orgSource, rule: askAppPeopleDirectoryRule })
+        // Under a fixed org source the first sighting asks the rule: start loading the server seam now, so the first
+        // person's request does not wait for it inside its second. Never awaited here, so no cycle; a failure is the
+        // rule's to report when it is asked.
+        if (strategy !== noDirectory && settings.orgSource.kind === 'fixed') void serverSeam().catch(() => undefined)
         built.set(db, strategy)
     }
     return strategy
