@@ -390,7 +390,7 @@ const RECONCILE_WINDOW_MS = 1_000
  * BOUNDED. One statement per kind finds the missing (team, kind) pairs (none, once every team has them), at most
  * `RECONCILE_MAX` of them, and they are inserted `RECONCILE_CHUNK` to a statement, each under the id derived from its
  * team and kind (`ON CONFLICT DO NOTHING`, so a reconcile racing another inserts each row once; only a pair whose
- * derived id another row took gets a fresh one, which a race can duplicate). `keepGoing` is asked before each insert:
+ * derived id another row holds gets a fresh one). `keepGoing` is asked (and awaited) before each insert:
  * the tick passes its deadline and a window of its own, and what is left is created by a later tick.
  */
 export async function reconcileTeamSchedules(
@@ -398,45 +398,52 @@ export async function reconcileTeamSchedules(
     tenantId: string,
     now: Date,
     entries: readonly { kind: string; spec: ScheduleSpec }[] = teamScheduleEntries(),
-    keepGoing: () => boolean = () => true,
+    keepGoing: () => boolean | Promise<boolean> = () => true,
 ): Promise<number> {
     if (entries.length === 0) return 0
     const specs = new Map(entries.map((entry) => [entry.kind, entry.spec]))
     const missing = await missingTeamSchedules(trx, tenantId, entries, RECONCILE_MAX)
     let created = 0
-    for (let at = 0; at < missing.length && keepGoing(); at += RECONCILE_CHUNK) {
+    for (let at = 0; at < missing.length && (await keepGoing()); at += RECONCILE_CHUNK) {
         const chunk = missing.slice(at, at + RECONCILE_CHUNK).map((row) => ({
             ...row,
             id: teamScheduleId(row.org_id, row.kind),
         }))
-        // A row under a pair's derived id that no longer holds the pair (app_user may change a schedule's kind or team)
-        // would make every insert of it a conflict, and the pair missing for good: such a pair takes a fresh id.
-        const taken = new Set(
+        // A row already under a pair's derived id is either the pair's own schedule, which a reconcile racing this one
+        // committed after this one's listing (skip it: inserting under a fresh id would make a second), or one that no
+        // longer holds the pair (app_user may change a schedule's kind or team), which would make every insert of the
+        // pair a conflict and the pair missing for good: that pair alone takes a fresh id.
+        const holders = new Map(
             (
                 await trx
                     .selectFrom('job_schedules')
-                    .select('id')
+                    .select(['id', 'org_id', 'kind'])
                     .where(
                         'id',
                         'in',
                         chunk.map((row) => row.id),
                     )
                     .execute()
-            ).map((row) => row.id),
+            ).map((row) => [row.id, `${row.org_id}:${row.kind}`]),
         )
-        const rows = chunk.map((row) => {
+        const rows = chunk.flatMap((row) => {
+            const holder = holders.get(row.id)
+            if (holder === `${row.org_id}:${row.kind}`) return []
             const spec = specs.get(row.kind)!
-            return {
-                id: taken.has(row.id) ? randomUUID() : row.id,
-                tenant_id: tenantId,
-                org_id: row.org_id,
-                kind: row.kind,
-                spec,
-                next_run_at: computeNextRunAt(spec, now),
-                enabled: true,
-                created_by: SCHEDULER_ACTOR,
-            }
+            return [
+                {
+                    id: holder === undefined ? row.id : randomUUID(),
+                    tenant_id: tenantId,
+                    org_id: row.org_id,
+                    kind: row.kind,
+                    spec,
+                    next_run_at: computeNextRunAt(spec, now),
+                    enabled: true,
+                    created_by: SCHEDULER_ACTOR,
+                },
+            ]
         })
+        if (rows.length === 0) continue
         const inserted = await trx
             .insertInto('job_schedules')
             .values(rows)

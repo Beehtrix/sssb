@@ -18071,3 +18071,14 @@ conformance suite's RLS proof check at a fixed 30 s.
   app's own file. The RLS proof check's own timeout is 60 s, up from 30.
 - **The tick test wakes the simulated database in `beforeAll`**, so the tick's wake is warm and its deadline is the
   tick's own; the unreachable-database test keeps its own rejecting `ready`.
+
+## The team-schedule reconcile skips a pair its own row already holds (2026-12-18, `fix/team-schedule-race`)
+
+A follow-up to "A recurring app job is declared for every team, and the tick keeps its schedules". Review round 2 gave a
+pair whose derived id another row holds a fresh id, for a row moved to another team or kind. CI's contract run then
+caught the case it also took: a reconcile racing another lists the pair as missing, the other commits the pair's own
+row under the derived id, and the first, seeing the id held, inserted the pair a second time under a fresh id. The
+reconcile now reads which pair holds each derived id and skips a pair that holds its own; only an id held by another
+pair takes a fresh one. `keepGoing` may be async, the seam a contract test uses to pause one reconcile between its
+listing and its insert while the other commits, so the race is proved every run, not when the scheduler happens to
+interleave the two.
