@@ -24,7 +24,8 @@ language switch, and the conformance suite reads only the app's catalogs of the 
 `export const locales: readonly Locale[] = ['en']` and `export const defaultLocale: Locale = 'en'`, with
 `import type { Locale } from '@sssb/kit/core/locale'`; then drop the other catalogs from `messages/` and from
 `src/demo-static/messages.ts`, whose `MESSAGES` the generated app now types
-`Partial<Record<Locale, MessageTree>>`, read in `main.tsx` as `MESSAGES[locale] ?? MESSAGES[DEFAULT_LOCALE]`. In `src/demo-static/main.tsx`, start the locale state at `DEFAULT_LOCALE` from
+`Partial<Record<Locale, MessageTree>>`, read in `main.tsx` as `MESSAGES[locale] ?? MESSAGES[DEFAULT_LOCALE]`, passed to
+`NextIntlClientProvider` only when there is one. In `src/demo-static/main.tsx`, start the locale state at `DEFAULT_LOCALE` from
 `@sssb/kit/core/locale` instead of `'en'`.
 
 **Now deletable.** A check that a value is a served locale written as `LOCALES.includes(value as Locale)` with a cast:

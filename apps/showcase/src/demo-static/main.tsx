@@ -19,10 +19,11 @@ const TIME_ZONE = canonicalTimeZone(new URLSearchParams(window.location.search).
 
 function Root() {
     const [locale, setLocale] = useState<Locale>(DEFAULT_LOCALE)
+    const messages = MESSAGES[locale] ?? MESSAGES[DEFAULT_LOCALE]
     return (
         <NextIntlClientProvider
             locale={locale}
-            messages={MESSAGES[locale] ?? MESSAGES[DEFAULT_LOCALE]}
+            {...(messages ? { messages } : {})}
             {...(TIME_ZONE ? { timeZone: TIME_ZONE } : {})}
         >
             <DisplayTimeZoneProvider timeZone={TIME_ZONE}>
