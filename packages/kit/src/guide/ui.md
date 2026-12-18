@@ -61,6 +61,16 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   route (`#/<page>`), passing it as `nav`. The name goes home without loading the page when the glue passes its router's push as `onHome`. A frame that leaves `AppHeader` out keeps `data-testid="active-tenant"` on the tenant's name. A page of yours under
   `(protected)` gets its twin in the demo through `DemoShell`'s `appRoute` (read the route with `matchHashRoute`, from
   `@sssb/kit/demo-static/hash-route`).
+- Entries of your own in SSSB's user menu (Settings, a page of your app's) and a touch size for the frame's controls go
+  in `FrameControlsProvider` (`@sssb/kit/components/frame-controls`), never in a person menu of your own: SSSB's menu
+  keeps its sign-out, which in real mode ends the session in the identity provider's client too. Wrap the frame in it
+  in both hosts, the protected layout's client glue around `AppFrame` and the static demo around `DemoShell`, with the
+  same node: `<FrameControlsProvider userMenuItems={<MenuItems hrefFor={…} />} size="touch">`. The entries are Mantine
+  `Menu.Item`s from a `'use client'` module of yours, shown before Sign out; a router-agnostic component taking
+  `hrefFor`, as the nav does, serves both hosts. The provider reaches the user menu the server builds in real mode
+  (`RealUserMenu`), whose props are written on the server, where the functions your entries take cannot be. `size: 'touch'` gives the user menu's trigger
+  and rows and the notification bell's button a 44 px hit area; `UserMenu`, `RealUserMenu` and `NotificationBell` also
+  take `items` and `size` as props, a prop winning over the provider.
 - SSSB's page screens (`SecurityScreen`, `ProfileScreen`, `OrgScreen`, `AuditListScreen`, `PersonalDataRequestsScreen`,
   `PersonalDataHeldNoticeScreen`) are whole pages by default, each with its own `main` and `h1`. A frame that brings its
   own `main` renders `ScreenLayout` (`@sssb/kit/components/screen-layout`) once, around the page, in
