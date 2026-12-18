@@ -18,6 +18,8 @@
         "secondFactorLead": "Tu cuenta pide un código después de la contraseña.",
         "secondFactorNewDevice": "No has iniciado sesión antes en este dispositivo; introduce un código para confirmar que eres tú.",
         "secondFactorBack": "Volver al correo y la contraseña",
+        "secondFactorLeadInvitation": "Tu cuenta pide un código antes de que te unas al equipo.",
+        "secondFactorBackInvitation": "Ir a iniciar sesión",
         "codeLabelAuthenticator": "Código de tu aplicación de autenticación",
         "codeLabelPhone": "Código del mensaje de texto",
         "codeLabelEmail": "Código del correo electrónico",
