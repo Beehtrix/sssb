@@ -17524,6 +17524,48 @@ and the re-record command, and proposed pairing it with an `llm` port surface fo
 - **No static demo twin** (the issue's other option). Its assistant replays the fixtures the app imports into its own
   bundle (`@sssb/kit/demo-static/assistant-replay`): there is no catch store or fixture directory to read, and no
   command to run from a browser. `docs/development-approach.md` says so.
+## SSSB's emails take the deployment's theme (2026-12-18, `fix/email-theme`)
+
+safeinsights/sssb#119, as rescoped on 2026-12-17: the invitation and notification emails, and the static demo's twins
+of them, drew their button in a fixed `#4c6ef5` (Mantine's indigo at shade 6) with a 6px radius, so a change to an
+app's `config/theme.ts` never reached email.
+
+- **The deployment's theme, never a tenant's.** The button takes `getTenantTheme()` with no tenant, the theme a
+  signed-out page renders: the deployment's tokens, else the first seeded tenant's, else SSSB's. Rejected: the
+  recipient's tenant's theme. The invitee has no account and lands on a signed-out page, which shows exactly this; the
+  notification fan-out knows only a tenant id, and would need a lookup inside every deferred send; and the static
+  demo already themes itself as no tenant. A deployment with per-tenant themes sends every tenant the deployment's
+  button, which a later change can revisit if one asks.
+- **Only the button.** The brief names the brand color and radius; the button is the one branded element. The page's
+  gray, the white card's 8px corners and the font stay SSSB's, and the digest email, which has no button, is unchanged.
+  An app that wants its own look registers `notificationEmailHtml`, which already replaces the notification email's
+  HTML.
+- **Computed once, in `packages/kit/src/email/brand.ts` (internal).** `emailBrandFor(theme)` merges the theme over
+  Mantine's defaults, as the provider does, and reads the fill (the primary colour at the light scheme's primary shade,
+  a virtual colour through its light palette), the text (black where `autoContrast` makes a light fill black, as
+  Mantine's filled button does, else the theme's white) and the radius as pixels: mail clients do not resolve
+  `calc(... var(--mantine-scale))`. A radius it cannot read as a length (an app's own CSS variable) falls back to
+  Mantine's `md`, 8px; a length is scaled by the theme's `scale`, as Mantine scales it, and a percentage or an `em`
+  length is kept as written. A fill a mail client could not read (an `oklch()` or a CSS variable in the app's own
+  palette) is SSSB's indigo at shade 8 instead, with white text, and an unreadable `white` or `black` is replaced by
+  `#fff` or `#000`, so the label never sits white on a background the client dropped. The templates call
+  `emailBrand()` themselves rather than taking a prop, so their published props (`@sssb/kit/email/templates/*`) are
+  unchanged and no caller can forget to pass it; `emailBrand()` keeps its last result while the seam's `themeTokens`
+  and `themeOverride` are the same objects, since building the theme takes milliseconds and a fan-out sends one email
+  per admin.
+- **Accepted from the review:** the templates, and so `@sssb/kit/server-lib/notify` and `invite`, now load
+  `@sssb/kit/theme` and with it the seed's `tenants` and the identity seam when imported. A unit test of an app's that
+  mocks `@sssb/app-config/seed` without `tenants` and reaches one of them now fails to import; the seam is an app's in
+  every build, and the static demo and the layouts already load both.
+- **Not followed: the theme's own `Button` settings.** An app whose `themeOverride` sets `components.Button.defaultProps`
+  (a colour, a radius) sees them on its pages' buttons and not in the email, which reads the primary colour and the
+  default radius alone. Reading a component's default props would make the email follow one component's settings
+  among many; an app that wants its own email registers `notificationEmailHtml`.
+- **The test runs in every app** as a third test of the `theme-tokens` conformance check: it renders both templates and
+  both twins and holds each button to `emailBrandFor(getTenantTheme())`. The kit's own test
+  (`packages/kit/src/email/brand.test.ts`) changes the identity seam's `themeTokens` and sees the button change in all
+  four, and sees the check fail for a theme the emails were not drawn in; the check was also seen red with one
+  template put back to the fixed colour.
 
 ## The workspace-coder and e-sign recipes put their ports in the app (2026-12-18, `docs/recipes-app-owned-ports`)
 

@@ -1522,7 +1522,10 @@ identity seam's `themeTokens`, an export of that same object (`apps/<app>/src/ap
 dev` as in a deployment; `SssbApp` fails synth on a token or choice the app would throw on. They are built into the
 app: a change needs a new build. The conformance suite's `theme-tokens` check fails an app where the parameter and
 the export differ. The generated app's static demo is themed as no tenant, as a signed-out page is, so it shows the
-deployment's tokens.
+deployment's tokens. So are SSSB's invitation and notification emails, on the server and in the static demo: their
+button takes that theme's primary fill, its text color and its radius (in pixels, which mail clients read), and the
+`theme-tokens` check fails an app whose emails do not (safeinsights/sssb#119). The rest of an email (its gray page,
+white card and font) is SSSB's; an app that wants its own notification email registers `notificationEmailHtml`.
 
 Each token is taken from the first that has it:
 
