@@ -17459,9 +17459,11 @@ and the re-record command, and proposed pairing it with an `llm` port surface fo
   `answer` (file, entry, request or default match, failure, the recorded turns) or the lookup's error, so the request
   is still caught before a lookup that throws. The answer holds the fixture's turns, never the live tool results the
   replay interleaves: the tab shows what the fixture says, and the catch store keeps no world data it did not already
-  hold. The tab reads only the newest 20 files, so its poll costs the same however long a dev session runs.
+  hold. The tab reads only the newest 20 caught files, however many a long dev session leaves (it still lists their
+  names).
 - **Shown by data.** The kit's server host cannot read an app's `params.ports.llm`, so the tab shows when the app has
-  a fixture file or a caught call, which the host asks on mount and on each expand. A tab wired only once data answers
+  a fixture file or a caught call, which the host asks on mount, on each expand, and on every expanded beat while
+  the tab is not shown. A tab wired only once data answers
   would lose a remembered tab on every reload, so the panel takes `laterTabs`: ids kept across a reload before the
   host wires them.
 - **The re-record command is the app's script or nothing.** The starter ships no `llm:record` (adopting-reference,
@@ -17469,7 +17471,7 @@ and the re-record command, and proposed pairing it with an `llm` port surface fo
   showcase's recorder can be copied.
 - **Served on a hosted demo too.** There the `llm` route shows anyone the last 20 prompts, other visitors' questions
   included, as the Mail tab and the audit trail already show the shared world's mail and actions: a hosted demo is one
-  world everyone drives, with seed data only. The recorded error names the fixture file relative to the app, never the
+  world everyone drives, holding no real person's data. The recorded error names the fixture file relative to the app, never the
   server's own path.
 - **A hand-edited fixture never breaks the panel.** The answer and the listing carry only well-formed turns (a string
   `content` becomes a text block, anything else unknown is dropped), one odd entry costs only its own file's listing,

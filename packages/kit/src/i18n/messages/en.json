@@ -446,7 +446,7 @@
         "noticePresetFailedStale": "Preset couldn't load: {name}. The world was reset but not fully set up, and this page still shows the old one — reset the world to start clean.",
         "llmTab": "LLM",
         "llmRecordTitle": "Re-record",
-        "llmRecordCommand": "Run <code>{command}</code> from the app's directory to record every fixture again from the model. It needs an Anthropic API key (cutover row llm-key); review the diff like any other change.",
+        "llmRecordCommand": "Run <code>{command}</code> from the app's directory to record its fixtures from the model; it leaves an entry that already has an answer as it is unless you add <code>--all</code>. It needs an Anthropic API key (cutover row llm-key); review the diff like any other change.",
         "llmRecordNone": "This app has no <code>llm:record</code> script, so its fixtures are written by hand. SSSB's showcase app has a recorder to copy (<code>scripts/llm-record.ts</code>).",
         "llmCallsTitle": "Recent calls",
         "llmCallsEmpty": "No model calls yet.",

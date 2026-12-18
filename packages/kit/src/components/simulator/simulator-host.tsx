@@ -465,7 +465,8 @@ export function SimulatorHost({
         // browser's storage), which is what setting state from an effect is for.
         // eslint-disable-next-line react-hooks/set-state-in-effect
         void refresh()
-        // Whether the LLM tab shows at all is its own data's: asked on mount, and again on each expand.
+        // Whether the LLM tab shows at all is its own data's: asked on mount, on each expand, and on every expanded beat
+        // while the tab is not wired (`refreshOpenTab`).
         void refreshLlm()
         const storedScope = readStoredScope()
         if (storedScope) setMailScope(storedScope)
@@ -871,8 +872,8 @@ export function SimulatorHost({
                         onToggleFail: handleToggleFail,
                         onRunDue: handleRunDueDeliveries,
                     }}
-                    // The LLM tab, for an app with an LLM fixture or a call to show: an app with neither makes no model
-                    // call in this world (safeinsights/sssb#116).
+                    // The LLM tab, for an app with an LLM fixture or a call to show: an app with neither has made no
+                    // model call in this world (safeinsights/sssb#116).
                     llm={llmWired ? llmData : undefined}
                     laterTabs={LATER_TABS}
                     runServerErrorScenario={handleServerErrorScenario}

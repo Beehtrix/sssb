@@ -62,11 +62,13 @@ export type LlmCallKind = 'complete' | 'stream' | 'tool-loop'
 
 /**
  * What answered a caught request. A fixture entry: its file (relative to the working directory, the app's own
- * directory under `next dev`), its `name` and place in the file, whether it was matched by its recorded `request` or is the purpose's default
- * (`request: null`), the failure it replays, and the turns it holds: a tool loop's recorded `conversation` (the model's
- * turns, `tool_use` included; the tool RESULTS are live and never in the fixture), or a single-turn `response` as one
- * text turn. Or the error the lookup threw, when nothing answered (no fixture file, a file that does not parse, no
- * matching entry and no default), with the file it looked for (null for a purpose that names no file).
+ * directory under `next dev`), its `name` and place in the file, whether it was matched by its recorded `request` or
+ * is the purpose's default (`request: null`), the failure it replays, and the recorded turns replay drives from it: a
+ * tool loop's `conversation` up to the call's `maxTurns` (the model's turns, `tool_use` included; the tool RESULTS are
+ * live and never in the fixture), a single-turn `response` as one text turn, or none for a failing entry with no
+ * answer; only well-formed turns, whatever a hand edit left in the file. Or the error the lookup threw, when nothing
+ * answered (no fixture file, a file that does not parse, no matching entry and no default), with the file it looked
+ * for (null for a purpose that names no file).
  */
 export type LlmAnswer =
     | {
@@ -90,7 +92,8 @@ export interface CaughtLlmRequest {
     messages: LlmMessage[]
     /** Tool loops only: the model-facing tool definitions. The app's `execute` closure is never caught. */
     tools: LlmToolDef[] | null
-    /** What answered, once the lookup has run (`LlmAnswer`). Absent while it runs, and from an older catch. */
+    /** What answered, once the lookup has run (`LlmAnswer`). Absent while it runs, from an older catch, and where the
+     *  second write failed. */
     answer?: LlmAnswer
 }
 
@@ -120,7 +123,11 @@ async function catchRequest(
 
 const caughtPath = (id: string) => path.join(dataDir('llm-requests'), `${id}.json`)
 
-/** Writes the caught request again, with what answered it. A reset that emptied the store meanwhile is not undone. */
+/**
+ * Writes the caught request again, with what answered it, unless a reset or restore has already removed it; one that
+ * lands during the write itself can leave it behind (docs/decision-log.md, "The Simulator's LLM tab reads the fake
+ * adapter").
+ */
 async function recordAnswer(caught: CaughtLlmRequest, answer: LlmAnswer): Promise<void> {
     if (!existsSync(caughtPath(caught.id))) return
     try {
@@ -544,9 +551,10 @@ export function clearCaughtLlmRequests(): void {
 export interface LlmFixtureEntrySummary {
     name: string
     note: string | null
-    /** `default` for the purpose's fallback (`request: null`), else `request`: it answers its recorded request. */
+    /** `default` for an entry with `request: null` (replay answers with the first that has an answer), else `request`:
+     *  it answers its recorded request, or nothing where it has none. */
     match: 'request' | 'default'
-    /** The recorded request's last user message, the question it answers; null for the default entry. */
+    /** The recorded request's last user message, the question it answers; null where there is none. */
     question: string | null
     /** Its recorded `conversation`, else its `response` as one text turn, else none (an entry that only fails). */
     turns: LlmTurn[]
@@ -559,7 +567,8 @@ export interface LlmFixtureSummary {
     /** Relative to the working directory, as `LlmAnswer.file` is. */
     file: string
     entries: LlmFixtureEntrySummary[]
-    /** Why the file cannot be replayed from (it does not parse, or holds no `entries` list); its entries are then empty. */
+    /** Why the file cannot be listed (it cannot be read or parsed, holds no `entries` list, or an entry cannot be
+     *  read); its entries are then empty. */
     error: string | null
 }
 

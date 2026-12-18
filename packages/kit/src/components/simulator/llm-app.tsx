@@ -25,7 +25,7 @@ export type LlmAnswerRow =
       }
     | { file: string | null; error: string }
 
-/** One call the fake adapter caught, newest first. `answer` is null while its lookup runs (or for an older catch). */
+/** One call the fake adapter caught, newest first. `answer` is null until what answered is recorded (`pending`). */
 export interface LlmCallRow {
     id: string
     at: string

@@ -446,7 +446,7 @@
         "noticePresetFailedStale": "No se pudo cargar el preajuste: {name}. El mundo se reinició pero quedó a medio preparar, y esta página aún muestra el anterior; reinicia el mundo para empezar de cero.",
         "llmTab": "LLM",
         "llmRecordTitle": "Volver a grabar",
-        "llmRecordCommand": "Ejecuta <code>{command}</code> desde el directorio de la aplicación para volver a grabar todos los fixtures desde el modelo. Necesita una clave de la API de Anthropic (fila llm-key de la lista de transición); revisa el diff como cualquier otro cambio.",
+        "llmRecordCommand": "Ejecuta <code>{command}</code> desde el directorio de la aplicación para grabar sus fixtures desde el modelo; deja como está una entrada que ya tiene respuesta salvo que añadas <code>--all</code>. Necesita una clave de la API de Anthropic (fila llm-key de la lista de transición); revisa el diff como cualquier otro cambio.",
         "llmRecordNone": "Esta aplicación no tiene el script <code>llm:record</code>, así que sus fixtures se escriben a mano. La aplicación showcase de SSSB tiene un grabador que puedes copiar (<code>scripts/llm-record.ts</code>).",
         "llmCallsTitle": "Llamadas recientes",
         "llmCallsEmpty": "Todavía no hay llamadas al modelo.",
