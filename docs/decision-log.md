@@ -17887,6 +17887,7 @@ shape, and nothing against a `.gitleaksignore`.
   release the registry has, not the lockfile's, which is a version of SSSB's own check either way. Running the check
   before the scan instead would not help: code run then could rewrite `refs/replace/*` and hide commits from the
   scan.
+
 ## A job handler notifies through `ctx.notify` (2026-12-18, `fix/notify-from-job`)
 
 safeinsights/sssb#851. A job handler that imported `notifyMember` statically crashed at boot: `server-lib/notify.ts`
