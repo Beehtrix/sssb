@@ -12,6 +12,7 @@ import { i18nParity, i18nPartition } from './i18n'
 import { jobSchedulesCheck } from './job-schedules'
 import { llmStreamFailure } from './llm-stream-failure'
 import { notificationCopyCheck } from './notification-copy'
+import { orgIdSources } from './org-id-sources'
 import { personalDataCheck } from './personal-data'
 import { checkOptOut, registerChecks } from './register'
 import { seamMap } from './seam-map'
@@ -58,6 +59,7 @@ const IMPLEMENTATIONS: Readonly<Record<string, CheckImpl>> = {
     'personal-data': personalDataCheck,
     'audit-seam': auditSeam,
     'job-schedules': jobSchedulesCheck,
+    'org-id-sources': orgIdSources,
 }
 
 export interface ConformanceOptions {
@@ -79,6 +81,14 @@ export interface ConformanceOptions {
      * Pass your fakes, `appContext: { crm: fakeCrm }`, where a hook of yours reads it.
      */
     appContext?: AppContext
+    /**
+     * The modules the `org-id-sources` check passes, by their path relative to the app, each with its reason: one that
+     * queries `organizations` or `tenants` itself, caches across requests or keeps module state beside a kit lookup, and
+     * that you know hands `authorize` no id of its own (a join for another org's name, a cache of something else).
+     * `{ 'src/domain/db/reports.ts': 'joins organizations for the name only; the org id comes from orgIdForSlug' }`. An
+     * entry with no reason, or that names a module the check finds nothing in, fails the check.
+     */
+    orgIdSources?: Readonly<Record<string, string>>
 }
 
 /** The nearest directory at or above `file` that holds a package.json, or null. */
@@ -125,6 +135,7 @@ export function conformanceSuite(options: ConformanceOptions): void {
         ...(options.optOut ? { optOut: options.optOut } : {}),
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
         ...('appContext' in options ? { appContext: options.appContext } : {}),
+        ...(options.orgIdSources === undefined ? {} : { orgIdSources: options.orgIdSources }),
     })
 }
 
@@ -164,6 +175,7 @@ export function registerConformanceSuite(options: ConformanceOptions & { appDirO
     const context: CheckContext = {
         appDir: path.resolve(options.appDir),
         ...('appContext' in options ? { appContext: { value: options.appContext } } : {}),
+        ...(options.orgIdSources === undefined ? {} : { orgIdSources: options.orgIdSources }),
     }
     registerChecks({
         caller: 'conformanceSuite',

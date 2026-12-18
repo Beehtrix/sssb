@@ -4,6 +4,8 @@ export interface CheckContext {
     appDir: string
     /** What the checks hand the app's hooks as `context.app`, when the app passes it (`ConformanceOptions.appContext`). */
     appContext?: { readonly value: unknown }
+    /** The modules the `org-id-sources` check passes, each with its reason (`ConformanceOptions.orgIdSources`). */
+    orgIdSources?: Readonly<Record<string, string>>
 }
 
 /**

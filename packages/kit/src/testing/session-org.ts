@@ -1,4 +1,4 @@
-import { noteOrgRow, noteTenantRow } from '../db/session-org'
+import { forgetNotedRows, noteOrgRow, noteTenantRow } from '../db/session-org'
 
 /**
  * For a unit test that replaces the kit's lookups (`vi.mock('@sssb/kit/db/org-lookup', …)` and
@@ -19,4 +19,33 @@ import { noteOrgRow, noteTenantRow } from '../db/session-org'
 export function noteSessionOrg(row: { tenantSlug: string; tenantId: string; orgSlug: string; orgId: string }): void {
     noteTenantRow({ id: row.tenantId, slug: row.tenantSlug })
     noteOrgRow({ id: row.orgId, tenantId: row.tenantId, slug: row.orgSlug })
+}
+
+/**
+ * For a route test of a fresh server instance (safeinsights/sssb#949): forgets every org and tenant row the kit's
+ * lookups noted in this process, as a cold instance starts with none. `authorize(user, orgId, …)` then accepts an org id
+ * only once a lookup of the request in hand has read its row again, so a route that takes the id another way (a query
+ * of its own, a memo a wrapper filled on an earlier request, a lookup through another module that caches it) answers
+ * 403 here as it would on a fresh instance in production, where in development another request had read the row.
+ *
+ *     it('serves a session on a fresh instance', async () => {
+ *         expect((await GET(request())).status).toBe(200) // warms whatever the route keeps
+ *         forgetSessionOrgFacts()
+ *         expect((await GET(request())).status).toBe(200) // still served: the route looked its org up again
+ *     })
+ *
+ * Run it for each kind of caller the route serves (a session, a person's token, a service caller), over a database
+ * the real lookups read (the simulated one), not mocked lookups, which note nothing. What it does not model:
+ *
+ * - The app's own module state: it forgets the kit's facts alone, so a memo of yours keeps what it holds. That is what
+ *   makes the second request above fail for a route that reads its id from such a memo.
+ * - `vi.resetModules()`: after it, the route you import again loads a fresh copy of the kit, with nothing noted, but
+ *   this function, imported before the reset, still reaches the old copy. Import it again too
+ *   (`const { forgetSessionOrgFacts } = await import('@sssb/kit/testing/session-org')`) to reach the copy the route uses.
+ * - Next's own caches (`unstable_cache`, `'use cache'`) and its module cache on a cold server: they do not run under
+ *   Vitest. The conformance suite's `org-id-sources` check names a cache that outlives a request.
+ * - A route the test does not request.
+ */
+export function forgetSessionOrgFacts(): void {
+    forgetNotedRows()
 }

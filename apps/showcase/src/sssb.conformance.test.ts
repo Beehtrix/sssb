@@ -12,4 +12,9 @@ conformanceSuite({
             'world; the reference app is deployed nowhere, so no real team needs it (an app that is would create it ' +
             'with ensureTeamSchedule)',
     },
+    orgIdSources: {
+        'src/domain/db/escalations.ts':
+            "joins organizations twice for the two sides' names only; the active org's id it filters by is the route's, " +
+            'from orgIdForSlug (src/app/api/escalations/route.ts)',
+    },
 })
