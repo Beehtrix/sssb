@@ -986,6 +986,17 @@ the conformance suite's `job-schedules` check fails an app kind the seed alone s
   construct never puts the secret's value in an environment, so getting it into the server's `WEBHOOK_SECRET` is
   yours, as for your other secrets. Without the option nothing in a deployment ticks the route: the `scheduled-tick`
   row of the [cutover checklist](cutover-checklist.md).
+    - **A time of day.** `schedule: Schedule.cron({ hour: '3', minute: '0' })` (UTC) runs it there instead of on a
+      rate, and only then takes `retries` (1 or 2): Lambda tries a failed tick again a minute and then two minutes
+      later. A daily tick that fails loses a day's work, while on a rate the next tick covers a failed one and a retry
+      would overlap it. A cron that fires every few minutes is a rate in effect: give it no retries.
+    - **More rules.** `extraSchedules` runs the same tick on schedules of its own: a follow-up a few minutes after a
+      long daily job, so the personal-data work that job's tick had no time for runs soon (safeinsights/sssb#475,
+      #486). Ticks that overlap both run every drain (safeinsights/sssb#922), so space them further apart than a tick
+      runs.
+    - **A longer server timeout** is not a prop: the tick's windows below are written for the server's 30 seconds,
+      and nothing yet derives them from another (safeinsights/sssb#951). An app that raises it by an escape hatch
+      passes `runScheduledTick` a budget of its own.
 - **How much one tick does** is bounded, so a backlog cannot run the route past the server's 30-second limit: a tick's
   sweep for lost jobs fails at most 100, starting none after its first 2 seconds (this window, the schedules' and the
   retries' counted from the database's wake, below) (a CodeBuild read already under way
@@ -1748,6 +1759,13 @@ addendum of that date.
 
     A policy of your own, as `responseHeadersPolicy`, replaces the whole set.
 
+- **Your domain.** `domain: { names, certificate }` serves the app on your names with your ACM certificate, which
+  must be in us-east-1, CloudFront's region for one. Viewers must then speak TLS 1.2 or later (`TLSv1.2_2021`), by
+  SNI, which CloudFront's own certificate cannot require. The DNS records that point the names at
+  `sssbApp.distribution.distributionDomainName`, `PUBLIC_ORIGIN` and the auth provider's allowed origins are yours: the
+  `domains-and-certs` row of the [cutover checklist](cutover-checklist.md).
+- **A web ACL.** `webAclArn` puts a WAF web ACL of yours (WAFv2, CloudFront scope) on the distribution. The
+  construct makes none.
 - **A behavior you add.** A behavior you add to `sssbApp.distribution` gets none of this unless you give it all three:
     - `viewerProtocolPolicy: REDIRECT_TO_HTTPS`;
     - `responseHeadersPolicy: sssbApp.responseHeadersPolicy`;

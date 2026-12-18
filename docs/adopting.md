@@ -127,7 +127,7 @@ Postgres, the migrator, alarms and a budget. `pnpm synth` checks it offline. Bef
 - **Turn on the scheduled tick.** Recurring work (digests, reminders) and webhook retries only run when something calls
   your app's cron route. Pass `scheduledTick: { webhookSecret }` to `SssbApp`, where `webhookSecret` is the Secrets
   Manager secret (an `ISecret`) holding the same plain-string value as your server's `WEBHOOK_SECRET`, and the route is
-  called every five minutes. The construct never puts a secret's value on the server: setting `WEBHOOK_SECRET` there is
+  called every five minutes (or on a `schedule` of your own, a time of day say). The construct never puts a secret's value on the server: setting `WEBHOOK_SECRET` there is
   yours (the cutover rows `job-runner`, for the shared webhook secret, and `scheduled-tick`). In development, `pnpm
 tick` calls it once.
 - **Read what the distribution decides for you** (the reference, "What `SssbApp`'s distribution decides for you"): the

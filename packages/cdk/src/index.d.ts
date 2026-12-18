@@ -107,8 +107,27 @@ export interface ScheduledTickProps {
      * construct never puts its value in an environment: the tick's function reads it on each run.
      */
     readonly webhookSecret: cdk.aws_secretsmanager.ISecret
-    /** How often the tick runs, in whole minutes: 5 minutes when left out. */
+    /** How often the tick runs, in whole minutes: 5 minutes when left out (with no `schedule`). */
     readonly every?: cdk.Duration
+    /**
+     * When the tick runs, in place of `every`: an EventBridge schedule, a rate (`Schedule.rate`) or a cron
+     * (`Schedule.cron({ hour: '3', minute: '0' })`, a time of day in UTC). Not with `every`.
+     */
+    readonly schedule?: cdk.aws_events.Schedule
+    /**
+     * How many times Lambda retries a failed tick, 0 (the default) to 2, a minute and then two minutes after the
+     * failure. Only with a cron `schedule`: a tick that runs once a day loses the day's work when it fails, where a
+     * rate's next tick covers a failed one and a retry would overlap it. They apply to every rule's ticks, so not with
+     * an extra schedule on a rate either.
+     */
+    readonly retries?: 0 | 1 | 2
+    /**
+     * More rules that run the same tick on schedules of their own: a follow-up tick a few minutes after a long daily
+     * job, so the work that job's tick ran out of time for (the personal-data windows, safeinsights/sssb#475, #486)
+     * runs soon. A tick from one rule can overlap one from another, and two at once both run every drain
+     * (safeinsights/sssb#922): space them further apart than a tick runs.
+     */
+    readonly extraSchedules?: readonly cdk.aws_events.Schedule[]
 }
 
 export interface SssbAppProps {
@@ -185,6 +204,32 @@ export interface SssbAppProps {
      * are no longer written to, and are left, with their retention, for you to delete.
      */
     readonly logRetention?: cdk.aws_logs.RetentionDays
+    /**
+     * The distribution's own domain names, and the ACM certificate (from us-east-1, CloudFront's region for it) that
+     * covers them. Viewers then must speak TLS 1.2 or later (`TLSv1.2_2021`), by SNI. Left out, the app is served on the
+     * distribution's `*.cloudfront.net` name with CloudFront's certificate, whose minimum stays TLSv1. The DNS records
+     * that point the names at `distribution.distributionDomainName` are yours, as is `PUBLIC_ORIGIN`.
+     */
+    readonly domain?: {
+        readonly names: readonly string[]
+        readonly certificate: cdk.aws_certificatemanager.ICertificate
+    }
+    /**
+     * A WAF web ACL of your own on the distribution: the ARN of a WAFv2 web ACL of CloudFront scope (made in
+     * us-east-1). The construct makes none.
+     */
+    readonly webAclArn?: string
+    /**
+     * The server's code, shipped by the stack, in place of the placeholder the deploy pipeline replaces with
+     * `update-function-code` (ADR-0001, addendum 2026-12-18). `code` is the standalone server's bundle with its `run.sh`
+     * (`aws_lambda.Code.fromAsset(dir)`, say); `staticAssets` are sources copied into the assets bucket at their own
+     * keys (a directory holding `_next/static/...`), never pruned. With it, never ship the code another way too: the
+     * stack's next deploy puts its own code back. Left out, the placeholder, as before.
+     */
+    readonly serverCode?: {
+        readonly code: cdk.aws_lambda.Code
+        readonly staticAssets?: readonly cdk.aws_s3_deployment.ISource[]
+    }
 }
 
 /**

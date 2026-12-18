@@ -187,3 +187,21 @@ believes (`SSSB_EDGE`), so a gateway's callers would write their own. And a list
 protect nothing, since any caller may send the header to any path, and would add a 401 for each path written wrong.
 
 Not run against CloudFront: the cutover row `service-token-from-bearer`.
+
+## Addendum (2026-12-18): the stack may ship the server's code
+
+Until now `SssbApp` deployed a placeholder as the server's code, under a fixed asset key, and the deploy pipeline
+shipped the real code with `update-function-code` (safeinsights/sssb#334). An adopter ships the code through its stack
+instead: an S3 asset for the server and a copy of `/_next/static` into the assets bucket, reached through escape
+hatches over the construct's ids. The maintainer accepted an optional prop for it (safeinsights/sssb#950).
+
+- `serverCode: { code, staticAssets? }` makes the stack deploy the server's code and copy its static files, never
+  pruning them. The placeholder stays the default, so a deployment that ships the code with its pipeline sees no
+  change.
+- With it, one deploy updates the Migrator and the server together, and the server's update is the traffic shift. So
+  the construct runs the Migrator in the deploy, with a custom resource, before the server's code changes, whenever
+  the Migrator's code changed (which is when it carries migrations not yet run), and fails the deploy when migrating
+  fails. A rollback runs nothing, since the older Migrator would refuse a database already past it.
+  The runbook's order, migrations before traffic, holds on both paths.
+- A stack that ships its code must not also have it shipped with `update-function-code`: its next deploy puts its own
+  code back (`docs/runbooks/deploy.md`).

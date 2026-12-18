@@ -1542,6 +1542,225 @@ describe("alarms on the kit's warning lines, and where they alert (safeinsights/
     })
 })
 
+describe("the tick's schedule, retries and extra rules (safeinsights/sssb#950)", () => {
+    const appDir = path.join(REPO, 'apps', /** @type {string} */ (APPS[0]))
+    const slug = /** @type {string} */ (
+        /export const APP_SLUG = '([^']+)'/.exec(readFileSync(path.join(appDir, 'config/app.ts'), 'utf8'))?.[1]
+    )
+    const SECRET_ARN = 'arn:aws:secretsmanager:us-east-1:111111111111:secret:app-webhook-AbCdEf'
+    const daily = cdk.aws_events.Schedule.cron({ hour: '3', minute: '0' })
+
+    /** @param {Partial<import('./index.d.ts').ScheduledTickProps>} tick */
+    function withTick(tick) {
+        return synthesize({
+            appDir,
+            slug,
+            transport: 'pg',
+            bundle: false,
+            scheduledTick: (stack) => ({
+                webhookSecret: cdk.aws_secretsmanager.Secret.fromSecretCompleteArn(stack, 'WebhookSecret', SECRET_ARN),
+                ...tick,
+            }),
+        }).all
+    }
+    /** @param {Resources} all @returns {any[]} */
+    const rules = (all) => Object.values(all).filter((r) => r.Type === 'AWS::Events::Rule')
+    /** @param {Resources} all @returns {any} */
+    const invokeConfig = (all) => Object.values(all).find((r) => r.Type === 'AWS::Lambda::EventInvokeConfig')
+
+    it('runs at a time of day on a cron, retried by Lambda as often as it is told, never by EventBridge', () => {
+        const all = withTick({ schedule: daily, retries: 2 })
+        expect(rules(all).map((r) => r.Properties['ScheduleExpression'])).toEqual(['cron(0 3 * * ? *)'])
+        expect(rules(all)[0].Properties['Targets'][0].RetryPolicy).toEqual({ MaximumRetryAttempts: 0 })
+        expect(invokeConfig(all).Properties['MaximumRetryAttempts']).toBe(2)
+        // A cron's interval is not one number: the database alarm counts as on the default rate.
+        const alarm = Object.entries(all).find(([id]) => id.startsWith('TickDatabaseUnavailableAlarm'))?.[1]
+        expect(alarm?.Properties).toMatchObject({ Period: 900, Threshold: 3, EvaluationPeriods: 1 })
+    })
+
+    it('takes a rate as a schedule too, and counts its database line by that rate', () => {
+        const all = withTick({ schedule: cdk.aws_events.Schedule.rate(cdk.Duration.hours(1)) })
+        expect(rules(all).map((r) => r.Properties['ScheduleExpression'])).toEqual(['rate(1 hour)'])
+        expect(invokeConfig(all).Properties['MaximumRetryAttempts']).toBe(0)
+        const alarm = Object.entries(all).find(([id]) => id.startsWith('TickDatabaseUnavailableAlarm'))?.[1]
+        expect(alarm?.Properties).toMatchObject({ Period: 3600, Threshold: 1, EvaluationPeriods: 2 })
+    })
+
+    it('ticks the same function from each extra rule, and only it', () => {
+        const all = withTick({
+            schedule: daily,
+            extraSchedules: [cdk.aws_events.Schedule.cron({ hour: '3', minute: '3' })],
+        })
+        const tick = lambdaFunction(all, 'ScheduledTick')
+        expect(
+            rules(all)
+                .map((r) => r.Properties['ScheduleExpression'])
+                .sort(),
+        ).toEqual(['cron(0 3 * * ? *)', 'cron(3 3 * * ? *)'])
+        for (const rule of rules(all)) {
+            expect(rule.Properties['Targets']).toHaveLength(1)
+            expect(JSON.stringify(rule.Properties['Targets'][0].Arn)).toContain(tick.id)
+            expect(rule.Properties['Targets'][0].RetryPolicy).toEqual({ MaximumRetryAttempts: 0 })
+        }
+    })
+
+    it('refuses retries on a rate, out of range, both every and a schedule, and what is no schedule', () => {
+        const tickOf = (/** @type {any} */ tick) => () => withTick(tick)
+        expect(tickOf({ retries: 1 })).toThrow(/retries is for a tick on a cron schedule/)
+        expect(tickOf({ schedule: cdk.aws_events.Schedule.rate(cdk.Duration.days(1)), retries: 1 })).toThrow(
+            /retries is for a tick on a cron schedule/,
+        )
+        expect(tickOf({ schedule: daily, retries: 3 })).toThrow(/retries must be 0, 1 or 2/)
+        expect(tickOf({ schedule: daily, retries: 1.5 })).toThrow(/retries must be 0, 1 or 2/)
+        expect(tickOf({ schedule: daily, every: cdk.Duration.minutes(5) })).toThrow(/every or schedule, not both/)
+        expect(tickOf({ schedule: 'cron(0 3 * * ? *)' })).toThrow(/schedule must be an EventBridge schedule/)
+        expect(tickOf({ extraSchedules: ['cron(0 3 * * ? *)'] })).toThrow(/extraSchedules must be a list/)
+        expect(
+            tickOf({
+                schedule: daily,
+                retries: 1,
+                extraSchedules: [cdk.aws_events.Schedule.rate(cdk.Duration.minutes(5))],
+            }),
+        ).toThrow(/no extra schedule may be a rate with it/)
+    })
+})
+
+describe("the distribution's domain and web ACL, and the server's code (safeinsights/sssb#950, #169)", () => {
+    const appDir = path.join(REPO, 'apps', /** @type {string} */ (APPS[0]))
+    const slug = /** @type {string} */ (
+        /export const APP_SLUG = '([^']+)'/.exec(readFileSync(path.join(appDir, 'config/app.ts'), 'utf8'))?.[1]
+    )
+    const CERT = 'arn:aws:acm:us-east-1:111111111111:certificate/0a1b2c3d-1111-2222-3333-444455556666'
+    const ACL =
+        'arn:aws:wafv2:us-east-1:111111111111:global/webacl/app-rate-limits/0a1b2c3d-1111-2222-3333-444455556666'
+
+    /** @param {(stack: cdk.Stack) => Partial<import('./index.d.ts').SssbAppProps>} props */
+    const withProps = (props) => synthesize({ appDir, slug, transport: 'pg', bundle: false, extra: props }).all
+    /** @param {Resources} all @returns {any} */
+    const config = (all) =>
+        Object.values(all).find((r) => r.Type === 'AWS::CloudFront::Distribution')?.Properties?.['DistributionConfig']
+    /** @param {cdk.Stack} stack @param {string} [arn] */
+    const certificate = (stack, arn = CERT) =>
+        cdk.aws_certificatemanager.Certificate.fromCertificateArn(stack, 'Certificate', arn)
+
+    it("serves the domain's names with its certificate, TLS 1.2 or later by SNI, and nothing older (#169)", () => {
+        const all = withProps((stack) => ({
+            domain: { names: ['app.example.com', 'www.app.example.com'], certificate: certificate(stack) },
+        }))
+        expect(config(all).Aliases).toEqual(['app.example.com', 'www.app.example.com'])
+        expect(config(all).ViewerCertificate).toEqual({
+            AcmCertificateArn: CERT,
+            MinimumProtocolVersion: 'TLSv1.2_2021',
+            SslSupportMethod: 'sni-only',
+        })
+    })
+
+    it("stays on CloudFront's own name and certificate with no domain", () => {
+        const cfg = config(withProps(() => ({})))
+        expect(cfg.Aliases).toBeUndefined()
+        expect(cfg.ViewerCertificate).toBeUndefined()
+        expect(cfg.WebACLId).toBeUndefined()
+    })
+
+    it('puts the web ACL it is given on the distribution', () => {
+        expect(config(withProps(() => ({ webAclArn: ACL }))).WebACLId).toBe(ACL)
+    })
+
+    it("refuses a domain CloudFront would refuse at deploy, and an ACL that is not CloudFront's", () => {
+        const build = (/** @type {(stack: cdk.Stack) => any} */ props) => () => withProps(props)
+        expect(build((stack) => ({ domain: { names: [], certificate: certificate(stack) } }))).toThrow(
+            /domain\.names must be one or more host names/,
+        )
+        expect(
+            build((stack) => ({ domain: { names: ['https://app.example.com'], certificate: certificate(stack) } })),
+        ).toThrow(/domain\.names must be one or more host names/)
+        expect(build(() => ({ domain: { names: ['app.example.com'], certificate: CERT } }))).toThrow(
+            /domain\.certificate must be an ACM certificate/,
+        )
+        expect(
+            build((stack) => ({
+                domain: {
+                    names: ['app.example.com'],
+                    certificate: certificate(stack, CERT.replace('us-east-1', 'eu-west-1')),
+                },
+            })),
+        ).toThrow(/is in eu-west-1; CloudFront takes a certificate from us-east-1 only/)
+        expect(build(() => ({ webAclArn: ACL.replace('global', 'regional') }))).toThrow(/webAclArn must be the ARN/)
+        expect(build(() => ({ webAclArn: 'my-acl' }))).toThrow(/webAclArn must be the ARN/)
+    })
+
+    it('deploys the code it is given in place of the placeholder, and copies the static files, never pruning', () => {
+        const dir = makeTestTmpDir('sssb-server-code-')
+        writeFileSync(path.join(dir, 'run.sh'), '#!/bin/sh\nexec node server.js\n')
+        const staticDir = makeTestTmpDir('sssb-static-')
+        mkdirSync(path.join(staticDir, '_next/static/chunks'), { recursive: true })
+        writeFileSync(path.join(staticDir, '_next/static/chunks/app.js'), 'export {}\n')
+        const all = withProps(() => ({
+            serverCode: {
+                code: cdk.aws_lambda.Code.fromAsset(dir),
+                staticAssets: [cdk.aws_s3_deployment.Source.asset(staticDir)],
+            },
+        }))
+        const server = lambdaFunction(all, 'Server')
+        const key = JSON.stringify(/** @type {any} */ (all[server.id]?.Properties?.['Code'])?.S3Key)
+        expect(key).not.toContain('sssb-server-placeholder-v1')
+        const deployments = Object.values(all).filter((r) => r.Type === 'Custom::CDKBucketDeployment')
+        expect(deployments).toHaveLength(1)
+        expect(deployments[0]?.Properties?.['Prune']).toBe(false)
+        expect(JSON.stringify(deployments[0]?.Properties?.['DestinationBucketName'])).toContain('AssetsBucket')
+        // The Migrator runs in the deploy, before the server's new code goes live, after the cluster's writer exists.
+        const [migrateId, migrate] = /** @type {[string, any]} */ (
+            Object.entries(all).find(([, r]) => r.Type === 'Custom::SssbMigrateBeforeServer')
+        )
+        // The Migrator's published version, which changes with its code: what the step runs, and when.
+        expect(JSON.stringify(migrate.Properties['HandlerArn'])).toContain('MigratorCurrentVersion')
+        const serverDependsOn = /** @type {any} */ (all[server.id])?.DependsOn ?? []
+        expect(serverDependsOn).toContain(migrateId)
+        const writerId = Object.keys(all).find((id) => all[id]?.Type === 'AWS::RDS::DBInstance')
+        expect(migrate.DependsOn).toContain(writerId)
+        // And the static files are in the bucket before it.
+        const deploymentId = Object.keys(all).find((id) => all[id]?.Type === 'Custom::CDKBucketDeployment')
+        expect(serverDependsOn).toContain(deploymentId)
+    })
+
+    it('runs no migration step where the deploy pipeline ships the code', () => {
+        const all = withProps(() => ({}))
+        expect(Object.values(all).filter((r) => r.Type === 'Custom::SssbMigrateBeforeServer')).toEqual([])
+    })
+
+    it('takes a certificate imported by a token ARN in a stack of another region, which says nothing of its own', () => {
+        const all = synthesize({
+            appDir,
+            slug,
+            transport: 'pg',
+            bundle: false,
+            region: 'eu-west-1',
+            extra: (stack) => ({
+                domain: {
+                    names: ['app.example.com'],
+                    certificate: cdk.aws_certificatemanager.Certificate.fromCertificateArn(
+                        stack,
+                        'Certificate',
+                        new cdk.CfnParameter(stack, 'CertificateArn').valueAsString,
+                    ),
+                },
+            }),
+        }).all
+        expect(config(all).ViewerCertificate.MinimumProtocolVersion).toBe('TLSv1.2_2021')
+    })
+
+    it('refuses server code that is no Lambda code, and static files that are no deployment source', () => {
+        const build = (/** @type {any} */ serverCode) => () => withProps(() => ({ serverCode }))
+        expect(build({ code: '/path/to/bundle.zip' })).toThrow(/serverCode\.code must be a Lambda code/)
+        expect(build({ code: cdk.aws_lambda.Code.fromInline('x'), staticAssets: [] })).toThrow(
+            /staticAssets must be one or more deployment sources/,
+        )
+        expect(build({ code: cdk.aws_lambda.Code.fromInline('x'), staticAssets: ['/static'] })).toThrow(
+            /staticAssets must be one or more deployment sources/,
+        )
+    })
+})
+
 describe('a stack whose synthesizer prefixes its asset keys', () => {
     it("passes: the migrator's deployed code is compared with the key the synthesizer gave it", () => {
         const appDir = path.join(REPO, 'apps', /** @type {string} */ (APPS[0]))
