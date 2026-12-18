@@ -29,6 +29,7 @@ vi.mock('next/headers', () => ({
 }))
 vi.mock('../adapters/index', async () => ({
     isSimulated: true,
+    isDemoMode: false,
     get auth() {
         return simulatedAuthNow()
     },

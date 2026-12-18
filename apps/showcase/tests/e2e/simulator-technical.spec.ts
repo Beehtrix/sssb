@@ -88,3 +88,23 @@ test('the retired /dev/* routes are gone', async ({ page }) => {
     const response = await page.goto('/en/dev/events')
     expect(response?.status()).toBe(404)
 })
+
+// safeinsights/sssb#203: a page on a DNS name rebound to the developer's machine is same-origin to the browser, so its
+// requests carry that name as their Host. The server, through the app's proxy, answers it nothing: no sign-in, no
+// Simulator read, no page. The same requests addressed to localhost are answered.
+test('a request addressed to a name other than localhost or an IP address is refused, pages and routes alike', async ({
+    request,
+}) => {
+    const rebound = { host: 'rebound.example' }
+    const signIn = await request.post('/api/auth/dev-signin', {
+        headers: rebound,
+        data: { personId: 'person-admin' },
+    })
+    expect(signIn.status()).toBe(403)
+    expect(await signIn.json()).toEqual({ error: 'dev-host' })
+    for (const path of ['/api/simulator/summary', '/api/simulator/webhook-secret', '/en/signin']) {
+        const response = await request.get(path, { headers: rebound })
+        expect(response.status(), path).toBe(403)
+    }
+    expect((await request.get('/api/simulator/summary')).status()).toBe(200)
+})

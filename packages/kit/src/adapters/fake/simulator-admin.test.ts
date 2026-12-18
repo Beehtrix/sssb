@@ -285,3 +285,33 @@ describe('simulator-admin snapshots', () => {
         expect(readdirSync(path.join(dataDir('storage'), 'personal-data-log', 'tenant'))).toEqual(['kept.json'])
     })
 })
+
+describe('the snapshot cap (safeinsights/sssb#203)', () => {
+    test('a new name past MAX_SNAPSHOTS is refused, an overwrite and a save after a delete are not', async () => {
+        const { MAX_SNAPSHOTS, SnapshotLimitError, deleteSnapshot, listSnapshots, saveSnapshot } =
+            await import('./simulator-admin')
+        expect(MAX_SNAPSHOTS).toBe(20)
+        const filled: string[] = ['race-a', 'race-b']
+        for (let i = 0; listSnapshots().length < MAX_SNAPSHOTS - 1; i += 1) {
+            filled.push(`cap-${i}`)
+            await saveSnapshot(`cap-${i}`)
+        }
+        // One place left, two new names at once: they are counted one after the other, inside the queue.
+        const both = await Promise.allSettled([saveSnapshot('race-a'), saveSnapshot('race-b')])
+        expect(both.map((r) => r.status).sort()).toEqual(['fulfilled', 'rejected'])
+        expect(listSnapshots()).toHaveLength(MAX_SNAPSHOTS)
+
+        await expect(saveSnapshot('one-too-many')).rejects.toBeInstanceOf(SnapshotLimitError)
+        expect(listSnapshots().map((s) => s.name)).not.toContain('one-too-many')
+
+        const kept = listSnapshots()[0]!.name
+        await expect(saveSnapshot(kept)).resolves.toBeUndefined()
+
+        await deleteSnapshot(kept)
+        await expect(saveSnapshot('one-too-many')).resolves.toBeUndefined()
+
+        for (const name of [...filled, 'one-too-many']) {
+            if (listSnapshots().some((s) => s.name === name)) await deleteSnapshot(name)
+        }
+    })
+})

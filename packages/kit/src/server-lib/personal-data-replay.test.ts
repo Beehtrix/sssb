@@ -56,6 +56,7 @@ const registry = vi.hoisted(() => ({
 }))
 vi.mock('../adapters/index', () => ({
     isSimulated: true,
+    isDemoMode: false,
     get db() {
         return registry.db
     },

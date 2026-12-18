@@ -17024,6 +17024,67 @@ rule to decide and record.
   the other options are safeinsights/sssb#842. The scale proof in CI asserts that the replay finishes and that every
   tick goes on from the last, not an hour.
 
+## The simulated world is bounded on a dev server's host and on a hosted demo (2026-12-17, `fix/simulator-route-bounds`)
+
+safeinsights/sssb#203. The Simulator's routes gate on the run mode, never a role, which is right on a developer's own
+`next dev` and stays so; what they lacked was a bound on who reaches them there, and on what a hosted demo's visitors
+can grow. Decided overnight without the maintainer, as the batch's brief allows.
+
+- **The DNS-rebinding guard sits in `withAuthProxy`, not only in the Simulator's host.** A rebound page could also sign
+  in through the dev sign-in route and read the showcase's own `webhook-secret`, `service-token` and `actors/*` routes,
+  and once signed in use every page and route as anyone. The proxy sees every `/api` route and every page without a dot in its path
+  (the guide already requires its matcher to), so one check covers them, an adopter's own simulated-only routes included. The host
+  (`simulatorApi`) asks too, so the Simulator stays guarded if an app's matcher misses it; nothing checks the matcher
+  yet (safeinsights/sssb#831). A spec in the showcase's e2e suite proves the wiring through Next.
+    - It asks on every simulated server but a demo build (`guardsLocalHosts`: a developer's `next dev`, and an e2e
+      build, which runs on a developer's machine as well as CI's and is only ever addressed at `localhost`). A hosted
+      demo is reached by its own public name, so a host rule there would only break it. Accepted: a demo build run on a
+      developer's machine (`DEMO_MODE=1 next dev`, `pnpm start:demo`) is not guarded either, since telling it from a
+      hosted one would need another switch; a rebound page can then drive that demo's world.
+    - Allowed: `localhost`, a name under it, and any IP address. An IP address cannot be rebound (a page served from it
+      is that address's), so a phone on the developer's network still reaches the dev server by the machine's LAN
+      address. Refused: every other name, a `.local` mDNS name and a tunnel's hostname included. Rejected for now: a
+      setting that lists more names, which nothing in the issue or the reference apps needs (safeinsights/sssb#830).
+    - The proxy must not load the registry, so `dev-host.ts` reads the demo switch itself; `dev-host.test.ts` holds its
+      reading to the registry's by their source, as `dev-server.test.ts` does for `isSimulatedDevServer`.
+- **On the same servers, a Simulator POST whose `Origin` names another host or port is refused** (403 `cross-origin`),
+  matched against `addressedOrigin` (new in `edge-headers.ts`, beside `addressedHost`, since the request-origin fence
+  keeps `Host` and `request.url` reads in that file). Not the scheme: behind a local TLS proxy the server's idea of it
+  is wrong, and a page on the other scheme of the same host and port is served by the same listener. It cannot stop
+  rebinding, whose `Origin` matches its `Host`, but holds where a browser sends no `Sec-Fetch-Site` (plain HTTP to a dev
+  server by its LAN address). Not on a hosted demo, whose `Host` a proxy in front may rewrite: there `Sec-Fetch-Site`
+  over HTTPS and the JSON rule hold. Not on the app's other routes, which need a session a rebound page no longer gets.
+- **Snapshots: a cap of 20 everywhere, and none saved or deleted on a hosted demo.** The cap is counted in the store,
+  inside the queue that runs saves one at a time, so two saves at once cannot both pass it; overwriting a kept name is
+  allowed at the cap. A hosted demo refuses saves (it has no use for them) and deletes (a visitor could remove the
+  snapshot a tour starts from). Rejected: refusing saves outside `isSimulatedDevServer`, which would also refuse CI's
+  e2e build; and a byte cap, which the count already bounds at twenty copies of one world. The showcase's e2e specs
+  delete the snapshots they save, since a local run shares the developer's world and its cap.
+- **A hosted demo takes at most 200 inbound messages from the Simulator** (409 `inbound-limit`), counted and stored one
+  call at a time so a burst cannot overshoot. Both reviews found `inbound/compose` the Simulator's other unbounded
+  write (each message up to about 100 KB, a row, a handler run and often a reply).
+- **What a visitor writes through the app is not bounded yet** (safeinsights/sssb#829): signed in as anyone through
+  `viewpoint`, they reach the app's uploads, invitations, analytics and jobs, and the showcase's `service-token` hands
+  any visitor a token that reaches its service routes' uploads. The issue's "cannot be made to fill its disk through
+  the Simulator" holds for the Simulator's own writes; the rest needs a byte budget for the whole world, which is
+  #829's design. A reset clears all of it meanwhile.
+- **A hosted demo still accepts the world-rewriting calls** (reset, restore, presets, flags, agreements, the clock,
+  `viewpoint`): its tours start from a reset, a restore or a preset, and a shared world where anyone is anyone is what
+  SECURITY.md already calls a demo deployment, whose exposure the `demo-url` cutover row records. Each reset or restore
+  closes the database for a moment; a visitor can stall the demo that way, which is accepted for a demo.
+- **The showcase's `webhook-secret` route 404s on a hosted demo** (`isDemoMode`), not outside `isSimulatedDevServer`
+  as the issue's comment suggested: CI's e2e build (`E2E_BUILD=1`) runs the spec that proves a build's job cannot be
+  completed with the shared secret. Nothing else simulated is served from a production build (the registry's guard
+  throws), so "not a demo build" is exactly "a dev server or the e2e build". The guide asks the same of an adopter's own
+  route that hands out such a secret. `service-token` and `actors/*` stay: they are the Actors tab's demonstration, and
+  what they hand out reaches only the demo's own service and job routes.
+- **The host never serves `ticker`, `webhook-secret`, `service-token` or `actors/builds`**, now pinned in
+  `simulator-api.test.ts` (the issue's second comment): a later edit to the host's routes that served one without the
+  route's own gates fails there.
+- **Reviews:** two Opus code rounds and one independent Fable security review. Round 1 and Fable agreed on the
+  guard's reach (then `next dev` only), the Origin check's weakness and the inbound write; round 2 found only lows, three
+  in round 1's fixes and one in the original work (`service-token`), which are fixed or recorded above.
+
 ## An app with no notification kinds exports no copy function (2026-12-17, `fix/optional-notification-copy`)
 
 safeinsights/sssb#115. `appNotificationCopy` was the one seam export an empty registration still had to write: the
