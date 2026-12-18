@@ -1,0 +1,95 @@
+// @ts-check
+// `sssb check-gitleaks`: fails unless the workspace's `.gitleaks.toml` skips exactly the values it names and nothing
+// beside them, and no `.gitleaksignore` skips findings past it (safeinsights/sssb#817, #827). A workspace's
+// `secret-scan` job runs it after the scan, with the gitleaks binary the job has just checked and unpacked:
+//
+//   sssb check-gitleaks <gitleaks binary> [--root <dir>]
+//   sssb check-gitleaks --no-scan [--root <dir>]
+//
+// The config is `<root>/.gitleaks.toml`, its cases `<root>/.gitleaks-probe.json` (`../gitleaks-check.js` says what
+// each holds and what is checked). `--no-scan` checks the shapes and the ignore file alone, for a machine with no
+// gitleaks; CI never passes it. Exit 0 when every check passes, 1 when one fails (one line per problem) or the
+// arguments are wrong, 2 when gitleaks cannot be run or its report cannot be read; the shape problems are printed
+// first, so a config gitleaks cannot load still says what to fix.
+//
+// Node's own modules only (and `../app.js`, `../gitleaks-check.js`, which are too), so SSSB's CI runs it from the
+// source tree with nothing installed.
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+import process from 'node:process'
+import { takeFlag, takeOption, UsageError, workspaceRootOf } from '../app.js'
+import {
+    allowlistProblems,
+    canaryCase,
+    CASES_FILE,
+    CheckError,
+    CONFIG_FILE,
+    controlProblems,
+    ignoreFileProblems,
+    readCases,
+    runProbe,
+} from '../gitleaks-check.js'
+
+const USAGE = 'usage: sssb check-gitleaks <gitleaks binary> [--root <dir>], or sssb check-gitleaks --no-scan [--root <dir>]'
+
+/**
+ * @param {string[]} args
+ * @param {{ log?: (line: string) => void, cwd?: string }} [io]
+ * @returns {Promise<number>}
+ */
+export async function run(args, io = {}) {
+    const log = io.log ?? ((line) => process.stdout.write(`${line}\n`))
+    const cwd = io.cwd ?? process.cwd()
+    const rest = [...args]
+    const noScan = takeFlag(rest, '--no-scan')
+    const rootOption = takeOption(rest, '--root')
+    const [binary, ...extra] = rest
+    if (extra.length > 0 || (binary !== undefined && binary.startsWith('-'))) {
+        throw new UsageError(`sssb check-gitleaks: unexpected argument ${extra[0] ?? binary} (${USAGE})`)
+    }
+    if (noScan === (binary !== undefined)) throw new UsageError(`sssb check-gitleaks: ${USAGE}`)
+    // A path is resolved here, since gitleaks runs in a scratch directory; a bare name is looked up on the PATH.
+    const gitleaks = binary === undefined || !binary.includes('/') ? binary : path.resolve(cwd, binary)
+    const root = rootOption === undefined ? workspaceRootOf(cwd) : path.resolve(cwd, rootOption)
+
+    const configPath = path.join(root, CONFIG_FILE)
+    let text
+    try {
+        text = readFileSync(configPath, 'utf8')
+    } catch (error) {
+        log(`check-gitleaks: cannot read ${configPath}: ${/** @type {Error} */ (error).message}`)
+        return 2
+    }
+    const casesPath = path.join(root, CASES_FILE)
+    const read = readCases(existsSync(casesPath) ? readFileSync(casesPath, 'utf8') : undefined)
+    const shape = [...read.problems, ...allowlistProblems(text, read.cases), ...ignoreFileProblems(root)]
+    for (const problem of shape) log(`check-gitleaks: ${problem}`)
+    if (gitleaks === undefined) {
+        if (shape.length > 0) return 1
+        log(`check-gitleaks: ${CONFIG_FILE}, ${CASES_FILE} and the root pass the shape checks (--no-scan: gitleaks not run)`)
+        return 0
+    }
+
+    const workDir = mkdtempSync(path.join(os.tmpdir(), 'sssb-check-gitleaks-'))
+    try {
+        const canary = canaryCase()
+        const problems = [
+            ...runProbe({ gitleaks, config: configPath, workDir: path.join(workDir, 'probe'), cases: read.cases, canary }),
+            ...controlProblems({ gitleaks, text, workDir, cases: read.cases, canary }),
+        ]
+        for (const problem of problems) log(`check-gitleaks: ${problem}`)
+        if (shape.length > 0 || problems.length > 0) return 1
+        log(
+            `check-gitleaks: the canary is reported, ${read.cases.length} allowlisted value(s) pass, a near-miss of ` +
+                'each is reported, and a config that skips every file is seen to',
+        )
+        return 0
+    } catch (error) {
+        if (!(error instanceof CheckError)) throw error
+        log(`check-gitleaks: ${error.message}`)
+        return 2
+    } finally {
+        rmSync(workDir, { recursive: true, force: true })
+    }
+}
