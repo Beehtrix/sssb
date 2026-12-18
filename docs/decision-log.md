@@ -17529,6 +17529,7 @@ app's `config/theme.ts` never reached email.
   (`packages/kit/src/email/brand.test.ts`) changes the identity seam's `themeTokens` and sees the button change in all
   four, and sees the check fail for a theme the emails were not drawn in; the check was also seen red with one
   template put back to the fixed colour.
+
 ## The people directory's rule on a server-only seam (2026-12-18, `fix/people-directory-server-rule`)
 
 safeinsights/sssb#558: under a fixed org source, admins a deployment configures were recorded in the people directory
