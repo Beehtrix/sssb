@@ -17854,27 +17854,41 @@ safeinsights/sssb#829, the follow-up #203's review filed: a hosted demo (`DEMO_M
 through `viewpoint` every write of the app is theirs, so the Simulator's own bounds (#203) left the app's writes able
 to fill the host's disk until a reset. Decided overnight without the maintainer, as the batch's brief allows.
 
-- **One byte bound over the world's live directories, the database's included** (`world-budget.ts` beside the fakes),
-  512 MiB by default and set by `DEMO_WORLD_MAX_BYTES`. The directories are the ones a reset wipes (`WORLD_DIRS`, now
-  the one list `simulator-admin.ts` takes too), never `snapshots/`, which a hosted demo neither saves nor deletes.
+- **One bound over the world's live directories, the database's included** (`world-budget.ts` beside the fakes):
+  `DEMO_WORLD_MAX_BYTES` of disk (512 MiB by default) and 50,000 files. The directories are the ones a reset wipes
+  (`WORLD_DIRS`, now the one list `simulator-admin.ts` takes too, and a test fails a `dataDir` the list does not name),
+  never `snapshots/`, which a hosted demo neither saves nor deletes.
+    - Disk, not content: a file is counted by its allocated blocks and a directory as a block, and a write is charged
+      its bytes in whole blocks and one block more, because the independent review showed that a visitor making
+      empty uploads (a directory, a file and a sidecar each) would fill a disk and its inodes at a few hundred bytes of
+      counted content each. The file bound is for the inodes.
     - Rejected: a cap per store (uploads, mail, rows), which would need a number for each and still leave the database
       unbounded; and a scheduled reset, which bounds nothing within its period and resets a tour under a visitor.
-- **Refused at the write, not at the request.** The fake store (`put`, `copy`), the mail and SMS sends, the fake
-  identity provider's invitations, and the fake database's `INSERT`, `UPDATE` and `MERGE` (a Kysely plugin on its one
-  instance) throw `DemoWorldFullError`; `mapPortError` answers 507 `demo-world-full`, so both apps' routes answer it
-  without a change of theirs, and the Simulator's host does too. Reads and `DELETE` run: a full demo can still be
-  browsed, and a reset (which wipes and reseeds) empties it, the bound reading the fresh world at once.
+- **Counting is never the slow part of a request.** The first version walked the whole world every two seconds on
+  the request path, which the review measured at 1.6 to 2 s for 100,000 files, so a visitor's tiny files would stall
+  the server for everyone. Now the stores are walked once (on the first ask after a start or a reset, and that walk
+  stops past the file bound) and then charged write by write; only `pglite/`, whose files are as many as its tables and
+  indexes whatever a visitor writes, is walked again, at most every two seconds, with each database write charged its
+  values' bytes in between. A delete is not credited back: the count only overstates, until a reset.
+- **Charged before the write, credited back if it fails** (`reserveDemoWorldRoom`), so concurrent uploads cannot all
+  pass against one reading. The fake store (`put`, `copy`), the mail and SMS sends, the fake identity provider's
+  invitations, and the fake database's `INSERT`, `UPDATE` and `MERGE` (a Kysely plugin on its one instance) throw
+  `DemoWorldFullError`; `mapPortError` answers 507 `demo-world-full`, so both apps' routes answer it without a change of
+  theirs, and the Simulator's host does too. Reads and `DELETE` run: a full demo can still be browsed, and a reset
+  (which wipes and reseeds) empties it, the bound reading the fresh world at once.
+    - **The migrations and the seed are never refused** (`exemptFromDemoWorldBound`): the seed's upserts run on every
+      start, so without it a full world that restarted could not open at all, reads included (round 1's finding).
     - Accepted: a write the database refuses is refused whatever it is, an erasure's or a tick's included, until a
-      reset; the reset removes every personal row anyway. Raw SQL is not seen by the plugin (the kit's writes go through
-      the query builder; an app's raw SQL write would pass).
-    - Accepted: the size is read from disk at most every two seconds; the store's and the sends' bytes are counted as
-      they go, the database's at the next reading, so a burst overshoots by what the database takes in two seconds.
-    - A fresh world's seed writes under the bound too: a `DEMO_WORLD_MAX_BYTES` below a fresh world's size leaves the
-      demo unable to seed, and the server's log says the world is full. The guide says to keep it above that.
+      reset; the reset removes every personal row anyway. The plugin reads a query's root: a write inside a `WITH`
+      under a `SELECT`, or raw SQL, is not seen, and none of the kit's or SSSB's apps' request paths writes that way.
+    - Accepted: the database's indexes, dead rows and write-ahead log are counted only at its next reading, so a burst
+      overshoots by those.
 - **Observers drop rather than refuse**: a page view's analytics event and the Hooks tab's record of a delivery are
   not written on a full world, and the request or delivery that made them stands.
-- **#891's LLM tab is not served on a hosted demo** (`GET llm` answers 404, so the panel never wires the tab), and the
-  fake llm adapter catches no request there. Reverses #891's "served on a hosted demo too", for a reason that PR did
-  not weigh: what a visitor types to an assistant is free text, more private than the app's own mail the demo already
-  shows, and a public demo's next visitor would read it. It also takes the catch store off a hosted demo's disk.
-  Fixtures, which are the app's own files, are no secret, but with no calls the tab has nothing a visitor needs.
+- **#891's LLM tab is not served on a hosted demo** (`GET llm` answers 404, the panel asks once and stops, as it does
+  for the ticker), and the fake llm adapter catches no request there. Reverses #891's "served on a hosted demo too", for
+  a reason that PR did not weigh: what a visitor types to an assistant is free text, more private than the app's own
+  mail the demo already shows, and a public demo's next visitor would read it. It also takes the catch store off a
+  hosted demo's disk.
+- **Not done:** nothing tells a visitor the world is full but the 507 and the server's log; a notice in the panel is
+  safeinsights/sssb#903.
