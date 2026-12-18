@@ -1,5 +1,5 @@
 import { AuthRequiredError } from '@sssb/kit/ports/errors'
-import { forgetMailgunToken, verifyMailgunWebhook } from '@sssb/kit/service-auth/mailgun'
+import { type ClaimedMailgunWebhook, verifyAndClaimMailgunWebhook } from '@sssb/kit/service-auth/mailgun'
 import { verifyWebhookCaller } from '@sssb/kit/service-auth/webhook'
 import { mapPortErrors } from '../respond'
 
@@ -31,9 +31,10 @@ export function withWebhookSecret<P = Record<string, string>>(
 /**
  * Wraps the Mailgun INBOUND webhook route. Mailgun POSTs `multipart/form-data` and signs the
  * request as HMAC-SHA256(signingKey, `${timestamp}${token}`); this reads the form ONCE, verifies the
- * signature + freshness + single-use token (verifyMailgunWebhook), then hands the parsed FormData to the
- * handler. A missing/invalid signature is the same opaque 401 as the shared-secret path; an unparseable body is
- * a 400. When the handler then throws or answers 5xx, the token is forgotten (forgetMailgunToken), so
+ * signature + freshness + single-use token (verifyAndClaimMailgunWebhook, which claims the token in the database every
+ * server instance shares), then hands the parsed FormData to the handler. A missing/invalid signature is the same
+ * opaque 401 as the shared-secret path; an unparseable body is a 400; a replay store that cannot answer throws, a 5xx,
+ * and Mailgun retries. When the handler then throws or answers 5xx, the claim is released, so
  * Mailgun's retry of the unprocessed message is processed rather than refused as a replay. Intake throws only before this
  * delivery calls an app's handler (once it has, it answers), so the retry is safe: a message whose handler another
  * delivery has called is answered from its row and runs nothing (`messageId`, ./email/route.ts). Sits under the `webhooks/` authorize()-exemption (a machine caller, not a user session — the
@@ -52,11 +53,11 @@ export function withMailgunSignature(
             } catch {
                 return Response.json({ error: 'invalid-payload' }, { status: 400 })
             }
-            const token = String(form.get('token') ?? '')
+            let claimed: ClaimedMailgunWebhook
             try {
-                verifyMailgunWebhook({
+                claimed = await verifyAndClaimMailgunWebhook({
                     timestamp: String(form.get('timestamp') ?? ''),
-                    token,
+                    token: String(form.get('token') ?? ''),
                     signature: String(form.get('signature') ?? ''),
                 })
             } catch (error) {
@@ -67,10 +68,12 @@ export function withMailgunSignature(
             }
             try {
                 const response = await handler({ form, request })
-                if (response.status >= 500) forgetMailgunToken(token)
+                // Released quietly: a store that cannot release must not replace the handler's own answer.
+                if (response.status >= 500) await claimed.release().catch(() => {})
                 return response
             } catch (error) {
-                forgetMailgunToken(token)
+                // The handler's error is the one to see: a store that also fails to release must not replace it.
+                await claimed.release().catch(() => {})
                 throw error
             }
         })

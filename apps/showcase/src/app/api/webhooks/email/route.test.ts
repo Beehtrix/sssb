@@ -10,8 +10,7 @@ vi.mock('@sssb/kit/inbound-email/intake', async (importOriginal) => ({
 }))
 vi.mock('@sssb/kit/service-auth/mailgun', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@sssb/kit/service-auth/mailgun')>()),
-    verifyMailgunWebhook: () => undefined,
-    forgetMailgunToken: () => undefined,
+    verifyAndClaimMailgunWebhook: async () => ({ release: async () => undefined }),
 }))
 
 const { POST } = await import('./route')

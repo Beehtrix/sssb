@@ -295,6 +295,16 @@ interface PersonalDataReplayScansTable {
     updated_at: ColumnType<Date | string, Date | string | undefined, Date | string>
 }
 
+/**
+ * The inbound webhook verifiers' shared replay store (migration 0035, safeinsights/sssb#205): one row per claimed
+ * message, keyed by the SHA-256 of its claim key, until `expires_at`. Not tenant-scoped, and not `app_user`'s: the
+ * store writes it through the raw handle (../service-auth/replay-store.ts).
+ */
+interface WebhookReplayClaimsTable {
+    key: string
+    expires_at: ColumnType<Date | string, Date | string, Date | string>
+}
+
 /** A stale entry of the erasure log that the replay has read and verified (0034), and what its scan matched, sealed. */
 interface PersonalDataReplayTargetsTable {
     id: Generated<string>
@@ -359,4 +369,5 @@ export interface DB extends AppTables {
     people_directory: PeopleDirectoryTable
     personal_data_replay_scans: PersonalDataReplayScansTable
     personal_data_replay_targets: PersonalDataReplayTargetsTable
+    webhook_replay_claims: WebhookReplayClaimsTable
 }

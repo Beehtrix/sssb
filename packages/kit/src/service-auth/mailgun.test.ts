@@ -9,8 +9,10 @@ import {
     MAILGUN_AUTHSERV_IDS,
     mailgunMessageId,
     mailgunSenderVerdict,
+    verifyAndClaimMailgunWebhook,
     verifyMailgunWebhook,
 } from './mailgun'
+import type { WebhookReplayStore } from './replay-store'
 
 // isSimulated is the one thing from '../adapters/index' mailgun.ts touches (real import trips server-only in a
 // test env). Mutable so the env-key real-mode branch is exercisable too — the webhook.test.ts pattern.
@@ -109,6 +111,76 @@ describe('forgetMailgunToken', () => {
         forgetMailgunToken(token)
         expect(() => verifyMailgunWebhook({ timestamp: TS, token, signature }, NOW)).not.toThrow()
         expect(() => verifyMailgunWebhook({ timestamp: TS, token, signature }, NOW)).toThrow(AuthRequiredError)
+    })
+})
+
+describe('verifyAndClaimMailgunWebhook (simulated mode: the in-process store)', () => {
+    test('a valid request passes once; its replay is refused until the claim is released', async () => {
+        const token = uniqueToken()
+        const fields = { timestamp: TS, token, signature: mailgunSignature(devWebhookSecret(), TS, token) }
+        const claimed = await verifyAndClaimMailgunWebhook(fields, { now: NOW })
+        await expect(verifyAndClaimMailgunWebhook(fields, { now: NOW })).rejects.toThrow(AuthRequiredError)
+        await claimed.release()
+        await expect(verifyAndClaimMailgunWebhook(fields, { now: NOW })).resolves.toBeDefined()
+    })
+
+    test('a bad signature or a stale timestamp is refused before anything is claimed', async () => {
+        const claims: string[] = []
+        const replayStore: WebhookReplayStore = { claim: (key) => (claims.push(key), true), release: () => {} }
+        const token = uniqueToken()
+        await expect(
+            verifyAndClaimMailgunWebhook({ timestamp: TS, token, signature: 'deadbeef' }, { now: NOW, replayStore }),
+        ).rejects.toThrow(AuthRequiredError)
+        const signature = mailgunSignature(devWebhookSecret(), TS, token)
+        const later = new Date(NOW.getTime() + 6 * 60_000)
+        await expect(
+            verifyAndClaimMailgunWebhook({ timestamp: TS, token, signature }, { now: later, replayStore }),
+        ).rejects.toThrow(AuthRequiredError)
+        expect(claims).toEqual([])
+    })
+
+    test('a store the route passes is the one consulted, keyed by the verifier and the token, past the window', async () => {
+        const claims: Array<[string, number]> = []
+        const replayStore: WebhookReplayStore = {
+            claim: (key, expiresAtMs) => (claims.push([key, expiresAtMs]), claims.length === 1),
+            release: () => {},
+        }
+        const token = uniqueToken()
+        const fields = { timestamp: TS, token, signature: mailgunSignature(devWebhookSecret(), TS, token) }
+        await verifyAndClaimMailgunWebhook(fields, { now: NOW, replayStore })
+        await expect(verifyAndClaimMailgunWebhook(fields, { now: NOW, replayStore })).rejects.toThrow(AuthRequiredError)
+        expect(claims[0]![0]).toBe(JSON.stringify(['mailgun', token]))
+        // Held a minute past the moment the signature stops verifying, for the store's latency and skew.
+        expect(claims[0]![1]).toBe(NOW.getTime() + 5 * 60_000 + 60_000)
+    })
+
+    test('a token is refused for as long as its signature is still fresh, with a sender clock ahead of ours', async () => {
+        const firstSeen = new Date((Number(TS) - 240) * 1000)
+        const token = uniqueToken()
+        const fields = { timestamp: TS, token, signature: mailgunSignature(devWebhookSecret(), TS, token) }
+        await verifyAndClaimMailgunWebhook(fields, { now: firstSeen })
+        const replayAt = new Date(firstSeen.getTime() + 301_000)
+        await expect(verifyAndClaimMailgunWebhook(fields, { now: replayAt })).rejects.toThrow(AuthRequiredError)
+    })
+})
+
+describe('verifyMailgunWebhook (deprecated) in real mode', () => {
+    test('warns once that its guard is this process only', () => {
+        state.fake = false
+        process.env['MAILGUN_WEBHOOK_SIGNING_KEY'] = 'real-mg-key-0123456789'
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+            for (let i = 0; i < 2; i++) {
+                const token = uniqueToken()
+                const signature = mailgunSignature('real-mg-key-0123456789', TS, token)
+                verifyMailgunWebhook({ timestamp: TS, token, signature }, NOW)
+            }
+            expect(
+                warn.mock.calls.filter(([line]) => String(line).includes('verifyAndClaimMailgunWebhook')).length,
+            ).toBe(1)
+        } finally {
+            warn.mockRestore()
+        }
     })
 })
 
