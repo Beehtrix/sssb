@@ -165,3 +165,17 @@ describe("the shell's overlays", () => {
         expect(probe()[0]!.dataset['primary']).toBe('grape')
     })
 })
+
+describe('getTenantTheme with an override whose component styles are a function', () => {
+    it("keeps SSSB's option contrast under it, and the function's own parts", async () => {
+        const { getTenantTheme } = await import('../theme')
+        const theme = getTenantTheme(undefined, {
+            override: { components: { Select: { styles: () => ({ input: { borderWidth: 3 } }) } } },
+        })
+        const styles = (theme.components?.['Select'] as { styles: (...args: unknown[]) => Record<string, unknown> })
+            .styles
+        const resolved = styles(theme, {}, {})
+        expect(resolved['input']).toEqual({ borderWidth: 3 })
+        expect(resolved['option']).toEqual({ '--mantine-color-white': 'var(--mantine-primary-color-contrast)' })
+    })
+})

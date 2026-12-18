@@ -43,7 +43,8 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   computed and renders `ThemeProvider` with Mantine's `mergeThemeOverrides(theme, override)`; in the static demo, hand
   the same object, defined once at module level, to `DemoShell` as `themeOverride`. Keep colors, shades and other data
   in the seam's `themeOverride`, which the text colors are derived from; the `theme-contrast` check does not see
-  functions.
+  functions. The demo merges a component's `styles` function over SSSB's styles for it (a select's highlighted option
+  keeps its contrast); Mantine's merge replaces them, so on the server keep the `option` style a function drops.
 - Your own overlays in the static demo (a toast region, a floating help button) go in `DemoShell`'s `overlays`, one
   node rendered inside its theme provider on every screen. Layers by z-index: Mantine's own at 100 to 400 (app, modal,
   popover, overlay); the Simulator (pill, panel, coachmark) and the demo badge at 1000; a running tour at 1100 to 1300.

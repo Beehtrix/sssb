@@ -140,7 +140,17 @@ function mergeOverride(base: MantineThemeOverride, override: MantineThemeOverrid
     const merge = (into: Record<string, unknown>, from: Record<string, unknown>): Record<string, unknown> => {
         const out: Record<string, unknown> = { ...into }
         for (const [key, value] of Object.entries(from)) {
-            out[key] = isPlain(value) && isPlain(out[key]) ? merge(out[key], value) : value
+            const base = out[key]
+            if (isPlain(value) && isPlain(base)) out[key] = merge(base, value)
+            // A component's `styles` function over SSSB's `styles` object (the options' contrast fix, above) keeps
+            // SSSB's: what the function answers is merged over it, part by part, on every render.
+            else if (key === 'styles' && typeof value === 'function' && isPlain(base)) {
+                const styles = value as (...args: unknown[]) => unknown
+                out[key] = (...args: unknown[]) => {
+                    const own = styles(...args)
+                    return isPlain(own) ? merge(base, own) : base
+                }
+            } else out[key] = value
         }
         return out
     }
