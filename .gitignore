@@ -22,6 +22,7 @@ coverage/
 .vitest-reports/
 playwright-report/
 test-results/
+test-results-parallel/
 
 # env & secrets — secret values never live in the repo
 .env
