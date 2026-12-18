@@ -492,7 +492,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
 lists the 205 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 189 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 190 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -1522,7 +1522,10 @@ identity seam's `themeTokens`, an export of that same object (`apps/<app>/src/ap
 dev` as in a deployment; `SssbApp` fails synth on a token or choice the app would throw on. They are built into the
 app: a change needs a new build. The conformance suite's `theme-tokens` check fails an app where the parameter and
 the export differ. The generated app's static demo is themed as no tenant, as a signed-out page is, so it shows the
-deployment's tokens.
+deployment's tokens. So are SSSB's invitation and notification emails, on the server and in the static demo: their
+button takes that theme's primary fill, its text color and its radius (in pixels, which mail clients read), and the
+`theme-tokens` check fails an app whose emails do not (safeinsights/sssb#119). The rest of an email (its gray page,
+white card and font) is SSSB's; an app that wants its own notification email registers `notificationEmailHtml`.
 
 Each token is taken from the first that has it:
 
