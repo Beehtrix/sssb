@@ -17524,6 +17524,7 @@ and the re-record command, and proposed pairing it with an `llm` port surface fo
 - **No static demo twin** (the issue's other option). Its assistant replays the fixtures the app imports into its own
   bundle (`@sssb/kit/demo-static/assistant-replay`): there is no catch store or fixture directory to read, and no
   command to run from a browser. `docs/development-approach.md` says so.
+
 ## The active locale set is the app's, chosen from the locales SSSB ships (2026-12-18, `feat/locale-seam`)
 
 safeinsights/sssb#118: `LOCALES` and `DEFAULT_LOCALE` were a literal `['en', 'es']` and `'en'` in
