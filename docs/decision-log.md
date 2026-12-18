@@ -17300,3 +17300,26 @@ to fail stopped the rest, and a session fixed one failure, ran `verify` again, a
   and consume apply. Both were seen red with the flag put back.
 - **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
   that did not run, or a check that ends `SIGTERM`, as unknown, not passed.
+
+## The app guide is a core under a byte budget, with topic files read on demand (2026-12-17, `docs/guide-core-topics`)
+
+safeinsights/sssb#846 and #847. The app guide was 92 KB, about 23k tokens, imported into every session and subagent of
+an adopter's agents and growing about 3 KB a day; an adoption probe found under a tenth of it applied to a typical task.
+The maintainer decided the three open questions on 2026-12-17:
+
+- **A core of at most 15 KB** (`tests/docs/guide-budget.test.ts`, seen to fail at 8 KB): the seam, the rules every
+  change keeps, each in a line or two, and a table of the eleven topics with what to touch before reading each. It
+  starts at about 8 KB. The test also holds the table to the topic files that exist.
+- **Topics are stamped files now**: `sssb guide` copies `guide/<topic>.md`, which the kit ships beside `guide.md`, into
+  the directory named for the copy (`.claude/sssb-guide/`), every file under one stamp whose hash covers the set, so a
+  stale topic fails `--check` and doctor as a stale core does. A kit with no topics hashes as the core alone did, so an
+  older kit's copy still checks. Plugin skills built from the same files are a later step.
+- **SSSB's own `CLAUDE.md` imports the core and every topic**: a maintainer holds every rule; only an adopter's agents
+  get the slim core.
+
+How the split was made: every bullet below the seam moved word for word into exactly one topic, by its section and its
+opening words (a script that fails on a bullet placed nowhere or twice), so no rule changed in the move; the core is
+new text summarising them, and a rule in it never contradicts its topic, which stays the full statement. The topics
+take the guide's `relativeTo` in the doc-path gate. Rejected: splitting by an ever finer number of topics (an agent
+must guess the right one from the table), and leaving the core to `CLAUDE.md` of each adopter (it would drift from
+releases).
