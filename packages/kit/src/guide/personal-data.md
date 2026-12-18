@@ -47,7 +47,7 @@ Read this before adding a table, a column that names a person, storage objects, 
   tried five times without finishing, its last run failing at a step, or that has waited a day for the replay after a
   backup restore, is still retried, and its next run tells the tenant's operators once (`personal-data.erasure-stuck`, naming the
   request and the failing step's code), records `personal-data.erasure-stuck` (with how many were told), and logs a warning
-  on every run after one of its failures while it stays stuck: alert on that line (`SSSB personal data: erasure <id> keeps failing`) to be paged. Nobody can turn
+  on every run after one of its failures while it stays stuck: alert on that line to be paged: `SssbApp` does (its `alerts`), and an app deploying otherwise builds the alarm from `@sssb/kit/core/log-terms` (`erasureStuck`), never from the line's wording. Nobody can turn
   the notice off: the preferences grid does not offer it, and a route of yours that stores a person's preferences
   answers 400 for it (`isMandatoryNotificationKind`, `@sssb/kit/core/notifications`). Under a fixed org source there
   are no operators, so only the event and the warning say it. An operator's approval of a person's own request, or start

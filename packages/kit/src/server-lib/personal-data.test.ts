@@ -24,6 +24,7 @@ import {
 } from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
 import { expectPersonErased } from '../testing/person-erased'
+import { logLineMatches } from '../core/log-terms'
 import {
     approveRequest,
     cancelRequest,
@@ -1696,6 +1697,8 @@ describe('an erasure that has started is finished', () => {
             expect(stuckWarnings).toHaveLength(2)
             expect(stuckWarnings[0]).toContain("told 2 of the tenant's operators")
             expect(stuckWarnings[1]).toContain('it was reported on an earlier run')
+            // An operator's alarm finds them by `@sssb/kit/core/log-terms`: a rewording that loses a term fails here.
+            for (const line of stuckWarnings) expect(logLineMatches('erasureStuck', line), line).toBe(true)
         },
     )
 
@@ -1878,11 +1881,11 @@ describe('an erasure that has started is finished', () => {
         expect(await stuckEvents()).toEqual([])
         await runPersonalDataRequest(port, harbor, request.id, late, at((ERASURE_STUCK_ATTEMPTS + 1) * DAY_MS))
         expect(await stuckEvents()).toEqual([])
-        expect(
-            warn.mock.calls.some(
-                ([line]) => String(line).includes(request.id) && String(line).includes('no time left in this tick'),
-            ),
-        ).toBe(true)
+        const noTime = warn.mock.calls
+            .map(([line]) => String(line))
+            .filter((line) => line.includes(request.id) && line.includes('no time left in this tick'))
+        expect(noTime.length).toBeGreaterThan(0)
+        for (const line of noTime) expect(logLineMatches('erasureStuck', line), line).toBe(true)
         expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), at(30 * DAY_MS))).outcome).toBe(
             'settling',
         )
