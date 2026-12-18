@@ -78,8 +78,9 @@ export const params = {
         // What fills the people directory, which names people on audit rows; SssbApp sets AUTH_PEOPLE_DIRECTORY from
         // it. cutover: auth-tenancy
         // 'sign-in': each person is recorded from their own session as they use the app, their name and verified
-        // address per team (under a fixed org source, only those your abilities seam's `peopleDirectoryRecords`
-        // admits); 'off': nobody is, for an app that names people from a table of its own.
+        // address per team (under a fixed org source, only those a `peopleDirectoryRecords` admits, exported from
+        // `src/app-config/server.ts`, which may read these parameters, or from the abilities seam); 'off': nobody
+        // is, for an app that names people from a table of its own.
         peopleDirectory: 'sign-in' as const,
     },
     ui: {
