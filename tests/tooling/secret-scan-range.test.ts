@@ -73,13 +73,15 @@ function repository() {
     commit(dir, 'pr adds', 'pr.txt', 'a secret on the pull request\n')
     commit(dir, 'pr deletes', 'pr.txt', null)
     const head = commit(dir, 'pr innocent', 'b.txt', 'fine\n')
+    // what a full-depth checkout holds for each branch on the remote; the script reads the default branch's tip there
+    git(dir, 'update-ref', 'refs/remotes/origin/main', base)
     return { dir, base, head }
 }
 
 describe('secret-scan-range.sh', () => {
     it("pull_request: the pull request's own commits, a commit it added and deleted again included", () => {
         const { dir, base, head } = repository()
-        const { status, out } = range(dir, { EVENT_NAME: 'pull_request', BASE_SHA: base, HEAD_SHA: head })
+        const { status, out } = range(dir, { EVENT_NAME: 'pull_request', DEFAULT_BRANCH: 'main', HEAD_SHA: head })
         expect(status).toBe(0)
         // one line, no space: gitleaks splits --log-opts on spaces
         expect(out).toBe(`${base}..${head}\n`)
@@ -87,9 +89,9 @@ describe('secret-scan-range.sh', () => {
     })
 
     it("pull_request: another branch's commits are not in the range, though every branch is in the clone", () => {
-        const { dir, base, head } = repository()
+        const { dir, head } = repository()
         expect(git(dir, 'branch', '--format=%(refname:short)').split('\n').sort()).toEqual(['main', 'other', 'pr'])
-        const { out } = range(dir, { EVENT_NAME: 'pull_request', BASE_SHA: base, HEAD_SHA: head })
+        const { out } = range(dir, { EVENT_NAME: 'pull_request', DEFAULT_BRANCH: 'main', HEAD_SHA: head })
         expect(walk(dir, out.trim())).not.toContain('other leaks')
         // what gitleaks walked before this script, with no --log-opts, for the same clone
         expect(git(dir, 'log', '--format=%s', '--full-history', '--all')).toContain('other leaks')
@@ -98,51 +100,68 @@ describe('secret-scan-range.sh', () => {
     it("pull_request: a branch brought up to date with its base does not scan the base's commits again", () => {
         const { dir, head } = repository()
         git(dir, 'switch', '-q', 'main')
-        const base = commit(dir, 'main three', 'a.txt', 'three\n')
+        git(dir, 'update-ref', 'refs/remotes/origin/main', commit(dir, 'main three', 'a.txt', 'three\n'))
         git(dir, 'switch', '-q', 'pr')
         git(dir, 'merge', '-q', '--no-ff', '--no-edit', 'main')
         const merged = git(dir, 'rev-parse', 'HEAD')
         expect(merged).not.toBe(head)
-        const { out } = range(dir, { EVENT_NAME: 'pull_request', BASE_SHA: base, HEAD_SHA: merged })
+        const { out } = range(dir, { EVENT_NAME: 'pull_request', DEFAULT_BRANCH: 'main', HEAD_SHA: merged })
         expect(walk(dir, out.trim())).toEqual(["Merge branch 'main' into pr", 'pr adds', 'pr deletes', 'pr innocent'])
     })
 
     it("push: HEAD, the pushed branch's whole history, never every branch", () => {
         const { dir } = repository()
         git(dir, 'switch', '-q', 'main')
-        const { status, out } = range(dir, { EVENT_NAME: 'push', BASE_SHA: '', HEAD_SHA: '' })
+        const { status, out } = range(dir, { EVENT_NAME: 'push', DEFAULT_BRANCH: '', HEAD_SHA: '' })
         expect(status).toBe(0)
         expect(out).toBe('HEAD\n')
         expect(walk(dir, out.trim())).toEqual(['main one', 'main two'])
     })
 
     it('fails, printing no range, for an event it has no range for', () => {
-        const { dir, base, head } = repository()
+        const { dir, head } = repository()
         for (const event of ['workflow_dispatch', 'merge_group', 'schedule', '']) {
-            const { status, out, err } = range(dir, { EVENT_NAME: event, BASE_SHA: base, HEAD_SHA: head })
+            const { status, out, err } = range(dir, { EVENT_NAME: event, DEFAULT_BRANCH: 'main', HEAD_SHA: head })
             expect(status, event).toBe(1)
             expect(out, event).toBe('')
             expect(err, event).toContain('no range for the event')
         }
     })
 
-    it('fails, printing no range, for a base or head that is not a commit of this clone', () => {
+    // A pull request into another branch is read against the default branch, not its base: retargeted at the default
+    // branch later, it runs no new scan, so the base's own commits (a secret on that branch) must already be read.
+    it('pull_request: a pull request into another branch is read from the default branch, its base’s commits included', () => {
+        const { dir, base } = repository()
+        git(dir, 'switch', '-q', '-c', 'stacked', base)
+        commit(dir, 'stacked base leaks', 's.txt', 'a secret on the branch the pull request targets\n')
+        git(dir, 'switch', '-q', '-c', 'on-top')
+        const head = commit(dir, 'on top innocent', 't.txt', 'fine\n')
+        const { status, out } = range(dir, { EVENT_NAME: 'pull_request', DEFAULT_BRANCH: 'main', HEAD_SHA: head })
+        expect(status).toBe(0)
+        expect(walk(dir, out.trim())).toEqual(['on top innocent', 'stacked base leaks'])
+    })
+
+    it('fails, printing no range, for a head or default branch it cannot use', () => {
         const { dir, base, head } = repository()
         const missing = 'f'.repeat(40)
         const cases: [string, string, string, string][] = [
-            ['an unset base', '', head, 'BASE_SHA is not a full commit id'],
-            ['an unset head', base, '', 'HEAD_SHA is not a full commit id'],
-            ['a ref name', 'main', head, 'BASE_SHA is not a full commit id'],
-            ['an option', '--all', head, 'BASE_SHA is not a full commit id'],
-            ['a short id', base.slice(0, 12), head, 'BASE_SHA is not a full commit id'],
-            ['a range', `${base}..${head}`, head, 'BASE_SHA is not a full commit id'],
-            ['an id the clone lacks', missing, head, `BASE_SHA (${missing}) is not a commit in this clone`],
-            ['a tree, not a commit', git(dir, 'rev-parse', 'HEAD^{tree}'), head, 'is not a commit in this clone'],
+            ['an unset head', 'main', '', 'HEAD_SHA is not a full commit id'],
+            ['a ref name for the head', 'main', 'main', 'HEAD_SHA is not a full commit id'],
+            ['an option for the head', 'main', '--all', 'HEAD_SHA is not a full commit id'],
+            ['a short id', 'main', head.slice(0, 12), 'HEAD_SHA is not a full commit id'],
+            ['a range for the head', 'main', `${base}..${head}`, 'HEAD_SHA is not a full commit id'],
+            ['an id the clone lacks', 'main', missing, `HEAD_SHA (${missing}) is not a commit in this clone`],
+            ['a tree, not a commit', 'main', git(dir, 'rev-parse', 'HEAD^{tree}'), 'is not a commit in this clone'],
+            ['an unset default branch', '', head, 'DEFAULT_BRANCH is not a branch name'],
+            ['an option for the default branch', '--all', head, 'DEFAULT_BRANCH is not a branch name'],
+            ['a range for the default branch', 'main..other', head, 'DEFAULT_BRANCH is not a branch name'],
+            ['a default branch with a space', 'main other', head, 'DEFAULT_BRANCH is not a branch name'],
+            ['a default branch the clone lacks', 'trunk', head, 'has no refs/remotes/origin/trunk in this clone'],
         ]
-        for (const [label, baseSha, headSha, message] of cases) {
+        for (const [label, defaultBranch, headSha, message] of cases) {
             const { status, out, err } = range(dir, {
                 EVENT_NAME: 'pull_request',
-                BASE_SHA: baseSha,
+                DEFAULT_BRANCH: defaultBranch,
                 HEAD_SHA: headSha,
             })
             expect(status, label).toBe(1)
@@ -179,7 +198,7 @@ describe('the secret-scan step of checks.yml', () => {
         ])
         expect(found.env).toEqual({
             EVENT_NAME: '${{ github.event_name }}',
-            BASE_SHA: '${{ github.event.pull_request.base.sha }}',
+            DEFAULT_BRANCH: '${{ github.event.repository.default_branch }}',
             HEAD_SHA: '${{ github.event.pull_request.head.sha }}',
         })
     })

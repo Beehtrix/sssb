@@ -700,13 +700,14 @@ jobs:
               # release): a replaced asset fails here before it runs.
               env:
                   EVENT_NAME: ${{ github.event_name }}
-                  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+                  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
                   HEAD_SHA: ${{ github.event.pull_request.head.sha }}
               run: |
                   curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
                   echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
                   tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
                   range=$(bash .github/scripts/secret-scan-range.sh)
+                  echo "SCAN_RANGE=${range}" >> "$GITHUB_ENV"
                   ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --no-renames --diff-merges=first-parent ${range:?}"
             # `--ignore-gitleaks-allow`: a `gitleaks:allow` comment on a line would skip its finding whatever the allowlist
             # says; a value is allowed only in .gitleaks.toml, where the probe below holds it.
@@ -722,9 +723,11 @@ jobs:
             # workspace's secret-scan job runs too: "no leaks found" cannot tell a narrow allowlist from a hole, so it
             # fails an entry not shaped to skip exactly one value and a .gitleaksignore, plants a canary that must be
             # reported, and plants a near-miss of each allowlisted value (.gitleaks-probe.json's cases) in the file it
-            # came from, which must be reported too. Run from the source tree: Node's own modules only, no install.
+            # came from, which must be reported too. With the scan's range it also has gitleaks read the text the range's
+            # commits add as UTF-16 or UTF-32, which the scan cannot (safeinsights/sssb#902). Run from the
+            # source tree: Node's own modules only, no install.
             - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
                   node-version-file: .nvmrc
             - name: secret-scan allowlist probe
-              run: node packages/tools/bin/sssb.js check-gitleaks ./gitleaks
+              run: node packages/tools/bin/sssb.js check-gitleaks ./gitleaks --range "$SCAN_RANGE"

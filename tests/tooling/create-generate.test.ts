@@ -418,7 +418,7 @@ describe('@sssb/create: the generated workspace', () => {
             (run ?? '')
                 .trim()
                 .split('\n')
-                .slice(-2)
+                .slice(-3)
                 .map((line) => line.trim())
         expect(tail(generated?.run)).toEqual(tail(ours?.run))
         expect(tail(generated?.run)[0]).toBe('range=$(bash .github/scripts/secret-scan-range.sh)')
@@ -465,12 +465,31 @@ describe('@sssb/create: the generated workspace', () => {
             '#!/bin/sh',
             'config=; report=',
             'while [ $# -gt 0 ]; do [ "$1" = --config ] && config=$2; [ "$1" = --report-path ] && report=$2; shift; done',
+            // the wide-text pass runs in a directory named wide, where the canary is the one finding to report
+            `case "$PWD" in */wide) echo '[{"RuleID":"stripe-access-token","Secret":"x","File":"canary-0/sssb-check-gitleaks/canary.ts"}]' > "$report"; exit 1;; esac`,
             `if grep -q 'control: every file' "$config"; then echo '[]' > "$report"; else echo '${finding}' > "$report"; fi`,
             '',
         ].join('\n')
         const runStep = (files: Record<string, string>) => {
             const root = makeTestTmpDir('create-gitleaks-ws-')
             for (const [name, text] of Object.entries(files)) writeFileSync(path.join(root, name), text)
+            // a checkout, whose history the step's UTF-16 pass reads over the scan's range (here HEAD, as on a push)
+            const gitEnv = {
+                ...process.env,
+                GIT_CONFIG_GLOBAL: '/dev/null',
+                GIT_CONFIG_NOSYSTEM: '1',
+                GIT_AUTHOR_NAME: 'test',
+                GIT_AUTHOR_EMAIL: 'test@example.invalid',
+                GIT_COMMITTER_NAME: 'test',
+                GIT_COMMITTER_EMAIL: 'test@example.invalid',
+            }
+            for (const args of [
+                ['init', '-q'],
+                ['add', '-A'],
+                ['commit', '-q', '-m', 'checkout'],
+            ]) {
+                execFileSync('git', args, { cwd: root, env: gitEnv })
+            }
             writeFileSync(path.join(root, 'gitleaks'), gitleaksStub)
             chmodSync(path.join(root, 'gitleaks'), 0o755)
             const temp = makeTestTmpDir('create-gitleaks-runner-')
@@ -478,7 +497,13 @@ describe('@sssb/create: the generated workspace', () => {
             const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', steps[check]!.run!], {
                 cwd: root,
                 encoding: 'utf8',
-                env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: temp, GITHUB_WORKSPACE: root },
+                env: {
+                    ...process.env,
+                    PATH: `${bin}:${process.env.PATH}`,
+                    RUNNER_TEMP: temp,
+                    GITHUB_WORKSPACE: root,
+                    SCAN_RANGE: 'HEAD',
+                },
             })
             return {
                 root,
