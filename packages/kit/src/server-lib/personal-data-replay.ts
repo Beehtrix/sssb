@@ -22,10 +22,10 @@ import {
     type PersonalDataRequestState,
     transitionPersonalDataRequest,
 } from '../db/personal-data'
+import { allTenantIds } from '../db/tenant-lookup'
 import {
     addReplayTargets,
     advanceReplayScan,
-    allTenantIds,
     clearReplayProgress,
     dropReplayTargets,
     FRAMEWORK_PERSON_COLUMNS,

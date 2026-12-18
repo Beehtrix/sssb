@@ -314,12 +314,6 @@ export async function loggedRequestStates(
     })
 }
 
-/** Every tenant's id, from the tenant-less `tenants` infra table. */
-export async function allTenantIds(db: DbPort): Promise<{ id: string }[]> {
-    await db.ready()
-    return db.getDb().selectFrom('tenants').select('id').orderBy('id', 'asc').execute()
-}
-
 /*
  * THE REPLAY'S PROGRESS across ticks (migration 0034, safeinsights/sssb#401): per tenant, the scan's position and the
  * stale entries it is looking for (its targets), each with what it has matched so far. The values a scan reads and

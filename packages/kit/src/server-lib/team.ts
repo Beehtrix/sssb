@@ -34,6 +34,7 @@ export async function changeMemberRole(
 ): Promise<Membership> {
     const membership = await auth.updateMemberRole({
         orgSlug: scope.orgSlug,
+        tenant: { tenantId: scope.tenantId },
         userId: input.userId,
         role: input.to,
         actorUserId: input.actorUserId,
@@ -64,6 +65,7 @@ export async function removeTeamMember(
 ): Promise<void> {
     const removed = await auth.removeMember({
         orgSlug: scope.orgSlug,
+        tenant: { tenantId: scope.tenantId },
         userId: input.userId,
         actorUserId: input.actorUserId,
         expectedRole: input.role,
@@ -88,7 +90,11 @@ export async function revokeTeamInvite(
     scope: TeamScope,
     input: { actorUserId: string; inviteId: string },
 ): Promise<Membership> {
-    const revoked = await auth.revokeInvite({ orgSlug: scope.orgSlug, inviteId: input.inviteId })
+    const revoked = await auth.revokeInvite({
+        orgSlug: scope.orgSlug,
+        inviteId: input.inviteId,
+        tenant: { tenantId: scope.tenantId },
+    })
     if (!revoked) throw new NotFoundError()
     await recordAuditEvent(db, {
         tenantId: scope.tenantId,
@@ -116,7 +122,7 @@ export async function teamScreenProps(user: AuthUser): Promise<{
     canManage: boolean
 }> {
     const [members, name] = await Promise.all([
-        auth.listMembers(user.orgSlug),
+        auth.listMembers(user.orgSlug, { tenantSlug: user.tenantSlug }),
         orgNameForSlugs(db, user.tenantSlug, user.orgSlug),
     ])
     return {
@@ -152,7 +158,7 @@ export function normalTeamName(value: unknown): string | null {
  * {@link normalTeamName}'s. Throws `NotFoundError` when the tenant has no row for the team.
  */
 export async function renameTeam(scope: TeamScope, input: { actorUserId: string; name: string }): Promise<void> {
-    await auth.updateOrgName(scope.orgSlug, input.name)
+    await auth.updateOrgName(scope.orgSlug, input.name, { tenantId: scope.tenantId })
     const renamed = await setOrgName(db, {
         tenantId: scope.tenantId,
         orgId: scope.orgId,

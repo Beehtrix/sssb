@@ -1,5 +1,6 @@
 import { InvalidTransitionError } from '../../core/state-machine'
 import { shuffled } from '../../db/drain-budget'
+import { allTenantIds } from '../../db/tenant-lookup'
 import { recordJobStatus } from '../../db/jobs'
 import { type JobRunPorts, runJobInProcess } from '../../jobs/run-in-process'
 import { DatabaseUnavailableError } from '../../ports/errors'
@@ -91,7 +92,7 @@ export function createInProcessJobs(ports: JobRunPorts, notify: NotifyJobTermina
             }
             let tenants: { id: string }[]
             try {
-                tenants = await ports.db.getDb().selectFrom('tenants').select('id').execute()
+                tenants = await allTenantIds(ports.db)
             } catch (error) {
                 throw new Error(`the in-process sweep could not list tenants: ${messageOf(error)}`, { cause: error })
             }

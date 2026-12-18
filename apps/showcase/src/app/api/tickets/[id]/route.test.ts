@@ -340,7 +340,9 @@ describe('PATCH: the assignee must be a member of the active org', () => {
         const response = await patch({ assigneeUserId: 'nobody-at-all-in-any-org' })
         expect(response.status).toBe(400)
         expect(await response.json()).toEqual({ error: 'invalid-assignee' })
-        expect(h.getMember).toHaveBeenCalledWith('frontline', 'nobody-at-all-in-any-org')
+        expect(h.getMember).toHaveBeenCalledWith('frontline', 'nobody-at-all-in-any-org', {
+            tenantId: 'tenant-northwind',
+        })
         expect(h.updateTicket).not.toHaveBeenCalled()
     })
 
