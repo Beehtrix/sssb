@@ -9,6 +9,7 @@ import {
 import { findTenant, tenants } from '@sssb/app-config/seed'
 import { parseThemeTokens } from './core/theme-tokens'
 import { seamThemeOverride, seamThemeTokens } from './seam-theme-tokens'
+import { mergeThemeOverride } from './theme-functions'
 import { deriveThemeText } from './theme-text'
 
 /**
@@ -77,12 +78,11 @@ const PRIMARY_FILLED_OPTIONS: Readonly<Record<string, readonly string[]>> = {
  * seam's optional `themeOverride` is merged over all of it, its own `primaryColor` beating a tenant's, before the text
  * colours are derived. The theme is plain data, so a server layout can hand it to the client provider.
  *
- * `options.override` is the app's own theme override where it holds functions or class maps (a `variantColorResolver`,
- * a component's `vars` function, `classNames` from a CSS module), which cannot cross from a server layout to the client:
- * merged after the seam's `themeOverride`, as that is, and before the text colours are derived. A theme built with one is
- * built where it renders, on the client: the static demo's `DemoShell` takes it as `themeOverride` (safeinsights/sssb#946).
+ * The app's theme functions (functions and class maps, which cannot cross from a server layout to the client) are not
+ * here: SSSB's `ThemeProvider` takes them as `themeFunctions` and merges them over this theme where it renders
+ * (`./theme-functions.ts`).
  */
-export function getTenantTheme(tenantSlug?: string, options?: TenantThemeOptions): MantineThemeOverride {
+export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
     const deployment = parseThemeTokens(seamThemeTokens())
     const own = tenantSlug === undefined ? undefined : findTenant(tenantSlug)
     const standIn = own ? undefined : tenants[0]
@@ -105,15 +105,8 @@ export function getTenantTheme(tenantSlug?: string, options?: TenantThemeOptions
         // broken seam.
         defaultRadius: own?.themeRadius ?? deployment.radius ?? standIn?.themeRadius ?? 'md',
     })
-    const seamed = mergeOverride(sssb, (seamThemeOverride() ?? {}) as MantineThemeOverride)
-    const theme = options?.override ? mergeOverride(seamed, options.override) : seamed
-    return mergeOverride(theme, { other: { sssbText: themeTextFor(theme) } })
-}
-
-/** `getTenantTheme`'s options. */
-export interface TenantThemeOptions {
-    /** The app's own override, functions and class maps included, merged over the seam's `themeOverride`. */
-    readonly override?: MantineThemeOverride | undefined
+    const theme = mergeThemeOverride(sssb, (seamThemeOverride() ?? {}) as MantineThemeOverride)
+    return mergeThemeOverride(theme, { other: { sssbText: themeTextFor(theme) } })
 }
 
 /**
@@ -127,32 +120,4 @@ function themeTextFor(theme: MantineThemeOverride): unknown {
     const built = mergeMantineTheme(DEFAULT_THEME, theme)
     const shade = typeof built.primaryShade === 'number' ? built.primaryShade : built.primaryShade.light
     return deriveThemeText(built.colors as Record<string, readonly string[]>, shade, built.white)
-}
-
-/**
- * `override` merged over `base` as Mantine merges theme overrides: plain objects key by key, anything else (an array, a
- * palette, a string) replaced. Written here because Mantine's own `mergeThemeOverrides` and `getPrimaryShade` are
- * client modules (`"use client"`), which a server layout, where `getTenantTheme` runs, cannot call.
- */
-function mergeOverride(base: MantineThemeOverride, override: MantineThemeOverride): MantineThemeOverride {
-    const isPlain = (value: unknown): value is Record<string, unknown> =>
-        typeof value === 'object' && value !== null && !Array.isArray(value)
-    const merge = (into: Record<string, unknown>, from: Record<string, unknown>): Record<string, unknown> => {
-        const out: Record<string, unknown> = { ...into }
-        for (const [key, value] of Object.entries(from)) {
-            const base = out[key]
-            if (isPlain(value) && isPlain(base)) out[key] = merge(base, value)
-            // A component's `styles` function over SSSB's `styles` object (the options' contrast fix, above) keeps
-            // SSSB's: what the function answers is merged over it, part by part, on every render.
-            else if (key === 'styles' && typeof value === 'function' && isPlain(base)) {
-                const styles = value as (...args: unknown[]) => unknown
-                out[key] = (...args: unknown[]) => {
-                    const own = styles(...args)
-                    return isPlain(own) ? merge(base, own) : base
-                }
-            } else out[key] = value
-        }
-        return out
-    }
-    return merge(base as Record<string, unknown>, override as Record<string, unknown>) as MantineThemeOverride
 }

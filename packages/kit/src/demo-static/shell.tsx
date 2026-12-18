@@ -1,16 +1,6 @@
 import { findOrg, findTenant, type SeedPerson } from '@sssb/app-config/seed'
 import { presets } from '@sssb/app-config/presets'
-import {
-    Anchor,
-    Badge,
-    Button,
-    Group,
-    localStorageColorSchemeManager,
-    type MantineProviderProps,
-    type MantineThemeOverride,
-    Stack,
-    Text,
-} from '@mantine/core'
+import { Anchor, Badge, Button, Group, localStorageColorSchemeManager, Stack, Text } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { type ComponentType, type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { AcceptancesSection } from '../components/agreements/acceptances-section'
@@ -35,7 +25,7 @@ import { NotificationPrefsSection } from '../components/notifications/notificati
 import { OrgScreen, type OrgMember } from '../components/org-screen'
 import { YourDataSection } from '../components/personal-data/your-data-section'
 import { ProfileScreen } from '../components/profile-screen'
-import { ThemeProvider } from '../components/theme-provider'
+import { ThemeProvider, type ThemeProviderProps } from '../components/theme-provider'
 import type { ScreenLayoutProps } from '../components/parts'
 import { WebhookEndpointsCard } from '../components/webhook-endpoints-card'
 import { type Locale, LOCALES } from '../core/locale'
@@ -210,16 +200,10 @@ export interface DemoShellProps {
     mailFrom?: string | undefined
     /**
      * Props for the shell's `ThemeProvider` beside the theme, which the shell takes from the signed-in person's tenant:
-     * the app's own `cssVariablesResolver`, as its locale layout passes one, a `colorSchemeManager`, a style nonce.
+     * the app's own `cssVariablesResolver`, as its locale layout passes one, its `themeFunctions` (the parts of its theme
+     * that are functions or class maps, one object for the app's life), a `colorSchemeManager`, a style nonce.
      */
-    themeProvider?: Omit<MantineProviderProps, 'theme' | 'children'> | undefined
-    /**
-     * The app's own theme override where it holds functions or class maps (a `variantColorResolver`, a component's `vars`
-     * function, `classNames` from a CSS module), which the identity seam's `themeOverride`, plain data, cannot carry:
-     * `getTenantTheme(tenant, { override })` merges it over the seam's before the text colours are derived. Pass one
-     * object for the app's life (a module-level constant): a new one on every render builds the theme again.
-     */
-    themeOverride?: MantineThemeOverride | undefined
+    themeProvider?: Omit<ThemeProviderProps, 'theme' | 'children'> | undefined
     /**
      * The app's own overlays (a toast region, a floating help button), rendered once at the shell's root inside its
      * theme provider, on every screen, signed out included. Keep them below the Simulator's layer (the guide's UI topic
@@ -279,7 +263,6 @@ export function DemoShell({
     coachmark,
     mailFrom,
     themeProvider,
-    themeOverride,
     overlays,
 }: DemoShellProps) {
     const t = useTranslations('shell')
@@ -301,7 +284,7 @@ export function DemoShell({
     // server's `auth.getCurrentUser()` answers null for it): switching to a person of another tenant re-themes the page
     // and the Simulator alike (safeinsights/sssb#105).
     const themeTenant = pending ? undefined : person?.tenantSlug
-    const theme = useMemo(() => getTenantTheme(themeTenant, { override: themeOverride }), [themeTenant, themeOverride])
+    const theme = useMemo(() => getTenantTheme(themeTenant), [themeTenant])
     // One color scheme manager for this shell's life: Mantine's default is a new one on every render of the provider,
     // which the shell renders with every change to the world, so it would drop and add its storage listener each time;
     // and one per shell, since a manager holds one listener.
