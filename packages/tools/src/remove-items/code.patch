@@ -260,16 +260,26 @@ index 4be74939..956be7b3 100644
  /**
   * The app's catalog for one locale. Framework code (the next-intl request config, the parity tests)
 diff --git a/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx b/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
-index 1aa84a04..874f935a 100644
+index c501e1e8..874f935a 100644
 --- a/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
 +++ b/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
-@@ -1,61 +1,7 @@
+@@ -1,75 +1,7 @@
  'use client'
  
--import { useEffect, useState } from 'react'
+-import { useEffect, useRef, useState } from 'react'
  import { DashboardScreen, type DashboardUser } from '@/components/dashboard-screen'
 -import { ItemsCard, type Item } from '@/components/items-card'
  
+-/**
+- * The first page with the rows added on this page put back above it, each once. A row can be added before the first
+- * page lands: a page read after the insert already holds it, and one read before it does not, so the list takes the
+- * page and then each added row the page lacks, newest first.
+- */
+-function withAdded(page: Item[], added: Item[]): Item[] {
+-    const onPage = new Set(page.map((item) => item.id))
+-    return [...added.filter((item) => !onPage.has(item.id)), ...page]
+-}
+-
 -/** One page of items; no cursor is the first page. Null when the request failed, so a flaky network is a page that does not grow, not an unhandled rejection. */
 -async function fetchItemsPage(after: string | null): Promise<{ items: Item[]; nextCursor: string | null } | null> {
 -    try {
@@ -284,13 +294,15 @@ index 1aa84a04..874f935a 100644
 -    const [items, setItems] = useState<Item[]>([])
 -    // The cursor for the NEXT page, or null at the end. The glue owns fetching; the card stays a plain list.
 -    const [cursor, setCursor] = useState<string | null>(null)
+-    // The rows added on this page, newest first, for the first page to keep when it lands after them.
+-    const added = useRef<Item[]>([])
 -
 -    useEffect(() => {
 -        // Sets state only once the response lands — the legitimate "sync with an external system"
 -        // case, so the react-hooks set-state-in-effect rule does not fire here.
 -        void fetchItemsPage(null).then((page) => {
 -            if (!page) return
--            setItems(page.items)
+-            setItems(withAdded(page.items, added.current))
 -            setCursor(page.nextCursor)
 -        })
 -    }, [])
@@ -319,7 +331,9 @@ index 1aa84a04..874f935a 100644
 -                    // A refusal rejects, so the card keeps the draft and shows its error.
 -                    if (!response.ok) throw new Error(`POST /api/items answered ${response.status}`)
 -                    const { item } = (await response.json()) as { item: Item }
--                    setItems((prev) => [item, ...prev])
+-                    added.current = [item, ...added.current]
+-                    // A first page that landed first, read after the insert, already shows it.
+-                    setItems((prev) => (prev.some((shown) => shown.id === item.id) ? prev : [item, ...prev]))
 -                }}
 -            />
 -        </DashboardScreen>
@@ -893,10 +907,10 @@ index 508f0a50..a493b987 100644
      await page.getByTestId('simulator-pill').click()
 diff --git a/tests/e2e/items.spec.ts b/tests/e2e/items.spec.ts
 deleted file mode 100644
-index 86b46446..00000000
+index 3d0f94b5..00000000
 --- a/tests/e2e/items.spec.ts
 +++ /dev/null
-@@ -1,103 +0,0 @@
+@@ -1,192 +0,0 @@
 -import { expect, test, type Page } from '@playwright/test'
 -import { clickUserMenuItem } from '../page-frame'
 -import { seedPeople } from '../people'
@@ -954,6 +968,95 @@ index 86b46446..00000000
 -    await signOut(page)
 -    await signInAs(page, seedPeople.teamAdmin.id)
 -    await expect(page.getByTestId('items-list')).toContainText(secret)
+-})
+-
+-/** A fresh item's title, and the rows that show it: an item added once must show once. */
+-function freshItem(page: Page, name: string) {
+-    const title = `${name}-${Date.now()}`
+-    return { title, rows: page.getByTestId('item-row').filter({ hasText: title }) }
+-}
+-
+-/** Waits until the card has settled the add: it clears its draft once `onAdd` has resolved. */
+-async function addSettled(page: Page) {
+-    await expect(page.getByTestId('item-input')).toHaveValue('')
+-}
+-
+-/**
+- * True for a request for the list's first page (no cursor), the one the dashboard makes as it loads. Under `next dev`
+- * the dashboard asks for it more than once (React's development checks run its effect twice, and the page can mount
+- * again), so each spec below holds every such request, not just the first.
+- */
+-const isFirstPage = (url: string, method: string) => method === 'GET' && new URL(url).search === ''
+-
+-test('an item added while the first page loads shows once, when that page read it and lands first', async ({
+-    page,
+-}) => {
+-    const { title, rows } = freshItem(page, 'read-after-insert')
+-    await signInAs(page, seedPeople.teamAdmin.id)
+-    // The reload's first page is held until the add has written its row, so it reads the row; the add's answer is
+-    // held until that page is on screen, so the glue is handed a row it already shows.
+-    let inserted!: () => void
+-    const insertDone = new Promise<void>((resolve) => (inserted = resolve))
+-    let asked = 0
+-    let landed = 0
+-    await page.route('**/api/items', async (route) => {
+-        const request = route.request()
+-        if (isFirstPage(request.url(), request.method())) {
+-            asked += 1
+-            await insertDone
+-            await route.fulfill({ response: await route.fetch() })
+-            landed += 1
+-            return
+-        }
+-        const answer = await route.fetch()
+-        inserted()
+-        await expect.poll(() => landed).toBe(asked)
+-        await rows.first().waitFor()
+-        await route.fulfill({ response: answer })
+-    })
+-
+-    await page.reload()
+-    await addItem(page, title)
+-    await addSettled(page)
+-    await expect(rows).toHaveCount(1)
+-})
+-
+-test('an item added while the first page loads stays, when that page read before it and lands last', async ({
+-    page,
+-}) => {
+-    const { title, rows } = freshItem(page, 'read-before-insert')
+-    await signInAs(page, seedPeople.teamAdmin.id)
+-    // A row the first page is sure to hold, so the test can tell when that page has landed. Written outside the page,
+-    // which `page.route` does not see.
+-    const landmark = freshItem(page, 'landmark')
+-    expect((await page.request.post('/api/items', { data: { title: landmark.title } })).ok()).toBe(true)
+-    // The reload's first page is read at once and its answer held; the add is written after that read, so the page
+-    // lacks the row, and it lands only once the glue has shown the row.
+-    let release!: () => void
+-    const added = new Promise<void>((resolve) => (release = resolve))
+-    let asked = 0
+-    let read = 0
+-    await page.route('**/api/items', async (route) => {
+-        const request = route.request()
+-        if (isFirstPage(request.url(), request.method())) {
+-            asked += 1
+-            const answer = await route.fetch()
+-            read += 1
+-            await added
+-            await route.fulfill({ response: answer })
+-            return
+-        }
+-        await expect.poll(() => asked > 0 && read === asked).toBe(true)
+-        await route.continue()
+-    })
+-
+-    await page.reload()
+-    await addItem(page, title)
+-    await addSettled(page)
+-    release()
+-    // The held page has landed once its own row shows.
+-    await expect(landmark.rows).toHaveCount(1)
+-    await expect(rows).toHaveCount(1)
 -})
 -
 -test('the items list pages, and the endpoint refuses a cursor it cannot read', async ({ page }) => {

@@ -18115,3 +18115,24 @@ wanted a notice "in the app" copied about 60 lines from the showcase, rewriting 
   (`tests/tooling/remove-items.test.ts`).
 - **Changesets:** two, one per section. The handlers and the hook are Kind `seam` (an `exports` addition), Action
   `optional`; the starter's bell is Kind `scaffold`, Action `optional`, with the three steps an existing app takes.
+
+## The starter's items glue keeps a row added while the first page loads, once (2026-12-18, `fix/items-glue-first-page-race`)
+
+safeinsights/sssb#857. The starter's dashboard glue prepended the add's row to whatever the list held, so an add made
+before the first page landed showed the row twice (the page read it, and landed first) or lost it (the page read
+before the insert, and landed last, replacing the list). The issue named only the first.
+
+- **Merge by id, not re-read.** The showcase's queue reads its first page again after every change and drops an
+  answer for an older read (`ticketListSeq`). The starter keeps its prepend, which is the pattern an adopter copies
+  for a list that only grows. It remembers the rows added on the page (a ref) and puts back, above the first page,
+  each one that page lacks, and it skips a prepend the list already shows. "Show older items" needs neither: an older
+  page cannot hold a row newer than the first.
+- **Specs hold every first-page request.** Under `next dev` the dashboard asked for its first page four times in one
+  load (React's development effect twice, and a second mount). Letting only the first through left the mount on
+  screen with an aborted page, so each spec holds them all. "Read after the insert": every one waits for the insert,
+  and the add's answer waits until all have landed. "Read before": the insert waits until all have been read, and
+  they land after the add has settled.
+- **Gate probe.** With the base's glue put back, the first spec saw 2 rows and the second 0. Restored, both pass,
+  12 of 12 at `--retries=0 --repeat-each=3` over the file.
+- **`sssb remove-items`.** Its code diff deletes the spec and edits the glue, so `code.patch` was regenerated as its
+  header says. Only those two files' hunks changed.
