@@ -72,6 +72,7 @@
         "./components/auth/simulated-sign-in": "./src/components/auth/simulated-sign-in.tsx",
         "./components/auth/step-up": "./src/components/auth/step-up.tsx",
         "./components/auth/user-menu": "./src/components/auth/user-menu.tsx",
+        "./components/frame-controls": "./src/components/frame-controls.tsx",
         "./components/simulator/actor-runtime": "./src/components/simulator/actor-runtime.ts",
         "./components/simulator/actor-shell": "./src/components/simulator/actor-shell.tsx",
         "./components/simulator/actors-app": "./src/components/simulator/actors-app.tsx",

@@ -58,3 +58,25 @@ export async function clickUserMenuItem(page: Page, testId: string) {
         await page.getByTestId(testId).click({ timeout: 5_000 })
     }).toPass()
 }
+
+/**
+ * The app's own entry in SSSB's user menu, and the touch size both hosts ask for (safeinsights/sssb#604): the team
+ * entry sits before Sign out, the menu's rows and the bell are at least 44 px tall, and the entry leads to the team page.
+ * Each host says what the page shows there (`arrived`).
+ */
+export async function expectAppMenuEntry(page: Page, { arrived }: { arrived: () => Promise<void> }) {
+    const bell = await page.getByTestId('notification-bell').boundingBox()
+    expect(bell?.height ?? 0).toBeGreaterThanOrEqual(44)
+    expect(bell?.width ?? 0).toBeGreaterThanOrEqual(44)
+    await openUserMenu(page)
+    const rows = page.getByRole('menuitem')
+    const ids = await rows.evaluateAll((items) => items.map((item) => item.getAttribute('data-testid')))
+    expect(ids.indexOf('menu-team')).toBeGreaterThanOrEqual(0)
+    expect(ids.indexOf('menu-team')).toBe(ids.indexOf('menu-signout') - 1)
+    for (const id of ['menu-team', 'menu-signout']) {
+        const box = await page.getByTestId(id).boundingBox()
+        expect(box?.height ?? 0, id).toBeGreaterThanOrEqual(44)
+    }
+    await page.getByTestId('menu-team').click()
+    await arrived()
+}
