@@ -17007,6 +17007,7 @@ type checker accepts.
 - **Changeset:** Kind `scaffold`, Action `optional`, a `patch` naming `@sssb/kit` and `@sssb/create` (the plugin's
   `/sssb:new-notification-kind` changed, which ships through the generator's pin). An existing app's placeholder still
   type-checks: a function of `never` parameters is assignable to `AppNotificationCopy` when the app has no kinds.
+
 ## A step-up refuses a session older than a second factor on the account (2026-12-17, `fix/stale-session-step-up`)
 
 safeinsights/sssb#806: someone holding a stolen session of a person whose only factor is a phone could add their own
