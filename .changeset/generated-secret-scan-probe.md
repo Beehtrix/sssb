@@ -21,7 +21,9 @@ pair of a rule and a value needs a case in `.gitleaks-probe.json`, the file and 
 machine with no gitleaks. A generated workspace's `secret-scan` job runs it after the scan.
 
 **To adopt.** In `.github/workflows/checks.yml`, add these steps to the end of the `secret-scan` job, after the
-gitleaks step, with the same pinned `pnpm/action-setup` and `actions/setup-node` your `workspace-checks` job uses:
+gitleaks step, with the same pinned `pnpm/action-setup` and `actions/setup-node` your `workspace-checks` job uses. The
+install must run none of the repository's code (`--ignore-scripts --ignore-pnpmfile`): a lifecycle script could
+rewrite `.gitleaks.toml` after the scan read it and before the check does.
 
 ```yaml
 - uses: pnpm/action-setup@<the pin your workspace-checks job uses>
@@ -29,7 +31,7 @@ gitleaks step, with the same pinned `pnpm/action-setup` and `actions/setup-node`
   with:
       node-version-file: .nvmrc
       cache: pnpm
-- run: pnpm install --frozen-lockfile
+- run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
 - name: gitleaks allowlist check
   run: pnpm exec sssb check-gitleaks ./gitleaks
 ```

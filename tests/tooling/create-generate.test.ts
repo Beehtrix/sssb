@@ -418,11 +418,18 @@ describe('@sssb/create: the generated workspace', () => {
         const steps = workflow.jobs['secret-scan'].steps
         const at = (test: (step: (typeof steps)[number]) => boolean) => steps.findIndex(test)
         const scan = at((s) => s.run?.includes('./gitleaks git') ?? false)
-        const install = at((s) => s.run?.trim() === 'pnpm install --frozen-lockfile')
+        // No code of the repository runs between the scan and the check: a lifecycle script or a pnpmfile hook could
+        // rewrite .gitleaks.toml after the scan read it.
+        const install = at((s) => s.run?.trim() === 'pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile')
         const check = at((s) => s.run?.trim() === 'pnpm exec sssb check-gitleaks ./gitleaks')
         expect(scan).toBeGreaterThanOrEqual(0)
         expect(install).toBeGreaterThan(scan)
         expect(check).toBeGreaterThan(install)
+        // Between the scan and the check, only the toolchain's setup and that install.
+        for (const between of steps.slice(scan + 1, check)) {
+            expect(between.run === undefined || between === steps[install], JSON.stringify(between)).toBe(true)
+            if (between.uses) expect(between.uses).toMatch(/^(pnpm\/action-setup|actions\/setup-node)@/)
+        }
         expect(at((s) => s.uses?.startsWith('pnpm/action-setup@') ?? false)).toBeLessThan(install)
         expect(at((s) => s.uses?.startsWith('actions/setup-node@') ?? false)).toBeLessThan(install)
 

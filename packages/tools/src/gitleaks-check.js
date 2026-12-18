@@ -155,12 +155,13 @@ function isRecord(value) {
 
 /**
  * A path the check may plant a file at inside its scratch directory: relative, `/`-separated, every segment a plain
- * name (no `..`, no `.`, no empty segment, no backslash or NUL).
+ * name (no `..`, no `.`, no empty segment, no backslash or control character).
  *
  * @param {string} file
  */
 function safeRelativePath(file) {
-    if (/[\\\0]/.test(file) || file.startsWith('/') || /^[A-Za-z]:/.test(file)) return false
+    // eslint-disable-next-line no-control-regex -- a control character in a path is what this refuses
+    if (/[\\\u0000-\u001f\u007f]/.test(file) || file.startsWith('/') || /^[A-Za-z]:/.test(file)) return false
     return file.split('/').every((segment) => segment !== '' && segment !== '.' && segment !== '..')
 }
 
@@ -184,6 +185,7 @@ export function readConfig(text, name = CONFIG_FILE) {
     /** @type {'none' | 'extend' | 'entry'} */
     let table = 'none'
     let extendSeen = false
+    let useDefaultSeen = false
     for (const [index, raw] of text.split('\n').entries()) {
         const line = raw.trim()
         const where = `${name} line ${index + 1}`
@@ -204,9 +206,8 @@ export function readConfig(text, name = CONFIG_FILE) {
             continue
         }
         if (table === 'extend') {
-            if (!/^useDefault\s*=\s*true$/.test(line)) {
-                problems.push(`${where}: \`[extend]\` holds only \`useDefault = true\`, not ${line}`)
-            }
+            if (/^useDefault\s*=\s*true$/.test(line) && !useDefaultSeen) useDefaultSeen = true
+            else problems.push(`${where}: \`[extend]\` holds only \`useDefault = true\`, not ${line}`)
             continue
         }
         const entry = entries.at(-1)
@@ -221,18 +222,18 @@ export function readConfig(text, name = CONFIG_FILE) {
             problems.push(`${where}: \`${match[1]}\` twice in one entry`)
         else entry.keys.set(/** @type {string} */ (match[1]), value)
     }
-    if (!extendSeen) problems.push(`${name}: no \`[extend]\` with \`useDefault = true\``)
+    if (!extendSeen || !useDefaultSeen) problems.push(`${name}: no \`[extend]\` with \`useDefault = true\``)
     return { entries, problems }
 }
 
 /** @param {string} text @returns {string | string[] | undefined} */
 function parseValue(text) {
-    const string = /^(?:"([^"\\]*)"|'''(.*?)''')$/.exec(text)
+    const string = /^(?:"([^"\\]*)"|'''((?:(?!''').)*)''')$/.exec(text)
     if (string) return string[1] ?? string[2]
     if (!text.startsWith('[') || !text.endsWith(']')) return undefined
     /** @type {string[]} */
     const items = []
-    const item = /\s*(?:"([^"\\]*)"|'''(.*?)''')\s*(,|$)/y
+    const item = /\s*(?:"([^"\\]*)"|'''((?:(?!''').)*)''')\s*(,|$)/y
     const body = text.slice(1, -1).trim()
     let at = 0
     while (at < body.length) {

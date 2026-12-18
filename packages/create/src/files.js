@@ -541,13 +541,15 @@ jobs:
                   range=$(bash .github/scripts/secret-scan-range.sh)
                   ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="\${range:?}"
             # "No leaks found" cannot tell a narrow allowlist from a hole: this fails a .gitleaks.toml entry not shaped to
-            # skip exactly one value, a .gitleaksignore, and an entry whose near-miss gitleaks does not report.
+            # skip exactly one value, a .gitleaksignore, and an entry whose near-miss gitleaks does not report. The
+            # install runs none of the repository's code (no lifecycle script, no .pnpmfile.cjs hook), so nothing a pull
+            # request changes can rewrite what the scan read before the check reads it.
             - uses: ${c.meta.actions['pnpm/action-setup']}
             - uses: ${c.meta.actions['actions/setup-node']}
               with:
                   node-version-file: .nvmrc
                   cache: pnpm
-            - run: pnpm install --frozen-lockfile
+            - run: pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
             - name: gitleaks allowlist check
               run: pnpm exec sssb check-gitleaks ./gitleaks
 `

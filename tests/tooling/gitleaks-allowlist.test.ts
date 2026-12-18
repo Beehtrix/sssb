@@ -158,6 +158,7 @@ describe('readCases', () => {
         ['a line with no slot', one({ ...good, line: 'k = x' }), /exactly once/],
         ['a line with two slots', one({ ...good, line: '{value}{value}' }), /exactly once/],
         ['two lines', one({ ...good, line: "a\nk = '{value}'" }), /one line/],
+        ['a control character in the path', one({ ...good, file: 'src/a\n::error::x.ts' }), /relative path inside/],
     ])('refuses %s', (_name, text, problem) => {
         expect(readCases(text).problems.join('\n')).toMatch(problem)
     })
@@ -231,6 +232,29 @@ describe('allowlistProblems', () => {
         expect(allowlistProblems(`${entry(GOOD)}\n[extend]\n`, ONE_CASE).join('\n')).toMatch(/not `\[extend\]`/)
         const bare = `[[allowlists]]\ndescription = "x"\n${GOOD}\n`
         expect(allowlistProblems(bare, ONE_CASE)).toEqual(['.gitleaks.toml: no `[extend]` with `useDefault = true`'])
+    })
+
+    it('refuses an [extend] whose useDefault is only in a comment, or given twice', () => {
+        const commented = `[extend]\n# useDefault = true\n\n[[allowlists]]\ndescription = "x"\n${GOOD}\n`
+        expect(allowlistProblems(commented, ONE_CASE)).toEqual([
+            '.gitleaks.toml: no `[extend]` with `useDefault = true`',
+        ])
+        const twice = `[extend]\nuseDefault = true\nuseDefault = true\n\n[[allowlists]]\ndescription = "x"\n${GOOD}\n`
+        expect(allowlistProblems(twice, ONE_CASE).join('\n')).toMatch(/holds only `useDefault = true`/)
+    })
+
+    it("refuses an inline comment that holds ''', which this reader and TOML would read apart", () => {
+        expect(allowlistProblems(entry(`${GOOD}\nkeywords = '''x''' # '''`), ONE_CASE).join('\n')).toMatch(
+            /not understood here/,
+        )
+        expect(
+            allowlistProblems(
+                entry(
+                    `targetRules = ["generic-api-key"]\nregexes = ['''^env-secret-abcdef0123456789$''', '''x''' # ''']`,
+                ),
+                ONE_CASE,
+            ).join('\n'),
+        ).toMatch(/not understood here/)
     })
 
     it('refuses a multi-line array and a key given twice', () => {

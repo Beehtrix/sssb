@@ -17873,6 +17873,10 @@ shape, and nothing against a `.gitleaksignore`.
   `generated` shape runs the packed command that way on the generated config, and on a copy widened with `paths`
   outside the workspace, which must fail. Fetching gitleaks there would make the shape need the network; the gitleaks
   half runs in SSSB's own `secret-scan` job, with the same code.
-- **The generated job installs** (`pnpm/action-setup`, `setup-node`, `pnpm install --frozen-lockfile`) after the scan,
-  then runs `pnpm exec sssb check-gitleaks ./gitleaks`. The scan step stays first and unchanged, so the history is
-  read before any dependency's install script runs.
+- **The generated job installs, running none of the repository's code** (`pnpm/action-setup`, `setup-node`,
+  `pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile`) after the scan, then runs
+  `pnpm exec sssb check-gitleaks ./gitleaks`. The security review reproduced the hole a plain install leaves: the root
+  `prepare` script, which a pull request can change, rewrote `.gitleaks.toml` after the scan read a widened one, and the
+  check then passed the narrow one. With no script and no pnpmfile hook, the scan and the check read the same files.
+  What remains is the command itself: `pnpm exec sssb` runs the `@sssb/tools` the pull request's lockfile resolves, so a
+  pull request that swaps it changes the check; that change is in `package.json` or the lockfile, where review sees it.
