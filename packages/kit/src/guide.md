@@ -11,7 +11,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   Register new subjects, jobs, event kinds, tables and migrations there. Never edit or patch a framework base union or
   registry.
 - Import `@sssb/kit` only by a published subpath, a key of its `exports` map, never by a path into the package
-  (`sssb/no-path-into-kit`). Everything else in the package is internal. `node_modules/@sssb/kit/src/api-index.md` lists
+  (`sssb/no-path-into-kit`). Everything else in the package is internal. `node_modules/@sssb/kit/dist/api-index.md` lists
   every published subpath with the names it exports and a line each: search it before you read a source file.
 
 ## Vendors, environment and parameters
