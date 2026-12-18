@@ -30,6 +30,7 @@ import type { ScrubResult } from './errors-app'
 import type { InboundComposeInput } from './inbound-app'
 import type { DevTickerLike } from './jobs-app'
 import { mailLinkTarget } from './mail-link'
+import { ScriptNonceProvider } from './script-nonce'
 import { type CoachmarkSetting, SimulatorPanel, type SimulatorExtraTab, type SimulatorNotice } from './simulator-panel'
 
 const EMPTY_SUMMARY: SimulatorSummary = { viewpoint: null, signedIn: false, people: [] }
@@ -190,6 +191,7 @@ export function SimulatorHost({
     extraTabs,
     coachmark,
     mailFrom,
+    nonce,
     children,
 }: {
     locale: string
@@ -210,6 +212,12 @@ export function SimulatorHost({
      * demo's `DemoShell` takes the same prop.
      */
     mailFrom?: string | undefined
+    /**
+     * The request's Content-Security-Policy nonce, from the locale layout (`cspNonce()`,
+     * `@sssb/kit/server-lib/csp-nonce`), where the app's proxy sends a policy that allows scripts by nonce: the mail
+     * viewer's frame inherits the page's policy, and its link bridge carries the nonce. Left out where there is none.
+     */
+    nonce?: string | undefined
     children: ReactNode
 }) {
     const t = useTranslations('simulator')
@@ -826,104 +834,106 @@ export function SimulatorHost({
         <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'stretch' }}>
             <div style={{ flex: 1, minWidth: 0 }}>{children}</div>
             <SimulatorWorldContext.Provider value={world}>
-                <SimulatorPanel
-                    people={summary.people}
-                    viewpoint={summary.viewpoint}
-                    signedIn={summary.signedIn}
-                    onSelect={(person) => void handleSelect(person)}
-                    authenticatorCode={authenticatorCode}
-                    onRefresh={refresh}
-                    onExpandedChange={(value) => {
-                        setExpanded(value)
-                        if (value) {
-                            void refresh()
-                            void refreshLlm()
+                <ScriptNonceProvider nonce={nonce}>
+                    <SimulatorPanel
+                        people={summary.people}
+                        viewpoint={summary.viewpoint}
+                        signedIn={summary.signedIn}
+                        onSelect={(person) => void handleSelect(person)}
+                        authenticatorCode={authenticatorCode}
+                        onRefresh={refresh}
+                        onExpandedChange={(value) => {
+                            setExpanded(value)
+                            if (value) {
+                                void refresh()
+                                void refreshLlm()
+                            }
+                        }}
+                        onTabChange={setActiveTab}
+                        onLocaleChange={handleLocaleChange}
+                        notices={notices}
+                        mail={{
+                            emails: mail.emails,
+                            scope: effectiveMailScope,
+                            onScopeChange: handleScopeChange,
+                            personEmail,
+                            mailSeenAt: mail.mailSeenAt,
+                            allCount: mail.allCount,
+                            onOpenLink: handleOpenLink,
+                            onSeen: handleMailSeen,
+                            onClear: handleClearMail,
+                            onCopyLink: handleCopyLink,
+                        }}
+                        // Inbound mail is for an app that registers a handler (`@sssb/app-config/inbound-email`): with none,
+                        // nothing the form sends could reach the app, so the Mail tab shows no compose form.
+                        inbound={
+                            inboundData.handlers.length > 0
+                                ? {
+                                      inbound: inboundData.inbound,
+                                      orgs: inboundData.orgs,
+                                      people: inboundData.people,
+                                      handlers: inboundData.handlers,
+                                      domain: inboundData.domain,
+                                      onCompose: handleComposeInbound,
+                                  }
+                                : undefined
                         }
-                    }}
-                    onTabChange={setActiveTab}
-                    onLocaleChange={handleLocaleChange}
-                    notices={notices}
-                    mail={{
-                        emails: mail.emails,
-                        scope: effectiveMailScope,
-                        onScopeChange: handleScopeChange,
-                        personEmail,
-                        mailSeenAt: mail.mailSeenAt,
-                        allCount: mail.allCount,
-                        onOpenLink: handleOpenLink,
-                        onSeen: handleMailSeen,
-                        onClear: handleClearMail,
-                        onCopyLink: handleCopyLink,
-                    }}
-                    // Inbound mail is for an app that registers a handler (`@sssb/app-config/inbound-email`): with none,
-                    // nothing the form sends could reach the app, so the Mail tab shows no compose form.
-                    inbound={
-                        inboundData.handlers.length > 0
-                            ? {
-                                  inbound: inboundData.inbound,
-                                  orgs: inboundData.orgs,
-                                  people: inboundData.people,
-                                  handlers: inboundData.handlers,
-                                  domain: inboundData.domain,
-                                  onCompose: handleComposeInbound,
-                              }
-                            : undefined
-                    }
-                    // The SMS tab, only for an app that delivers on SMS (safeinsights/sssb#515).
-                    messages={SMS_IN_USE ? messagesData.messages : undefined}
-                    events={eventsData.events}
-                    audit={auditData.audit}
-                    hooks={{
-                        endpoints: hooksData.endpoints,
-                        deliveries: hooksData.deliveries,
-                        failingEndpointIds: hooksData.failingEndpointIds,
-                        onToggleFail: handleToggleFail,
-                        onRunDue: handleRunDueDeliveries,
-                    }}
-                    // The LLM tab, for an app with an LLM fixture or a call to show: an app with neither has made no
-                    // model call in this world (safeinsights/sssb#116).
-                    llm={llmWired ? llmData : undefined}
-                    laterTabs={LATER_TABS}
-                    runServerErrorScenario={handleServerErrorScenario}
-                    jobs={{
-                        jobs: jobsData.jobs,
-                        held: jobsData.held,
-                        onRunPending: handleRunPending,
-                        schedules: schedulesData.schedules,
-                        clock: {
-                            offsetMs: schedulesData.clockOffsetMs,
-                            worldNow: schedulesData.worldNow,
-                            onAdvance: handleAdvanceClock,
-                            onReset: handleResetClock,
-                            onRunDue: handleRunDue,
-                        },
-                        ticker: tickerData
-                            ? { ...tickerData, onStart: handleStartTicker, onStop: handleStopTicker }
-                            : undefined,
-                    }}
-                    extraTabs={extraTabs}
-                    snapshots={{
-                        snapshots: snapshotsData.snapshots,
-                        onReset: () => void handleReset(),
-                        onSave: handleSaveSnapshot,
-                        onRestore: (name) => void handleRestoreSnapshot(name),
-                        onDelete: handleDeleteSnapshot,
-                        busy: snapshotsBusy,
-                        busySnapshot,
-                        flags: flagsData.flags,
-                        onToggleFlag: handleToggleFlag,
-                        agreements: agreementsData.agreements,
-                        onBumpAgreement: handleBumpAgreement,
-                        busyAgreement,
-                        onLoadPreset: (id) => void handleLoadPreset(id),
-                        busyPreset,
-                    }}
-                    tours={tours.tab}
-                    focus={tours.focus}
-                    expandRequest={tours.expandRequest}
-                    coachmark={coachmark}
-                    route={pathname}
-                />
+                        // The SMS tab, only for an app that delivers on SMS (safeinsights/sssb#515).
+                        messages={SMS_IN_USE ? messagesData.messages : undefined}
+                        events={eventsData.events}
+                        audit={auditData.audit}
+                        hooks={{
+                            endpoints: hooksData.endpoints,
+                            deliveries: hooksData.deliveries,
+                            failingEndpointIds: hooksData.failingEndpointIds,
+                            onToggleFail: handleToggleFail,
+                            onRunDue: handleRunDueDeliveries,
+                        }}
+                        // The LLM tab, for an app with an LLM fixture or a call to show: an app with neither has made no
+                        // model call in this world (safeinsights/sssb#116).
+                        llm={llmWired ? llmData : undefined}
+                        laterTabs={LATER_TABS}
+                        runServerErrorScenario={handleServerErrorScenario}
+                        jobs={{
+                            jobs: jobsData.jobs,
+                            held: jobsData.held,
+                            onRunPending: handleRunPending,
+                            schedules: schedulesData.schedules,
+                            clock: {
+                                offsetMs: schedulesData.clockOffsetMs,
+                                worldNow: schedulesData.worldNow,
+                                onAdvance: handleAdvanceClock,
+                                onReset: handleResetClock,
+                                onRunDue: handleRunDue,
+                            },
+                            ticker: tickerData
+                                ? { ...tickerData, onStart: handleStartTicker, onStop: handleStopTicker }
+                                : undefined,
+                        }}
+                        extraTabs={extraTabs}
+                        snapshots={{
+                            snapshots: snapshotsData.snapshots,
+                            onReset: () => void handleReset(),
+                            onSave: handleSaveSnapshot,
+                            onRestore: (name) => void handleRestoreSnapshot(name),
+                            onDelete: handleDeleteSnapshot,
+                            busy: snapshotsBusy,
+                            busySnapshot,
+                            flags: flagsData.flags,
+                            onToggleFlag: handleToggleFlag,
+                            agreements: agreementsData.agreements,
+                            onBumpAgreement: handleBumpAgreement,
+                            busyAgreement,
+                            onLoadPreset: (id) => void handleLoadPreset(id),
+                            busyPreset,
+                        }}
+                        tours={tours.tab}
+                        focus={tours.focus}
+                        expandRequest={tours.expandRequest}
+                        coachmark={coachmark}
+                        route={pathname}
+                    />
+                </ScriptNonceProvider>
             </SimulatorWorldContext.Provider>
             {tours.overlay}
         </div>

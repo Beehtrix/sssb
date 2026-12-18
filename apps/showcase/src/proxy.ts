@@ -1,10 +1,12 @@
 import createMiddleware from 'next-intl/middleware'
 import { NextResponse } from 'next/server'
-import { withAuthProxy } from '@sssb/kit/adapters/proxy'
+import { isDevServer, withAuthProxy } from '@sssb/kit/adapters/proxy'
 import { routing } from '@sssb/kit/i18n/routing'
+import { withContentSecurityPolicy } from './csp'
 
 // Next 16 renamed middleware.ts -> proxy.ts. next-intl negotiates the locale on pages; an API route passes through.
-// withAuthProxy runs this inside the auth provider's middleware in real mode, which SSSB's auth adapter needs.
+// withAuthProxy runs this inside the auth provider's middleware in real mode, which SSSB's auth adapter needs. Every page
+// gets this app's strict Content-Security-Policy (./csp.ts, SSSB's recipe docs/recipes/csp.md).
 const locales = createMiddleware(routing)
 
 export default withAuthProxy((request) => {
@@ -15,7 +17,9 @@ export default withAuthProxy((request) => {
         url.pathname = served
         return NextResponse.rewrite(url)
     }
-    return isApiRoute(pathname) ? NextResponse.next() : locales(request)
+    return isApiRoute(pathname)
+        ? NextResponse.next()
+        : withContentSecurityPolicy(request, locales, { devServer: isDevServer })
 })
 
 /**

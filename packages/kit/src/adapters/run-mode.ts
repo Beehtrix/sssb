@@ -9,3 +9,10 @@
 export type AppMode = 'simulated' | 'real'
 export const appMode: AppMode = process.env['APP_MODE'] === 'real' ? 'real' : 'simulated'
 export const isSimulated = appMode === 'simulated'
+
+/**
+ * Whether this server is `next dev`, in either mode (`NODE_ENV` is `development` there, and `production` in every
+ * `next build`). For what only a development server needs, such as `'unsafe-eval'` in a Content-Security-Policy, which
+ * React's development build uses (SSSB's recipe `docs/recipes/csp.md`); never for a security decision of its own.
+ */
+export const isDevServer = process.env.NODE_ENV === 'development'
