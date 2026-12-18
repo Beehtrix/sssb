@@ -145,7 +145,7 @@ owner login type are non-secret parameters: they go in `apps/<app>/config/params
 your `apps/<app>/src/adapters/real/index.ts` (`docs/recipes/app-owned-adapter.md`, §5) only if every deployment of
 your app provisions workspaces; otherwise build the adapter lazily and throw `CutoverPendingError`
 (`@sssb/kit/ports/errors`) on first use, so a deployment that never touches workspaces is not forced to configure
-Coder. `pnpm dev:real`'s preflight checks SSSB's variables only, so either way a missing one of yours is found by
+Coder. SSSB's real-mode preflight (`sssb check-real-env`) checks SSSB's variables only, so either way a missing one of yours is found by
 your own `real/index.ts`.
 
 Also: Coder will refuse to create an `oidc` owner until OIDC is configured, so a deployment without it
@@ -231,25 +231,26 @@ one operation to the port, `deleteOwner(email): Promise<'done' | 'pending'>`.
 
 The `erase` hook cannot call it itself. `apps/<app>/src/app-config/personal-data.ts` is bundled into client code (the
 policy is read in the browser, and the static demo imports it), and a hook is handed only SSSB's `db` and `storage`, so
-an `import()` of your registry there would pull its server-only graph into the client bundle (safeinsights/sssb#884; the
-same holds for a job handler, safeinsights/sssb#885). So the work is split, around a tenant table of your app's that
+an `import()` of your registry there may pull its server-only graph into the client bundles, which nobody has measured
+yet (safeinsights/sssb#885 for a hook and a job handler under `next build`, safeinsights/sssb#884 for the static
+demo). So the work is split, around a tenant table of your app's that
 records who has an owner:
 
 - **`ensure` records the owner.** The route that provisions a workspace writes a row to `workspace_owners` (tenant,
   user id, the address it joined on, `teardown_requested_at`, `torn_down_at`) inside its `withTenant`. A person with no
   row was never provisioned, which is every seed person.
-- **The hook marks and waits.** Inside `context.db.withTenant(context.subject.tenantId, …)` it reads the person's rows.
-  None: it answers `done` at once. Otherwise it sets `teardown_requested_at` where it is empty and answers `pending`
-  until every row has `torn_down_at`. On the `first` pass it then answers `done` and keeps the rows; on the `settle`
-  pass (`context.pass`) it deletes them and answers `done`, so the settle pass never finds the person unrecorded and
-  queues them again. Classify the table in the inventory under `covers` (the hook takes care of it).
-- **Your cron route works the queue.** SSSB's scheduler calls one route, `apps/<app>/src/app/api/webhooks/cron/route.ts`, and
-  `pnpm tick` calls the same one, so that is where the teardown runs: keep the export a call to `withWebhookSecret`
-  (`@sssb/kit/service-auth/webhook`), which is what passes SSSB's machine-route gate, and inside it, after
-  `scheduledTickResponse()`, import the registry, read each tenant's requested rows (`allTenantIds` from
-  `@sssb/kit/db/tenant-lookup`, then `withTenant`; the raw handle is banned), call `deleteOwner` outside the
-  transaction, and set `torn_down_at` where it answers `done`. It shares the tick's 30 seconds, so do a few rows per
-  tick. A route whose body you change is yours to keep (the app guide's "Personal data").
+- **The hook marks and waits.** Inside `context.db.withTenant(context.subject.tenantId, …)` it reads the person's
+  rows. None: it answers `done` at once. Otherwise it sets `teardown_requested_at` where it is empty and answers
+  `pending` until every row has `torn_down_at`; then it deletes the rows and answers `done`, and a later pass finds
+  none. Classify the table in the inventory under `covers` (the hook takes care of it).
+- **Your cron route works the queue.** SSSB's scheduler calls one route,
+  `apps/<app>/src/app/api/webhooks/cron/route.ts`, and `pnpm tick` calls the same one, so that is where the teardown
+  runs: keep the export a call to `withWebhookSecret` (`@sssb/kit/service-auth/webhook`), which is what passes SSSB's
+  machine-route gate, and inside it, after `scheduledTickResponse()`, import the registry, read each tenant's
+  requested rows (`allTenantIds` from `@sssb/kit/db/tenant-lookup`, then `withTenant`; the raw handle is banned), call
+  `deleteOwner` outside the transaction, and set `torn_down_at` where it answers `done`. It shares the tick's 30
+  seconds, so do a few rows per tick. A route whose body you change is yours to keep (the app guide's "Personal
+  data").
 
 `deleteOwner` runs the steps of gotcha 3, but answers `pending` where gotcha 3 polls to a deadline, and is
 **idempotent**, since every run calls it again: it finds the owner by exact email (gotcha 4), lists their workspaces,

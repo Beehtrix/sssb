@@ -44,8 +44,9 @@ nothing of SSSB's calls the vendor.
 - **Inbound "envelope completed" webhook** — verified the way the Mailgun inbound signature
   (`@sssb/kit/service-auth/mailgun`) or the job webhook (`@sssb/kit/service-auth/webhook`) is: the vendor's HMAC or
   signature checked through the port (`esign.verifyWebhook`, §2, since only `adapters/real/` reads the secret) before
-  anything else reads the body, 404/401 fail-closed. SSSB has no HMAC helper to lend here
-  (`@sssb/kit/service-auth/webhook` checks a shared secret in a header): write the vendor's scheme in
+  anything else reads the body, 404/401 fail-closed. SSSB's HMAC verifier, `verifyStandardWebhookSignature`
+  (`@sssb/kit/service-auth/standard-webhooks`), checks only the Standard Webhooks scheme (`@sssb/kit/service-auth/webhook`
+  checks a shared secret in a header): unless your vendor signs that way, write its scheme in
   `apps/<app>/src/adapters/real/esign.ts` with `node:crypto`, comparing in constant time. Put the route outside SSSB's
   `webhooks/` prefix (say `apps/<app>/src/app/api/esign/webhook/route.ts`): that prefix's exemption admits only SSSB's
   own three wrappers, and an entry of yours may not overlap it. The route acts as no person, so it calls no
