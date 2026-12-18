@@ -924,7 +924,8 @@ type BatchResult = { requestId: string } & (
  * with another open erasure), is replayed on its own by `replayEntry`, which converges as it always did. Where the
  * batch's lookup or its transaction fails, nothing of it was written, and each entry is replayed on its own. The deadline
  * is checked before each entry replayed on its own, as the drain checks it before each batch: one past it is left
- * `unstarted`, so no more than the batch's transaction or one entry's replay starts after it. Throws only
+ * `unstarted`. So only the batch's one transaction can start after the deadline (when its lookup ran past it); no
+ * entry's own replay does, though one started before it may run past it. Throws only
  * `DatabaseUnavailableError`; each entry's own failure is in its result.
  */
 async function replayBatch(

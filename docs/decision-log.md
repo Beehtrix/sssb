@@ -18031,3 +18031,29 @@ conformance suite's RLS proof check at a fixed 30 s.
   app's own file. The RLS proof check's own timeout is 60 s, up from 30.
 - **The tick test wakes the simulated database in `beforeAll`**, so the tick's wake is warm and its deadline is the
   tick's own; the unreachable-database test keeps its own rejecting `ready`.
+
+## The replay reopens a restore's erasures in batches (2026-12-18, `feat/erasure-replay-batch`)
+
+safeinsights/sssb#842: once its scan was done, the replay after a restore reopened each entry in about three
+transactions of its own, so a thousand entries took 30 one-second ticks. Decided overnight, without the maintainer,
+under the backlog push's rule to decide and record.
+
+- **Batch the common case only.** An entry with no row of its own (by id or pseudonym) whose person the scan matched by
+  id is reopened with up to 24 others in one transaction, one multi-row insert for the requests
+  (`insertPersonalDataRequestsIn`, `ON CONFLICT DO NOTHING`) and one for their events (`recordAuditEventsIn`). Every
+  other case, and any row the insert skipped, goes through `replayEntry` as before. Rejected: batching the resumes and
+  revivals too. They are rarer after a restore (a backup taken during holds), each needs its own guarded move, and their
+  convergence paths are what #401's review proved.
+- **The events' org is the fallback `requestOrg` would take** (the operator org, else the first), without reading each
+  request's `-requested` event. A request just inserted under an id no row held has none: rows are never deleted, and
+  every version wrote a request's event with or after its row.
+- **The item bound still counts entries.** The drain's items are batches, so the replay counts entries itself, cuts a
+  batch at the bound and lists nothing more once it is spent. Fairness between tenants is now per batch of 25, not per
+  entry. Accepted: under a bound or a deadline, the tenants late in the tick's (shuffled) order may get none that tick.
+- **The replay's default bound is 1,000 entries** (`DEFAULT_ERASURE_REPLAY_MAX_ITEMS`), not the drains' 100. At 100,
+  batching was capped at 100 a tick, and the bound, not the window, set the pace. Its window still bounds it.
+- **The review's HIGH:** an entry a batch replays on its own ran with no deadline check, so a batch of restored held
+  requests could run 25 replays past the deadline (seconds on the RDS Data API). Each is now checked, and one past the
+  deadline is left stale and counted deferred.
+- **Met locally:** a million rows and a thousand entries in 5 one-second ticks on an idle laptop. The Data API is
+  unmeasured (about ten round trips a batch).

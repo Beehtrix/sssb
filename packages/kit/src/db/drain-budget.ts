@@ -68,8 +68,10 @@ export const DEFAULT_DRAIN_MAX_ITEMS = 100
 /**
  * The most erasure-log entries one tick's replay after a backup restore takes, unless the caller says otherwise
  * (safeinsights/sssb#842). Higher than the other drains': the replay reopens its common case in batches of 25, one
- * transaction each (`replayBatch`, ../server-lib/personal-data-replay.ts), a few milliseconds an entry, so its window
- * bounds it long before 100 would, and a thousand erasures a restore undid would otherwise take ten ticks at the least.
+ * transaction each (`replayBatch`, ../server-lib/personal-data-replay.ts), about a millisecond an entry on local Postgres
+ *, so its window bounds it long before 100 would, and a thousand erasures a restore undid would otherwise take
+ * ten ticks at the least. An entry the batch cannot reopen (a restored held request, a person matched by address alone)
+ * still takes a few transactions of its own, the deadline checked before each such entry.
  */
 export const DEFAULT_ERASURE_REPLAY_MAX_ITEMS = 1_000
 
@@ -109,7 +111,8 @@ export const DEFAULT_ERASURE_REPLAY_MAX_ITEMS = 1_000
  * step 3's calls since: then it backs off): one started at the end of its window has a second before it, and whatever
  * slow provider it meets, the replay and the exports keep part of their windows (one provider call, or one step, may run
  * past it: none is cut short; after the most shift that leaves it 7 seconds of the server's limit, not 11, as it leaves a
- * replay entry 6, not 10, and an export's run that makes no copy 5, not 9). An export
+ * replay entry (or a batch's one transaction of reopenings) 6, not 10, and an export's run that makes no copy 5, not
+ * 9). An export
  * run that would make a copy may first replay its tenant's erasure log (at most 20 entries, starting none after 3
  * seconds from the run's start; ../server-lib/personal-data.ts), then makes its copy (its reads, the app's export hook
  * and the zip, checked between them and before the put) in at most its `exportBudgetMs` (10 seconds by default),
@@ -195,7 +198,8 @@ export const PERSONAL_DATA_EXPORTS_WINDOW_MS = 21_000
  * the deliveries' window (safeinsights/sssb#471): 4 seconds. The tick moves them by as much as those drains overran, up
  * to this, so the work keeps the windows it has after deliveries that stopped on time. With it, an erasure step starts
  * no later than 23 seconds, which leaves 7 of the server's 30 for one that runs past it, the replay and the exports; a
- * replay entry no later than 24, which leaves 6; and an export's run no later than 25, which leaves 5 (none of them is
+ * replay entry (or a batch's one transaction of reopenings) no later than 24, which leaves 6; and an export's run no
+ * later than 25, which leaves 5 (none of them is
  * cut short once started), two before `PERSONAL_DATA_EXPORT_DEADLINE_MS` (27), which does not move; a run that
  * would make a copy starts no later than 21 (`PERSONAL_DATA_EXPORT_MIN_START_MS`).
  */

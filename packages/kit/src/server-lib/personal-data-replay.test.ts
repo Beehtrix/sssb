@@ -3585,13 +3585,20 @@ describe("the replay's reopening commits with its event", () => {
         const port = watched(restored, (sql) => {
             if (sql.startsWith('update "personal_data_requests"')) clock = 10
         })
+        const verdicts = new Map<string, { clean: boolean; told: boolean }>()
         const result = await runErasureReplay(
             port,
             at(DAY_MS),
             { erasureLog: log, inventory: personalData, auth },
             { maxItems: Number.POSITIVE_INFINITY, deadline: 5, clock: () => clock },
+            verdicts,
         )
         expect(result).toMatchObject({ resumed: 1, failed: 0, deferred: 2, stoppedBy: 'time' })
+        // Not clean, and the two left keep their targets (what the scan matched), for a later tick.
+        expect(verdicts.get(harbor)).toBeUndefined()
+        expect(
+            await restored.db.selectFrom('personal_data_replay_targets').select('request_id').execute(),
+        ).toHaveLength(2)
         const states = await Promise.all(
             ids.map(async (id) => (await getPersonalDataRequest(restored.port, harbor, id))?.state),
         )

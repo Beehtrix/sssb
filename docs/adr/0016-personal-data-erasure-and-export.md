@@ -527,3 +527,22 @@ window was read again from the start on every tick, and its replay never finishe
   hour of five-minute ticks. Once the scan is done,
   each entry's reopening costs about three transactions, and the window bounds how many run. That cost, and the scan's
   on the RDS Data API, are safeinsights/sssb#842.
+
+## Addendum (2026-12-18): the replay reopens in batches (safeinsights/sssb#842)
+
+The 2026-12-17 addendum measured the replay at a million rows and a thousand entries: 34 one-second ticks, 30 of them
+for the entries, each reopened in about three transactions of its own.
+
+- **The common case is batched.** An entry whose request the restored database lost (by its id and its pseudonym)
+  and whose person the scan matched by id is reopened with up to 24 others like it in ONE transaction: one statement
+  inserts their requests (`ON CONFLICT DO NOTHING`), one their `-requested` events. Each request and event is the one
+  the entry alone would have written; a request never commits without its event. Every other entry, any row the
+  insert skipped (another tick's, a person with another open erasure) and every entry of a batch whose transaction
+  failed, is replayed on its own as before, so every convergence case is unchanged.
+- **The deadline is still checked per entry.** The drain checks it before each batch, and the batch before each entry
+  it replays on its own: only a batch's one transaction can start after it.
+- **The replay's own item bound.** The tick's replay takes up to 1,000 entries (`DEFAULT_ERASURE_REPLAY_MAX_ITEMS`), no
+  longer the other drains' 100: its window bounds it first.
+- **Measured.** At a million rows and a thousand entries, on an idle laptop: 5 one-second ticks, 4 for the scan and one
+  for every entry (docs/build-notes.md, 2026-12-18). The RDS Data API, where each statement is a round trip, is
+  unmeasured: about ten round trips a batch.
