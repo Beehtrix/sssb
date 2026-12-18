@@ -17,8 +17,8 @@ import { SimulatedSecurityScreen } from '@sssb/kit/components/auth/simulated-sec
  * Real mode mounts the framework's screen over the identity provider's client; simulated mode over the Simulator's.
  *
  * The screen sits inside the app's own account page (`AccountPage`): its `main` and its heading are the page's, and the
- * screen is embedded, under the heading's id (`headingId`: a literal here, since a server page gets no string from a client
- * module's export, which this page's test pins to `ACCOUNT_HEADING_ID`, for both screens). The
+ * screen is embedded, under the heading's id (`headingId`). Both screens get it as a literal, since a server page gets no
+ * string from a client module's export, and this page's test pins that literal to `ACCOUNT_HEADING_ID`. The
  * same page holds it bare for a session pending a second factor and inside the frame for a person who is signed in
  * (safeinsights/sssb#650, #652).
  */

@@ -574,8 +574,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `switchTeamPOST` and `signout/route.ts` `signOutPOST` (`@sssb/kit/server-lib/session-handlers`); in simulated mode
   `dev-signin/route.ts` mounts `devSignInPOST` and `accept-invite/route.ts` `acceptInvitePOST`
   (`@sssb/kit/server-lib/simulated-session-handlers`), each 404 outside it. None calls `authorize(...)`: each passes the
-  check by the framework's exemption for its path, whose gate the check reads in the kit's body, so mounted at any other
-  path it fails. Their client halves are the kit's as well: the sign-in page renders `SimulatedSignInPicker` and
+  check by the framework's exemption for its path, whose gate the check reads in the kit's body, so mounted where no
+  exemption's gate holds it fails. Their client halves are the kit's as well: the sign-in page renders `SimulatedSignInPicker` and
   `SimulatedAccountRefused` (`@sssb/kit/components/auth/simulated-sign-in`) in simulated mode, and the security page
   `SimulatedSecurityScreen` (`@sssb/kit/components/auth/simulated-security-screen`), which post to those paths.
 - In `appAbilityRules`, grant org-scoped access through the `sameOrg` you are handed, never by a role alone: `sameOrg` is

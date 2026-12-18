@@ -18,7 +18,7 @@ the generated app mounts them with one line each, as it mounts team management's
 (`@sssb/kit/components/auth/simulated-security-screen`, which also takes the screen's layout keys, `headingId`
 included), `useStepUp` (`@sssb/kit/components/auth/step-up`), and the static demo's entry, `StaticDemo` and
 `staticDemoMessages` (`@sssb/kit/demo-static/entry`). Each route passes the authorization check by the framework's
-exemption for its path, judged on the kit's body; mounted at another path it fails, as before. Your own copies keep
+exemption for its path, judged on the kit's body; mounted where no exemption's gate holds, it fails, as before. Your own copies keep
 working: nothing that exists changed.
 
 **To adopt.** Replace each route file's body with its line:

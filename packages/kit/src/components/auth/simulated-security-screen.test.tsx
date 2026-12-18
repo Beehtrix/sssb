@@ -3,9 +3,9 @@ import { describe, expect, test, vi } from 'vitest'
 import { SimulatedSecurityScreen } from './simulated-security-screen'
 
 /**
- * The simulated-mode security page's client half (`SimulatedSecurityScreen`) hands the screen where a person who is signed in was going
- * (`continueTo`), which the screen offers as Continue once the frame has made it mount again, and a pending person's
- * `returnTo` as its pending mode.
+ * The simulated-mode security page's client half, `SimulatedSecurityScreen`, hands the screen where a person who is
+ * signed in was going (`continueTo`), which the screen offers as Continue once the frame has made it mount again, and a
+ * pending person's `returnTo` as its pending mode.
  */
 const seen = vi.hoisted(() => ({ props: {} as Record<string, unknown> }))
 vi.mock('next/navigation', () => ({ useRouter: () => ({ refresh: () => {} }) }))

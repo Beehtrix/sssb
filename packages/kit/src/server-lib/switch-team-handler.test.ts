@@ -46,3 +46,23 @@ describe('POST /api/auth/org, signed out', () => {
         expect(h.setActiveOrg).not.toHaveBeenCalled()
     })
 })
+
+describe('the session handlers under another verb', () => {
+    test.each([
+        ['switchTeamPOST', 'PUT'],
+        ['signOutPOST', 'DELETE'],
+    ] as const)('%s answers 405 to %s, naming POST, and changes nothing', async (name, method) => {
+        const handlers = await import('./session-handlers')
+        const response = await handlers[name](
+            new Request('http://localhost/api/auth/org', {
+                method,
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ orgSlug: 'lakeside' }),
+            }),
+        )
+        expect(response.status).toBe(405)
+        expect(response.headers.get('allow')).toBe('POST')
+        expect(h.setActiveOrg).not.toHaveBeenCalled()
+        expect(h.requireUser).not.toHaveBeenCalled()
+    })
+})

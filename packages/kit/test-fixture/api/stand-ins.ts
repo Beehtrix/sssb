@@ -16,10 +16,12 @@ import type { ServiceCallerOptions, ServiceIdentity } from '@sssb/kit/service-au
  *
  * Why stand-ins at all: the real ones cannot be imported into this tree. `isSimulated`, `auth`, `llm` and
  * `analytics` come from @sssb/kit/adapters, which pulls the whole adapter registry and `server-only`; and the
- * wrappers are app-side machinery, each app composing them over its own respond helpers. (A route that only re-exports
- * a handler the kit declares, the session's and the Simulator's included, needs none: the scan judges the kit's body.) `auth`, `llm` and `analytics` are typed against the
- * ports they stand for, so a port rename breaks the build here instead of leaving an exemption's gate pointed at a
- * call that no longer exists.
+ * wrappers are app-side machinery, each app composing them over its own respond helpers. `auth`, `llm` and `analytics`
+ * are typed against the ports they stand for, so a port rename breaks the build here instead of leaving an exemption's
+ * gate pointed at a call that no longer exists.
+ *
+ * A route that only re-exports a handler the kit declares needs none, since the scan judges the kit's own body: the
+ * personal-data routes, and the session's and the Simulator's (./auth/*, ./simulator/[...path]).
  */
 
 /** Annotated `boolean` so `if (!isSimulated)` is not narrowed away. */

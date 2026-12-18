@@ -19,8 +19,8 @@ import { readJsonObject, refuseOtherMethod, withPortErrors } from './route-respo
  * its ticket sign-up accepts an invitation. Neither calls `authorize(...)`, since nobody is signed in yet: each passes
  * the authorization scan by the framework's exemption for its path (`@sssb/kit/authz/route-policy`), whose gate the scan
  * checks here, in the kit's source (`devSignInPOST` opens with the simulated-mode 404, `acceptInvitePOST` reaches
- * `acceptInvite`, holding the invitation's id being what authorizes it). Mounted at any other path, either is judged as
- * an ordinary route and fails. Each then opens with `withPortErrors(request, …)`, the cross-site guard: a simulated
+ * `acceptInvite`, holding the invitation's id being what authorizes it). Mounted at a path whose exemption it does not
+ * meet, either is judged as an ordinary route and fails. Each then opens with `withPortErrors(request, …)`, the cross-site guard: a simulated
  * build can be hosted.
  */
 
