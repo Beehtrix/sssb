@@ -5,7 +5,7 @@ import { NextIntlClientProvider } from 'next-intl'
 import { StrictMode, useState } from 'react'
 import { createRoot } from 'react-dom/client'
 import { DisplayTimeZoneProvider } from '@sssb/kit/components/time-zone'
-import type { Locale } from '@sssb/kit/core/locale'
+import { DEFAULT_LOCALE, type Locale } from '@sssb/kit/core/locale'
 import { canonicalTimeZone } from '@sssb/kit/core/time-zone'
 import { StaticDemoApp } from './app'
 import { MESSAGES } from './messages'
@@ -16,11 +16,12 @@ import { MESSAGES } from './messages'
 const TIME_ZONE = canonicalTimeZone(new URLSearchParams(window.location.search).get('time-zone'))
 
 function Root() {
-    const [locale, setLocale] = useState<Locale>('en')
+    const [locale, setLocale] = useState<Locale>(DEFAULT_LOCALE)
+    const messages = MESSAGES[locale] ?? MESSAGES[DEFAULT_LOCALE]
     return (
         <NextIntlClientProvider
             locale={locale}
-            messages={MESSAGES[locale]}
+            {...(messages ? { messages } : {})}
             {...(TIME_ZONE ? { timeZone: TIME_ZONE } : {})}
         >
             <DisplayTimeZoneProvider timeZone={TIME_ZONE}>

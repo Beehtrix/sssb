@@ -17487,6 +17487,82 @@ to fail stopped the rest, and a session fixed one failure, ran `verify` again, a
 - **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
   that did not run, or a check that ends `SIGTERM`, as unknown, not passed.
 
+## The active locale set is the app's, chosen from the locales SSSB ships (2026-12-18, `feat/locale-seam`)
+
+safeinsights/sssb#118: `LOCALES` and `DEFAULT_LOCALE` were a literal `['en', 'es']` and `'en'` in
+`packages/kit/src/core/locale.ts`, so an app could not serve fewer languages, or another default, without editing the
+framework.
+
+- **The identity seam carries it, as two optional exports** (`locales`, `defaultLocale` in `src/app-config/identity.ts`),
+  read through the module's namespace, asked with `in` first as the theme's `themeTokens` is
+  (`packages/kit/src/seam-theme-tokens.ts`), so a test's mock of the seam without them still loads. Not a new seam module: a required module
+  would fail every existing app's build on upgrade, and an app that is content with `en` and `es` should write
+  nothing. Not the messages seam, whose module loads catalogs by a template import: `core/locale` is in client
+  bundles (the Simulator panel, the static demo's shell), and the identity seam already is, through the theme.
+  Not `config/params.ts`: which languages an app serves is code (its catalogs), not a deployment parameter.
+- **The set is chosen from the locales SSSB ships copy in (`SUPPORTED_LOCALES`), never beyond them.** The issue's
+  first open question, what the framework's screens say in a locale the app adds, is answered by not allowing one yet:
+  a third language means adding SSSB's own catalog for it first. Letting an app supply the framework's namespaces for
+  a language of its own is a larger change (the `i18n-partition` check, the framework catalog loader, the email and
+  data-copy renderers), filed as safeinsights/sssb#883 rather than guessed at here.
+- **`Locale` stays the union of the supported locales**, the issue's second question. Deriving it from the seam would
+  narrow it per app and break every framework module that names a catalog by its locale (`{ en, es }` objects); the
+  runtime set, `LOCALES`, is what narrows, and `isLocale` is the check against it. `LOCALES` is typed
+  `readonly [Locale, ...Locale[]]`, non-empty for next-intl's routing.
+- **Checked when the module loads, not by a conformance check.** An empty set, a repeated or unsupported locale, or a
+  default outside the set throws from `core/locale` with a message naming the export, so every build, page and test
+  of a misconfigured app fails at once; `resolveLocaleSet` holds the invariants, and its tests are the framework's
+  check of the seam's shape.
+- **What reads the set.** Routing, both auth adapters (a person's stored or seeded locale the app does not serve reads as
+  the default), notifications, the Simulator's viewpoint and preset-load routes, a person's copy of their data (its catalog, README and link), and the conformance suite's catalog
+  checks, which now read only the catalogs of the served locales (the composed parity check compares each served
+  locale with the default; the framework's own en/es parity stays). `ProfileScreen` hides its language field whenever
+  it is handed fewer than two locales, and the Simulator panel its language switch when `LOCALES` has one.
+- **Both apps register `['en', 'es']` with `en` explicitly**, so the generated app shows where the setting lives.
+
+## SSSB's emails take the deployment's theme (2026-12-18, `fix/email-theme`)
+
+safeinsights/sssb#119, as rescoped on 2026-12-17: the invitation and notification emails, and the static demo's twins
+of them, drew their button in a fixed `#4c6ef5` (Mantine's indigo at shade 6) with a 6px radius, so a change to an
+app's `config/theme.ts` never reached email.
+
+- **The deployment's theme, never a tenant's.** The button takes `getTenantTheme()` with no tenant, the theme a
+  signed-out page renders: the deployment's tokens, else the first seeded tenant's, else SSSB's. Rejected: the
+  recipient's tenant's theme. The invitee has no account and lands on a signed-out page, which shows exactly this; the
+  notification fan-out knows only a tenant id, and would need a lookup inside every deferred send; and the static
+  demo already themes itself as no tenant. A deployment with per-tenant themes sends every tenant the deployment's
+  button, which a later change can revisit if one asks.
+- **Only the button.** The brief names the brand color and radius; the button is the one branded element. The page's
+  gray, the white card's 8px corners and the font stay SSSB's, and the digest email, which has no button, is unchanged.
+  An app that wants its own look registers `notificationEmailHtml`, which already replaces the notification email's
+  HTML.
+- **Computed once, in `packages/kit/src/email/brand.ts` (internal).** `emailBrandFor(theme)` merges the theme over
+  Mantine's defaults, as the provider does, and reads the fill (the primary colour at the light scheme's primary shade,
+  a virtual colour through its light palette), the text (black where `autoContrast` makes a light fill black, as
+  Mantine's filled button does, else the theme's white) and the radius as pixels: mail clients do not resolve
+  `calc(... var(--mantine-scale))`. A radius it cannot read as a length (an app's own CSS variable) falls back to
+  Mantine's `md`, 8px; a length is scaled by the theme's `scale`, as Mantine scales it, and a percentage or an `em`
+  length is kept as written. A fill a mail client could not read (an `oklch()` or a CSS variable in the app's own
+  palette) is SSSB's indigo at shade 8 instead, with white text, and an unreadable `white` or `black` is replaced by
+  `#fff` or `#000`, so the label never sits white on a background the client dropped. The templates call
+  `emailBrand()` themselves rather than taking a prop, so their published props (`@sssb/kit/email/templates/*`) are
+  unchanged and no caller can forget to pass it; `emailBrand()` keeps its last result while the seam's `themeTokens`
+  and `themeOverride` are the same objects, since building the theme takes milliseconds and a fan-out sends one email
+  per admin.
+- **Accepted from the review:** the templates, and so `@sssb/kit/server-lib/notify` and `invite`, now load
+  `@sssb/kit/theme` and with it the seed's `tenants` and the identity seam when imported. A unit test of an app's that
+  mocks `@sssb/app-config/seed` without `tenants` and reaches one of them now fails to import; the seam is an app's in
+  every build, and the static demo and the layouts already load both.
+- **Not followed: the theme's own `Button` settings.** An app whose `themeOverride` sets `components.Button.defaultProps`
+  (a colour, a radius) sees them on its pages' buttons and not in the email, which reads the primary colour and the
+  default radius alone. Reading a component's default props would make the email follow one component's settings
+  among many; an app that wants its own email registers `notificationEmailHtml`.
+- **The test runs in every app** as a third test of the `theme-tokens` conformance check: it renders both templates and
+  both twins and holds each button to `emailBrandFor(getTenantTheme())`. The kit's own test
+  (`packages/kit/src/email/brand.test.ts`) changes the identity seam's `themeTokens` and sees the button change in all
+  four, and sees the check fail for a theme the emails were not drawn in; the check was also seen red with one
+  template put back to the fixed colour.
+
 ## The workspace-coder and e-sign recipes put their ports in the app (2026-12-18, `docs/recipes-app-owned-ports`)
 
 safeinsights/sssb#130: both recipes predated app-owned ports and placed port, fake and real adapter under

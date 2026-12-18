@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, expect, vi } from 'vitest'
 import { dataRoot, setDataRoot } from '../../adapters/fake/data-dir'
+import { LOCALES } from '../../core/locale'
 import type { MessageTree } from '../../i18n/messages'
 import { keepTestTmpDir, makeTestTmpDir, removeTestTmpDir } from '../tmp-dir'
 import type { CheckImpl } from './types'
@@ -234,7 +235,7 @@ export const demoPresets: CheckImpl & { replayStopWaitMs: number } = {
             const { presets } = await registries()
             const { loadAppMessages } = await import('@sssb/app-config/messages')
             const missing: string[] = []
-            for (const locale of ['en', 'es']) {
+            for (const locale of LOCALES) {
                 const catalog = await loadAppMessages(locale)
                 for (const preset of presets) {
                     for (const key of [preset.titleKey, preset.summaryKey]) {
