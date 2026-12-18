@@ -18092,6 +18092,7 @@ safeinsights/sssb#863. The 2026-12-17 adoption probe found two ship-to-productio
   ran them as subagents, told to ignore the maintainer rules; its numbers carry that caveat.
 - **#863 stays open** until a probe runs on a release candidate's head, which its Done when asks: the first probe ran on
   a commit between releases. The tallies are records, exempt from the doc-path gate.
+
 ## The generated app shows its bell, through kit handlers and a kit hook (2026-12-18, `feat/notification-handlers-565`)
 
 safeinsights/sssb#565, with #594's first half. SSSB tells a person in-app when a copy of their data is ready, and the
