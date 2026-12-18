@@ -20,7 +20,7 @@ afterEach(() => {
     vi.restoreAllMocks()
 })
 
-async function renderPanel(): Promise<HTMLElement> {
+async function renderPanel(extra: { onLocaleChange?: (locale: string) => void } = {}): Promise<HTMLElement> {
     const messages = mergeMessages(enFramework, await loadAppMessages('en'))
     ;(globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true
     const container = document.createElement('div')
@@ -44,6 +44,7 @@ async function renderPanel(): Promise<HTMLElement> {
                             onSeen: () => {},
                         }}
                         jobs={{ jobs: [], held: false }}
+                        {...extra}
                     />
                 </MantineProvider>
             </NextIntlClientProvider>,
@@ -73,6 +74,14 @@ describe('SimulatorPanel: the tabs a host wires', () => {
         window.localStorage.setItem('app-simulator-tab', 'hooks')
         const container = await renderPanel()
         expect(container.querySelector('[data-testid="simulator-people"]')).not.toBeNull()
+    })
+
+    it('shows the language switch the host wires, with every locale the app serves', async () => {
+        window.localStorage.setItem('app-simulator-collapsed', 'false')
+        const container = await renderPanel({ onLocaleChange: () => {} })
+        const control = container.querySelector('[data-testid="simulator-locale"]')
+        expect(control).not.toBeNull()
+        expect(control!.textContent).toBe('enes')
     })
 
     it('keeps a remembered tab the host does show', async () => {

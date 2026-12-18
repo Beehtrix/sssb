@@ -1,7 +1,7 @@
 import { isClerkAPIResponseError } from '@clerk/nextjs/errors'
 import { auth, clerkClient, currentUser } from '@clerk/nextjs/server'
 import { cache } from 'react'
-import { DEFAULT_LOCALE, LOCALES, type Locale } from '../../core/locale'
+import { DEFAULT_LOCALE, isLocale, type Locale } from '../../core/locale'
 import { canonicalPersonTimeZone } from '../../core/time-zone'
 import { isRestricted, isRole, type Role } from '../../core/roles'
 import {
@@ -100,7 +100,7 @@ function timeZoneFrom(metadata: unknown): { timeZone?: string } {
 
 function localeFrom(metadata: unknown): Locale {
     const locale = (metadata as AppPublicMetadata | null | undefined)?.locale
-    return LOCALES.includes(locale as Locale) ? (locale as Locale) : DEFAULT_LOCALE
+    return isLocale(locale) ? locale : DEFAULT_LOCALE
 }
 
 /**
@@ -621,7 +621,7 @@ export const realAuth: AuthPort = {
         if (!userId) throw new AuthRequiredError()
         // Same guards the fake adapter enforces, and as early: before any write, so a refused update changes nothing.
         if (update.name !== undefined && !isProfileName(update.name)) throw new ForbiddenError('invalid name')
-        if (update.locale !== undefined && !LOCALES.includes(update.locale)) throw new ForbiddenError('unknown locale')
+        if (update.locale !== undefined && !isLocale(update.locale)) throw new ForbiddenError('unknown locale')
         const timeZone =
             update.timeZone === undefined
                 ? undefined
