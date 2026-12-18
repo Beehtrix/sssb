@@ -25,6 +25,7 @@ import {
     resolveDrainBudget,
 } from './drain-budget'
 import { family } from './family'
+import { allTenantIds } from './tenant-lookup'
 
 /** timestamptz comes back from both engines as a Date; local (avoids a jobs.ts import cycle since
  *  jobs.ts imports enqueueWebhookEvent from here). */
@@ -124,7 +125,7 @@ export async function runDueDeliveries(
     // next tick lists it again.
     if (!beforeDeadline(limit)) return { ...counts, deferred: 0, stoppedBy: 'time' }
     await db.ready()
-    const tenants = await db.getDb().selectFrom('tenants').select('id').execute()
+    const tenants = await allTenantIds(db)
     const perTenant = listingLimit(limit)
     const left = await drainFairly(
         tenants,

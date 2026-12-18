@@ -70,7 +70,7 @@ const invite: ServerPresetOperationHandler<InviteArgs> = async (args, ctx) => {
     // The org route's 409, kept here too: the build-time gate already refuses a duplicate, and refusing it
     // again at replay keeps a bypassed gate from minting a second membership — the static twin refuses it
     // as well (`inviteInto` answers false).
-    const members = await auth.listMembers(args.org)
+    const members = await auth.listMembers(args.org, { tenantId })
     if (members.some((member) => member.email.toLowerCase() === args.email.toLowerCase())) {
         throw new ForbiddenError(`already a member or invited: ${args.email}`)
     }
