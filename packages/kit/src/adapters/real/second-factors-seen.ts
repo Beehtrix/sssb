@@ -237,6 +237,34 @@ export async function sessionPredatesSecondFactor(
     return start.createdAt < at
 }
 
+/**
+ * The one-time sweep's step for one account (safeinsights/sssb#956, ../../server-lib/second-factor-sweep.ts): records
+ * the factors of an account that has some and no record, with the moment of the sweep, outside any session. Answers
+ * whether it wrote; throws when the write fails, and the sweep's page decides whether to stop there or skip the account
+ * (`refusedForGood`, ./auth.ts).
+ *
+ * Why it holds #806's guarantee: the moment is the sweep's (`momentOf`, never earlier than the account's `updatedAt`), and
+ * every factor it records was on the account when the sweep read it, so a session that began before any of them began
+ * before the moment and is still refused. A factor added after the sweep is not in the record, so the first request that
+ * sees it stamps it anew, and a session that began before that is refused too. What passes is a session begun after the
+ * sweep with no factor added since: a sign-in. An account that has a record is left alone, a request having already
+ * stamped it; one with a phone this cannot tell by id is left to the request path, which refuses it.
+ */
+export async function recordUnseenSecondFactors(
+    account: SecondFactorAccount,
+    deps: SecondFactorsSeenDeps,
+): Promise<boolean> {
+    if (!needsSecondFactorsRecord(account)) return false
+    await deps.writeSeen(account.id, { at: momentOf(account, deps), factors: secondFactorsOf(account) ?? [] })
+    return true
+}
+
+/** Whether the sweep would record `account`: it has factors, each told apart, and no record. */
+export function needsSecondFactorsRecord(account: SecondFactorAccount): boolean {
+    const factors = secondFactorsOf(account)
+    return factors !== null && factors.length > 0 && recordedSeen(account.privateMetadata) === undefined
+}
+
 /** The later of this server's clock and the account's `updatedAt`, in whole milliseconds. */
 function momentOf(account: SecondFactorAccount, deps: SecondFactorsSeenDeps): number {
     const { updatedAt } = account

@@ -982,6 +982,9 @@ export function configuredAuth(
             return base.setActiveOrg(orgSlug)
         },
 
+        // The one-time second-factor sweep is the provider's alone: it reads every account, so no tenant confines it.
+        ...(base.sweepSecondFactorsSeen && { sweepSecondFactorsSeen: base.sweepSecondFactorsSeen }),
+
         // Personal-data requests: the provider's operations, confined to the tenant as these settings place people. On
         // the defaults the adapter's own, which are the same confinement over the same operations (each adapter builds
         // them with `accountMethods`), plus whatever the adapter adds (the fake finishes an erasure it finds cut off).

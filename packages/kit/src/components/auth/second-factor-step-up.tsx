@@ -21,7 +21,8 @@ const VERIFY_TIMEOUT_MS = 30_000
  *   page (`securityHref`) instead, and answers with the 403;
  * - with `signInAgain` (the session began before a second factor now on the account was added, safeinsights/sssb#806),
  *   asks for no code, which the server would refuse whatever it is, and says to sign out and sign in again, then
- *   answers with the 403;
+ *   answers with the 403; given `options.signInAgain`, it offers that as a button (safeinsights/sssb#956), which signs
+ *   the session out and brings the person back to this screen once they have signed in again;
  * - on a cancel, a refusal it cannot get past, or a body it cannot read, answers with the 403 as it came.
  * Any other answer passes through untouched. Render `dialog` once in the component that calls `run`.
  *
@@ -30,7 +31,17 @@ const VERIFY_TIMEOUT_MS = 30_000
  */
 export function useSecondFactorStepUp(
     client: Pick<SecondFactorClient, 'verify'>,
-    { securityHref }: { securityHref: string },
+    {
+        securityHref,
+        signInAgain,
+    }: {
+        securityHref: string
+        /**
+         * Signs this session out and sends the person to sign in again, returning to this screen; `false` (or a
+         * rejection) when it could not, and the dialog offers it again. Without it the dialog only says to.
+         */
+        signInAgain?: (() => Promise<boolean | void>) | undefined
+    },
 ): { run: (call: () => Promise<Response>) => Promise<Response>; dialog: ReactNode } {
     const t = useTranslations('auth')
     const [view, setView] = useState<
@@ -125,6 +136,14 @@ export function useSecondFactorStepUp(
         [view, close],
     )
 
+    const signOutAndBack = useCallback(async () => {
+        if (!signInAgain) return
+        setBusy(true)
+        // On success the page is leaving: the button keeps its spinner until it has gone.
+        const left = await signInAgain().catch(() => false)
+        if (left === false) setBusy(false)
+    }, [signInAgain])
+
     const cancel = useCallback(() => {
         if (view?.kind === 'confirm') view.challenge.cancel()
         close(false)
@@ -163,6 +182,15 @@ export function useSecondFactorStepUp(
                     <Text size="sm" data-testid="second-factor-step-up-sign-in-again">
                         {t('stepUpSignInAgainLead')}
                     </Text>
+                    {signInAgain ? (
+                        <Button
+                            onClick={() => void signOutAndBack()}
+                            loading={busy}
+                            data-testid="second-factor-step-up-sign-in-again-action"
+                        >
+                            {t('stepUpSignInAgainAction')}
+                        </Button>
+                    ) : null}
                     <Button variant="subtle" onClick={cancel}>
                         {t('stepUpClose')}
                     </Button>
