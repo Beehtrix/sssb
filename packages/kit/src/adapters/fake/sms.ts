@@ -13,7 +13,7 @@ import { dataDir } from './data-dir'
  * Playwright asserts against it. `.data/sms/` is a Snapshots LIVE_DIR (simulator-admin.ts) so a reset
  * clears it and save/restore snapshot it with the rest of the world.
  *
- * A REAL instance replaces this with a Twilio adapter — see docs/recipes/sms-twilio.md; the seam in
+ * A REAL instance replaces this with a Twilio adapter — see SSSB's SMS recipe (https://github.com/safeinsights/sssb/blob/main/docs/recipes/sms-twilio.md); the seam in
  * packages/kit/src/server-lib/sms.ts is the swap point, and in real mode today the channel is a no-op stub there.
  */
 

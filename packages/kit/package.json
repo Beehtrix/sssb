@@ -8,7 +8,7 @@
         "directory": "packages/kit"
     },
     "type": "module",
-    "description": "SSSB — the framework half of this template: ports/adapters, RLS tenancy, authz, jobs, service auth, i18n and the Simulator harness. Apps extend it through the @sssb/app-config/* seam (ADR-0012).",
+    "description": "SSSB — the framework half of this template: ports/adapters, RLS tenancy, authz, jobs, service auth, i18n and the Simulator harness. Apps extend it through the @sssb/app-config/* seam (SSSB's guide, \"The seam\").",
     "files": [
         "src",
         "!src/**/*.test.*",

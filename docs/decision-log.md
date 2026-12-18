@@ -18320,3 +18320,27 @@ either got nowhere.
 - `sssb remove-items`' patches were regenerated as their header says: `sssb remove-items` was run on copies of the
   starter before the edit, the same edits were replayed on both trees, and the patches were rebuilt from them. Run on
   the unedited trees, the same steps reproduced both patches byte for byte.
+
+## The rest of what the packages ship cites what a workspace can open (2026-12-18, `fix/shipped-citations`)
+
+safeinsights/sssb#915, the remainder of #861. The same class was left in:
+
+- every `@sssb/*` package's `description` (`ADR-0012`, `ADR-0014, rule 4`), which shows in `node_modules` and on npm;
+- the kit's `ports/README.md` (ADR-0003 and the decision log) and `adapters/README.md` (a recipe path);
+- two SMS comments (a recipe path);
+- `sssb remove-items`' refusal (`SSSB's docs/adopting-reference.md`).
+
+- **A guide pointer where the guide holds the rule, a URL where it does not.** The READMEs point at the guide's
+  `callers-and-tokens` and `vendors-and-environment` topics, and the kit's description at the guide's "The seam". The
+  guide covers neither SMS nor taking the Items slice out by hand, so those name SSSB's doc by URL. The refusal pins
+  the release's tag (`v<tools version>`), as the packages' READMEs already do for the adopting guide. The SMS comments
+  link to `main`, since a source comment has no version to pin.
+- **Held by `tests/tooling/shipped-citations.test.ts`**. It reads every package's `description`, and every markdown file
+  a package ships: its README, plus any `.md` under the directories its `files` names, but a changelog. It fails an ADR,
+  a spike, the decision log, or a `docs/` path that is not part of a URL. It found the kit's own description, which
+  the issue had missed.
+- **`remove-items.test.ts`** now holds the refusal to the tagged URL and to no bare `docs/` path.
+- Both were seen red with a citation put back.
+- **Left alone: code comments in the shipped source,** many of which cite ADRs for SSSB's maintainers. An agent reads them
+  less often than a message, and #861 dropped none of them. The SMS ones were the exception, since they tell an
+  adopter how to turn SMS on.

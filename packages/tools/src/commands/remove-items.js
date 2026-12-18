@@ -35,6 +35,12 @@ import { applyFilePatch, parsePatch } from '../remove-items/exact-patch.js'
 
 const USAGE = 'usage: sssb remove-items [--app <dir>] [--drop-migrations] [--dry-run]'
 
+/**
+ * Where the slice is taken out by hand: SSSB's adopting reference at this release's tag, a URL a workspace can open
+ * (it has no copy of SSSB's docs).
+ */
+const BY_HAND = `https://github.com/safeinsights/sssb/blob/v${JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version}/docs/adopting-reference.md`
+
 /** @param {string} name */
 const patchFile = (name) => readFileSync(new URL(`../remove-items/${name}.patch`, import.meta.url), 'utf8')
 
@@ -110,7 +116,7 @@ export async function run(args) {
                 `sssb remove-items: nothing was changed. ${problems.length === 1 ? 'One file is' : `${problems.length} files are`} not what the starter wrote, so removing the Items slice would mean guessing:`,
                 ...problems.map((problem) => `  ${problem}`),
                 '',
-                'Restore each file and run this again, or take the slice out by hand: SSSB\'s docs/adopting-reference.md, "To remove the Items slice".',
+                `Restore each file and run this again, or take the slice out by hand, as SSSB's adopting reference says ("To remove the Items slice"): ${BY_HAND}`,
                 'If the slice is already gone, there is nothing to do.',
             ].join('\n'),
         )
