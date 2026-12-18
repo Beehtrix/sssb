@@ -24,6 +24,7 @@ their guard stays in the process, and in real mode `verifyMailgunWebhook` logs a
 **To adopt.** In a `withMailgunSignature` of your own, replace the two calls:
 
 ```ts
+import { AuthRequiredError } from '@sssb/kit/ports/errors'
 import { type ClaimedMailgunWebhook, verifyAndClaimMailgunWebhook } from '@sssb/kit/service-auth/mailgun'
 
 let claimed: ClaimedMailgunWebhook

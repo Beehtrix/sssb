@@ -1,5 +1,6 @@
 ---
 '@sssb/create': patch
+'@sssb/tools': patch
 ---
 
 ### The generated app's specs press a user-menu item as one step that is tried again whole

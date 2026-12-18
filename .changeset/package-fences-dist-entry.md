@@ -1,6 +1,7 @@
 ---
 '@sssb/eslint-plugin': minor
 '@sssb/tools': minor
+'@sssb/kit': minor
 ---
 
 ### `sssb check-fences --packages` fails a package that ships only built code, and says how to fence a member

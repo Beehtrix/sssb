@@ -18,9 +18,13 @@ the bell, and its profile spec finds the ready copy's notice in it.
 
 1. Add `src/app/api/notifications/route.ts`, `export { notificationsGET as GET } from '@sssb/kit/server-lib/notification-handlers'`,
    and `src/app/api/notifications/read/route.ts`, `export { markNotificationsReadPOST as POST } from '@sssb/kit/server-lib/notification-handlers'`.
-2. In `src/app/[locale]/(protected)/frame-glue.tsx`, pass the frame a bell (`usePathname` from `next/navigation`):
+2. In `src/app/[locale]/(protected)/frame-glue.tsx`, pass the frame a bell:
 
     ```tsx
+    import { usePathname } from 'next/navigation'
+    import { NotificationBell, useNotificationFeed } from '@sssb/kit/components/notifications/notification-bell'
+
+    // ... inside the glue component, which has the page's `locale`:
     const feed = useNotificationFeed(usePathname())
     // ...
     bell={<NotificationBell {...feed} hrefFor={(item) => (item.kind === 'personal-data.export-ready' ? `/${locale}/profile` : null)} />}

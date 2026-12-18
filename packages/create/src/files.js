@@ -534,9 +534,10 @@ jobs:
               # .gitleaks.toml says, so a value is allowed only there.
               # The log options ahead of the range: gitleaks reads \`git log -p\`, which shows a file marked \`-diff\` or
               # \`binary\` in .gitattributes as "Binary files differ", a rename as no content, and a merge commit's changes
-              # not at all. \`--text\` (with no textconv or external diff driver) shows every file's lines, \`--no-renames\`
-              # shows a rename as a delete and an add, and \`--diff-merges=first-parent\` shows each merge against its
-              # first parent.
+              # not at all. \`--text\` (with no textconv or external diff driver) shows every file's bytes as lines,
+              # though a secret stored as UTF-16 or compressed (gzip, zip) is still not readable text there,
+              # \`--no-renames\` shows a rename as a delete and an add, and \`--diff-merges=first-parent\` shows each
+              # merge against its first parent.
               env:
                   EVENT_NAME: \${{ github.event_name }}
                   BASE_SHA: \${{ github.event.pull_request.base.sha }}

@@ -1,5 +1,6 @@
 ---
 '@sssb/create': patch
+'@sssb/tools': patch
 ---
 
 ### The generated app's tests name its seed people in one file

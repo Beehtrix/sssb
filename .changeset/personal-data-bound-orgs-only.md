@@ -16,5 +16,7 @@ of the tenant not bound yet is skipped as well: an erasure leaves the person's m
 the server logs `SSSB personal data: an erasure in tenant <tenant> leaves a membership of team <team>`.
 
 **To adopt.** Bind every team's row to its provider organization (cutover row `auth-org-binding`) before your operators
-erase anyone. If the log line appears, check that team's members at the identity provider before you bind its row: the erasure left
-the person in it. A team whose organization another tenant's row is bound to is that tenant's, so leave it.
+erase anyone: an erasure that meets a team not bound yet finishes `done` and leaves the person a member of it, with
+their invitations there, at the identity provider. If the log line appears and the team is this tenant's, remove the
+person from it at the identity provider yourself, then bind its row. A team whose organization another tenant's row
+is bound to is that tenant's, so leave it.

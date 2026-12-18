@@ -17,7 +17,8 @@ of each named kind (a team created later included), and the seeder does the same
 `job-schedules` check fails an app kind that only the seed schedules, and a `teamSchedules` entry that is not an app
 kind or whose schedule SSSB does not take. The `/sssb:new-job` command says which to use.
 
-**To adopt.** If the check fails, for a kind every team runs, add to `src/app-config/jobs.ts`:
+**To adopt.** Of your app kinds, the check fails only one the seed schedules and `teamSchedules` does not name. If it fails, for a kind
+every team runs, add to `src/app-config/jobs.ts`:
 
 ```ts
 import type { ScheduleSpec } from '@sssb/kit/core/schedules'
@@ -29,8 +30,10 @@ export const teamSchedules: Partial<Record<AppJobKind, ScheduleSpec>> = {
 
 and take the kind's rows out of the seed's `jobSchedules`. For a kind a team turns on, call
 `ensureTeamSchedule(trx, { tenantId, orgId, kind, spec, createdBy: user.id, now: new Date() })` inside the
-`withTenant` of the route that turns it on, after it authorizes, and opt out of `job-schedules` in
-`src/sssb.conformance.test.ts` saying so. If your static demo shows the kind, pass the same map to `useDemoWorld` as
+`withTenant` of the route that turns it on, after it authorizes, and take the kind out of the seed's `jobSchedules`
+too. Opt out of `job-schedules` in
+`src/sssb.conformance.test.ts`, with your reason, only if the seed must still schedule it: the opt-out also drops the
+check's validation of your `teamSchedules`. If your static demo shows the kind, pass the same map to `useDemoWorld` as
 `teamSchedules`. Turn a team's schedule off with `enabled = false` rather than deleting it: the tick gives a declared
 kind back.
 

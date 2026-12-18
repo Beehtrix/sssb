@@ -1,6 +1,7 @@
 ---
 '@sssb/kit': patch
 '@sssb/create': patch
+'@sssb/tools': patch
 ---
 
 ### The session routes, the Simulator route and their client glue come from the kit
@@ -44,6 +45,18 @@ static demo, `src/demo-static/messages.ts` becomes `export const MESSAGES = stat
 and `src/demo-static/main.tsx` renders
 `<StaticDemo app={StaticDemoApp} messages={MESSAGES} />` in place of its own `Root`. A route
 whose behaviour you changed stays yours: keep it, and it is judged on its own body as before.
+
+Three of the generated app's tests import what this deletes or read what it changes; update them with it, or the app
+stops typechecking:
+
+- `src/app/[locale]/signin/page.test.tsx`: import `SimulatedSignInPicker` and `SimulatedAccountRefused` from
+  `@sssb/kit/components/auth/simulated-sign-in` in place of `./picker-glue` and `./refused-glue`, and expect them where
+  it expected `PickerGlue` and `RefusedGlue`.
+- `src/app/[locale]/(account)/security/page.test.tsx`: import `SimulatedSecurityScreen` from
+  `@sssb/kit/components/auth/simulated-security-screen` in place of `./security-glue`, and expect it where it expected
+  `SecurityGlue`.
+- `src/demo-static/messages.test.ts`: `staticDemoMessages` returns `Partial<Record<Locale, MessageTree>>`, so read a
+  locale's catalog as `MESSAGES[locale]!`.
 
 **Now deletable.** A route under `src/app/api/auth/` (`org`, `signout`, `dev-signin`, `accept-invite`) or
 `src/app/api/simulator/[...path]/` whose body is SSSB's copy, and its colocated `route.test.ts` (the kit tests the

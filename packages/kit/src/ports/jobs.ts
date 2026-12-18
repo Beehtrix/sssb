@@ -61,8 +61,9 @@ interface JobContext {
     resolveLocale?: ((userId: string) => Locale | undefined) | undefined
     /**
      * Notifies people from the job (`JobNotifier`): `await ctx.notify?.member({ members, tenantId: ctx.tenantId, ... })`,
-     * the members from `ctx.auth.listMembers(orgSlug)`. SSSB's runners always set it; it is optional so that a test
-     * calling a handler directly need not, and a handler reads an absent one as nobody to tell.
+     * the members from `ctx.auth.listMembers(orgSlug)`. SSSB's in-process and simulated runners set it; under the
+     * `codebuild` runner the app's build harness builds the context and sets it. It is optional so that a test calling a
+     * handler directly need not, and a handler reads an absent one as nobody to tell.
      */
     notify?: JobNotifier | undefined
     tenantId: string

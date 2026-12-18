@@ -72,6 +72,7 @@ export function seedOnlyScheduleProblems(
             `never run there. If every team runs it, name it in teamSchedules in ${SEAM} ` +
             `(export const teamSchedules = { '${kind}': { type: 'daily', atUtcHour: 2, atUtcMinute: 0 } }) and drop ` +
             'the seed rows. If a team opts into it, create its schedule with ensureTeamSchedule from ' +
-            "@sssb/kit/db/schedules in the route that turns it on, and opt out of 'job-schedules' saying so.",
+            '@sssb/kit/db/schedules in the route that turns it on, take it out of the seed too, and opt out of ' +
+            "'job-schedules' (with your reason) only if the seed must still schedule it.",
     )
 }
