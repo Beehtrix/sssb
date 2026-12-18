@@ -1,6 +1,7 @@
 'use client'
 
-import { Box, Code, Group, Stack, Text, UnstyledButton } from '@mantine/core'
+import { Box, Group, Stack, Text, UnstyledButton } from '@mantine/core'
+import type { ReactNode } from 'react'
 import { useLocale, useTranslations } from 'next-intl'
 import { useState } from 'react'
 import type { LlmUnavailableReason } from '../../ports/errors'
@@ -66,6 +67,17 @@ const sectionStyle = {
 } as const
 
 const rowStyle = { border: '1px solid rgba(255,255,255,0.12)', borderRadius: 6 } as const
+
+/** A name, path or command inside a sentence, legible on the panel's dark ground (Mantine's `Code` is light). */
+const codeStyle = {
+    fontFamily: 'monospace',
+    color: '#f8f9fa',
+    background: 'rgba(255,255,255,0.1)',
+    borderRadius: 4,
+    padding: '0 3px',
+    wordBreak: 'break-all',
+} as const
+const code = (chunks: ReactNode) => <span style={codeStyle}>{chunks}</span>
 
 const monoStyle = { whiteSpace: 'pre-wrap', wordBreak: 'break-word', fontFamily: 'monospace', margin: 0 } as const
 
@@ -154,7 +166,7 @@ function Answer({ answer, testId }: { answer: LlmAnswerRow | null; testId: strin
                 {t.rich(answer.match === 'default' ? 'llmAnsweredByDefault' : 'llmAnsweredByRequest', {
                     entry: answer.entry || t('llmUnnamedAnswer'),
                     file: answer.file,
-                    code: (chunks) => <Code>{chunks}</Code>,
+                    code,
                 })}
             </Text>
             {answer.failure ? (
@@ -368,9 +380,9 @@ export function LlmApp({ calls, fixtures, recordCommand }: LlmAppProps) {
                     {recordCommand
                         ? t.rich('llmRecordCommand', {
                               command: recordCommand,
-                              code: (chunks) => <Code>{chunks}</Code>,
+                              code,
                           })
-                        : t.rich('llmRecordNone', { code: (chunks) => <Code>{chunks}</Code> })}
+                        : t.rich('llmRecordNone', { code })}
                 </Text>
             </Box>
             <Calls calls={calls} />
