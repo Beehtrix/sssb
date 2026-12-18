@@ -18,7 +18,7 @@
 //   - no `.gitleaksignore` at the repository's root (`ignoreFileProblems`);
 //   - gitleaks itself (`runProbe`): for each case, in a scratch directory holding only the file the value came from,
 //     the exact value is NOT reported (the allowlist still covers the history it exists for), and a near-miss of it in
-//     the same file and line IS reported, by the case's rule.
+//     the same file and line IS reported, by the case's rule;
 //   - the probe's own control (`controlProblems`): with an entry added that skips every file, the gitleaks check must
 //     find a hole for every case, so a probe that can see nothing fails rather than passing every config.
 //
@@ -244,9 +244,15 @@ export function allowlistProblems(text, cases = PROBE_CASES) {
             }
         }
     }
-    for (const c of cases) {
+    for (const [index, c] of cases.entries()) {
         if (!allowed.some((a) => a.rule === c.rule && a.literal === c.allowed)) {
             problems.push(`probe case ${c.rule} in ${c.file}: its value is not allowlisted for that rule`)
+        }
+        // The probe's results are told apart by rule and file, so two cases may not share both.
+        if (cases.findIndex((d) => d.rule === c.rule && d.file === c.file) !== index) {
+            problems.push(
+                `probe case ${c.rule} in ${c.file}: a second case for that rule in that file; plant it elsewhere`,
+            )
         }
     }
     return problems
@@ -306,7 +312,11 @@ function scan({ gitleaks, config, dir, file, line }) {
         throw new ProbeError(`gitleaks wrote no report it can read: ${/** @type {Error} */ (error).message}`)
     }
     rmSync(report, { force: true })
-    if (!Array.isArray(findings)) throw new ProbeError('gitleaks wrote a report that is not a list of findings')
+    const finding = (/** @type {unknown} */ f) =>
+        typeof f === 'object' && f !== null && typeof (/** @type {{ RuleID?: unknown }} */ (f).RuleID) === 'string'
+    if (!Array.isArray(findings) || !findings.every(finding)) {
+        throw new ProbeError('gitleaks wrote a report that is not a list of findings')
+    }
     return findings.map((/** @type {{ RuleID: string, Secret: string }} */ f) => ({ rule: f.RuleID, secret: f.Secret }))
 }
 
@@ -390,14 +400,15 @@ export function main(argv, io = {}) {
     }
     const workDir = mkdtempSync(path.join(os.tmpdir(), 'secret-scan-probe-'))
     try {
+        // The shape problems are logged before gitleaks runs, so a config gitleaks cannot load still says what to fix.
+        const shape = [...allowlistProblems(text), ...ignoreFileProblems(io.root ?? ROOT)]
+        for (const problem of shape) log(`secret-scan-probe: ${problem}`)
         const problems = [
-            ...allowlistProblems(text),
-            ...ignoreFileProblems(io.root ?? ROOT),
             ...runProbe({ gitleaks, config, workDir: path.join(workDir, 'probe') }),
             ...controlProblems({ gitleaks, text, workDir }),
         ]
         for (const problem of problems) log(`secret-scan-probe: ${problem}`)
-        if (problems.length > 0) return 1
+        if (shape.length > 0 || problems.length > 0) return 1
         log(
             `secret-scan-probe: ${PROBE_CASES.length} allowlisted values pass, a near-miss of each is reported, ` +
                 'and a config that skips every file is seen to',

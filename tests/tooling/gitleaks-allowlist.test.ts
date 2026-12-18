@@ -166,6 +166,12 @@ describe('allowlistProblems', () => {
         expect(allowlistProblems(entry(`${GOOD}\nregexes = ['''^x$''']`), ONE_CASE).join('\n')).toMatch(/twice/)
     })
 
+    it('refuses two probe cases for one rule in one file', () => {
+        expect(allowlistProblems(entry(GOOD), [PROBE_CASES[0], PROBE_CASES[0]])).toEqual([
+            expect.stringMatching(/a second case for that rule in that file/),
+        ])
+    })
+
     it('wants a probe case for every rule an entry targets, not only one of them', () => {
         const two = `targetRules = ["generic-api-key", "aws-access-token"]\nregexes = ['''^env-secret-abcdef0123456789$''']`
         expect(allowlistProblems(entry(two), ONE_CASE)).toEqual([
@@ -311,6 +317,21 @@ describe('secret-scan-probe.mjs, against a stand-in gitleaks', () => {
                 workDir: makeTestTmpDir('sssb-gitleaks-'),
             }),
         ).toEqual([])
+    })
+
+    it('exits 2 when gitleaks writes no report, or one that is not a list of findings, having said what else is wrong', () => {
+        const dir = makeTestTmpDir('sssb-gitleaks-')
+        const odd = path.join(dir, 'gitleaks')
+        writeFileSync(
+            odd,
+            `#!/bin/sh\nwhile [ $# -gt 0 ]; do\n  if [ "$1" = --report-path ]; then echo '[null]' > "$2"; fi\n  shift\ndone\n`,
+        )
+        chmodSync(odd, 0o755)
+        const file = path.join(dir, 'rules.toml')
+        writeFileSync(file, `${config}\n[[rules]]\nid = "x"\n`)
+        const lines: string[] = []
+        expect(main([odd, '--config', file], { log: (line) => lines.push(line) })).toBe(2)
+        expect(lines.join('\n')).toMatch(/not `\[\[rules\]\]`[\s\S]*not a list of findings/)
     })
 
     it('exits 2 when gitleaks writes no report', () => {
