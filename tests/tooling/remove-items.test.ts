@@ -236,6 +236,10 @@ describe('sssb remove-items', () => {
         expect(status).toBe(1)
         expect(err).toContain('nothing was changed')
         expect(err).toContain('src/components/items-card.tsx: it holds more than the starter wrote')
+        // The way by hand is a URL the workspace can open, at this release's tag, never a path into SSSB's repository.
+        const version = JSON.parse(read(path.resolve('packages/tools'), 'package.json')).version
+        expect(err).toContain(`https://github.com/safeinsights/sssb/blob/v${version}/docs/adopting-reference.md`)
+        expect(err).not.toMatch(/(?<!https:\/\/\S*)\bdocs\//)
         expect(snapshot(app)).toEqual(before)
     })
 

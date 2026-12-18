@@ -8,7 +8,7 @@
         "directory": "packages/tools"
     },
     "type": "module",
-    "description": "SSSB's tooling: the sssb CLI, the Next, Vite and Vitest presets, the tsconfig base, and helpers any workspace package may import. Plain JavaScript that Node loads directly; it never depends on @sssb/kit, and reaches it only from the app's own directory (ADR-0014, rule 4).",
+    "description": "SSSB's tooling: the sssb CLI, the Next, Vite and Vitest presets, the tsconfig base, and helpers any workspace package may import. Plain JavaScript that Node loads directly; it never depends on @sssb/kit, and reaches it only from the app's own directory.",
     "bin": {
         "sssb": "./bin/sssb.js"
     },

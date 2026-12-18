@@ -8,7 +8,7 @@
         "directory": "packages/eslint-plugin"
     },
     "type": "module",
-    "description": "SSSB's lint fences as one ESLint plugin: every sssb/* rule, the configs.app({ root }) preset an app composes with its own config, and the probes `sssb check-fences` runs through that composed config. Plain JavaScript that ESLint loads directly; it never depends on @sssb/kit (ADR-0014, part 4).",
+    "description": "SSSB's lint fences as one ESLint plugin: every sssb/* rule, the configs.app({ root }) preset an app composes with its own config, and the probes `sssb check-fences` runs through that composed config. Plain JavaScript that ESLint loads directly; it never depends on @sssb/kit.",
     "files": [
         "src",
         "!src/**/*.test.*"
