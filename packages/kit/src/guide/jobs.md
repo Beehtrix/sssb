@@ -4,6 +4,15 @@ Read this before adding or changing a job kind, its handler, its schedule, its r
 
 - A job handler never reads the seed (`@sssb/app-config/seed`), which a deployment does not have: it finds people with
   `ctx.auth.listMembers(orgSlug)`, and a person's locale with `ctx.resolveLocale`, where the runner provides one.
+- A job handler tells people through `ctx.notify`, SSSB's `notifyMember` and `notifyAdmins` bound to the runner's
+  deps: `await ctx.notify?.member({ members, tenantId: ctx.tenantId, orgId, recipientUserId, kind, payload })` (or
+  `.admins`, without `recipientUserId`), `members` from `ctx.auth.listMembers(orgSlug)`. Never import
+  `@sssb/kit/server-lib/notify` or `notify-deps` in a handler: the jobs seam that registers it is bundled into the
+  static demo too, and those modules are the server's. SSSB's runners (simulated and `in-process`) always set
+  `ctx.notify`, and it never throws: a notice it could not deliver answers `false` (or `0`). Under the `codebuild` runner
+  your build harness builds the handler's context, so it sets `notify` itself, over `makeNotifyDeps()`
+  (`@sssb/kit/server-lib/notify-deps`) with `notifyMember` and `notifyAdmins`, or the handler tells nobody. A test that
+  calls a handler directly passes its own, or none.
 - A recurring app job runs on a schedule that a deployment must have too, and a deployment has no seed. A kind every
   team runs is named in the seam's optional `teamSchedules` export in `src/app-config/jobs.ts`, with its timing:
   `export const teamSchedules: Partial<Record<AppJobKind, ScheduleSpec>> = { 'sweep-items': { type: 'daily', atUtcHour: 2, atUtcMinute: 0 } }`,

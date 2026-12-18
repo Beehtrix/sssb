@@ -1,17 +1,8 @@
-import { auth, withPortErrors } from '../../stand-ins'
-
 /**
  * FIXTURE ROUTE — SCANNED, NEVER SERVED. See ../../dockets/route.ts for what this tree is.
  *
- * THIS FILE backs the `auth/signout/route.ts` EXACT exemption: session lifecycle, no product resource,
- * and it runs post-authorization by definition. The gate is `auth.signOut(` — the whole route is that
- * one port call, so anything else under this path is not the route the exemption describes.
- *
- * `auth` is imported from ../../stand-ins.ts, for the reason given there.
+ * THIS FILE backs the `auth/signout/route.ts` EXACT exemption with the kit's own handler, as every app mounts it
+ * (safeinsights/sssb#114): session lifecycle, no product resource. The scan follows the re-export and checks the gate,
+ * `auth.signOut(`, and the cross-site guard on the kit's body (@sssb/kit/server-lib/session-handlers).
  */
-export async function POST(request: Request): Promise<Response> {
-    return withPortErrors(request, async () => {
-        await auth.signOut()
-        return Response.json({ ok: true })
-    })
-}
+export { signOutPOST as POST } from '@sssb/kit/server-lib/session-handlers'

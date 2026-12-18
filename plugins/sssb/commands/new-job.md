@@ -14,10 +14,28 @@ Jobs are the framework's async-execution seam (the port is `@sssb/kit/ports/jobs
 are the framework's). You register the app side, and never edit a framework union:
 
 1. **Handler**: create `src/jobs/<kind>.ts`, a `JobHandler` (`@sssb/kit/ports/jobs`): `(payload, ctx)`, where ctx
-   carries the `db`/`storage`/`email`/`llm` ports and the tenant, org (or `null`) and job ids. Follow the reference app's
+   carries the `db`/`storage`/`email`/`llm`/`auth` ports, `notify` and the tenant, org (or `null`) and job ids. Follow the reference app's
    `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/jobs/export-tickets.ts`. Result keys must live
    under `exportKeyPrefix(...)` (`@sssb/kit/core/jobs`), the storage-isolation contract; validate payloads
-   defensively (they arrive as `unknown`).
+   defensively (they arrive as `unknown`). A handler that tells someone when it is done notifies through `ctx.notify`,
+   never by importing `@sssb/kit/server-lib/notify` (the seam that registers the handler reaches the static demo's
+   bundle, and that module is the server's):
+
+    ```ts
+    if (ctx.orgId === null) return {} // a job with no team has no one to tell
+    const members = await ctx.auth.listMembers(orgSlug)
+    await ctx.notify?.member({
+        members,
+        tenantId: ctx.tenantId,
+        orgId: ctx.orgId,
+        recipientUserId: requestedBy,
+        kind: '<entity>.ready',
+        payload: { ... },
+    })
+    ```
+
+    (`ctx.notify?.admins(...)` tells every admin of the team; the kind is one the app registers, `/sssb:new-notification-kind`.)
+
 2. **Register** in `src/app-config/jobs.ts`: add the kind to `appJobKinds` and the handler to `appJobHandlers`. The
    framework composes `framework ∪ app` for `isJobKind` and the handler map.
    Every kind notifies its team's admins when it ends, completed or failed. A routine or frequent kind says otherwise in

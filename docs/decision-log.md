@@ -17487,6 +17487,58 @@ to fail stopped the rest, and a session fixed one failure, ran `verify` again, a
 - **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
   that did not run, or a check that ends `SIGTERM`, as unknown, not passed.
 
+## The per-app route glue moves into the kit (2026-12-18, `feat/kit-route-glue`)
+
+safeinsights/sssb#114: the showcase and the starter each carried a copy of eleven files (the session's four routes, the
+Simulator's catch-all, the sign-in, security and step-up glue, the static demo's entry and catalog): nine byte for
+byte, the catch-all differing in its comment and the security glue in one prop and its import. Every app a workspace adds with
+`sssb add-app` carries another set; the issue counted eleven jscpd clone pairs between the two apps. Measured before
+(2026-12-18, `pnpm jscpd` at `int-p2-backlog` e4bba353): 58 clones, 1,096 duplicated lines of 101,342 (1.08%), 567
+files; after: 47 clones, 778 of 101,145 (0.77%), 554 files.
+
+- **Promoted, one line each in the app:** the routes `switchTeamPOST` and `signOutPOST`
+  (`@sssb/kit/server-lib/session-handlers`), `devSignInPOST` and `acceptInvitePOST`
+  (`@sssb/kit/server-lib/simulated-session-handlers`), `simulatorGET` and `simulatorPOST`
+  (`@sssb/kit/server-lib/simulator-routes`); the client glue `SimulatedSignInPicker`, `SimulatedAccountRefused`,
+  `SimulatedSecurityScreen` and `useStepUp` (`@sssb/kit/components/auth/*`); and the static demo's
+  `StaticDemo` with `staticDemoMessages` (`@sssb/kit/demo-static/entry`), which the app renders with its own
+  `react-dom`: the kit declares no `react-dom`, and pack and consume refuses an import its manifest leaves out. Seven new published subpaths, no new internal module.
+- **Three server modules, not one.** The simulated handlers import the fake auth adapter statically (the
+  `acceptInvite` gate needs a value import kept under its name), so they sit apart from the two routes real mode
+  serves; the Simulator's pair keeps its own module so its route still loads `simulatorApi` only by `import()` after
+  the 404.
+- **The exemptions stay keyed by path, and the scan judges the kit's body against them.** No new policy: a route that
+  re-exports `switchTeamPOST` at `auth/org/route.ts` passes by `auth.setActiveOrg`, read in the kit's source, and the
+  same re-export at a path with no exemption is an ordinary mutation and fails (seen red with a probe route in the starter, and
+  with the kit's handler stripped of its gate). The fixture's `auth/*` and `simulator/[...path]` routes now re-export
+  the kit's handlers instead of using stand-ins, so the kit's own scan proves them with no app present, and the
+  stand-ins they no longer need (`acceptInvite`, `auth.setActiveOrg`, `auth.signOut`) are gone.
+- **The four session handlers take the kit's `withPortErrors`, not the app's.** None of them throws an error an app
+  maps itself (the showcase's `InvalidTransitionError`), so nothing an app's `respond.ts` added is lost. Each refuses
+  another method (405), as the kit's other handlers do. The Simulator's pair still hands the request to `simulatorApi`
+  after the 404, which runs the guard itself.
+- **Left in the apps, deliberately:** the pages and layouts (`[locale]/layout.tsx`, `(account)/layout.tsx`,
+  `accept-invite/page.tsx`, the sign-in and security pages). They hold what is the app's (its title, which
+  `@sssb/create` renames; its frame glue and seed; its `legal` links), so a kit copy would take as many parameters as
+  the page has lines; whether the page scan would admit a page re-exported from the kit was not tried. The
+  remaining cross-app clones are these pages and layouts, the frame glue, and the RLS migration preamble the docs tell
+  an adopter to copy.
+- **What this does not fix: a third app that is still the starter.** Measured 2026-12-18 with the starter's `src`
+  copied in as a third app: this repository's gate reads 2.40% (80 clones) and fails. In a generated workspace, whose
+  `.jscpd.json` reads only `apps/*/src`, two apps that are both the starter are 50.00% duplicated before this change and
+  after it (1,978 lines of 3,956 before, 1,672 of 3,344 after). That is jscpd being right, and `sssb add-app` already
+  says so and names the interim ignore entry. What this change removes is the part an app cannot make its own: once
+  each app's domain has diverged, the session routes, the sign-in, security and step-up glue and the static demo's entry
+  no longer count against it, since they are one line or gone. So safeinsights/sssb#114's trigger is answered for the glue; a third app
+  in this repository would be an app of its own, not a copy of the starter.
+- **The starter's `respond.ts` no longer re-exports `readJsonObject`.** The auth routes were its importers beside the
+  Items route, so once they were one line and `sssb remove-items` deleted the Items route, the re-export was dead and
+  the adoption probe's `knip` failed on it. The Items route imports it from `@sssb/kit/server-lib/route-respond`, as
+  `respond.ts`'s comment now says a route does, and `remove-items`' code patch was regenerated for that route.
+- **`SimulatedSecurityScreen` takes the screen's layout keys** (`headingId`, `embedded`, the parts), so the
+  showcase's account page passes its heading's id as a literal from its server page, as it already did for the real
+  screen; its page test pins both screens to `ACCOUNT_HEADING_ID`.
+
 ## The parallel e2e runner: one build, both projects at once, a world per worker (2026-12-18, `feat/e2e-shard-runner`)
 
 safeinsights/sssb#113 asked for a local runner that shards the showcase's e2e across production-build servers, each
@@ -17847,6 +17899,45 @@ with, while the server's locale layout re-themes on every request.
   changes the painted primary color and default radius, and the first person brings them back. Seen red against the
   previous shell and entry module. `packages/kit/src/demo-static/shell-theme.test.tsx` holds the signed-out and
   pending-factor themes and the props passed through, each seen red without its line.
+
+## A job handler notifies through `ctx.notify` (2026-12-18, `fix/notify-from-job`)
+
+safeinsights/sssb#851. A job handler that imported `notifyMember` statically crashed at boot: `server-lib/notify.ts`
+read `jobsSeam.appJobKinds` as it loaded, and the seam was still being evaluated (it imports the handler). The only
+workaround, an `await import()` and `NotifyDeps` built by hand, was in a kit comment.
+
+- **Both halves the issue proposed.** `notify.ts` now reads the seam when a job ends (`isNotifiedJobKind`), so a module
+  that imports it while the seam loads no longer throws; and `JobContext` carries `notify` (`JobNotifier`:
+  `member` and `admins`), which every runner builds, so a handler needs no import of the notification
+  modules at all.
+- **The handler must not import them, which the static import fix alone would have invited.** The jobs seam is bundled
+  into client code: `core/jobs.ts` reads its values for `isJobKind`, and the static demo and the Simulator import that.
+  `server-lib/notify` imports `next/server` (through `defer.ts`) and the adapter registry, which starts with
+  `import 'server-only'`, so a handler importing it would put the server's modules in the static demo's bundle. The
+  guide's jobs topic and `/sssb:new-job` say to use `ctx.notify` and why.
+- **`JobNotifier` is `member` and `admins`, bound to the runner's deps**, with the inputs `notifyMember` and
+  `notifyAdmins` take (`NotifyMemberInput`, `NotifyAdminsInput`, now exported). Rejected: carrying `NotifyDeps` on the
+  context, which would still have the handler import `notify.ts`. Rejected: binding the tenant and org for the handler,
+  which would make the job's two calls differ from the request path's for no saving.
+- **Built by whoever builds the runner, never by the runner** (`jobs/run-in-process.ts` passes `ports.notify` through):
+  the notification modules import the adapter registry, and no job path may reach it (`jobs/no-erasure-log.test.ts`,
+  which caught a first version that built the notifier in the shared runner). The registry gives the in-process runner
+  one over the request path's deps (`jobNotifierFromRegistry`, beside `notifyJobTerminalFromRegistry`), and the simulated
+  runner builds its own over the world's deps (its people's locales and zones); each imports the fan-out when a handler
+  first notifies. `notify` is optional in the type, so a test calling a handler directly need not build one, and an
+  adopter's tests that build a context by hand still compile.
+- **Tests, each seen red under its mutation:** `server-lib/notify-boot.test.ts` loads `notify.ts` against a seam
+  whose every read throws a not-yet-initialized `ReferenceError`; `jobs/job-notifier.test.ts` runs a fixture kind,
+  its handler replaced by one that notifies through `ctx.notify`, through the simulated runner (its own notifier) and
+  the in-process runner (handed one), and finds the in-app row.
+- **Review round 1 (Opus), two LOWs, both taken.** `ctx.notify` never throws: the registry's and the simulated
+  runner's notifiers catch a failure to load the fan-out and answer `false` (or `0`), as `notifyMember` and
+  `notifyAdmins` answer for a notice they could not deliver, so a notice never fails, or for a kind that retries repeats,
+  a job. And under the `codebuild` runner, where SSSB ships no code that runs a handler (the app's build harness does),
+  `ctx.notify` is the harness's to set: the guide's jobs topic and the changeset say how, from published modules.
+  Rejected: publishing a ready-made notifier for the harness, a new public subpath for a runner SSSB does not drive.
+- **Changeset:** Kind `seam` (the context's contract grows), Action `optional`, a `patch` naming `@sssb/create` too for
+  the plugin's `/sssb:new-job`.
 
 ## The starter's own tests are load-safe, and the conformance suite takes `timeoutMs` (2026-12-18, `fix/starter-load-safe-tests`)
 

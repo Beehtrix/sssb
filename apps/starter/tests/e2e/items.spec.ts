@@ -1,5 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
-import { openUserMenu } from '../page-frame'
+import { clickUserMenuItem } from '../page-frame'
 import { seedPeople } from '../people'
 
 /**
@@ -17,8 +17,7 @@ async function signInAs(page: Page, personId: string) {
 }
 
 async function signOut(page: Page) {
-    await openUserMenu(page)
-    await page.getByTestId('menu-signout').click()
+    await clickUserMenuItem(page, 'menu-signout')
     await page.waitForURL(/\/en\/?$/)
 }
 

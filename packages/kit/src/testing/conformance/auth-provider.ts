@@ -34,6 +34,8 @@ const FORMS: ReadonlySet<string> = new Set([
     '@sssb/kit/adapters/real/accept-invite-form',
     // SSSB's accept page, which loads the invite form in real mode: the page an app renders it from reaches the form.
     '@sssb/kit/server-lib/accept-invite-page',
+    // SSSB's step-up hook, which loads the security form's client bridge in real mode: a page that calls it reaches it.
+    '@sssb/kit/components/auth/step-up',
     '@sssb/kit/adapters/real/account-refused-form',
     '@sssb/kit/adapters/real/user-menu',
     '@sssb/kit/adapters/real/security-form',

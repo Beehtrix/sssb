@@ -706,7 +706,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
      * Twin of notifyJobTerminal: a user-facing job reaching a terminal state notifies its OWN team's
      * admins, and when the team has none, the person who started it while they are still a member.
      *
-     * The server gates this on NOTIFIED_JOB_KINDS — `appJobKinds`, i.e. "kinds the app registered are
+     * The server gates this on `isNotifiedJobKind` — `appJobKinds`, i.e. "kinds the app registered are
      * work someone submitted and is waiting on; the framework's scheduled kinds are internal machinery
      * and would just be noise" (see the decision log). The twin gets the same gate STRUCTURALLY rather
      * than from a list: a job reaches runAttempt only from startJob (the composition root's twin of a user
