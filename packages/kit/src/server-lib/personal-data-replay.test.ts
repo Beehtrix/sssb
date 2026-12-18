@@ -3338,11 +3338,13 @@ describe("the replay's progress across ticks (safeinsights/sssb#401)", () => {
         // pages, and the scan (one page per person column here) takes several ticks.
         let clock = 0
         const pages: string[] = []
+        const progressReads: string[] = []
         const port = watched(restored, (sql) => {
             if (sql.includes('as "k"')) {
                 clock += 1
                 pages.push(sql)
             }
+            if (sql.includes('from "personal_data_replay_scans"') && sql.includes('"plan"')) progressReads.push(sql)
         })
         const deps = { erasureLog: log, inventory: personalData, auth }
         const positions: number[] = []
@@ -3378,6 +3380,10 @@ describe("the replay's progress across ticks (safeinsights/sssb#401)", () => {
         expect(reopened?.subjectEmails).toEqual(['fixture-cursor-a@example.test'])
         // Every entry replayed: the progress is gone with its last target.
         expect(await progressRows(restored)).toEqual([])
+        // The scan's row is read locked, so its state and its targets are read as one (a target another replay adds
+        // is never read beside a scan still marked done).
+        expect(progressReads.length).toBeGreaterThan(0)
+        expect(progressReads.every((sql) => sql.includes('for update'))).toBe(true)
     })
 
     it('holds nothing of the person in the clear between ticks', async () => {
@@ -3535,12 +3541,13 @@ describe("the replay's progress across ticks (safeinsights/sssb#401)", () => {
         expect(await progressRows(restored)).toEqual([])
     })
 
-    it('pages by `id` only a table whose `id` is a unique key that is never null', async () => {
+    it('pages by `id` only a table whose `id` is its primary key, alone', async () => {
         const world = await restore(base)
         await sql`CREATE TABLE fixture_keyed (id uuid PRIMARY KEY, tenant_id uuid)`.execute(world.db)
         await sql`CREATE TABLE fixture_repeated (id uuid NOT NULL, version int, tenant_id uuid)`.execute(world.db)
         await sql`CREATE UNIQUE INDEX fixture_repeated_idx ON fixture_repeated (id, version)`.execute(world.db)
         await sql`CREATE TABLE fixture_nullable (id uuid UNIQUE, tenant_id uuid)`.execute(world.db)
+        await sql`CREATE TABLE fixture_unique (id uuid NOT NULL UNIQUE, tenant_id uuid)`.execute(world.db)
         await sql`CREATE TABLE fixture_partial (id uuid NOT NULL, tenant_id uuid)`.execute(world.db)
         await sql`CREATE UNIQUE INDEX fixture_partial_idx ON fixture_partial (id) WHERE tenant_id IS NOT NULL`.execute(
             world.db,
@@ -3550,6 +3557,7 @@ describe("the replay's progress across ticks (safeinsights/sssb#401)", () => {
                 'fixture_keyed',
                 'fixture_repeated',
                 'fixture_nullable',
+                'fixture_unique',
                 'fixture_partial',
                 'audit_events',
                 'dockets',

@@ -72,8 +72,8 @@ export interface DbFamily {
      */
     callPersonEraser(trx: Transaction<DB>, name: string, input: PersonEraserCall): Promise<unknown>
     /**
-     * The tables among `tables` (in the public schema) whose `id` column is a key a scan can page by: NOT NULL, and the
-     * one column of a valid, unconditional unique index (a primary key, as in every framework table). The replay after
+     * The tables among `tables` (in the public schema) whose `id` column is a key a scan can page by: their primary key,
+     * alone (as in every framework table), which is unique and never null. The replay after
      * a backup restore pages such a table by `id` (`@sssb/kit/server-lib/personal-data`'s replay, safeinsights/sssb#401);
      * any other it reads by value.
      */
@@ -141,8 +141,7 @@ const postgresFamily: DbFamily = {
             JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
             JOIN pg_catalog.pg_attribute a ON a.attrelid = c.oid AND a.attnum = i.indkey[0]
             WHERE n.nspname = 'public' AND c.relname = ANY (${[...tables]}::text[])
-              AND i.indisunique AND i.indisvalid AND i.indnkeyatts = 1 AND i.indpred IS NULL AND i.indexprs IS NULL
-              AND a.attname = 'id' AND a.attnotnull
+              AND i.indisprimary AND i.indisvalid AND i.indnkeyatts = 1 AND i.indexprs IS NULL AND a.attname = 'id'
         `.execute(trx)
         return new Set(rows.map((row) => row.name))
     },

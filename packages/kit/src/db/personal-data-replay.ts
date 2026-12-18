@@ -344,13 +344,17 @@ export interface ReplayTargetRow {
     foundSealed: string | null
 }
 
-/** The tenant's replay progress: its scan (null when none is under way) and its targets, in request id order. */
+/**
+ * The tenant's replay progress: its scan (null when none is under way) and its targets, in request id order. The scan's
+ * row is locked while the targets are read, so the two agree: a target another replay adds (which starts the scan
+ * again) is read with the scan it reset, never beside a scan still marked done for the targets before it.
+ */
 export async function readReplayProgress(
     db: DbPort,
     tenantId: string,
 ): Promise<{ scan: ReplayScanRow | null; targets: ReplayTargetRow[] }> {
     return db.withTenant(tenantId, async (trx) => ({
-        scan: await scanRow(trx, tenantId, false),
+        scan: await scanRow(trx, tenantId, true),
         targets: await targetRows(trx, tenantId),
     }))
 }

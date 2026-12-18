@@ -345,6 +345,7 @@ async function replayTenants(
                     tenants.length > 1 && Number.isFinite(limit.deadline)
                         ? clock() + (limit.deadline - clock()) * LISTING_SHARE
                         : limit.deadline
+                const failedBefore = counts.failed
                 const prepared = await prepareTenant(
                     db,
                     tenantId,
@@ -355,8 +356,9 @@ async function replayTenants(
                     fail,
                 )
                 if ('stopped' in prepared) {
-                    // What it did is kept for the next run; the entries stay stale, and the tenant is not clean.
-                    stopped += stale.length
+                    // What it did is kept for the next run; the entries stay stale, and the tenant is not clean. An
+                    // entry that failed to be read is counted as failed, not as deferred too.
+                    stopped += stale.length - (counts.failed - failedBefore)
                     cut.add(tenantId)
                     if (prepared.stopped === 'time') timedOut = true
                     return []
