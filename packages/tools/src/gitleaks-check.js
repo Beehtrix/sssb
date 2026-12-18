@@ -16,15 +16,17 @@
 //     a target rule and a literal has a case in the cases file, every case's value is allowlisted for its rule, and no
 //     two cases share a rule and a file;
 //   - the cases file itself (`readCases`): a JSON object `{ "cases": [...] }`, each case exactly `file` (a relative
-//     path, no `..`), `rule`, `allowed` (holding a letter or digit, for its near-miss) and `line` (holding `{value}`
-//     once), none holding a control character but a line break in `allowed` (a value a rule matches across lines,
-//     which may also be given as a list of strings, joined); a workspace with no entries needs no cases file;
+//     path, no `..`), `rule`, `allowed` (holding a letter or digit) and `line` (holding `{value}` once); `allowed` and
+//     `line` may span lines and hold tabs (a value a rule matches across lines), and may be lists of strings joined in
+//     order, so the committed file is not itself a finding (`casesFileProblems`, which scans it as committed); a
+//     workspace with no entries needs no cases file;
 //   - no `.gitleaksignore` at the workspace's root (`ignoreFileProblems`), whose fingerprints skip findings whatever
 //     the config says;
 //   - gitleaks itself (`runProbe`), unless `--no-scan`: a canary, a Stripe-shaped value made up for this run, must be
 //     reported; and for each case, in a scratch directory holding only the file the value came from, the exact value
 //     must NOT be reported (the allowlist still covers the history it exists for), and a near-miss of it in the same
-//     file and line must be reported, by the case's rule;
+//     file and line must be reported, by the case's rule (the first of `nearMisses` the rule reports with no allowlist
+//     at all; when none is, the case proves nothing and fails);
 //   - the check's own control (`controlProblems`), unless `--no-scan`: with an entry added that skips every file, the
 //     canary and every case's near-miss must go unreported, so a check that can see nothing fails rather than passing
 //     every config.
@@ -110,6 +112,47 @@ export function nearMiss(value) {
     throw new CheckError(`nearMiss: ${JSON.stringify(value)} holds no letter or digit`)
 }
 
+/**
+ * Near-misses of a value to try, in order, each once: `nearMiss`'s, then the value with its last, middle and first letter
+ * or digit changed, then with each line's last letter or digit changed. The probe plants the first that the case's rule
+ * still reports with no allowlist, since a change in the rule's own text (a key block's `KEY-----`) makes a near-miss
+ * the rule no longer matches, which would prove nothing.
+ *
+ * @param {string} value
+ * @returns {string[]}
+ */
+function nearMisses(value) {
+    // positions in UTF-16 code units, as `slice` counts them
+    const positions = []
+    for (let i = 0; i < value.length; i++) if (/[A-Za-z0-9]/.test(/** @type {string} */ (value[i]))) positions.push(i)
+    const at = (/** @type {number} */ i) =>
+        value.slice(0, i) + bump(/** @type {string} */ (value[i])) + value.slice(i + 1)
+    const lineEnds = []
+    let start = 0
+    for (const line of value.split('\n')) {
+        for (let i = line.length - 1; i >= 0; i--) {
+            if (/[A-Za-z0-9]/.test(/** @type {string} */ (line[i]))) {
+                lineEnds.push(start + i)
+                break
+            }
+        }
+        start += line.length + 1
+    }
+    const middle = positions[Math.floor(positions.length / 2)]
+    const candidates = [nearMiss(value)]
+    for (const i of [positions.at(-1), middle, positions[0], ...lineEnds]) if (i !== undefined) candidates.push(at(i))
+    return [...new Set(candidates)].filter((candidate) => candidate !== value)
+}
+
+/** A letter or digit changed to the next of its kind. @param {string} char @returns {string} */
+function bump(char) {
+    for (const alphabet of ['0123456789', 'abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']) {
+        const at = alphabet.indexOf(char)
+        if (at >= 0) return /** @type {string} */ (alphabet[(at + 1) % alphabet.length])
+    }
+    return char
+}
+
 /** A failure that stops the check before it can judge the config (exit 2). */
 export class CheckError extends Error {}
 
@@ -130,7 +173,10 @@ export function readCases(text, name = CASES_FILE) {
     try {
         json = JSON.parse(text)
     } catch (error) {
-        return { cases: [], problems: [`${name}: not JSON: ${/** @type {Error} */ (error).message}`] }
+        // the parser's message quotes the file, raw line breaks included, which a CI runner could read as a command
+        // eslint-disable-next-line no-control-regex -- a control character is what this replaces
+        const message = /** @type {Error} */ (error).message.replace(/[\u0000-\u001f\u007f]/g, ' ')
+        return { cases: [], problems: [`${name}: not JSON: ${message}`] }
     }
     const list = isRecord(json) && Object.keys(json).join() === 'cases' ? json.cases : undefined
     if (!Array.isArray(list))
@@ -144,23 +190,28 @@ export function readCases(text, name = CASES_FILE) {
             problems.push(`${where}: must hold exactly ${CASE_KEYS.map((k) => `\`${k}\``).join(', ')}`)
             continue
         }
-        const { file, rule, line } = item
-        // A value may be given in parts, joined in order: a value a rule would match in this file's own text (a key
-        // block, which gitleaks finds in JSON however its characters are escaped) is cut where the match would start.
-        const allowed =
-            Array.isArray(item.allowed) && item.allowed.every((part) => typeof part === 'string')
-                ? item.allowed.join('')
-                : item.allowed
+        const { file, rule } = item
+        // `allowed` and `line` may be given in parts, joined in order: a value a rule would match in this file's own
+        // text (a key block, which gitleaks finds in JSON however its characters are escaped) is cut where the match
+        // would start, so the committed cases file is not itself a finding.
+        const joined = (/** @type {unknown} */ v) =>
+            Array.isArray(v) && v.every((part) => typeof part === 'string') ? v.join('') : v
+        const allowed = joined(item.allowed)
+        const line = joined(item.line)
         if (![file, rule, allowed, line].every((v) => typeof v === 'string' && v !== '')) {
-            problems.push(`${where}: every field is a string that is not empty (\`allowed\` may be a list of strings)`)
+            problems.push(
+                `${where}: every field is a string that is not empty (\`allowed\` and \`line\` may be lists of strings)`,
+            )
             continue
         }
         const c = /** @type {ProbeCase} */ ({ file, rule, allowed, line })
-        // `file`, `rule` and `line` are printed in the check's messages, where a line break would start a line of its own
-        // (one a CI runner may read as a command); `allowed` is never printed, and may span lines (a key a rule matches
-        // across them), so a line break is the one control character it may hold.
+        // `file` and `rule` are printed in the check's messages, where a line break would start a line of its own (one
+        // a CI runner may read as a command); `allowed` and `line` are never printed, and may span lines (a key a rule
+        // matches across them, a file with CRLF line ends, a tab), so those three are the control characters they may
+        // hold.
+        const plain = (/** @type {string} */ v) => v.replace(/[\n\r\t]/g, ' ')
         // eslint-disable-next-line no-control-regex -- a control character is what this refuses
-        if ([c.file, c.rule, c.allowed.replaceAll('\n', ' '), c.line].some((v) => /[\u0000-\u001f\u007f]/.test(v))) {
+        if ([c.file, c.rule, plain(c.allowed), plain(c.line)].some((v) => /[\u0000-\u001f\u007f]/.test(v))) {
             problems.push(`${where}: a field holds a control character (a line break, a tab)`)
             continue
         }
@@ -175,7 +226,7 @@ export function readCases(text, name = CASES_FILE) {
             continue
         }
         if (c.line.split(VALUE_SLOT).length !== 2) {
-            problems.push(`${where}: \`line\` is one line holding \`${VALUE_SLOT}\` exactly once`)
+            problems.push(`${where}: \`line\` holds \`${VALUE_SLOT}\` exactly once`)
             continue
         }
         cases.push({ file: c.file, rule: c.rule, allowed: c.allowed, line: c.line })
@@ -298,8 +349,11 @@ export function anchoredLiteral(regex) {
         const char = /** @type {string} */ (body[i])
         if (char === '\\') {
             const next = body[i + 1]
-            // `\n` is a line break: a value a rule matches across lines (a private key's block) is still one literal
+            // `\n`, `\r` and `\t` are those characters: a value a rule matches across lines (a private key's block, a
+            // file with CRLF line ends) is still one literal
             if (next === 'n') literal += '\n'
+            else if (next === 'r') literal += '\r'
+            else if (next === 't') literal += '\t'
             else if (next === undefined || !METACHARACTERS.test(next)) return undefined
             else literal += next
             i++
@@ -471,10 +525,51 @@ export function runProbe({ gitleaks, config, workDir, cases, canary }) {
                     'so the history it is in fails the scan',
             )
         }
-        const near = scan({ gitleaks, config, dir, file: c.file, line: plant(c, nearMiss(c.allowed)) })
+        // The first near-miss the rule reports with no allowlist at all, which this config must then report too.
+        const bare = path.join(workDir, 'bare.toml')
+        writeFileSync(bare, '[extend]\nuseDefault = true\n')
+        const meets = nearMisses(c.allowed).find((candidate) =>
+            scan({ gitleaks, config: bare, dir, file: c.file, line: plant(c, candidate) }).some(
+                (f) => f.rule === c.rule,
+            ),
+        )
+        if (meets === undefined) {
+            problems.push(
+                `${nearMissProblem(c)}; no near-miss of it is reported even with no allowlist, so the case proves ` +
+                    `nothing: give its \`line\` the context ${c.rule} needs around a changed value`,
+            )
+            continue
+        }
+        const near = scan({ gitleaks, config, dir, file: c.file, line: plant(c, meets) })
         if (!near.some((f) => f.rule === c.rule)) problems.push(nearMissProblem(c))
     }
     return problems
+}
+
+/**
+ * The cases file as committed, scanned at its path: its cases hold allowlisted values and the lines around them, and a
+ * rule that matches across lines (`private-key`, from one key header to the next) can find a span between them that is
+ * none of the allowlisted values, which would fail the scan of the commit that adds the file. One line each; empty when
+ * nothing.
+ *
+ * @param {{ gitleaks: string, config: string, workDir: string, text: string | undefined }} options
+ * @returns {string[]}
+ */
+export function casesFileProblems({ gitleaks, config, workDir, text }) {
+    if (text === undefined) return []
+    const found = scan({
+        gitleaks,
+        config,
+        dir: path.join(workDir, 'cases-file'),
+        file: CASES_FILE,
+        line: text.trimEnd(),
+    })
+    return found.map(
+        (f) =>
+            `${CASES_FILE}: the file itself holds a ${f.rule} finding, which the scan of the commit that adds it would ` +
+            'report: give the case’s `allowed` or `line` as a list of strings, cut inside the text the rule matches ' +
+            '(for private-key, between `-----` and `BEGIN`)',
+    )
 }
 
 /**
@@ -493,7 +588,7 @@ export function controlProblems({ gitleaks, text, workDir, cases, canary }) {
         ? []
         : ['the check saw the canary in a config that skips every file']
     for (const c of cases) {
-        if (!seen.includes(nearMissProblem(c))) {
+        if (!seen.some((problem) => problem.startsWith(nearMissProblem(c)))) {
             problems.push(`${c.rule} in ${c.file}: the check saw no hole in a config that skips every file`)
         }
     }

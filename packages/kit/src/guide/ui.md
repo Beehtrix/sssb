@@ -37,7 +37,18 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   `ThemeProvider`, which merges it over SSSB's, and to `DemoShell` as `themeProvider`, since the static demo's shell
   renders the provider itself, with the signed-in person's tenant's theme): the `theme-contrast` check holds every theme the app renders (the
   deployment's and each seed tenant's, with your override, in the light scheme) to those minimums, and names the control
-  that falls short. Opt out of it only with a reason.
+  that falls short. Opt out of it only with a reason. Theme parts that are functions or class maps (a
+  `variantColorResolver`, a component's `vars` function, `classNames` from a CSS module) are not plain data, so they
+  cannot cross from the layout to the provider: on the server, a client glue of your own takes the theme the layout
+  computed and renders `ThemeProvider` with Mantine's `mergeThemeOverrides(theme, override)`; in the static demo, hand
+  the same object, defined once at module level, to `DemoShell` as `themeOverride`. Keep colors, shades and other data
+  in the seam's `themeOverride`, which the text colors are derived from; the `theme-contrast` check does not see
+  functions. The demo merges a component's `styles` function over SSSB's styles for it (a select's highlighted option
+  keeps its contrast); Mantine's merge replaces them, so on the server keep the `option` style a function drops.
+- Your own overlays in the static demo (a toast region, a floating help button) go in `DemoShell`'s `overlays`, one
+  node rendered inside its theme provider on every screen. Layers by z-index: Mantine's own at 100 to 400 (app, modal,
+  popover, overlay); the Simulator (pill, panel, coachmark) and the demo badge at 1000; a running tour at 1100 to 1300.
+  Keep yours below 1000, so the Simulator and a tour stay on top.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
 - The signed-in page frame (the header, a sidebar, whatever surrounds the page) is one component,
@@ -49,6 +60,16 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   route (`#/<page>`), passing it as `nav`. The name goes home without loading the page when the glue passes its router's push as `onHome`. A frame that leaves `AppHeader` out keeps `data-testid="active-tenant"` on the tenant's name. A page of yours under
   `(protected)` gets its twin in the demo through `DemoShell`'s `appRoute` (read the route with `matchHashRoute`, from
   `@sssb/kit/demo-static/hash-route`).
+- Entries of your own in SSSB's user menu (Settings, a page of your app's) and a touch size for the frame's controls go
+  in `FrameControlsProvider` (`@sssb/kit/components/frame-controls`), never in a person menu of your own: SSSB's menu
+  keeps its sign-out, which in real mode ends the session in the identity provider's client too. Wrap the frame in it
+  in both hosts, the protected layout's client glue around `AppFrame` and the static demo around `DemoShell`, with the
+  same node: `<FrameControlsProvider userMenuItems={<MenuItems hrefFor={…} />} size="touch">`. The entries are Mantine
+  `Menu.Item`s from a `'use client'` module of yours, shown before Sign out; a router-agnostic component taking
+  `hrefFor`, as the nav does, serves both hosts. The provider reaches the user menu the server builds in real mode
+  (`RealUserMenu`), whose props are written on the server, where the functions your entries take cannot be. `size: 'touch'` gives the user menu's trigger
+  and rows and the notification bell's button a 44 px hit area; `UserMenu`, `RealUserMenu` and `NotificationBell` also
+  take `items` and `size` as props, a prop winning over the provider.
 - SSSB's page screens (`SecurityScreen`, `ProfileScreen`, `OrgScreen`, `AuditListScreen`, `PersonalDataRequestsScreen`,
   `PersonalDataHeldNoticeScreen`) are whole pages by default, each with its own `main` and `h1`. A frame that brings its
   own `main` renders `ScreenLayout` (`@sssb/kit/components/screen-layout`) once, around the page, in
