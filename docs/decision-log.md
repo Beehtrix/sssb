@@ -17487,6 +17487,93 @@ to fail stopped the rest, and a session fixed one failure, ran `verify` again, a
 - **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
   that did not run, or a check that ends `SIGTERM`, as unknown, not passed.
 
+## The parallel e2e runner: one build, both projects at once, a world per worker (2026-12-18, `feat/e2e-shard-runner`)
+
+safeinsights/sssb#113 asked for a local runner that shards the showcase's e2e across production-build servers, each
+with its own port and world. safeinsights/sssb#99 had since given each Playwright worker exactly that inside one run
+(`E2E_BUILD=1 E2E_WORKERS=<n>`, `apps/showcase/tests/e2e/support/worlds.ts`), so what was left was the part one run
+cannot do: the `chromium` and `destructive` projects still ran one after the other (they shared world 0), and each
+`playwright test` built the app again.
+
+- **`pnpm test:e2e:parallel`** (`apps/showcase/scripts/e2e-parallel.ts`) builds once, starts a server of that build for
+  each world the two runs use, one after another, each answering before the next starts, and then runs the two projects
+  as two Playwright runs at the same time, three workers for `chromium` and four for `destructive` by default (all seven
+  worlds of the checkout's band; the destructive project is the long pole). It fails if either run fails, and stops
+  every server it started. World 0 (the app's port and `.data`) is never used, so a `pnpm dev` left running is left
+  alone, and a port in the band that something holds is named before the build.
+- **`E2E_FIRST_WORLD=<k>`** tells a run where its worlds start; past 0 the config starts no server, because the runner
+  has. That is what makes the runner start the servers itself rather than each Playwright run starting its own:
+  every `sssb serve-standalone` copies the build's static assets into the one standalone directory all of them serve
+  from, and two runs starting servers on their own could copy while the other's servers already answer requests. Each
+  run has its own `--output` directory under `test-results-parallel/` (`chromium/`, `destructive/`), beside the
+  servers' logs, out of the way of a plain run's `test-results/`; a lock there keeps one runner per checkout.
+- **Not a new `sssb` command**: the worlds are the showcase's (`worlds.ts`), and an adopter's app has none (the app
+  guide keeps its `workers` at 1). **Not in `pnpm verify`**: local `test:e2e` stays on `next dev`, where routes compile
+  as they are hit and a reused server stays warm, and `verify`'s e2e step also runs the starter. Making the showcase's
+  `test:e2e` this runner is a one-line change once a maintainer prefers it.
+- **The `serve-standalone.js` comment** the issue asked to make true already was: since #99 it names the showcase's
+  `worlds.ts`, a server per worker over one build, which the runner reuses unchanged.
+- **Measured locally** (a 10-core machine shared with other agent sessions, so the load average is given; each run
+  `/usr/bin/time`, the whole command):
+
+    | run                                                    | load at start          | wall clock | result                               |
+    | ------------------------------------------------------ | ---------------------- | ---------- | ------------------------------------ |
+    | `pnpm test:e2e:parallel`, 3 + 3 workers                | 4                      | 151 s      | green (1 flaky)                      |
+    | `pnpm --filter showcase test:e2e` (`next dev`, serial) | 44, rising to over 300 | 2,646 s    | 3 failed, 2 flaky                    |
+    | `pnpm test:e2e:parallel`, 3 + 4 workers                | 339                    | 588 s      | 1 failed, 5 flaky                    |
+    | `pnpm test:e2e:parallel`, 3 + 4 workers                | 245                    | 338 s      | green (3 flaky)                      |
+    | `pnpm test:e2e:parallel`, 3 + 4 workers, after review  | 285                    | 307 s      | green (4 flaky)                      |
+    | the same, after merging `int-p2-backlog`               | 58                     | 201 s      | 1 failed (`auth-flows`, search tool) |
+    | the same, again                                        | 40                     | 153 s      | green (no flaky)                     |
+    | `pnpm --filter showcase test:e2e` (`next dev`, serial) | 25                     | 641 s      | green                                |
+
+    The load is `uptime`'s, read just before each run. At the same heavy load the runner took 307 to 588 s against the
+    serial suite's 2,646 s. At low load it took 153 s (load 40, its build warm: 12 s, against 50 s on the run before it)
+    against the serial suite's 641 s (load 25), about four times faster; the issue's older figure of about 230 s for the
+    serial suite was not reproduced on this machine. The failures under
+    load (`simulator-snapshots`' presets, `simulator-webhooks`, the tours) failed the same way on the serial `next dev`
+    run, so they are load-sensitive tests, not a world crossing; the `a11y` and `audit-list` flakes were seen only in
+    parallel runs under load, and passed on retry. `auth-flows`' search-tool test failed on both attempts once, in the
+    first run after the merge, and passed alone and in the next full run: filed as safeinsights/sssb#894.
+
+## The Simulator's LLM tab reads the fake adapter, not the `llm` port (2026-12-18, `feat/llm-fixtures-tab`)
+
+safeinsights/sssb#116 asked for a tab naming the fixture that answered the assistant's last call, the other fixtures,
+and the re-record command, and proposed pairing it with an `llm` port surface for "list recorded conversations".
+
+- **No port surface.** The fixtures and the catch store exist only in the fake adapter, so the readers are
+  simulated-mode exports of `packages/kit/src/adapters/fake/llm.ts` beside `listCaughtLlmRequests`:
+  `listLlmFixtures`, `listRecentLlmRequests` and `llmRecordCommand`. A method on `LlmPort` would oblige the real
+  adapter, and an app's own adapter for the port (ADR-0015), to answer a question only replay can.
+- **What answered is written on the caught request.** After the lookup the adapter writes the caught file again with
+  `answer` (file, entry, request or default match, failure, the recorded turns) or the lookup's error, so the request
+  is still caught before a lookup that throws. The answer holds the fixture's turns, never the live tool results the
+  replay interleaves: the tab shows what the fixture says, and the catch store keeps no world data it did not already
+  hold. The tab reads only the newest 20 caught files, however many a long dev session leaves (it still lists their
+  names).
+- **Shown by data.** The kit's server host cannot read an app's `params.ports.llm`, so the tab shows when the app has
+  a fixture file or a caught call, which the host asks on mount, on each expand, and on every expanded beat while
+  the tab is not shown. A tab wired only once data answers
+  would lose a remembered tab on every reload, so the panel takes `laterTabs`: ids kept across a reload before the
+  host wires them.
+- **The re-record command is the app's script or nothing.** The starter ships no `llm:record` (adopting-reference,
+  root scripts), so the tab names `pnpm llm:record` only where the app's `package.json` has it, and otherwise says the
+  showcase's recorder can be copied.
+- **Served on a hosted demo too.** There the `llm` route shows anyone the last 20 prompts, other visitors' questions
+  included, as the Mail tab and the audit trail already show the shared world's mail and actions: a hosted demo is one
+  world everyone drives, holding no real person's data. The recorded error names the fixture file relative to the app, never the
+  server's own path.
+- **A hand-edited fixture never breaks the panel.** The answer and the listing carry only well-formed turns (a string
+  `content` becomes a text block, anything else unknown is dropped), one odd entry costs only its own file's listing,
+  and a failed second write is swallowed: what answered is for the Simulator, never part of the call.
+- **A reset can race the second write, and that is accepted.** The second write checks the file is still there and
+  then renames a new one over it, so a reset or a restore that lands in the few milliseconds between can leave that
+  one call in the world it emptied. It is a call the person just made, in a development tool; locking the catch store
+  against resets would cost more than the stray row.
+- **No static demo twin** (the issue's other option). Its assistant replays the fixtures the app imports into its own
+  bundle (`@sssb/kit/demo-static/assistant-replay`): there is no catch store or fixture directory to read, and no
+  command to run from a browser. `docs/development-approach.md` says so.
+
 ## The inbound webhook verifiers share one replay store, a framework table (2026-12-18, `feat/webhook-replay-store`)
 
 safeinsights/sssb#205: Mailgun's token guard and the Standard Webhooks claim kept their memory in the process, and a
@@ -17799,3 +17886,20 @@ workaround, an `await import()` and `NotifyDeps` built by hand, was in a kit com
   Rejected: publishing a ready-made notifier for the harness, a new public subpath for a runner SSSB does not drive.
 - **Changeset:** Kind `seam` (the context's contract grows), Action `optional`, a `patch` naming `@sssb/create` too for
   the plugin's `/sssb:new-job`.
+## The starter's own tests are load-safe, and the conformance suite takes `timeoutMs` (2026-12-18, `fix/starter-load-safe-tests`)
+
+safeinsights/sssb#852. Three of the generated app's own tests failed on a loaded machine and looked like the adopter's
+bug: an e2e press on the user menu before hydration, a tick test whose deadline a cold database wake spent, and the
+conformance suite's RLS proof check at a fixed 30 s.
+
+- **`openUserMenu` lives in each app's `tests/page-frame.ts`, not in `@sssb/kit/testing/e2e`.** That entry is built to
+  import nothing (Playwright included), and a helper without `expect().toPass()` would reimplement its retry. It presses
+  only while the trigger's `aria-expanded` is not `true` (Mantine's target toggles, so a press on an opening menu closes
+  it), scopes the menu to the user menu's own item, and takes the test's own time limit.
+- **`conformanceSuite({ timeoutMs })` raises only the checks that set their own timeout.** Passing a timeout to every
+  check's `it` would replace the app's Vitest `testTimeout`, lowering it where the app set it higher; the rest of the
+  checks already follow that setting. Refused unless finite, above zero and at most 2^31 - 1 ms (a longer timer fires at
+  once). Rejected: an environment variable, which the kit's sources may not read and which hides the setting from the
+  app's own file. The RLS proof check's own timeout is 60 s, up from 30.
+- **The tick test wakes the simulated database in `beforeAll`**, so the tick's wake is warm and its deadline is the
+  tick's own; the unreachable-database test keeps its own rejecting `ready`.

@@ -29,9 +29,14 @@ vi.mock('@sssb/kit/adapters/index', async () => {
 })
 
 const tmp = makeTestTmpDir('app-cron-route-')
-beforeAll(() => {
+// The simulated database is woken here, before any tick: a tick counts its first wake against its own deadline, and
+// on a loaded machine a cold wake (migrations, the seed) can take most of it, so the tick answered 503 for want of time
+// and the test failed for a reason that was not the route's.
+beforeAll(async () => {
     process.env['APP_DATA_DIR'] = tmp
-})
+    const { fakeDb } = await import('@sssb/kit/adapters/fake/db')
+    await fakeDb.ready()
+}, 120_000)
 afterAll(() => {
     delete process.env['APP_DATA_DIR']
 })
