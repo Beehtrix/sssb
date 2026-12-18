@@ -7,11 +7,11 @@ import type { AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import {
-    askAppPeopleDirectoryRule,
     DECLINED_TTL_MS,
     FAILED_KEY_MS,
     FAILED_PROCESS_MS,
     noDirectory,
+    peopleDirectoryOf,
     type PeopleDirectoryStrategy,
     type SeenSession,
     SIGHTING_TTL_MS,
@@ -210,9 +210,22 @@ describe('a rule on the server-only seam (safeinsights/sssb#558)', () => {
         // What a deployment parameter holds: the user ids of the admins it configures. The abilities seam, which the
         // browser bundles, cannot read it; the server-only seam can.
         const configuredAdmins: readonly string[] = ['fixture-crew']
-        // Built before the seam's rule is there, as the registry builds it while a seam importing the registry still
-        // loads: the rule is looked up when a person is asked about, not when the strategy is built.
-        const strategy = fixed(askAppPeopleDirectoryRule)
+        // The deployment's strategy, built before the seam's rule is there, as the registry builds it while it loads:
+        // the rule is looked up when a person is asked about, not when the strategy is built.
+        const env = {
+            AUTH_TENANCY: 'single',
+            AUTH_TENANT_SLUG: 'harbor',
+            AUTH_ORG_SOURCE: 'fixed',
+            AUTH_HOME_ORG_SLUG: 'depot',
+        }
+        Object.assign(process.env, env)
+        let strategy: PeopleDirectoryStrategy
+        try {
+            // A handle of its own, so the strategy is built here and not taken from another test's.
+            strategy = peopleDirectoryOf({ ...db })
+        } finally {
+            for (const key of Object.keys(env)) delete process.env[key]
+        }
         serverSeam.rule = ((person) => configuredAdmins.includes(person.userId)) satisfies PeopleDirectoryRule
         await strategy.seen!({ user: { ...PERSON, role: 'none' }, org: null })
         await strategy.seen!({ user: { ...PERSON, id: 'fixture-other', role: 'none' }, org: null })

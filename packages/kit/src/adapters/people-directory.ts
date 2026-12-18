@@ -1,5 +1,4 @@
 import * as abilitiesSeam from '@sssb/app-config/abilities'
-import * as serverSeam from '@sssb/app-config/server'
 import { createHmac, randomBytes } from 'node:crypto'
 import type {
     DirectoryEntry,
@@ -109,15 +108,30 @@ function ruleOf(seam: unknown): PeopleDirectoryRule | undefined {
 }
 
 /**
+ * The server-only seam, loaded the first time a rule is asked for, never while this module loads: a server seam may
+ * import the registry (./index.ts, for `isSimulated` or `db`), which builds the strategy as it loads, so a static
+ * import here would close a cycle that throws whichever of the two modules loads first. Loaded once; a load that fails
+ * is tried again next time.
+ */
+let serverSeamLoad: Promise<unknown> | undefined
+function serverSeam(): Promise<unknown> {
+    serverSeamLoad ??= import('@sssb/app-config/server').catch((error: unknown) => {
+        serverSeamLoad = undefined
+        throw error
+    })
+    return serverSeamLoad
+}
+
+/**
  * The app's `peopleDirectoryRecords` (`PeopleDirectoryRule`), looked up rather than imported by name because it is
  * optional, as `secondFactorRequiredFor` is (./second-factor-rule.ts), in two seam modules: the server-only one
  * (`@sssb/app-config/server`), which may read the deployment's parameters, and the abilities one, which the browser
- * bundles too (safeinsights/sssb#558). Only a function counts. With both, the person is recorded when either answers
- * `true`, the server's asked first; a throw from either is the rule's throw, and asks nothing more.
+ * bundles too (safeinsights/sssb#558). Only a function counts, and one function exported from both is asked once.
+ * With both, the person is recorded when either answers `true`, the server's asked first; a throw from either is the
+ * rule's throw, and asks nothing more. A server seam that fails to load throws the same way.
  */
-export function appPeopleDirectoryRule(): PeopleDirectoryRule | undefined {
-    // One function exported from both (a re-export) is asked once.
-    const rules = [...new Set([ruleOf(serverSeam), ruleOf(abilitiesSeam)])].filter(
+export async function appPeopleDirectoryRule(): Promise<PeopleDirectoryRule | undefined> {
+    const rules = [...new Set([ruleOf(await serverSeam()), ruleOf(abilitiesSeam)])].filter(
         (rule): rule is PeopleDirectoryRule => rule !== undefined,
     )
     if (rules.length <= 1) return rules[0]
@@ -128,13 +142,11 @@ export function appPeopleDirectoryRule(): PeopleDirectoryRule | undefined {
 }
 
 /**
- * The app's rule, looked up each time it is asked rather than when the strategy is built: the registry
- * (./index.ts) builds the strategy while it loads, and a server-only seam that imports the registry (for `isSimulated`
- * or `db`) is then still loading itself, so a lookup at that moment would find no rule, or throw, for the life of the
- * process.
+ * The app's rule as the deployment's strategy asks it: looked up each time a person is asked about, never when the
+ * strategy is built, which the registry does while it loads ({@link serverSeam}).
  */
-export const askAppPeopleDirectoryRule: PeopleDirectoryRule = (person, ctx) => {
-    const rule = appPeopleDirectoryRule()
+export const askAppPeopleDirectoryRule: PeopleDirectoryRule = async (person, ctx) => {
+    const rule = await appPeopleDirectoryRule()
     return rule === undefined ? undefined : rule(person, ctx)
 }
 

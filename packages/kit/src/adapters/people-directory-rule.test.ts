@@ -31,20 +31,20 @@ const CTX = { db: {} as DbPort }
 describe("the app's people-directory rule", () => {
     it('is none when neither seam exports one, or one exports something that is not a function', async () => {
         const { appPeopleDirectoryRule } = await import('./people-directory')
-        expect(appPeopleDirectoryRule()).toBeUndefined()
+        expect(await appPeopleDirectoryRule()).toBeUndefined()
         seam.rule = true
         seam.server = 'yes'
-        expect(appPeopleDirectoryRule()).toBeUndefined()
+        expect(await appPeopleDirectoryRule()).toBeUndefined()
     })
 
     it('is the function a seam exports, when only one does', async () => {
         const { appPeopleDirectoryRule } = await import('./people-directory')
         const rule = () => true
         seam.rule = rule
-        expect(appPeopleDirectoryRule()).toBe(rule)
+        expect(await appPeopleDirectoryRule()).toBe(rule)
         seam.rule = undefined
         seam.server = rule
-        expect(appPeopleDirectoryRule()).toBe(rule)
+        expect(await appPeopleDirectoryRule()).toBe(rule)
     })
 
     it('with both, admits whom either admits with `true`, asking the server-only seam first', async () => {
@@ -60,7 +60,7 @@ describe("the app's people-directory rule", () => {
         }
         seam.server = server
         seam.rule = abilities
-        const rule = appPeopleDirectoryRule()!
+        const rule = (await appPeopleDirectoryRule())!
         expect(await rule({ ...PERSON, userId: 'fixture-admin' }, CTX)).toBe(true)
         expect(asked).toEqual(['server'])
         expect(await rule(PERSON, CTX)).toBe(true)
@@ -77,7 +77,7 @@ describe("the app's people-directory rule", () => {
         }
         seam.server = rule
         seam.rule = rule
-        expect(await appPeopleDirectoryRule()!(PERSON, CTX)).toBe(false)
+        expect(await (await appPeopleDirectoryRule())!(PERSON, CTX)).toBe(false)
         expect(asked).toBe(1)
     })
 
@@ -85,7 +85,7 @@ describe("the app's people-directory rule", () => {
         const { appPeopleDirectoryRule } = await import('./people-directory')
         seam.server = () => 'yes' as unknown as boolean
         seam.rule = () => 1 as unknown as boolean
-        expect(await appPeopleDirectoryRule()!(PERSON, CTX)).toBeUndefined()
+        expect(await (await appPeopleDirectoryRule())!(PERSON, CTX)).toBeUndefined()
     })
 
     it('with both, a throw from either is the rule’s throw', async () => {
@@ -94,11 +94,11 @@ describe("the app's people-directory rule", () => {
             throw new Error('the deployment’s list is unreadable')
         }
         seam.rule = () => true
-        await expect(appPeopleDirectoryRule()!(PERSON, CTX)).rejects.toThrow(/unreadable/)
+        await expect((await appPeopleDirectoryRule())!(PERSON, CTX)).rejects.toThrow(/unreadable/)
         seam.server = () => false
         seam.rule = () => {
             throw new Error('the app’s own table is unreadable')
         }
-        await expect(appPeopleDirectoryRule()!(PERSON, CTX)).rejects.toThrow(/own table/)
+        await expect((await appPeopleDirectoryRule())!(PERSON, CTX)).rejects.toThrow(/own table/)
     })
 })
