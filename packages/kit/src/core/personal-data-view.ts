@@ -88,3 +88,22 @@ export interface PersonalDataAcceptanceHit {
 /** The codes an operator or team admin may pause with: short, a-z 0-9 and `.`, `_`, `-`, as the service takes them. */
 export const PERSONAL_DATA_PAUSE_REASONS = ['handover', 'legal-hold', 'dispute', 'other'] as const
 export type PersonalDataPauseReason = (typeof PERSONAL_DATA_PAUSE_REASONS)[number]
+
+/**
+ * Why an operator erases a person the identity provider does not hold (safeinsights/sssb#400), recorded on the request's
+ * `-requested` event: someone invited who never signed up, an outside sender of inbound mail, or another reason. Codes,
+ * as the service takes them, never free text. An account deleted at the provider directly is not among them: an erasure
+ * by address leaves everything keyed by the account's id, so that case waits for an erasure by the old id
+ * (safeinsights/sssb#804).
+ */
+export const PERSONAL_DATA_NO_ACCOUNT_REASONS = ['invitee', 'inbound-sender', 'other'] as const
+export type PersonalDataNoAccountReason = (typeof PERSONAL_DATA_NO_ACCOUNT_REASONS)[number]
+
+/**
+ * Whether `value` is an address an erasure without an account can be opened by: one `@` with something either side, no
+ * white space, at most 254 characters, as the service checks it after trimming and lower-casing. The operators' route
+ * answers 400 to anything else.
+ */
+export function isErasableAddress(value: string): boolean {
+    return value.length > 0 && value.length <= 254 && /^[^\s@]+@[^\s@]+$/.test(value)
+}

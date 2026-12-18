@@ -48,8 +48,9 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   package the source needs, goes in the manifest — pack and consume checks the tarball. A package the app must
   share one copy of is a peer: `react`, `next`, `next-intl`, `@mantine/core`, `kysely` (the app's migrations get
   the framework's `Kysely`), the compiler and the global types an adopter's program shares (`typescript`,
-  `@types/react`, `@types/node`), `vitest`, optional, for the shipped tests, and `embedded-postgres`, optional, for the
-  contract runner's local server; anything else, `@types/pg`
+  `@types/react`, `@types/node`), `vitest`, optional, for the shipped tests, `embedded-postgres`, optional, for the
+  contract runner's local server, and `@electric-sql/pglite`, the simulated world's engine, over a range of its majors
+  the app picks from (`kit-pglite-0.5`, a Vitest project of its own, keeps the range's floor tested); anything else, `@types/pg`
   included, is a dependency (`docs/decision-log.md`, "Package hygiene").
 - **The kit's OWN tests run against its own app seam, never an app's** — `packages/kit/test-fixture`
   (outside `packages/kit/src` because that tree is what `@sssb/kit/*` resolves to and what ships; the
@@ -64,7 +65,7 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   neither app's: **never reach for an app's slugs, tables or job kinds in a `packages/kit` test** —
   that regression is what the odd vocabulary exists to make obvious, and it is what used to leave
   deleting the showcase with a red gate.
-- **`@sssb/kit`'s public surface is `packages/kit/package.json`'s `exports` map** — 197 published subpaths
+- **`@sssb/kit`'s public surface is `packages/kit/package.json`'s `exports` map** — 198 published subpaths
   (its `exports` keys minus `.` and `./package.json`; count it, never remember it). Lint-enforced
   (`sssb/public-surface`, which reads that map, so the map is the only list). Adding a module does NOT
   publish it; add the `exports` line deliberately, and never widen the map to silence the rule.

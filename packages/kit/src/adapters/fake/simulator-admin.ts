@@ -7,6 +7,7 @@ import { ForbiddenError, NotFoundError } from '../../ports/errors'
 import { writeFileAtomicSync, writeJsonAtomicSync } from './atomic-write'
 import { dataDir } from './data-dir'
 import { closeFakeDb } from './db'
+import { assertSnapshotEngine } from './pglite-dialect'
 import { forgetSightings } from '../people-directory'
 import { ERASURE_LOG_KEY_FILE } from './erasure-log-key'
 
@@ -256,7 +257,8 @@ export async function deleteSnapshot(name: string): Promise<void> {
     })
 }
 
-/** Restores a named snapshot: validates it exists, closes pglite, wipes LIVE_DIRS (preserving the
+/** Restores a named snapshot: validates it exists, refuses one whose database the installed pglite cannot open
+ *  (`assertSnapshotEngine`, ./pglite-dialect.ts), closes pglite, wipes LIVE_DIRS (preserving the
  *  dev-secret and the erasure log's key like reset does, and the erasure log itself and the fake provider's
  *  erasure overlay and invitations, which a restore of a database never touches), then copies each saved directory
  *  back. */
@@ -265,6 +267,8 @@ export async function restoreSnapshot(name: string): Promise<void> {
     return serialize(async () => {
         const src = snapshotPath(name)
         if (!existsSync(src)) throw new NotFoundError(`unknown snapshot: ${name}`)
+        // Before anything is wiped: a snapshot another PostgreSQL major wrote would leave no world that opens.
+        await assertSnapshotEngine(path.join(/*turbopackIgnore: true*/ src, 'pglite'))
 
         await closeFakeDb()
         wipeLiveDirsPreservingDevSecret({ restoring: true })

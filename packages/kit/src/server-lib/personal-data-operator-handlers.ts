@@ -1,6 +1,8 @@
 import { auth, db, erasureLog } from '../adapters/index'
 import { authorize, canInActiveOrg } from '../authz/authorize'
 import {
+    isErasableAddress,
+    PERSONAL_DATA_NO_ACCOUNT_REASONS,
     PERSONAL_DATA_PAUSE_REASONS,
     type PersonalDataAcceptanceHit,
     type PersonalDataHeldNotice,
@@ -18,6 +20,7 @@ import { findErasedPseudonyms, pauseRequest } from './personal-data'
 import {
     askForCopy,
     askForErasure,
+    askForErasureWithoutAccount,
     moveErasure,
     personalDataDeps,
     requireScope,
@@ -280,6 +283,37 @@ export async function eraseForPersonPOST(request: Request): Promise<Response> {
         authorize(user, scope.orgId, 'approve', { type: 'PersonalDataRequest', orgId: scope.orgId })
         authorize(user, scope.orgId, 'erase', { type: 'User', ownerId: userId })
         return askForErasure(user, scope, { by: 'operator', subjectUserId: userId })
+    })
+}
+
+/**
+ * An operator erases a person the identity provider does not hold (mount as `POST` at
+ * `src/app/api/personal-data/people/erase-without-account/route.ts`, safeinsights/sssb#400): an invitee who never signed
+ * up, an outside sender of inbound mail. Not an account deleted at the provider directly: what its id keys would stay
+ * (safeinsights/sssb#804). The body names the person's address
+ * (`email`) and a reason from `PERSONAL_DATA_NO_ACCOUNT_REASONS`; anything else is 400. The operators' act alone
+ * (`approve` on a request, `manageAll`'s), asked before the body is read, so anyone else hears 403 whatever it names. 409
+ * where the provider holds the person or another person's open erasure holds the address (`conflict`: erase them by
+ * their account), or two accounts share the address (`ambiguous`). Whether the address is the requester's is for the
+ * operator to establish first, outside the app.
+ */
+export async function eraseWithoutAccountPOST(request: Request): Promise<Response> {
+    return withPortErrors(request, async () => {
+        const wrong = refuseOtherMethod(request, 'POST')
+        if (wrong) return wrong
+        const user = await auth.requireUser()
+        const scope = await requireScope(user)
+        authorize(user, scope.orgId, 'approve', { type: 'PersonalDataRequest', orgId: scope.orgId })
+        const { email, reason } = await readJsonObject(request)
+        if (
+            typeof email !== 'string' ||
+            !isErasableAddress(email.trim().toLowerCase()) ||
+            typeof reason !== 'string' ||
+            !(PERSONAL_DATA_NO_ACCOUNT_REASONS as readonly string[]).includes(reason)
+        ) {
+            return invalidPayload()
+        }
+        return askForErasureWithoutAccount(user, scope, { emails: [email], reason })
     })
 }
 

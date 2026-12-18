@@ -120,3 +120,27 @@ describe('static preset replay', () => {
         expect(noticeTexts(world).some((text) => text.startsWith("Preset couldn't load"))).toBe(true)
     })
 })
+
+describe('static inbound compose', () => {
+    it("files mail only in the tenant the address names: another tenant's name for the team reaches nothing", async () => {
+        const world = await renderWorld({ inboundHandlers: { support: handled } })
+        const compose = (tenantSlug: string) =>
+            act(() =>
+                world.current.composeInbound({
+                    from: 'bo.deckhand@example.test',
+                    tenantSlug,
+                    orgSlug: 'depot',
+                    handler: 'support',
+                    subject: `to ${tenantSlug}`,
+                    body: 'hello',
+                }),
+            )
+
+        await compose('lakeside')
+        expect(world.current.inbound).toEqual([])
+        await compose('harbor')
+        expect(world.current.inbound.map((row) => [row.tenantSlug, row.orgSlug, row.status])).toEqual([
+            ['harbor', 'depot', 'handled'],
+        ])
+    })
+})

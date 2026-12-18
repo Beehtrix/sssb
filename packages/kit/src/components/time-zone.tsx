@@ -184,7 +184,7 @@ export function OrgTimeZoneCard({
                     </Text>
                 ) : null}
                 {state === 'saved' ? (
-                    <Text c="green.8" size="sm" data-testid="org-time-zone-saved">
+                    <Text c="green" size="sm" data-testid="org-time-zone-saved">
                         {t('saved')}
                     </Text>
                 ) : null}

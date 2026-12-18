@@ -1,7 +1,15 @@
-import { createTheme, darken, DEFAULT_THEME, type MantineColorsTuple, type MantineThemeOverride } from '@mantine/core'
+import {
+    createTheme,
+    darken,
+    DEFAULT_THEME,
+    mergeMantineTheme,
+    type MantineColorsTuple,
+    type MantineThemeOverride,
+} from '@mantine/core'
 import { findTenant, tenants } from '@sssb/app-config/seed'
 import { parseThemeTokens } from './core/theme-tokens'
-import { seamThemeTokens } from './seam-theme-tokens'
+import { seamThemeOverride, seamThemeTokens } from './seam-theme-tokens'
+import { deriveThemeText } from './theme-text'
 
 /**
  * Per-tenant theming seam (ADR-0005). A tenant's theme comes from its seed record, then the deployment's tokens
@@ -61,16 +69,19 @@ const PRIMARY_FILLED_OPTIONS: Readonly<Record<string, readonly string[]>> = {
  * tenant's own seed value; the deployment's (`themeTokens`, the identity seam's optional export of
  * `params.ui.theme`); for a tenant with no seed record, or none, the first seeded tenant's; SSSB's default.
  *
- * The rest is SSSB's, and keeps text on a filled control at WCAG AA's 4.5:1, at rest and on hover, in the primary
- * colour and in any of Mantine's colours named on the control without a shade: a filled button, badge or action icon,
- * Mantine's contrast colour (a checkbox's mark, a stepper's), and a select's highlighted option
- * (safeinsights/sssb#458). The theme is plain data, so a server layout can hand it to `MantineProvider`.
+ * The rest is SSSB's, and keeps text at WCAG AA's 4.5:1 in the light scheme, in the primary colour and in any of
+ * Mantine's colours named without a shade: on a filled control at rest and on hover (a filled button, badge or action
+ * icon, Mantine's contrast colour on a checkbox's mark or a stepper's, a select's highlighted option;
+ * safeinsights/sssb#458), and as a link or an outline, light or subtle control's text, from the colours it writes as
+ * `other.sssbText` (#787), which `ThemeProvider` (`@sssb/kit/components/theme-provider`) applies. Last, the identity
+ * seam's optional `themeOverride` is merged over all of it, its own `primaryColor` beating a tenant's, before the text
+ * colours are derived. The theme is plain data, so a server layout can hand it to the client provider.
  */
 export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
     const deployment = parseThemeTokens(seamThemeTokens())
     const own = tenantSlug === undefined ? undefined : findTenant(tenantSlug)
     const standIn = own ? undefined : tenants[0]
-    return createTheme({
+    const sssb = createTheme({
         primaryColor: own?.themePrimaryColor ?? deployment.primaryColor ?? standIn?.themePrimaryColor ?? 'indigo',
         // White on Mantine's default shade 6 fails AA for all but dark and violet; at 8 it fails six (cyan, teal,
         // green, lime, yellow, orange), which the settings below fix.
@@ -89,4 +100,37 @@ export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
         // broken seam.
         defaultRadius: own?.themeRadius ?? deployment.radius ?? standIn?.themeRadius ?? 'md',
     })
+    const theme = mergeOverride(sssb, (seamThemeOverride() ?? {}) as MantineThemeOverride)
+    return mergeOverride(theme, { other: { sssbText: themeTextFor(theme) } })
+}
+
+/**
+ * The text colours the provider writes for `theme` (`./theme-text.ts`): the app's own, if its override sets
+ * `other.sssbText`, else those its palette, filled shade and white need for 4.5:1, and 7:1 for more contrast.
+ */
+function themeTextFor(theme: MantineThemeOverride): unknown {
+    const own = (theme.other as { sssbText?: unknown } | undefined)?.sssbText
+    if (own !== undefined) return own
+    // The theme Mantine builds from it, so an override's partial `primaryShade` or `white` reads as Mantine reads it.
+    const built = mergeMantineTheme(DEFAULT_THEME, theme)
+    const shade = typeof built.primaryShade === 'number' ? built.primaryShade : built.primaryShade.light
+    return deriveThemeText(built.colors as Record<string, readonly string[]>, shade, built.white)
+}
+
+/**
+ * `override` merged over `base` as Mantine merges theme overrides: plain objects key by key, anything else (an array, a
+ * palette, a string) replaced. Written here because Mantine's own `mergeThemeOverrides` and `getPrimaryShade` are
+ * client modules (`"use client"`), which a server layout, where `getTenantTheme` runs, cannot call.
+ */
+function mergeOverride(base: MantineThemeOverride, override: MantineThemeOverride): MantineThemeOverride {
+    const isPlain = (value: unknown): value is Record<string, unknown> =>
+        typeof value === 'object' && value !== null && !Array.isArray(value)
+    const merge = (into: Record<string, unknown>, from: Record<string, unknown>): Record<string, unknown> => {
+        const out: Record<string, unknown> = { ...into }
+        for (const [key, value] of Object.entries(from)) {
+            out[key] = isPlain(value) && isPlain(out[key]) ? merge(out[key], value) : value
+        }
+        return out
+    }
+    return merge(base as Record<string, unknown>, override as Record<string, unknown>) as MantineThemeOverride
 }

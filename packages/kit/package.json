@@ -96,6 +96,7 @@
         "./components/profile-screen": "./src/components/profile-screen.tsx",
         "./components/screen-layout": "./src/components/screen-layout.tsx",
         "./components/team-actions": "./src/components/team-actions.ts",
+        "./components/theme-provider": "./src/components/theme-provider.tsx",
         "./components/time-zone": "./src/components/time-zone.tsx",
         "./components/webhook-endpoints-card": "./src/components/webhook-endpoints-card.tsx",
         "./core/abilities": "./src/core/abilities.ts",
@@ -227,7 +228,6 @@
         "@aws-sdk/s3-presigned-post": "^3.1179.0",
         "@aws-sdk/s3-request-presigner": "^3.1179.0",
         "@clerk/nextjs": "^7.10.10",
-        "@electric-sql/pglite": "^0.5.11",
         "@formatjs/icu-messageformat-parser": "^3.5.23",
         "@mantine/form": "^9.8.2",
         "@react-email/components": "^1.0.12",
@@ -244,6 +244,7 @@
         "valibot": "^1.5.0"
     },
     "peerDependencies": {
+        "@electric-sql/pglite": "^0.5.11 || ^0.6.0",
         "@mantine/core": "^9.7.3",
         "@types/node": "^26.6.5",
         "@types/react": "~19.3.0",
@@ -267,6 +268,7 @@
         }
     },
     "devDependencies": {
+        "@electric-sql/pglite": "^0.6.3",
         "embedded-postgres": "18.4.0-beta.17",
         "esbuild": "^0.28.2",
         "typescript": "~6.0.3",

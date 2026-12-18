@@ -1,3 +1,5 @@
+import { isJobBuild } from '../../service-auth/job-completion'
+
 /**
  * Not imported from ../../server-lib/erasure-log: the real ports must not reach the server's libraries (the `dev:real`
  * preflight bundles this module as CommonJS; index.test.ts holds that). Same rule and message as its
@@ -62,7 +64,9 @@ export function realErasureLogKey(env: NodeJS.ProcessEnv = process.env): () => P
         if (!arn) {
             return Promise.reject(
                 new Error(
-                    'SSSB erasure log: neither ERASURE_LOG_KEY nor ERASURE_LOG_KEY_SECRET_ARN is set (cutover row erasure-log-key)',
+                    isJobBuild(env)
+                        ? 'SSSB erasure log: a CodeBuild job build holds no erasure log key: the log is the server’s tick’s and routes’ alone, never a job handler’s (safeinsights/sssb#405)'
+                        : 'SSSB erasure log: neither ERASURE_LOG_KEY nor ERASURE_LOG_KEY_SECRET_ARN is set (cutover row erasure-log-key)',
                 ),
             )
         }

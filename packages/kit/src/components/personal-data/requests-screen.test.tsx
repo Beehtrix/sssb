@@ -85,9 +85,9 @@ async function mount(props: Partial<Props> = {}) {
                 input.dispatchEvent(new Event('input', { bubbles: true }))
             })
         },
-        async choose(label: string) {
+        async choose(label: string, select = 'personal-data-pause-reason') {
             await act(async () => {
-                get('personal-data-pause-reason')!.click()
+                get(select)!.click()
             })
             const option = [...container.querySelectorAll<HTMLElement>('[role="option"]')].find(
                 (o) => o.textContent === label,
@@ -114,6 +114,69 @@ describe('PersonalDataRequestsScreen: find a person', () => {
     it('says when no one has the address', async () => {
         const screen = await mount({ found: 'not-found' })
         expect(screen.get('personal-data-find-none')!.textContent).toBe(enFramework.personalDataRequests.findNotFound)
+    })
+
+    // A person the identity provider does not hold (safeinsights/sssb#400): offered only where the glue passes the call.
+    it('offers to erase what the searched address holds, with a reason and a second click', async () => {
+        const onRequestEraseWithoutAccount = vi.fn<(email: string, reason: string) => Promise<void>>(() =>
+            Promise.resolve(),
+        )
+        const screen = await mount({ found: 'not-found', onRequestEraseWithoutAccount })
+        expect(screen.get('personal-data-find-no-account')).toBeNull()
+        await screen.type('personal-data-find-input', ' outside@example.test ')
+        await screen.click('personal-data-find-submit')
+        // Edited after the search: the address searched is what is erased.
+        await screen.type('personal-data-find-input', 'someone.else@example.test')
+        const erase = screen.get<HTMLButtonElement>('personal-data-find-no-account-erase')!
+        expect(erase.disabled, 'no reason chosen yet').toBe(true)
+        expect(erase.textContent, 'it names the address it erases').toContain('outside@example.test')
+        await screen.choose(
+            enFramework.personalDataRequests.noAccountReasons['inbound-sender'],
+            'personal-data-find-no-account-reason',
+        )
+        await screen.click('personal-data-find-no-account-erase')
+        expect(onRequestEraseWithoutAccount).not.toHaveBeenCalled()
+        await screen.click('personal-data-find-no-account-confirm')
+        expect(onRequestEraseWithoutAccount).toHaveBeenCalledWith('outside@example.test', 'inbound-sender')
+    })
+
+    it('offers no earlier address while a new search is unanswered, nor after one that failed', async () => {
+        const onRequestEraseWithoutAccount = vi.fn<(email: string, reason: string) => Promise<void>>(() =>
+            Promise.resolve(),
+        )
+        const screen = await mount({ found: 'not-found', onRequestEraseWithoutAccount })
+        await screen.type('personal-data-find-input', 'first@example.test')
+        await screen.click('personal-data-find-submit')
+        expect(screen.get('personal-data-find-no-account')).not.toBeNull()
+        screen.calls.onFind.mockRejectedValueOnce(new Error('409'))
+        await screen.type('personal-data-find-input', 'second@example.test')
+        await screen.click('personal-data-find-submit')
+        expect(screen.get('personal-data-find-no-account')).toBeNull()
+    })
+
+    it("asks for the reason again for each address searched: one address's reason is never another's", async () => {
+        const onRequestEraseWithoutAccount = vi.fn<(email: string, reason: string) => Promise<void>>(() =>
+            Promise.resolve(),
+        )
+        const screen = await mount({ found: 'not-found', onRequestEraseWithoutAccount })
+        await screen.type('personal-data-find-input', 'first@example.test')
+        await screen.click('personal-data-find-submit')
+        await screen.choose(
+            enFramework.personalDataRequests.noAccountReasons.invitee,
+            'personal-data-find-no-account-reason',
+        )
+        expect(screen.get<HTMLButtonElement>('personal-data-find-no-account-erase')!.disabled).toBe(false)
+        await screen.type('personal-data-find-input', 'second@example.test')
+        await screen.click('personal-data-find-submit')
+        expect(screen.get<HTMLButtonElement>('personal-data-find-no-account-erase')!.disabled).toBe(true)
+    })
+
+    it('offers nothing for an address nobody has where the glue does not pass the call', async () => {
+        const screen = await mount({ found: 'not-found' })
+        await screen.type('personal-data-find-input', 'outside@example.test')
+        await screen.click('personal-data-find-submit')
+        expect(screen.get('personal-data-find-none')).not.toBeNull()
+        expect(screen.get('personal-data-find-no-account')).toBeNull()
     })
 
     it('shows a found person and requests a copy for them', async () => {

@@ -6,7 +6,7 @@ import { insertDocket } from './dockets'
 
 /**
  * The fixture's ONE inbound-email handler, registered under the slug `support` — so the recipient
- * `<org-slug>+support@<domain>` opens a docket. `inbound-email/intake.test.ts` drives the framework
+ * `<tenant-slug>.<org-slug>+support@<domain>` opens a docket. `inbound-email/intake.test.ts` drives the framework
  * intake through it, which is why the slug is fixed rather than arbitrary.
  *
  * SENDER MATCHING + POSTURE (the same closed posture the template teaches): the sender's address is

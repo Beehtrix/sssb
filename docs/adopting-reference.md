@@ -373,8 +373,8 @@ migrations without one, or the apps' params carry different keys (each `apps/<ap
 `SssbApp` construct, which reads the same keys from every app).
 
 The generated root's scripts are `dev`, `tick` and `start` (your app, by `pnpm --filter <slug>`); `build`,
-`typecheck`, `test:e2e`, `check:e2e`, `check:fences` (`sssb check-fences` in each app, as SSSB's reusable workflow
-runs it) and the demo-static trio, fanned out over `apps/*` with `--fail-if-no-match`; `synth`, over
+`typecheck`, `test:e2e`, `check:e2e`, `check:fences` (`sssb check-fences` in each app, then
+`sssb check-fences --packages` over your own packages, as SSSB's reusable workflow runs them) and the demo-static trio, fanned out over `apps/*` with `--fail-if-no-match`; `synth`, over
 `apps/*/infra`; `lint`, `lint:fix`, `test:unit`, `test:coverage`, `test:contract`, `knip` and `jscpd`; `prepare`
 (husky, then `sssb launch-json`); `sssb:doctor`, which is `sssb doctor`: your root does not install `@sssb/kit`, so with no `--app` doctor starts from
 the workspace's first app (`sssb.apps`, else `apps/*`), and one run checks every app; and
@@ -488,9 +488,9 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 197 subpaths your app may
+lists the 198 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 177 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+other 182 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -548,6 +548,29 @@ your own, after the preset, adds your bans without replacing SSSB's. What can st
 that names a fence or no rule at all) is what `checkFences` from `@sssb/eslint-plugin/check-fences` reports: it
 compares your app's effective config with the preset's for every source file, and lints probe files through it.
 
+**A package of your own** (`packages/<name>`, which an app imports as `@acme/shared`) is on the app's module graph, so
+the generated root `eslint.config.mjs` gives every directory under `packages/` the package preset,
+`configs.package({ root: join(import.meta.dirname, 'packages/*') })`: the fences an app's `apps/<app>/src/` keeps, in every file
+of the package (its tests spared the db handle, `process.env` and the origin, as an app's are). It differs from an app in three ways. The whole package is fenced, since its
+`main` or `exports` may name any of its files, so a path out of it is refused (`sssb/no-unfenced-import`). It owns no
+real adapters: the vendor ban holds under its `packages/<name>/src/adapters/real/` too, so a shared package holds a port and its fakes,
+and the app's own adapter wraps the SDK. And it takes no `lint-exceptions.mjs`: what needs the raw db handle stays in an
+app. A package's own vendors go in its `package.json`'s `sssb.vendors`, as an app's do. `sssb check-fences --packages`,
+from the workspace root, holds every workspace package that is not an app or inside one (an app's `apps/<app>/infra/`, its seam)
+to the preset, through the config that lints it: a package elsewhere (`libs/*`) needs a `configs.package` entry of
+its own in the root config. SSSB's reusable workflow runs it in `lint-typecheck-unit`.
+
+What a package loads is judged where it lands. A path out of it, or into its own `dist/` or `coverage/`, is refused,
+and so is a name or an alias that lands anywhere in an app (its `apps/<app>/src/` too, whose carve-outs the package preset does not
+know), in the workspace root's own files, or in another package's `coverage/` or tool config. One that lands in another
+workspace package passes, since that package is held to the preset in its turn. A tool config at a package's root
+(`vitest.config.ts`) may read `process.env`, and no module of a package may load it. In a package, `@/` is what its
+tsconfig's `paths` make it, and is refused where they do not name it. An app that takes `@sssb/kit` and has an
+`apps/<app>/src/app-config` must be listed in the root's `sssb.apps`, or `--packages` fails, naming it. A workspace member that no fence
+should hold, a documentation site or a scripts package that no app imports, is named in the root `package.json` with
+its reason, `"sssb": { "unfencedPackages": { "<dir>": "a documentation site no app imports" } }`: `--packages`
+leaves it out, and `sssb/no-unfenced-import` refuses to load it from an app or a package.
+
 ## Building your product — everything registers through `apps/<app>/src/app-config/`
 
 The framework never imports your code directly; it imports the registration seam (`@sssb/app-config/*`), and
@@ -568,7 +591,7 @@ a lint fence enforces the direction. Each module there is the app-side half of o
 | `preset-operations.ts`                        | server halves of your own preset operation kinds (`/sssb:new-preset-operation`)                                     | `{}`                                                |
 | `tours.ts`                                    | scripted Simulator walkthroughs of your product                                                                     | `tours = []` (no Tours tab)                         |
 | `notifications.ts`, `webhooks.ts`, `audit.ts` | your event vocabularies                                                                                             | `[] as const` / `never`                             |
-| `inbound-email.ts`                            | your `<org>+<slug>@domain` email handlers                                                                           | `{}`                                                |
+| `inbound-email.ts`                            | your `<tenant>.<org>+<slug>@domain` email handlers                                                                  | `{}`                                                |
 | `assistant.ts`                                | your LLM tools + system prompt                                                                                      | omit the module and its route                       |
 | `messages.ts`                                 | your i18n namespaces + catalog loader (partitioned)                                                                 | (every app registers some)                          |
 | `identity.ts`                                 | `APP_SLUG`, re-exported from the app's app config; optionally `themeTokens` ("The deployment's theme")              | (every app registers it)                            |
@@ -822,7 +845,12 @@ the tenant for the transaction; each tenant table's policy compares the row's `t
       applies its own policies. A table of yours is held to that once a migration grants `app_user` access to it,
       whether or not you wrote proofs for it. A policy that isolates another way is named, with its reason, in
       `rlsPolicyExceptions` beside `appRlsProofs` (`RlsPolicyExceptions` from `@sssb/kit/db/rls-proofs`), and is then
-      held only to reading the setting: its proof is yours.
+      held only to reading the setting: its proof is yours. Every `SECURITY DEFINER` function or procedure `app_user`
+      may execute fails too, since it runs as its owner, past all of that, and so does one Postgres calls without
+      asking (under an aggregate, a type or an operator family) and an invoker function whose settings carry
+      `SET role`: revoke its EXECUTE from PUBLIC where that closes it, or name it, with its reason, in
+      `rlsDefinerExceptions` (`RlsDefinerExceptions`) and prove it. SSSB's own eraser passes, and one
+      `createPersonEraser` writes passes once `provePersonEraser` proves it.
     - **SSSB's proofs** show its own tables isolate, by reading and writing across two tenants.
     - **Your proofs** (`apps/<app>/src/app-config/db/rls-proofs.ts`, a section per table) are the only thing that shows
       your tables isolate. A table without one is covered, not proven.
@@ -1015,7 +1043,9 @@ runs.
   `withWebhookSecret(handler, { jobCompletion: true })` checks the token, and that the JSON body names its job
   (`jobId`, `tenantId`), and answers anything else with the opaque 401, `WEBHOOK_SECRET` itself included; SSSB's
   showcase route is `apps/showcase/src/app/api/webhooks/jobs/route.ts`. Remove `WEBHOOK_SECRET` from the build
-  project's environment: the build needs only its token.
+  project's environment: the build needs only its token. Its token is also what tells SSSB's registry that it is a job
+  build, which, with `JOBS_RUNNER` unset or `codebuild` (and so `JOBS_CODEBUILD_PROJECT` set) as on the server, boots
+  without `WEBHOOK_SECRET` and without the erasure log's key, the server's alone (safeinsights/sssb#405).
 - **A signed sender** that follows [Standard Webhooks](https://www.standardwebhooks.com) (Svix and the services that
   send through it sign this way): `withStandardWebhookSignature(handler, { secretEnv: 'PARTNER_WEBHOOK_SECRET' })`
   (`@sssb/kit/service-auth/standard-webhooks`). The variable holds the `whsec_…` secret the sender gives you (a key
@@ -1475,9 +1505,7 @@ multi-factor requirement complements `all`; it cannot scope, and on a shared ins
 
 A deployment sets its look in `apps/<app>/config/theme.ts`, which `apps/<app>/config/params.ts` holds as
 `params.ui.theme`: `primaryColor`, one of Mantine's own color names, and `radius`, `xs`, `sm`, `md`, `lg` or `xl`.
-These are the tokens `getTenantTheme` reads from a tenant; the shade and the text on a filled control stay SSSB's,
-which keep that text at WCAG AA's 4.5:1 in every color (white where white passes, black on green, lime, yellow and
-orange; cyan and teal fill one shade darker). The app renders them through the
+These are the tokens `getTenantTheme` reads from a tenant; the shade and the text colors stay SSSB's. The app renders them through the
 identity seam's `themeTokens`, an export of that same object (`apps/<app>/src/app-config/identity.ts`), in `pnpm
 dev` as in a deployment; `SssbApp` fails synth on a token or choice the app would throw on. They are built into the
 app: a change needs a new build. The conformance suite's `theme-tokens` check fails an app where the parameter and
@@ -1492,8 +1520,31 @@ Each token is taken from the first that has it:
 4. SSSB's default (`indigo`, `md`).
 
 So it holds under every org source, for any tenant with no value of its own. A tenant whose seed record sets a token
-keeps it whatever the deployment says. The color is not checked for contrast: SSSB puts white text on its shade 8,
-which is below WCAG AA's 4.5:1 for `cyan`, `teal`, `green`, `lime`, `yellow` and `orange` (safeinsights/sssb#458).
+keeps it whatever the deployment says; the conformance suite's `theme-tokens` check fails a seed token SSSB does not
+take, naming the tenant (safeinsights/sssb#466).
+
+**Contrast.** Whatever the color, SSSB's theme keeps text at WCAG AA's 4.5:1 (safeinsights/sssb#458, #787):
+
+- on a filled control, white where white passes and black otherwise (green, lime, yellow and orange), with cyan and
+  teal filled one shade darker, at rest and on hover;
+- as a link, `c="<color>"`, an input's error message, and an outline, light or subtle control, where Mantine's own
+  shade falls short, a darker one (`theme.other.sssbText`), which `ThemeProvider`
+  (`@sssb/kit/components/theme-provider`) writes over Mantine's CSS variables in the light scheme. A color written with
+  its shade (`c="green.8"`) takes none of it;
+- at 7:1 as text where the reader's system asks for more contrast (`prefers-contrast: more`), or the most any text
+  reaches on its background where that is less (Mantine's mid-gray hover for a light `dark` control, 5.46:1);
+- under forced colors, with an outline or border in a system color where Mantine shows a state by its fill alone (a
+  select's highlighted option, a segmented control's chosen segment, a switch).
+
+The layout and the static demo render `ThemeProvider` where an app would render Mantine's `MantineProvider`, and an
+app's own `cssVariablesResolver` is passed to it, which merges it over SSSB's; the `theme-provider` check fails a module
+of `src` that names Mantine's provider, and an app that imports SSSB's nowhere. The dark scheme is neither derived nor
+checked. An app changes the rest of the theme
+through the identity seam's optional `themeOverride` (`apps/<app>/src/app-config/identity.ts`), a Mantine theme override
+in plain data that `getTenantTheme` merges over SSSB's, then derives the text colors from the result unless the
+override sets its own `other.sssbText`. The `theme-contrast` check computes every pair above for the theme with no
+tenant and each seed tenant's, through Mantine's own variant resolver and CSS variables and SSSB's provider's, and fails
+the app naming each control below its minimum; SSSB's own test of its theme runs the same computation.
 
 ### The display time zone: `params.ui.timeZone`
 

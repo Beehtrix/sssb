@@ -1,7 +1,7 @@
 import '@mantine/core/styles.css'
 import '@/styles/index.css'
 
-import { ColorSchemeScript, MantineProvider, mantineHtmlProps } from '@mantine/core'
+import { ColorSchemeScript, mantineHtmlProps } from '@mantine/core'
 import { hasLocale, NextIntlClientProvider } from 'next-intl'
 import { setRequestLocale } from 'next-intl/server'
 import { notFound } from 'next/navigation'
@@ -10,6 +10,7 @@ import { auth, isDemoMode, isSimulated } from '@sssb/kit/adapters/index'
 import { DemoBadge } from '@sssb/kit/components/demo-badge'
 import { routing } from '@sssb/kit/i18n/routing'
 import { DisplayTimeZone } from '@sssb/kit/server-lib/display-time-zone'
+import { ThemeProvider } from '@sssb/kit/components/theme-provider'
 import { getTenantTheme } from '@sssb/kit/theme'
 
 // The auth provider's client runtime, in real mode only: SSSB's real sign-in and invite forms
@@ -61,12 +62,12 @@ export default async function LocaleLayout({
                 <NextIntlClientProvider>
                     {/* The display time zone: the person's, else the team's, else params.ui.timeZone's. */}
                     <DisplayTimeZone>
-                        <MantineProvider theme={theme}>
+                        <ThemeProvider theme={theme}>
                             <SimulatorChrome locale={locale}>
                                 <AuthProviders>{children}</AuthProviders>
                             </SimulatorChrome>
                             {isDemoMode ? <DemoBadge /> : null}
-                        </MantineProvider>
+                        </ThemeProvider>
                     </DisplayTimeZone>
                 </NextIntlClientProvider>
             </body>

@@ -1,13 +1,8 @@
 import * as Mantine from '@mantine/core'
 import {
     Autocomplete,
-    defaultCssVariablesResolver,
-    defaultVariantColorsResolver,
     DEFAULT_THEME,
-    getContrastColor,
-    luminance,
     MantineProvider,
-    mergeMantineTheme,
     MultiSelect,
     Select,
     TagsInput,
@@ -20,117 +15,137 @@ import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { THEME_PRIMARY_COLOR_CHOICES } from './core/theme-tokens'
+import { filledPairs, providerTheme, textPairs, themeContrastFailures } from './testing/conformance/theme-contrast'
 import { getTenantTheme } from './theme'
+import { AA_TEXT, contrastRatio } from './theme-text'
 
-// safeinsights/sssb#458: text on the filled controls below clears WCAG AA's 4.5:1 under SSSB's theme, for every primary
-// colour a tenant or a deployment may set. The colours are the ones Mantine renders: its own variant resolver and the
-// CSS variables its provider writes, resolved here to the values a browser would paint.
+// Text in SSSB's theme clears WCAG's minimums for every primary colour a tenant or a deployment may set: 4.5:1 on a
+// filled control (safeinsights/sssb#458) and as a link, an outline, light or subtle text (#787), and 7:1 as text where
+// the system asks for more contrast. The computation is the `theme-contrast` conformance check's, which every app runs
+// on its own themes: Mantine's variant resolver and the CSS variables its provider and SSSB's write, resolved to the
+// values a browser would paint.
 
-const deployment = vi.hoisted(() => ({ themeTokens: undefined as unknown }))
+const deployment = vi.hoisted(() => ({ themeTokens: undefined as unknown, themeOverride: undefined as unknown }))
 
 vi.mock('@sssb/app-config/identity', () => ({
     get themeTokens() {
         return deployment.themeTokens
     },
+    get themeOverride() {
+        return deployment.themeOverride
+    },
 }))
 
-const AA = 4.5
-
-/** WCAG 2's contrast ratio of two colours, from Mantine's own relative luminance. */
-function ratio(a: string, b: string): number {
-    // Mantine's `luminance` reads anything it cannot parse as black, which would score a pair it never saw.
-    for (const color of [a, b]) expect(color).toMatch(/^(#[\da-f]{3,8}|rgba?\([\d.,\s]+\))$/i)
-    const [light, dark] = [luminance(a), luminance(b)].sort((x, y) => y - x) as [number, number]
-    return (light + 0.05) / (dark + 0.05)
-}
-
-/** The theme `MantineProvider` builds from the theme a tenant-less page gets, the deployment's colour `primaryColor`. */
+/** The theme a tenant-less page gets with the deployment's colour `primaryColor`, as `MantineProvider` builds it. */
 function themeFor(primaryColor: string): MantineTheme {
     deployment.themeTokens = { primaryColor }
     // A slug the seed does not know takes the deployment's colour over the first seeded tenant's.
-    return mergeMantineTheme(DEFAULT_THEME, getTenantTheme('no-such-tenant'))
+    return providerTheme(getTenantTheme('no-such-tenant'))
 }
 
-/** `value` with every `var(--name)` replaced, as the browser would, from the light scheme's variables. */
-function resolver(theme: MantineTheme): (value: string) => string {
-    const { variables, light } = defaultCssVariablesResolver(theme)
-    const all: Record<string, string> = { ...variables, ...light }
-    return function resolve(value: string): string {
-        const match = /^var\((--[\w-]+)\)$/.exec(value.trim())
-        if (!match) return value
-        const next = all[match[1]!]
-        if (next === undefined) throw new Error(`Mantine writes no ${match[1]}`)
-        return resolve(next)
-    }
-}
+/** `theme` without SSSB's text colours: what Mantine's own provider would paint. */
+const withoutText = (theme: MantineTheme): MantineTheme => ({ ...theme, other: { ...theme.other, sssbText: {} } })
 
-type Pair = { control: string; text: string; fill: string }
-
-/** A filled control of colour `color` through the variant resolver (Button, Badge, ActionIcon, ThemeIcon, NavLink). */
-function filled(theme: MantineTheme, color: string, control: string): Pair[] {
-    const resolve = resolver(theme)
-    const { color: text, background, hover } = defaultVariantColorsResolver({ color, theme, variant: 'filled' })
-    return [
-        { control, text: resolve(text), fill: resolve(background) },
-        { control: `${control}, hover`, text: resolve(text), fill: resolve(hover) },
-    ]
-}
-
-/** Every filled control in the primary colour: the variant resolver's, and Mantine's contrast colour, which Checkbox,
- *  Radio, Stepper, Pagination, SegmentedControl, Tabs and others put on it (`getContrastColor`). */
-function primaryPairs(theme: MantineTheme): Pair[] {
-    const resolve = resolver(theme)
-    const fill = resolve('var(--mantine-primary-color-filled)')
-    return [
-        ...filled(theme, theme.primaryColor, 'filled'),
-        { control: 'contrast colour', text: resolve(getContrastColor({ color: theme.primaryColor, theme })), fill },
-        // A select's highlighted option: the theme makes its "white" this variable (the combobox tests below).
-        { control: 'primary contrast variable', text: resolve('var(--mantine-primary-color-contrast)'), fill },
-    ]
-}
-
-/** The pairs below 4.5:1, with their ratio, so a failure names them. */
-function failing(pairs: Pair[]) {
-    return pairs
-        .map((pair) => ({ ...pair, ratio: Number(ratio(pair.text, pair.fill).toFixed(2)) }))
-        .filter((pair) => pair.ratio < AA)
-}
-
-describe('getTenantTheme: text on filled controls (safeinsights/sssb#458)', () => {
+describe("getTenantTheme: text clears WCAG's minimums (safeinsights/sssb#458, #787)", () => {
     beforeEach(() => {
         deployment.themeTokens = undefined
+        deployment.themeOverride = undefined
     })
 
     it.each(THEME_PRIMARY_COLOR_CHOICES)(
-        'clears 4.5:1 on filled controls in %s, the primary colour',
+        'clears 4.5:1 on filled controls and as text, and 7:1 as text under more contrast, with %s primary',
         (primaryColor) => {
             const theme = themeFor(primaryColor)
             expect(theme.primaryColor).toBe(primaryColor)
-            expect(failing(primaryPairs(theme))).toEqual([])
-        },
-    )
-
-    // A control named in another colour: SSSB's own filled badges are orange (the demo badge) and red, and an app's
-    // may be any of them.
-    it.each(THEME_PRIMARY_COLOR_CHOICES)(
-        'clears 4.5:1 on filled controls of every colour, %s primary',
-        (primaryColor) => {
-            const theme = themeFor(primaryColor)
-            expect(
-                failing(Object.keys(theme.colors).flatMap((color) => filled(theme, color, `filled ${color}`))),
-            ).toEqual([])
+            expect(themeContrastFailures(theme)).toEqual([])
         },
     )
 
     it('keeps white text wherever white clears 4.5:1', () => {
-        const theme = themeFor('indigo')
-        const resolve = resolver(theme)
-        for (const color of Object.keys(theme.colors)) {
-            const filled = defaultVariantColorsResolver({ color, theme, variant: 'filled' })
-            if (ratio('#ffffff', resolve(filled.background)) >= AA) {
-                expect(resolve(filled.color), color).toBe(theme.white)
+        for (const pair of filledPairs(themeFor('indigo')).filter((pair) => pair.control.startsWith('filled'))) {
+            if (pair.control.endsWith('hover')) continue
+            if (contrastRatio('#ffffff', pair.background) >= AA_TEXT) expect(pair.text, pair.control).toBe('#fff')
+        }
+    })
+
+    // An app's own settings go through the identity seam's `themeOverride`; the text colours follow what it makes.
+    it.each([
+        ['a filled shade given for the dark scheme only', { primaryShade: { dark: 6 } }],
+        [
+            'a virtual primary colour',
+            {
+                primaryColor: 'brand',
+                colors: { brand: Mantine.virtualColor({ name: 'brand', light: 'green', dark: 'teal' }) },
+            },
+        ],
+        [
+            'a virtual primary that names another virtual colour',
+            {
+                primaryColor: 'brand',
+                colors: {
+                    inner: Mantine.virtualColor({ name: 'inner', light: 'lime', dark: 'teal' }),
+                    brand: Mantine.virtualColor({ name: 'brand', light: 'inner', dark: 'teal' }),
+                },
+            },
+        ],
+        [
+            'a palette of its own, written in hsl()',
+            { colors: { green: Array.from({ length: 10 }, (_, i) => `hsl(130, 50%, ${92 - i * 7}%)`) } },
+        ],
+    ])('derives the text colours from the theme Mantine builds, with %s', (_, override) => {
+        deployment.themeTokens = { primaryColor: 'green' }
+        deployment.themeOverride = override
+        // The override's fills are its own to answer for (the check names them); the text SSSB derives must clear.
+        const text = themeContrastFailures(getTenantTheme('no-such-tenant')).filter(
+            (failure) => !/^(filled|contrast colour|primary contrast)/.test(failure.control),
+        )
+        expect(text).toEqual([])
+    })
+
+    it("gives an input's error message red's text colour, not Mantine's shade 6", () => {
+        const error = textPairs(themeFor('indigo')).find((pair) => pair.control === 'error text')!
+        expect(contrastRatio(error.text, error.background)).toBeGreaterThanOrEqual(AA_TEXT)
+        expect(error.text).toBe(Mantine.DEFAULT_THEME.colors.red[8])
+    })
+
+    // A colour written with its shade (`c="green.8"`) takes no theme text colour, so SSSB's screens are held to 4.5:1
+    // on the page here. The Simulator's sit on its dark surface and are left out.
+    it("writes no shade-qualified text colour below 4.5:1 on the page in SSSB's screens", () => {
+        const files = ['components', 'demo-static']
+            .flatMap((dir) =>
+                readdirSync(path.join(import.meta.dirname, dir), { recursive: true, encoding: 'utf8' }).map((rel) =>
+                    path.join(dir, rel),
+                ),
+            )
+            .filter(
+                (rel) =>
+                    /\.tsx$/.test(rel) && !/\.(test|stories)\.tsx$/.test(rel) && rel.split(path.sep)[1] !== 'simulator',
+            )
+        const short: string[] = []
+        for (const rel of files) {
+            for (const [, color, shade] of readFileSync(path.join(import.meta.dirname, rel), 'utf8').matchAll(
+                /\bc="([a-z]+)\.(\d)"/g,
+            )) {
+                const value = Mantine.DEFAULT_THEME.colors[color!]![Number(shade)]!
+                if (contrastRatio(value, '#ffffff') < AA_TEXT) short.push(`${rel}: ${color}.${shade}`)
             }
         }
+        expect(files.length).toBeGreaterThan(10)
+        expect(short).toEqual([])
+    })
+
+    it("leaves every fill as it was, replacing only text that Mantine's own colours leave below 4.5:1", () => {
+        const theme = themeFor('green')
+        expect(filledPairs(theme)).toEqual(filledPairs(withoutText(theme)))
+        const short = (t: MantineTheme) =>
+            textPairs(t)
+                .filter((pair) => contrastRatio(pair.text, pair.background) < AA_TEXT)
+                .map((pair) => pair.control)
+        // Without SSSB's colours, Mantine's own: links and text in the four light hues, and light hovers.
+        expect(short(withoutText(theme))).toEqual(
+            expect.arrayContaining(['link', 'text green', 'outline lime', 'light yellow', 'subtle orange']),
+        )
+        expect(short(theme)).toEqual([])
     })
 
     it("gives a combobox's options the primary's contrast colour where Mantine's stylesheet says white", async () => {

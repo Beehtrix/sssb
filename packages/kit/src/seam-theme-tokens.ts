@@ -7,3 +7,11 @@ import * as appIdentity from '@sssb/app-config/identity'
 export function seamThemeTokens(): unknown {
     return 'themeTokens' in appIdentity ? (appIdentity as Record<string, unknown>)['themeTokens'] : undefined
 }
+
+/**
+ * The identity seam's `themeOverride`, the app's own Mantine theme settings, which `getTenantTheme` merges over SSSB's
+ * (plain data: it crosses from the server layout to the client provider). Looked up the same way.
+ */
+export function seamThemeOverride(): unknown {
+    return 'themeOverride' in appIdentity ? (appIdentity as Record<string, unknown>)['themeOverride'] : undefined
+}

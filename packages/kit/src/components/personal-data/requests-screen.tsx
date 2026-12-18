@@ -5,12 +5,14 @@ import { useLocale, useTranslations } from 'next-intl'
 import { useState } from 'react'
 import {
     type PersonalDataAcceptanceHit,
+    PERSONAL_DATA_NO_ACCOUNT_REASONS,
+    type PersonalDataNoAccountReason,
     type PersonalDataOperatorRow,
     type PersonalDataPauseReason,
     type PersonalDataPersonFound,
 } from '../../core/personal-data-view'
 import { ScreenRoot, useScreenParts, type ScreenLayoutProps, type ScreenParts } from '../parts'
-import { formatDay, pauseReasonOptions } from './shared'
+import { formatDay, noAccountReasonOptions, pauseReasonOptions } from './shared'
 import { useDisplayTimeZone } from '../time-zone'
 
 /** `PersonalDataRequestsScreen`'s props: its own, and the layout keys (`ScreenLayout`) with `headingId`. */
@@ -25,6 +27,11 @@ export interface PersonalDataRequestsScreenProps extends ScreenLayoutProps {
     onCancel: (requestId: string) => Promise<void>
     onRequestExportFor: (userId: string) => Promise<void>
     onRequestEraseFor: (userId: string) => Promise<void>
+    /**
+     * Erases what an address holds for a person the identity provider does not hold (safeinsights/sssb#400): offered
+     * when a search finds nobody, with a reason, behind a confirmation. Left out, the screen offers nothing there.
+     */
+    onRequestEraseWithoutAccount?: ((email: string, reason: PersonalDataNoAccountReason) => Promise<void>) | undefined
     onFindAcceptances: (email: string) => Promise<void>
 }
 
@@ -46,6 +53,7 @@ export function PersonalDataRequestsScreen({
     onCancel,
     onRequestExportFor,
     onRequestEraseFor,
+    onRequestEraseWithoutAccount,
     onFindAcceptances,
     headingId,
     ...layout
@@ -90,6 +98,7 @@ export function PersonalDataRequestsScreen({
                     onFind={onFind}
                     onRequestExportFor={onRequestExportFor}
                     onRequestEraseFor={onRequestEraseFor}
+                    onRequestEraseWithoutAccount={onRequestEraseWithoutAccount}
                 />
                 <OpenRequests
                     parts={parts}
@@ -123,6 +132,7 @@ function FindPerson({
     onFind,
     onRequestExportFor,
     onRequestEraseFor,
+    onRequestEraseWithoutAccount,
 }: {
     parts: ScreenParts
     found: PersonalDataPersonFound | null | 'not-found'
@@ -131,10 +141,15 @@ function FindPerson({
     onFind: (email: string) => Promise<void>
     onRequestExportFor: (userId: string) => Promise<void>
     onRequestEraseFor: (userId: string) => Promise<void>
+    onRequestEraseWithoutAccount?: ((email: string, reason: PersonalDataNoAccountReason) => Promise<void>) | undefined
 }) {
     const t = useTranslations('personalDataRequests')
     const [email, setEmail] = useState('')
+    // The address the last search was for: what an erasure without an account erases, whatever the field says since.
+    const [searched, setSearched] = useState('')
     const [confirmingErase, setConfirmingErase] = useState(false)
+    const [noAccountReason, setNoAccountReason] = useState<PersonalDataNoAccountReason | null>(null)
+    const [confirmingNoAccount, setConfirmingNoAccount] = useState(false)
 
     return (
         <Card {...parts.card()} data-testid="personal-data-find">
@@ -144,9 +159,17 @@ function FindPerson({
             <form
                 onSubmit={(event) => {
                     event.preventDefault()
+                    const address = email.trim()
+                    // Until this search answers, no earlier one's address is offered for erasure.
+                    setSearched('')
+                    setNoAccountReason(null)
+                    setConfirmingNoAccount(false)
                     void run(
-                        () => onFind(email.trim()),
-                        () => setConfirmingErase(false),
+                        () => onFind(address),
+                        () => {
+                            setConfirmingErase(false)
+                            setSearched(address)
+                        },
                     )
                 }}
             >
@@ -173,6 +196,70 @@ function FindPerson({
                 <Text mt="md" size="sm" data-testid="personal-data-find-none">
                     {t('findNotFound')}
                 </Text>
+            ) : null}
+            {found === 'not-found' && onRequestEraseWithoutAccount && searched !== '' ? (
+                <Stack gap="xs" mt="xs" data-testid="personal-data-find-no-account">
+                    <Text size="sm" c="gray.7">
+                        {t('findNoAccountHint')}
+                    </Text>
+                    <Group align="flex-end">
+                        <Select
+                            label={t('findNoAccountReasonLabel')}
+                            placeholder={t('findNoAccountReasonPlaceholder')}
+                            data={noAccountReasonOptions(t)}
+                            value={noAccountReason}
+                            onChange={(value) => {
+                                setNoAccountReason(
+                                    (PERSONAL_DATA_NO_ACCOUNT_REASONS as readonly string[]).includes(value ?? '')
+                                        ? (value as PersonalDataNoAccountReason)
+                                        : null,
+                                )
+                                setConfirmingNoAccount(false)
+                            }}
+                            comboboxProps={{ withinPortal: false }}
+                            data-testid="personal-data-find-no-account-reason"
+                        />
+                        {confirmingNoAccount && noAccountReason !== null ? (
+                            <>
+                                <Button
+                                    color="red"
+                                    disabled={busy}
+                                    data-testid="personal-data-find-no-account-confirm"
+                                    {...parts.button('danger')}
+                                    onClick={() =>
+                                        void run(
+                                            () => onRequestEraseWithoutAccount(searched, noAccountReason),
+                                            () => setConfirmingNoAccount(false),
+                                        )
+                                    }
+                                >
+                                    {t('findNoAccountEraseConfirm')}
+                                </Button>
+                                <Button
+                                    variant="subtle"
+                                    color="gray"
+                                    disabled={busy}
+                                    data-testid="personal-data-find-no-account-dismiss"
+                                    {...parts.button('secondary')}
+                                    onClick={() => setConfirmingNoAccount(false)}
+                                >
+                                    {t('findEraseDismiss')}
+                                </Button>
+                            </>
+                        ) : (
+                            <Button
+                                variant="outline"
+                                color="red"
+                                disabled={busy || noAccountReason === null}
+                                data-testid="personal-data-find-no-account-erase"
+                                {...parts.button('danger')}
+                                onClick={() => setConfirmingNoAccount(true)}
+                            >
+                                {t('findNoAccountErase', { email: searched })}
+                            </Button>
+                        )}
+                    </Group>
+                </Stack>
             ) : null}
             {found !== null && found !== 'not-found' ? (
                 <Stack gap="xs" mt="md" data-testid="personal-data-find-result">

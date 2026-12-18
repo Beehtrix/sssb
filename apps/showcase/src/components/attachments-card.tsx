@@ -149,7 +149,7 @@ export function AttachmentsCard({
                 ) : null}
 
                 {status === 'error' ? (
-                    <Text size="sm" c="red.7" data-testid="attachment-error">
+                    <Text size="sm" c="red.8" data-testid="attachment-error">
                         {t('uploadError')}
                     </Text>
                 ) : null}

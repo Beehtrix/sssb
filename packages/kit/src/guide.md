@@ -48,6 +48,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   catalog for a locale, as `src/app-config/messages.ts` loads it by a template). Code a route uses lives
   under `src/`. Type-only imports, data files (a catalog's `.json`, a stylesheet, an image), packages, and a test's or a
   story's own helpers are fine.
+- A package of your own in the workspace (a shared package an app imports by its name, `@acme/shared`) keeps the same fences in
+  every file (its tests spared as an app's are): no raw db handle, no `process.env`, no request origin, no vendor SDK, and no
+  path out of it. The workspace root's `eslint.config.mjs` applies them, `configs.package({ root })` from
+  `@sssb/eslint-plugin` over each directory of packages, and `pnpm exec sssb check-fences --packages` fails a package
+  linted without them. A package owns no real adapters and takes no lint exceptions: an SDK is wrapped by an app's
+  adapter, and what needs the raw db handle stays in an app. A package's own vendors go in its `package.json`
+  (`sssb.vendors`), as an app's do. A workspace member no fence should hold (a documentation site no app imports) is
+  named with its reason in the root `package.json`'s `sssb.unfencedPackages`, and nothing may load it.
 - Deployment and service parameters exist only in `config/params.ts`. Secret values never enter the repository.
 - A real-mode production build needs `CLERK_AUTHORIZED_PARTIES`, the origins the app is served from (cutover row
   `auth-dev`): unset, Clerk would accept a session token minted for any origin its instance serves. Without it the
@@ -61,6 +69,15 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   writes. `sssb/no-raw-request-origin` flags a direct read, its origin read anywhere, and, in a route handler, a
   redirect to the request's URL (`const u = request.nextUrl.clone(); u.pathname = '/x'; Response.redirect(u)`), which
   in the proxy Next keeps on the visitor's host.
+- SSSB delivers an outbound webhook only to a public address: a host that is, or resolves to, a loopback, private,
+  shared (`100.64.0.0/10`), link-local (the cloud metadata service's `169.254.169.254`), unique-local, multicast or
+  reserved address, or an IPv6 form of one, is refused at every delivery, which connects only to the addresses it checked and
+  follows no redirect. A route that registers an endpoint calls `checkWebhookTarget(url)` from
+  `@sssb/kit/server-lib/webhook-dispatch` after it authorizes, and answers its refusal (`'invalid-url'`,
+  `'no-public-address'`, which a name that does not resolve gets too) with a 400. Nothing allows a private target: a
+  receiver inside your network is reached through a public address of its own. A delivery's recorded error, which the
+  endpoint's admins read, names no address or socket error: `refused: no public address`, `connection failed`,
+  `timed out`, an HTTP status.
 - Declare which of SSSB's optional ports the app uses in `config/params.ts`'s `ports` (`llm`, `email`, `inboundEmail`,
   `jobs`, `storage`). A port the app does not use is `none`, never configured with placeholder values.
 - A job handler never reads the seed (`@sssb/app-config/seed`), which a deployment does not have: it finds people with
@@ -145,6 +162,18 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   that isolates another way (through a join) is named with its reason in `rlsPolicyExceptions`, exported from
   `src/app-config/db/rls-proofs.ts` (`RlsPolicyExceptions`, `@sssb/kit/db/rls-proofs`), and proved there. Never grant
   a partition to `app_user`: query its parent, whose policies apply.
+- A `SECURITY DEFINER` function runs as its owner, past row-level security, and EXECUTE on a new function goes to
+  PUBLIC. So a migration that defines one revokes it (`REVOKE EXECUTE ON FUNCTION public.note_change() FROM PUBLIC`;
+  a trigger still fires), or the RLS coverage check fails it, whatever schema it is in and whatever role passes
+  `app_user` the EXECUTE. It fails one under an aggregate, a type or an operator family even when revoked, since
+  Postgres calls those without asking the caller; and an invoker function whose settings carry `SET role`, which
+  switches role as it runs. Where a route must call one, grant EXECUTE to `app_user` alone, name the function by its
+  signature as the failure prints it, with its reason, in `rlsDefinerExceptions` beside `rlsPolicyExceptions`
+  (`RlsDefinerExceptions`, `@sssb/kit/db/rls-proofs`), and prove there that it keeps to the request's tenant. An eraser
+  `createPersonEraser` writes needs no entry: `provePersonEraser` proves it, and the check fails one nothing proves.
+  Any other `SECURITY INVOKER` function runs as `app_user`, and the check does not read it. Never switch role in a
+  function's body or a route (`SET ROLE`, `RESET ROLE`): inside `withTenant` that leaves `app_user` for the
+  connection's own role, and no check can see it.
 - A role is cluster-wide, so a migration that creates one of the app's own creates it only where it does not exist
   yet: a `DO` block that runs `CREATE ROLE reviewer NOLOGIN` only when
   `NOT EXISTS (SELECT FROM pg_roles WHERE rolname = 'reviewer')`. Keep it an ordinary role, before and after every
@@ -215,7 +244,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   scheduled tick replays the log after a database restore: whoever the restore brought back is erased again, under
   the same pseudonym. Keep the key for as long as the log: an erasure logged under a lost or rotated key is never
   replayed. With storage `none` no log is kept, so a restore brings erased people back for good. Erased data also
-  stays in database backups until they age out: the app's privacy notice says how long backups are kept.
+  stays in database backups until they age out: the app's privacy notice says how long backups are kept. The key is
+  the server's alone: a job handler never reads or writes the log, so a CodeBuild job build (one the runner handed a
+  `JOB_COMPLETION_TOKEN`, under the `codebuild` jobs runner) boots SSSB's registry without it, and without
+  `WEBHOOK_SECRET`. Grant the build neither.
 - To show a person a disputed agreement acceptance after their erasure, an operator's route (authorized with
   `manageAll`) passes the address they give to `findErasedPseudonyms` from `@sssb/kit/server-lib/personal-data`, with
   `erasureLog` from `@sssb/kit/adapters/index`; the acceptances kept under each pseudonym it returns are theirs. SSSB's
@@ -259,6 +291,20 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `people/`, `acceptances/`, the id segment named `[id]`) and show `PersonalDataRequestsScreen` and
   `PersonalDataHeldNoticeScreen` (reached from the notice by `NotificationBell`'s `hrefFor`) from your own pages.
   SSSB's demonstration app mounts them; the generated app does not.
+- An operator erases a person the identity provider does not hold (an invitee who never signed up, an outside sender
+  of inbound mail) with `eraseWithoutAccountPOST`, mounted at
+  `people/erase-without-account/` beside the others: by the person's address (never an id, which the erasers would
+  match against records as well as people), with a reason from `PERSONAL_DATA_NO_ACCOUNT_REASONS`
+  (`@sssb/kit/core/personal-data-view`), which the request's first event records. Pass the screen
+  `onRequestEraseWithoutAccount` and it offers this when a search finds nobody. It is refused (409) where the provider
+  holds the person, or another person's open erasure holds the address: erase them by their account. The erasure runs
+  as any other, held first, but asks the provider nothing about a person it does not hold beyond revoking their
+  address's invitations; if someone comes to hold the address before it starts erasing, it is blocked (`account-exists`) for
+  an operator to cancel (an erasure the replay after a backup restore resumes is not: it erases the restored rows by the
+  logged address). Whether the address is the person's who asked is for the operator to establish first, outside
+  the app; only operators may do this, never a team admin. It is not for an account deleted at the provider directly:
+  by address it leaves everything the account's id keys (its directory row, notices, audit actor, acceptances, your
+  `match: 'id'` rows) while the request reads `done`.
   The copy's ready email links to `/<locale>/profile` (`personalDataPagePath`), and carries no
   link where the server has no `PUBLIC_ORIGIN`: set it. The scheduled tick makes the copy and runs the erasure, so a
   deployment with no tick answers requests and never carries them out. SSSB's recipe on personal data, in its
@@ -557,6 +603,12 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   a line in the server's log (`SSSB inbound email: <id> ran its handler, and its outcome was never recorded`) to alert
   on, and a person decides whether its work happened. Keep a handler's run inside `INBOUND_RUN_IN_FLIGHT_MS` (two minutes):
   past it, a redelivery takes the run for lost.
+- An inbound address names the team's tenant, `<tenant-slug>.<org-slug>+<handler>@<domain>`: build the addresses you
+  hand out with `formatInboundRecipient({ tenantSlug, orgSlug, handler, domain })` (`@sssb/kit/core/inbound-email`),
+  `tenantSlug` the team's (`user.tenantSlug`). Intake looks the team up in that tenant alone. The single-tenant shape,
+  `<org-slug>+<handler>@`, names the tenant a fixed tenancy configures, else the deployment's only tenant, and nothing
+  once a multi tenancy has two, so never hand it out where a second tenant may come. Your mail provider's route matches both (`.*\+.*@<domain>`, or every
+  address of the domain).
 - Anything granted by email address, such as a role an admin pre-authorized for an address and a person takes up when
   they sign in, is granted only when `user.emailVerified` is `true` (`AuthUser`, from `auth.getCurrentUser()` or
   `requireUser()`): an unverified address is whatever the person who signed up typed, and a provider that lets one sign
@@ -572,7 +624,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - A person's second factor is `user.secondFactor` (`AuthUser`). Read it with `hasSecondFactor(user)` from
   `@sssb/kit/core/second-factor`, which reads an absent field as no factor and never counts backup codes alone. Setting
   one up, removing it and renewing backup codes go through a `SecondFactorClient` (`@sssb/kit/ports/second-factor`),
-  which acts only on the signed-in person and asks for a fresh proof before a removal or a renewal. The security page
+  which acts only on the signed-in person and asks for a fresh proof before a removal or a renewal, and before a
+  set-up by a person who already holds a factor (a phone: a code texted to it, or a backup code). That set-up proof is
+  asked in the page: someone holding a stolen session who calls the identity provider's own API is stopped only by the
+  provider (cutover row `auth-second-factor`). The security page
   (`src/app/[locale]/(account)/security/page.tsx`) reads only the session and passes the person's `secondFactor` through
   to the screen, so by the page rules above it needs no `authorize`.
 - A deployment requires a second factor of sessions with `params.auth.secondFactor`: `'off'` (the default), `'all'`, or
@@ -642,10 +697,17 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   value it is not (a date as plain text); the conformance
   suite's `i18n-partition` check holds it there, and names an override whose key an upgrade renamed or removed.
 - The deployment's theme tokens (primary color, radius) are `config/theme.ts`, held in `params.ui.theme` and exported
-  by the identity seam as `themeTokens`. A tenant whose seed record sets its own keeps them. Never fork `getTenantTheme`
-  to change either. The rest of its theme is SSSB's and keeps text on a filled control at WCAG AA's 4.5:1 in every
-  color: leave its `primaryShade`, `autoContrast`, `luminanceThreshold`, `colors` and option styles under
-  `components` as they are.
+  by the identity seam as `themeTokens`. A tenant whose seed record sets its own keeps them (`themePrimaryColor`,
+  `themeRadius`), and the conformance suite's `theme-tokens` check fails a seed token SSSB does not take. Never fork
+  `getTenantTheme` to change either. The rest of its theme is SSSB's: text on a filled control, a link and an outline,
+  light or subtle control clears WCAG AA's 4.5:1 in every color, and 7:1 as text where the reader's system asks for more
+  contrast. Render it through `ThemeProvider` (`@sssb/kit/components/theme-provider`), never Mantine's provider, which
+  writes none of SSSB's text colors (the `theme-provider` check). Anything else of your own (a palette, the text colors
+  in `other.sssbText`, Mantine's other settings) goes in the identity seam's optional `themeOverride` export, plain data
+  `getTenantTheme` merges over SSSB's, never in the layout (a `cssVariablesResolver` of your own is passed to
+  `ThemeProvider`, which merges it over SSSB's): the `theme-contrast` check holds every theme the app renders (the
+  deployment's and each seed tenant's, with your override, in the light scheme) to those minimums, and names the control
+  that falls short. Opt out of it only with a reason.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
 - The signed-in page frame (the header, a sidebar, whatever surrounds the page) is one component,
@@ -773,6 +835,12 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 
 ## The dev loop
 
+- The simulated world's database is pglite, which `@sssb/kit` takes as a peer, `@electric-sql/pglite`
+  `^0.5.11 || ^0.6.0`: the app declares it in its `dependencies` (a generated app starts on 0.6) and moves between the
+  two when it chooses. Each pglite major runs its own PostgreSQL major (0.5 runs 18, 0.6 runs 19), and neither opens a
+  world the other wrote: after a move, delete `.data/pglite` (or all of `.data`), or reset the world from the
+  Simulator. The dev server says so if you forget, and a snapshot taken under the other is refused. A later pglite major
+  joins the range only once SSSB has tested it, in a release that says so: never install one outside the range.
 - Scheduled work runs in dev only when something ticks it: the app's `pnpm tick` calls the running dev server's cron
   route once, and `DEV_TICK_SECONDS=<n> pnpm dev` ticks it every n seconds. The ticker is off by default and stays off
   under e2e. The cron route (`src/app/api/webhooks/cron/route.ts`) stays behind `withWebhookSecret`: never add a

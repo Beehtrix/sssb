@@ -397,7 +397,7 @@ export function OrgScreen({
                                 </Button>
                             </Group>
                             {sentTo ? (
-                                <Text mt="sm" c="green.8" size="sm" data-testid="invite-sent">
+                                <Text mt="sm" c="green" size="sm" data-testid="invite-sent">
                                     {t('inviteSent', { email: sentTo })}
                                 </Text>
                             ) : null}
@@ -448,7 +448,7 @@ export function OrgScreen({
                                 </Button>
                             </Group>
                             {renamed && !renameError ? (
-                                <Text mt="sm" c="green.8" size="sm" data-testid="rename-saved">
+                                <Text mt="sm" c="green" size="sm" data-testid="rename-saved">
                                     {t('renameSaved')}
                                 </Text>
                             ) : null}

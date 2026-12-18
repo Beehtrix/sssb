@@ -13,7 +13,12 @@ import type { InboundHandler } from './handlers'
 const SIGNED = { dkimPass: ['example.test'] }
 const ADA = 'ada.keeper@example.test' // seed admin of the `depot` org (tenant `harbor`)
 const SLUG = 'counted'
-const TO = formatInboundRecipient('depot', SLUG, DEMO_INBOUND_DOMAIN)
+const TO = formatInboundRecipient({
+    tenantSlug: 'harbor',
+    orgSlug: 'depot',
+    handler: SLUG,
+    domain: DEMO_INBOUND_DOMAIN,
+})
 
 const tmp = makeTestTmpDir('app-inbound-redelivery-')
 beforeAll(() => {
@@ -241,7 +246,12 @@ describe('intakeInboundEmail: a redelivered message', () => {
         }
         const poison = {
             ...declined,
-            to: formatInboundRecipient('depot', 'counted-too', DEMO_INBOUND_DOMAIN),
+            to: formatInboundRecipient({
+                tenantSlug: 'harbor',
+                orgSlug: 'depot',
+                handler: 'counted-too',
+                domain: DEMO_INBOUND_DOMAIN,
+            }),
             messageId: messageId(),
         }
 
@@ -276,7 +286,12 @@ describe('intakeInboundEmail: a redelivered message', () => {
         const a = await intakeInboundEmail(fakeDb, fakeAuth, { ...base, to: TO })
         const b = await intakeInboundEmail(fakeDb, fakeAuth, {
             ...base,
-            to: formatInboundRecipient('depot', 'counted-too', DEMO_INBOUND_DOMAIN),
+            to: formatInboundRecipient({
+                tenantSlug: 'harbor',
+                orgSlug: 'depot',
+                handler: 'counted-too',
+                domain: DEMO_INBOUND_DOMAIN,
+            }),
         })
         expect(seen).toEqual([SLUG, 'counted-too'])
         expect(a.id).not.toBe(b.id)
@@ -321,7 +336,12 @@ describe('intakeInboundEmail: a redelivered message', () => {
         expect(key).not.toBe(inboundMessageKey(TO, '<abd@mail.example.test>', ada))
         expect(key).not.toBe(
             inboundMessageKey(
-                formatInboundRecipient('depot', 'x', DEMO_INBOUND_DOMAIN),
+                formatInboundRecipient({
+                    tenantSlug: 'harbor',
+                    orgSlug: 'depot',
+                    handler: 'x',
+                    domain: DEMO_INBOUND_DOMAIN,
+                }),
                 '<abc@mail.example.test>',
                 ada,
             ),
@@ -424,7 +444,12 @@ describe('intakeInboundEmail: a redelivered message', () => {
         const { intakeInboundEmail } = await import('./intake')
         const tenantId = await harbor()
 
-        const to = formatInboundRecipient('depot', 'nobody-here', DEMO_INBOUND_DOMAIN)
+        const to = formatInboundRecipient({
+            tenantSlug: 'harbor',
+            orgSlug: 'depot',
+            handler: 'nobody-here',
+            domain: DEMO_INBOUND_DOMAIN,
+        })
         const id = messageId()
         const rowId = await fileUnclaimed(tenantId, to, id)
         const input = { to, from: ADA, senderVerdict: SIGNED, subject: 's', bodyText: 'b', messageId: id }

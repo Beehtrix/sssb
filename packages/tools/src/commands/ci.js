@@ -4,7 +4,8 @@
 // (.github/workflows/app-checks.yml, P10) runs every job here, and SSSB's own checks.yml runs it.
 //
 //   sssb ci lint-typecheck-unit [--apps <dirs>]  the workspace's lint, typecheck and unit tests, then
-//                                                `sssb check-fences` in each app, `sssb doctor` once and
+//                                                `sssb check-fences` in each app and over the workspace's own
+//                                                packages (`--packages`), `sssb doctor` once and
 //                                                `sssb check-e2e` in each app
 //       [--only lint-typecheck | --only unit]    all of that but the unit tests, or the unit tests alone: one job's
 //                                                half each, when the two run side by side
@@ -356,7 +357,7 @@ export function shardArgs(shard, root, env = process.env) {
  */
 async function inProcess(root, command, runCommand, args) {
     console.log(
-        `\n$ (${root}) sssb ${command} ${args.map((arg) => (arg === '--app' ? arg : path.relative(root, arg) || '.')).join(' ')}`,
+        `\n$ (${root}) sssb ${command} ${args.map((arg) => (arg.startsWith('--') ? arg : path.relative(root, arg) || '.')).join(' ')}`,
     )
     try {
         return await runCommand(args)
@@ -456,6 +457,9 @@ export async function run(args) {
         const checks = []
         const { run: checkFences } = await import('./check-fences.js')
         for (const app of apps) checks.push(['check-fences', checkFences, ['--app', path.join(root, app)]])
+        // ...and in every workspace package of the adopter's own, which an app may import by its name
+        // (safeinsights/sssb#560): each held to `configs.package` through the config that lints it.
+        checks.push(['check-fences', checkFences, ['--packages']])
         // ADR-0014 parts 2, 3 and 5 (P5). ONE doctor run checks every app of the workspace, whatever `--apps` lists:
         // one copy of each singleton, each app on its own seam, the @sssb packages in step, and the conformance suite's
         // checks under the config a bare `vitest` loads for each app. It runs for the first app, not the root, because
