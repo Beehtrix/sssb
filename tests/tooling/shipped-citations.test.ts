@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
  * ships (its README, the kit's READMEs and its guide). None of it may send that agent to an ADR, a spike, SSSB's decision
  * log or a path under SSSB's `docs/`, none of which a workspace has. A URL to SSSB's repository is fine: it opens.
  */
-const CITES = /\bADR-?\d{4}\b|\bspikes?\b|\bdecision[- ]log\b|(?<!https?:\/\/\S*)(?<![\w.-])docs\/[\w-]/i
+const CITES = /\bADRs?[- ]?\d{1,4}|\bspikes?\b|\bdecision[- ]log\b|(?<!https?:\/\/\S*)(?<![\w.-])docs\/[\w-]/i
 
 /** Every `@sssb/*` package of the workspace, by its directory. */
 function sssbPackages(): string[] {
