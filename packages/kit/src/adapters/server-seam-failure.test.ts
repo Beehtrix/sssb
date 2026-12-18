@@ -13,14 +13,15 @@ afterEach(() => {
     vi.restoreAllMocks()
 })
 
-it('gives no app context, with a warning naming the seam and its error, where the seam fails to load', async () => {
+it('gives no app context, with one warning naming the seam, where the seam fails to load, however often asked', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
     const { appContext, appContextOrNone } = await import('./server-seam')
     expect(await appContextOrNone()).toBeUndefined()
-    expect(warn).toHaveBeenCalledTimes(1)
+    expect(await appContextOrNone()).toBeUndefined()
     // Vitest wraps a mock factory's throw in a message of its own; a deployment's carries the seam's.
+    expect(warn).toHaveBeenCalledTimes(1)
     expect(String(warn.mock.calls[0]?.[0])).toMatch(
-        /^SSSB: the server-only seam \(src\/app-config\/server\.ts\) failed to load, so hooks and job handlers get no context\.app: ./,
+        /^SSSB: the server-only seam \(src\/app-config\/server\.ts\) failed to load, so job handlers get no ctx\.app: ./,
     )
     await expect(appContext()).rejects.toThrow()
 })

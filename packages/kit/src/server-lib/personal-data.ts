@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import type { Transaction } from 'kysely'
 import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
-import { appContextOrNone } from '../adapters/server-seam'
+import { appContext, warnSeamFailed } from '../adapters/server-seam'
 import type { AppContext } from '../core/app-context'
 import type { Credential } from '../core/abilities'
 import { DEFAULT_LOCALE, isLocale, type Locale } from '../core/locale'
@@ -214,9 +214,18 @@ export interface PersonalDataRunDeps {
  */
 export type ErasureLogVerdicts = Map<string, { clean: boolean; told: boolean }>
 
-/** The hooks' `context.app`: the deps' own source, else the server seam's (../adapters/server-seam.ts). */
-function appContextOf(deps: PersonalDataRunDeps): Promise<AppContext | undefined> {
-    return deps.appContext ? deps.appContext() : appContextOrNone()
+/**
+ * The hooks' `context.app`: the deps' own source, else the server seam's (../adapters/server-seam.ts). Either failing
+ * throws, so the run's step fails (code only in `last_error`, the seam's error in the server's log) and is retried, and
+ * an erasure stuck on it is reported: never a hook run without what it erases or exports through.
+ */
+async function appContextOf(deps: PersonalDataRunDeps): Promise<AppContext | undefined> {
+    try {
+        return await (deps.appContext ? deps.appContext() : appContext())
+    } catch (error) {
+        warnSeamFailed(error, 'erasures and exports with a hook cannot run')
+        throw error
+    }
 }
 
 /** What a request function needs. */
@@ -1427,6 +1436,7 @@ const STEP_CODES = [
     'storage',
     'announce',
     'subject',
+    'app-context',
     'precheck',
     'step-2.exports',
     'step-3.auth',
@@ -1843,7 +1853,9 @@ export async function runPersonalDataRequest(
         }
         const input = { userId, emails, pseudonym, unlinked }
         const subject: PersonalDataSubject = { tenantId, tenantSlug, requestId, ...input }
-        // The app's own services, from its server-only seam, loaded only for an app with a hook to hand them to.
+        // The app's own services, from its server-only seam, loaded only for an app with a hook to hand them to. A seam
+        // that fails to load fails the step: a hook would otherwise run without what it erases through.
+        step = 'app-context'
         const app = inventory.precheck || inventory.erase ? await appContextOf(deps) : undefined
         const context: PersonalDataHookContext = {
             subject,

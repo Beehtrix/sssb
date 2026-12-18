@@ -29,19 +29,30 @@ export async function appContext(): Promise<AppContext | undefined> {
 }
 
 /**
- * {@link appContext} as the runners hand it on: a seam that fails to load gives no `context.app`, with a warning in the
- * server's log, rather than failing every job and every erasure, most of which never read it. A hook or a handler that
- * needs it then fails at its own step, saying what it lacked. The seam's error stays in the log: it can name a module
- * path or the missing environment of the app's registry, which nothing an admin reads should carry.
+ * Says in the server's log that the seam failed to load, once for each distinct error in the process's life: every
+ * job and every erasure asks again (a load that fails is tried again), and a broken deployment would otherwise write the
+ * line on each. The error stays in the log: it can name a module path or the missing environment of the app's
+ * registry, which nothing an admin reads should carry.
+ */
+const warned = new Set<string>()
+export function warnSeamFailed(error: unknown, consequence: string): void {
+    const message = error instanceof Error ? error.message : String(error)
+    if (warned.has(message)) return
+    warned.add(message)
+    console.warn(`SSSB: the server-only seam (src/app-config/server.ts) failed to load, so ${consequence}: ${message}`)
+}
+
+/**
+ * {@link appContext} as the job runners hand it on: a seam that fails to load gives no `ctx.app`, with a warning
+ * ({@link warnSeamFailed}), rather than failing every job, most of which never read it; a handler that needs it fails
+ * its own job. The personal-data runner is stricter: an erasure must not finish while an outside tool's data is still
+ * held, so a seam that fails there fails the step (`server-lib/personal-data.ts`).
  */
 export async function appContextOrNone(): Promise<AppContext | undefined> {
     try {
         return await appContext()
     } catch (error) {
-        console.warn(
-            `SSSB: the server-only seam (src/app-config/server.ts) failed to load, so hooks and job handlers get no ` +
-                `context.app: ${error instanceof Error ? error.message : String(error)}`,
-        )
+        warnSeamFailed(error, 'job handlers get no ctx.app')
         return undefined
     }
 }

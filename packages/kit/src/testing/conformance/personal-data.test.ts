@@ -130,7 +130,8 @@ describe('the personal-data check, on scratch inventories', () => {
 
 describe("the personal-data check hands the app's hooks context.app (safeinsights/sssb#885)", () => {
     const ENDS_DONE = 'erasing each seed person through the request service, as an operator, ends done'
-    // The suite's option stands in for the server seam, which an app's registry keeps from loading under Vitest.
+    // The suite's option stands in for the server seam, which an app's registry keeps from loading under Vitest; the
+    // fixture's seam loads and exports one, so the second case would pass were the seam asked.
     const given = { docketClerk: { stamp: (id: string) => `given:${id}` } }
     const needsGiven: AnyAppPersonalData = {
         ...fixture,
@@ -141,7 +142,7 @@ describe("the personal-data check hands the app's hooks context.app (safeinsight
         expect(await run(ENDS_DONE, needsGiven, { value: given })).toBeNull()
     }, 120_000)
 
-    it("hands them the seam's own without it, which the scratch hook refuses", async () => {
+    it('hands them none without it, never the seam, which the scratch hook refuses', async () => {
         expect(await run(ENDS_DONE, needsGiven)).not.toBeNull()
     }, 120_000)
 })

@@ -1216,8 +1216,9 @@ const listed = (heading: string, lines: readonly string[]) =>
         : `${heading}:\n  ${lines.slice(0, 40).join('\n  ')}${lines.length > 40 ? `\n  … and ${lines.length - 40} more` : ''}`
 
 /**
- * Where the runs' hooks get `context.app`: the app's own, passed to the suite (`ConformanceOptions.appContext`), or,
- * with none, the server seam as a deployment loads it (which gives none where the seam cannot load under Vitest).
+ * Where the runs' hooks get `context.app`: the app's own, passed to the suite (`ConformanceOptions.appContext`), or
+ * nothing. Never the server seam: an app's imports its registry, and so `server-only`, which refuses to load under
+ * Vitest, and what another check mocked could let it load half-built.
  */
 type AppContextSource = { appContext?: () => Promise<AppContext | undefined> }
 
@@ -1239,7 +1240,8 @@ export const personalDataCheck: CheckImpl = (() => {
             prepared = undefined
             erased = undefined
             const given = context.appContext
-            app = given ? { appContext: async () => given.value as AppContext | undefined } : {}
+            // With none given, the hooks get none, whatever another check's mocks would let the seam load.
+            app = { appContext: async () => (given ? (given.value as AppContext | undefined) : undefined) }
         },
         timeouts: {
             "every table the app's migrations create is in exactly one of tables, noPersonalData and covers, and every name listed is an app table": 60_000,

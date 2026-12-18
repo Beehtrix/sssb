@@ -1146,6 +1146,21 @@ describe('runPersonalDataRequest', () => {
         expect(auth.calls.filter((call) => call === 'delete')).toHaveLength(1)
     })
 
+    it('fails the step, code only, and runs no hook, where the app context cannot be had (#885)', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const erase = vi.fn(async () => 'done' as const)
+        const hooked = withPolicy({ holdDays: 0 }, { erase })
+        const { request } = await operatorRequest(person, hooked)
+        const failing = async () => {
+            throw new Error('the seam failed to load: /srv/app/src/adapters/real/index.ts')
+        }
+        expect(
+            await runPersonalDataRequest(port, harbor, request.id, { ...deps(hooked), appContext: failing }, T0),
+        ).toMatchObject({ outcome: 'failed', code: 'app-context' })
+        expect(erase).not.toHaveBeenCalled()
+        expect(await reread(request.id)).toMatchObject({ attempts: 1, lastError: 'app-context' })
+    })
+
     it("records a failing step's code, never its message, backs off, and succeeds on the retry", async () => {
         const { request } = await operatorRequest(person, zero)
         auth.failures.removeFromOrgs = 2
