@@ -540,16 +540,18 @@ jobs:
               # merge against its first parent.
               env:
                   EVENT_NAME: \${{ github.event_name }}
-                  BASE_SHA: \${{ github.event.pull_request.base.sha }}
+                  DEFAULT_BRANCH: \${{ github.event.repository.default_branch }}
                   HEAD_SHA: \${{ github.event.pull_request.head.sha }}
               run: |
                   curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" https://github.com/gitleaks/gitleaks/releases/download/v${c.meta.gitleaksVersion}/gitleaks_${c.meta.gitleaksVersion}_linux_x64.tar.gz
                   echo "${c.meta.gitleaksSha256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
                   tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
                   range=$(bash .github/scripts/secret-scan-range.sh)
+                  echo "SCAN_RANGE=\${range}" >> "$GITHUB_ENV"
                   ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --no-renames --diff-merges=first-parent \${range:?}"
             # "No leaks found" cannot tell a narrow allowlist from a hole: this fails a .gitleaks.toml entry not shaped to
-            # skip exactly one value, a .gitleaksignore, and an entry whose near-miss gitleaks does not report. No pnpm
+            # skip exactly one value, a .gitleaksignore, and an entry whose near-miss gitleaks does not report, and reads
+            # each UTF-16 file the range adds, decoded, which the scan cannot read as committed. No pnpm
             # command runs in the checkout after the scan (an install, \`pnpm exec\` and setup-node's pnpm cache each run
             # code a pull request can change: a lifecycle script, a .pnpmfile), so nothing outside .github/ can rewrite
             # what the scan read before the check reads it. @sssb/tools is fetched instead, into the runner's temp directory, at the
@@ -569,7 +571,7 @@ jobs:
                   fi
                   tarball=$(cd "$RUNNER_TEMP" && npm pack "@sssb/tools@$spec" --silent)
                   tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP"
-                  node "$RUNNER_TEMP/package/bin/sssb.js" check-gitleaks ./gitleaks --root "$GITHUB_WORKSPACE"
+                  node "$RUNNER_TEMP/package/bin/sssb.js" check-gitleaks ./gitleaks --root "$GITHUB_WORKSPACE" --range "$SCAN_RANGE"
 `
 }
 

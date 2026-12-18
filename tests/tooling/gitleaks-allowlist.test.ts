@@ -20,6 +20,7 @@ import {
     runProbe,
     type ProbeCase,
 } from '../../packages/tools/src/gitleaks-check.js'
+import { binaryBlobs, utf16Encoding } from '../../packages/tools/src/gitleaks-utf16.js'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
 /**
@@ -109,7 +110,7 @@ describe("the repository's .gitleaks.toml", () => {
         const steps = workflow.jobs['secret-scan'].steps
         const scan = steps.findIndex((s) => s.run?.includes('./gitleaks git'))
         const probe = steps.findIndex(
-            (s) => s.run?.trim() === 'node packages/tools/bin/sssb.js check-gitleaks ./gitleaks',
+            (s) => s.run?.trim() === 'node packages/tools/bin/sssb.js check-gitleaks ./gitleaks --range "$SCAN_RANGE"',
         )
         expect(scan).toBeGreaterThanOrEqual(0)
         // A `gitleaks:allow` comment on a line would skip its finding whatever the allowlist says.
@@ -125,7 +126,7 @@ describe("the repository's .gitleaks.toml", () => {
             'packages/tools/src/app.js',
             'packages/tools/src/gitleaks-check.js',
         ]
-        files.push('packages/tools/src/commands/check-gitleaks.js')
+        files.push('packages/tools/src/commands/check-gitleaks.js', 'packages/tools/src/gitleaks-utf16.js')
         for (const file of files) {
             const text = readFileSync(path.join(ROOT, file), 'utf8')
             for (const [, specifier] of text.matchAll(/(?:\bfrom|\bimport\(?)\s*'([^']+)'/g)) {
@@ -533,5 +534,95 @@ describe('sssb check-gitleaks, against a stand-in gitleaks', () => {
         const ignored = await check([stubGitleaks('blind'), '--root', ignore])
         expect(ignored.code).toBe(1)
         expect(ignored.out).toMatch(/\.gitleaksignore: not allowed/)
+    })
+})
+
+/**
+ * The UTF-16 pass (`--range`, safeinsights/sssb#902): gitleaks reads `git log -p --text`, where a UTF-16 file shows a
+ * NUL between its characters and no rule matches, so a secret committed in one passed the scan.
+ */
+describe('the UTF-16 pass', () => {
+    const GIT_ENV = {
+        ...process.env,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_NAME: 'test',
+        GIT_AUTHOR_EMAIL: 'test@example.invalid',
+        GIT_COMMITTER_NAME: 'test',
+        GIT_COMMITTER_EMAIL: 'test@example.invalid',
+    }
+    const git = (dir: string, ...args: string[]) =>
+        spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: GIT_ENV }).stdout.trim()
+    const utf16le = (text: string, bom: boolean) =>
+        Buffer.concat([bom ? Buffer.from([0xff, 0xfe]) : Buffer.alloc(0), Buffer.from(text, 'utf16le')])
+    const utf16be = (text: string) => Buffer.from(utf16le(text, false).swap16())
+    const secret = () => `sk_live_${canaryCase().allowed.slice('sk_live_'.length)}`
+
+    /** A workspace whose last commit adds UTF-16 files (two holding a secret), a UTF-8 one and a binary one. */
+    function repository(): { root: string; range: string } {
+        const root = workspace({ [CONFIG_FILE]: '[extend]\nuseDefault = true\n' })
+        git(root, 'init', '-q', '-b', 'main')
+        git(root, 'add', '-A')
+        git(root, 'commit', '-q', '-m', 'base')
+        const base = git(root, 'rev-parse', 'HEAD')
+        writeFileSync(path.join(root, 'bom.ts'), utf16le(`const key = '${secret()}'\n`, true))
+        writeFileSync(path.join(root, 'no bom.ts'), utf16le(`const key = '${secret()}'\n`, false))
+        writeFileSync(path.join(root, 'fine.ts'), utf16be('const greeting = "hello, world"\n'))
+        writeFileSync(path.join(root, 'image.bin'), Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3, 0, 0, 255, 7]))
+        git(root, 'add', '-A')
+        git(root, 'commit', '-q', '-m', 'utf-16')
+        return { root, range: `${base}..${git(root, 'rev-parse', 'HEAD')}` }
+    }
+
+    it('tells UTF-16 from other bytes', () => {
+        expect(utf16Encoding(utf16le('abcdef', true))).toBe('utf-16le')
+        expect(utf16Encoding(Buffer.from([0xfe, 0xff, 0, 0x61]))).toBe('utf-16be')
+        expect(utf16Encoding(utf16le('const a = 1', false))).toBe('utf-16le')
+        expect(utf16Encoding(utf16be('const a = 1'))).toBe('utf-16be')
+        expect(utf16Encoding(Buffer.from('plain text, no NULs'))).toBeUndefined()
+        expect(utf16Encoding(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0, 1, 2, 3, 0, 0, 255, 7]))).toBeUndefined()
+        expect(utf16Encoding(Buffer.from([0x61, 0]))).toBeUndefined()
+    })
+
+    it("finds the binary blobs the range's commits add, by path and commit", () => {
+        const { root, range } = repository()
+        expect(
+            binaryBlobs(root, range)
+                .map((b) => b.file)
+                .sort(),
+        ).toEqual(['bom.ts', 'fine.ts', 'image.bin', 'no bom.ts'])
+        expect(binaryBlobs(root, range.split('..')[0]!).map((b) => b.file)).toEqual([])
+    })
+
+    it('refuses a range that is not HEAD or <commit id>..<commit id>', async () => {
+        for (const range of ['--output=/tmp/x', 'main', 'HEAD --all', `${'a'.repeat(40)}..main`, '']) {
+            await expect(check(['gitleaks', '--range', range]), range).rejects.toThrow(/--range/)
+        }
+        await expect(check(['--no-scan', '--range', 'HEAD'])).rejects.toThrow(/--range/)
+    })
+
+    it.skipIf(!gitleaks)(
+        'fails a UTF-16 file holding a secret, with a BOM or without, and passes the rest',
+        async () => {
+            const { root, range } = repository()
+            const { code, out } = await check([gitleaks!, '--root', root, '--range', range])
+            expect(code).toBe(1)
+            const lines = out.split('\n').filter((line) => line.includes('a UTF-16 file holds'))
+            expect(lines.map((line) => /"([^"]+)"/.exec(line)?.[1]).sort()).toEqual(['bom.ts', 'no bom.ts'])
+            expect(out).not.toMatch(/sk_live_/)
+            // without --range, as before #902, the same workspace passes
+            expect((await check([gitleaks!, '--root', root])).code).toBe(0)
+        },
+    )
+
+    it.skipIf(!gitleaks)('passes a range whose UTF-16 files hold no secret', async () => {
+        const root = workspace({ [CONFIG_FILE]: '[extend]\nuseDefault = true\n' })
+        git(root, 'init', '-q', '-b', 'main')
+        writeFileSync(path.join(root, 'fine.ts'), utf16le('const greeting = "hello"\n', true))
+        git(root, 'add', '-A')
+        git(root, 'commit', '-q', '-m', 'fine')
+        const { code, out } = await check([gitleaks!, '--root', root, '--range', 'HEAD'])
+        expect(out).toMatch(/the range's 1 UTF-16 file\(s\), decoded, hold no finding/)
+        expect(code).toBe(0)
     })
 })
