@@ -37,7 +37,17 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   `ThemeProvider`, which merges it over SSSB's, and to `DemoShell` as `themeProvider`, since the static demo's shell
   renders the provider itself, with the signed-in person's tenant's theme): the `theme-contrast` check holds every theme the app renders (the
   deployment's and each seed tenant's, with your override, in the light scheme) to those minimums, and names the control
-  that falls short. Opt out of it only with a reason.
+  that falls short. Opt out of it only with a reason. Theme parts that are functions or class maps (a
+  `variantColorResolver`, a component's `vars` function, `classNames` from a CSS module) are not plain data, so they
+  cannot cross from the layout to the provider: on the server, a client glue of your own takes the theme the layout
+  computed and renders `ThemeProvider` with Mantine's `mergeThemeOverrides(theme, override)`; in the static demo, hand
+  the same object, defined once at module level, to `DemoShell` as `themeOverride`. Keep colors, shades and other data
+  in the seam's `themeOverride`, which the text colors are derived from; the `theme-contrast` check does not see
+  functions.
+- Your own overlays in the static demo (a toast region, a floating help button) go in `DemoShell`'s `overlays`, one
+  node rendered inside its theme provider on every screen. Layers by z-index: Mantine's own at 100 to 400 (app, modal,
+  popover, overlay); the Simulator (pill, panel, coachmark) and the demo badge at 1000; a running tour at 1100 to 1300.
+  Keep yours below 1000, so the Simulator and a tour stay on top.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
 - The signed-in page frame (the header, a sidebar, whatever surrounds the page) is one component,
