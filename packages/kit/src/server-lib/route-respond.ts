@@ -8,6 +8,7 @@ import {
     PreconditionFailedError,
     SecondFactorRequiredError,
     SecondFactorStepUpError,
+    stepUpBody,
 } from '../ports/errors'
 import { refuseCrossSite } from './cross-site'
 
@@ -92,12 +93,7 @@ function retryLater(
 const ANSWERS: readonly Answer[] = [
     answer(SecondFactorRequiredError, () => Response.json({ error: 'second-factor-required' }, { status: 401 })),
     answer(AuthRequiredError, () => Response.json({ error: 'unauthorized' }, { status: 401 })),
-    answer(SecondFactorStepUpError, (error) =>
-        Response.json(
-            { error: 'second-factor-step-up', maxAgeMinutes: error.maxAgeMinutes, enrol: error.enrol },
-            { status: 403 },
-        ),
-    ),
+    answer(SecondFactorStepUpError, (error) => Response.json(stepUpBody(error), { status: 403 })),
     answer(ForbiddenError, () => Response.json({ error: 'forbidden' }, { status: 403 })),
     answer(NotFoundError, () => Response.json({ error: 'not found' }, { status: 404 })),
     // A change to a team that would leave it with no admin (a subclass of the next, so it comes first).

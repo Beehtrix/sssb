@@ -835,6 +835,25 @@ describe('a required second factor under a fixed org source', () => {
         expect(await auth.getCurrentUser()).toMatchObject({ orgSlug: 'depot', sessionSecondFactor: { ageMinutes: 2 } })
     })
 
+    it("carries whether the session predates the person's authenticator app, which a step-up reads (#806)", async () => {
+        for (const predates of [true, false]) {
+            const { auth } = setup(FIXED_ALL, {
+                ...NOBODY_SPECIAL,
+                secondFactor: ENROLLED,
+                sessionSecondFactor: { ageMinutes: 0 },
+                sessionPredatesSecondFactor: predates,
+            })
+            expect(await auth.getCurrentUser()).toMatchObject({ sessionPredatesSecondFactor: predates })
+            expect(await auth.requireUser()).toMatchObject({ sessionPredatesSecondFactor: predates })
+        }
+        const { auth } = setup(FIXED_ALL, {
+            ...NOBODY_SPECIAL,
+            secondFactor: ENROLLED,
+            sessionSecondFactor: { ageMinutes: 0 },
+        })
+        expect(await auth.getCurrentUser()).not.toHaveProperty('sessionPredatesSecondFactor')
+    })
+
     it("asks the app's rule about the home org and its role", async () => {
         const rule = vi.fn(async () => true)
         const settings = {

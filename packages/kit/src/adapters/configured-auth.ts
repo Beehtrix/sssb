@@ -43,6 +43,8 @@ export interface ProviderIdentity {
     secondFactor?: SecondFactorState
     /** `AuthUser.sessionSecondFactor`: that this session passed a second factor; left out when it has not. */
     sessionSecondFactor?: SessionSecondFactor
+    /** `AuthUser.sessionPredatesSecondFactor`: left out when the provider does not say. */
+    sessionPredatesSecondFactor?: boolean
     locale: Locale
     /** `AuthUser.timeZone`: the person's display time zone, left out when they have set none. */
     timeZone?: string
@@ -573,6 +575,9 @@ export function configuredAuth(
                 emailVerified: identity.emailVerified,
                 ...(identity.secondFactor ? { secondFactor: identity.secondFactor } : {}),
                 ...(identity.sessionSecondFactor ? { sessionSecondFactor: identity.sessionSecondFactor } : {}),
+                ...(identity.sessionPredatesSecondFactor === undefined
+                    ? {}
+                    : { sessionPredatesSecondFactor: identity.sessionPredatesSecondFactor }),
                 locale: identity.locale,
                 ...(identity.timeZone === undefined ? {} : { timeZone: identity.timeZone }),
                 role: fixed.role,
