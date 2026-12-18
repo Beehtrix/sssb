@@ -38,7 +38,7 @@ function pluginDirOf(appDir) {
 }
 
 /**
- * @typedef {{ problems: string[], files: number, probes: number }} FenceResult
+ * @typedef {{ problems: string[], files: number, probes: number, unfenced?: boolean, notComposed?: string[] }} FenceResult
  * @typedef {{
  *   checkFences: (o: { appDir: string }) => Promise<FenceResult>,
  *   checkPackageFences?: (o: { packageDir: string }) => Promise<FenceResult>,
@@ -141,20 +141,49 @@ function report(label, dir, { problems, files, probes }) {
     return 1
 }
 
-const PACKAGE_HINT =
-    "Add it to the workspace root's devDependencies and compose `configs.package` in the root's eslint.config.mjs: " +
-    "`...(await sssb.configs.package({ root: join(import.meta.dirname, 'packages/*') }))`."
+/**
+ * The block that fences one package, as the root's eslint.config.mjs writes it: `root` is the package's own directory,
+ * relative to the workspace root, never a glob the package may not be in.
+ * @param {string} relative
+ */
+export const packageBlock = (relative) =>
+    `...(await sssb.configs.package({ root: join(import.meta.dirname, ${quoted(relative.split(path.sep).join('/'))}) }))`
 
-/** @param {string} packageDir */
-async function checkPackage(packageDir) {
-    const { checkPackageFences } = await checksFor(packageDir, PACKAGE_HINT)
+/** A directory as a JavaScript string literal, in single quotes as the generated config writes them. */
+const quoted = (/** @type {string} */ text) =>
+    `'${JSON.stringify(text).slice(1, -1).replace(/\\"/g, '"').replace(/'/g, "\\'")}'`
+
+/** @param {string} relative the package, relative to the workspace root */
+const packageHint = (relative) =>
+    "Add it to the workspace root's devDependencies and compose `configs.package` in the root's eslint.config.mjs: " +
+    `\`${packageBlock(relative)}\`.`
+
+/**
+ * @param {string} packageDir
+ * @param {string} root the workspace root
+ */
+async function checkPackage(packageDir, root) {
+    const relative = path.relative(root, packageDir) || '.'
+    const { checkPackageFences } = await checksFor(packageDir, packageHint(relative))
     if (!checkPackageFences) {
         throw new UsageError(
             `sssb check-fences: the @sssb/eslint-plugin ${packageDir} resolves cannot check a workspace package: ` +
                 'upgrade it to the release beside this @sssb/tools',
         )
     }
-    return report(path.basename(packageDir), packageDir, await checkPackageFences({ packageDir }))
+    const result = await checkPackageFences({ packageDir })
+    if (!result.unfenced) return report(relative, packageDir, result)
+    // No fence holds anywhere in it: one line for the fix, then only what else is wrong, not a line per file and rule.
+    const notComposed = new Set(result.notComposed ?? [])
+    const rest = result.problems.filter((problem) => !notComposed.has(problem))
+    console.error(
+        `sssb check-fences: no fence holds in any of ${relative}'s ${result.files} files: the root's eslint.config.mjs ` +
+            `does not lint it with configs.package, or a later block switches every fence off there. Add ` +
+            `\`${packageBlock(relative)}\` to it (after nothing that turns the fences off), or, if no app imports ` +
+            `it, name "${relative}" with that reason in the root package.json's sssb.unfencedPackages.`,
+    )
+    for (const problem of rest) console.error(`  ${problem}`)
+    return 1
 }
 
 /** @param {string[]} args */
@@ -193,7 +222,7 @@ export async function run(args) {
         // Every package is checked, so one red package, or one that cannot be checked, does not hide another.
         for (const dir of found.packages) {
             try {
-                status = (await checkPackage(dir)) || status
+                status = (await checkPackage(dir, root)) || status
             } catch (error) {
                 if (!(error instanceof UsageError)) throw error
                 console.error(error.message)
@@ -208,7 +237,13 @@ export async function run(args) {
         if (!existsSync(path.join(dir, 'package.json'))) {
             throw new UsageError(`sssb: --package ${one} is not a package (no package.json at ${dir})`)
         }
-        return checkPackage(dir)
+        let root = dir
+        try {
+            root = workspaceRootOf(dir)
+        } catch {
+            // A package outside any workspace: name it by its own directory.
+        }
+        return checkPackage(dir, root)
     }
     const appDir = takeAppDir(args)
     if (args.length > 0) throw new UsageError(usage)
