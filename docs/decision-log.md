@@ -17187,6 +17187,7 @@ never runs, and CLAUDE.md named some of those checks without saying which job ra
   already reads it from `packages/tools/src/commands/ci.js` for the generated workspace's `verify`.
 - **Rejected:** generating the table from the workflows (the "local command" and "covered" columns are judgement the
   workflow does not hold), and a doc-only change (a stale map is worse than none, as the issue says).
+
 ## An invitation finishes for an existing account that has a second factor (2026-12-17, `feat/accept-invite-second-factor`)
 
 safeinsights/sssb#194: the real accept-invite form signed an existing account in with the invitation's ticket and
