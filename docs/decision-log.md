@@ -17031,6 +17031,7 @@ can grow. Decided overnight without the maintainer, as the batch's brief allows.
 - **Reviews:** two Opus code rounds and one independent Fable security review. Round 1 and Fable agreed on the
   guard's reach (then `next dev` only), the Origin check's weakness and the inbound write; round 2 found only lows, three
   in round 1's fixes and one in the original work (`service-token`), which are fixed or recorded above.
+
 ## A step-up refuses a session older than a second factor on the account (2026-12-17, `fix/stale-session-step-up`)
 
 safeinsights/sssb#806: someone holding a stolen session of a person whose only factor is a phone could add their own
