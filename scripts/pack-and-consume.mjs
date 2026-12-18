@@ -1252,7 +1252,7 @@ function lint() {
 function packageFences() {
     const checked = run('pnpm', ['exec', 'sssb', 'check-fences', '--packages'], { cwd: WS, capture: true })
     for (const pkg of ['gate', 'seamless']) {
-        if (!checked.stdout.includes(`every fence holds in ${pkg} `))
+        if (!checked.stdout.includes(`every fence holds in packages/${pkg} `))
             fail(`sssb check-fences --packages did not check packages/${pkg}:\n${checked.stdout}`)
     }
     console.log('sssb check-fences --packages checked packages/gate and packages/seamless')
