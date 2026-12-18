@@ -17001,7 +17001,8 @@ allowlisted one passed in `audit.test.ts` and was reported elsewhere).
 - **Two ways around any allowlist are closed in SSSB's own scan.** CI's scan passes `--ignore-gitleaks-allow`, so a
   `gitleaks:allow` comment on a line skips nothing (the full history passes with it), and the probe refuses a
   `.gitleaksignore` at the repository's root, which `gitleaks git` reads from the directory it runs in. The generated
-  workspace's `secret-scan` job has neither guard nor the probe; that is safeinsights/sssb#827.
+  workspace's scan passes `--ignore-gitleaks-allow` too (`create-generate.test.ts` holds its command equal to SSSB's);
+  it has no probe and no `.gitleaksignore` refusal, which is safeinsights/sssb#827.
 - **The probe has a control.** CI only ever hands it the good config, so a probe that could see no hole would pass
   for ever: it also runs against the config plus an entry that skips every file, and fails unless that shows a hole for
   every case. Its gitleaks half is tested against a stand-in binary as well (reporting nothing, everything, or writing

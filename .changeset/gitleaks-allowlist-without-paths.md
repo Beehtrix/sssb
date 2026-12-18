@@ -2,7 +2,7 @@
 '@sssb/create': patch
 ---
 
-### A gitleaks allowlist entry names the value and the rule, never a path
+### A gitleaks allowlist entry names the value and the rule, never a path, and `gitleaks:allow` skips nothing
 
 **Kind.** scaffold
 
@@ -13,7 +13,8 @@ that sets `paths` skips every finding in those files, whatever its `regexes` say
 it. The generated `.gitleaks.toml`'s comment advised exactly that shape (one file AND one string); it now shows an
 entry scoped to the one value it allows and the rule that flags it. An earlier release's notes also asked a workspace
 forked from keel to keep such an entry for keel's `webhook.test.ts`: that entry skips every secret in that file's
-history.
+history. The generated `secret-scan` step also passes `--ignore-gitleaks-allow`, so a `gitleaks:allow` comment on a
+line no longer skips its finding: a value is allowed only in `.gitleaks.toml`.
 
 **To adopt.** Rewrite each entry of your `.gitleaks.toml` that sets `paths` (with or without `condition = "AND"` and
 `regexTarget`) as `targetRules` and `regexes` alone, each regex anchored to the whole flagged value. Run
@@ -30,5 +31,8 @@ regexes = ['''^env-secret-abcdef0123456789$''']
 To check an entry, put a value one character away from the allowed one on the same line of the same file, and run
 `gitleaks dir` over it: gitleaks must report it.
 
+Add `--ignore-gitleaks-allow` to the `./gitleaks git` line of your `checks.yml`'s `secret-scan` step. If a line of
+yours relies on a `gitleaks:allow` comment, allowlist its value first.
+
 **Now deletable.** An allowlist entry's `paths`, `condition = "AND"` and `regexTarget = "line"`, written to scope an
-entry to one file and one string.
+entry to one file and one string; a `gitleaks:allow` comment.

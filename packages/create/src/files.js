@@ -517,6 +517,8 @@ jobs:
               # The range is captured on its own line, so a failure of the script stops the step: inside the gitleaks
               # command's arguments it would not, and gitleaks would run with no range, which is \`--all\`.
               # The digest is the one gitleaks publishes for this asset; the binary runs only if the download matches it.
+              # \`--ignore-gitleaks-allow\`: a \`gitleaks:allow\` comment on a line would skip its finding whatever
+              # .gitleaks.toml says, so a value is allowed only there.
               env:
                   EVENT_NAME: \${{ github.event_name }}
                   BASE_SHA: \${{ github.event.pull_request.base.sha }}
@@ -526,7 +528,7 @@ jobs:
                   echo "${c.meta.gitleaksSha256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
                   tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
                   range=$(bash .github/scripts/secret-scan-range.sh)
-                  ./gitleaks git --redact --config .gitleaks.toml --log-opts="\${range:?}"
+                  ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="\${range:?}"
 `
 }
 
