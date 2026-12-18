@@ -8,10 +8,12 @@ import {
     notificationEmailAction,
     FRAMEWORK_NOTIFICATION_NAMESPACE,
     type NotificationChannel,
+    type NotificationCopy,
     type NotificationDisplay,
     type NotificationKind,
     type NotificationPayload,
     notificationCopy,
+    notificationNamesDay,
     resolveEnabledChannels,
 } from '../core/notifications'
 import { canManageOrg, type Role } from '../core/roles'
@@ -181,15 +183,20 @@ async function notify(deps: NotifyDeps, input: NotifyInput): Promise<Fanned> {
         }
     }
 
+    // The copy is made here, before any hand-off, so a copy that throws (an app's, for a payload it cannot read) still
+    // fails the notice rather than a deferred send nobody counts.
+    const zoneless = notificationCopy(input.kind, input.payload)
     const locale = deps.resolveLocale?.(input.recipientUserId) ?? DEFAULT_LOCALE
-    // The copy for the email and the SMS, made with the recipient's display zone once either is due, inside the deferred
-    // send (the zone's read never adds to a request's latency). The bell's row stores the payload alone: its reader's
-    // own page formats it.
-    let deferredCopy: Promise<ReturnType<typeof notificationCopy>> | undefined
-    const copyForRecipient = () =>
-        (deferredCopy ??= recipientDisplay(deps, input, locale).then((display) =>
+    // A kind whose copy names a day (`notificationNamesDay`) is made again with the recipient's display zone, read once
+    // for the email and the SMS, inside the deferred send. The bell's row stores the payload alone: its reader's own page
+    // formats it.
+    let zoned: Promise<NotificationCopy> | undefined
+    const copyForRecipient = (): Promise<NotificationCopy> => {
+        if (!notificationNamesDay(input.kind)) return Promise.resolve(zoneless)
+        return (zoned ??= recipientDisplay(deps, input, locale).then((display) =>
             notificationCopy(input.kind, input.payload, display),
         ))
+    }
 
     // email — deferred (a slow provider must not add request latency); deferAfterResponse isolates
     // failures. Skipped when the recipient has no address to send to.

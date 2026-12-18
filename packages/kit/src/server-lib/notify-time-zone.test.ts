@@ -126,6 +126,33 @@ describe("a notice's days in its recipient's display zone (#460)", () => {
         expect(warn).toHaveBeenCalledWith(expect.stringContaining("the recipient's team's display time zone"))
     })
 
+    it('reads no zone for a kind whose copy names no day', async () => {
+        const resolveTimeZone = vi.fn(() => 'America/Chicago')
+        orgZone.value = new Error('must not be read')
+        const warn = vi.spyOn(console, 'warn')
+        const { notifyMember } = await import('./notify')
+        const sent: EmailMessage[] = []
+        await notifyMember(
+            {
+                db: {} as DbPort,
+                email: { send: async (message: EmailMessage) => void sent.push(message) },
+                sms: async () => undefined,
+                resolveTimeZone,
+            },
+            {
+                members: [MEMBER],
+                tenantId: 'tenant',
+                orgId: 'org',
+                recipientUserId: MEMBER.id,
+                kind: 'org.invited',
+                payload: { email: 'new@example.test', role: 'member', orgName: 'Depot' },
+            },
+        )
+        expect(sent).toHaveLength(1)
+        expect(resolveTimeZone).not.toHaveBeenCalled()
+        expect(warn).not.toHaveBeenCalled()
+    })
+
     it('a malformed DISPLAY_TIME_ZONE is passed over, never costs the notice', async () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         vi.stubEnv('DISPLAY_TIME_ZONE', 'Not/AZone')

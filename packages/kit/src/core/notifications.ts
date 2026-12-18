@@ -442,6 +442,20 @@ export interface NotificationDisplay {
 
 const UTC_DAY = /^\d{4}-\d{2}-\d{2}$/
 
+/** The framework's kinds whose copy names a day (`holdUntil`, `expiresAt`), shown in the reader's zone. */
+const KINDS_NAMING_A_DAY: ReadonlySet<NotificationKind> = new Set<NotificationKind>([
+    'personal-data.erasure-held',
+    'personal-data.export-ready',
+])
+
+/**
+ * Whether `kind`'s copy names a day, and so reads its reader's display zone (`NotificationDisplay`): the server's fan-out
+ * resolves a recipient's zone only for these, since every other kind's copy is the same in any zone.
+ */
+export function notificationNamesDay(kind: NotificationKind): boolean {
+    return KINDS_NAMING_A_DAY.has(kind)
+}
+
 /**
  * A day a framework notice names (`holdUntil`, `expiresAt`), for its reader: with a display zone, the day in that zone
  * with the zone's short name ("Dec 5, 2026 CST"), as the personal-data screens show it; without one, or with no reader
