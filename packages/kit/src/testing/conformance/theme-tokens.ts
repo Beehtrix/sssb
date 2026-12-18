@@ -65,7 +65,7 @@ export async function expectEmailsThemed(theme: Parameters<typeof emailBrandFor>
             action,
         ),
     }
-    // The button's style with the spacing taken out, as react-email and the twins each space it their own way.
+    // Spaces taken out of both sides, so a colour an app's palette writes with them (`rgb(1, 2, 3)`) compares as one.
     const compact = (css: string) => css.replace(/\s+/g, '')
     for (const [name, html] of Object.entries(emails)) {
         const style = compact(/<a [^>]*style="([^"]*)"/.exec(html)?.[1] ?? '')
