@@ -28,6 +28,7 @@
         "test:e2e": "pnpm --filter './apps/*' --workspace-concurrency=1 test:e2e",
         "knip": "knip",
         "jscpd": "jscpd",
+        "api-index": "node packages/kit/scripts/api-index.mjs",
         "sssb:doctor": "sssb doctor",
         "check:e2e": "pnpm --filter './apps/*' check:e2e",
         "verify": "concurrently --group 'pnpm:typecheck' 'pnpm:lint' 'pnpm:test:unit' 'pnpm:knip' 'pnpm:sssb:doctor' 'pnpm:check:e2e' && pnpm test:e2e && pnpm build:demo-static && pnpm check:demo-size && pnpm e2e:demo-static",
