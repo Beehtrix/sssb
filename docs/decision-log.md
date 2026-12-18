@@ -17056,3 +17056,39 @@ could name different days.
   the app's copy the reader is safeinsights/sssb#826.
 - **Changeset:** Kind and Action `none`, a `patch`: no adopter has to do anything, and the two payload fields' new shape
   is named in it for an app that reads them.
+
+## A recurring app job is declared for every team, and the tick keeps its schedules (2026-12-17, `feat/job-schedule-upsert`)
+
+safeinsights/sssb#848. An adoption probe's agent built a nightly job the way `/sssb:new-job` said, a seed row in
+`jobSchedules`, and it would have run in `pnpm dev` and never in a deployment: nothing but the seeder wrote
+`job_schedules`, and a deployment has no seed.
+
+- **A seam declaration, kept by the tick.** The jobs seam's optional `teamSchedules`
+  (`Partial<Record<AppJobKind, ScheduleSpec>>`, the shape of `jobNotify` and `jobRetry`) names the kinds every team
+  runs. `reconcileTeamSchedules` gives each team of a tenant a schedule of each such kind it lacks, inside the tick's
+  per-tenant listing transaction (so under `withTenant`, before the due rows are listed), and the seeder calls it at
+  boot. A team created later (an operator's SQL at cutover, an app's route) gets its schedules on the next tick. Rejected:
+  only an API an app calls when it creates a team, since in most deployments teams are made by an operator binding
+  rows, which no app code sees; and a hook in a team-creation path, for the same reason.
+- **One team's opt-in is `ensureTeamSchedule`**, which the reconcile uses too: it checks the spec, adds nothing beside a
+  schedule of the kind the team already has (whoever made it), and inserts under an id derived from the team and kind
+  (a version-8 UUID of a SHA-256), so two ticks, or a tick and a route, that race on one team insert one row and the
+  second does nothing (`ON CONFLICT (id) DO NOTHING`). Rejected: a unique index on `(org_id, kind)` (a migration, and an
+  app may legitimately keep two schedules of one kind for a team, as the seed contract allows), and an advisory lock
+  (Postgres-only, and the family abstraction keeps the door open for another engine).
+- **No audit row for a created schedule,** as the seeder writes none: the declaration in code is the record, and the
+  firing is audited (`schedule.fired`) as before. A team's schedule is turned off with `enabled = false`; a deleted one
+  of a declared kind comes back on the next tick, which the guide says.
+- **The operator team gets them too.** A declaration means every team; a handler with nothing to do for a team does
+  nothing. A filter (`teams: 'customers'`) waits for an app that needs it.
+- **A conformance check, `job-schedules`,** fails a `teamSchedules` entry that is not an app kind or whose spec does not
+  parse, and an app kind that the seed alone schedules, naming both ways out. The reference app seeds `export-tickets`
+  for one desk only and opts out with that reason; showing `teamSchedules` and `ensureTeamSchedule` there is a
+  follow-up.
+- **The static demo** takes the same map as `useDemoWorld`'s `teamSchedules` (the jobs seam imports server handlers,
+  which the static bundle cannot carry), and seeds a schedule per seeded team and kind as the seeder does.
+- **Cost on the tick:** with no `teamSchedules`, nothing (no query). With one, two reads per tenant listed, plus an
+  insert per missing schedule, inside a listing the tick already makes; a tenant the tick's budget does not reach is
+  reconciled on a later tick.
+- **Changeset:** Kind `seam`, Action `required`, a `minor`: the new check fails an app whose recurring kind exists only
+  in its seed, which is the bug it names.
