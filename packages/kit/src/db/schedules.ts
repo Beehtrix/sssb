@@ -94,7 +94,7 @@ export async function runDueSchedules(
         async (tenantId) => {
             // The listing also asks which teams lack a schedule of a kind the jobs seam's `teamSchedules` names (none,
             // once every team has its schedules): only then does a transaction of its own give them one, first due at
-            // its next slot after `now`, within RECONCILE_WINDOW_MS of the window.
+            // its next slot after `now`, for at most RECONCILE_WINDOW_MS and never past the drain's deadline.
             const listed = await db.withTenant(tenantId, async (trx) => ({
                 missing:
                     teamSchedules.length > 0 ? (await missingTeamSchedules(trx, tenantId, teamSchedules, 1)).length : 0,
@@ -380,16 +380,17 @@ const RECONCILE_WINDOW_MS = 1_000
 
 /**
  * Gives every team of `tenantId` a schedule of each kind the jobs seam's `teamSchedules` names, where it has none of
- * that kind yet, and returns how many it created. The scheduled tick calls it for each tenant it lists, in a
- * transaction of its own before the listing, and the seeder once the seed's teams exist, so a kind every team runs
+ * that kind yet, and returns how many it created. The scheduled tick calls it, in a transaction of its own, for each
+ * tenant whose listing found a team without one, and the seeder once the seed's teams exist, so a kind every team runs
  * needs no seed row and runs in a deployment, which has no seed. A team created later gets its schedules on the next
  * tick, its first run at the first slot after that tick. Attributed to the scheduler (`system:scheduler`); no audit
  * row, as for the seed's, since the declaration in code is the record. With no `teamSchedules`, it reads nothing.
  *
  * BOUNDED. One statement finds the missing (team, kind) pairs (none, once every team has its schedules), at most
  * `RECONCILE_MAX` of them, and they are inserted `RECONCILE_CHUNK` to a statement, each under the id derived from its
- * team and kind (`ON CONFLICT DO NOTHING`, so a reconcile racing another inserts each row once). `keepGoing` is asked
- * before each insert: the tick passes its deadline, and what is left is created by a later tick.
+ * team and kind (`ON CONFLICT DO NOTHING`, so a reconcile racing another inserts each row once; only a pair whose
+ * derived id another row took gets a fresh one, which a race can duplicate). `keepGoing` is asked before each insert:
+ * the tick passes its deadline and a window of its own, and what is left is created by a later tick.
  */
 export async function reconcileTeamSchedules(
     trx: Kysely<DB>,

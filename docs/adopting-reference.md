@@ -939,7 +939,7 @@ that calls it lives in the app you keep: `apps/<app>/src/app/api/webhooks/cron/r
 tick and answers 200 with what it did, or 503 with `Retry-After` for a tick to run again (below). The generator writes
 it with the rest of the app and nothing deletes it; the showcase carries the same route over the same function.
 
-Where a schedule comes from: the seed's `jobSchedules` exist only in a simulated world. In a deployment, each tick first
+Where a schedule comes from: the seed's `jobSchedules` exist only in a simulated world. In a deployment, each tick
 gives every team of each tenant it reaches a schedule of each kind the jobs seam's `teamSchedules` names, where the team
 has none of that kind (`reconcileTeamSchedules`, `@sssb/kit/db/schedules`); a team's opt-in schedule comes from
 `ensureTeamSchedule`, called by the app's own route. The app guide's rule on recurring jobs says how to declare each, and

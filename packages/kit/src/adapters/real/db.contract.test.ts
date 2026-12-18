@@ -831,7 +831,8 @@ describe('SSSB fixture seam on real Postgres, through the real adapter (contract
 
     // safeinsights/sssb#848: the tick gives every team of a tenant the schedules the jobs seam's teamSchedules names,
     // inside withTenant as app_user, and two reconciles racing on one team insert one row (the id derived from the team
-    // and kind, ON CONFLICT DO NOTHING). Proven here on real Postgres and the Data API, where the race is real.
+    // and kind, ON CONFLICT DO NOTHING). Proven here on real Postgres, where the race is real; the Data API's own case
+    // (rds-data.contract.test.ts) proves the statements through that driver.
     test("the team-schedule reconcile writes only its tenant's teams, and two that race insert one row", async () => {
         await realDb.migrateToLatest()
         const admin = realDb.getDb()
