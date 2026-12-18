@@ -18167,6 +18167,16 @@ reproduced with gitleaks 8.30.1 in a scratch repository.
   moves the same edit one file over and closes nothing, and a hash check in `sssb check-gitleaks` would be defeated by
   editing the step that runs the check. What guards both is review of `.github/`, which `CODEOWNERS` can require; the
   adopter reference says so.
+## The team-schedule reconcile skips a pair its own row already holds (2026-12-18, `fix/team-schedule-race`)
+
+A follow-up to "A recurring app job is declared for every team, and the tick keeps its schedules". Review round 2 gave a
+pair whose derived id another row holds a fresh id, for a row moved to another team or kind. CI's contract run then
+caught the case it also took: a reconcile racing another lists the pair as missing, the other commits the pair's own
+row under the derived id, and the first, seeing the id held, inserted the pair a second time under a fresh id. The
+reconcile now reads which pair holds each derived id and skips a pair that holds its own; only an id held by another
+pair takes a fresh one. `keepGoing` may be async, the seam a contract test uses to pause one reconcile between its
+listing and its insert while the other commits, so the race is proved every run, not when the scheduler happens to
+interleave the two.
 
 ## A package whose dist/ is committed, or unbuilt by fenced source, fails the check, and an unfenced member gets one line (2026-12-18, `fix/package-fences-dist`)
 

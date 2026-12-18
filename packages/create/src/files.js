@@ -603,6 +603,25 @@ marketplace's pins to the release's commit):
 
 @.claude/sssb-guide.md
 
+## SSSB's commands
+
+SSSB's Claude Code plugin, which \`.claude/settings.json\` enables, walks the common changes file by file. It needs Claude
+Code ${CLAUDE_CODE_FLOOR} or later, and each person installs it once per clone, after trusting the folder (\`pnpm exec sssb doctor\`
+says when it is not):
+
+\`\`\`sh
+claude plugin install sssb@sssb --scope project
+\`\`\`
+
+Then:
+
+- \`/sssb:start\`: the first day: take out the generated Items example, put in your own world, make the gates green.
+- \`/sssb:new-entity\` and \`/sssb:new-slice\`: a new record with its table, then its screen; \`/sssb:new-route\`: a route or
+  page on a record you have.
+- \`/sssb:new-job\`, \`/sssb:new-notification-kind\`, \`/sssb:new-webhook-event\`, \`/sssb:new-port\` and more: the
+  rest of the seam (the plugin's commands list all of them).
+- \`/sssb:upgrade\`: move to a new release; \`/sssb:verify\` and \`/sssb:pre-pr\`: before you push.
+
 ## This workspace
 
 Your own rules go here: what the app is for, its domain's vocabulary, and the conventions your team keeps.

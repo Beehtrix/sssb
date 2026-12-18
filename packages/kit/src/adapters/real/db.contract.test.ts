@@ -883,14 +883,41 @@ describe('SSSB fixture seam on real Postgres, through the real adapter (contract
         }
         expect(await scheduled(other.orgIds)).toEqual([])
 
-        // Two reconciles of one tenant at once: both may find the team without one, and still only one row lands.
-        const racing = await tenantWithTeams('racing', 1)
-        const both = await Promise.all([
-            realDb.withTenant(racing.tenantId, (trx) => reconcileTeamSchedules(trx, racing.tenantId, now, entries)),
-            realDb.withTenant(racing.tenantId, (trx) => reconcileTeamSchedules(trx, racing.tenantId, now, entries)),
-        ])
-        expect(both[0] + both[1]).toBe(1)
-        expect(await scheduled(racing.orgIds)).toHaveLength(1)
+        // Two reconciles of one tenant at once: both may find the team without one, and still only one row lands, whether
+        // the second inserts while the first is open (a conflict that does nothing) or after it committed (the pair's own
+        // row under its id, skipped). Several rounds, since which of the two happens is the scheduler's.
+        for (let round = 0; round < 6; round++) {
+            const racing = await tenantWithTeams(`racing-${round}`, 2)
+            const both = await Promise.all([
+                realDb.withTenant(racing.tenantId, (trx) => reconcileTeamSchedules(trx, racing.tenantId, now, entries)),
+                realDb.withTenant(racing.tenantId, (trx) => reconcileTeamSchedules(trx, racing.tenantId, now, entries)),
+            ])
+            expect(both[0] + both[1], `round ${round}`).toBe(2)
+            expect(await scheduled(racing.orgIds), `round ${round}`).toHaveLength(2)
+        }
+
+        // The race made certain: the second reconcile lists the team as lacking the kind, then (paused before it inserts)
+        // the first commits the pair's own row under the derived id. The second must see that row and add nothing: a fresh
+        // id there would give the team the kind twice.
+        const paused = await tenantWithTeams('paused', 1)
+        let listed!: () => void
+        const hasListed = new Promise<void>((resolve) => (listed = resolve))
+        let release!: () => void
+        const released = new Promise<void>((resolve) => (release = resolve))
+        const second = realDb.withTenant(paused.tenantId, (trx) =>
+            reconcileTeamSchedules(trx, paused.tenantId, now, entries, async () => {
+                listed()
+                await released
+                return true
+            }),
+        )
+        await hasListed
+        const first = await realDb.withTenant(paused.tenantId, (trx) =>
+            reconcileTeamSchedules(trx, paused.tenantId, now, entries),
+        )
+        release()
+        expect([first, await second]).toEqual([1, 0])
+        expect(await scheduled(paused.orgIds)).toHaveLength(1)
     })
 
     // safeinsights/sssb#135: a failure of a kind that retries inserts the next attempt in the status transaction, and
