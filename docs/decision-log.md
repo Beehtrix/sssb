@@ -17018,6 +17018,7 @@ allowlisted one passed in `audit.test.ts` and was reported elsewhere).
   keel's path-scoped entry.
 - **Not reported upstream.** Whether gitleaks means `condition` to be ignored for `paths` in a global allowlist was not
   read in its source; only the behaviour was probed. Reporting it to the gitleaks project is left to the maintainer.
+
 ## SSSB's notices carry the instant and name its day in the reader's zone (2026-12-17, `fix/notification-time-zone`)
 
 safeinsights/sssb#460. Since #454 the personal-data screens name a held erasure's end and a copy's expiry as a day in
