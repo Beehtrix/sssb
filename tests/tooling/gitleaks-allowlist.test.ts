@@ -357,8 +357,12 @@ describe.skipIf(!gitleaks)(`sssb check-gitleaks, running gitleaks ${GITLEAKS_VER
         writeFileSync(file, PATH_SCOPED)
         const workDir = path.join(dir, 'work')
         const problems = runProbe({ gitleaks: gitleaks!, config: file, workDir, cases: CASES, canary: canaryCase() })
-        expect(problems).toEqual(
-            CASES.filter((c) => !c.file.startsWith('packages/cdk/')).map((c) =>
+        // the three files the old entries named, whose near-misses they skipped (the cases they never covered report
+        // their exact value instead, which is not what this pins)
+        const scoped = CASES.filter((c) => c.file.startsWith('packages/kit/'))
+        expect(scoped).toHaveLength(4)
+        expect(problems.filter((p) => p.includes('a near-miss'))).toEqual(
+            scoped.map((c) =>
                 expect.stringContaining(`${c.rule} in ${c.file}: a near-miss of the allowlisted value is NOT reported`),
             ),
         )
@@ -433,19 +437,20 @@ function realisticGitleaks(): string {
     const file = path.join(makeTestTmpDir('sssb-gitleaks-stub-'), 'gitleaks')
     const rules = new Set([...CASES.map((c) => c.rule), canaryCase().rule])
     const loud = JSON.stringify([...rules].map((rule) => ({ RuleID: rule, Secret: 'x' })))
-    const allowed = CASES.map((c) => `-e "${c.allowed}['\\"]"`).join(' ')
+    // the exact contents a case plants, which a narrow config skips; Node, since a value may span lines
+    const exact = JSON.stringify(CASES.map((c) => `${plant(c, c.allowed)}\n`))
     writeFileSync(
         file,
         [
-            '#!/bin/sh',
-            'config=; report=',
-            'while [ $# -gt 0 ]; do',
-            '  [ "$1" = --config ] && config=$2',
-            '  [ "$1" = --report-path ] && report=$2',
-            '  shift',
-            'done',
-            `if grep -q 'control: every file' "$config" || grep -rqE ${allowed} .; then echo '[]' > "$report"`,
-            `else echo '${loud}' > "$report"; fi`,
+            `#!${process.execPath}`,
+            "const fs = require('node:fs'), path = require('node:path')",
+            'const args = process.argv.slice(2), at = (flag) => args[args.indexOf(flag) + 1]',
+            `const exact = ${exact}`,
+            'const files = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>',
+            '    e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)])',
+            "const skips = fs.readFileSync(at('--config'), 'utf8').includes('control: every file') ||",
+            "    files('.').some((f) => exact.includes(fs.readFileSync(f, 'utf8')))",
+            `fs.writeFileSync(at('--report-path'), skips ? '[]' : ${JSON.stringify(loud)})`,
             '',
         ].join('\n'),
     )
@@ -560,12 +565,17 @@ describe('the wide-text pass', () => {
     const BOM16 = Buffer.from([0xff, 0xfe])
     const BOM32 = Buffer.from([0xff, 0xfe, 0, 0])
     const secret = () => canaryCase().allowed
+    /**
+     * A key's BEGIN or END line, built from parts: written whole in this file, two of them with code between would match
+     * `private-key` in a diff that shows the lines together (a merge's did, safeinsights/sssb#902).
+     */
+    const marker = (edge: 'BEGIN' | 'END') => ['-'.repeat(5), edge, ' RSA PRIVATE KEY', '-'.repeat(5)].join('')
     /** A private key whose body is three lines of 64 made-up base64 characters, wrapped at `width`. */
     const pem = (width: number) => {
         const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
         const body = [...Array(192)].map((_, i) => alphabet[(i * 37 + 11) % 64]).join('')
         const lines = body.match(new RegExp(`.{1,${width}}`, 'g')) ?? []
-        return `-----BEGIN RSA PRIVATE KEY-----\n${lines.join('\n')}\n-----END RSA PRIVATE KEY-----\n`
+        return `${marker('BEGIN')}\n${lines.join('\n')}\n${marker('END')}\n`
     }
     const line = () => `const key = '${secret()}'\n`
 
@@ -587,7 +597,7 @@ describe('the wide-text pass', () => {
             // past the 100 KB `gitleaks dir` reads at once, which a run must never straddle
             'big.ts': le16(`${[...Array(9000)].map((_, i) => `const filler${i} = ${i}\n`).join('')}${line()}`),
             // a decoy END above a real key, and a key whose body is wrapped at 7 characters
-            'decoy-pem.ts': le16(`-----END RSA PRIVATE KEY-----\n${pem(64)}`),
+            'decoy-pem.ts': le16(`${marker('END')}\n${pem(64)}`),
             'short-pem.ts': le16(pem(7)),
             'my notes.ts': le16(line()),
         }

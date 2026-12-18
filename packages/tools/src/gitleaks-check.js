@@ -90,6 +90,16 @@ export function plant(c, value) {
  * @returns {string}
  */
 export function nearMiss(value) {
+    // A value that spans lines is a block whose first and last lines are the rule's markers (`-----BEGIN …`,
+    // `…KEY-----`), so the change goes in its middle line instead, which the rule reads as the block's body.
+    const lines = value.split('\n')
+    if (lines.length >= 3) {
+        const middle = Math.floor(lines.length / 2)
+        if (/[A-Za-z0-9]/.test(/** @type {string} */ (lines[middle]))) {
+            lines[middle] = nearMiss(/** @type {string} */ (lines[middle]))
+            return lines.join('\n')
+        }
+    }
     for (let i = value.length - 1; i >= 0; i--) {
         for (const alphabet of ['0123456789', 'abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']) {
             const at = alphabet.indexOf(/** @type {string} */ (value[i]))
@@ -133,16 +143,23 @@ export function readCases(text, name = CASES_FILE) {
             problems.push(`${where}: must hold exactly ${CASE_KEYS.map((k) => `\`${k}\``).join(', ')}`)
             continue
         }
-        const { file, rule, allowed, line } = item
+        const { file, rule, line } = item
+        // A value may be given in parts, joined in order: a value a rule would match in this file's own text (a key
+        // block, which gitleaks finds in JSON however its characters are escaped) is cut where the match would start.
+        const allowed =
+            Array.isArray(item.allowed) && item.allowed.every((part) => typeof part === 'string')
+                ? item.allowed.join('')
+                : item.allowed
         if (![file, rule, allowed, line].every((v) => typeof v === 'string' && v !== '')) {
-            problems.push(`${where}: every field is a string that is not empty`)
+            problems.push(`${where}: every field is a string that is not empty (\`allowed\` may be a list of strings)`)
             continue
         }
-        const c = /** @type {ProbeCase} */ (item)
+        const c = /** @type {ProbeCase} */ ({ file, rule, allowed, line })
         // Each field is printed in the check's messages, where a line break would start a line of its own (one a CI
         // runner may read as a command).
         // eslint-disable-next-line no-control-regex -- a control character is what this refuses
-        if ([c.file, c.rule, c.allowed, c.line].some((v) => /[\u0000-\u001f\u007f]/.test(v))) {
+        // A value may span lines (a key a rule matches across them); nothing else may hold a control character.
+        if ([c.file, c.rule, c.allowed.replaceAll('\n', ' '), c.line].some((v) => /[\u0000-\u001f\u007f]/.test(v))) {
             problems.push(`${where}: a field holds a control character (a line break, a tab)`)
             continue
         }
@@ -280,8 +297,10 @@ export function anchoredLiteral(regex) {
         const char = /** @type {string} */ (body[i])
         if (char === '\\') {
             const next = body[i + 1]
-            if (next === undefined || !METACHARACTERS.test(next)) return undefined
-            literal += next
+            // `\n` is a line break: a value a rule matches across lines (a private key's block) is still one literal
+            if (next === 'n') literal += '\n'
+            else if (next === undefined || !METACHARACTERS.test(next)) return undefined
+            else literal += next
             i++
         } else if (METACHARACTERS.test(char)) return undefined
         else literal += char
@@ -385,6 +404,8 @@ function scan({ gitleaks, config, dir, file, line }) {
             '--config',
             config,
             '--no-banner',
+            // as the scan does: a `gitleaks:allow` comment in a planted line must not skip its finding
+            '--ignore-gitleaks-allow',
             '--report-format',
             'json',
             '--report-path',
