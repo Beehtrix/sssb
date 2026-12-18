@@ -84,7 +84,8 @@ describe('the org-id-sources scan: a query of its own on organizations or tenant
         const text = [
             "// const a = await trx.selectFrom('organizations')",
             '/* sql`SELECT id FROM tenants` */',
-            "import { x } from './from organizations'",
+            "import { x } from './select id from organizations'",
+            "export { y } from './select id from tenants'",
             "const a = await trx.selectFrom('organizations_archive').execute()",
             'const b = sql`SELECT id FROM tenants_history`',
             "const c = 'organizations'",
@@ -104,6 +105,9 @@ describe('the org-id-sources scan: caches that outlive the request', () => {
             '    return fetchMenu()',
             '}',
         ].join('\n')
+        expect(kinds('src/b.ts', 'export const twice = unstable_cache(unstable_cache)')).toEqual([
+            '1 cross-request-cache unstable_cache',
+        ])
         expect(kinds('src/a.tsx', text)).toEqual([
             '1 cross-request-cache unstable_cache',
             '2 cross-request-cache unstable_cache',
@@ -250,6 +254,7 @@ describe('the org-id-sources scan over an app', () => {
             'src/app/api/e/route.ts': "import { resolve } from '@sssb/app-config/abilities'\nlet last = ''\n",
             'src/app/api/f/route.cjs': "const { resolve } = require('../../../lib/scope.ts')\nlet last = ''\n",
             'src/app/api/g/route.ts': "import { resolve } from '../../../lib/scope?v=1'\nlet last = ''\n",
+            'src/app/api/h/route.ts': "import scope = require('../../../lib/scope')\nlet last = ''\n",
         })
         expect(orgIdSourceFindings(app).map((f) => `${f.file} ${f.detail}`)).toEqual([
             'src/app/api/a/route.ts ids = new Map',
@@ -257,6 +262,7 @@ describe('the org-id-sources scan over an app', () => {
             'src/app/api/e/route.ts top-level let last',
             'src/app/api/f/route.cjs top-level let last',
             'src/app/api/g/route.ts top-level let last',
+            'src/app/api/h/route.ts top-level let last',
         ])
     })
 
@@ -290,7 +296,7 @@ describe('the org-id-sources scan over an app', () => {
         expect(allowlistProblems(app, findings, allowed)).toEqual([
             'src/domain/b.ts: own-query needs a reason',
             'src/domain/clean.ts: the check names no module-state in it, so the entry excuses nothing: remove it',
-            'src/domain/c.test.ts: not a module the check reads (a test, a story, src/app-config/db/ or src/demo-static/)',
+            'src/domain/c.test.ts: not a module the check reads (only script modules under src and config are read, less tests, specs, stories, declaration files, src/app-config/db/ and src/demo-static/)',
             'src/domain/gone.ts: no module the check reads at that path (a path relative to the app, with / separators and no leading ./)',
             './src/domain/a.ts: no module the check reads at that path (a path relative to the app, with / separators and no leading ./)',
         ])

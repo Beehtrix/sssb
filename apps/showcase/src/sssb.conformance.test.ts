@@ -16,7 +16,7 @@ conformanceSuite({
         'src/domain/db/escalations.ts': {
             'own-query':
                 "joins organizations twice for the two sides' names only; the active org's id it filters by is the " +
-                "route's, from orgIdForSlug (src/app/api/escalations/route.ts)",
+                "route's, from orgIdForSlug through resolveOrgContext (src/app/api/org-context.ts)",
         },
     },
 })

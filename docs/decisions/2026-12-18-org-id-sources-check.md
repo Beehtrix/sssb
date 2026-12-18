@@ -9,12 +9,17 @@ upgrade and kept two checks of its own. It reported that each catches what the o
 - **A static check, `org-id-sources`, in the conformance suite.** It parses each script module of `src` and `config`
   with the TypeScript parser, as the authorization scan does. It flags:
     - a query of the app's own on `organizations` or `tenants`: a Kysely table argument, with an alias or schema;
-      `sql.table` or `sql.id`; or any string or template whose SQL names either table after `FROM`, `JOIN`, `UPDATE`
-      or `INTO`;
+      a chained `from` or `using`; `sql.table`, `sql.id`, `sql.ref` or `db.dynamic.table`; or any string or template
+      that holds a SQL verb and names either table right after `FROM`, `JOIN`, `UPDATE` or `INTO`. The verb keeps an
+      error message that says "from organizations" out, and a builder chain keeps `Buffer.from('tenants')` out (both
+      found by the second review); a comma join's second table is not read;
     - `unstable_cache` and `'use cache'` anywhere;
-    - module state (a top-level `let`, a collection, a memoiser's result, an object holding one, a class's static
-      field, a value on `globalThis`) in a module beside a lookup: one that loads it (a type-only import does not
-      count), queries the tables itself, or loads such a module through the app's own relative or `@/` imports. The
+    - module state (a top-level `let`, a collection, a memoiser's result, an object holding one, a static field of a
+      top-level class, an assignment to a `globalThis` property) in a module beside a lookup: one that loads it (a
+      type-only import does not count), queries the tables itself, or loads such a module through the app's own
+      relative, `@/` or `@sssb/app-config/` imports. Names are matched by whole camel-case word (`LRUCache`,
+      `pMemoize`), since a substring match named `Intl.PluralRules`, React's `memo` and `process.memoryUsage` (the
+      second review). The
       first review found a memo kept in a route that reached `orgIdForSlug` through an app helper, the showcase's own
       shape, invisible to a module-by-module reading.
 
@@ -44,7 +49,8 @@ upgrade and kept two checks of its own. It reported that each catches what the o
     - Next's caches;
     - routes the test does not request.
 
-    It throws outside a Vitest test file (`expect.getState().testPath`): on a server, forgetting would leave the slug
+    It throws where no Vitest test file is running (`expect.getState().testPath`; outside Vitest `getState` throws
+    first), and importing the module still works anywhere: on a server, forgetting would leave the slug
     branch without the rows that tell a slug from another org's id (safeinsights/sssb#797). Its test proves three route
     shapes over the simulated database: the kit's lookups, an own query, and a memo.
     Rejected: storing the facts on `globalThis` so that a reset could not split them. That would make a reset stop

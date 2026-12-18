@@ -53,8 +53,9 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   `config` (tests, `src/app-config/db/` and `src/demo-static/` aside) and fails three things:
     - a query of the app's own on `organizations` or `tenants`;
     - a cache that outlives a request (`unstable_cache`, `'use cache'`);
-    - module state (a top-level `let`, a `Map`, a memoiser's result, a value on `globalThis`) in a module that loads a
-      kit lookup, directly or through the app's own modules.
+    - module state (a top-level `let`, a `Map`, a memoiser's result, an assignment to a `globalThis` property) in a
+      module that loads a kit lookup, directly or through the app's own modules (relative, `@/` and
+      `@sssb/app-config/` imports).
 
     A module you know hands `authorize` no such id (a join for another org's name) goes in the suite's `orgIdSources`
     option, by the kind of finding it excuses, with its reason:
@@ -64,7 +65,7 @@ Read this before adding or changing any route handler, page, layout, Server Acti
     instance starts. Over the simulated database, make each kind of caller's request, forget, and make it again: a route
     that leaned on an earlier request's facts answers 403 the second time. It forgets the kit's facts, not your modules'
     state. After `vi.resetModules()`, import it again to reach the kit's new copy. It models none of Next's caches, and
-    it throws outside a Vitest test file.
+    it throws where no Vitest test file is running.
 
 - The check proves that a handler can reach `authorize(...)`, not that every path through it does, nor that it
   comes before the mutation. Call it before the mutation and before any `try` (except one whose `catch` always

@@ -8,24 +8,26 @@ import type { CheckContext, CheckImpl } from './types'
  * `org-id-sources` (safeinsights/sssb#949): the org and tenant ids an app authorizes with come from the kit's lookups.
  *
  * `authorize(user, orgId, …)` accepts an org id only when a kit lookup (`tenantIdForSlug`, `orgIdForSlug`,
- * `orgIdentityForSlug`, `orgIdentityForId`) read its row in the same process (../../db/session-org.ts). An id read any
- * other way passes while another request has read the same rows, so it works in development and in tests and answers
- * 403 on a fresh server instance. This check reads each script module of the app's `src` and `config` with the
- * TypeScript parser and names what would let such an id through:
+ * `orgIdentityForSlug`, `orgIdentityForId`, `orgsForSlugInEveryTenant`) read its row in the same process
+ * (../../db/session-org.ts). An id read any other way passes while another request has read the same rows, so it works
+ * in development and in tests and answers 403 on a fresh server instance. This check reads each script module of the
+ * app's `src` and `config` with the TypeScript parser and names what would let such an id through:
  *
  * - **a query of its own on `organizations` or `tenants`**: a Kysely call that takes the table (`selectFrom`, a join,
- *   `insertInto`, `updateTable`, `deleteFrom`, `mergeInto`; with an alias or the `public.` schema too), `sql.table` or
- *   `sql.id` naming it, and any string or template (a `sql` template, a driver's query text) whose SQL reads or
- *   writes it;
+ *   `insertInto`, `replaceInto`, `updateTable`, `deleteFrom`, `mergeInto`, and a chained builder's `from` or `using`;
+ *   with an alias or the `public.` schema too), `sql.table`, `sql.id`, `sql.ref` or `db.dynamic.table` naming it, and
+ *   any string or template (a `sql` template, a driver's query text) that holds a SQL verb and names either table
+ *   right after `FROM`, `JOIN`, `UPDATE` or `INTO` (a comma join's second table, or `USING` in SQL text, is not read);
  * - **a cache that outlives the request** (`unstable_cache`, a `'use cache'` directive), in any module: what it wraps
  *   may resolve an id through another module, which a scan of one module cannot see;
  * - **module state beside a kit lookup**: a top-level `let` or `var`; a `Map`, `Set`, `WeakMap`, `WeakSet`, anything
  *   constructed with a name like a cache, an empty object or array, an object holding one of those, `Object.create`,
- *   or a memoiser's result (`memoize(…)`), as a top-level `const` or a class's static field; and anything written on
- *   `globalThis`. That counts in a module that loads a kit lookup, queries those tables itself, or loads such a module
- *   through the app's own modules (a relative path or the `@/` alias): a memo there can hand a later request an id no
- *   lookup of that request read. A type-only import loads nothing, and does not count.
-
+ *   or a memoiser's result (`memoize(…)`), as a top-level `const` or a static field of a top-level class declaration;
+ *   and an assignment to a property of `globalThis` (or `global`). That counts in a module that loads a kit lookup,
+ *   queries those tables itself, or loads such a module through the app's own modules (a relative path, the `@/` alias
+ *   or the seam's `@sssb/app-config/`): a memo there can hand a later request an id no lookup of that request read. A
+ *   type-only import loads nothing, and does not count.
+ *
  * Left out: tests, specs, stories and declaration files; `src/app-config/db/` (migrations, RLS proofs, seed rows, which
  * the migrator, the proofs and the seeder run, never a request); and `src/demo-static/` (it runs in the browser).
  *
@@ -36,8 +38,8 @@ import type { CheckContext, CheckImpl } from './types'
  * fails, so the list cannot outlive what it excuses.
  *
  * A scan cannot follow a value: an id that reaches `authorize` from another table's row, a memo shape it does not know,
- * a module it does not read (a workspace package, a path alias other than `@/`). A route test's
- * `forgetSessionOrgFacts` (`@sssb/kit/testing/session-org`) finds what a request can reach.
+ * a module it does not read (a workspace package, a path alias other than `@/` and `@sssb/app-config/`). A route
+ * test's `forgetSessionOrgFacts` (`@sssb/kit/testing/session-org`) finds what a request can reach.
  */
 
 /** What the scan names a module for. */
@@ -148,7 +150,7 @@ function shippedModules(appDir: string, dir: string): string[] {
 }
 
 /** The modules the check reads, absolute. */
-export function scannedModules(appDir: string): string[] {
+function scannedModules(appDir: string): string[] {
     return [...shippedModules(appDir, path.join(appDir, 'src')), ...shippedModules(appDir, path.join(appDir, 'config'))]
 }
 
@@ -422,7 +424,7 @@ function scanModule(file: string, text: string): ModuleScan {
     }
 }
 
-/** Drops a repeat of a finding on the same line (`unstable_cache` imported and then called is named once per line). */
+/** Drops a repeat of a finding on the same line (`unstable_cache(unstable_cache)` names it once), in line order. */
 function distinct(findings: readonly ModuleFinding[]): ModuleFinding[] {
     const seen = new Set<string>()
     return findings
@@ -452,7 +454,7 @@ const EXTENSIONS = ['.ts', '.tsx', '.mts', '.cts', '.js', '.jsx', '.mjs', '.cjs'
  * The module of the app a specifier names, when it is one the check reads: a relative path, the app's `@/` alias for
  * `src/`, or the seam's `@sssb/app-config/` for `src/app-config/`, with or without its extension (a `.js` naming the
  * `.ts` source too) or naming a directory's index, a query or a hash dropped. An app that maps `@/` elsewhere is read
- * by its relative imports alone.
+ * by its relative and seam imports alone.
  */
 function resolveLocal(appDir: string, from: string, specifier: string, modules: ReadonlySet<string>): string | null {
     const bare = specifier.replace(/[?#].*$/, '')
@@ -475,7 +477,7 @@ function resolveLocal(appDir: string, from: string, specifier: string, modules: 
 
 /**
  * Everything the check names in the app, module by module. A module is beside a kit lookup when it loads one, queries
- * the tables itself, or loads (through modules of the app's own, by a relative path or the `@/` alias) a module that
+ * the tables itself, or loads (through modules of the app's own, by a relative path, `@/` or `@sssb/app-config/`) a module that
  * is: a route that keeps a `Map` of what an app helper built on `orgIdForSlug` returned is named too.
  */
 export function orgIdSourceFindings(appDir: string): OrgIdSourceFinding[] {
@@ -568,7 +570,7 @@ export function allowlistProblems(
             const exists = existsSync(path.join(appDir, file)) && statSync(path.join(appDir, file)).isFile()
             problems.push(
                 exists && !/^\.|\\/.test(file)
-                    ? `${file}: not a module the check reads (a test, a story, src/app-config/db/ or src/demo-static/)`
+                    ? `${file}: not a module the check reads (only script modules under src and config are read, less tests, specs, stories, declaration files, src/app-config/db/ and src/demo-static/)`
                     : `${file}: no module the check reads at that path (a path relative to the app, with / separators and no leading ./)`,
             )
             continue

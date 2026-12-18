@@ -14,14 +14,15 @@ a fresh server instance. Two checks now catch that, and each catches what the ot
 
 - **The conformance suite's new `org-id-sources` check** reads each script module of the app's `src` and `config`.
   It leaves out tests, stories, declaration files, `src/app-config/db/` and `src/demo-static/`. It fails:
-    - a query of the app's own on `organizations` or `tenants`: a Kysely table argument, `sql.table`, or SQL text in a
-      `sql` template or a driver's query;
+    - a query of the app's own on `organizations` or `tenants`: a Kysely table argument (a chained `from` or `using`
+      too), `sql.table`, `sql.id`, `sql.ref` or `db.dynamic.table`, or SQL text in a `sql` template or a driver's
+      query that holds a SQL verb and names the table right after `FROM`, `JOIN`, `UPDATE` or `INTO`;
     - a cache that outlives a request (`unstable_cache`, a `'use cache'` directive), in any module;
     - module state beside a kit lookup: a top-level `let` or `var`; a `Map`, `Set`, cache, memoiser's result, empty
-      object or array, or an object holding one, as a top-level `const` or a class's static field; anything written on
-      `globalThis`. That counts in a module that loads `@sssb/kit/db/org-lookup` or `@sssb/kit/db/tenant-lookup` (not a
+      object or array, or an object holding one, as a top-level `const` or a static field of a top-level class; an
+      assignment to a property of `globalThis`. That counts in a module that loads `@sssb/kit/db/org-lookup` or `@sssb/kit/db/tenant-lookup` (not a
       type-only import), queries those tables itself, or loads such a module through the app's own modules (a
-      relative path or `@/`).
+      relative path, `@/` or `@sssb/app-config/`).
 
     A module you know is safe is named in `conformanceSuite`'s new `orgIdSources` option, by the kind of finding it
     excuses, with its reason. Another kind of finding in that module still fails, and so does an entry with no reason
@@ -29,7 +30,7 @@ a fresh server instance. Two checks now catch that, and each catches what the ot
 
 - **`forgetSessionOrgFacts()`** (`@sssb/kit/testing/session-org`) forgets every row the kit's lookups noted, as a
   fresh instance starts. A route test makes a request, forgets, and makes it again: a route that leaned on an
-  earlier request's facts answers 403 the second time. It throws outside a Vitest test file.
+  earlier request's facts answers 403 the second time. It throws where no Vitest test file is running.
 
 **To adopt.** Run the conformance suite. For each module `org-id-sources` names:
 

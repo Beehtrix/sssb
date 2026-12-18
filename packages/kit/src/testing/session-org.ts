@@ -47,11 +47,13 @@ export function noteSessionOrg(row: { tenantSlug: string; tenantId: string; orgS
  *   Vitest. The conformance suite's `org-id-sources` check names a cache that outlives a request.
  * - A route the test does not request.
  *
- * It throws outside a Vitest test file.
+ * It throws where no Vitest test file is running: outside Vitest with Vitest's own error, and inside it (a script run
+ * by Vitest's runner but not as a test file) with its own. Importing this module still works anywhere.
  */
 export function forgetSessionOrgFacts(): void {
-    // Refused outside a Vitest test file: on a server, forgetting would leave the slug branch of the kit's check
-    // without the rows that tell a slug apart from another org's id (safeinsights/sssb#797) until they are read again.
+    // Refused where no Vitest test file is running (outside Vitest, `getState` itself throws): on a server, forgetting
+    // would leave the slug branch of the kit's check without the rows that tell a slug apart from another org's id
+    // (safeinsights/sssb#797) until they are read again.
     if (!expect.getState().testPath) {
         throw new Error('forgetSessionOrgFacts: call it from a Vitest test file, never from code a server runs')
     }

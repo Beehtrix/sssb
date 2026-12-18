@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { abilityActorFromUser } from '../authz/authorize'
+import { unreadSessionOrg } from '../db/session-org'
 import { orgIdForSlug } from '../db/org-lookup'
 import { tenantIdForSlug } from '../db/tenant-lookup'
 import type { DbPort } from '../ports/db'
@@ -118,6 +119,8 @@ describe('forgetSessionOrgFacts', () => {
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         try {
             expect(() => abilityActorFromUser(lead, 'org-noted')).toThrow(ForbiddenError)
+            // The tenant is forgotten too, not only the org: the kit says the session's tenant was never read.
+            expect(unreadSessionOrg(lead, 'org-noted')).toBe('unread-tenant')
         } finally {
             warn.mockRestore()
         }
