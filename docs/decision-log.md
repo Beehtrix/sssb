@@ -17886,6 +17886,7 @@ workaround, an `await import()` and `NotifyDeps` built by hand, was in a kit com
   Rejected: publishing a ready-made notifier for the harness, a new public subpath for a runner SSSB does not drive.
 - **Changeset:** Kind `seam` (the context's contract grows), Action `optional`, a `patch` naming `@sssb/create` too for
   the plugin's `/sssb:new-job`.
+
 ## The starter's own tests are load-safe, and the conformance suite takes `timeoutMs` (2026-12-18, `fix/starter-load-safe-tests`)
 
 safeinsights/sssb#852. Three of the generated app's own tests failed on a loaded machine and looked like the adopter's
