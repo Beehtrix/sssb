@@ -5177,7 +5177,7 @@ describe('whose actor an authorize call is handed', () => {
         const kit = "import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'\n"
         const wrapperOfItsOwn =
             'export const withServiceCaller = (h: (c: { actor: never }) => Promise<Response>) => () => h({ actor: null as never })\n'
-        const cases: Array<[string, Record<string, string>, string?, Record<string, string[]>?]> = [
+        const cases: Array<[string, Record<string, string>, (string | undefined)?, Record<string, string[]>?]> = [
             [
                 "a module of the app's own",
                 { 'respond.ts': wrapperOfItsOwn, 'route.ts': "import { withServiceCaller } from './respond'\n" },
