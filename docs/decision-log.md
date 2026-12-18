@@ -18395,3 +18395,24 @@ safeinsights/sssb#915, the remainder of #861. The same class was left in:
 - **Left alone: code comments in the shipped source,** many of which cite ADRs for SSSB's maintainers. An agent reads them
   less often than a message, and #861 dropped none of them. The SMS ones were the exception, since they tell an
   adopter how to turn SMS on.
+
+## The whole-branch review of `int-p2-backlog` (2026-12-18, `fix/p2-backlog-branch-review`)
+
+Four reviewers read the whole branch against `main` (data and security, app surface and upgrade, tooling and CI on
+Fable; the release notes on Opus). No code finding above LOW; four release notes would have turned an adopter's
+upgrade red or locked people out. What was fixed, and the calls made:
+
+- **The simulated host guard is a required step** (`simulator-route-bounds`, now `minor`, Action `required`). Every
+  simulated server without `DEMO_MODE=1` answers only `localhost`, `.localhost` names and IP addresses, so a hosted
+  simulated build under any other name (a preview, a container, a tunnel) answers every request 403 until it sets
+  `DEMO_MODE=1`. The note said "hosted demo" as if every hosted build had that variable.
+- **The step-up's `signInAgain` is a required step for an app that maps the error by hand**
+  (`step-up-refuses-session-older-than-second-factor`, now `minor`, Action `required`), since the earlier guide told
+  apps to write that branch. The required step lives in that one entry; `guide-step-up-respond` stays Kind `none` and
+  points to it, so the notes do not list the same action twice.
+- **Samples compile.** The people-directory rule's sample was checked with `tsc` in the starter (it failed as written,
+  TS2345, since `params` is `as const`); the Mailgun and job-notify samples were checked the same way.
+- **The route-glue entry names the three starter tests** that import the deleted glue or read the demo's catalogs.
+- **Filed, not fixed:** safeinsights/sssb#921 (the paged replay scan), #922 (overlapping schedule reconciles), #923
+  (simulated invite acceptance and the second factor), #924 (the static demo's framework catalogs), #925 (the generated
+  secret scan's run-time tools and binary findings), #926 (`check-fences --packages` and a local `coverage/`).
