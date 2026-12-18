@@ -87,12 +87,12 @@ class CandidateScanStoppedError extends Error {
 }
 
 /**
- * One read of the candidate scan, and how it is paged. `key: 'id'` reads a table's rows by its `id` column, which is its
- * primary key in every framework table and in the tenant-table pattern an app's migrations copy: every person column of
- * the table in one pass (`columns`), each page an index range, so the table is read in time linear in its rows, however
- * many distinct values it holds. `key: 'value'` reads one column's distinct values, paged by the value itself, for a
- * table with no `id` column: correct, but each page sorts what is left of the column, so it is slow on a large table
- * (safeinsights/sssb#401). An array column (the request table's addresses) is always in a table read by `id`.
+ * One read of the candidate scan, and how it is paged. `key: 'id'` reads a table's rows by its `id` column, for a table
+ * whose primary key is `id` alone (`family.idKeyedTables`: every framework table, and the tenant-table pattern an app's
+ * migrations copy): every person column of the table in one pass (`columns`), each page an index range, so the table is
+ * read in time linear in its rows, however many distinct values it holds. `key: 'value'` reads one column's distinct
+ * values, paged by the value itself, for any other table: correct, but each page sorts what is left of the column, so
+ * it is slow on a large table (safeinsights/sssb#401). An array column (the request table's addresses) is always in a table read by `id`.
  */
 export interface PersonRead {
     table: string
@@ -102,7 +102,7 @@ export interface PersonRead {
 }
 
 /**
- * The scan's reads, in a fixed order: one per table that `hasId` says has an `id` column (or that has an array column),
+ * The scan's reads, in a fixed order: one per table that `hasId` says is keyed by `id` (or that has an array column),
  * with each of its columns once, for every kind it is listed under (an audit row's actor and subject can each be an id
  * or an address); one per column of any other table.
  */

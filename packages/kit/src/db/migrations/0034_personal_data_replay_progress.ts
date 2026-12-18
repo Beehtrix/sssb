@@ -13,8 +13,8 @@ import { Kysely, sql } from 'kysely'
  * - `plan`: a digest of the reads the scan makes, in order (each table, column and how it is paged), so a scan resumed
  *   under another inventory starts again rather than going on in the wrong column.
  * - `read_index`: the read the scan is in, counted from 0; `after_sealed`: the last key it read there, sealed (below),
- *   or null at the start of a read. A key is a row's id, or, in a table with no `id` column, a value, which can be a
- *   person's address: so it is never stored in the clear.
+ *   or null at the start of a read. A key is a row's id, or, in a table whose primary key is not `id` alone, a value,
+ *   which can be a person's address: so it is never stored in the clear.
  * - `done`: every read finished for every target the table holds. Reset when a target is added, since what was read
  *   before was not matched against it.
  *

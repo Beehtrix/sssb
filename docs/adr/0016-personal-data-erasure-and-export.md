@@ -517,10 +517,10 @@ window was read again from the start on every tick, and its replay never finishe
   a value in a table read by value) are sealed with AES-256-GCM, under a key derived from `ERASURE_LOG_KEY` and bound
   to the tenant and the row. The person's erasure has nothing to remove from the tables, as from the log. Progress
   that does not open under the key is deleted, and the replay starts again.
-- **The scan is linear.** A table with an `id` column is read by its id, all of its person columns in one pass, each
+- **The scan is linear.** A table whose primary key is `id` alone is read by its id, all of its person columns in one pass, each
   page an index range. Before, each (table, column) was paged by its distinct values, and each page sorted what was
   left of the column: quadratic in its distinct values. At 100,000 audit rows that read took 4.3 s on pglite, against
-  1.5 s by id; at a million rows it had not finished after 30 minutes. A table with no `id` column is still paged by
+  1.5 s by id; at a million rows it had not finished when stopped after 12 minutes. Any other table is still paged by
   value.
 - **Measured.** At a million rows and a thousand entries the replay finishes, each tick going on from the last
   (docs/build-notes.md, 2026-12-17). It does not finish within an hour of one-second windows. Once the scan is done,

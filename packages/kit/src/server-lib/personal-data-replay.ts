@@ -141,13 +141,17 @@ import { ERASURE_REPLAY_ACTOR, type ErasureLogVerdicts, recordReplayEvent } from
  * transaction with the scan's row locked, until it is done or the deadline passes; only then are the tenant's entries
  * run, each with what the scan matched, and each one replayed loses its target (the scan goes with the tenant's last).
  * A target added while a scan is under way starts the scan again, since what it read was not matched against it.
- * Progress that does not open under the key (it changed) is deleted, and the scan starts again. The scan reads each
- * table with an `id` column by its id, every person column of the table in one pass, so a table is read in time linear
- * in its rows (`PersonRead`, ../db/personal-data-replay.ts). The deadline is checked between tenants and between
- * entries, within a tenant's listing after the store's list call and before each query for which entries are current,
- * before each batch of entries read from the store, and within the scan before each page but its first: past it, that
- * tenant's entries do not run (they count as `deferred`), and it is not clean. No query, and no store's call, is cut
- * short (safeinsights/sssb#101, C-H2), and each tick's scan reads at least one page, so a scan always finishes.
+ * Progress that does not open under the key (it changed) is deleted, and the scan starts again. The progress is read
+ * with the scan's row locked, so a target another replay adds is never read beside a scan still marked done. The scan
+ * reads each table whose primary key is `id` alone by its id, every person column of the table in one pass, so the
+ * table is read in time linear in its rows (`PersonRead`, ../db/personal-data-replay.ts); any other table by value.
+ * Among several tenants, preparing one (reading its entries, advancing its scan) takes at most the listing's share of
+ * what is left of the window (`LISTING_SHARE`), so a tenant whose scan takes many ticks never keeps the others' entries
+ * from running. The deadline is checked between tenants and between entries, within a tenant's listing after the
+ * store's list call and before each query for which entries are current, before each batch of entries read from the
+ * store, and within the scan before each page but its first: past it, that tenant's entries do not run (they count as
+ * `deferred`), and it is not clean. No query, and no store's call, is cut short (safeinsights/sssb#101, C-H2). A slice
+ * of the scan that starts reads at least one page, so every tick that reaches the scan moves it on.
  *
  * THE TICK'S VERDICTS. Given the tick's verdicts (`ErasureLogVerdicts`, ./personal-data.ts), the replay records each
  * tenant it found clean (listed, every stale entry replayed) and each where a listing or an entry failed, so the tick's
