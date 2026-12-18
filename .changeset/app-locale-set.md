@@ -22,11 +22,13 @@ language switch, and the conformance suite reads only the app's catalogs of the 
 
 **To adopt.** To serve fewer languages, add to `src/app-config/identity.ts`
 `export const locales: readonly Locale[] = ['en']` and `export const defaultLocale: Locale = 'en'`, with
-`import type { Locale } from '@sssb/kit/core/locale'`; then drop the other catalogs from `messages/` and from
-`src/demo-static/messages.ts`, whose `MESSAGES` the generated app now types
-`Partial<Record<Locale, MessageTree>>`, read in `main.tsx` as `MESSAGES[locale] ?? MESSAGES[DEFAULT_LOCALE]`, passed to
-`NextIntlClientProvider` only when there is one. In `src/demo-static/main.tsx`, start the locale state at `DEFAULT_LOCALE` from
-`@sssb/kit/core/locale` instead of `'en'`.
+`import type { Locale } from '@sssb/kit/core/locale'`; then drop the other catalogs from `messages/`, from the
+`staticDemoMessages({ ... })` call in `src/demo-static/messages.ts`, and from `src/demo-static/messages.test.ts`, which
+imports each catalog by name and checks every locale. The static demo's `main.tsx` is the one the entry on the session
+routes and their glue describes (`<StaticDemo app={StaticDemoApp} messages={MESSAGES} />`): `StaticDemo` starts in
+`DEFAULT_LOCALE` and reads only the catalogs you pass. If your `main.tsx` still builds its own `Root`, start its locale
+state at `DEFAULT_LOCALE` (`@sssb/kit/core/locale`) rather than `'en'`, and read `MESSAGES[locale] ??
+MESSAGES[DEFAULT_LOCALE]`.
 
 **Now deletable.** A check that a value is a served locale written as `LOCALES.includes(value as Locale)` with a cast:
 `isLocale(value)` narrows it.

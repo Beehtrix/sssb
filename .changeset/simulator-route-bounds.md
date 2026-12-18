@@ -1,12 +1,12 @@
 ---
-'@sssb/kit': patch
+'@sssb/kit': minor
 ---
 
 ### The simulated world is bounded on a dev server's host and on a hosted demo
 
 **Kind.** operator
 
-**Action.** optional
+**Action.** required
 
 **What changed.** A simulated world signs anyone in without a credential, and its Simulator answers signed out
 (safeinsights/sssb#203). On every simulated server but a hosted demo (a developer's `next dev`, an e2e build),
@@ -21,10 +21,17 @@ Simulator's compose form (409 `inbound-limit`); it still resets, restores and lo
 from. A new `addressedOrigin(request)` in `@sssb/kit/adapters/edge-headers` gives the origin a request was addressed to,
 beside `addressedHost`.
 
-**To adopt.** Reach your dev server, and run your e2e build, at `localhost`, a `.localhost` name or an IP address (a
-phone on your network by the machine's address), never a `.local` name or a tunnel's hostname. A simulated-only route of
-your own that hands out a secret every caller of a `webhooks/` route shares (a copy of a webhook-secret route) answers
-404 on a hosted demo, right after its simulated-mode 404:
+**To adopt.** "A hosted demo" means a server with `DEMO_MODE=1`, nothing else: every other simulated server, wherever it
+runs, now answers only `localhost`, a `.localhost` name or an IP address, every page and `/api` route included. So:
+
+- A simulated build you serve under any other name (a preview or staging deployment, a container reached as
+  `host.docker.internal`, a Codespaces or tunnel URL) sets `DEMO_MODE=1` before you upgrade, or it answers every
+  request with 403 `dev-host` (the server's log names the host). A reverse proxy in front of it that rewrites `Host` to
+  `localhost` also passes, but then the guard protects nothing behind that proxy.
+- Reach your dev server, and run your e2e build, at `localhost`, a `.localhost` name or an IP address (a phone on your
+  network by the machine's address), never a `.local` name or a tunnel's hostname. A simulated-only route of
+  your own that hands out a secret every caller of a `webhooks/` route shares (a copy of a webhook-secret route) answers
+  404 on a hosted demo, right after its simulated-mode 404:
 
 ```ts
 import { isDemoMode, isSimulated } from '@sssb/kit/adapters/index'

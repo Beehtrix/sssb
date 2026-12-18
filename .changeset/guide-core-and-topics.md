@@ -2,6 +2,7 @@
 '@sssb/kit': minor
 '@sssb/tools': minor
 '@sssb/create': minor
+'@sssb/cdk': minor
 ---
 
 ### The app guide is a short core your agents always load, with topic files they read on demand
@@ -11,7 +12,7 @@
 **Action.** required
 
 **What changed.** SSSB's app guide had grown to about 92 KB, loaded into every agent session and every subagent. It is
-now a core of about 8 KB (the rules every change keeps, and a table saying which topic to read before touching what)
+now a core of about 10 KB (the rules every change keeps, and a table saying which topic to read before touching what)
 and eleven topic files holding the rest, word for word: vendors and environment, jobs, data, personal data,
 authorization, callers and tokens, teams and audit, second factor, UI, notifications, tests and the dev loop.
 `pnpm exec sssb guide` writes the core to `.claude/sssb-guide.md`, as before, and the topics beside it in

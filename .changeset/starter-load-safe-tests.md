@@ -1,6 +1,7 @@
 ---
 '@sssb/kit': patch
 '@sssb/create': patch
+'@sssb/tools': patch
 ---
 
 ### The generated app's own tests no longer fail on a slow or loaded machine

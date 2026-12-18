@@ -1,5 +1,6 @@
 ---
 '@sssb/kit': minor
+'@sssb/create': minor
 ---
 
 ### The conformance suite fails an audit verb with no label in some locale

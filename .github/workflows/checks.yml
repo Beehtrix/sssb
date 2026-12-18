@@ -713,10 +713,11 @@ jobs:
             # The log options ahead of the range (safeinsights/sssb#902): gitleaks reads `git log -p`, which shows a file
             # marked `-diff` or `binary` in .gitattributes as "Binary files differ", a rename as no content (so a value
             # committed in a path gitleaks skips, a lockfile, could be renamed into source unread), and a merge commit's
-            # changes not at all. `--text` (with no textconv or external diff driver) shows every file's lines,
-            # `--no-renames` shows a renamed file as deleted and added, and `--diff-merges=first-parent` shows each merge
-            # against its first parent: whatever it brought that the branch did not have, a resolution's own lines, an
-            # octopus's, and a file git's merge moved included.
+            # changes not at all. `--text` (with no textconv or external diff driver) shows every file's bytes as
+            # lines, though a secret stored in a file as UTF-16 or compressed (gzip, zip) is still not readable text
+            # there, `--no-renames` shows a renamed file as deleted and added, and `--diff-merges=first-parent` shows each
+            # merge against its first parent: whatever it brought that the branch did not have, a resolution's own
+            # lines, an octopus's, and a file git's merge moved included.
             # The allowlist probe, `sssb check-gitleaks` (safeinsights/sssb#817, #827), the command a generated
             # workspace's secret-scan job runs too: "no leaks found" cannot tell a narrow allowlist from a hole, so it
             # fails an entry not shaped to skip exactly one value and a .gitleaksignore, plants a canary that must be

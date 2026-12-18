@@ -1,5 +1,6 @@
 ---
 '@sssb/kit': patch
+'@sssb/create': patch
 ---
 
 ### The Simulator has an LLM tab: which fixture answered each model call

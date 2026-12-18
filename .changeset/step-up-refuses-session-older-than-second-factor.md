@@ -1,12 +1,12 @@
 ---
-'@sssb/kit': patch
+'@sssb/kit': minor
 ---
 
 ### A step-up refuses a session that began before a second factor on the account was added
 
 **Kind.** seam
 
-**Action.** optional
+**Action.** required
 
 **What changed.** `requireRecentSecondFactor` (`@sssb/kit/server-lib/second-factor`) now refuses a session that began
 before a second factor now on the person's account was added, however recent its check and whichever factor it used
@@ -22,7 +22,10 @@ signs in again once after the upgrade before a step-up passes, and every person 
 person with a factor, the adapter reads their session's start from Clerk's Backend API once per session on each server.
 Simulated mode is unchanged.
 
-**To adopt.** Nothing, if your `src/app/api/respond.ts` answers through `mapPortError`. If it builds the step-up's body
-itself, add `signInAgain: true` when `error.signInAgain` is set, or use `stepUpBody(error)` from
-`@sssb/kit/ports/errors`. Leave `sssbSecondFactorsSeen` in your users' private metadata to SSSB, and never replace a
+**To adopt.** Nothing, if your `src/app/api/respond.ts` answers through `mapPortError`, as the generated one does.
+Required if it answers `SecondFactorStepUpError` itself, as earlier releases' guide told an app to (`{ error:
+'second-factor-step-up', maxAgeMinutes, enrol }` before the `ForbiddenError` line): that body has no `signInAgain`, so
+`useSecondFactorStepUp` asks for a code where the person must sign in again, and the retried call is refused again,
+for every person with a factor until they sign in again. Delete that branch and let `mapPortError` answer, or build
+the body with `stepUpBody(error)` from `@sssb/kit/ports/errors`. Leave `sssbSecondFactorsSeen` in your users' private metadata to SSSB, and never replace a
 user's private metadata whole. Walk the new steps in the cutover row `auth-second-factor`.

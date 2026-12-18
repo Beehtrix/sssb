@@ -17,7 +17,10 @@ Simulator now re-themes the static demo; before, it kept the theme the page load
 generated app's `src/demo-static/main.tsx` no longer wraps the demo in a provider of its own.
 
 **To adopt.** In `src/demo-static/main.tsx`, remove the `ThemeProvider` around `StaticDemoApp`, and its
-`@sssb/kit/components/theme-provider` and `@sssb/kit/theme` imports; pass any other prop you gave that provider to
-`DemoShell` as `themeProvider` instead. Left in place, it sits outside the shell's own provider, whose theme wins.
+`@sssb/kit/components/theme-provider` and `@sssb/kit/theme` imports (with the entry on the session routes and their
+glue, `main.tsx` renders `StaticDemo` and has none). Pass any other prop you gave that provider (a
+`cssVariablesResolver`, a nonce) to `DemoShell` as `themeProvider`: the shell's own provider is the inner one, so from
+this release those props no longer reach the demo until you move them, whether or not you leave the outer provider in
+place.
 
 **Now deletable.** A `ThemeProvider` (or `MantineProvider`) wrapped around the static demo's app in its entry module.

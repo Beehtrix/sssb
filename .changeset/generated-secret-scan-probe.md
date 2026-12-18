@@ -45,7 +45,7 @@ it. The step fetches `@sssb/tools` into the runner's temp directory instead, at 
 ```
 
 Then run `pnpm exec sssb check-gitleaks --no-scan` (or with a gitleaks 8.30.1 binary) and fix what it names. Rewrite
-an entry with `paths` as `targetRules` and an anchored `regexes` alone, as the earlier release note "A gitleaks
+an entry with `paths` as `targetRules` and an anchored `regexes` alone, as this release's note "A gitleaks
 allowlist entry names the value and the rule, never a path" shows. For each entry, add a case to
 `.gitleaks-probe.json`:
 
