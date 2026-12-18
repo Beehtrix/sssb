@@ -17480,10 +17480,21 @@ WHERE expires_at < now() RETURNING key`, atomic on its own: a held key returns n
   changed.** Making `verifyMailgunWebhook` async would have changed its return from `void` to a promise, and an
   adopter's wrapper that calls it without `await` (it is a statement today) would then verify nothing: a failed
   signature would reject a promise nobody reads. TypeScript does not flag that. So the old function keeps its
-  in-process guard and logs one warning in real mode, and the changeset shows the new call.
-- **Keys name their verifier** (`['mailgun', token]`, `['standard-webhooks', senders, id, timestamp]`), so the two
-  verifiers sharing one table never share a key; the Standard Webhooks key was `[senders, id, timestamp]` before, and
-  claims are ephemeral, so the change is invisible.
+  in-process guard and logs one warning in real mode, and the changeset shows the new call. The new one is not
+  `async` either, for the same reason (the security review's finding): it checks the signature and freshness before
+  it makes a promise, and throws there, so a call left unawaited still refuses an unsigned request and loses only the
+  claim. The cost (round 2): a `.catch` chained on the call never sees that throw, so its doc and the changeset say to
+  await it inside the `try` that answers the 401.
+- **Keys name their verifier** (`['mailgun', timestamp + token]`, `['standard-webhooks', senders, id, timestamp]`), so
+  the two verifiers sharing one table never share a key; the Standard Webhooks key was `[senders, id, timestamp]`
+  before, and claims are ephemeral, so the change is invisible. Mailgun's is the string Mailgun signed, not the token:
+  it signs `${timestamp}${token}` with no separator, and `verifyMailgunSignature` read the timestamp with `Number()`,
+  so a captured request whose token began `e0` passed again as `1700000000e0` with the token two characters shorter,
+  the same signature under another token (the security review's finding). The timestamp is now whole seconds in digits
+  alone, as Standard Webhooks' already was, which closes it for both Mailgun verifiers (a digit moved across the join
+  multiplies or divides the time by ten, far outside the window); the key on the signed string closes it for the shared
+  store even so. The deprecated verifier keeps its claims apart, keyed by the token, since `forgetMailgunToken` is
+  handed nothing else.
 - **The claim does not share the handler's transaction** (the issue's open question). It commits before the handler
   runs, so a server that dies between the two leaves the message claimed until its window closes, and a resend of the
   same signed request inside the window is refused. A Standard Webhooks retry is re-signed with a new timestamp, a new
@@ -17497,4 +17508,6 @@ WHERE expires_at < now() RETURNING key`, atomic on its own: a held key returns n
   grants, that a request transaction can neither read nor write the table, that two stores built apart over one
   database share their claims (one of two at once wins, a release frees, a lapse is taken again, a fresh store prunes),
   and the CHECK. `replay-store.test.ts` runs two server instances, each its own module graph, over one database, for
-  both verifiers. Seen red: a grant to `app_user`, and a claim that reclaims a held key.
+  both verifiers. Seen red: a grant of INSERT to `app_user` (the coverage check refuses it, for want of FORCE, before
+  the proofs run), a claim that reclaims a held key (`webhookReplayProofs`), and the timestamp read with `Number()`
+  again (`webhook-hmac.test.ts` and `mailgun.test.ts`, each with its re-split case).

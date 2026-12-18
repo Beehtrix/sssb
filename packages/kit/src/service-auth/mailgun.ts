@@ -101,8 +101,9 @@ export interface ClaimedMailgunWebhook {
 /**
  * Verify a Mailgun inbound request's signature, freshness and single use, and claim its token in the replay store
  * (in real mode the database every server instance shares), or refuse it with the opaque AuthRequiredError (→ 401 at
- * the route). Await it. A signature or a timestamp that fails throws at the call itself, before any promise, so a call
- * left unawaited still refuses an unsigned request; the claim, and its refusal of a replay, come with the promise. A
+ * the route). Await it, inside the `try` that answers the 401: a signature or a timestamp that fails throws at the call
+ * itself, before any promise, so a `.catch` chained on the call never sees it, and a call left unawaited still refuses
+ * an unsigned request; the claim, and its refusal of a replay, come with the promise. A
  * store that cannot answer rejects with its own error, which the route lets propagate (→ 5xx), so Mailgun retries
  * later. Call `release()` on what it resolves to when the handler throws or answers 5xx.
  *

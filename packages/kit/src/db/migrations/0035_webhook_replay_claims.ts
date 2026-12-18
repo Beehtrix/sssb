@@ -16,7 +16,8 @@ import { Kysely, sql } from 'kysely'
  *
  * NOT TENANT-SCOPED, AND NOT `app_user`'s. A webhook is verified before anything says which tenant it is for (intake
  * reads the tenant from the verified message), so no tenant transaction could make the claim. The store writes through
- * the raw handle, the database owner the server connects as (ADR-0004), as SSSB's own infrastructure. `app_user` is
+ * the raw handle, the database owner the server connects as (`SssbApp` gives the server and the migrator one
+ * database secret: packages/cdk/src/sssb-app.js), as SSSB's own infrastructure. `app_user` is
  * granted nothing here, so every request transaction is kept out of it and the RLS coverage check, which reads what
  * `app_user` can reach, has nothing to judge: no row-level security exemption is added. Row-level security is enabled
  * with no policy all the same, so a grant someone adds later still shows `app_user` no row. PUBLIC is revoked

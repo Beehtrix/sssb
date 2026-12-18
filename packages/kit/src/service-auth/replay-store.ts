@@ -21,20 +21,26 @@ import type { DbPort } from '../ports/db'
  * made at once from anywhere, are answered true once. `release(key)` forgets it, for a verified request whose handler
  * failed, so the sender's resend of it is processed. A store judges a lapse by its own clock: the verifiers pass an
  * expiry a minute past the moment the signature stops verifying (`REPLAY_CLAIM_MARGIN_MS`), for a store's latency and
- * its clock's skew from the server's.
+ * its clock's skew from the server's. A database clock more than that minute ahead of a server's lets a claim lapse
+ * while the signature still verifies there.
  *
- * THE DATABASE STORE. One statement per claim, atomic on its own, outside any transaction:
+ * THE DATABASE STORE. One statement per claim, atomic on its own, outside any transaction (and a prune now and then,
+ * below):
  * `INSERT … ON CONFLICT (key) DO UPDATE SET expires_at = excluded.expires_at WHERE expires_at < now() RETURNING key`.
  * A held key updates nothing and returns no row; a lapsed one is taken again in the same statement. It runs on the raw
  * handle, the database owner the server connects as, because a webhook is verified before anything says which tenant it
  * is for: `app_user` is granted nothing on the table (migration 0035), so no request transaction can read or write it.
  * The key stored is the SHA-256 of the verifier's key, so the row is one size whatever a sender put in its id. Lapsed
  * claims are pruned by the store itself, on its first claim and every `PRUNE_EVERY` claims after, so the table stays
- * small with no tick to run it; a prune that fails is logged and does not fail the claim.
+ * small with no tick to run it. The prune is awaited, on the request that makes that claim (a promise left running may
+ * be frozen with a Lambda environment), so the first claim in each environment pays for one `DELETE`; a prune that
+ * fails is logged and does not fail the claim.
  *
  * What it does not do: share the claim's transaction with the handler's effect. A claim commits before the handler
  * runs, so a server that dies between the two leaves the message claimed until its window closes, and a resend of the
- * same signed request inside the window is refused. A Standard Webhooks sender re-signs every retry with a new
+ * same signed request inside the window is refused. So does a claim whose statement committed while its call failed
+ * (the Data API transport does not retry a call, ../adapters/real/db-data-api.ts): the request answers 5xx and the
+ * claim stays. Releasing on such an error is not safe, since the claim may be another request's. A Standard Webhooks sender re-signs every retry with a new
  * timestamp, a new key, so its retry passes; the handlers stay idempotent on the message (the guide), which is what
  * makes processing it twice harmless. And a database that cannot answer refuses the request: the claim throws, the
  * verifier lets it propagate, and the sender retries later.

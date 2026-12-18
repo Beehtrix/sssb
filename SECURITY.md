@@ -125,8 +125,11 @@ the interesting reports are about that shape being wrong:
   the server writes it as the database owner before any tenant is known, and no request transaction can read or
   write it (the framework's isolation proofs hold that). Recorded limits, not findings: a claim is released when the
   handler throws or answers 5xx, so a captured copy of a message whose handler fails can run it again inside the
-  window; simulated mode keeps the claims in the process; and an app's own Mailgun wrapper that still calls the
-  deprecated synchronous `verifyMailgunWebhook` keeps them in the process too, with a warning in the server's log.
+  window; a claim lapses on the database's clock, a minute after the signature's window closes on the server's, so a
+  database clock more than a minute ahead shortens it; simulated mode keeps the claims in the process; an app's own
+  Mailgun wrapper that still calls the deprecated synchronous `verifyMailgunWebhook` keeps them in the process too,
+  with a warning in the server's log; and one that calls `verifyAndClaimMailgunWebhook` without awaiting it still
+  refuses a bad signature, which throws at the call, but claims nothing.
 - **The production fail-closed guard.** A production build refuses to boot with fake adapters. See
   below — this is the one most worth understanding before you report on it.
 
