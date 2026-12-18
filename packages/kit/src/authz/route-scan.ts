@@ -2131,12 +2131,6 @@ class Reach {
     /** Those of them `withServiceCaller` is handed: its parameter's `actor` is the machine it verified. */
     private readonly serviceHanded = new Set<ts.Node>()
     /**
-     * The functions the outermost wrapper call hands any wrapper but SSSB's `withServiceCaller`, anywhere in it, found
-     * before any is walked (`plainHandedIn`). Such a function is never `serviceHanded`, whichever order the arguments
-     * come in: the other wrapper may call it with a context of its own (safeinsights/sssb#942).
-     */
-    private plainHanded: Set<ts.Node> | undefined
-    /**
      * A parameter of a function of this file the walk is in, called directly: undefined when the call handed it an
      * actor the handler resolved, else why not (`actorRefusal`). Set for the call's walk, then restored.
      */
@@ -2219,38 +2213,72 @@ class Reach {
      * call included (safeinsights/sssb#735).
      */
     wrapped(call: ts.CallExpression, outcome: Outcome = HANDLER_OUTCOME): void {
-        this.plainHanded ??= this.plainHandedIn(call, new Set())
-        const plain = this.plainHanded
         const own = this.isSameFile(call.expression) ? NEVER : outcome
         const service = isKitServiceCaller(this.src, call.expression, this.sameModule)
-        const handedTo = (fn: ts.FunctionLikeDeclaration): void => {
+        const handedTo = (fn: ts.FunctionLikeDeclaration, written: ts.Expression): void => {
             this.wrapperHanded.add(fn)
-            if (service && !plain.has(fn)) this.serviceHanded.add(fn)
+            if (service && this.onlyServiceHanded(written)) this.serviceHanded.add(fn)
             this.invoke(fn, own)
         }
         for (const argument of service ? call.arguments.slice(0, 1) : call.arguments) {
             const a = unwrap(argument)
-            if (isFunctionLiteral(a)) handedTo(a)
+            if (isFunctionLiteral(a)) handedTo(a, a)
             else if (ts.isCallExpression(a)) this.wrapped(a, own)
             else {
                 const local = this.localFunction(a)
-                if (local) handedTo(local)
+                if (local) handedTo(local, a)
             }
         }
     }
 
-    /** The functions `call` and the wrapper calls inside its arguments hand a wrapper that is not SSSB's `withServiceCaller`. */
-    private plainHandedIn(call: ts.CallExpression, into: Set<ts.Node>): Set<ts.Node> {
-        const service = isKitServiceCaller(this.src, call.expression, this.sameModule)
-        for (const argument of service ? call.arguments.slice(0, 1) : call.arguments) {
-            const a = unwrap(argument)
-            if (ts.isCallExpression(a)) this.plainHandedIn(a, into)
-            else if (!service) {
-                const fn = isFunctionLiteral(a) ? a : this.localFunction(a)
-                if (fn) into.add(fn)
+    /**
+     * Whether the function written as `written`, the first argument of SSSB's `withServiceCaller`, reaches nothing else
+     * in this file (safeinsights/sssb#942): only then is its `actor` the one the kit's wrapper verified. A function
+     * literal written there has no other reference. A function named there is trusted only when every reference to its
+     * name in the file is likewise the first argument of a call to SSSB's `withServiceCaller` (through parentheses or a
+     * type assertion), so no wrapper of the app's own, no alias, object, array, `.bind`, ternary, spread or function
+     * of the file that calls it can hand it a context of its own.
+     */
+    private onlyServiceHanded(written: ts.Expression): boolean {
+        if (isFunctionLiteral(written)) return true
+        if (!ts.isIdentifier(written)) return false
+        const symbol = this.src.checker.getSymbolAtLocation(written)
+        if (symbol === undefined) return false
+        const declared = new Set<ts.Node>((symbol.declarations ?? []).map((d) => ts.getNameOfDeclaration(d) ?? d))
+        let only = true
+        const visit = (node: ts.Node): void => {
+            if (!only) return
+            if (ts.isIdentifier(node) && !declared.has(node)) {
+                const parent = node.parent
+                const refers = ts.isShorthandPropertyAssignment(parent)
+                    ? this.src.checker.getShorthandAssignmentValueSymbol(parent) === symbol
+                    : this.src.checker.getSymbolAtLocation(node) === symbol
+                if (refers && !this.isServiceCallerArgument(node)) only = false
             }
+            ts.forEachChild(node, visit)
         }
-        return into
+        visit(this.src.sf)
+        return only
+    }
+
+    /** Whether `node`, through parentheses or a type assertion, is the first argument of SSSB's `withServiceCaller`. */
+    private isServiceCallerArgument(node: ts.Node): boolean {
+        let at: ts.Node = node
+        while (
+            ts.isParenthesizedExpression(at.parent) ||
+            ts.isAsExpression(at.parent) ||
+            ts.isSatisfiesExpression(at.parent) ||
+            ts.isNonNullExpression(at.parent) ||
+            ts.isTypeAssertionExpression(at.parent)
+        ) {
+            at = at.parent
+        }
+        const call = at.parent
+        return (
+            ts.isCallExpression(call) &&
+            call.arguments[0] === at &&
+            isKitServiceCaller(this.src, call.expression, this.sameModule)
+        )
     }
 
     /**

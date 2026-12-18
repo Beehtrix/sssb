@@ -5246,21 +5246,43 @@ describe('whose actor an authorize call is handed', () => {
         }
     })
 
-    it("does not trust withServiceCaller's actor in a function another wrapper is handed too, in either order", () => {
-        // The other wrapper may call the function itself, with a context of its own (safeinsights/sssb#942).
+    it("trusts withServiceCaller's actor only in a function nothing else in the file can reach", () => {
+        // Any other reference lets a wrapper of the app's own, or a function of the file, call it with a context of its
+        // own (safeinsights/sssb#942): every shape, not only a second argument.
         const prelude =
             `${KIT}import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'\nimport { appWrap } from '../respond'\n` +
             "async function h({ actor }: never) { authorize(actor, 'update', { type: 'Job', orgId: 'depot' }); return new Response() }\n"
-        for (const call of [
-            'appWrap(withServiceCaller(h), h)',
-            'appWrap(h, withServiceCaller(h))',
-            'withServiceCaller(appWrap(h))',
+        for (const [before, call] of [
+            ['', 'appWrap(withServiceCaller(h), h)'],
+            ['', 'appWrap(h, withServiceCaller(h))'],
+            ['', 'withServiceCaller(appWrap(h))'],
+            ['const h2 = h\n', 'appWrap(withServiceCaller(h), h2)'],
+            ['', 'appWrap(withServiceCaller(h), { onError: h })'],
+            ['', 'appWrap(withServiceCaller(h), { h })'],
+            ['', 'appWrap(withServiceCaller(h), [h])'],
+            ['', 'appWrap(withServiceCaller(h), h.bind(null))'],
+            ['', 'appWrap(withServiceCaller(h), true ? h : h)'],
+            ['', 'appWrap(withServiceCaller(h), ...[h])'],
+            ['', 'appWrap(withServiceCaller(h), async (c: never) => h(c))'],
+            ['appWrap.register(h)\n', 'withServiceCaller(h)'],
         ]) {
-            expectVerdicts(verdicts({ 'route.ts': `${prelude}export const POST = ${call}\n` }), { POST: 'open' })
+            expectVerdicts(verdicts({ 'route.ts': `${prelude}${before}export const POST = ${call}\n` }), {
+                POST: 'open',
+            })
         }
-        expectVerdicts(verdicts({ 'route.ts': `${prelude}export const POST = withServiceCaller(h)\n` }), {
-            POST: 'authorized',
-        })
+        // The kit's alone, named or written in place, and named in two of its calls: the actor it verified.
+        for (const [after, call] of [
+            ['', 'withServiceCaller(h)'],
+            ['', 'withServiceCaller((h as never))'],
+            ['export const PUT = withServiceCaller(h)\n', 'withServiceCaller(h)'],
+            [
+                '',
+                "withServiceCaller(async ({ actor }: never) => { authorize(actor, 'update', { type: 'Job', orgId: 'depot' }); return new Response() })",
+            ],
+        ]) {
+            const route = verdicts({ 'route.ts': `${prelude}export const POST = ${call}\n${after}` })
+            expect(route['POST'], call).toBe('authorized')
+        }
     })
 
     it("passes a service route's wrapper parameter, and refuses one of a function handed to a wrapper of this file", () => {
