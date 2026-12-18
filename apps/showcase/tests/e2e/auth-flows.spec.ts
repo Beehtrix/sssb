@@ -41,6 +41,21 @@ test("assistant's tools read the caller's own team, and their findings are cited
     await page.getByTestId('assistant-card').getByRole('textbox').fill('What tickets are open?')
     await page.getByTestId('ask-button').click()
     await expect(page.getByTestId('assistant-sources')).toContainText(subject)
+
+    // The Simulator's LLM tab names the fixture entry that answered the tool loop, and the tool its turns ask for.
+    await openSimulatorPanel(page)
+    await page.getByTestId('simulator-tab-llm').click()
+    // The newest tool loop's row: the composing call after it is the newest call, so this one starts closed.
+    const toggle = page
+        .getByTestId(/^simulator-llm-call-[\w-]+-toggle$/)
+        .filter({ hasText: 'tool loop' })
+        .first()
+    if ((await toggle.getAttribute('aria-expanded')) !== 'true') await toggle.click()
+    const toolLoop = toggle.locator('..')
+    await expect(toolLoop).toContainText('list-tickets')
+    await expect(toolLoop).toContainText('list_my_tickets')
+    await expect(page.getByTestId('simulator-llm-fixture-assistant-desk')).toBeVisible()
+    await expect(page.getByTestId('simulator-llm-record-command')).toContainText('pnpm llm:record')
 })
 
 test('the second assistant tool runs when the question is a search', async ({ page }) => {
