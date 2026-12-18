@@ -61,7 +61,12 @@ import {
     readErasureLogEntry,
     sealReplayValue,
 } from './erasure-log'
-import { ERASURE_REPLAY_ACTOR, type ErasureLogVerdicts, recordReplayEvent } from './personal-data'
+import {
+    ERASURE_REPLAY_ACTOR,
+    type ErasureLogVerdicts,
+    recordReplayEvent,
+    reopenReplayedErasures,
+} from './personal-data'
 
 /**
  * THE REPLAY AFTER A BACKUP RESTORE (safeinsights/sssb#101, ADR-0016 decision 7). A restore brings back everyone erased
@@ -263,6 +268,13 @@ export async function replayTenantErasureLog(
     return left.get(tenantId) === 0 && !failedIn.has(tenantId) && !cut.has(tenantId)
 }
 
+/**
+ * How many entries one batch of the replay takes (`replayBatch`): one transaction reopens those of them in the common
+ * case, a statement for their requests and one for their events, so each batch stays far under the RDS Data API's
+ * parameter and response limits.
+ */
+const REPLAY_BATCH = 25
+
 /** How many log entries the replay reads from the store at once, before it checks its deadline again. */
 const ENTRY_READS_AT_ONCE = 8
 
@@ -322,11 +334,20 @@ async function replayTenants(
         failedIn.add(tenantId)
         console.warn(warning)
     }
+    // Entries listed to run, and started: the item bound counts entries (`run` below), so the drain is given none.
+    let queuedEntries = 0
+    let startedEntries = 0
+    let stoppedByItems = false
     const drained = await drainFairly(
         tenants,
-        limit,
+        { ...limit, maxItems: Number.POSITIVE_INFINITY },
         async (tenantId) => {
             try {
+                // The item bound spent (it counts entries, which the drain does not see): nothing more is listed.
+                if (Number.isFinite(limit.maxItems) && startedEntries >= limit.maxItems) {
+                    stoppedByItems = true
+                    return []
+                }
                 const listed = await staleEntriesWithin(db, deps.erasureLog, tenantId, limit)
                 if (listed === null) {
                     // Listed past the deadline: nothing of it runs now, and it is not clean (a later run lists it again).
@@ -373,7 +394,12 @@ async function replayTenants(
                 const queue = stale.filter((id) => tenant.entries.has(id))
                 // Shuffled before the bound, so entries that stay stale (one failing every tick) cannot take a tenant's
                 // whole share tick after tick.
-                return perTenant === null ? queue : shuffled(queue, limit, (id) => id).slice(0, perTenant)
+                const taken = perTenant === null ? queue : shuffled(queue, limit, (id) => id).slice(0, perTenant)
+                queuedEntries += taken.length
+                // In batches, each one transaction for its common case (`replayBatch`).
+                const batches: string[][] = []
+                for (let i = 0; i < taken.length; i += REPLAY_BATCH) batches.push(taken.slice(i, i + REPLAY_BATCH))
+                return batches
             } catch (error) {
                 // The database being unavailable is every tenant's: the tick stops and answers 503 (safeinsights/sssb#394).
                 if (error instanceof DatabaseUnavailableError) throw error
@@ -386,24 +412,47 @@ async function replayTenants(
                 return []
             }
         },
-        (requestId) => requestId,
-        async (requestId, tenantId) => {
+        (batch) => batch[0]!,
+        async (batch, tenantId) => {
             const tenant = ready.get(tenantId)!
-            try {
-                const outcome = await replayEntry(db, tenantId, tenant.entries.get(requestId)!, deps, now, tenant)
+            // The item bound counts entries, not batches: a batch past it is cut, and what it leaves is deferred.
+            const allowed = Number.isFinite(limit.maxItems) ? limit.maxItems - startedEntries : batch.length
+            const taking = batch.slice(0, Math.max(0, allowed))
+            if (taking.length < batch.length) stoppedByItems = true
+            if (taking.length === 0) return
+            startedEntries += taking.length
+            const results = await replayBatch(
+                db,
+                tenantId,
+                taking.map((requestId) => tenant.entries.get(requestId)!),
+                deps,
+                now,
+                tenant,
+                limit,
+            )
+            for (const result of results) {
+                const { requestId } = result
+                if ('unstarted' in result) {
+                    // Its turn came past the deadline: not started, so deferred, and still stale.
+                    startedEntries -= 1
+                    timedOut = true
+                    continue
+                }
+                if ('error' in result) {
+                    const { error } = result
+                    // The ids only: never a value of the entry, nor the error's message, which may quote one.
+                    fail(
+                        tenantId,
+                        `SSSB personal data: the replay of erasure ${requestId} in tenant ${tenantId} failed (${error instanceof Error ? error.name : 'error'})`,
+                    )
+                    continue
+                }
                 replayed(tenantId)
                 finished.set(tenantId, [...(finished.get(tenantId) ?? []), requestId])
-                if (outcome === 'reopened') counts.reopened += 1
-                else if (outcome === 'resumed') counts.resumed += 1
-                else if (outcome === 'reconciled') counts.reconciled += 1
+                if (result.outcome === 'reopened') counts.reopened += 1
+                else if (result.outcome === 'resumed') counts.resumed += 1
+                else if (result.outcome === 'reconciled') counts.reconciled += 1
                 else counts.skipped += 1
-            } catch (error) {
-                if (error instanceof DatabaseUnavailableError) throw error
-                // The ids only: never a value of the entry, nor the error's message, which may quote one.
-                fail(
-                    tenantId,
-                    `SSSB personal data: the replay of erasure ${requestId} in tenant ${tenantId} failed (${error instanceof Error ? error.name : 'error'})`,
-                )
             }
         },
     )
@@ -421,8 +470,9 @@ async function replayTenants(
     return {
         counts,
         drained: {
-            deferred: drained.deferred + stopped,
-            stoppedBy: timedOut && drained.stoppedBy === null ? 'time' : drained.stoppedBy,
+            // Every listed entry not started, by the deadline or the item bound, and those of tenants not ready.
+            deferred: queuedEntries - startedEntries + stopped,
+            stoppedBy: stoppedByItems ? 'items' : (drained.stoppedBy ?? (timedOut ? 'time' : null)),
         },
         left,
         failedIn,
@@ -746,14 +796,7 @@ async function replayEntry(
     const own = there.find((row) => row.id === requestId) ?? there.find((row) => row.pseudonym === entry.pseudonym)
     if (own && CURRENT_STATES.includes(own.state)) return 'current'
     let userId = candidates.ids.get(entry.user) ?? null
-    const emails = [
-        ...new Set(
-            entry.emails.flatMap((hash) => {
-                const email = candidates.emails.get(hash)
-                return email === undefined ? [] : [email]
-            }),
-        ),
-    ].sort()
+    const emails = matchedEmails(entry, candidates)
 
     const revive = own?.state === 'cancelled' && own.subjectUserId === null
     if (own && !revive) return resumeRestored(db, tenantId, own.id, { entry, key, emails, now })
@@ -851,6 +894,114 @@ async function replayEntry(
     })
     // A run that claimed it first (this tick's drain, reached before the close) erases nothing, and ends it as well.
     return closed ? 'reconciled' : 'current'
+}
+
+/** The addresses the tenant's values hold whose hashes the entry holds, sorted. */
+function matchedEmails(entry: ErasureLogEntry, candidates: HashedCandidates): string[] {
+    return [
+        ...new Set(
+            entry.emails.flatMap((hash) => {
+                const email = candidates.emails.get(hash)
+                return email === undefined ? [] : [email]
+            }),
+        ),
+    ].sort()
+}
+
+/**
+ * How one entry of a batch ended: its outcome, the error its replay threw, or `unstarted` when the deadline had passed
+ * before its turn (it stays stale, and counts as deferred).
+ */
+type BatchResult = { requestId: string } & (
+    { outcome: ErasureReplayOutcome } | { error: unknown } | { unstarted: true }
+)
+
+/**
+ * Replays a batch of a tenant's entries (safeinsights/sssb#842). The common case after a restore, an entry whose
+ * request the database does not hold (by its id or its pseudonym) and whose person the scan matched by id, is reopened
+ * with the batch's others like it in ONE transaction (`reopenReplayedErasures`), each with its `-requested` event, as
+ * `replayEntry` would reopen it. Every other entry, and any the batch's insert skipped (an id another tick took, a person
+ * with another open erasure), is replayed on its own by `replayEntry`, which converges as it always did. Where the
+ * batch's lookup or its transaction fails, nothing of it was written, and each entry is replayed on its own. The deadline
+ * is checked before each entry replayed on its own, as the drain checks it before each batch: one past it is left
+ * `unstarted`. So only the batch's one transaction can start after the deadline (when its lookup ran past it); no
+ * entry's own replay does, though one started before it may run past it. Throws only
+ * `DatabaseUnavailableError`; each entry's own failure is in its result.
+ */
+async function replayBatch(
+    db: DbPort,
+    tenantId: string,
+    entries: readonly ErasureLogEntry[],
+    deps: ErasureReplayDeps,
+    now: Date,
+    tenant: Pick<ReadyTenant, 'key' | 'candidates'>,
+    limit: DrainBudget,
+): Promise<BatchResult[]> {
+    const results: BatchResult[] = []
+    const alone: ErasureLogEntry[] = []
+    const batch: { entry: ErasureLogEntry; userId: string; emails: string[] }[] = []
+    let there: Awaited<ReturnType<typeof loggedRequests>> | null = null
+    try {
+        there = await loggedRequests(
+            db,
+            tenantId,
+            entries.map((entry) => entry.requestId),
+            entries.map((entry) => entry.pseudonym),
+        )
+    } catch (error) {
+        if (error instanceof DatabaseUnavailableError) throw error
+    }
+    for (const entry of entries) {
+        const own =
+            there === null
+                ? undefined
+                : (there.find((row) => row.id === entry.requestId) ??
+                  there.find((row) => row.pseudonym === entry.pseudonym))
+        const userId = tenant.candidates.ids.get(entry.user)
+        if (there === null || own !== undefined || userId === undefined) alone.push(entry)
+        else batch.push({ entry, userId, emails: matchedEmails(entry, tenant.candidates) })
+    }
+    if (batch.length > 0) {
+        let opened: ReadonlySet<string> = new Set()
+        try {
+            const requests = await reopenReplayedErasures(
+                db,
+                tenantId,
+                batch.map(({ entry, userId, emails }) => ({
+                    id: entry.requestId,
+                    subjectUserId: userId,
+                    subjectEmails: emails,
+                    pseudonym: entry.pseudonym,
+                    unlinked: newErasureToken(),
+                    now,
+                })),
+            )
+            opened = new Set(requests.map((request) => request.id))
+        } catch (error) {
+            // Nothing of the batch was written: each entry is replayed on its own below.
+            if (error instanceof DatabaseUnavailableError) throw error
+        }
+        for (const { entry } of batch) {
+            if (opened.has(entry.requestId)) results.push({ requestId: entry.requestId, outcome: 'reopened' })
+            else alone.push(entry)
+        }
+    }
+    for (const entry of alone) {
+        if (!beforeDeadline(limit)) {
+            results.push({ requestId: entry.requestId, unstarted: true })
+            continue
+        }
+        try {
+            results.push({
+                requestId: entry.requestId,
+                outcome: await replayEntry(db, tenantId, entry, deps, now, tenant),
+            })
+        } catch (error) {
+            if (error instanceof DatabaseUnavailableError) throw error
+            results.push({ requestId: entry.requestId, error })
+        }
+    }
+    return results
 }
 
 /**

@@ -2613,6 +2613,19 @@ now say so in their `AUTHORED — CUTOVER` headers. Their rows stay open.
   version CI pins is on the PATH, and skips those cases otherwise; no package provides it (CI's `secret-scan` job
   downloads the release and checks its digest).
 
+## The replay's reopenings in batches (2026-12-18, `feat/erasure-replay-batch`)
+
+- **Measured** with `personal-data-replay-scale.contract.test.ts` at a million rows and a thousand entries (local
+  Postgres, the `pg` driver, one-second windows, the replay's new bound of 1,000), on an idle laptop (load average
+  about 10): 5 ticks. The scan took 4, as before. Then every entry ran in one 925 ms tick, which includes the tick's
+  listing and the read of the progress. With the old bound of 100, the entries ran at 100 a tick in 23 to 43 ms, so
+  the bound, not the window, had become the limit.
+- **Under a load average near 60** the scan took 21 ticks and the entries 3 (50, 875 and 75). The scan is now what
+  load slows.
+- **`ON CONFLICT DO NOTHING` with no target** skips a row any unique index refuses, the partial open index included,
+  and a second row of the same `INSERT` that conflicts with an earlier one. `DO UPDATE` would fail on the latter
+  ("cannot affect row a second time").
+
 ## A dynamic file walk in the kit ships the kit's source with a consumer's server (2026-12-18, `feat/demo-world-budget`)
 
 - **Mark every path a run-time walk builds, not only the `fs` call.** The demo world's size bound

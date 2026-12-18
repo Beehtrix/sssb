@@ -4,6 +4,7 @@ import { auth, db, erasureLog, isSimulated, jobs, personalDataExportMaxBytes, st
 import {
     beforeDeadline,
     DEFAULT_DRAIN_MAX_ITEMS,
+    DEFAULT_ERASURE_REPLAY_MAX_ITEMS,
     DELIVERIES_WINDOW_MS,
     ERASURE_REPLAY_WINDOW_MS,
     PERSONAL_DATA_ERASE_DEADLINE_MS,
@@ -246,7 +247,7 @@ const DEFAULT_TICK_BUDGET: Required<TickBudget> = {
     personalDataWindowMs: PERSONAL_DATA_WINDOW_MS,
     maxPersonalDataExports: DEFAULT_DRAIN_MAX_ITEMS,
     personalDataExportsWindowMs: PERSONAL_DATA_EXPORTS_WINDOW_MS,
-    maxErasureReplay: DEFAULT_DRAIN_MAX_ITEMS,
+    maxErasureReplay: DEFAULT_ERASURE_REPLAY_MAX_ITEMS,
     erasureReplayWindowMs: ERASURE_REPLAY_WINDOW_MS,
 }
 

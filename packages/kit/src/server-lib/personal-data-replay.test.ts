@@ -3411,7 +3411,8 @@ describe("the replay's reopening commits with its event", () => {
         const { request } = await eraseFully(depsOf(original, auth, log), 'fixture-gone-683', 0)
 
         const restored = await restore(backup)
-        const port = failingReplayedEvents(restored, 1, 'personal-data.erasure-requested')
+        // Two writes fail: the batch's (safeinsights/sssb#842), rolled back whole, then the entry's own, one by one.
+        const port = failingReplayedEvents(restored, 2, 'personal-data.erasure-requested')
         const deps = { erasureLog: log, inventory: personalData, auth: nobody }
         expect(await runErasureReplay(port, at(DAY_MS), deps)).toMatchObject({ reopened: 0, failed: 1 })
         expect(await getPersonalDataRequest(restored.port, harbor, request.id)).toBeNull()
@@ -3425,6 +3426,184 @@ describe("the replay's reopening commits with its event", () => {
         expect(await requestedOf(restored, request.id)).toMatchObject([
             { actor_user_id: ERASURE_REPLAY_ACTOR, detail: { by: 'replay', matched: true } },
         ])
+    })
+
+    it("a batch's reopening whose event fails is rolled back whole, and each entry is reopened on its own in the same tick (safeinsights/sssb#842)", async () => {
+        const original = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth } = provider()
+        const people = ['fixture-batch-a', 'fixture-batch-b']
+        for (const id of people) {
+            accounts.set(id, { id, name: id, emails: [`${id}@example.test`] })
+            await givePersonRows(original, id, `${id}@example.test`)
+        }
+        const backup = await original.client.dumpDataDir('none')
+        const ids: string[] = []
+        for (const id of people) ids.push((await eraseFully(depsOf(original, auth, log), id, 0)).request.id)
+
+        const restored = await restore(backup)
+        // The batch's one statement of events fails; each entry's own write after it does not.
+        const port = failingReplayedEvents(restored, 1, 'personal-data.erasure-requested')
+        const deps = { erasureLog: log, inventory: personalData, auth: nobody }
+        expect(await runErasureReplay(port, at(DAY_MS), deps)).toMatchObject({ reopened: 2, failed: 0 })
+        for (const [n, id] of ids.entries()) {
+            expect(await getPersonalDataRequest(restored.port, harbor, id)).toMatchObject({
+                state: 'running',
+                subjectUserId: people[n],
+            })
+            expect(await requestedOf(restored, id)).toMatchObject([
+                { actor_user_id: ERASURE_REPLAY_ACTOR, detail: { by: 'replay', matched: true } },
+            ])
+        }
+    })
+
+    it('reopens a batch in one statement for its requests and one for their events (safeinsights/sssb#842)', async () => {
+        const original = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth } = provider()
+        const people = ['fixture-one-a', 'fixture-one-b', 'fixture-one-c']
+        for (const id of people) {
+            accounts.set(id, { id, name: id, emails: [`${id}@example.test`] })
+            await givePersonRows(original, id, `${id}@example.test`)
+        }
+        const backup = await original.client.dumpDataDir('none')
+        for (const id of people) await eraseFully(depsOf(original, auth, log), id, 0)
+
+        const restored = await restore(backup)
+        const writes: string[] = []
+        const port = watched(restored, (sql) => {
+            if (/^insert into "(personal_data_requests|audit_events)"/.test(sql)) writes.push(sql)
+        })
+        const deps = { erasureLog: log, inventory: personalData, auth: nobody }
+        expect(await runErasureReplay(port, at(DAY_MS), deps)).toMatchObject({ reopened: 3, failed: 0 })
+        expect(writes.filter((sql) => sql.startsWith('insert into "personal_data_requests"'))).toHaveLength(1)
+        expect(writes.filter((sql) => sql.startsWith('insert into "audit_events"'))).toHaveLength(1)
+        // Each request and event as one reopened alone would be: under the operator org, by the replay, due now.
+        const events = await restored.db
+            .selectFrom('audit_events')
+            .select(['org_id', 'actor_user_id', 'detail'])
+            .where('action', '=', 'personal-data.erasure-requested')
+            .where('actor_user_id', '=', ERASURE_REPLAY_ACTOR)
+            .execute()
+        expect(events).toHaveLength(3)
+        expect(events.every((event) => event.org_id === orgs['steward'])).toBe(true)
+        expect(events.every((event) => JSON.stringify(event.detail) === '{"by":"replay","matched":true}')).toBe(true)
+        const rows = await restored.db
+            .selectFrom('personal_data_requests')
+            .select(['state', 'requested_by', 'next_run_at', 'pseudonym', 'unlinked'])
+            .where('requested_by', '=', ERASURE_REPLAY_ACTOR)
+            .execute()
+        expect(rows).toHaveLength(3)
+        for (const row of rows) {
+            expect(row.state).toBe('running')
+            expect(new Date(row.next_run_at!).toISOString()).toBe(at(DAY_MS).toISOString())
+            expect(row.pseudonym).toMatch(/^erased:/)
+            expect(row.unlinked).toMatch(/^erased:/)
+            expect(row.unlinked).not.toBe(row.pseudonym)
+        }
+    })
+
+    it("takes on its own, as before, an entry of a batch whose person has another open erasure, and reopens the batch's others (safeinsights/sssb#842)", async () => {
+        const original = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth } = provider()
+        const people = ['fixture-open-a', 'fixture-open-b']
+        for (const id of people) {
+            accounts.set(id, { id, name: id, emails: [`${id}@example.test`] })
+            await givePersonRows(original, id, `${id}@example.test`)
+        }
+        const backup = await original.client.dumpDataDir('none')
+        const ids: string[] = []
+        for (const id of people) ids.push((await eraseFully(depsOf(original, auth, log), id, 0)).request.id)
+
+        // On the restored database, before any tick: the first person asks to be erased again.
+        const restored = await restore(backup)
+        const { request: again } = await requestErasure(depsOf(restored, auth, log), {
+            tenantId: harbor,
+            orgId: orgs['steward']!,
+            actor: OPERATOR,
+            by: 'operator',
+            subjectUserId: 'fixture-open-a',
+            now: at(DAY_MS),
+        })
+        const deps = { erasureLog: log, inventory: personalData, auth }
+        expect(await runErasureReplay(restored.port, at(2 * DAY_MS), deps)).toMatchObject({
+            reopened: 1,
+            resumed: 1,
+            failed: 0,
+        })
+        // The first converged on the open erasure, which runs now; nothing was opened under its entry's id.
+        expect(await getPersonalDataRequest(restored.port, harbor, ids[0]!)).toBeNull()
+        expect(await getPersonalDataRequest(restored.port, harbor, again.id)).toMatchObject({ state: 'running' })
+        expect(await getPersonalDataRequest(restored.port, harbor, ids[1]!)).toMatchObject({
+            state: 'running',
+            subjectUserId: 'fixture-open-b',
+        })
+    })
+
+    it('starts no entry of a batch replayed on its own past the deadline, and defers the rest (safeinsights/sssb#842)', async () => {
+        const original = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth } = provider()
+        const people = ['fixture-late-a', 'fixture-late-b', 'fixture-late-c']
+        const deps = depsOf(original, auth, log)
+        const ids: string[] = []
+        for (const id of people) {
+            accounts.set(id, { id, name: id, emails: [`${id}@example.test`] })
+            await givePersonRows(original, id, `${id}@example.test`)
+            const { request } = await requestErasure(deps, {
+                tenantId: harbor,
+                orgId: orgs['steward']!,
+                actor: OPERATOR,
+                by: 'operator',
+                subjectUserId: id,
+                now: T0,
+            })
+            ids.push(request.id)
+        }
+        // The backup is taken during the holds: each entry's request is restored `held`, which no batch reopens.
+        const backup = await original.client.dumpDataDir('none')
+        const end = at(personalData.policy.holdDays * DAY_MS)
+        for (const id of ids) {
+            await runPersonalDataRequest(original.port, harbor, id, deps, end)
+            await runPersonalDataRequest(
+                original.port,
+                harbor,
+                id,
+                deps,
+                new Date(end.getTime() + PERSONAL_DATA_SETTLE_MS),
+            )
+        }
+
+        const restored = await restore(backup)
+        // The wall clock passes the deadline once the first restored request has been moved on.
+        let clock = 0
+        const port = watched(restored, (sql) => {
+            if (sql.startsWith('update "personal_data_requests"')) clock = 10
+        })
+        const verdicts = new Map<string, { clean: boolean; told: boolean }>()
+        const result = await runErasureReplay(
+            port,
+            at(DAY_MS),
+            { erasureLog: log, inventory: personalData, auth },
+            { maxItems: Number.POSITIVE_INFINITY, deadline: 5, clock: () => clock },
+            verdicts,
+        )
+        expect(result).toMatchObject({ resumed: 1, failed: 0, deferred: 2, stoppedBy: 'time' })
+        // Not clean, and the two left keep their targets (what the scan matched), for a later tick.
+        expect(verdicts.get(harbor)).toBeUndefined()
+        expect(
+            await restored.db.selectFrom('personal_data_replay_targets').select('request_id').execute(),
+        ).toHaveLength(2)
+        const states = await Promise.all(
+            ids.map(async (id) => (await getPersonalDataRequest(restored.port, harbor, id))?.state),
+        )
+        expect(states.filter((state) => state === 'running')).toHaveLength(1)
+        expect(states.filter((state) => state === 'held')).toHaveLength(2)
     })
 
     it('a reopening closed at once, its person never held', async () => {
