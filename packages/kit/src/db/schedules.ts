@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import type { Kysely } from 'kysely'
+import { teamScheduleEntries } from '../core/jobs'
 import { computeNextRunAt, parseScheduleSpec, type ScheduleSpec } from '../core/schedules'
 import type { DbPort } from '../ports/db'
 import { DatabaseUnavailableError } from '../ports/errors'
@@ -14,6 +17,7 @@ import {
 } from './drain-budget'
 import { family } from './family'
 import { toIso } from './jobs'
+import type { DB } from './schema'
 
 /** Opaque actor id for the system-initiated scheduler in the audit trail (no user drives a tick). */
 const SCHEDULER_ACTOR = 'system:scheduler'
@@ -87,8 +91,11 @@ export async function runDueSchedules(
         tenants,
         limit,
         (tenantId) =>
-            db.withTenant(tenantId, (trx) =>
-                trx
+            db.withTenant(tenantId, async (trx) => {
+                // Every team's schedules of the kinds the jobs seam's `teamSchedules` names, before the due ones are
+                // listed: a team without one gets it here, first due at its next slot after `now`.
+                await reconcileTeamSchedules(trx, tenantId, now)
+                return trx
                     .selectFrom('job_schedules')
                     .select('id')
                     .where('enabled', '=', true)
@@ -96,8 +103,8 @@ export async function runDueSchedules(
                     .orderBy('next_run_at', 'asc')
                     .orderBy('id', 'asc')
                     .$if(perTenant !== null, (qb) => qb.limit(perTenant ?? 0))
-                    .execute(),
-            ),
+                    .execute()
+            }),
         (row) => row.id,
         async (row, tenantId) => {
             try {
@@ -282,6 +289,107 @@ async function recordSpawnFailure(
             }`,
         )
     }
+}
+
+/**
+ * The id of the schedule the framework keeps for one team and one kind: derived from the two, so two ticks (or a tick
+ * and the seeder) that both find the team without one insert the same row, and the second insert does nothing. A
+ * schedule someone else created for the team and kind (the seed's, an app's) has another id; the reconcile adds none
+ * beside it.
+ */
+function teamScheduleId(orgId: string, kind: string): string {
+    const hex = createHash('sha256').update(`sssb-team-schedule:${orgId}:${kind}`).digest('hex')
+    // A version-8 (custom) RFC 9562 UUID: its version and variant bits set, the rest the digest's.
+    return [
+        hex.slice(0, 8),
+        hex.slice(8, 12),
+        `8${hex.slice(13, 16)}`,
+        `${((parseInt(hex.slice(16, 17), 16) & 0x3) | 0x8).toString(16)}${hex.slice(17, 20)}`,
+        hex.slice(20, 32),
+    ].join('-')
+}
+
+/**
+ * Gives one team of `tenantId` a schedule of `kind` unless it already has one, inside the caller's `withTenant`
+ * transaction (`trx`, whose tenant must be `tenantId`), and says whether it did. The schedule's first run is the first slot of `spec` after `now`, and it is attributed to
+ * `createdBy` (a person's id, or a system actor). `spec` is checked with `parseScheduleSpec` first, so a spec that
+ * would never run throws here, before anything is written.
+ *
+ * For a kind a team opts into (a route of the app's, after it authorizes): a kind every team runs belongs in the jobs
+ * seam's `teamSchedules`, which the scheduled tick keeps for every team. A schedule this leaves is the team's: turn it
+ * off with `enabled = false` rather than deleting it, so a kind `teamSchedules` names is not given back on the next tick.
+ */
+export async function ensureTeamSchedule(
+    trx: Kysely<DB>,
+    input: { tenantId: string; orgId: string; kind: string; spec: ScheduleSpec; createdBy: string; now: Date },
+): Promise<boolean> {
+    const spec = parseScheduleSpec(input.spec)
+    const existing = await trx
+        .selectFrom('job_schedules')
+        .select('id')
+        .where('tenant_id', '=', input.tenantId)
+        .where('org_id', '=', input.orgId)
+        .where('kind', '=', input.kind)
+        .executeTakeFirst()
+    if (existing) return false
+    const inserted = await trx
+        .insertInto('job_schedules')
+        .values({
+            id: teamScheduleId(input.orgId, input.kind),
+            tenant_id: input.tenantId,
+            org_id: input.orgId,
+            kind: input.kind,
+            spec,
+            next_run_at: computeNextRunAt(spec, input.now),
+            enabled: true,
+            created_by: input.createdBy,
+        })
+        .onConflict((oc) => oc.column('id').doNothing())
+        .returning('id')
+        .executeTakeFirst()
+    return inserted !== undefined
+}
+
+/**
+ * Gives every team of `tenantId` a schedule of each kind the jobs seam's `teamSchedules` names, where it has none of
+ * that kind yet, and returns how many it created. The scheduled tick calls it for each tenant it lists (inside the
+ * listing's transaction), and the seeder once the seed's teams exist, so a kind every team runs needs no seed row and
+ * runs in a deployment, which has no seed. A team created later gets its schedules on the next tick, its first run at
+ * the first slot after that tick. Attributed to the scheduler (`system:scheduler`); no audit row, as for the seed's,
+ * since the declaration in code is the record. With no `teamSchedules`, it reads nothing.
+ */
+export async function reconcileTeamSchedules(
+    trx: Kysely<DB>,
+    tenantId: string,
+    now: Date,
+    entries: readonly { kind: string; spec: ScheduleSpec }[] = teamScheduleEntries(),
+): Promise<number> {
+    if (entries.length === 0) return 0
+    const kinds = entries.map((entry) => entry.kind)
+    const teams = await trx.selectFrom('organizations').select('id').where('tenant_id', '=', tenantId).execute()
+    const held = await trx
+        .selectFrom('job_schedules')
+        .select(['org_id', 'kind'])
+        .where('tenant_id', '=', tenantId)
+        .where('kind', 'in', kinds)
+        .execute()
+    const have = new Set(held.map((row) => `${row.org_id}:${row.kind}`))
+    let created = 0
+    for (const team of teams) {
+        for (const entry of entries) {
+            if (have.has(`${team.id}:${entry.kind}`)) continue
+            const inserted = await ensureTeamSchedule(trx, {
+                tenantId,
+                orgId: team.id,
+                kind: entry.kind,
+                spec: entry.spec,
+                createdBy: SCHEDULER_ACTOR,
+                now,
+            })
+            if (inserted) created += 1
+        }
+    }
+    return created
 }
 
 /** One schedule as the Simulator Jobs tab sees it, joined to tenant/org slugs (NOT a product view). */
