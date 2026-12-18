@@ -68,7 +68,7 @@ import {
 } from '../core/presets'
 import type { PersonalDataPauseReason } from '../core/personal-data-view'
 import { canManageOrg, hasStanding, isRole, mayGrantRole, mayManageMemberWithRole, type Role } from '../core/roles'
-import { computeNextRunAt } from '../core/schedules'
+import { computeNextRunAt, parseScheduleSpec, type ScheduleSpec } from '../core/schedules'
 import {
     backoffDelayMs,
     MAX_DELIVERY_ATTEMPTS,
@@ -225,9 +225,13 @@ function makeSeedAcceptances(): DemoAcceptance[] {
  * meant the `file://` demo silently showed a different schedule list from `pnpm dev` the moment the
  * app seeded a second one.
  */
-/** The seeded schedules, each due at its first boundary after `worldNow` (the world clock's now, not real now). */
-function makeSeedSchedules(worldNow: Date): ScheduleRowLike[] {
-    return seedJobSchedules.map((schedule, index) => ({
+/**
+ * The seeded schedules, each due at its first boundary after `worldNow` (the world clock's now, not real now), then
+ * every seeded team's schedule of each kind `teamSchedules` names that the seed did not give it (twin of the seeder's
+ * and the tick's `reconcileTeamSchedules`). An entry whose spec does not parse is left out, as the server leaves it.
+ */
+function makeSeedSchedules(worldNow: Date, teamSchedules: Record<string, unknown> = {}): ScheduleRowLike[] {
+    const seeded: ScheduleRowLike[] = seedJobSchedules.map((schedule, index) => ({
         id: `seed-schedule-${index}`,
         kind: schedule.kind,
         spec: schedule.spec,
@@ -236,6 +240,29 @@ function makeSeedSchedules(worldNow: Date): ScheduleRowLike[] {
         tenantSlug: schedule.tenantSlug,
         orgSlug: schedule.orgSlug,
     }))
+    const held = new Set(seeded.map((row) => `${row.tenantSlug}/${row.orgSlug}/${row.kind}`))
+    const perTeam: ScheduleRowLike[] = []
+    for (const [kind, value] of Object.entries(teamSchedules)) {
+        let spec: ScheduleSpec
+        try {
+            spec = parseScheduleSpec(value)
+        } catch {
+            continue
+        }
+        for (const org of organizations) {
+            if (held.has(`${org.tenantSlug}/${org.slug}/${kind}`)) continue
+            perTeam.push({
+                id: `team-schedule-${org.tenantSlug}-${org.slug}-${kind}`,
+                kind,
+                spec,
+                nextRunAt: computeNextRunAt(spec, worldNow).toISOString(),
+                enabled: true,
+                tenantSlug: org.tenantSlug,
+                orgSlug: org.slug,
+            })
+        }
+    }
+    return [...seeded, ...perTeam]
 }
 
 /** Demo-only signing secret: a random hex string, shown once on create (twin of the server's
@@ -302,6 +329,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         presetOperations: appPresetOperationHalves = {},
         jobNotify = {},
         jobRetry = {},
+        teamSchedules = {},
         jobOutcome,
         onPersonErased,
         secondFactor: requiredSecondFactor = 'off',
@@ -383,7 +411,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
     const [smsMessages, setSmsMessages] = useState<SmsMessageRow[]>([])
     const [notifPrefs, setNotifPrefs] = useState<Record<string, NotificationPrefRow[]>>({})
     // Twin of the job_schedules table — seeded with the weekly research digest.
-    const [schedules, setSchedules] = useState<ScheduleRowLike[]>(() => makeSeedSchedules(new Date()))
+    const [schedules, setSchedules] = useState<ScheduleRowLike[]>(() => makeSeedSchedules(new Date(), teamSchedules))
     // Twins of the agreements + agreement_acceptances tables — the access-gate worked example.
     const [agreements, setAgreements] = useState<DemoAgreement[]>(() => makeSeedAgreements())
     const [acceptances, setAcceptances] = useState<DemoAcceptance[]>(() => makeSeedAcceptances())
@@ -2045,7 +2073,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         setNotifPrefs({})
         // The clock goes back to its mount time below, so the schedules are reseeded from there: from real now, a
         // boundary between mount and reset would be skipped by the next Advance.
-        setSchedules(makeSeedSchedules(new Date(mountedAtMs)))
+        setSchedules(makeSeedSchedules(new Date(mountedAtMs), teamSchedules))
         setAgreements(makeSeedAgreements())
         setAcceptances(makeSeedAcceptances())
         commitRequests([])
