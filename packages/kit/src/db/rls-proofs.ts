@@ -9,6 +9,7 @@ import { keysetPage, parseDbKeysetCursor } from './keyset'
 import { peopleDirectoryProofs } from './people-directory-proofs'
 import { personalDataReplayProofs } from './personal-data-replay-proofs'
 import { personalDataProofs } from './personal-data-proofs'
+import { webhookReplayProofs } from './webhook-replay-proofs'
 import type { DB } from './schema'
 import { runWithTenant } from './with-tenant'
 
@@ -1642,4 +1643,10 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // Tenant isolation of both, and the replay's own functions on them as app_user. In its own module
     // (./personal-data-replay-proofs.ts).
     await personalDataReplayProofs(context)
+
+    // ---- the inbound webhook verifiers' replay store: `webhook_replay_claims` (0035, safeinsights/sssb#205) ----
+    //
+    // Not tenant-scoped and not app_user's: no grant, no read or write from a request transaction. Two stores built
+    // apart over one database share their claims. In its own module (./webhook-replay-proofs.ts).
+    await webhookReplayProofs(context)
 }

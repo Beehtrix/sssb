@@ -3,6 +3,8 @@ import { isSimulated } from '../adapters/index'
 import { devWebhookSecret } from '../adapters/fake/service-auth'
 import { WEBHOOK_REPLAY_TOLERANCE_MS } from '../core/webhook-hmac'
 import { AuthRequiredError } from '../ports/errors'
+import { claimReplay } from './replay-claim'
+import { inProcessReplayStore, REPLAY_CLAIM_MARGIN_MS, type WebhookReplayStore } from './replay-store'
 import { serverSecretEnvName } from './secret-env'
 
 /**
@@ -43,10 +45,10 @@ import { serverSecretEnvName } from './secret-env'
  * of a message whose handler fails can run the handler again until it succeeds or the window closes, one more reason
  * for the handler to be idempotent on `webhook.id`.
  *
- * THE DEFAULT STORE IS PER PROCESS, as Mailgun's token guard is. A deployment `SssbApp` produces runs the server on
- * Lambda, where each concurrent execution environment has its own memory, so there the default guard holds only within
- * one environment, and the handler's idempotency is the defence across them. `replayStore` takes a shared store (a
- * small table keyed by the claim key); the kit does not ship one yet (safeinsights/sssb#205). Like the other verifiers
+ * THE DEFAULT STORE IS THE DATABASE in real mode (./replay-store.ts, safeinsights/sssb#205), as Mailgun's is. A
+ * deployment `SssbApp` produces runs the server on Lambda, where each concurrent execution environment has its own
+ * memory, so a guard kept in the process held only within one environment; the database's holds across all of them.
+ * Simulated mode keeps it in the process. `replayStore` takes another store in either mode. Like the other verifiers
  * this ships in REAL builds; never add `runtime = 'edge'` upstream (node:crypto).
  *
  * THE SIGNED STRING'S SEPARATOR. `{id}.{timestamp}.{body}` is not unambiguous when an id contains a dot, a property of
@@ -71,15 +73,10 @@ const SVIX_WEBHOOK_HEADERS = { id: 'svix-id', timestamp: 'svix-timestamp', signa
 
 /**
  * Where verified messages are remembered until their window closes, so the same signed message is not accepted
- * twice. `claim` records `key` until `expiresAtMs` and answers false when it is already held (and has not expired);
- * `release` forgets it. A store judges expiry by its own clock: `expiresAtMs` already runs a minute past the moment the
- * signature stops verifying, to cover the store's latency and its clock's skew from the server's. The default is
- * per-process; a multi-instance deployment passes a shared one.
+ * twice: the store both inbound verifiers take, `WebhookReplayStore` (`@sssb/kit/service-auth/replay-store`), under
+ * the name this module first gave it.
  */
-export interface StandardWebhookReplayStore {
-    claim(key: string, expiresAtMs: number): boolean | Promise<boolean>
-    release(key: string): void | Promise<void>
-}
+export type StandardWebhookReplayStore = WebhookReplayStore
 
 export interface StandardWebhookOptions {
     /**
@@ -91,7 +88,10 @@ export interface StandardWebhookOptions {
     secretEnv: string | readonly string[]
     /** How far the signed timestamp may be from the server's clock, either way. Default 5 minutes. */
     toleranceMs?: number
-    /** Where verified messages are remembered (StandardWebhookReplayStore). Default: in-process. */
+    /**
+     * Where verified messages are remembered (StandardWebhookReplayStore). Default: the database in real mode, which
+     * every server instance shares; this process in simulated mode.
+     */
     replayStore?: StandardWebhookReplayStore
 }
 
@@ -221,40 +221,23 @@ function configuredSecrets(envNames: readonly string[]): string[] {
     return envNames.flatMap((name) => (process.env[name] ?? '').split(/\s+/).filter(Boolean))
 }
 
-/** key -> the moment its signature stops being fresh (max(now, timestamp) + tolerance), as Mailgun's token guard. */
-const seen = new Map<string, number>()
-
-/**
- * The in-process claim, at the instant `nowMs`. The verifier passes the same instant its freshness check used, so a
- * message is never both fresh and forgotten: a claim is pruned only strictly after its expiry, and at its expiry the
- * signature still verifies.
- */
-function claimInProcess(key: string, expiresAtMs: number, nowMs: number): boolean {
-    // Prune first, so the map cannot grow without bound across a long-lived process.
-    for (const [held, expiry] of seen) {
-        if (expiry < nowMs) seen.delete(held)
-    }
-    if (seen.has(key)) return false
-    seen.set(key, expiresAtMs)
-    return true
-}
+/** Simulated mode's store: key -> the moment its signature stops being fresh, plus the margin, as Mailgun's. */
+const inProcess = inProcessReplayStore()
 
 /** Test-only: forget every claim the in-process store holds. */
 export function __resetStandardWebhookReplayGuard(): void {
-    seen.clear()
+    inProcess.clear()
 }
 
 /**
- * The replay store's key for a message: the sender (the variables its secret is read from), its id and its timestamp,
- * unambiguously joined. The sender is part of it so that one sender's ids never collide with another's, and so a
- * sender holding one route's secret cannot claim keys another sender will use.
+ * The replay store's key for a message: this verifier's name, the sender (the variables its secret is read from), its
+ * id and its timestamp, unambiguously joined. The sender is part of it so that one sender's ids never collide with
+ * another's, and so a sender holding one route's secret cannot claim keys another sender will use; the verifier's name,
+ * so no Mailgun token can be the same key in the store both share.
  */
 function claimKey(envNames: readonly string[], id: string, timestamp: number): string {
-    return JSON.stringify([[...envNames].sort(), id, timestamp])
+    return JSON.stringify(['standard-webhooks', [...envNames].sort(), id, timestamp])
 }
-
-/** How long past the end of its window a claim is kept, for a store's latency and clock skew (see the store's doc). */
-const CLAIM_MARGIN_MS = 60_000
 
 interface Verified {
     webhook: VerifiedStandardWebhook
@@ -284,7 +267,8 @@ async function verifyAndClaim(
     const bytes = new Uint8Array(await request.clone().arrayBuffer())
 
     // The clock is read AFTER the body has arrived, and nothing awaits between this freshness check and the in-process
-    // claim, which uses the same instant: a body sent slowly cannot carry a replay past the claim's expiry.
+    // claim, which uses the same instant: a body sent slowly cannot carry a replay past the claim's expiry. A store
+    // judges expiry by its own clock, which the margin covers.
     const now = new Date()
     const result = verifyStandardWebhookSignature({ id, timestamp, signature, body: bytes, secrets, toleranceMs, now })
     if (!result.ok || !id || !timestamp) throw new AuthRequiredError()
@@ -292,18 +276,14 @@ async function verifyAndClaim(
     const seconds = Number(timestamp)
     const key = claimKey(envNames, id, seconds)
     // Remembered until the signature stops verifying: the timestamp may run up to the tolerance AHEAD of the clock.
-    const expiresAtMs = Math.max(now.getTime(), seconds * 1000) + toleranceMs + CLAIM_MARGIN_MS
-    const store = options.replayStore
-    const claimed = store ? await store.claim(key, expiresAtMs) : claimInProcess(key, expiresAtMs, now.getTime())
-    if (!claimed) throw new AuthRequiredError()
+    const expiresAtMs = Math.max(now.getTime(), seconds * 1000) + toleranceMs + REPLAY_CLAIM_MARGIN_MS
+    const claim = await claimReplay({ store: options.replayStore, inProcess, key, expiresAtMs, nowMs: now.getTime() })
+    if (!claim.claimed) throw new AuthRequiredError()
 
     return {
         // ignoreBOM keeps a leading byte-order mark in the text, as it was signed; the request carries the exact bytes.
         webhook: { id, timestamp: seconds, body: new TextDecoder('utf-8', { ignoreBOM: true }).decode(bytes) },
-        release: async () => {
-            if (store) await store.release(key)
-            else seen.delete(key)
-        },
+        release: claim.release,
     }
 }
 

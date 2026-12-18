@@ -3,6 +3,8 @@ import { devWebhookSecret } from '../adapters/fake/service-auth'
 import { verifyMailgunSignature, WEBHOOK_REPLAY_TOLERANCE_MS } from '../core/webhook-signing'
 import { normalizeEmailAddress, type SenderVerdict } from '../core/inbound-email'
 import { AuthRequiredError } from '../ports/errors'
+import { claimReplay } from './replay-claim'
+import { inProcessReplayStore, REPLAY_CLAIM_MARGIN_MS, type WebhookReplayStore } from './replay-store'
 
 /**
  * Mailgun inbound-webhook verification — the RECEIVING half of the Mailgun vendor, beside the
@@ -22,12 +24,13 @@ import { AuthRequiredError } from '../ports/errors'
  * webhook route so its unit/integration test can exercise the true signed path.
  *
  * REPLAY GUARD. Mailgun sends a unique `token` per request; a replay of the same token inside the
- * freshness window is rejected. The store is an in-process Map of token→expiry, pruned lazily. Its
- * limit, recorded on purpose: it is per-process, so a multi-instance real deployment (several Lambdas)
- * would need a SHARED store (a small DynamoDB/Redis/Postgres table keyed by token) to make the guard
- * global — a cutover note. The timestamp freshness window is the primary, stateless guard; this token
- * set is the in-window dedupe on top. Like the shared-secret verifier, this ships in REAL builds; never add
- * `runtime = 'edge'` upstream.
+ * freshness window is rejected. `verifyAndClaimMailgunWebhook` claims the token in the replay store
+ * (./replay-store.ts): in real mode the database, which every server instance shares, so a captured request
+ * sent to several Lambda environments at once is processed once (safeinsights/sssb#205); in simulated mode
+ * this process. The timestamp freshness window is the primary, stateless guard; the claim is the in-window
+ * dedupe on top. The older `verifyMailgunWebhook` is synchronous, so it cannot reach the database: its guard
+ * stays in the process, and it is deprecated. Like the shared-secret verifier, this ships in REAL builds;
+ * never add `runtime = 'edge'` upstream.
  */
 
 export interface MailgunSignatureFields {
@@ -41,48 +44,130 @@ function signingKey(): string | null {
 }
 
 /**
- * token -> expiry epoch ms; a token is a replay if seen while still within the window. The expiry is
- * the moment its SIGNATURE stops being fresh, not "tolerance from now": the timestamp may run up to the
- * tolerance AHEAD of our clock (verifyMailgunSignature checks both directions), so a token remembered
- * for only `now + tolerance` would be forgotten while a replay of it still verified.
+ * The in-process claims: simulated mode's store, and the deprecated synchronous verifier's in every mode. A claim
+ * lasts until the token's SIGNATURE stops being fresh, plus the store's margin, never "tolerance from now": the
+ * timestamp may run up to the tolerance AHEAD of our clock (verifyMailgunSignature checks both directions), so a token
+ * remembered for only `now + tolerance` would be forgotten while a replay of it still verified.
  */
-const seenTokens = new Map<string, number>()
-
-function rememberToken(token: string, nowMs: number, timestampMs: number): boolean {
-    // Prune expired entries first so the map can't grow unbounded across a long-lived process.
-    for (const [seen, expiry] of seenTokens) {
-        if (expiry <= nowMs) seenTokens.delete(seen)
-    }
-    if (seenTokens.has(token)) return false
-    seenTokens.set(token, Math.max(nowMs, timestampMs) + WEBHOOK_REPLAY_TOLERANCE_MS)
-    return true
-}
+const inProcess = inProcessReplayStore()
 
 /**
- * Verify a Mailgun inbound request's signature + freshness + single-use token, or throw the opaque
- * AuthRequiredError (→ 401 at the route). `now` is injectable for deterministic tests.
+ * The deprecated synchronous verifier's claims, apart, keyed by the token alone, since `forgetMailgunToken` is handed
+ * nothing else. A timestamp of digits alone (`verifyMailgunSignature`) is what keeps a token from being re-split there.
  */
-export function verifyMailgunWebhook(fields: MailgunSignatureFields, now: Date = new Date()): void {
+const deprecatedInProcess = inProcessReplayStore()
+
+/**
+ * The replay store's key for a request: the verifier's name beside the string Mailgun signed, its timestamp and token
+ * joined as they were signed. So no other verifier's key can be the same, and the same signature split another way
+ * between timestamp and token is the same key, never another one.
+ */
+function claimKey(fields: MailgunSignatureFields): string {
+    return JSON.stringify(['mailgun', `${fields.timestamp}${fields.token}`])
+}
+
+/** Checks the signature and freshness at `now`, or throws the opaque AuthRequiredError; answers the claim's expiry. */
+function verifiedExpiry(fields: MailgunSignatureFields, now: Date): number {
     const key = signingKey()
     if (!key) throw new AuthRequiredError()
     const result = verifyMailgunSignature({ ...fields, signingKey: key, toleranceMs: WEBHOOK_REPLAY_TOLERANCE_MS, now })
     if (!result.ok) throw new AuthRequiredError()
-    if (!rememberToken(fields.token, now.getTime(), Number(fields.timestamp) * 1000)) throw new AuthRequiredError()
+    return (
+        Math.max(now.getTime(), Number(fields.timestamp) * 1000) + WEBHOOK_REPLAY_TOLERANCE_MS + REPLAY_CLAIM_MARGIN_MS
+    )
+}
+
+export interface MailgunVerifyOptions {
+    /**
+     * Where claimed tokens are remembered (`WebhookReplayStore`, `@sssb/kit/service-auth/replay-store`). Default: the
+     * database in real mode, which every server instance shares; this process in simulated mode.
+     */
+    replayStore?: WebhookReplayStore
+    /** The instant to check freshness at; injectable for deterministic tests. Default: now. */
+    now?: Date
+}
+
+/** A verified, claimed Mailgun request. */
+export interface ClaimedMailgunWebhook {
+    /**
+     * Forget the token, for a request that was verified but NOT processed: the route's handler threw or answered 5xx.
+     * The sender's retry of that message carries the same token, and refusing it as a replay would lose the message. A
+     * replay of an unprocessed message is a retry, not a second delivery, so forgetting it opens nothing the timestamp
+     * window does not already bound.
+     */
+    release(): Promise<void>
 }
 
 /**
- * Forget a token whose request was verified but NOT processed: the route's handler threw or answered 5xx.
- * The sender's retry of that message carries the same token, and refusing it as a replay would lose the
- * message. A replay of an unprocessed message is a retry, not a second delivery, so forgetting it opens
- * nothing the timestamp window does not already bound.
+ * Verify a Mailgun inbound request's signature, freshness and single use, and claim its token in the replay store
+ * (in real mode the database every server instance shares), or refuse it with the opaque AuthRequiredError (→ 401 at
+ * the route). Await it, inside the `try` that answers the 401: a signature or a timestamp that fails throws at the call
+ * itself, before any promise, so a `.catch` chained on the call never sees it, and a call left unawaited still refuses
+ * an unsigned request; the claim, and its refusal of a replay, come with the promise. A
+ * store that cannot answer rejects with its own error, which the route lets propagate (→ 5xx), so Mailgun retries
+ * later. Call `release()` on what it resolves to when the handler throws or answers 5xx.
+ *
+ * `now` sets the freshness check and the claim's expiry. The database store judges a lapse by the database's own
+ * clock, so a test that passes a `now` far from the real one and claims through it sees every claim lapse at once.
  */
-export function forgetMailgunToken(token: string): void {
-    seenTokens.delete(token)
+export function verifyAndClaimMailgunWebhook(
+    fields: MailgunSignatureFields,
+    options: MailgunVerifyOptions = {},
+): Promise<ClaimedMailgunWebhook> {
+    const now = options.now ?? new Date()
+    const expiresAtMs = verifiedExpiry(fields, now)
+    return claimReplay({
+        store: options.replayStore,
+        inProcess,
+        key: claimKey(fields),
+        expiresAtMs,
+        nowMs: now.getTime(),
+    }).then((claim) => {
+        if (!claim.claimed) throw new AuthRequiredError()
+        return { release: claim.release }
+    })
 }
 
-/** Test-only: clear the replay set between cases so a reused fixture token doesn't leak across tests. */
+let warnedInProcess = false
+
+/**
+ * Verify a Mailgun inbound request's signature + freshness + single-use token, or throw the opaque
+ * AuthRequiredError (→ 401 at the route). `now` is injectable for deterministic tests.
+ *
+ * @deprecated Synchronous, so its replay guard is this process's alone: in a deployment, each Lambda environment
+ * remembers only the tokens it saw. Use `verifyAndClaimMailgunWebhook`, which claims the token in the database every
+ * instance shares, and its `release()` in place of `forgetMailgunToken`. In real mode this logs a warning once.
+ */
+export function verifyMailgunWebhook(fields: MailgunSignatureFields, now: Date = new Date()): void {
+    const expiresAtMs = verifiedExpiry(fields, now)
+    if (!isSimulated && !warnedInProcess) {
+        warnedInProcess = true
+        console.warn(
+            'SSSB Mailgun: verifyMailgunWebhook keeps its replay guard in this process only; use ' +
+                'verifyAndClaimMailgunWebhook, whose guard every server instance shares (safeinsights/sssb#205)',
+        )
+    }
+    if (!deprecatedInProcess.claimAt(fields.token, expiresAtMs, now.getTime())) throw new AuthRequiredError()
+}
+
+/**
+ * Forget a token `verifyMailgunWebhook` claimed, whose request was verified but NOT processed (see
+ * `ClaimedMailgunWebhook.release`).
+ *
+ * @deprecated With `verifyMailgunWebhook`. Use the `release()` that `verifyAndClaimMailgunWebhook` returns.
+ */
+export function forgetMailgunToken(token: string): void {
+    deprecatedInProcess.release(token)
+}
+
+/**
+ * Test-only: clear the in-process replay set between cases so a reused fixture token doesn't leak across tests, and
+ * let the deprecated verifier's real-mode warning be given again.
+ */
 export function __resetMailgunReplayGuard(): void {
-    seenTokens.clear()
+    inProcess.clear()
+    deprecatedInProcess.clear()
+    warnedInProcess = false
 }
 
 /**

@@ -33,7 +33,7 @@ import { withMailgunSignature } from '../respond'
  *
  * DELIVERABILITY (bounce/complaint). A real Mailgun instance routes bounce/complaint events to a webhook
  * too; they'd enter through this same seam (a `deliverability` handler slug, or a sibling route sharing
- * verifyMailgunWebhook). NOT built here — noted in the `email-inbound` cutover row and ADR-0011
+ * verifyAndClaimMailgunWebhook). NOT built here — noted in the `email-inbound` cutover row and ADR-0011
  * as the near-universal next handler.
  */
 export const POST = withMailgunSignature(async ({ form }) => {

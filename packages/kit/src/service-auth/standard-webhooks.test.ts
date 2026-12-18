@@ -1,6 +1,13 @@
+import { Kysely } from 'kysely'
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import { devWebhookSecret } from '../adapters/fake/service-auth'
+import { openPglite, PGliteDialect } from '../adapters/fake/pglite-dialect'
+import { family } from '../db/family'
+import { migrateRegistryToLatest } from '../db/migrate'
+import { migrations } from '../db/migrations'
+import type { DB } from '../db/schema'
+import type { DbPort } from '../ports/db'
 import { AuthRequiredError } from '../ports/errors'
 import {
     __resetStandardWebhookReplayGuard,
@@ -12,23 +19,39 @@ import {
     type VerifiedStandardWebhook,
 } from './standard-webhooks'
 
-// isSimulated is the one thing from '../adapters/index' this module touches (the real import trips server-only in a
-// test env). Mutable so the real-mode branch is exercisable too, as in webhook.test.ts.
-const state = vi.hoisted(() => ({ fake: true }))
+// isSimulated and db are what '../adapters/index' gives this module (the real import trips server-only in a test env).
+// Mutable so the real-mode branch is exercisable too, as in webhook.test.ts; in real mode the replay store is the
+// database, here a pglite of the test's own.
+const state = vi.hoisted(() => ({ fake: true, db: undefined as DbPort | undefined }))
 vi.mock('../adapters/index', () => ({
     get isSimulated() {
         return state.fake
     },
+    get db() {
+        return state.db
+    },
 }))
 
 const tmp = makeTestTmpDir('app-standard-webhooks-')
-beforeAll(() => {
+let database: Kysely<DB>
+beforeAll(async () => {
     process.env['APP_DATA_DIR'] = tmp
-})
-afterAll(() => {
+    database = new Kysely<DB>({ dialect: new PGliteDialect(openPglite()) })
+    await migrateRegistryToLatest(database, migrations)
+    state.db = {
+        isolation: family.isolation,
+        getDb: () => database,
+        withTenant: (tenantId, fn) => family.runWithTenant(database, tenantId, fn),
+        ready: () => Promise.resolve(),
+        migrateToLatest: () => Promise.resolve(),
+    }
+}, 120_000)
+afterAll(async () => {
     delete process.env['APP_DATA_DIR']
+    await database.destroy()
 })
-afterEach(() => {
+afterEach(async () => {
+    await database.deleteFrom('webhook_replay_claims').execute()
     state.fake = true
     delete process.env['PARTNER_WEBHOOK_SECRET']
     delete process.env['PARTNER_WEBHOOK_SECRET_NEXT']
@@ -391,7 +414,9 @@ describe('replay', () => {
         const timestamp = nowSeconds()
         expect((await guarded(signed(devSecret(), { id: 'msg_s', timestamp }))).status).toBe(200)
         expect((await guarded(signed(devSecret(), { id: 'msg_s', timestamp }))).status).toBe(401)
-        expect(claims[0]![0]).toBe(JSON.stringify([['PARTNER_WEBHOOK_SECRET'], 'msg_s', timestamp]))
+        expect(claims[0]![0]).toBe(
+            JSON.stringify(['standard-webhooks', ['PARTNER_WEBHOOK_SECRET'], 'msg_s', timestamp]),
+        )
         // Held a minute past the moment the signature stops verifying, for the store's latency and skew.
         expect(claims[0]![1]).toBeGreaterThanOrEqual((timestamp + 5 * 60 + 60) * 1000)
     })
@@ -409,6 +434,32 @@ describe('replay', () => {
 })
 
 describe('real mode', () => {
+    test('the database is the default store: a replay is refused, and a handler’s 5xx releases the claim', async () => {
+        state.fake = false
+        process.env['PARTNER_WEBHOOK_SECRET'] = SPEC.secret
+        let status = 503
+        const guarded = withStandardWebhookSignature(async () => new Response(null, { status }), {
+            secretEnv: 'PARTNER_WEBHOOK_SECRET',
+        })
+        const timestamp = nowSeconds()
+        const request = () => signed(SPEC.secret, { id: 'msg_db', timestamp })
+        expect((await guarded(request())).status).toBe(503)
+        status = 200
+        expect((await guarded(request())).status).toBe(200)
+        expect((await database.selectFrom('webhook_replay_claims').select('key').execute()).length).toBe(1)
+        // The in-process store is not what refuses it: clearing it changes nothing.
+        __resetStandardWebhookReplayGuard()
+        expect((await guarded(request())).status).toBe(401)
+    })
+
+    test('a request whose signature fails writes no claim, so no one without the secret reaches the table', async () => {
+        state.fake = false
+        process.env['PARTNER_WEBHOOK_SECRET'] = SPEC.secret
+        const guarded = withStandardWebhookSignature(ok, { secretEnv: 'PARTNER_WEBHOOK_SECRET' })
+        expect((await guarded(signed(OTHER_SECRET, { id: 'msg_forged' }))).status).toBe(401)
+        expect((await database.selectFrom('webhook_replay_claims').select('key').execute()).length).toBe(0)
+    })
+
     test('the named variable’s secret verifies; the dev secret does not', async () => {
         state.fake = false
         process.env['PARTNER_WEBHOOK_SECRET'] = SPEC.secret

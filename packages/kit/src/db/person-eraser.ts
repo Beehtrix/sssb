@@ -125,6 +125,7 @@ export const FRAMEWORK_PERSON_TABLES: readonly string[] = [
     'tenants',
     'webhook_deliveries',
     'webhook_endpoints',
+    'webhook_replay_claims',
 ]
 
 const MATCHES: readonly string[] = ['id', 'email']
