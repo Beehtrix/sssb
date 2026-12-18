@@ -11,8 +11,7 @@ Read this before adding a table, a column that names a person, storage objects, 
   through `context.app`: what the server-only seam, `src/app-config/server.ts`, exports as `appContext`
   (`export const appContext = { crm }`, importing your registry there), which SSSB's runner hands every hook. Never
   import it in the hook, not even with `await import()`: Next refuses the build (the module is in the browser's graph),
-  and the static demo inlines the whole server graph (measured at about 52 MB against a budget near 1 MB,
-  safeinsights/sssb#885).
+  and the static demo inlines the whole server graph (measured at about 52 MB against a budget near 1 MB).
 - An entry says which columns name the person (`match`: `id` or `email`), what each column of a kept row becomes
   (`erase`: `pseudonym`, which the operator can find again, for evidence; `unlinked`, a token the key and the erasure
   log alone never lead back to; `blank`; `null`), whether the rows are kept or deleted (`rows`), and what goes into the person's copy of their data
