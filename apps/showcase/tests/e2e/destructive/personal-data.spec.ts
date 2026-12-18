@@ -46,6 +46,8 @@ test.afterAll(async ({ browser, baseURL }) => {
     const context = await browser.newContext({ baseURL })
     try {
         await context.request.post('/api/simulator/reset', { data: {} })
+        // A reset keeps saved snapshots, and a world keeps only twenty: a local run shares the developer's world.
+        await context.request.post('/api/simulator/snapshots/delete', { data: { name: 'before-erasure' } })
     } finally {
         await context.close()
     }
