@@ -17538,6 +17538,7 @@ files; after: 47 clones, 778 of 101,145 (0.77%), 554 files.
 - **`SimulatedSecurityScreen` takes the screen's layout keys** (`headingId`, `embedded`, the parts), so the
   showcase's account page passes its heading's id as a literal from its server page, as it already did for the real
   screen; its page test pins both screens to `ACCOUNT_HEADING_ID`.
+
 ## The workspace-coder and e-sign recipes put their ports in the app (2026-12-18, `docs/recipes-app-owned-ports`)
 
 safeinsights/sssb#130: both recipes predated app-owned ports and placed port, fake and real adapter under
