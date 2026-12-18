@@ -372,10 +372,13 @@ describe("the one-time sweep's record of an account (safeinsights/sssb#956)", ()
 
     it('throws when the write fails, so the sweep stops at the account', async () => {
         const { d } = deps()
-        d.writeSeen = async () => {
-            throw new Error('Clerk refused the write')
+        const refusing: SecondFactorsSeenDeps = {
+            ...d,
+            writeSeen: async () => {
+                throw new Error('Clerk refused the write')
+            },
         }
-        await expect(recordUnseenSecondFactors(account(['totp']), d)).rejects.toThrow('Clerk refused the write')
+        await expect(recordUnseenSecondFactors(account(['totp']), refusing)).rejects.toThrow('Clerk refused the write')
     })
 
     it('lets a session begun after the sweep pass, and still refuses one begun before it', async () => {

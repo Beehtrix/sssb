@@ -244,11 +244,11 @@ describe("the Clerk adapter's page of the second-factor sweep", () => {
         const page = await realAuth.sweepSecondFactorsSeen!({ offset: 0, limit: 3, keepGoing: () => true })
         expect(page).toEqual({ read: 3, recorded: 1, last: false })
         expect(h.listCalls).toEqual([{ orderBy: '+created_at', offset: 0, limit: 3 }])
-        expect(h.writes.map(([userId]) => userId)).toEqual(['user_a'])
+        expect((h.writes as Array<[string, unknown]>).map(([userId]) => userId)).toEqual(['user_a'])
 
         const next = await realAuth.sweepSecondFactorsSeen!({ offset: 3, limit: 3, keepGoing: () => true })
         expect(next).toEqual({ read: 1, recorded: 1, last: true })
-        expect(h.writes.map(([userId]) => userId)).toEqual(['user_a', 'user_d'])
+        expect((h.writes as Array<[string, unknown]>).map(([userId]) => userId)).toEqual(['user_a', 'user_d'])
     })
 
     it('stops at the account where the time runs out, and that page is not the last', async () => {
