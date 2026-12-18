@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { openUserMenu } from '../page-frame'
 import { TOTP_PERIOD_SECONDS, totpCode } from '@sssb/kit/testing/e2e'
 
 /**
@@ -20,7 +21,7 @@ async function startSignIn(page: Page) {
 }
 
 async function signOut(page: Page) {
-    await page.getByTestId('user-menu').click()
+    await openUserMenu(page)
     await page.getByTestId('menu-signout').click()
     await page.waitForURL(/\/en\/?$/)
 }
@@ -122,7 +123,7 @@ test('set up an authenticator app, sign in with it and a backup code, replace th
     // Signed in, the menu leads to the security page.
     await startSignIn(page)
     await page.waitForURL('**/dashboard')
-    await page.getByTestId('user-menu').click()
+    await openUserMenu(page)
     await page.getByTestId('menu-security').click()
     await page.waitForURL('**/en/security')
     // The page is framed for a person who is signed in: the app's header, and its user menu, are there.

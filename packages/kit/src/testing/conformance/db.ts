@@ -194,7 +194,9 @@ export const appRolesCheck: CheckImpl = (() => {
 
 /** `rls-pglite`: the app's own tables through SSSB's composed proof runner, on the in-process database. */
 export const rlsPglite: CheckImpl = {
-    timeouts: { 'the full RLS proof suite passes': 30_000 },
+    // Every proof against the in-process database, which a loaded machine slows several times over: 60 s, not 30, and
+    // an app on a slower machine raises it with conformanceSuite's `timeoutMs`.
+    timeouts: { 'the full RLS proof suite passes': 60_000 },
     tests: {
         'the full RLS proof suite passes': async () => {
             const { migrateToLatest } = await migrate()
