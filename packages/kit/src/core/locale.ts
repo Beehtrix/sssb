@@ -9,7 +9,7 @@ export const SUPPORTED_LOCALES = ['en', 'es'] as const
 /** A locale SSSB ships copy in. Whether the app serves it is `isLocale`, against the active set `LOCALES`. */
 export type Locale = (typeof SUPPORTED_LOCALES)[number]
 
-/** The active locale set: at least one locale, the default first among equals, none twice. */
+/** The active locale set: at least one locale, none twice, and the default one of them. */
 export interface LocaleSet {
     readonly locales: readonly [Locale, ...Locale[]]
     readonly defaultLocale: Locale

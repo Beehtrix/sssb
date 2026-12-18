@@ -710,7 +710,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   framework's. The composed catalogs stay key- and placeholder-identical.
 - The languages the app serves are the identity seam's `locales` and `defaultLocale` (`src/app-config/identity.ts`),
   chosen from those SSSB ships copy in (`SUPPORTED_LOCALES`, `@sssb/kit/core/locale`): `LOCALES`, `DEFAULT_LOCALE` and
-  `isLocale` from the same module follow them, in routing, the auth adapters, the profile screen and the Simulator.
+  `isLocale` from the same module follow them, in routing, the auth adapters and the Simulator (pass `LOCALES` to
+  `ProfileScreen`'s `locales`).
   Write the locales as strings in the seam, importing only the type `Locale` from `@sssb/kit/core/locale`: that module
   reads the seam as it loads, so a value imported from it there is not yet defined. Without the exports the app serves
   every supported locale, defaulting to the first. A set that is empty, names a locale twice or one SSSB ships no copy

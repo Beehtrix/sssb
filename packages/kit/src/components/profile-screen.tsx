@@ -25,7 +25,7 @@ const PROFILE_NAME_MAX_LENGTH = 256
 export interface ProfileScreenProps extends ScreenLayoutProps {
     initial: ProfileValues
     email: string
-    /** The locales a person may choose (`LOCALES`): with fewer than two there is no choice, and no language field. */
+    /** The locales a person may choose (an app passes `LOCALES`): with fewer than two there is no language field. */
     locales: string[]
     /** Rejects when the profile was not saved: the screen then keeps the form and says so. */
     onSave: (values: ProfileValues) => Promise<void>

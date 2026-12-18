@@ -2415,7 +2415,8 @@ function exportBudgetOf(deps: PersonalDataRunDeps, started: number): number {
  *    `personal-data.export-cancelled` with its reason;
  * 2. `running`; the framework's sections (`readFrameworkExport`), the inventory's (`readInventoryExport`) and the
  *    app's export hook, for the person's id and the addresses the provider has verified for them now;
- * 3. the zip (`buildArchive`), in the person's locale (the notify deps' `resolveLocale`, else the default); past
+ * 3. the zip (`buildArchive`), in the person's locale (the notify deps' `resolveLocale`, else, or when the app does not serve
+ *    it, the default); past
  *    `exportMaxBytes` → `blocked`, `last_error` `export.too-large`, nobody told;
  * 4. an earlier attempt's copy (the key the row names) deleted, a fresh key of this run's own
  *    (`personal-data/<tenantId>/<requestId>/<uuid>.zip`) written to the row, and only then the copy put there

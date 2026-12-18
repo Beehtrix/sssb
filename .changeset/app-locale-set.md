@@ -16,7 +16,7 @@ reads a locale (routing, the auth adapters, notifications, the Simulator), and t
 serves one. Without the exports nothing changes: every supported locale, `en` first. A set that is empty, repeats a
 locale or names one SSSB ships no copy in, or a default outside it, fails to load with a message naming it. With one
 locale `ProfileScreen` shows no language field (it hides it whenever `locales` has fewer than two) and the Simulator no
-language switch, and the conformance suite reads only the catalogs of the locales served. `LOCALES` is typed
+language switch, and the conformance suite reads only the app's catalogs of the locales served. `LOCALES` is typed
 `readonly [Locale, ...Locale[]]` rather than the literal tuple `['en', 'es']`. The generated app registers
 `['en', 'es']` with `en` as the default, and its static demo starts in `DEFAULT_LOCALE`.
 

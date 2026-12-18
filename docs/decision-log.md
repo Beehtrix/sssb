@@ -17453,10 +17453,11 @@ safeinsights/sssb#118: `LOCALES` and `DEFAULT_LOCALE` were a literal `['en', 'es
 framework.
 
 - **The identity seam carries it, as two optional exports** (`locales`, `defaultLocale` in `src/app-config/identity.ts`),
-  read through the module's namespace as the jobs seam's `jobNotify` is. Not a new seam module: a required module
+  read through the module's namespace, asked with `in` first as the theme's `themeTokens` is
+  (`packages/kit/src/seam-theme-tokens.ts`), so a test's mock of the seam without them still loads. Not a new seam module: a required module
   would fail every existing app's build on upgrade, and an app that is content with `en` and `es` should write
-  nothing. Not the messages seam, whose module loads catalogs by a template import: `core/locale` is in every client
-  bundle (the profile screen, the Simulator, the static demo), and the identity seam already is, through the theme.
+  nothing. Not the messages seam, whose module loads catalogs by a template import: `core/locale` is in client
+  bundles (the Simulator panel, the static demo's shell), and the identity seam already is, through the theme.
   Not `config/params.ts`: which languages an app serves is code (its catalogs), not a deployment parameter.
 - **The set is chosen from the locales SSSB ships copy in (`SUPPORTED_LOCALES`), never beyond them.** The issue's
   first open question, what the framework's screens say in a locale the app adds, is answered by not allowing one yet:
@@ -17472,7 +17473,7 @@ framework.
   of a misconfigured app fails at once; `resolveLocaleSet` holds the invariants, and its tests are the framework's
   check of the seam's shape.
 - **What reads the set.** Routing, both auth adapters (a person's stored or seeded locale the app does not serve reads as
-  the default), notifications, the Simulator's viewpoint and profile routes, and the conformance suite's catalog
+  the default), notifications, the Simulator's viewpoint and preset-load routes, a person's copy of their data (its catalog, README and link), and the conformance suite's catalog
   checks, which now read only the catalogs of the served locales (the composed parity check compares each served
   locale with the default; the framework's own en/es parity stays). `ProfileScreen` hides its language field whenever
   it is handed fewer than two locales, and the Simulator panel its language switch when `LOCALES` has one.

@@ -203,8 +203,8 @@ function servedLocale(locale: Locale): Locale {
  * enrichment, and the job context's (`JobContext.resolveLocale`, which the simulated runner fills, so the
  * digest email follows it too), so a recipient's email/SMS render in their language. Honours a
  * profile-override locale first, then the person's seed locale, either one the app does not serve read as the
- * default; undefined for an unknown id (callers then fall back to the app default). Real mode has no analog (Clerk memberships carry no locale), so this
- * stays fake-only and behind those optional dependencies.
+ * default; undefined for an unknown id (callers then fall back to the app default). Real mode has no analog (Clerk
+ * memberships carry no locale), so this stays fake-only and behind those optional dependencies.
  */
 export function personLocale(userId: string): Locale | undefined {
     const person = findPerson(userId)
