@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { openUserMenu } from '../page-frame'
 import { openSimulatorPanel } from './support/simulator'
 import { pickOrg } from './support/org-switcher'
 import { signInAs } from './support/people'
@@ -151,7 +152,7 @@ test('profile edits persist through the auth port', async ({ page }) => {
 
 test('sign out returns to the public home', async ({ page }) => {
     await signInAs(page, 'person-admin')
-    await page.getByTestId('user-menu').click()
+    await openUserMenu(page)
     await page.getByTestId('menu-signout').click()
     await page.waitForURL('**/en')
     await page.goto('/en/dashboard')
