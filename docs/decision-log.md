@@ -18149,6 +18149,16 @@ under the backlog push's rule to decide and record.
   deadline is left stale and counted deferred.
 - **Met locally:** a million rows and a thousand entries in 5 one-second ticks on an idle laptop. The Data API is
   unmeasured (about ten round trips a batch).
+## The team-schedule reconcile skips a pair its own row already holds (2026-12-18, `fix/team-schedule-race`)
+
+A follow-up to "A recurring app job is declared for every team, and the tick keeps its schedules". Review round 2 gave a
+pair whose derived id another row holds a fresh id, for a row moved to another team or kind. CI's contract run then
+caught the case it also took: a reconcile racing another lists the pair as missing, the other commits the pair's own
+row under the derived id, and the first, seeing the id held, inserted the pair a second time under a fresh id. The
+reconcile now reads which pair holds each derived id and skips a pair that holds its own; only an id held by another
+pair takes a fresh one. `keepGoing` may be async, the seam a contract test uses to pause one reconcile between its
+listing and its insert while the other commits, so the race is proved every run, not when the scheduler happens to
+interleave the two.
 
 ## A package whose dist/ is committed, or unbuilt by fenced source, fails the check, and an unfenced member gets one line (2026-12-18, `fix/package-fences-dist`)
 
