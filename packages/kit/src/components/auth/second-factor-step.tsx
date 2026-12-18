@@ -47,7 +47,9 @@ const COPY = {
  * - `onVerify` answers whether the caller took it from here: `true` keeps the spinner (the page is navigating, or the
  *   caller replaces this step), and `false`, or a rejection, shows the one generic error and leaves the person here
  *   with every choice still open. A refused, expired or rate-limited code all read the same.
- * - `onBack` returns to the password, offered whenever no code is being verified or has been taken.
+ * - `onBack` returns to the password, offered whenever no code is being verified or has been taken. After an invitation
+ *   (`after="invitation"`, an existing account's ticket sign-in), which has no password step, the lead says so and the
+ *   button goes to sign in.
  *
  * Opening the step moves focus to its code field, inside a group named and described by the heading and the lead, so a
  * screen reader hears the step change; a code's sending is told through a status region and an error as an alert.
@@ -55,6 +57,7 @@ const COPY = {
 export function SecondFactorStep({
     factors,
     newDevice = false,
+    after = 'password',
     onSend,
     onVerify,
     onBack,
@@ -62,6 +65,8 @@ export function SecondFactorStep({
     factors: readonly [SecondFactor, ...SecondFactor[]]
     /** The provider asks because it does not know the device, not because the account has a second factor. */
     newDevice?: boolean
+    /** What came before the step: the password (the default), or an invitation's ticket, which has no password step. */
+    after?: 'password' | 'invitation'
     onSend: (kind: 'phone' | 'email') => Promise<boolean>
     onVerify: (kind: SecondFactorKind, code: string) => Promise<boolean>
     onBack: () => void
@@ -179,7 +184,13 @@ export function SecondFactorStep({
                     {t('secondFactorTitle')}
                 </Title>
                 <Text size="sm" id={`${id}-lead`}>
-                    {t(newDevice ? 'secondFactorNewDevice' : 'secondFactorLead')}
+                    {t(
+                        newDevice
+                            ? 'secondFactorNewDevice'
+                            : after === 'invitation'
+                              ? 'secondFactorLeadInvitation'
+                              : 'secondFactorLead',
+                    )}
                 </Text>
                 <TextInput
                     key={kind}
@@ -249,7 +260,7 @@ export function SecondFactorStep({
                     }}
                     data-testid="second-factor-back"
                 >
-                    {t('secondFactorBack')}
+                    {t(after === 'invitation' ? 'secondFactorBackInvitation' : 'secondFactorBack')}
                 </Button>
             </Stack>
         </form>

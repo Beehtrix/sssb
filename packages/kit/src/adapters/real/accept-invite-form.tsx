@@ -1,10 +1,12 @@
 'use client'
 
-import { useAuth, useSignIn, useSignUp } from '@clerk/nextjs'
+import { useAuth, useClerk, useSignIn, useSignUp } from '@clerk/nextjs'
 import { Stack, Text } from '@mantine/core'
+import { useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
 
 import { sameOriginPath } from '../../core/same-origin-path'
+import { AttemptSecondFactorStep, isSecondFactorStatus, stepFor, type SignIn, type Step } from './sign-in-second-factor'
 
 /**
  * Clerk ticket-strategy acceptance (ADR-0003): the invitation mail carries Clerk's invitation URL (./auth.ts
@@ -23,6 +25,14 @@ import { sameOriginPath } from '../../core/same-origin-path'
  * `redirectTo` is followed only when `sameOriginPath` accepts it, and `/` otherwise, as RealSignInForm does with its
  * `returnTo`: the form trusts no caller to have checked it.
  *
+ * An existing account Clerk asks for a second step (safeinsights/sssb#194): after the ticket sign-in, `needs_second_factor`
+ * and `needs_client_trust` open the sign-in form's code step (./sign-in-second-factor.tsx) on the same attempt, and the
+ * invitation finishes when a code completes it. The ticket is never submitted again, whatever the step answers: it is
+ * single-use, and the attempt already holds it. An account that offers no factor SSSB takes a code for gets the
+ * sign-in form's unsupported message. The step's back button goes to `signInHref`, since a spent ticket cannot be tried
+ * again here; a session Clerk created for the attempt (a `finalize` that failed) is signed out first. The step's copy
+ * reads the framework's catalog (`auth`), so the form renders under `NextIntlClientProvider`, as the locale layout gives.
+ *
  * Lives in packages/kit/src/adapters because it imports the vendor SDK; the AcceptInviteShell renders it as a
  * slot, and all copy arrives via `labels` from the page's next-intl lookup (same contract as
  * RealSignInForm — one auth UI, no vendor-side strings).
@@ -31,6 +41,7 @@ export function RealAcceptInviteForm({
     ticket,
     status = null,
     redirectTo,
+    signInHref = '/signin',
     labels,
 }: {
     ticket: string | null
@@ -40,9 +51,16 @@ export function RealAcceptInviteForm({
      */
     status?: string | null
     redirectTo: string
+    /** Where the second step's back button goes: the sign-in page. */
+    signInHref?: string
     labels: AcceptInviteTicketLabels
 }) {
     const { isLoaded } = useAuth()
+    const clerk = useClerk()
+    const t = useTranslations('auth')
+    const [step, setStep] = useState<Step | null>(null)
+    // The session of an attempt this form saw complete and has not finished signing in (a `finalize` that failed).
+    const held = useRef<string | null>(null)
     const { signUp, fetchStatus: signUpFetch } = useSignUp()
     const { signIn, fetchStatus: signInFetch } = useSignIn()
     const [error, setError] = useState<string | null>(null)
@@ -58,6 +76,54 @@ export function RealAcceptInviteForm({
         flows.current = { signIn, signUp }
     })
     const started = useRef<string | null>(null)
+
+    /**
+     * Acts on a ticket sign-in's status, and answers whether that moved it on from `from`, the step it is on: `complete`
+     * finishes, a second step opens the code step, and any other status is not taken. Read by the effect through a ref,
+     * as the resources are.
+     */
+    async function proceed(attempt: SignIn, from: Step | null): Promise<boolean> {
+        const { status } = attempt
+        if (status === 'complete') {
+            if (attempt.createdSessionId) held.current = attempt.createdSessionId
+            const finalized = await attempt.finalize()
+            if (finalized.error) return false
+            held.current = null
+            setAccepted(true)
+            window.location.assign(sameOriginPath(redirectTo) ?? '/')
+            return true
+        }
+        if (isSecondFactorStatus(status)) {
+            if (status === from?.status) return false
+            const next = stepFor(attempt, status)
+            if (next) {
+                setStep(next)
+            } else {
+                setStep(null)
+                setError(t('signInUnsupported'))
+            }
+            return true
+        }
+        return false
+    }
+    const proceedRef = useRef(proceed)
+    useEffect(() => {
+        proceedRef.current = proceed
+    })
+
+    /** The step's back button: the ticket is spent, so to the sign-in page, signing out a session the attempt left first. */
+    async function back(): Promise<void> {
+        const sessionId = held.current
+        try {
+            if (sessionId && clerk.client?.signedInSessions.some((session) => session.id === sessionId)) {
+                await clerk.signOut({ sessionId, redirectUrl: signInHref })
+                return
+            }
+        } catch {
+            // Signing out failed: the sign-in page says who is signed in, and offers to sign out there.
+        }
+        window.location.assign(signInHref)
+    }
 
     useEffect(() => {
         if (!isLoaded || (plan !== 'accepted' && !ticket)) return
@@ -87,6 +153,11 @@ export function RealAcceptInviteForm({
                     setError(labels.genericError)
                     return
                 }
+                // An existing account: `complete`, or a second step for the code step (above).
+                if (plan === 'sign-in') {
+                    if (!(await proceedRef.current(currentSignIn, null))) setError(labels.genericError)
+                    return
+                }
                 if (flow.status === 'complete') {
                     const finalized = await flow.finalize()
                     if (finalized.error) {
@@ -109,6 +180,18 @@ export function RealAcceptInviteForm({
     }, [isLoaded, plan, ticket, redirectTo, labels.genericError])
 
     if (!ticket && plan !== 'accepted') return <Text c="gray.7">{labels.missingTicket}</Text>
+
+    if (step) {
+        return (
+            <AttemptSecondFactorStep
+                key={step.status}
+                step={step}
+                after="invitation"
+                proceed={proceed}
+                onBack={() => void back()}
+            />
+        )
+    }
 
     return (
         <Stack gap="sm">
