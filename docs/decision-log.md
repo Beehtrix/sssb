@@ -17939,6 +17939,7 @@ shape, and nothing against a `.gitleaksignore`.
   release the registry has, not the lockfile's, which is a version of SSSB's own check either way. Running the check
   before the scan instead would not help: code run then could rewrite `refs/replace/*` and hide commits from the
   scan.
+
 ## The audit-seam check reads the app's verbs from its type and fails an unlabelled one (2026-12-18, `feat/audit-label-check`)
 
 safeinsights/sssb#850: next-intl reads `auditActions.visit.created` as nesting, so a flat `"visit.created"` key never
