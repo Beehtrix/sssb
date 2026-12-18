@@ -1,4 +1,5 @@
 import type { MantineThemeOverride } from '@mantine/core'
+import type { OrgIdSources } from './org-id-sources'
 
 /** What every unit check is handed: the app it is checking. */
 export interface CheckContext {
@@ -8,6 +9,8 @@ export interface CheckContext {
     appContext?: { readonly value: unknown }
     /** The app's theme functions and its own variants, when it passes them (`ConformanceOptions.themeFunctions`). */
     theme?: { readonly functions?: MantineThemeOverride; readonly variants?: readonly string[] }
+    /** The modules the `org-id-sources` check passes, each with its reason (`ConformanceOptions.orgIdSources`). */
+    orgIdSources?: OrgIdSources
 }
 
 /**

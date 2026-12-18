@@ -7,7 +7,8 @@
  * {@link isSessionOrg} accepts an id only when the row it names is the session's active org in the session's tenant.
  *
  * INTERNAL: no `exports` entry of `@sssb/kit` reaches this module. Outside the kit a row is noted only through
- * `noteSessionOrg` (`@sssb/kit/testing/session-org`), for a unit test that mocks the lookups; nothing yet fences that
+ * `noteSessionOrg` (`@sssb/kit/testing/session-org`), for a unit test that mocks the lookups, and every row forgotten
+ * only through `forgetSessionOrgFacts` beside it, for a route test of a fresh instance; nothing yet fences that
  * subpath to tests (safeinsights/sssb#782). What it holds is a fact about a row (this id is the org with this slug in this tenant; this slug is the tenant with this id),
  * never a grant to anyone: whoever's lookup put it here, it is checked against the session in hand. A row is noted
  * again on every read, so a fact is as fresh as the last lookup, and a route looks its org up before it authorizes.
@@ -44,6 +45,16 @@ export function noteOrgRow(row: { id: string; tenantId: string; slug: string }):
 /** Notes that a kit lookup found no org with this slug in this tenant: its last id no longer counts. */
 export function noteNoOrgForSlug(tenantId: string, slug: string): void {
     current.delete(slugKey(tenantId, slug))
+}
+
+/**
+ * Forgets every row noted, as a fresh server instance starts with none: for `forgetSessionOrgFacts`
+ * (`@sssb/kit/testing/session-org`), a route test's model of a cold instance (safeinsights/sssb#949).
+ */
+export function forgetNotedRows(): void {
+    orgs.clear()
+    current.clear()
+    tenants.clear()
 }
 
 /** Notes a `tenants` row a kit lookup read. */
