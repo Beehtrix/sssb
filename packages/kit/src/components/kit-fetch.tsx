@@ -19,7 +19,9 @@ import { useCallback, useSyncExternalStore } from 'react'
  *   the sign-in page sends such a person on to the security page.
  *
  * It answers the response either way, so the caller's own handling stays as it was; on a 401 the page is already being
- * left. Nothing is sent anywhere from the security or sign-in page itself, so a call made there cannot loop.
+ * left. Nothing is sent anywhere from the security or sign-in page itself, and a second 401 within 30 seconds sends
+ * nobody to the same place again (sign-in sent them straight back), so neither can loop. The 70 seconds count the whole
+ * call, its requests included; no wait is shorter than a second; and the call's `signal` ends a wait at once.
  */
 
 /** How long, in all, a request waits for a database that is waking: an Aurora resume after a long pause can take 30 s or more. */

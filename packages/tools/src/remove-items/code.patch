@@ -260,10 +260,10 @@ index f20afc2b..7e96bb76 100644
  /**
   * The app's catalog for one locale. Framework code (the next-intl request config, the parity tests)
 diff --git a/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx b/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
-index 7c140b5d..874f935a 100644
+index 82e0a91c..874f935a 100644
 --- a/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
 +++ b/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
-@@ -1,89 +1,7 @@
+@@ -1,94 +1,7 @@
  'use client'
  
 -import { useEffect, useRef, useState } from 'react'
@@ -283,12 +283,14 @@ index 7c140b5d..874f935a 100644
 -
 -/** One page of items; no cursor is the first page. Null when the request failed, so a flaky network is a page that does not grow, not an unhandled rejection. */
 -async function fetchItemsPage(
--    fetchJson: (input: string) => Promise<Response>,
+-    fetchJson: (input: string, init?: RequestInit) => Promise<Response>,
 -    after: string | null,
+-    signal?: AbortSignal,
 -): Promise<{ items: Item[]; nextCursor: string | null } | null> {
 -    try {
 -        const response = await fetchJson(
 -            after === null ? '/api/items' : `/api/items?cursor=${encodeURIComponent(after)}`,
+-            { signal },
 -        )
 -        return response.ok ? ((await response.json()) as { items: Item[]; nextCursor: string | null }) : null
 -    } catch {
@@ -308,11 +310,14 @@ index 7c140b5d..874f935a 100644
 -    useEffect(() => {
 -        // Sets state only once the response lands — the legitimate "sync with an external system"
 -        // case, so the react-hooks set-state-in-effect rule does not fire here.
--        void fetchItemsPage(fetchJson, null).then((page) => {
+-        // Aborted when the page goes, so a read still waiting on a waking database stops with it.
+-        const left = new AbortController()
+-        void fetchItemsPage(fetchJson, null, left.signal).then((page) => {
 -            if (!page) return
 -            setItems(withAdded(page.items, added.current))
 -            setCursor(page.nextCursor)
 -        })
+-        return () => left.abort()
 -    }, [fetchJson])
 -
 -    /** "Show older items" APPENDS the next page, so what the reader has scrolled past stays put. */
