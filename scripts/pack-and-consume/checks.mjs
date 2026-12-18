@@ -333,6 +333,8 @@ export function toolsManifestProblems(manifest) {
 
 /** The only non-JavaScript files in the packed @sssb/tools: what `sssb remove-items` applies. */
 const REMOVE_ITEMS_PATCHES = ['src/remove-items/code.patch', 'src/remove-items/database.patch']
+/** gitleaks' default rules without their path allowlist, which `sssb check-gitleaks --range` scans with. */
+const GITLEAKS_DEFAULTS = 'src/defaults.gitleaks.toml'
 
 /**
  * What the packed @sssb/tools may ship: JavaScript Node loads directly, its hand-written declarations and the
@@ -347,7 +349,7 @@ export function toolsShippedFileProblems(files) {
         if (['package.json', 'tsconfig.base.json', 'README.md', 'LICENSE'].includes(file)) continue
         if (/\.test\.[cm]?[jt]sx?$/.test(file)) problems.push(`${file}: a test file is shipped`)
         else if (!/^(bin|src)\//.test(file)) problems.push(`${file}: outside bin/ and src/`)
-        else if (REMOVE_ITEMS_PATCHES.includes(file)) continue
+        else if (REMOVE_ITEMS_PATCHES.includes(file) || file === GITLEAKS_DEFAULTS) continue
         else if (!/\.(js|mjs|d\.ts)$/.test(file)) problems.push(`${file}: neither JavaScript nor a declaration file`)
     }
     if (!files.includes('bin/sssb.js')) problems.push('bin/sssb.js: the CLI is not shipped')

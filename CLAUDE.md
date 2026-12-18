@@ -112,8 +112,9 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   `database.patch`, applied exactly by `exact-patch.js`): the starter's Items slice taken out of an adopter's app (the
   starter's e2e specs that do not name Items, the Simulator's among them, keep the app's e2e directory from emptying). **A change to a starter file the diffs touch, or to the Items slice itself, fails
   `tests/tooling/remove-items.test.ts`** until the diffs are regenerated (the command's header says how), and pack and
-  consume's `generated` shape runs the command and the workspace's gates over what it leaves. The two files are the only
-  non-JavaScript files `@sssb/tools` ships (`toolsShippedFileProblems` names them).
+  consume's `generated` shape runs the command and the workspace's gates over what it leaves. The two files, and
+  `packages/tools/src/defaults.gitleaks.toml` (gitleaks' default rules, which `scripts/gitleaks-defaults.mjs` writes from the pinned
+  binary), are the only non-JavaScript files `@sssb/tools` ships (`toolsShippedFileProblems` names them).
 - **`@sssb/create` (`packages/create`) is the generator** (ADR-0014 P12): `pnpm create @sssb <dir>` runs its bin,
   `sssb-create`. Plain JavaScript with no dependencies at all, SSSB's packages included (rule 4), because it runs
   before anything is installed. **Its template is the files git tracks in `apps/starter`**, copied from the working

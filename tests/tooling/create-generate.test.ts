@@ -461,12 +461,19 @@ describe('@sssb/create: the generated workspace', () => {
         )
         chmodSync(path.join(bin, 'npm'), 0o755)
         const finding = JSON.stringify([{ RuleID: 'stripe-access-token', Secret: 'x' }])
+        const canaryFiles = ['pnpm-lock.yaml', 'node_modules/pkg/index.js', 'logo.png', 'go.sum', 'data.bin']
+        const canaryFindings = JSON.stringify(
+            canaryFiles.map((File) => ({ RuleID: 'stripe-access-token', Secret: 'x', File })),
+        )
         const gitleaksStub = [
             '#!/bin/sh',
-            'config=; report=',
+            'config=; report=; sub=$1',
             'while [ $# -gt 0 ]; do [ "$1" = --config ] && config=$2; [ "$1" = --report-path ] && report=$2; shift; done',
             // the wide-text pass runs in a directory named wide, where the canary is the one finding to report
             `case "$PWD" in */wide) echo '[{"RuleID":"stripe-access-token","Secret":"x","File":"canary-0/sssb-check-gitleaks/canary.ts"}]' > "$report"; exit 1;; esac`,
+            // the second pass: its canary in pnpm-lock.yaml reported, and the range (a git scan) clean
+            `case "$PWD" in */defaults-free-canary) echo '${canaryFindings}' > "$report"; exit 0;; esac`,
+            `if [ "$sub" = git ]; then echo '[]' > "$report"; exit 0; fi`,
             `if grep -q 'control: every file' "$config"; then echo '[]' > "$report"; else echo '${finding}' > "$report"; fi`,
             '',
         ].join('\n')

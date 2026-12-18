@@ -6,8 +6,10 @@
 //   sssb check-gitleaks <gitleaks binary> [--range <range>] [--root <dir>]
 //   sssb check-gitleaks --no-scan [--root <dir>]
 //
-// `--range` (the scan's own, `HEAD` or `<commit id>..<commit id>`) adds the wide-text pass (`../gitleaks-utf16.js`): text
-// the range's commits add as UTF-16 or UTF-32, which the scan cannot read, is pulled out and read by gitleaks.
+// `--range` (the scan's own, `HEAD` or `<commit id>..<commit id>`) adds two passes over the range: the second pass
+// (`../gitleaks-defaults.js`), which reads it with gitleaks' default rules but without their default path allowlist,
+// and the wide-text pass (`../gitleaks-utf16.js`), in which text the range's commits add as UTF-16 or UTF-32, which
+// the scan cannot read, is pulled out and read by gitleaks under the same config.
 //
 // The config is `<root>/.gitleaks.toml`, its cases `<root>/.gitleaks-probe.json` (`../gitleaks-check.js` says what
 // each holds and what is checked). `--no-scan` checks the shapes and the ignore file alone, for a machine with no
@@ -16,7 +18,7 @@
 // cannot be run or its report cannot be read; the shape problems are printed first, so a config gitleaks cannot load
 // still says what to fix.
 //
-// Node's own modules only (and `../app.js`, `../gitleaks-check.js`, `../gitleaks-utf16.js`, which are too), so SSSB's CI runs it from the
+// Node's own modules only (and `../app.js` and the `../gitleaks-*.js` modules, which are too), so SSSB's CI runs it from the
 // source tree with nothing installed.
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
@@ -34,6 +36,7 @@ import {
     readCases,
     runProbe,
 } from '../gitleaks-check.js'
+import { defaultsFreeProblems } from '../gitleaks-defaults.js'
 import { wideTextProblems } from '../gitleaks-utf16.js'
 
 const USAGE =
@@ -102,18 +105,38 @@ export async function run(args, io = {}) {
             }),
             ...controlProblems({ gitleaks, text, workDir, cases: read.cases, canary }),
         ]
-        const wide =
+        // With the scan's range: the second pass, with gitleaks' default rules but not its default path allowlist,
+        // and the wide-text pass, under the same config, so wide text in a path the scan skips is read too.
+        const second =
             range === undefined
                 ? undefined
-                : wideTextProblems({ gitleaks, config: configPath, root, range, workDir: path.join(workDir, 'range') })
-        problems.push(...(wide?.problems ?? []))
+                : defaultsFreeProblems({
+                      gitleaks,
+                      workspaceConfig: text,
+                      root,
+                      range,
+                      workDir: path.join(workDir, 'second'),
+                  })
+        const wide =
+            range === undefined || second === undefined
+                ? undefined
+                : wideTextProblems({
+                      gitleaks,
+                      config: second.config,
+                      root,
+                      range,
+                      workDir: path.join(workDir, 'range'),
+                  })
+        problems.push(...(second?.problems ?? []), ...(wide?.problems ?? []))
         for (const problem of problems) log(`check-gitleaks: ${problem}`)
         if (shape.length > 0 || problems.length > 0) return 1
         log(
             `check-gitleaks: the canary is reported, ${read.cases.length} allowlisted value(s) pass, a near-miss of ` +
                 'each is reported, and a config that skips every file is seen to' +
                 (wide
-                    ? `; the wide-text canary is reported, and the wide text of the range's ${wide.files} file(s) holds no finding`
+                    ? '; with the default path allowlist set aside, its canary is reported and the range holds no ' +
+                      `finding; the wide-text canary is reported, and the wide text of the range's ${wide.files} ` +
+                      'file(s) holds no finding'
                     : ''),
         )
         return 0
