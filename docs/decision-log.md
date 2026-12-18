@@ -17201,6 +17201,7 @@ release notes on Opus). None found a HIGH. What was fixed before the branch's ma
   rough edges), #837 (a package shipped as committed `dist/`, and `check-fences --packages`'s output), and a
   comment on #813 (another app's code reached by name or alias). The uncited AWS fact in `aurora-force-ssl` was
   checked against AWS's reference by the infra reviewer and holds, so it is left as it is.
+
 ## The auth port reads an org slug in the caller's tenant (2026-12-17, `fix/multi-tenant-slugs`)
 
 safeinsights/sssb#802. Under a multi tenancy the configured auth port found an org's row by slug in every tenant, and a
