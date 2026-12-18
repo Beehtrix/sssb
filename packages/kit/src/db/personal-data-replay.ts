@@ -83,40 +83,45 @@ export class CandidateScanStoppedError extends Error {
 }
 
 /**
- * One read of the candidate scan: a (table, column), for every kind of value it is listed under, and how it is paged.
- * `key: 'id'` pages the table's rows by its `id` column, which is its primary key in every framework table and in the
- * tenant-table pattern an app's migrations copy: each page an index range, so a table is read in time linear in its
- * rows, however many distinct values it holds (an array column is always paged so, element by element). `key: 'value'`
- * pages the column's distinct values by the value itself, for a table with no `id` column: correct, but each page
- * sorts what is left of the column, so it is slow on a large table (safeinsights/sssb#401).
+ * One read of the candidate scan, and how it is paged. `key: 'id'` reads a table's rows by its `id` column, which is its
+ * primary key in every framework table and in the tenant-table pattern an app's migrations copy: every person column of
+ * the table in one pass (`columns`), each page an index range, so the table is read in time linear in its rows, however
+ * many distinct values it holds. `key: 'value'` reads one column's distinct values, paged by the value itself, for a
+ * table with no `id` column: correct, but each page sorts what is left of the column, so it is slow on a large table
+ * (safeinsights/sssb#401). An array column (the request table's addresses) is always in a table read by `id`.
  */
 export interface PersonRead {
     table: string
-    column: string
-    array: boolean
-    matches: readonly PersonMatch[]
     key: 'id' | 'value'
+    /** Each column the read takes, with every kind of value it is listed under; a `value` read has one, not an array. */
+    columns: readonly { column: string; array: boolean; matches: readonly PersonMatch[] }[]
 }
 
 /**
- * The scan's reads, in a fixed order: one per (table, column), with every kind it is listed under (an audit row's actor
- * and subject can each be an id or an address), paged by `id` where `hasId` says the table has one.
+ * The scan's reads, in a fixed order: one per table that `hasId` says has an `id` column (or that has an array column),
+ * with each of its columns once, for every kind it is listed under (an audit row's actor and subject can each be an id
+ * or an address); one per column of any other table.
  */
 export function personReads(columns: readonly PersonColumn[], hasId: (table: string) => boolean): PersonRead[] {
-    const reads = new Map<string, PersonRead & { matches: PersonMatch[] }>()
+    const keyed = (table: string) => hasId(table) || columns.some((c) => c.table === table && c.array === true)
+    const reads = new Map<
+        string,
+        { table: string; key: 'id' | 'value'; columns: Map<string, { array: boolean; matches: Set<PersonMatch> }> }
+    >()
     for (const { table, column, match, array } of columns) {
-        const key = JSON.stringify([table, column, array === true])
-        const read = reads.get(key) ?? {
-            table,
-            column,
-            array: array === true,
-            matches: [],
-            key: array === true || hasId(table) ? ('id' as const) : ('value' as const),
-        }
-        if (!read.matches.includes(match)) read.matches.push(match)
-        reads.set(key, read)
+        const key = keyed(table) ? ('id' as const) : ('value' as const)
+        const name = key === 'id' ? JSON.stringify([table]) : JSON.stringify([table, column])
+        const read = reads.get(name) ?? { table, key, columns: new Map() }
+        const one = read.columns.get(column) ?? { array: array === true, matches: new Set<PersonMatch>() }
+        one.matches.add(match)
+        read.columns.set(column, one)
+        reads.set(name, read)
     }
-    return [...reads.values()].map((read) => ({ ...read, matches: [...read.matches].sort() }))
+    return [...reads.values()].map(({ table, key, columns: taken }) => ({
+        table,
+        key,
+        columns: [...taken].map(([column, { array, matches }]) => ({ column, array, matches: [...matches].sort() })),
+    }))
 }
 
 /** The tables among `tables` that have an `id` column, as the database's own catalog says (Kysely's introspector). */
@@ -158,16 +163,16 @@ export async function scanPersonValues(
     let { readIndex, after } = from
     let first = true
     while (readIndex < reads.length) {
-        const { table, column, array, matches, key } = reads[readIndex]!
+        const { table, key, columns } = reads[readIndex]!
         if (!first && stop()) return { readIndex, after }
         first = false
-        const keyColumn = key === 'id' ? 'id' : column
+        const keyColumn = key === 'id' ? 'id' : columns[0]!.column
         const rows: Record<string, unknown>[] = await any
             .selectFrom(table)
-            .select((eb) => [eb.ref(column).as('v'), eb.ref(keyColumn).as('k')])
+            .select((eb) => [eb.ref(keyColumn).as('k'), ...columns.map(({ column }, n) => eb.ref(column).as(`v${n}`))])
             .$if(key === 'value', (qb) => qb.distinct())
             .where('tenant_id', '=', tenantId)
-            .where(column, 'is not', null)
+            .where((eb) => eb.or(columns.map(({ column }) => eb(column, 'is not', null))))
             .$if(after !== null, (qb) => qb.where(keyColumn, '>', after))
             .orderBy(keyColumn, 'asc')
             .limit(pageSize)
@@ -175,12 +180,15 @@ export async function scanPersonValues(
         const ids: string[] = []
         const emails: string[] = []
         for (const row of rows) {
-            for (const value of array ? (Array.isArray(row['v']) ? row['v'] : []) : [row['v']]) {
-                if (typeof value !== 'string' || value === '') continue
-                if (matches.includes('id') && PERSON_ID.test(value)) ids.push(value)
-                const lowered = value.toLowerCase()
-                if (matches.includes('email') && ADDRESS.test(lowered)) emails.push(lowered)
-            }
+            columns.forEach(({ array, matches }, n) => {
+                const cell = row[`v${n}`]
+                for (const value of array ? (Array.isArray(cell) ? cell : []) : [cell]) {
+                    if (typeof value !== 'string' || value === '') continue
+                    if (matches.includes('id') && PERSON_ID.test(value)) ids.push(value)
+                    const lowered = value.toLowerCase()
+                    if (matches.includes('email') && ADDRESS.test(lowered)) emails.push(lowered)
+                }
+            })
         }
         visit({ ids, emails })
         if (rows.length < pageSize) {
@@ -325,9 +333,7 @@ async function scanRow(trx: Transaction<DB>, tenantId: string, lock: boolean): P
         .where('tenant_id', '=', tenantId)
         .$if(lock, (qb) => qb.$call(family.lockRow))
         .executeTakeFirst()
-    return row
-        ? { plan: row.plan, readIndex: row.read_index, afterSealed: row.after_sealed, done: row.done }
-        : null
+    return row ? { plan: row.plan, readIndex: row.read_index, afterSealed: row.after_sealed, done: row.done } : null
 }
 
 async function targetRows(trx: Transaction<DB>, tenantId: string): Promise<ReplayTargetRow[]> {

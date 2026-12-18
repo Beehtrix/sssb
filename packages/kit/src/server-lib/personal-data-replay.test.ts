@@ -2683,12 +2683,16 @@ describe("an export's run replays its tenant's erasure log before it makes a cop
             const { accounts, auth } = provider()
             let wall = Date.parse('2026-12-01T12:00:00.000Z')
             const log: ErasureLogDeps = {
-                storage: store.storage,
-                // Each use of the key takes 2 s of the wall clock, under the time bound (`Date.now`, spied below).
-                key: async () => {
-                    if (bound === 'time') wall += 2_000
-                    return KEY
-                },
+                storage: {
+                    ...store.storage,
+                    // Each read of a log entry takes 2 s of the wall clock, under the time bound (`Date.now`, spied
+                    // below): the replay reads them eight at a time, checking its deadline before each batch.
+                    get: async (key: string) => {
+                        if (bound === 'time' && key.startsWith(ERASURE_LOG_PREFIX)) wall += 2_000
+                        return store.storage.get(key)
+                    },
+                } as StoragePort,
+                key: async () => KEY,
             }
             const person = 'fixture-bounded'
             accounts.set(person, { id: person, name: 'Kept', emails: ['bounded@example.test'] })
@@ -2702,9 +2706,10 @@ describe("an export's run replays its tenant's erasure log before it makes a cop
                 now: T0,
             })
             // Stale entries naming nobody the tenant holds (each is reopened and closed): more than one run replays
-            // (20), or more than its 3 s let it (each entry uses the key once, its tenant's values read once a replay).
+            // (20), or more than its 3 s let it read (a first batch of eight takes 16 s, so the ninth is never read).
             const { writeErasureLogEntry } = await import('./erasure-log')
-            for (let i = 0; i < (bound === 'items' ? 21 : 3); i++) {
+            const entries = bound === 'items' ? 21 : 9
+            for (let i = 0; i < entries; i++) {
                 await writeErasureLogEntry(log, {
                     tenantId: harbor,
                     requestId: crypto.randomUUID(),
@@ -2737,7 +2742,13 @@ describe("an export's run replays its tenant's erasure log before it makes a cop
             expect(await store.storage.list(`personal-data/${harbor}/`)).toEqual([])
             expect(warnings.filter((line) => line.includes('no export') && line.includes(harbor))).toHaveLength(1)
             expect(warnings.join('\n')).not.toContain(person)
-            expect(await staleEntries(world.port, log, harbor)).toHaveLength(1)
+            // The item bound left one entry; the time bound, all of them, the eight it read kept for the next run.
+            expect(await staleEntries(world.port, log, harbor)).toHaveLength(bound === 'items' ? 1 : entries)
+            if (bound === 'time') {
+                expect(
+                    await world.db.selectFrom('personal_data_replay_targets').select('request_id').execute(),
+                ).toHaveLength(8)
+            }
 
             // The next run replays what was left, and makes the copy.
             expect(await runPersonalDataRequest(world.port, harbor, request.id, deps, at(DAY_MS))).toEqual({
@@ -3293,5 +3304,162 @@ describe("the replay's reopening commits with its event", () => {
         expect(await requestedOf(restored, request.id)).toMatchObject([
             { actor_user_id: ERASURE_REPLAY_ACTOR, detail: { by: 'replay', matched: false } },
         ])
+    })
+})
+
+describe("the replay's progress across ticks (safeinsights/sssb#401)", () => {
+    /** A restored world whose replay of `ids` (each erased after the backup) must scan before it can run them. */
+    async function restoredWithErasures(ids: readonly string[]) {
+        const original = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth } = provider()
+        for (const id of ids) {
+            accounts.set(id, { id, name: id, emails: [`${id}@example.test`] })
+            await givePersonRows(original, id, `${id}@example.test`)
+        }
+        const backup = await original.client.dumpDataDir('none')
+        const requests: string[] = []
+        for (const id of ids) requests.push((await eraseFully(depsOf(original, auth, log), id, 0)).request.id)
+        return { restored: await restore(backup), log, auth, requests, store }
+    }
+
+    /** Every row of the two progress tables in `tenantId`, as the privileged user reads them. */
+    async function progressRows(world: World) {
+        return [
+            ...(await world.db.selectFrom('personal_data_replay_scans').selectAll().execute()),
+            ...(await world.db.selectFrom('personal_data_replay_targets').selectAll().execute()),
+        ]
+    }
+
+    it('goes on from where its scan stopped on each tick, finishes, and leaves no progress behind', async () => {
+        const { restored, log, auth, requests } = await restoredWithErasures(['fixture-cursor-a', 'fixture-cursor-b'])
+        // The wall clock as the replay reads it: one step for each page of the scan, so a tick of three steps reads three
+        // pages, and the scan (one page per person column here) takes several ticks.
+        let clock = 0
+        const pages: string[] = []
+        const port = watched(restored, (sql) => {
+            if (sql.includes('as "k"')) {
+                clock += 1
+                pages.push(sql)
+            }
+        })
+        const deps = { erasureLog: log, inventory: personalData, auth }
+        const positions: number[] = []
+        let ticks = 0
+        for (; ticks < 40; ticks += 1) {
+            const before = pages.length
+            const result = await runErasureReplay(port, at(DAY_MS), deps, {
+                maxItems: Number.POSITIVE_INFINITY,
+                deadline: clock + 3,
+                clock: () => clock,
+            })
+            // Each tick reads at most three pages, and never starts again from the first read.
+            expect(pages.length - before).toBeLessThanOrEqual(3)
+            if (result.reopened > 0) {
+                expect(result.reopened).toBe(2)
+                break
+            }
+            expect(result).toMatchObject({ reopened: 0, failed: 0, stoppedBy: 'time' })
+            const scan = await restored.db.selectFrom('personal_data_replay_scans').selectAll().executeTakeFirst()
+            positions.push(scan!.read_index)
+        }
+        expect(ticks).toBeGreaterThan(2)
+        expect(ticks).toBeLessThan(40)
+        // Its position only moves forward.
+        expect([...positions].sort((a, b) => a - b)).toEqual(positions)
+        // Every page was read once: no tick read again what an earlier one had.
+        expect(new Set(pages).size).toBe(pages.length)
+        for (const id of requests) {
+            expect((await getPersonalDataRequest(restored.port, harbor, id))?.state).toBe('running')
+        }
+        const reopened = await getPersonalDataRequest(restored.port, harbor, requests[0]!)
+        expect(reopened?.subjectUserId).toBe('fixture-cursor-a')
+        expect(reopened?.subjectEmails).toEqual(['fixture-cursor-a@example.test'])
+        // Every entry replayed: the progress is gone with its last target.
+        expect(await progressRows(restored)).toEqual([])
+    })
+
+    it('holds nothing of the person in the clear between ticks', async () => {
+        const { restored, log, auth } = await restoredWithErasures(['fixture-cursor-clear'])
+        let clock = 0
+        const port = watched(restored, (sql) => {
+            if (sql.includes('as "k"')) clock += 1
+        })
+        const deps = { erasureLog: log, inventory: personalData, auth }
+        // Ticks until everything the scan matched is stored, and the scan has not finished.
+        for (let tick = 0; tick < 40; tick += 1) {
+            await runErasureReplay(port, at(DAY_MS), deps, {
+                maxItems: Number.POSITIVE_INFINITY,
+                deadline: clock + 2,
+                clock: () => clock,
+            })
+            const target = await restored.db.selectFrom('personal_data_replay_targets').selectAll().executeTakeFirst()
+            if (target?.found_sealed) break
+        }
+        const rows = JSON.stringify(await progressRows(restored)).toLowerCase()
+        expect(rows).toContain('v1.')
+        expect(rows).not.toContain('fixture-cursor-clear')
+    })
+
+    it('starts its progress again when what it stored does not open under the key', async () => {
+        const { restored, log, auth, requests } = await restoredWithErasures(['fixture-cursor-key'])
+        let clock = 0
+        const port = watched(restored, (sql) => {
+            if (sql.includes('as "k"')) clock += 1
+        })
+        const deps = { erasureLog: log, inventory: personalData, auth }
+        await runErasureReplay(port, at(DAY_MS), deps, {
+            maxItems: Number.POSITIVE_INFINITY,
+            deadline: clock + 2,
+            clock: () => clock,
+        })
+        // As a key changed and changed back, or a row someone else wrote, would leave it.
+        await restored.db
+            .updateTable('personal_data_replay_scans')
+            .set({ read_index: 1, after_sealed: 'v1.AAAA' })
+            .execute()
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        try {
+            await runErasureReplay(port, at(DAY_MS), deps)
+            expect(warn.mock.calls.some(([line]) => String(line).includes('does not open'))).toBe(true)
+        } finally {
+            warn.mockRestore()
+        }
+        // With time, it replays from the start.
+        expect(await runErasureReplay(port, at(DAY_MS), deps)).toMatchObject({ reopened: 1 })
+        expect((await getPersonalDataRequest(restored.port, harbor, requests[0]!))?.subjectUserId).toBe(
+            'fixture-cursor-key',
+        )
+    })
+
+    it('scans again for an entry that turns stale once its scan has started, and finds it', async () => {
+        const { restored, log, auth, requests, store } = await restoredWithErasures([
+            'fixture-cursor-early',
+            'fixture-cursor-late',
+        ])
+        // The second entry hidden from the store, as if its erasure were logged only once the scan had begun.
+        const lateKey = erasureLogObjectKey(harbor, requests[1]!)
+        const late = store.objects.get(lateKey)!
+        store.objects.delete(lateKey)
+        let clock = 0
+        const port = watched(restored, (sql) => {
+            if (sql.includes('as "k"')) clock += 1
+        })
+        const deps = { erasureLog: log, inventory: personalData, auth }
+        await runErasureReplay(port, at(DAY_MS), deps, {
+            maxItems: Number.POSITIVE_INFINITY,
+            deadline: clock + 4,
+            clock: () => clock,
+        })
+        const midway = await restored.db.selectFrom('personal_data_replay_scans').selectAll().executeTakeFirstOrThrow()
+        expect(midway.read_index).toBeGreaterThan(0)
+        store.objects.set(lateKey, late)
+        // The new target starts the scan again, which then finds both.
+        expect(await runErasureReplay(port, at(DAY_MS), deps)).toMatchObject({ reopened: 2, failed: 0 })
+        expect((await getPersonalDataRequest(restored.port, harbor, requests[1]!))?.subjectUserId).toBe(
+            'fixture-cursor-late',
+        )
+        expect(await progressRows(restored)).toEqual([])
     })
 })
