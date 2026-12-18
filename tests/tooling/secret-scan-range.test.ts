@@ -174,9 +174,9 @@ describe('the secret-scan step of checks.yml', () => {
         const scan = lines.findIndex((line) => line.startsWith('./gitleaks git'))
         expect(captured).toBeGreaterThanOrEqual(0)
         expect(scan).toBeGreaterThan(captured)
-        expect(lines[scan]).toBe(
-            './gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="${range:?}"',
-        )
+        expect(lines.slice(scan).filter((line) => line !== '')).toEqual([
+            './gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --no-renames --diff-merges=first-parent ${range:?}"',
+        ])
         expect(found.env).toEqual({
             EVENT_NAME: '${{ github.event_name }}',
             BASE_SHA: '${{ github.event.pull_request.base.sha }}',
@@ -189,5 +189,120 @@ describe('the secret-scan step of checks.yml', () => {
             on: Record<string, unknown>
         }
         expect(Object.keys(workflow.on).sort()).toEqual(['pull_request', 'push'])
+    })
+})
+
+/** The version CI's secret-scan job downloads; the cases below run only where that gitleaks is on the PATH. */
+const GITLEAKS_VERSION = /gitleaks\/releases\/download\/v(\d+\.\d+\.\d+)\//.exec(
+    readFileSync(path.join(ROOT, '.github/workflows/checks.yml'), 'utf8'),
+)?.[1]
+const gitleaksFound = spawnSync('gitleaks', ['version'], { encoding: 'utf8' })
+const gitleaks = gitleaksFound.status === 0 && gitleaksFound.stdout.trim() === GITLEAKS_VERSION ? 'gitleaks' : undefined
+
+/**
+ * What the scan line reads (safeinsights/sssb#902), run as the workflow writes it over a pull request's range. `git log
+ * -p` shows a file marked `-diff` in .gitattributes as "Binary files differ", and a merge commit's own changes not at
+ * all, so a secret in either passed the scan with "no leaks found". The values are made up here, never written into
+ * this repository.
+ */
+describe.skipIf(!gitleaks)(`the secret-scan line, running gitleaks ${GITLEAKS_VERSION}`, () => {
+    const secret = () =>
+        `sk_live_${[...Array(24)].map(() => 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 56)]).join('')}`
+    const scanLines = (() => {
+        const workflow = parseYaml(readFileSync(path.join(ROOT, '.github/workflows/checks.yml'), 'utf8')) as {
+            jobs: Record<string, { steps: { name?: string; run?: string }[] }>
+        }
+        const run = workflow.jobs['secret-scan']?.steps.find((s) => s.name?.startsWith('gitleaks'))?.run ?? ''
+        return run
+            .split('\n')
+            .map((line) => line.trim())
+            .filter((line) => line.startsWith('./gitleaks git'))
+    })()
+
+    /** The files gitleaks reports, once each, for `lines` over `range` in `dir`, each run as the step runs it. */
+    function reported(dir: string, lines: readonly string[], range: string): string[] {
+        const files = new Set<string>()
+        for (const line of lines) {
+            const report = path.join(makeTestTmpDir('scan-report-'), 'report.json')
+            const command = `${line.replace(/^\.\/gitleaks /, 'gitleaks ')} --report-format json --report-path '${report}' --exit-code 0`
+            const result = spawnSync('bash', ['-eo', 'pipefail', '-c', command], {
+                cwd: dir,
+                encoding: 'utf8',
+                env: { ...GIT_ENV, range },
+            })
+            if (result.status !== 0) throw new Error(`the scan line exited ${result.status}: ${result.stderr}`)
+            for (const f of JSON.parse(readFileSync(report, 'utf8')) as { File: string }[]) files.add(f.File)
+        }
+        return [...files].sort()
+    }
+
+    /**
+     * A repository whose pull request range holds a secret in each place `git log -p` did not show: under `-diff`, added
+     * while resolving a merge, added while resolving a merge of three parents (an octopus), renamed into source from a
+     * path gitleaks skips (a lockfile), and moved out of such a path by git's own merge (a directory rename).
+     */
+    function blindSpots(): { dir: string; range: string } {
+        const dir = makeTestTmpDir('scan-blind-')
+        git(dir, 'init', '-q', '-b', 'main')
+        writeFileSync(path.join(dir, '.gitleaks.toml'), readFileSync(path.join(ROOT, '.gitleaks.toml')))
+        commit(dir, 'a vendored directory', 'node_modules/keep.js', 'keep\n')
+        const base = commit(dir, 'base', 'README.md', 'base\n')
+        git(dir, 'switch', '-q', '-c', 'feature')
+        writeFileSync(path.join(dir, '.gitattributes'), 'hidden.ts -diff\n')
+        git(dir, 'add', '.gitattributes')
+        commit(dir, 'hide a file from git log -p', 'hidden.ts', `const key = '${secret()}'\n`)
+        git(dir, 'switch', '-q', 'main')
+        commit(dir, 'main moves on', 'README.md', 'base\nmoved\n')
+        git(dir, 'switch', '-q', 'feature')
+        git(dir, 'merge', '-q', '--no-commit', 'main')
+        writeFileSync(path.join(dir, 'evil.ts'), `const key = '${secret()}'\n`)
+        git(dir, 'add', 'evil.ts')
+        git(dir, 'commit', '-q', '-m', 'merge main into feature')
+        for (const branch of ['one', 'two']) {
+            git(dir, 'switch', '-q', '-c', branch, 'main')
+            commit(dir, branch, `${branch}.txt`, `${branch}\n`)
+        }
+        git(dir, 'switch', '-q', 'feature')
+        git(dir, 'merge', '-q', '--no-commit', 'one', 'two')
+        writeFileSync(path.join(dir, 'octopus.ts'), `const key = '${secret()}'\n`)
+        git(dir, 'add', 'octopus.ts')
+        git(dir, 'commit', '-q', '-m', 'merge one and two into feature')
+        // a value committed in a lockfile, which gitleaks skips, then renamed into source
+        commit(dir, 'a lockfile', 'pnpm-lock.yaml', `token: '${secret()}'\n`)
+        git(dir, 'mv', 'pnpm-lock.yaml', 'config.ts')
+        git(dir, 'commit', '-q', '-m', 'rename it')
+        // a value added under node_modules on one side, moved into src by the merge's directory-rename detection
+        git(dir, 'switch', '-q', '-c', 'side', base)
+        commit(dir, 'add under node_modules', 'node_modules/cfg.ts', `const key = '${secret()}'\n`)
+        // and, on the merged side, a value committed and deleted again: leaked all the same, and only a walk of every
+        // parent's commits reads it (a scan limited to the first-parent chain would not)
+        commit(dir, 'leak one', 'deleted.ts', `const key = '${secret()}'\n`)
+        commit(dir, 'delete it', 'deleted.ts', null)
+        git(dir, 'switch', '-q', 'feature')
+        git(dir, 'mv', 'node_modules', 'src')
+        git(dir, 'commit', '-q', '-m', 'node_modules becomes src')
+        spawnSync('git', ['merge', '-q', '--no-commit', 'side'], { cwd: dir, env: GIT_ENV })
+        git(dir, 'add', '-A')
+        git(dir, 'commit', '-q', '-m', 'merge side into feature')
+        if (!readFileSync(path.join(dir, 'src/cfg.ts'), 'utf8').includes('sk_live_'))
+            throw new Error('no directory rename')
+        return { dir, range: `${base}..${git(dir, 'rev-parse', 'HEAD')}` }
+    }
+
+    it('reads a file marked -diff, a merge’s own changes (an octopus’s included), and a value renamed or moved out of a skipped path', () => {
+        const { dir, range } = blindSpots()
+        const all = ['config.ts', 'deleted.ts', 'evil.ts', 'hidden.ts', 'octopus.ts', 'src/cfg.ts']
+        expect(scanLines).toHaveLength(1)
+        expect(reported(dir, scanLines, range)).toEqual(all)
+        // and the whole history, as a push to main scans it
+        expect(reported(dir, scanLines, 'HEAD')).toEqual(all)
+    })
+
+    it('read none of the five with the range alone, as the line was before #902', () => {
+        const { dir, range } = blindSpots()
+        const before = (scanLines[0] ?? '').replace(/--log-opts="[^"]*"/, '--log-opts="${range:?}"')
+        expect(before).not.toBe(scanLines[0])
+        // the plain commit that added and the one that deleted a value were read before too
+        expect(reported(dir, [before], range)).toEqual(['deleted.ts'])
     })
 })

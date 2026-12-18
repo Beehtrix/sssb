@@ -18124,6 +18124,50 @@ conformance suite's RLS proof check at a fixed 30 s.
 - **The tick test wakes the simulated database in `beforeAll`**, so the tick's wake is warm and its deadline is the
   tick's own; the unreachable-database test keeps its own rejecting `ready`.
 
+## The secret scan reads files marked `-diff` and a merge commit's own changes (2026-12-18, `fix/secret-scan-blind-spots`)
+
+safeinsights/sssb#902, from the security review of #827's branch: the `secret-scan` job (SSSB's and every generated
+workspace's) could pass a real secret with "no leaks found" and no change to `.gitleaks.toml`. Each blind spot was
+reproduced with gitleaks 8.30.1 in a scratch repository.
+
+- **`-diff` and `binary` attributes, renames, and merge commits: closed in the scan itself.** gitleaks reads
+  `git log -p -U0 <log-opts>`, which shows a file `.gitattributes` marks `-diff` as "Binary files differ", a rename as
+  no content, and no diff for a merge commit. Both steps now pass `--log-opts="--text --no-textconv --no-ext-diff
+--no-renames --diff-merges=first-parent ${range:?}"`, one gitleaks run. `--text` shows every file's lines;
+  `--no-textconv` and `--no-ext-diff` keep a diff driver from standing in for them, though a pull request cannot
+  configure one (the drivers live in `.git/config`). `--no-renames` shows a rename as a delete and an add, so a value
+  committed in a path gitleaks skips (a lockfile) and renamed into source is read; the Fable review found that route.
+  `--diff-merges=first-parent` shows each merge against its first parent: a resolution's own lines, an octopus's, and a
+  file git's merge moved out of a skipped path by a directory rename, which the same review found an empty
+  `--diff-merges=remerge` hid. The first version of this branch used `remerge`, which shows only what a merge changed
+  beyond git's own merge of its parents: it skips octopus merges (the Opus review's finding) and misses whatever the
+  automatic merge itself put in the tree. First-parent also reads, again, what the merged branch brought: SSSB's whole history (3,888 commits) passes the new
+  line in about 24 s, reading 145 MB, against about 18 s and 36 MB with `remerge` in its place, and it needs no particular git. Rejected: `-m` and `--diff-merges=separate` (each merge read against every parent, twice the reading);
+  `--cc` (missed a secret added in a resolution); failing the step on an octopus merge (a workspace with one in its
+  history could never pass the push scan again); a `gitleaks dir` pass over the tree (it reads only what survives to the
+  last commit, and the untracked binary). `--text` reads a large binary slowly (the review measured minutes for a 15 MB
+  executable on a loaded machine), so the job gets `timeout-minutes: 30`. `tests/tooling/secret-scan-range.test.ts`
+  runs the workflow's own line over a repository with all five routes, and a value a merged branch committed and deleted (which a scan of the first-parent chain alone would miss), against real gitleaks where the pinned version is on the PATH, and the line without the options, which finds none of the five. CI's unit jobs have no gitleaks, so there the
+  case skips and the line's exact text is what is pinned (as for #817's probe cases); `create-generate.test.ts` holds
+  the generated step's line to SSSB's.
+- **The default path allowlist: written down as a limit, not closed.** `useDefault = true` brings gitleaks' own
+  allowlist of paths, which the shape `sssb check-gitleaks` holds the config to cannot remove. In the history scan,
+  measured: `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `poetry.lock`, `node_modules/`, `.pdf`,
+  `.svg`, `.png` and `.woff2` files go unread, while `.env`, `dist/`, `vendor/`, `*.min.js`, `.jar` and the Cargo,
+  Gemfile and composer lockfiles are read. Several of its patterns are unanchored, so source files match too: the Fable
+  review's token went unread in `src/node_modules/cfg/index.ts`, `src/gitleaks.toml.ts`, `src/keys.v2`, `src/seed.bin`
+  and `src/x.gem`. Also not read, before this branch or after: a UTF-16 file (`--text` shows NULs between its
+  characters, which no rule matches), a gzip file, and a value in a file name, commit message or author. Those are on
+  safeinsights/sssb#902 with what was measured. Turning it off means a config that does not extend the defaults, which is
+  every rule copied and kept in step by hand. pnpm and npm write no registry credentials into their lockfiles, so the
+  case that matters most (a token in a tarball URL) needs a hand-edited lockfile. `docs/adopting-reference.md` lists the
+  paths.
+- **The range script stays a file.** `.github/scripts/secret-scan-range.sh` can be changed by a pull request, but so can
+  the workflow that runs it: a `pull_request` run takes both from the pull request's head. Inlining it in the workflow
+  moves the same edit one file over and closes nothing, and a hash check in `sssb check-gitleaks` would be defeated by
+  editing the step that runs the check. What guards both is review of `.github/`, which `CODEOWNERS` can require; the
+  adopter reference says so.
+
 ## The team-schedule reconcile skips a pair its own row already holds (2026-12-18, `fix/team-schedule-race`)
 
 A follow-up to "A recurring app job is declared for every team, and the tick keeps its schedules". Review round 2 gave a
