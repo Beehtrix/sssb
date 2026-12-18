@@ -1,4 +1,4 @@
-import { createHmac, timingSafeEqual } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHmac, randomBytes, timingSafeEqual } from 'node:crypto'
 import type { StoragePort } from '../ports/storage'
 
 /**
@@ -112,6 +112,43 @@ export function entrySignedWith(key: string, entry: ErasureLogEntry): boolean {
     return expected.length === given.length && timingSafeEqual(expected, given)
 }
 
+/**
+ * SEALING, for the replay's progress (migration 0034, safeinsights/sssb#401): a value the replay keeps in the database
+ * between ticks that may be a person's id or address (what its scan matched, where it stopped) is stored sealed, never
+ * in the clear, as the log holds nothing in the clear. AES-256-GCM under a key derived from the log's key, with a fresh
+ * random nonce, bound to `context` (the tenant and the row it is stored in), so a sealed value moved to another row does
+ * not open. Under any other key it does not open either: the replay then starts its progress again.
+ */
+const SEAL_PREFIX = 'v1.'
+
+function sealKey(key: string): Buffer {
+    return createHmac('sha256', checkErasureLogKey(key)).update('sssb:erasure-replay-seal:v1').digest()
+}
+
+/** `plaintext` sealed under the log's `key`, bound to `context`. */
+export function sealReplayValue(key: string, context: string, plaintext: string): string {
+    const iv = randomBytes(12)
+    const cipher = createCipheriv('aes-256-gcm', sealKey(key), iv)
+    cipher.setAAD(Buffer.from(context, 'utf8'))
+    const body = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()])
+    return SEAL_PREFIX + Buffer.concat([iv, cipher.getAuthTag(), body]).toString('base64url')
+}
+
+/** What `sealReplayValue` sealed under `key` for `context`, or null when it does not open so (another key, row or text). */
+export function openReplayValue(key: string, context: string, sealed: string): string | null {
+    if (!sealed.startsWith(SEAL_PREFIX)) return null
+    const raw = Buffer.from(sealed.slice(SEAL_PREFIX.length), 'base64url')
+    if (raw.length < 28) return null
+    try {
+        const decipher = createDecipheriv('aes-256-gcm', sealKey(key), raw.subarray(0, 12))
+        decipher.setAAD(Buffer.from(context, 'utf8'))
+        decipher.setAuthTag(raw.subarray(12, 28))
+        return Buffer.concat([decipher.update(raw.subarray(28)), decipher.final()]).toString('utf8')
+    } catch {
+        return null
+    }
+}
+
 /** Thrown when an entry's MAC does not verify under the deployment's key: a changed key, or an object not written here. */
 export class ErasureLogKeyMismatchError extends Error {
     override name = 'ErasureLogKeyMismatchError'
@@ -182,6 +219,18 @@ export async function readErasureLogEntry(storage: StoragePort, objectKey: strin
     } catch {
         return null
     }
+    return parseErasureLogEntry(value, parsed)
+}
+
+/**
+ * `value` as an entry for the tenant and request named, or null when it is not shaped as one this module writes (the
+ * replay's own copy of an entry, ../db/personal-data-replay.ts, is read through it too). Its MAC is the caller's to
+ * verify.
+ */
+export function parseErasureLogEntry(
+    value: unknown,
+    parsed: { tenantId: string; requestId: string },
+): ErasureLogEntry | null {
     if (typeof value !== 'object' || value === null) return null
     const v = value as Record<string, unknown>
     const ok =

@@ -1,3 +1,4 @@
+import { createHash } from 'node:crypto'
 import { personalData } from '@sssb/app-config/personal-data'
 import type { Transaction } from 'kysely'
 import type { AnyAppPersonalData } from '../core/personal-data'
@@ -21,13 +22,21 @@ import {
     transitionPersonalDataRequest,
 } from '../db/personal-data'
 import {
+    addReplayTargets,
+    advanceReplayScan,
     allTenantIds,
-    CandidateScanStoppedError,
+    clearReplayProgress,
+    dropReplayTargets,
     FRAMEWORK_PERSON_COLUMNS,
     inventoryPersonColumns,
     LOGGED_REQUESTS_CHUNK,
     loggedRequests,
-    personCandidates,
+    type PersonRead,
+    personReads,
+    readReplayProgress,
+    type ReplayTargetRow,
+    scanPersonValues,
+    tablesWithId,
 } from '../db/personal-data-replay'
 import { tenantSlugForId } from '../db/personal-data-lookups'
 import type { DB } from '../db/schema'
@@ -43,7 +52,10 @@ import {
     hashErasedAddress,
     hashErasedId,
     listErasureLog,
+    openReplayValue,
+    parseErasureLogEntry,
     readErasureLogEntry,
+    sealReplayValue,
 } from './erasure-log'
 import { ERASURE_REPLAY_ACTOR, type ErasureLogVerdicts, recordReplayEvent } from './personal-data'
 
@@ -232,10 +244,26 @@ export async function replayTenantErasureLog(
     return left.get(tenantId) === 0 && !failedIn.has(tenantId) && !cut.has(tenantId)
 }
 
+/** How many log entries the replay reads from the store at once, before it checks its deadline again. */
+const ENTRY_READS_AT_ONCE = 8
+
+/** A tenant's replay, ready to run its entries: its targets' entries, and what its finished scan matched to them. */
+interface ReadyTenant {
+    key: string
+    entries: ReadonlyMap<string, ErasureLogEntry>
+    candidates: HashedCandidates
+}
+
+/** Thrown inside a scan's slice when the progress stored for a tenant does not open under the key: it starts again. */
+class ReplayProgressUnreadableError extends Error {
+    override name = 'ReplayProgressUnreadableError'
+}
+
 /**
  * The replay of `tenants`, one tenant's entries in turn, within `limit`: its counts, what it left (`drained`), and per
  * tenant the stale entries not replayed (`left`; a tenant never listed has none there), whether its listing or an
- * entry failed (`failedIn`), and whether its listing stopped at the deadline (`cut`).
+ * entry failed (`failedIn`), and whether its listing, its reading of entries or its scan stopped at the deadline
+ * (`cut`).
  */
 async function replayTenants(
     db: DbPort,
@@ -256,17 +284,17 @@ async function replayTenants(
     const cut = new Set<string>()
     const replayed = (tenantId: string) => left.set(tenantId, (left.get(tenantId) ?? 0) - 1)
     const perTenant = listingLimit(limit)
-    // Entries left stale because the read of their tenant's values stopped at the deadline.
+    // Entries left stale because their tenant's reading of entries or scan stopped at the deadline.
     let stopped = 0
-    const hashed = new Map<string, Promise<HashedCandidates>>()
-    const candidatesOf = (tenantId: string, key: string): Promise<HashedCandidates> => {
-        let found = hashed.get(tenantId)
-        if (!found) {
-            found = hashCandidates(db, tenantId, deps, key, () => !beforeDeadline(limit))
-            hashed.set(tenantId, found)
-        }
-        return found
+    const ready = new Map<string, ReadyTenant>()
+    // Per tenant, the entries whose replay ended: their targets are dropped once the drain is done.
+    const finished = new Map<string, string[]>()
+    const fail = (tenantId: string, warning: string) => {
+        counts.failed += 1
+        failedIn.add(tenantId)
+        console.warn(warning)
     }
+    const planOf = scanPlan(deps)
     const drained = await drainFairly(
         tenants,
         limit,
@@ -280,17 +308,28 @@ async function replayTenants(
                 }
                 // All of them, listed or not: an entry the listing limit leaves keeps the tenant from being clean.
                 left.set(tenantId, stale.length)
+                if (stale.length === 0) return []
+                const tenant = await prepareTenant(db, tenantId, stale, deps, limit, planOf, fail)
+                if (tenant === null) {
+                    // Its entries' reading or its scan stopped at the deadline: what it did is kept for the next run, the
+                    // entries stay stale, and the tenant is not clean.
+                    stopped += stale.length
+                    cut.add(tenantId)
+                    return []
+                }
+                ready.set(tenantId, tenant)
+                // Only the entries read and verified: one that could not be read failed above, and stays stale.
+                const queue = stale.filter((id) => tenant.entries.has(id))
                 // Shuffled before the bound, so entries that stay stale (one failing every tick) cannot take a tenant's
                 // whole share tick after tick.
-                return perTenant === null ? stale : shuffled(stale, limit, (id) => id).slice(0, perTenant)
+                return perTenant === null ? queue : shuffled(queue, limit, (id) => id).slice(0, perTenant)
             } catch (error) {
                 // The database being unavailable is every tenant's: the tick stops and answers 503 (safeinsights/sssb#394).
                 if (error instanceof DatabaseUnavailableError) throw error
                 // One tenant's listing (the store, or the database) failing must not fail the tick, nor the drains after
                 // the replay: counted, said, and listed again next tick.
-                counts.failed += 1
-                failedIn.add(tenantId)
-                console.warn(
+                fail(
+                    tenantId,
                     `SSSB personal data: the erasure log of tenant ${tenantId} could not be listed (${error instanceof Error ? error.name : 'error'})`,
                 )
                 return []
@@ -298,39 +337,36 @@ async function replayTenants(
         },
         (requestId) => requestId,
         async (requestId, tenantId) => {
+            const tenant = ready.get(tenantId)!
             try {
-                const outcome = await replayEntry(db, tenantId, requestId, deps, now, candidatesOf)
-                if (outcome !== 'unreadable') replayed(tenantId)
+                const outcome = await replayEntry(db, tenantId, tenant.entries.get(requestId)!, deps, now, tenant)
+                replayed(tenantId)
+                finished.set(tenantId, [...(finished.get(tenantId) ?? []), requestId])
                 if (outcome === 'reopened') counts.reopened += 1
                 else if (outcome === 'resumed') counts.resumed += 1
                 else if (outcome === 'reconciled') counts.reconciled += 1
-                else if (outcome === 'unreadable') {
-                    // Never taken for "nothing to do": the person it logged would stay back after a restore.
-                    counts.failed += 1
-                    failedIn.add(tenantId)
-                    console.warn(
-                        `SSSB personal data: erasure ${requestId} in tenant ${tenantId} has a log object that is not an entry`,
-                    )
-                } else counts.skipped += 1
+                else counts.skipped += 1
             } catch (error) {
                 if (error instanceof DatabaseUnavailableError) throw error
-                if (error instanceof CandidateScanStoppedError) {
-                    // The deadline, not a failure: the entry stays stale, the tenant is not clean, and a later replay
-                    // reads its values again.
-                    stopped += 1
-                    cut.add(tenantId)
-                    return
-                }
-                counts.failed += 1
-                failedIn.add(tenantId)
                 // The ids only: never a value of the entry, nor the error's message, which may quote one.
-                console.warn(
+                fail(
+                    tenantId,
                     `SSSB personal data: the replay of erasure ${requestId} in tenant ${tenantId} failed (${error instanceof Error ? error.name : 'error'})`,
                 )
             }
         },
     )
-    // A listing or a read the deadline stopped is the deadline stopping the replay, whatever else was left.
+    // A replayed entry's target goes: what the scan matched to it is now on its request. One that failed keeps it, so a
+    // later tick retries it without scanning again. Not said when it fails: a target whose entry is current is dropped
+    // by the next replay that reads the tenant's progress.
+    for (const [tenantId, requestIds] of finished) {
+        try {
+            await dropReplayTargets(db, tenantId, requestIds)
+        } catch (error) {
+            if (error instanceof DatabaseUnavailableError) throw error
+        }
+    }
+    // A listing, a reading or a scan the deadline stopped is the deadline stopping the replay, whatever else was left.
     return {
         counts,
         drained: {
@@ -372,57 +408,263 @@ async function staleEntriesWithin(
     return ids.filter((id) => !current.has(id)).sort()
 }
 
+/** The scan's reads and their digest, for a tenant: introspected once per replay, inside the tenant's transaction. */
+type ScanPlanOf = (trx: Transaction<DB>) => Promise<{ reads: readonly PersonRead[]; plan: string }>
+
 /**
- * Every value of the tenant that could name a person, keyed by its hash under the log's `key` (the entry's caller has
- * read it). Throws `CandidateScanStoppedError` once `stop` says so before a read.
+ * The scan's reads, in their fixed order (the framework's person columns, then each inventory entry's `match` columns),
+ * and their digest. The framework's tables are paged by `id`; an inventory table by `id` where the database says it
+ * has one (`tablesWithId`), else by value (`PersonRead`).
  */
-async function hashCandidates(
-    db: DbPort,
-    tenantId: string,
-    deps: ErasureReplayDeps,
-    key: string,
-    stop?: () => boolean,
-): Promise<HashedCandidates> {
-    const inventory = deps.inventory ?? personalData
-    const found = await personCandidates(
-        db,
-        tenantId,
-        [...FRAMEWORK_PERSON_COLUMNS, ...inventoryPersonColumns(inventory)],
-        undefined,
-        stop,
-    )
-    return {
-        ids: new Map([...found.ids].map((id) => [hashErasedId(key, tenantId, id), id])),
-        emails: new Map([...found.emails].map((email) => [hashErasedAddress(key, tenantId, email), email])),
+function scanPlan(deps: ErasureReplayDeps): ScanPlanOf {
+    let found: Promise<{ reads: readonly PersonRead[]; plan: string }> | null = null
+    return (trx) => {
+        found ??= (async () => {
+            const columns = [...FRAMEWORK_PERSON_COLUMNS, ...inventoryPersonColumns(deps.inventory ?? personalData)]
+            const framework = new Set(FRAMEWORK_PERSON_COLUMNS.map(({ table }) => table))
+            const withId = await tablesWithId(trx, [
+                ...new Set(columns.map(({ table }) => table).filter((table) => !framework.has(table))),
+            ])
+            const reads = personReads(columns, (table) => framework.has(table) || withId.has(table))
+            return { reads, plan: createHash('sha256').update(JSON.stringify(reads)).digest('hex') }
+        })()
+        // Not kept when it fails: a later tenant asks again.
+        found.catch(() => {
+            found = null
+        })
+        return found
     }
 }
 
+/** What a target's scan matched, as sealed in `found_sealed`. */
+interface Found {
+    user: string | null
+    emails: string[]
+}
+
+/** The context a target's matches are sealed under: its tenant and request. */
+const foundContext = (tenantId: string, requestId: string) => `found:${tenantId}:${requestId}`
+/** The context a scan's position is sealed under: its tenant and the read it is in. */
+const afterContext = (tenantId: string, readIndex: number) => `after:${tenantId}:${readIndex}`
+
+/** A target's entry and matches, opened under `key`; throws `ReplayProgressUnreadableError` when either does not open. */
+function openTarget(key: string, tenantId: string, target: ReplayTargetRow): { entry: ErasureLogEntry; found: Found } {
+    const entry = parseErasureLogEntry(target.entry, { tenantId, requestId: target.requestId })
+    if (!entry || !entrySignedWith(key, entry)) throw new ReplayProgressUnreadableError()
+    if (target.foundSealed === null) return { entry, found: { user: null, emails: [] } }
+    const opened = openReplayValue(key, foundContext(tenantId, target.requestId), target.foundSealed)
+    if (opened === null) throw new ReplayProgressUnreadableError()
+    const found = JSON.parse(opened) as Found
+    return { entry, found: { user: found.user ?? null, emails: [...(found.emails ?? [])] } }
+}
+
 /**
- * Replays one entry of the tenant's log (the module's comment says what each case does). Throws what the store or the
- * database throws, and `ErasureLogKeyMismatchError` for an entry whose MAC does not verify under the deployment's key (a
- * changed key, or an object not written here), which is never taken for "nothing matched": the entry stays stale, the
- * tick warns, and a later tick takes it again.
+ * The tenant's replay up to its entries' run, going on from wherever an earlier one left it (safeinsights/sssb#401):
+ *
+ * 1. its progress is read; a target whose entry is no longer stale is dropped, and progress that does not open under
+ *    the key (it changed) is deleted, to start again;
+ * 2. each stale entry it does not hold yet is read from the store (`ENTRY_READS_AT_ONCE` at a time, the deadline
+ *    checked before each batch) and verified, and added as a target, which starts the scan again; one that is not an
+ *    entry, or not one this key wrote, or that the store fails to give, fails, is said, and is read again next run;
+ * 3. its scan goes on from where it stopped, in one transaction, until it is done or the deadline passes.
+ *
+ * Returns the tenant ready to run its entries, with what the scan matched; or null when step 2 or 3 stopped at the
+ * deadline, with what was done kept for the next run.
+ */
+async function prepareTenant(
+    db: DbPort,
+    tenantId: string,
+    stale: readonly string[],
+    deps: ErasureReplayDeps,
+    limit: DrainBudget,
+    planOf: ScanPlanOf,
+    fail: (tenantId: string, warning: string) => void,
+): Promise<ReadyTenant | null> {
+    const key = await deps.erasureLog.key()
+    const staleIds = new Set(stale)
+    let progress = await readReplayProgress(db, tenantId)
+    let held: Map<string, { entry: ErasureLogEntry; found: Found }>
+    try {
+        held = new Map(progress.targets.map((target) => [target.requestId, openTarget(key, tenantId, target)]))
+    } catch (error) {
+        if (!(error instanceof ReplayProgressUnreadableError)) throw error
+        console.warn(
+            `SSSB personal data: the replay's progress in tenant ${tenantId} does not open under the erasure log's key; it starts again`,
+        )
+        await clearReplayProgress(db, tenantId)
+        progress = { scan: null, targets: [] }
+        held = new Map()
+    }
+    const gone = [...held.keys()].filter((id) => !staleIds.has(id))
+    if (gone.length > 0) {
+        await dropReplayTargets(db, tenantId, gone)
+        for (const id of gone) held.delete(id)
+    }
+
+    const missing = stale.filter((id) => !held.has(id))
+    const added: { requestId: string; entry: ErasureLogEntry }[] = []
+    let reachedDeadline = false
+    for (let i = 0; i < missing.length; i += ENTRY_READS_AT_ONCE) {
+        if (i > 0 && !beforeDeadline(limit)) {
+            reachedDeadline = true
+            break
+        }
+        const batch = missing.slice(i, i + ENTRY_READS_AT_ONCE)
+        const read = await Promise.allSettled(
+            batch.map((requestId) =>
+                readErasureLogEntry(deps.erasureLog.storage, erasureLogObjectKey(tenantId, requestId)),
+            ),
+        )
+        read.forEach((result, n) => {
+            const requestId = batch[n]!
+            if (result.status === 'rejected') {
+                const error = result.reason as unknown
+                fail(
+                    tenantId,
+                    `SSSB personal data: the replay of erasure ${requestId} in tenant ${tenantId} failed (${error instanceof Error ? error.name : 'error'})`,
+                )
+            } else if (result.value === null) {
+                // Never taken for "nothing to do": the person it logged would stay back after a restore.
+                fail(
+                    tenantId,
+                    `SSSB personal data: erasure ${requestId} in tenant ${tenantId} has a log object that is not an entry`,
+                )
+            } else if (!entrySignedWith(key, result.value)) {
+                // A changed key, or an object not written here: never taken for "nothing matched" (the entry stays
+                // stale, and a later run reads it again).
+                fail(
+                    tenantId,
+                    `SSSB personal data: the replay of erasure ${requestId} in tenant ${tenantId} failed (${ErasureLogKeyMismatchError.name})`,
+                )
+            } else {
+                added.push({ requestId, entry: result.value })
+            }
+        })
+    }
+    if (added.length > 0) {
+        const { plan } = await db.withTenant(tenantId, planOf)
+        await addReplayTargets(db, tenantId, plan, added)
+        for (const { requestId, entry } of added) held.set(requestId, { entry, found: { user: null, emails: [] } })
+    }
+    if (reachedDeadline) return null
+    if (held.size === 0) return { key, entries: new Map(), candidates: { ids: new Map(), emails: new Map() } }
+
+    // The scan goes on where it is (a done one whose plan still holds reads nothing), in one transaction. Past the
+    // deadline only to find it done.
+    if (!beforeDeadline(limit) && !(progress.scan?.done === true && added.length === 0)) return null
+    let slice: Awaited<ReturnType<typeof advanceReplayScan>>
+    try {
+        slice = await advanceReplayScan(db, tenantId, async (trx, scan, targets) => {
+            const { reads, plan } = await planOf(trx)
+            const current = new Map(targets.map((target) => [target.requestId, openTarget(key, tenantId, target)]))
+            for (const [requestId, target] of current) held.set(requestId, target)
+            const samePlan = scan.plan === plan
+            if (samePlan && scan.done) return { ...scan, plan, found: new Map() }
+            let position = { readIndex: 0, after: null as string | null }
+            if (samePlan && scan.afterSealed !== null) {
+                const after = openReplayValue(key, afterContext(tenantId, scan.readIndex), scan.afterSealed)
+                if (after === null) throw new ReplayProgressUnreadableError()
+                position = { readIndex: scan.readIndex, after }
+            } else if (samePlan) {
+                position = { readIndex: scan.readIndex, after: null }
+            }
+            // What each target's hashes are of: `entry.user` for its id, each of `entry.emails` for its addresses.
+            const byId = new Map<string, string[]>()
+            const byEmail = new Map<string, string[]>()
+            for (const [requestId, { entry }] of current) {
+                byId.set(entry.user, [...(byId.get(entry.user) ?? []), requestId])
+                for (const hash of entry.emails) byEmail.set(hash, [...(byEmail.get(hash) ?? []), requestId])
+            }
+            const changed = new Set<string>()
+            const next = await scanPersonValues(
+                trx,
+                tenantId,
+                reads,
+                position,
+                ({ ids, emails }) => {
+                    for (const id of new Set(ids)) {
+                        for (const requestId of byId.get(hashErasedId(key, tenantId, id)) ?? []) {
+                            current.get(requestId)!.found.user = id
+                            changed.add(requestId)
+                        }
+                    }
+                    for (const email of new Set(emails)) {
+                        for (const requestId of byEmail.get(hashErasedAddress(key, tenantId, email)) ?? []) {
+                            const { found } = current.get(requestId)!
+                            if (!found.emails.includes(email)) {
+                                found.emails.push(email)
+                                changed.add(requestId)
+                            }
+                        }
+                    }
+                },
+                () => !beforeDeadline(limit),
+            )
+            for (const [requestId, target] of current) held.set(requestId, target)
+            return {
+                plan,
+                readIndex: next === null ? reads.length : next.readIndex,
+                afterSealed:
+                    next === null || next.after === null
+                        ? null
+                        : sealReplayValue(key, afterContext(tenantId, next.readIndex), next.after),
+                done: next === null,
+                found: new Map(
+                    [...changed].map((requestId) => [
+                        requestId,
+                        sealReplayValue(
+                            key,
+                            foundContext(tenantId, requestId),
+                            JSON.stringify(current.get(requestId)!.found),
+                        ),
+                    ]),
+                ),
+            }
+        })
+    } catch (error) {
+        if (!(error instanceof ReplayProgressUnreadableError)) throw error
+        console.warn(
+            `SSSB personal data: the replay's progress in tenant ${tenantId} does not open under the erasure log's key; it starts again`,
+        )
+        await clearReplayProgress(db, tenantId)
+        return null
+    }
+    if (slice === null) {
+        // Its scan's row went with its last target meanwhile (another replay finished the tenant): the next run reads it
+        // again.
+        return null
+    }
+    if (!slice.done) return null
+    const entries = new Map<string, ErasureLogEntry>()
+    const ids = new Map<string, string>()
+    const emails = new Map<string, string>()
+    for (const [requestId, { entry, found }] of held) {
+        if (!staleIds.has(requestId)) continue
+        entries.set(requestId, entry)
+        if (found.user !== null) ids.set(entry.user, found.user)
+        for (const email of found.emails) emails.set(hashErasedAddress(key, tenantId, email), email)
+    }
+    return { key, entries, candidates: { ids, emails } }
+}
+
+/**
+ * Replays one entry of the tenant's log (the module's comment says what each case does), read and verified under `key`
+ * already (`prepareTenant`), with what the tenant's finished scan matched (`candidates`). Throws what the database or
+ * the provider throws: the entry stays stale, the tick warns, and a later tick takes it again.
  */
 async function replayEntry(
     db: DbPort,
     tenantId: string,
-    requestId: string,
+    entry: ErasureLogEntry,
     deps: ErasureReplayDeps,
     now: Date,
-    candidatesOf: (tenantId: string, key: string) => Promise<HashedCandidates> = (id, key) =>
-        hashCandidates(db, id, deps, key),
+    tenant: Pick<ReadyTenant, 'key' | 'candidates'>,
 ): Promise<ErasureReplayOutcome> {
-    const entry = await readErasureLogEntry(deps.erasureLog.storage, erasureLogObjectKey(tenantId, requestId))
-    if (!entry) return 'unreadable'
-    const key = await deps.erasureLog.key()
-    if (!entrySignedWith(key, entry)) {
-        throw new ErasureLogKeyMismatchError('SSSB erasure log: an entry was not written with this key')
-    }
-
+    const { requestId } = entry
+    const { key, candidates } = tenant
     const there = await loggedRequests(db, tenantId, [requestId], [entry.pseudonym])
     const own = there.find((row) => row.id === requestId) ?? there.find((row) => row.pseudonym === entry.pseudonym)
     if (own && CURRENT_STATES.includes(own.state)) return 'current'
-    const candidates = await candidatesOf(tenantId, key)
     let userId = candidates.ids.get(entry.user) ?? null
     const emails = [
         ...new Set(

@@ -60,6 +60,7 @@ const MIGRATIONS = [
     '0028_people_directory',
     '0031_service_key_no_audience',
     '0033_organizations_update_slug',
+    '0034_personal_data_replay_progress',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */
