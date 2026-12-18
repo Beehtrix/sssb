@@ -17875,6 +17875,7 @@ resolves, and nothing noticed until an audit list rendered the bare verb.
 - Seen red: a flat `ticket.created` in the showcase's `es` catalog, and a template literal member in the fixture's
   `AppAuditAction`, each failed their app's run; both apps and the fixture pass as they stand (their verbs are labelled
   nested). About 0.3 to 0.4 s per app for the TypeScript program.
+
 ## The starter's own tests are load-safe, and the conformance suite takes `timeoutMs` (2026-12-18, `fix/starter-load-safe-tests`)
 
 safeinsights/sssb#852. Three of the generated app's own tests failed on a loaded machine and looked like the adopter's
