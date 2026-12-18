@@ -702,7 +702,7 @@ describe('bounds (safeinsights/sssb#203)', () => {
     )
 
     test('a POST from its own origin, or with none, runs', async () => {
-        for (const headers of [{ origin: 'http://localhost:3000' }, {}]) {
+        for (const headers of [{ origin: 'http://localhost:3000' }, {}] as Record<string, string>[]) {
             const response = await call('mail/clear', {
                 method: 'POST',
                 headers: { 'content-type': 'application/json', ...headers },
