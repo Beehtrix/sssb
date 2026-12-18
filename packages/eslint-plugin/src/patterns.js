@@ -43,8 +43,8 @@ export const vendorSdkPattern = {
     ],
     message:
         "Vendor SDKs may only be imported inside an adapters directory: packages/kit/src/adapters/ for SSSB's " +
-        'ports, apps/<app>/src/adapters/real/ for a port the app owns (docs/recipes/app-owned-adapter.md). ' +
-        'Code against the port instead (see CONTRIBUTING.md).',
+        'ports, apps/<app>/src/adapters/real/ for a port the app owns. Code against the port instead ' +
+        "(SSSB's guide, topic `vendors-and-environment`).",
 }
 
 // THE SHAPES AN APP'S OWN VENDOR ENTRY MAY TAKE (`sssb.vendors`, and the vendor rules' `vendors` option): a package
@@ -75,7 +75,7 @@ export const appRealAdapterPattern = {
         "Reach the app's real adapters through its registry (apps/<app>/src/adapters/index.ts), which serves " +
         'the fake in simulated mode — a static import loads the vendor in every run mode and skips the fake. ' +
         'A real-mode-only component is the exception, reached by import() inside an !isSimulated branch the ' +
-        "way SSSB's sign-in form is (docs/recipes/app-owned-adapter.md).",
+        "way SSSB's sign-in form is (SSSB's guide, topic `vendors-and-environment`).",
 }
 // INSIDE the app's adapters directory the rule is stricter: real/ is reached only by `import()`, and the
 // registry's `await import('./real/index')` when !isSimulated is the one place that should do it. A static import
@@ -86,7 +86,7 @@ export const appRealAdapterStaticPattern = {
     message:
         "Inside apps/<app>/src/adapters, real/ is loaded only with import() — the registry's " +
         "`await import('./real/index')` when !isSimulated. A static import loads the vendor SDK in simulated " +
-        'mode too (docs/recipes/app-owned-adapter.md).',
+        "mode too (SSSB's guide, topic `vendors-and-environment`).",
 }
 // SSSB publishes a few of its own real adapters (`@sssb/kit/adapters/real/*`: the real-adapter set, the LLM client, S3 storage, the
 // real-mode forms and providers, the migrate handler). Importing one loads its vendor SDK, so outside the app's own
@@ -99,7 +99,7 @@ export const kitRealAdapterPattern = {
     message:
         "Outside the app's own real adapters (src/adapters/real/), SSSB's real adapters (@sssb/kit/adapters/real/*) " +
         'are loaded only with import(), when !isSimulated: a static import loads the vendor SDK in simulated mode ' +
-        "too. Reach SSSB's ports through its registry (@sssb/kit/adapters/index) (docs/recipes/app-owned-adapter.md).",
+        "too. Reach SSSB's ports through its registry (@sssb/kit/adapters/index) (SSSB's guide, topic `vendors-and-environment`).",
 }
 
 // Hermetic dev: next/font/google fetches from Google Fonts at build, so pnpm dev would phone home. Self-host
@@ -107,7 +107,7 @@ export const kitRealAdapterPattern = {
 export const nextFontPattern = {
     group: ['next/font/google', 'next/font/google/*'],
     message:
-        'next/font/google phones home to Google Fonts at build — banned to keep dev hermetic (CLAUDE.md); use next/font/local.',
+        "next/font/google phones home to Google Fonts at build — banned to keep dev hermetic; use next/font/local (SSSB's guide, topic `vendors-and-environment`).",
 }
 
 // THE FRAMEWORK/APP FENCE (ADR-0012), which holds inside packages/kit only. The framework IS a package, so the
@@ -205,17 +205,17 @@ const anyKey = (path, name) =>
 export const getDbSelector = {
     selector: 'MemberExpression[property.name="getDb"]',
     message:
-        "App code and SSSB's screens must not use the raw db handle — use db.withTenant() (or a @sssb/kit/db helper) so RLS tenant context is set (ADR-0004).",
+        "App code and SSSB's screens must not use the raw db handle — use db.withTenant() (or a @sssb/kit/db helper) so RLS tenant context is set (SSSB's guide, topic `data`).",
 }
 export const getDbComputedSelector = {
     selector: `MemberExpression[computed=true]${quotedKey('property', '"getDb"')}`,
     message:
-        "Reaching the raw db handle as db['getDb'] bypasses the same rule — use db.withTenant() (or a @sssb/kit/db helper) so RLS tenant context is set (ADR-0004).",
+        "Reaching the raw db handle as db['getDb'] bypasses the same rule — use db.withTenant() (or a @sssb/kit/db helper) so RLS tenant context is set (SSSB's guide, topic `data`).",
 }
 export const getDbDestructureSelector = {
     selector: `ObjectPattern > Property${anyKey('key', '"getDb"')}`,
     message:
-        'Destructuring getDb out of the db port bypasses the same rule — use db.withTenant() (or a @sssb/kit/db helper) so RLS tenant context is set (ADR-0004).',
+        "Destructuring getDb out of the db port bypasses the same rule — use db.withTenant() (or a @sssb/kit/db helper) so RLS tenant context is set (SSSB's guide, topic `data`).",
 }
 // The name as a STRING anywhere else: `Reflect.get(db, 'getDb')`, `Object.getOwnPropertyDescriptor(db,
 // 'getDb')`, a key held in a variable (`const k = 'getDb'; db[k]()`). Reaching the handle that way needs the
@@ -240,7 +240,7 @@ export const getDbStringSelector = {
         ':not(TSLiteralType > .literal)',
     message:
         "Naming getDb as a string (Reflect.get(db, 'getDb'), a key held in a variable) reaches the same raw handle — use " +
-        'db.withTenant() (or a @sssb/kit/db helper) so RLS tenant context is set (ADR-0004).',
+        "db.withTenant() (or a @sssb/kit/db helper) so RLS tenant context is set (SSSB's guide, topic `data`).",
 }
 
 // process.env, and the import form — `import { env }`, or a default or namespace import, from
@@ -255,10 +255,10 @@ export const processEnvSelector = {
         `:matches(ImportSpecifier${anyKey('imported', '"env"')}, ImportDefaultSpecifier, ImportNamespaceSpecifier))`,
     message:
         "process.env is read ONLY inside an adapters directory — packages/kit/src/adapters, or an app's own " +
-        'apps/<app>/src/adapters/real (CLAUDE.md) — deployment/service params come from the app ' +
-        "config/params.ts, run mode from @sssb/kit/adapters (isSimulated/isDemoMode). SSSB's own two secret readers " +
-        "in packages/kit are exempted by file in SSSB's eslint.config.mjs. A workspace package of your own reads none: the " +
-        'app hands it the value.',
+        'apps/<app>/src/adapters/real — deployment/service params come from the app config/params.ts, run mode ' +
+        "from @sssb/kit/adapters (isSimulated/isDemoMode). SSSB's own two secret readers in packages/kit are " +
+        "exempted by file in SSSB's eslint.config.mjs. A workspace package of your own reads none: the app hands it " +
+        "the value (SSSB's guide, topic `vendors-and-environment`).",
 }
 // An app's real adapter may read its OWN configuration from process.env, but never the run mode. That is SSSB's:
 // `appMode`/`isSimulated`/`isDemoMode` from @sssb/kit/adapters/index, whose import also runs the fail-closed
@@ -271,7 +271,7 @@ const RUN_MODE_ENV = '/^(APP_MODE|DEMO_MODE|E2E_BUILD)$/'
 const runModeEnvMessage =
     "Run mode is SSSB's — import isSimulated/isDemoMode/appMode from @sssb/kit/adapters/index. An app adapter " +
     "that reads APP_MODE, DEMO_MODE or E2E_BUILD itself can disagree with SSSB's registry and skips its " +
-    'fail-closed production guard (docs/recipes/app-owned-adapter.md).'
+    "fail-closed production guard (SSSB's guide, topic `vendors-and-environment`)."
 export const runModeEnvSelector = {
     selector:
         `MemberExpression[object.object.name="process"]${anyKey('object.property', '"env"')}` +
@@ -297,7 +297,7 @@ export const appRealAdapterDynamicSelector = {
     message:
         "Only the app's registry (apps/<app>/src/adapters/index.ts) loads real/, with import() when " +
         '!isSimulated. Anywhere else in the adapters directory it would load the vendor SDK without asking the ' +
-        'run mode (docs/recipes/app-owned-adapter.md).',
+        "run mode (SSSB's guide, topic `vendors-and-environment`).",
 }
 // i18n (ADR-0008): these attributes carry user-visible copy, which jsx-no-literals can't see (ignoreProps:true).
 // Route them through next-intl (a t() call), never a string literal. Stories are carved out (they render
@@ -305,7 +305,7 @@ export const appRealAdapterDynamicSelector = {
 export const a11yLiteralSelector = {
     selector: "JSXAttribute[name.name=/^(aria-label|placeholder|title|alt)$/][value.type='Literal']",
     message:
-        'aria-label/placeholder/title/alt carry user-visible copy — route them through next-intl (t()), never a string literal (ADR-0008).',
+        "aria-label/placeholder/title/alt carry user-visible copy — route them through next-intl (t()), never a string literal (SSSB's guide, topic `ui`).",
 }
 
 // The visitor's origin and address (safeinsights/sssb#131, #132), read only through @sssb/kit/adapters/edge-headers
@@ -336,7 +336,8 @@ export const visitorHeaderSelector = {
     message:
         "Read the visitor's address with clientAddress(request), and their origin with publicOrigin(request), from " +
         '@sssb/kit/adapters/edge-headers, never from a forwarded header: behind CloudFront the first X-Forwarded-For ' +
-        "entry, X-Real-IP and CF-Connecting-IP hold what the visitor wrote, and Host is the server's own.",
+        "entry, X-Real-IP and CF-Connecting-IP hold what the visitor wrote, and Host is the server's own " +
+        "(SSSB's guide, topic `vendors-and-environment`).",
 }
 /**
  * The file Next runs as the app's proxy, where a same-origin redirect or rewrite is relativized: `proxy.*` or
@@ -347,7 +348,7 @@ export const PROXY_FILE = /(^|[\\/])src[\\/](proxy|middleware)\.[cm]?[jt]sx?$/
 export const REQUEST_ORIGIN_MESSAGE =
     'Build an absolute URL on publicOrigin(request) from @sssb/kit/adapters/edge-headers: behind SssbApp, the ' +
     "request's own URL names the server's bind address and port, not the app's. Its path and " +
-    'search parameters are right as they are.'
+    "search parameters are right as they are (SSSB's guide, topic `vendors-and-environment`)."
 
 // Every pattern frozen, its lists included: the rules read them when they run, and an app's config is code that could
 // reach this module by its file path.

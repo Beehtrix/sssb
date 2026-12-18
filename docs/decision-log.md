@@ -18124,6 +18124,50 @@ conformance suite's RLS proof check at a fixed 30 s.
 - **The tick test wakes the simulated database in `beforeAll`**, so the tick's wake is warm and its deadline is the
   tick's own; the unreachable-database test keeps its own rejecting `ready`.
 
+## The secret scan reads files marked `-diff` and a merge commit's own changes (2026-12-18, `fix/secret-scan-blind-spots`)
+
+safeinsights/sssb#902, from the security review of #827's branch: the `secret-scan` job (SSSB's and every generated
+workspace's) could pass a real secret with "no leaks found" and no change to `.gitleaks.toml`. Each blind spot was
+reproduced with gitleaks 8.30.1 in a scratch repository.
+
+- **`-diff` and `binary` attributes, renames, and merge commits: closed in the scan itself.** gitleaks reads
+  `git log -p -U0 <log-opts>`, which shows a file `.gitattributes` marks `-diff` as "Binary files differ", a rename as
+  no content, and no diff for a merge commit. Both steps now pass `--log-opts="--text --no-textconv --no-ext-diff
+--no-renames --diff-merges=first-parent ${range:?}"`, one gitleaks run. `--text` shows every file's lines;
+  `--no-textconv` and `--no-ext-diff` keep a diff driver from standing in for them, though a pull request cannot
+  configure one (the drivers live in `.git/config`). `--no-renames` shows a rename as a delete and an add, so a value
+  committed in a path gitleaks skips (a lockfile) and renamed into source is read; the Fable review found that route.
+  `--diff-merges=first-parent` shows each merge against its first parent: a resolution's own lines, an octopus's, and a
+  file git's merge moved out of a skipped path by a directory rename, which the same review found an empty
+  `--diff-merges=remerge` hid. The first version of this branch used `remerge`, which shows only what a merge changed
+  beyond git's own merge of its parents: it skips octopus merges (the Opus review's finding) and misses whatever the
+  automatic merge itself put in the tree. First-parent also reads, again, what the merged branch brought: SSSB's whole history (3,888 commits) passes the new
+  line in about 24 s, reading 145 MB, against about 18 s and 36 MB with `remerge` in its place, and it needs no particular git. Rejected: `-m` and `--diff-merges=separate` (each merge read against every parent, twice the reading);
+  `--cc` (missed a secret added in a resolution); failing the step on an octopus merge (a workspace with one in its
+  history could never pass the push scan again); a `gitleaks dir` pass over the tree (it reads only what survives to the
+  last commit, and the untracked binary). `--text` reads a large binary slowly (the review measured minutes for a 15 MB
+  executable on a loaded machine), so the job gets `timeout-minutes: 30`. `tests/tooling/secret-scan-range.test.ts`
+  runs the workflow's own line over a repository with all five routes, and a value a merged branch committed and deleted (which a scan of the first-parent chain alone would miss), against real gitleaks where the pinned version is on the PATH, and the line without the options, which finds none of the five. CI's unit jobs have no gitleaks, so there the
+  case skips and the line's exact text is what is pinned (as for #817's probe cases); `create-generate.test.ts` holds
+  the generated step's line to SSSB's.
+- **The default path allowlist: written down as a limit, not closed.** `useDefault = true` brings gitleaks' own
+  allowlist of paths, which the shape `sssb check-gitleaks` holds the config to cannot remove. In the history scan,
+  measured: `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `poetry.lock`, `node_modules/`, `.pdf`,
+  `.svg`, `.png` and `.woff2` files go unread, while `.env`, `dist/`, `vendor/`, `*.min.js`, `.jar` and the Cargo,
+  Gemfile and composer lockfiles are read. Several of its patterns are unanchored, so source files match too: the Fable
+  review's token went unread in `src/node_modules/cfg/index.ts`, `src/gitleaks.toml.ts`, `src/keys.v2`, `src/seed.bin`
+  and `src/x.gem`. Also not read, before this branch or after: a UTF-16 file (`--text` shows NULs between its
+  characters, which no rule matches), a gzip file, and a value in a file name, commit message or author. Those are on
+  safeinsights/sssb#902 with what was measured. Turning it off means a config that does not extend the defaults, which is
+  every rule copied and kept in step by hand. pnpm and npm write no registry credentials into their lockfiles, so the
+  case that matters most (a token in a tarball URL) needs a hand-edited lockfile. `docs/adopting-reference.md` lists the
+  paths.
+- **The range script stays a file.** `.github/scripts/secret-scan-range.sh` can be changed by a pull request, but so can
+  the workflow that runs it: a `pull_request` run takes both from the pull request's head. Inlining it in the workflow
+  moves the same edit one file over and closes nothing, and a hash check in `sssb check-gitleaks` would be defeated by
+  editing the step that runs the check. What guards both is review of `.github/`, which `CODEOWNERS` can require; the
+  adopter reference says so.
+
 ## The team-schedule reconcile skips a pair its own row already holds (2026-12-18, `fix/team-schedule-race`)
 
 A follow-up to "A recurring app job is declared for every team, and the tick keeps its schedules". Review round 2 gave a
@@ -18216,3 +18260,42 @@ wanted a notice "in the app" copied about 60 lines from the showcase, rewriting 
   (`tests/tooling/remove-items.test.ts`).
 - **Changesets:** two, one per section. The handlers and the hook are Kind `seam` (an `exports` addition), Action
   `optional`; the starter's bell is Kind `scaffold`, Action `optional`, with the three steps an existing app takes.
+
+## What an app's agent reads cites SSSB's guide, never what a workspace lacks (2026-12-18, `fix/starter-adr-citations`)
+
+safeinsights/sssb#861: an adoption probe found the generated app citing ADRs 38 times and an "ADR-0002 spike", and the
+fence messages ending in "(ADR-0004)" and the like. A workspace has no ADRs and no spikes, so an agent following
+either got nowhere.
+
+- **The pointer is the guide's topic or core section**, written ``(SSSB's guide, topic `data`)`` or
+  `(SSSB's guide, "The seam")`. Every workspace carries the guide: the core in `.claude/sssb-guide.md`, which its
+  `CLAUDE.md` imports and an agent therefore always has, and whose table names the topic files in
+  `.claude/sssb-guide/`. A file path would be wrong in this repository, where the guide is `@sssb/kit`'s source, and a
+  topic's name is the same in both.
+- **A citation was dropped, not replaced, where it said nothing the comment did not**: "the seam side of
+  `@sssb/kit/…`, ADR-0012" already names a module that resolves. Where it carried a rule (tenant isolation, a
+  router-agnostic screen, the theme, personal data), it names the topic that holds that rule.
+- **The messages went further than ADRs**: they also cited SSSB's `CLAUDE.md`, `CONTRIBUTING.md` and
+  `docs/recipes/app-owned-adapter.md`, none of which a workspace has, and all of them now cite the guide's
+  `vendors-and-environment` topic. The pointer ends each message, `sssb/no-unfenced-import`'s six included. `sssb/no-jsx-literals`, which repeats
+  eslint-plugin-react's message, extends it with the fix and its topic.
+- **Held by three tests, each seen red with one citation put back**. `tests/lint/messages-cite-the-guide.test.ts` lints the
+  fence probes `sssb check-fences` runs through an app's config. It fails a finding that cites an ADR, a spike, SSSB's
+  `CLAUDE.md`, its `CONTRIBUTING.md` or a doc under its `docs/`, and one whose guide pointer is missing, is not at its end, or names a topic or
+  section the guide lacks. It lints at the starter's own path, since `sssb/no-unfenced-import` fires only in a real
+  app, fails a probe whose rules did not all fire, and also reads every message of every rule the app and package
+  presets turn on, which covers what no probe provokes, and every message `patterns.js` exports but the framework
+  fence's. `remove-items.test.ts` fails a citation among the lines its
+  patches add to an app (a first regeneration had written one back). `create-generate.test.ts` fails any file of a generated workspace that cites an ADR or a
+  spike, which also caught three cutover rows (`packages/kit/src/cutover/rows.json`).
+- **Beyond the lint messages, the other output an app's agent reads** cited ADRs too: `sssb doctor`, `sssb pin`,
+  `sssb guide` and the kit resolver's error, the authorization check's hint (`NON_SESSION_HINT`) and a gate's reason,
+  the RLS coverage check's reason, and the server's warning when storage is `none`. Each cites the guide's topic, or
+  nothing where the sentence stands on its own. A review's sweep of the shipped packages found more of the same class
+  left: `sssb remove-items`' refusal names a doc under SSSB's `docs/`, two of the kit's READMEs, three packages'
+  `description` fields and two comments cite SSSB-only documents. They are filed as safeinsights/sssb#915.
+- **Left as they were:** the messages of fences that hold only in SSSB's own packages (the framework fence, the kit's
+  edge), whose readers have the ADRs, and SSSB's code comments.
+- `sssb remove-items`' patches were regenerated as their header says: `sssb remove-items` was run on copies of the
+  starter before the edit, the same edits were replayed on both trees, and the patches were rebuilt from them. Run on
+  the unedited trees, the same steps reproduced both patches byte for byte.

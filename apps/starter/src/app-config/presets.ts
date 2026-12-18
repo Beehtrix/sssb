@@ -1,6 +1,6 @@
 /**
  * The APP's demo presets (@sssb/kit/core/presets.ts) — the seam side of the Snapshots tab's "Start from a
- * preset" list (ADR-0012). EMPTY REGISTRATION: no presets, so the tab shows no presets section, and a
+ * preset" list. EMPTY REGISTRATION: no presets, so the tab shows no presets section, and a
  * tour can still start from `'reset'`, the one world start every host has. To add one, put it in its own
  * file under `./presets/` and list it here — `/sssb:new-preset` walks through it.
  *

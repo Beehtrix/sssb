@@ -967,7 +967,7 @@ function dedupeAdvice(root, inRepo) {
         status: 'advice',
         title:
             'pnpm-workspace.yaml does not set `dedupePeerDependents: false`: without it, a package that takes @sssb/kit ' +
-            "and links no seam silently shares another app's instance and seam (ADR-0014 part 5). Set it, then reinstall " +
+            "and links no seam silently shares another app's instance and seam. Set it, then reinstall " +
             'from a fresh lockfile, since a lockfile resolved before it keeps the merged layout' +
             (inRepo ? ' (in-repo mode: the seam goes through aliases here, so this is advice for an adopter)' : ''),
     }

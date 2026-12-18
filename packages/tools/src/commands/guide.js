@@ -106,7 +106,7 @@ export async function run(args) {
     } catch (error) {
         throw new UsageError(
             `sssb guide: the @sssb/kit ${version} this app installs ships no app guide (\`@sssb/kit/guide.md\`); ` +
-                `it arrives with ADR-0014's P7 (${error instanceof Error ? error.message : String(error)})`,
+                `upgrade @sssb/kit to a release that ships it (${error instanceof Error ? error.message : String(error)})`,
         )
     }
     const body = readFileSync(guide)
