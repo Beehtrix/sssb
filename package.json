@@ -140,7 +140,8 @@
                 "docs/decision-log.md",
                 "docs/releases/",
                 ".claude/future-tasks/resolved/",
-                ".claude/worktrees/"
+                ".claude/worktrees/",
+                "docs/adoption-probes/"
             ],
             "referenceApps": [
                 "showcase",
