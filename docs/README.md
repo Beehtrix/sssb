@@ -79,6 +79,8 @@ By task. The list under Doctrine is by document.
   most useful file in the repo when something behaves strangely
 - [releases/](releases/) — one file per release, `v<version>.md`, written by `release.yml`'s `plan` job from the release's
   changesets (`.changeset/README.md`, "Release notes")
+- [adoption-probes/](adoption-probes/) — one tally per `/adoption-probe` run, `<date>.md`: what adopting that commit
+  cost a coding agent, beside the previous run's numbers
 
 The records name branches, dates and slices from SSSB's own construction. That is what makes them
 worth keeping — a lesson without its circumstances is a slogan — but it also means they describe a repo
