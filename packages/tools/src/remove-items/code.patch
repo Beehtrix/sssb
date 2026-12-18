@@ -892,12 +892,12 @@ index d859cdf2..dad4e924 100644
      await page.getByTestId('simulator-pill').click()
 diff --git a/tests/e2e/items.spec.ts b/tests/e2e/items.spec.ts
 deleted file mode 100644
-index c2e906b3..00000000
+index d1b20a7c..00000000
 --- a/tests/e2e/items.spec.ts
 +++ /dev/null
-@@ -1,103 +0,0 @@
+@@ -1,102 +0,0 @@
 -import { expect, test, type Page } from '@playwright/test'
--import { openUserMenu } from '../page-frame'
+-import { clickUserMenuItem } from '../page-frame'
 -
 -/**
 - * The claim this app exists to prove: an item written in one tenant is invisible from the other, through the
@@ -914,8 +914,7 @@ index c2e906b3..00000000
 -}
 -
 -async function signOut(page: Page) {
--    await openUserMenu(page)
--    await page.getByTestId('menu-signout').click()
+-    await clickUserMenuItem(page, 'menu-signout')
 -    await page.waitForURL(/\/en\/?$/)
 -}
 -
