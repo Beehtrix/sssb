@@ -48,9 +48,12 @@ export function resolveLocaleSet(locales: unknown, defaultLocale: unknown): Loca
     return { locales: [...set] as unknown as LocaleSet['locales'], defaultLocale: chosen as Locale }
 }
 
-// Read through the namespace, as the jobs seam's `jobNotify` is, so an identity seam without the exports still builds.
-const seam = identitySeam as Record<string, unknown>
-const active = resolveLocaleSet(seam['locales'], seam['defaultLocale'])
+// Looked up rather than imported by name, so an identity seam without the exports still builds, and asked with `in`
+// first, as the theme's exports are (`seam-theme-tokens.ts`): a test's mock of the seam throws on reading a key it does
+// not return.
+const seamExport = (name: string): unknown =>
+    name in identitySeam ? (identitySeam as Record<string, unknown>)[name] : undefined
+const active = resolveLocaleSet(seamExport('locales'), seamExport('defaultLocale'))
 
 /** The locales the app serves, in its order: what routing accepts, a person may choose, and the checks hold to copy. */
 export const LOCALES: LocaleSet['locales'] = active.locales

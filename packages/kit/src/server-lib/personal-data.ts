@@ -3,7 +3,7 @@ import type { Transaction } from 'kysely'
 import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { personalData } from '@sssb/app-config/personal-data'
 import type { Credential } from '../core/abilities'
-import { DEFAULT_LOCALE, type Locale } from '../core/locale'
+import { DEFAULT_LOCALE, isLocale, type Locale } from '../core/locale'
 import {
     type AnyAppPersonalData,
     type PersonalDataHookContext,
@@ -66,6 +66,9 @@ import {
 // loads without the server's adapter registry, which `./notify` reaches (through `./defer`) and which refuses to load
 // outside a server: the conformance suite's `personal-data` check runs the service in every app's unit tests.
 import type { NotifyDeps } from './notify'
+
+/** A person's locale if the app serves it, else the default: a resolver may answer one the app has no catalog for. */
+const servedLocale = (locale: Locale | undefined): Locale => (isLocale(locale) ? locale : DEFAULT_LOCALE)
 
 /**
  * The personal-data request service (safeinsights/sssb#101, ADR-0016): opening, approving, pausing, resuming and
@@ -2341,7 +2344,8 @@ async function tellExportReady(
     const orgId = await db.withTenant(tenantId, (trx) => requestOrg(trx, tenantId, request.id, EXPORT_VERB.requested))
     let actionUrl: string | undefined
     try {
-        if (deps.publicOrigin) actionUrl = new URL(personalDataPagePath(person.locale), deps.publicOrigin()).toString()
+        if (deps.publicOrigin)
+            actionUrl = new URL(personalDataPagePath(servedLocale(person.locale)), deps.publicOrigin()).toString()
     } catch {
         // No origin to build a link on (no PUBLIC_ORIGIN outside a request): the email says where to look.
     }
@@ -2779,7 +2783,7 @@ async function runExportRequest(
         step = 'export.build'
         const max = exportMaxBytesOf(deps)
         const notifyDeps = await notifyDepsOf(deps)
-        const locale = notifyDeps?.resolveLocale?.(userId) ?? DEFAULT_LOCALE
+        const locale = servedLocale(notifyDeps?.resolveLocale?.(userId))
         const bytes = await buildArchive({
             locale,
             account: { name: account.name, emails },

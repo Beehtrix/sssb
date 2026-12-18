@@ -54,6 +54,15 @@ describe('LOCALES and DEFAULT_LOCALE', () => {
         expect(one.isLocale('en')).toBe(false)
     })
 
+    it("are SSSB's defaults under a test's mock of the seam that names neither export", async () => {
+        vi.resetModules()
+        // Vitest's mock throws on reading a key its factory did not return, so the module must ask before it reads.
+        vi.doMock('@sssb/app-config/identity', () => ({ APP_SLUG: 'mocked' }))
+        const mocked = await import('./locale')
+        expect(mocked.LOCALES).toEqual([...SUPPORTED_LOCALES])
+        expect(mocked.DEFAULT_LOCALE).toBe(SUPPORTED_LOCALES[0])
+    })
+
     it('make a module that reads them fail to load when the registration breaks an invariant', async () => {
         await expect(withSeam({ locales: ['en'], defaultLocale: 'es' })).rejects.toThrow(/SSSB locales/)
     })

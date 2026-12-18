@@ -22,7 +22,7 @@ function Root() {
     return (
         <NextIntlClientProvider
             locale={locale}
-            messages={MESSAGES[locale]}
+            messages={MESSAGES[locale] ?? MESSAGES[DEFAULT_LOCALE]}
             {...(TIME_ZONE ? { timeZone: TIME_ZONE } : {})}
         >
             <DisplayTimeZoneProvider timeZone={TIME_ZONE}>
