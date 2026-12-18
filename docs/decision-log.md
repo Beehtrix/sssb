@@ -17038,3 +17038,24 @@ slug two tenants held named no row, so that team had no members, no standing for
 - **The provider's own limit stays:** only one of two twin rows can be bound, since a provider organization stands for
   at most one row (0026's unique `provider_org_id`) and the provider holds one organization per slug. The other
   tenant's team is unbound and has no members, which the proof shows (`intake-twin-slug.test.ts`). No database change.
+
+## One every-tenant query, and a cross-tenant org lookup by slug (2026-12-17, `fix/multi-tenant-slugs`)
+
+safeinsights/sssb#120.
+
+- **`allTenantIds` (`@sssb/kit/db/tenant-lookup`) is the one every-tenant query.** It moved from
+  `packages/kit/src/db/personal-data-replay.ts`, where the erasure log's replay already used it, and replaced the inline
+  `selectFrom('tenants')` in the scheduled tick's drains (jobs, schedules, webhook deliveries, personal-data requests)
+  and both job runners' sweeps: seven copies, not the issue's two. It reads in id order, which the drains did not ask
+  for and do not mind (they rotate or shuffle), and calls `db.ready()` first, which the runners' sweeps did not; a
+  failure there is still caught as "could not list tenants".
+- **`orgsForSlugInEveryTenant` (`@sssb/kit/db/org-lookup`) is the real-mode cross-tenant org lookup.** It returns each
+  org holding the slug, in every tenant, as an `OrgIdentity` with its tenant's slug, for a caller with no tenant yet (a
+  service caller whose credential names a team by slug). Its doc comment says why a caller with no tenant may call it:
+  the `organizations` and `tenants` tables are readable across tenants, it returns only what names a team, and it
+  grants nothing. A slug two tenants hold is two rows, and the caller chooses by what its credential proves.
+    - Rejected: un-gating `listOrgsForWorld`. It lists every team of every tenant, which a caller that knows the slug
+      does not need, and its three callers are simulated-only screens.
+- **Checked against safeinsights/sssb#108:** a personal token carrying its tenant's slug needs neither function: it is
+  looked up in that tenant (`tenantIdForSlug`, then `orgIdentityForSlug`). The lookup is for a signed service caller
+  whose key names no tenant.
