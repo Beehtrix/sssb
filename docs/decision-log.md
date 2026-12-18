@@ -17524,6 +17524,7 @@ safeinsights/sssb#130: both recipes predated app-owned ports and placed port, fa
 - **Not done:** neither recipe was built; they stay plans, checked by the doc-path gate. Whether the
   `@/adapters`-inside-a-hook pattern keeps a static demo under its size budget is unmeasured (the single-file build
   inlines dynamic imports): safeinsights/sssb#884; safeinsights/sssb#885 asks the same of Next's client graph.
+
 ## The people directory's rule on a server-only seam (2026-12-18, `fix/people-directory-server-rule`)
 
 safeinsights/sssb#558: under a fixed org source, admins a deployment configures were recorded in the people directory
