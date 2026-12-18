@@ -188,9 +188,3 @@ export async function loggedRequests(
         subjectUserId: row.subject_user_id,
     }))
 }
-
-/** Every tenant's id, from the tenant-less `tenants` infra table. */
-export async function allTenantIds(db: DbPort): Promise<{ id: string }[]> {
-    await db.ready()
-    return db.getDb().selectFrom('tenants').select('id').orderBy('id', 'asc').execute()
-}

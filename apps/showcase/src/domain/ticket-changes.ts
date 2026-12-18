@@ -68,7 +68,7 @@ export async function applyTicketChanges(
     // (excludeUserId), and unassigning notifies nobody either. After-commit, like every emission.
     if (reassigned && ticket.assigneeUserId) {
         await notifyMember(await makeNotifyDeps(), {
-            members: await auth.listMembers(orgSlug),
+            members: await auth.listMembers(orgSlug, { tenantId }),
             tenantId,
             orgId,
             recipientUserId: ticket.assigneeUserId,

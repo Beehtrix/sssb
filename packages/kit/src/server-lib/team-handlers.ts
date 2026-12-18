@@ -92,7 +92,9 @@ function roleOf(body: Record<string, unknown>): Role | null {
  * the team's to remove or change, and the list is what the screen shows. The configured port checks the binding.
  */
 async function activeMember(scope: TeamScope, id: string): Promise<Membership> {
-    const member = (await auth.listMembers(scope.orgSlug)).find((m) => m.status === 'active' && m.id === id)
+    const member = (await auth.listMembers(scope.orgSlug, { tenantId: scope.tenantId })).find(
+        (m) => m.status === 'active' && m.id === id,
+    )
     if (!member) throw new NotFoundError()
     return member
 }
@@ -133,7 +135,7 @@ export async function inviteToTeamPOST(request: Request): Promise<Response> {
             return Response.json({ error: 'invalid email' }, { status: 400 })
         }
         // One row per address: a second invitation, or one to a member, would make two people of one inbox.
-        const members = await auth.listMembers(scope.orgSlug)
+        const members = await auth.listMembers(scope.orgSlug, { tenantId: scope.tenantId })
         if (members.some((member) => member.email.toLowerCase() === email.toLowerCase())) {
             return Response.json({ error: 'duplicate' }, { status: 409 })
         }
@@ -167,7 +169,9 @@ export async function revokeInviteDELETE(request: Request, context: IdParams): P
         const id = await idParam(context)
         const scope = await activeTeam(user)
         authorize(user, scope.orgId, 'manage', { type: 'Membership', orgId: scope.orgId })
-        const invite = (await auth.listMembers(scope.orgSlug)).find((m) => m.status === 'invited' && m.id === id)
+        const invite = (await auth.listMembers(scope.orgSlug, { tenantId: scope.tenantId })).find(
+            (m) => m.status === 'invited' && m.id === id,
+        )
         if (!invite) throw new NotFoundError()
         try {
             authorize(user, scope.orgId, 'delete', {

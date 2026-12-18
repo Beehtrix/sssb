@@ -54,7 +54,7 @@ describe('the dashboard (safeinsights/sssb#259)', () => {
             { id: 'user-dana', name: 'Dana Okoye' },
             { id: 'user-ivo', name: 'ivo@example.test' },
         ])
-        expect(h.listMembers).toHaveBeenCalledWith('frontline')
+        expect(h.listMembers).toHaveBeenCalledWith('frontline', { tenantSlug: 'northwind' })
     })
 
     test('sends a person placed in the org without standing (the role none) to their profile, never reading the members', async () => {

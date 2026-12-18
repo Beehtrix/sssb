@@ -74,7 +74,7 @@ describe("a job's end", () => {
     test('reaches the person who submitted it when the org has no admin to tell', async () => {
         const port = auth([], STANDING)
         expect(await endJob(port, 'user-rae')).toEqual(['user-rae'])
-        expect(port.getMember).toHaveBeenCalledWith('depot', 'user-rae')
+        expect(port.getMember).toHaveBeenCalledWith('depot', 'user-rae', { tenantId: expect.any(String) })
     })
 
     test('an admin who is only invited, or a member who is not an admin, is no admin to tell', async () => {

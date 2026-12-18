@@ -129,7 +129,7 @@ export function abilityActorFromUser(user: AuthUser, activeOrgId: string): Abili
  * person who has been removed or demoted is judged by what they are now.
  *
  * `org` must be ONE organizations row's id and slug (`OrgIdentity`): the standing is read by slug, the way
- * the auth port names orgs, and applied to the id every sameOrg check compares. Get it from
+ * the auth port names orgs, in the row's tenant, and applied to the id every sameOrg check compares. Get it from
  * `orgIdentityForSlug` (@sssb/kit/db/org-lookup), or from the inbound context's `ctx.org`, never by pairing
  * two values, and never from the request.
  *
@@ -154,7 +154,14 @@ export async function abilityActorFromCredential(
     // would not be stopped by the type.
     const kind: string = input.credential.kind
     if (kind === 'session') throw new Error('abilityActorFromCredential: a session is not a credential this builds')
-    const standing = await auth.getMember(input.org.slug, input.userId)
+    // Read in the org's own tenant (safeinsights/sssb#802), where another tenant holds the slug too. An identity a test
+    // cast from a bare `{ id, slug }` names none, and is read by slug alone.
+    const tenantId: unknown = input.org.tenantId
+    const standing = await auth.getMember(
+        input.org.slug,
+        input.userId,
+        typeof tenantId === 'string' && tenantId !== '' ? { tenantId } : undefined,
+    )
     if (!standing) return null
     return {
         kind: 'person',

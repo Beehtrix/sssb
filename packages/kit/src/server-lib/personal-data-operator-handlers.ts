@@ -105,7 +105,7 @@ export async function heldNoticeGET(request: Request, context: RequestParams): P
         }
         // The ability knows the admin manages the active team, not that the person belongs to it: the team's own member
         // list does. An operator needs no membership, and is shown the address the request holds.
-        const members = await auth.listMembers(user.orgSlug)
+        const members = await auth.listMembers(user.orgSlug, { tenantSlug: user.tenantSlug })
         const member = members.find((m) => m.status === 'active' && m.id === found.subjectUserId)
         const operator = canInActiveOrg(user, 'approve', 'PersonalDataRequest')
         if (!member && !operator) throw new NotFoundError()
