@@ -36,6 +36,7 @@ const options = { locale: 'en', sleep, navigate }
 beforeEach(() => {
     waits.length = 0
     navigate.mockReset()
+    window.sessionStorage.clear()
     window.history.pushState({}, '', '/en/dashboard?tab=items')
 })
 
@@ -89,6 +90,47 @@ describe('a 503 database-unavailable', () => {
         const response = await kitFetch('/api/items', undefined, options)
         expect(await response.json()).toEqual({ error: 'database-unavailable', reason: 'resuming' })
     })
+    test('a Retry-After of 0 still waits a second, and the cap still ends it', async () => {
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => unavailable('0')),
+        )
+        const response = await kitFetch('/api/items', undefined, { ...options, maxWaitMs: 5_000 })
+        expect(response.status).toBe(503)
+        expect(waits).toEqual([1_000, 1_000, 1_000, 1_000, 1_000])
+    })
+
+    test('the cap counts the time the requests take too, not only the waits', async () => {
+        let clock = 0
+        const fetchMock = vi.fn(async () => {
+            // A connection to a resuming database that hangs before it is refused.
+            clock += 30_000
+            return unavailable('1')
+        })
+        vi.stubGlobal('fetch', fetchMock)
+        const response = await kitFetch('/api/items', undefined, { ...options, now: () => clock })
+        expect(response.status).toBe(503)
+        expect(fetchMock).toHaveBeenCalledTimes(3)
+    })
+
+    test('a HEAD, whose answer has no body, is asked again on the status and Retry-After', async () => {
+        const fetchMock = answering(
+            new Response(null, { status: 503, headers: { 'retry-after': '2' } }),
+            new Response(null, { status: 200 }),
+        )
+        expect((await kitFetch('/api/items', { method: 'HEAD' }, options)).status).toBe(200)
+        expect(fetchMock).toHaveBeenCalledTimes(2)
+    })
+
+    test('an abort ends the wait at once, with the abort', async () => {
+        const fetchMock = answering(unavailable('30'), json(200, {}))
+        const controller = new AbortController()
+        const done = kitFetch('/api/items', { signal: controller.signal }, { locale: 'en', navigate })
+        await vi.waitFor(() => expect(fetchMock).toHaveBeenCalledTimes(1))
+        controller.abort()
+        await expect(done).rejects.toThrow()
+        expect(fetchMock).toHaveBeenCalledTimes(1)
+    })
 })
 
 describe('a 401', () => {
@@ -109,6 +151,22 @@ describe('a 401', () => {
         answering(new Response('nope', { status: 401 }))
         await kitFetch('/api/items', undefined, options)
         expect(navigate).toHaveBeenCalledWith('/en/signin?returnTo=%2Fen%2Fdashboard%3Ftab%3Ditems')
+    })
+
+    test('a second 401 within 30 seconds sends nobody to the same place again: sign-in sent them straight back', async () => {
+        let clock = 1_000_000
+        answering(
+            json(401, { error: 'unauthorized' }),
+            json(401, { error: 'unauthorized' }),
+            json(401, { error: 'unauthorized' }),
+        )
+        await kitFetch('/api/items', undefined, { ...options, now: () => clock })
+        clock += 10_000
+        await kitFetch('/api/items', undefined, { ...options, now: () => clock })
+        expect(navigate).toHaveBeenCalledTimes(1)
+        clock += 31_000
+        await kitFetch('/api/items', undefined, { ...options, now: () => clock })
+        expect(navigate).toHaveBeenCalledTimes(2)
     })
 
     test('from the security or sign-in page itself, nothing is sent anywhere', async () => {
@@ -157,6 +215,38 @@ describe('WakingNotice', () => {
         expect((await done).status).toBe(200)
         await act(async () => undefined)
         expect(notice()).toBeNull()
+        unmount()
+    })
+
+    test('goes when the request fails while it shows, and is one notice for two waiting requests', async () => {
+        vi.useFakeTimers()
+        const { container, unmount } = await mountNotice()
+        const timerSleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms))
+        let calls = 0
+        vi.stubGlobal(
+            'fetch',
+            vi.fn(async () => {
+                calls++
+                // The first request's third try fails outright (the network); the second's third is answered.
+                if (calls === 5) throw new TypeError('network')
+                return calls >= 8 ? json(200, {}) : unavailable('2')
+            }),
+        )
+        const notices = () => container.querySelectorAll('[data-testid="waking-notice"]').length
+        const first = kitFetch('/api/items', undefined, { locale: 'en', sleep: timerSleep, navigate }).catch(
+            (error: unknown) => error,
+        )
+        const second = kitFetch('/api/personal-data', undefined, { locale: 'en', sleep: timerSleep, navigate })
+        await act(async () => vi.advanceTimersByTimeAsync(3_100))
+        expect(notices()).toBe(1)
+        await act(async () => vi.advanceTimersByTimeAsync(1_000))
+        expect(await first).toBeInstanceOf(TypeError)
+        // The second still waits: the notice stays for it.
+        expect(notices()).toBe(1)
+        await act(async () => vi.advanceTimersByTimeAsync(4_000))
+        expect((await second).status).toBe(200)
+        await act(async () => undefined)
+        expect(notices()).toBe(0)
         unmount()
     })
 

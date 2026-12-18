@@ -17,12 +17,14 @@ function withAdded(page: Item[], added: Item[]): Item[] {
 
 /** One page of items; no cursor is the first page. Null when the request failed, so a flaky network is a page that does not grow, not an unhandled rejection. */
 async function fetchItemsPage(
-    fetchJson: (input: string) => Promise<Response>,
+    fetchJson: (input: string, init?: RequestInit) => Promise<Response>,
     after: string | null,
+    signal?: AbortSignal,
 ): Promise<{ items: Item[]; nextCursor: string | null } | null> {
     try {
         const response = await fetchJson(
             after === null ? '/api/items' : `/api/items?cursor=${encodeURIComponent(after)}`,
+            { signal },
         )
         return response.ok ? ((await response.json()) as { items: Item[]; nextCursor: string | null }) : null
     } catch {
@@ -42,11 +44,14 @@ export function DashboardGlue({ user, canCreateItem }: { user: DashboardUser; ca
     useEffect(() => {
         // Sets state only once the response lands — the legitimate "sync with an external system"
         // case, so the react-hooks set-state-in-effect rule does not fire here.
-        void fetchItemsPage(fetchJson, null).then((page) => {
+        // Aborted when the page goes, so a read still waiting on a waking database stops with it.
+        const left = new AbortController()
+        void fetchItemsPage(fetchJson, null, left.signal).then((page) => {
             if (!page) return
             setItems(withAdded(page.items, added.current))
             setCursor(page.nextCursor)
         })
+        return () => left.abort()
     }, [fetchJson])
 
     /** "Show older items" APPENDS the next page, so what the reader has scrolled past stays put. */

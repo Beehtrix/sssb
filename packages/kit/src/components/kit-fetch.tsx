@@ -23,12 +23,17 @@ import { useCallback, useSyncExternalStore } from 'react'
  */
 
 /** How long, in all, a request waits for a database that is waking: an Aurora resume after a long pause can take 30 s or more. */
-export const KIT_FETCH_MAX_WAIT_MS = 70_000
+const KIT_FETCH_MAX_WAIT_MS = 70_000
 /** How long a request waits before the notice says the database may be waking. */
-export const KIT_FETCH_WAKING_AFTER_MS = 3_000
+const KIT_FETCH_WAKING_AFTER_MS = 3_000
 
 /** The waits between attempts when an answer gives no `Retry-After`, the last repeated. */
 const BACK_OFF_MS = [1_000, 2_000, 4_000, 8_000] as const
+/** The least wait between attempts, whatever `Retry-After` says (a `0` would ask again at once, again and again). */
+const MIN_WAIT_MS = 1_000
+/** How long after sending a person to sign in or to the security page another 401 does not send them again. */
+const BOUNCE_GUARD_MS = 30_000
+const BOUNCE_KEY = 'sssb:kit-fetch:left-for'
 
 const SAFE_METHODS = new Set(['GET', 'HEAD'])
 
@@ -40,8 +45,46 @@ export interface KitFetchOptions {
     /** Overrides, for tests: the most to wait in all, when the notice shows, how to wait, and how to leave the page. */
     readonly maxWaitMs?: number | undefined
     readonly wakingAfterMs?: number | undefined
-    readonly sleep?: ((ms: number) => Promise<void>) | undefined
+    readonly sleep?: ((ms: number, signal?: AbortSignal) => Promise<void>) | undefined
     readonly navigate?: ((path: string) => void) | undefined
+    readonly now?: (() => number) | undefined
+}
+
+/** Waits `ms`, or rejects with the signal's reason as soon as it is aborted. */
+function abortableSleep(ms: number, signal?: AbortSignal): Promise<void> {
+    return new Promise<void>((resolve, reject) => {
+        if (signal?.aborted) return reject(signal.reason as Error)
+        const timer = setTimeout(() => {
+            signal?.removeEventListener('abort', onAbort)
+            resolve()
+        }, ms)
+        const onAbort = () => {
+            clearTimeout(timer)
+            reject(signal?.reason as Error)
+        }
+        signal?.addEventListener('abort', onAbort, { once: true })
+    })
+}
+
+/**
+ * Whether this page sent the person to `target` within the last {@link BOUNCE_GUARD_MS}: a page that a 401 sent to sign
+ * in, and that sign-in sent straight back (a session the page sees as signed in, a route that refuses it anyway), would
+ * otherwise be sent again by its next call, for ever. The first send is recorded; a second within the window is not
+ * made, and the caller is answered the 401.
+ */
+function bouncedRecently(target: string, now: number): boolean {
+    try {
+        const last = JSON.parse(window.sessionStorage.getItem(BOUNCE_KEY) ?? 'null') as {
+            path?: string
+            at?: number
+        } | null
+        const recent =
+            last !== null && last.path === target && typeof last.at === 'number' && now - last.at < BOUNCE_GUARD_MS
+        if (!recent) window.sessionStorage.setItem(BOUNCE_KEY, JSON.stringify({ path: target, at: now }))
+        return recent
+    } catch {
+        return false
+    }
 }
 
 /** The `error` field of a JSON answer, or undefined; the response itself stays unread for the caller. */
@@ -52,6 +95,15 @@ async function errorCodeOf(response: Response): Promise<unknown> {
     } catch {
         return undefined
     }
+}
+
+/**
+ * Whether a 503 is the database waking: its body says `database-unavailable`. A HEAD's answer has no body, so there the
+ * status with a `Retry-After` decides.
+ */
+async function waking(response: Response, method: string): Promise<boolean> {
+    if (method === 'HEAD') return response.headers.has('retry-after')
+    return (await errorCodeOf(response)) === 'database-unavailable'
 }
 
 /** `Retry-After` in milliseconds, when it is a number of seconds; an HTTP date or nothing is undefined. */
@@ -99,7 +151,12 @@ export async function kitFetch(
     const method = (init?.method ?? 'GET').toUpperCase()
     const repeatable = SAFE_METHODS.has(method) || options.repeatable === true
     const maxWaitMs = options.maxWaitMs ?? KIT_FETCH_MAX_WAIT_MS
-    const sleep = options.sleep ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)))
+    const sleep = options.sleep ?? abortableSleep
+    const now = options.now ?? Date.now
+    const signal = init?.signal ?? undefined
+    // The cap counts the whole call, its requests included (a connection to a resuming database can hang for seconds
+    // before it is refused), and the sleeps too, for a clock a test does not move.
+    const deadline = now() + maxWaitMs
     let waited = 0
     let attempt = 0
     let notice: ReturnType<typeof setTimeout> | undefined
@@ -109,14 +166,17 @@ export async function kitFetch(
             const response = await fetch(input, init)
             if (response.status === 401) {
                 const target = refusalTarget(await errorCodeOf(response), options.locale)
-                if (target !== null) (options.navigate ?? ((path: string) => window.location.assign(path)))(target)
+                if (target !== null && !bouncedRecently(target, now())) {
+                    ;(options.navigate ?? ((path: string) => window.location.assign(path)))(target)
+                }
                 return response
             }
-            if (response.status !== 503 || !repeatable || (await errorCodeOf(response)) !== 'database-unavailable') {
-                return response
-            }
-            const delay = retryAfterMs(response) ?? BACK_OFF_MS[Math.min(attempt, BACK_OFF_MS.length - 1)]!
-            if (waited + delay > maxWaitMs) return response
+            if (response.status !== 503 || !repeatable || !(await waking(response, method))) return response
+            const delay = Math.max(
+                MIN_WAIT_MS,
+                retryAfterMs(response) ?? BACK_OFF_MS[Math.min(attempt, BACK_OFF_MS.length - 1)]!,
+            )
+            if (waited + delay > maxWaitMs || now() + delay > deadline) return response
             if (notice === undefined && !shown) {
                 notice = setTimeout(
                     () => {
@@ -126,7 +186,7 @@ export async function kitFetch(
                     Math.max(0, (options.wakingAfterMs ?? KIT_FETCH_WAKING_AFTER_MS) - waited),
                 )
             }
-            await sleep(delay)
+            await sleep(delay, signal)
             waited += delay
             attempt++
         }

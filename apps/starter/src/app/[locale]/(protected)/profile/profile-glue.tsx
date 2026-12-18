@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { YourDataSection } from '@sssb/kit/components/personal-data/your-data-section'
 import type { PersonalDataSelfView } from '@sssb/kit/core/personal-data-view'
 import { ProfileScreen } from '@/components/profile-screen'
@@ -26,9 +26,9 @@ async function post(run: Run, fetchJson: FetchJson, path: string, body: unknown 
 }
 
 /** Reads the person's own "Your data" view; null when it could not be read (a flaky network is a page that waits). */
-async function fetchView(fetchJson: FetchJson): Promise<PersonalDataSelfView | null> {
+async function fetchView(fetchJson: FetchJson, signal?: AbortSignal): Promise<PersonalDataSelfView | null> {
     try {
-        const response = await fetchJson('/api/personal-data')
+        const response = await fetchJson('/api/personal-data', { signal })
         return response.ok ? ((await response.json()) as PersonalDataSelfView) : null
     } catch {
         return null
@@ -44,17 +44,32 @@ export function ProfileGlue({ simulated, locale }: { simulated: boolean; locale:
     const fetchJson = useKitFetch()
     const [view, setView] = useState<PersonalDataSelfView | null>(null)
 
+    // One read at a time: while the database wakes a read waits up to 70 seconds, and the 10-second poll must not start
+    // more beside it. Aborted when the page goes.
+    const reading = useRef<Promise<void> | null>(null)
+    const left = useRef<AbortController | null>(null)
     const refresh = useCallback(async () => {
-        const next = await fetchView(fetchJson)
-        if (next) setView(next)
+        if (reading.current) return reading.current
+        reading.current = (async () => {
+            const next = await fetchView(fetchJson, left.current?.signal)
+            if (next) setView(next)
+        })().finally(() => {
+            reading.current = null
+        })
+        return reading.current
     }, [fetchJson])
 
     useEffect(() => {
+        // A controller of this run's own, so a page mounted again (as React's development mode does) reads again.
+        const leaving = new AbortController()
+        left.current = leaving
         // Sets state only once the response lands: the "sync with an external system" case.
-        // eslint-disable-next-line react-hooks/set-state-in-effect
         void refresh()
         const timer = setInterval(() => void refresh(), REFRESH_MS)
-        return () => clearInterval(timer)
+        return () => {
+            clearInterval(timer)
+            leaving.abort()
+        }
     }, [refresh])
 
     if (!view) return <ProfileScreen>{null}</ProfileScreen>
