@@ -17469,4 +17469,4 @@ safeinsights/sssb#130: both recipes predated app-owned ports and placed port, fa
   table, which an adopter's app does not have), and the new tables are classified in the personal-data inventory.
 - **Not done:** neither recipe was built; they stay plans, checked by the doc-path gate. Whether the
   `@/adapters`-inside-a-hook pattern keeps a static demo under its size budget is unmeasured (the single-file build
-  inlines dynamic imports); filed as a follow-up.
+  inlines dynamic imports): safeinsights/sssb#884.
