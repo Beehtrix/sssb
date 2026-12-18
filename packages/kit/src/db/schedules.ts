@@ -1,9 +1,9 @@
 import { createHash } from 'node:crypto'
-import type { Kysely } from 'kysely'
+import { type Kysely, sql } from 'kysely'
 import { teamScheduleEntries } from '../core/jobs'
 import { computeNextRunAt, parseScheduleSpec, type ScheduleSpec } from '../core/schedules'
 import type { DbPort } from '../ports/db'
-import { DatabaseUnavailableError } from '../ports/errors'
+import { DatabaseUnavailableError, NotFoundError } from '../ports/errors'
 import type { JobsPort } from '../ports/jobs'
 import { backoffDelayMs } from '../core/webhook-events'
 import { recordAuditEventIn } from './audit'
@@ -87,15 +87,18 @@ export async function runDueSchedules(
     await db.ready()
     const tenants = await db.getDb().selectFrom('tenants').select('id').execute()
     const perTenant = listingLimit(limit)
+    const teamSchedules = teamScheduleEntries()
     const left = await drainFairly(
         tenants,
         limit,
-        (tenantId) =>
-            db.withTenant(tenantId, async (trx) => {
-                // Every team's schedules of the kinds the jobs seam's `teamSchedules` names, before the due ones are
-                // listed: a team without one gets it here, first due at its next slot after `now`.
-                await reconcileTeamSchedules(trx, tenantId, now)
-                return trx
+        async (tenantId) => {
+            // Every team's schedules of the kinds the jobs seam's `teamSchedules` names, before the due ones are
+            // listed: a team without one gets it here, first due at its next slot after `now`.
+            if (teamSchedules.length > 0 && beforeDeadline(limit)) {
+                await reconcileForTick(db, tenantId, now, teamSchedules, () => beforeDeadline(limit))
+            }
+            return db.withTenant(tenantId, (trx) =>
+                trx
                     .selectFrom('job_schedules')
                     .select('id')
                     .where('enabled', '=', true)
@@ -103,8 +106,9 @@ export async function runDueSchedules(
                     .orderBy('next_run_at', 'asc')
                     .orderBy('id', 'asc')
                     .$if(perTenant !== null, (qb) => qb.limit(perTenant ?? 0))
-                    .execute()
-            }),
+                    .execute(),
+            )
+        },
         (row) => row.id,
         async (row, tenantId) => {
             try {
@@ -311,9 +315,10 @@ function teamScheduleId(orgId: string, kind: string): string {
 
 /**
  * Gives one team of `tenantId` a schedule of `kind` unless it already has one, inside the caller's `withTenant`
- * transaction (`trx`, whose tenant must be `tenantId`), and says whether it did. The schedule's first run is the first slot of `spec` after `now`, and it is attributed to
- * `createdBy` (a person's id, or a system actor). `spec` is checked with `parseScheduleSpec` first, so a spec that
- * would never run throws here, before anything is written.
+ * transaction (`trx`, whose tenant must be `tenantId`), and says whether it did. The schedule's first run is the first
+ * slot of `spec` after `now`, and it is attributed to `createdBy` (a person's id, or a system actor). `spec` is checked
+ * with `parseScheduleSpec` first, so a spec that would never run throws here, before anything is written, and a team
+ * that is not the tenant's is a `NotFoundError`.
  *
  * For a kind a team opts into (a route of the app's, after it authorizes): a kind every team runs belongs in the jobs
  * seam's `teamSchedules`, which the scheduled tick keeps for every team. A schedule this leaves is the team's: turn it
@@ -324,6 +329,15 @@ export async function ensureTeamSchedule(
     input: { tenantId: string; orgId: string; kind: string; spec: ScheduleSpec; createdBy: string; now: Date },
 ): Promise<boolean> {
     const spec = parseScheduleSpec(input.spec)
+    // `organizations` is readable across tenants and `job_schedules` ties its org to no tenant, so a team of another
+    // tenant would be accepted and its jobs spawned under this one: refuse it.
+    const team = await trx
+        .selectFrom('organizations')
+        .select('id')
+        .where('id', '=', input.orgId)
+        .where('tenant_id', '=', input.tenantId)
+        .executeTakeFirst()
+    if (!team) throw new NotFoundError(`no team ${input.orgId} in this tenant`)
     const existing = await trx
         .selectFrom('job_schedules')
         .select('id')
@@ -350,46 +364,90 @@ export async function ensureTeamSchedule(
     return inserted !== undefined
 }
 
+/** How many missing schedules one reconcile of a tenant creates at most, and how many one insert carries. */
+const RECONCILE_MAX = 500
+const RECONCILE_CHUNK = 100
+
 /**
  * Gives every team of `tenantId` a schedule of each kind the jobs seam's `teamSchedules` names, where it has none of
- * that kind yet, and returns how many it created. The scheduled tick calls it for each tenant it lists (inside the
- * listing's transaction), and the seeder once the seed's teams exist, so a kind every team runs needs no seed row and
- * runs in a deployment, which has no seed. A team created later gets its schedules on the next tick, its first run at
- * the first slot after that tick. Attributed to the scheduler (`system:scheduler`); no audit row, as for the seed's,
- * since the declaration in code is the record. With no `teamSchedules`, it reads nothing.
+ * that kind yet, and returns how many it created. The scheduled tick calls it for each tenant it lists, in a
+ * transaction of its own before the listing, and the seeder once the seed's teams exist, so a kind every team runs
+ * needs no seed row and runs in a deployment, which has no seed. A team created later gets its schedules on the next
+ * tick, its first run at the first slot after that tick. Attributed to the scheduler (`system:scheduler`); no audit
+ * row, as for the seed's, since the declaration in code is the record. With no `teamSchedules`, it reads nothing.
+ *
+ * BOUNDED. One statement finds the missing (team, kind) pairs (none, once every team has its schedules), at most
+ * `RECONCILE_MAX` of them, and they are inserted `RECONCILE_CHUNK` to a statement, each under the id derived from its
+ * team and kind (`ON CONFLICT DO NOTHING`, so a reconcile racing another inserts each row once). `keepGoing` is asked
+ * before each insert: the tick passes its deadline, and what is left is created by a later tick.
  */
 export async function reconcileTeamSchedules(
     trx: Kysely<DB>,
     tenantId: string,
     now: Date,
     entries: readonly { kind: string; spec: ScheduleSpec }[] = teamScheduleEntries(),
+    keepGoing: () => boolean = () => true,
 ): Promise<number> {
     if (entries.length === 0) return 0
-    const kinds = entries.map((entry) => entry.kind)
-    const teams = await trx.selectFrom('organizations').select('id').where('tenant_id', '=', tenantId).execute()
-    const held = await trx
-        .selectFrom('job_schedules')
-        .select(['org_id', 'kind'])
-        .where('tenant_id', '=', tenantId)
-        .where('kind', 'in', kinds)
-        .execute()
-    const have = new Set(held.map((row) => `${row.org_id}:${row.kind}`))
+    const specs = new Map(entries.map((entry) => [entry.kind, entry.spec]))
+    const missing = await sql<{ org_id: string; kind: string }>`
+        SELECT o.id AS org_id, k.kind
+        FROM organizations o
+        CROSS JOIN (VALUES ${sql.join([...specs.keys()].map((kind) => sql`(${kind}::text)`))}) AS k (kind)
+        WHERE o.tenant_id = ${tenantId}
+          AND NOT EXISTS (
+              SELECT 1 FROM job_schedules s WHERE s.tenant_id = ${tenantId} AND s.org_id = o.id AND s.kind = k.kind
+          )
+        ORDER BY o.id, k.kind
+        LIMIT ${RECONCILE_MAX}`.execute(trx)
     let created = 0
-    for (const team of teams) {
-        for (const entry of entries) {
-            if (have.has(`${team.id}:${entry.kind}`)) continue
-            const inserted = await ensureTeamSchedule(trx, {
-                tenantId,
-                orgId: team.id,
-                kind: entry.kind,
-                spec: entry.spec,
-                createdBy: SCHEDULER_ACTOR,
-                now,
-            })
-            if (inserted) created += 1
-        }
+    for (let at = 0; at < missing.rows.length && keepGoing(); at += RECONCILE_CHUNK) {
+        const rows = missing.rows.slice(at, at + RECONCILE_CHUNK).map((row) => {
+            const spec = specs.get(row.kind)!
+            return {
+                id: teamScheduleId(row.org_id, row.kind),
+                tenant_id: tenantId,
+                org_id: row.org_id,
+                kind: row.kind,
+                spec,
+                next_run_at: computeNextRunAt(spec, now),
+                enabled: true,
+                created_by: SCHEDULER_ACTOR,
+            }
+        })
+        const inserted = await trx
+            .insertInto('job_schedules')
+            .values(rows)
+            .onConflict((oc) => oc.column('id').doNothing())
+            .returning('id')
+            .execute()
+        created += inserted.length
     }
     return created
+}
+
+/**
+ * The tick's reconcile of one tenant, in a transaction of its own so a failure cannot take the listing (or the tick)
+ * with it: the database being unavailable is thrown, as the drain throws it, and anything else (a deadlock with a
+ * racing tick, a team deleted meanwhile) is logged and left for the next tick.
+ */
+async function reconcileForTick(
+    db: DbPort,
+    tenantId: string,
+    now: Date,
+    entries: readonly { kind: string; spec: ScheduleSpec }[],
+    keepGoing: () => boolean,
+): Promise<void> {
+    try {
+        await db.withTenant(tenantId, (trx) => reconcileTeamSchedules(trx, tenantId, now, entries, keepGoing))
+    } catch (error) {
+        if (error instanceof DatabaseUnavailableError) throw error
+        console.warn(
+            `SSSB scheduler: giving tenant ${tenantId}'s teams their teamSchedules failed, and the next tick tries again: ${
+                error instanceof Error ? error.message : String(error)
+            }`,
+        )
+    }
 }
 
 /** One schedule as the Simulator Jobs tab sees it, joined to tenant/org slugs (NOT a product view). */

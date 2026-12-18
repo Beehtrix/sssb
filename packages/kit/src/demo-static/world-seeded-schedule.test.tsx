@@ -109,3 +109,28 @@ describe("the demo twin gives every seeded team the schedules of the seam's team
         expect(rows.some((row) => row.endsWith('/quiet-dockets'))).toBe(false)
     })
 })
+
+describe('the demo twin runs a teamSchedules kind as its own job when it fires', () => {
+    it('queues and runs a job of the kind, and sends no digest for it', async () => {
+        vi.useFakeTimers({ toFake: ['Date'] })
+        vi.setSystemTime(new Date('2026-11-17T12:00:00.000Z').getTime())
+        const world = await renderWorld({
+            teamSchedules: { 'sweep-dockets': { type: 'daily', atUtcHour: 3, atUtcMinute: 0 } },
+        })
+        act(() => world.current.signIn('fixture-lead'))
+        const digestsBefore = world.current.jobs.filter((job) => job.kind === 'digest-email').length
+
+        // Past 03:00 on the 18th, but not past depot's 02:00 digest of the 19th.
+        act(() => world.current.clock.advance(DAY_MS - 8 * 3_600_000))
+        const swept = world.current.jobs.filter((job) => job.kind === 'sweep-dockets')
+        expect(swept.map((job) => `${job.tenantSlug}/${job.orgSlug}`).sort()).toEqual([
+            'harbor/annex',
+            'harbor/depot',
+            'harbor/steward',
+            'lakeside/wharf',
+        ])
+        expect(swept.every((job) => job.status === 'completed')).toBe(true)
+        // The digest fired once for depot (02:00 on the 18th), as before; the sweep sent no digest of its own.
+        expect(world.current.jobs.filter((job) => job.kind === 'digest-email').length).toBe(digestsBefore + 1)
+    })
+})

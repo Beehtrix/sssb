@@ -1043,7 +1043,8 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
 
     /**
      * Twin of runDueSchedules: fire every enabled schedule due at the given world "now" — spawn a
-     * digest-email job (completed inline) and land the digest in the Mail store — then advance
+     * digest-email job (completed inline) and land the digest in the Mail store, or a job of any other kind, run as
+     * startJob runs one — then advance
      * next_run_at, coalescing missed periods so a big clock jump fires once, never once per skipped
      * week. Reads current schedules from the render closure (the house pattern here); returns how many
      * fired. Genuine parity — schedules are just rows plus pure core.
@@ -1067,7 +1068,30 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
         const iso = new Date(worldNowMs).toISOString()
         const newJobs: DemoJob[] = []
         const newEmails: MailItem[] = []
+        const held = flags['jobs-held'] ?? false
         for (const schedule of fired) {
+            // Any kind but the framework's digest is a job of its own kind, queued and run as the server's tick
+            // starts it (runAttempt: `jobOutcome`, `jobRetry` and `jobNotify` apply), or left queued while jobs are held.
+            if (schedule.kind !== 'digest-email') {
+                const job: DemoJob = {
+                    id: crypto.randomUUID(),
+                    kind: schedule.kind,
+                    status: 'queued',
+                    tenantSlug: schedule.tenantSlug,
+                    orgSlug: schedule.orgSlug,
+                    createdAt: iso,
+                    error: null,
+                    requestedBy: null,
+                    timeline: [{ status: 'queued', at: iso, message: 'scheduled' }],
+                }
+                if (held) {
+                    newJobs.push(job)
+                    continue
+                }
+                const { ran, retry } = runAttempt(job, worldNowMs + 200, worldNowMs)
+                newJobs.push(...(retry ? [retry] : []), ran)
+                continue
+            }
             const jobId = crypto.randomUUID()
             newJobs.push({
                 id: jobId,
