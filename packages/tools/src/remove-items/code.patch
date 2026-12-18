@@ -64,7 +64,7 @@ index b8589e41..b904a9ed 100644
      // warm-up pass to inherit, so the budget is raised rather than left to flake.
      timeout: 60_000,
 diff --git a/src/app-config/abilities.ts b/src/app-config/abilities.ts
-index 7bb4b1e3..60037810 100644
+index 959f628e..d37ccda1 100644
 --- a/src/app-config/abilities.ts
 +++ b/src/app-config/abilities.ts
 @@ -2,12 +2,12 @@ import type { AbilityAction, AbilityActor, AbilitySubject, NonSessionAdministrat

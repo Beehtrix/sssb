@@ -12,13 +12,13 @@ import { lint } from './lint-text'
  * guide: `.claude/sssb-guide.md`, its topics in `.claude/sssb-guide/`. A finding cites nothing a workspace lacks: an
  * ADR, a spike, SSSB's own `CLAUDE.md` or `CONTRIBUTING.md`, or a doc under SSSB's `docs/`.
  *
- * Two readings, since neither sees everything. The findings themselves: the fence probes `sssb check-fences` runs,
+ * Three readings, since none sees everything. The findings themselves: the fence probes `sssb check-fences` runs,
  * linted through this repository's config at the starter's own path (a rule that resolves the app, as
  * `sssb/no-unfenced-import` does, fires only in a real one), each probe's rules seen to fire. That covers the messages
- * a pattern supplies (`{{rule}}`), which a rule's metadata does not hold, and every message `patterns.js` exports is
- * read on its own too, so a pattern no probe reaches is held as well. The probes for an app's own vendors are left
- * out: the starter declares none, and their rules' messages are the same patterns'. And the metadata: every other
- * message of every rule the app and package presets turn on, which covers the findings no probe provokes.
+ * a pattern supplies (`{{rule}}`), which a rule's metadata does not hold. The probes for an app's own vendors are left
+ * out: the starter declares none, and their rules' messages are the same patterns'. The metadata: every other message
+ * of every rule the app and package presets turn on, which covers the findings no probe provokes. And every message
+ * `patterns.js` exports but the framework fence's, so a pattern no probe reaches is held as well.
  */
 const UNREACHABLE = /\bADR-?\d{4}\b|\bspikes?\b|\bCLAUDE\.md\b|\bCONTRIBUTING\.md\b|\bdocs\/(recipes|adr)\//i
 const GUIDE_POINTER = /\(SSSB's guide, (?:topic `([a-z-]+)`|"([A-Za-z ,]+)")\)\.?$/
