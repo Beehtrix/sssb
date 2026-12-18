@@ -1778,13 +1778,16 @@ export async function runPersonalDataRequest(
             account: !noAccount,
             beforeDeadline,
         })
-        if (noAccount && !settle) {
+        if (noAccount && !settle && !replayed) {
             // An address it was opened by that someone now holds (an invitee who signed up during the hold, an account the
             // lookup did not place in the tenant, two accounts at once) is not this person's: erasing the rest and calling
             // it done would tell the operator the person is gone. Before anything is erased (a run from held or blocked)
             // it is blocked, its addresses kept, for an operator to cancel and erase the person by their account; once it
             // has started erasing, the step fails, backs off, and in time is reported stuck. The settle pass, after the
-            // first pass erased them all, narrows and finishes as any run does.
+            // first pass erased them all, narrows and finishes as any run does. A replay after a backup restore is not
+            // asked: every row it is erasing again predates the erasure that the log records, so an address a member
+            // holds now was still this person's then (`keptLoggedAddresses` keeps it for the rows), and a replayed
+            // request can be neither blocked for an operator nor cancelled.
             const orgSlugs = (await tenantOrgs(db, tenantId)).map((org) => org.slug)
             const members = await memberAddresses(deps.auth, orgSlugs, emails, beforeDeadline)
             if (emails.filter((email) => !members.has(email)).length < stored.length) {

@@ -8,7 +8,7 @@ import { migrateRegistryToLatest } from '../db/migrate'
 import { migrations } from '../db/migrations'
 import { getPersonalDataRequest } from '../db/personal-data'
 import type { DB } from '../db/schema'
-import type { Account, AccountDeletion } from '../ports/auth'
+import type { Account, AccountDeletion, Membership } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import type { EmailMessage } from '../ports/email'
 import { NotFoundError, PreconditionFailedError } from '../ports/errors'
@@ -32,6 +32,7 @@ import {
     PERSONAL_DATA_SETTLE_MS,
     type PersonalDataDeps,
     requestErasure,
+    requestErasureWithoutAccount,
     requestExport,
     runPersonalDataRequest,
 } from './personal-data'
@@ -743,6 +744,94 @@ describe('the replay after a backup restore', () => {
             .where('action', '=', 'personal-data.erasure-replayed')
             .execute()
         expect(replayed).toEqual([{ actor_user_id: 'fixture-steward', detail: { from: 'held', logged: request.id } }])
+    })
+
+    // An erasure without an account (safeinsights/sssb#400) restored while held, whose address a member of a team has
+    // gone by since: the replay keeps a logged address whoever holds it now, so the run must not take that member for
+    // this person and fail at `subject` on every try (nobody can cancel a replayed request).
+    it('runs a restored erasure without an account that was still held, though a member goes by its address now', async () => {
+        const original = await restore(base)
+        const store = memoryStore()
+        const log = { storage: store.storage, key: async () => KEY }
+        const { accounts, auth } = provider()
+        const members: Record<string, Membership[]> = {}
+        const withMembers = { ...auth, listMembers: async (slug: string) => members[slug] ?? [] }
+        const address = 'invitee-replay@example.test'
+        await original.db
+            .insertInto('inbound_emails')
+            .values({ tenant_id: harbor, org_id: orgs['depot']!, from_email: address, to_email: 'desk@example.test' })
+            .execute()
+        await original.db
+            .insertInto('notifications')
+            .values({
+                tenant_id: harbor,
+                org_id: orgs['depot']!,
+                recipient_user_id: 'fixture-lead',
+                kind: 'org.invited',
+                payload: { email: address, role: 'member', orgName: 'depot' },
+            })
+            .execute()
+        const deps = depsOf(original, withMembers, log)
+        const holdDays = personalData.policy.holdDays
+        const { request } = await requestErasureWithoutAccount(deps, {
+            tenantId: harbor,
+            orgId: orgs['steward']!,
+            actor: OPERATOR,
+            emails: [address],
+            reason: 'invitee',
+            now: T0,
+        })
+        const standIn = request.subjectUserId!
+        expect(standIn).toMatch(/^no-account-/)
+        // The backup is taken during the hold.
+        const backup = await original.client.dumpDataDir('none')
+        const end = at(holdDays * DAY_MS)
+        expect((await runPersonalDataRequest(original.port, harbor, request.id, deps, end)).outcome).toBe('settling')
+        expect(
+            (
+                await runPersonalDataRequest(
+                    original.port,
+                    harbor,
+                    request.id,
+                    deps,
+                    new Date(end.getTime() + PERSONAL_DATA_SETTLE_MS),
+                )
+            ).outcome,
+        ).toBe('done')
+
+        // The invitee signs up after the erasure, and joins a team by the same address.
+        accounts.set('fixture-signed-up', { id: 'fixture-signed-up', name: 'Late', emails: [address] })
+        members['depot'] = [{ id: 'fixture-signed-up', name: 'Late', email: address, role: 'member', status: 'active' }]
+
+        const restored = await restore(backup)
+        expect(await getPersonalDataRequest(restored.port, harbor, request.id)).toMatchObject({ state: 'held' })
+        const now = at(holdDays * DAY_MS + DAY_MS)
+        const replay = await runErasureReplay(restored.port, now, {
+            erasureLog: log,
+            inventory: personalData,
+            auth: withMembers,
+        })
+        expect(replay).toMatchObject({ resumed: 1, reopened: 0 })
+        const restoredDeps = depsOf(restored, withMembers, log)
+        expect((await runPersonalDataRequest(restored.port, harbor, request.id, restoredDeps, now)).outcome).toBe(
+            'settling',
+        )
+        expect(
+            (
+                await runPersonalDataRequest(
+                    restored.port,
+                    harbor,
+                    request.id,
+                    restoredDeps,
+                    new Date(now.getTime() + PERSONAL_DATA_SETTLE_MS),
+                )
+            ).outcome,
+        ).toBe('done')
+        // Every row naming the address in the restored database predates the erasure: it was the erased person's.
+        await expectPersonErased(restored.db, harbor, { id: standIn, emails: [address] })
+        expect(await restored.db.selectFrom('inbound_emails').select('from_email').execute()).toEqual([
+            { from_email: expect.stringMatching(/^erased:/) },
+        ])
     })
 
     it('closes an entry whose person the restored database never held, and reads it no more', async () => {
