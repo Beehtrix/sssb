@@ -28,8 +28,7 @@ cd <scratch>/fieldlog && git init && pnpm install && pnpm --filter './apps/*' ex
 git add -A && git commit -m "chore: generated workspace" --no-verify
 ```
 
-The directory names the app's slug, `fieldlog`, so its port slot is `fieldlog` (`sssb.port` in
-`apps/fieldlog/package.json`) and its override `FIELDLOG_PORT`. Run `pnpm verify` there once, untouched, and record its
+The directory names the app's slug, `fieldlog`, so its port slot is `fieldlog` (`sssb.port` in the app's `package.json`) and its override `FIELDLOG_PORT`. Run `pnpm verify` there once, untouched, and record its
 result and wall time: the baseline every later red is judged against. Copy the plugin (`plugins/sssb`) to
 `<scratch>/sssb-plugin`. For a second agent, `git clone` the committed workspace into `<scratch>/fieldlog-b` and
 `pnpm install` it; a clone is not a linked worktree, so give each its own ports: `FIELDLOG_PORT=3710` and
