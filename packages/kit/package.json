@@ -196,6 +196,7 @@
         "./server-lib/notify-deps": "./src/server-lib/notify-deps.ts",
         "./server-lib/people-names": "./src/server-lib/people-names.ts",
         "./server-lib/person-caller": "./src/server-lib/person-caller.ts",
+        "./server-lib/service-caller": "./src/server-lib/service-caller.ts",
         "./server-lib/personal-data": "./src/server-lib/personal-data.ts",
         "./server-lib/accept-invite": "./src/server-lib/accept-invite.ts",
         "./server-lib/accept-invite-page": "./src/server-lib/accept-invite-page.tsx",
