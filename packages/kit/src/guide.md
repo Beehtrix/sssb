@@ -771,8 +771,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   about a change, record on the audit row as an id or a code (`detail`), never a name or an address.
 - Times are shown in the display time zone, with the zone's short name; storage stays UTC. The zone is the person's
   own, else their team's, else `params.ui.timeZone` (an IANA name, which `SssbApp` passes as `DISPLAY_TIME_ZONE`, the
-  one `pnpm dev` reads); with none set, every time renders as before. Emails, notification copy and schedule summaries
-  keep UTC. The locale layout renders `DisplayTimeZone` (`@sssb/kit/server-lib/display-time-zone`) inside
+  one `pnpm dev` reads); with none set, every time renders as before. SSSB's notices name their days in the zone of
+  whoever reads them: the bell in its reader's, an email or SMS in its recipient's team's, else the deployment's (a
+  person's own zone lives on their account, which a deployment reads only in their session; the simulated world reads
+  it). Schedule summaries keep UTC, and an app's own notification copy formats its own values. The locale layout renders `DisplayTimeZone` (`@sssb/kit/server-lib/display-time-zone`) inside
   `NextIntlClientProvider`, around everything that shows a time, and the static demo gives `DisplayTimeZoneProvider`
   (`@sssb/kit/components/time-zone`) a zone of its own, never by importing `config/params.ts`, which would put every
   parameter in its bundle. A component of your own formats an instant with `formatInstant` (`@sssb/kit/core/time-zone`)

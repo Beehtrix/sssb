@@ -7,6 +7,7 @@ import {
 } from '@sssb/app-config/notifications'
 import { personalData } from '@sssb/app-config/personal-data'
 import { DEFAULT_LOCALE, type Locale, LOCALES } from './locale'
+import { formatInstant, isIanaTimeZone } from './time-zone'
 
 /**
  * The notification registry. PURE TypeScript — imports only the app-config seam (ADR-0006/
@@ -273,8 +274,9 @@ interface FrameworkNotificationPayloadMap {
     'job.completed': { jobId: string; jobKind: string; status: 'completed' | 'failed'; attempts?: number }
     /**
      * `email`: the person's address, the one thing that tells a reader who it is (no name: an erasure replaces
-     * an address or an id in another person's notification, never a name). `holdUntil`: the day the hold ends,
-     * `YYYY-MM-DD` (UTC).
+     * an address or an id in another person's notification, never a name). `holdUntil`: the instant the hold ends,
+     * an ISO 8601 string in UTC, shown as a day in its reader's display zone (`notificationCopy`); a notice written
+     * before safeinsights/sssb#460 carries the UTC day, `YYYY-MM-DD`, shown as written.
      */
     'personal-data.erasure-held': { requestId: string; email: string; holdUntil: string }
     /**
@@ -282,7 +284,10 @@ interface FrameworkNotificationPayloadMap {
      * attempts spent so far. No address: the request id is what an operator looks it up by.
      */
     'personal-data.erasure-stuck': { requestId: string; code: string; attempts: number }
-    /** `expiresAt`: the last day the copy can be downloaded, `YYYY-MM-DD` (UTC). */
+    /**
+     * `expiresAt`: the instant the copy stops being downloadable, an ISO 8601 string in UTC, shown as a day as
+     * `holdUntil` is; a notice written before safeinsights/sssb#460 carries the UTC day, `YYYY-MM-DD`.
+     */
     'personal-data.export-ready': { requestId: string; expiresAt: string }
 }
 
@@ -425,6 +430,49 @@ export function unreadCount(items: { readAt: string | null }[]): number {
 }
 
 /**
+ * Who reads a notification's copy, for the days and times it names (safeinsights/sssb#460): their locale, and their
+ * display time zone (`@sssb/kit/core/time-zone`), undefined when no layer of it is set. The bell passes its reader's
+ * (`useDisplayTimeZone()`); the server's email and SMS pass their recipient's, resolved as the screens resolve it (their
+ * own zone where the deployment can say it, then their team's, then the deployment's).
+ */
+export interface NotificationDisplay {
+    readonly locale: string
+    readonly timeZone: string | undefined
+}
+
+const UTC_DAY = /^\d{4}-\d{2}-\d{2}$/
+
+/** The framework's kinds whose copy names a day (`holdUntil`, `expiresAt`), shown in the reader's zone. */
+const KINDS_NAMING_A_DAY: ReadonlySet<NotificationKind> = new Set<NotificationKind>([
+    'personal-data.erasure-held',
+    'personal-data.export-ready',
+])
+
+/**
+ * Whether `kind`'s copy names a day, and so reads its reader's display zone (`NotificationDisplay`): the server's fan-out
+ * resolves a recipient's zone only for these, since every other kind's copy is the same in any zone.
+ */
+export function notificationNamesDay(kind: NotificationKind): boolean {
+    return KINDS_NAMING_A_DAY.has(kind)
+}
+
+/**
+ * A day a framework notice names (`holdUntil`, `expiresAt`), for its reader: with a display zone, the day in that zone
+ * with the zone's short name ("Dec 5, 2026 CST"), as the personal-data screens show it; without one, or with no reader
+ * given, the UTC day `YYYY-MM-DD`, as every notice showed it before there was a display zone. A notice written before
+ * the payload carried the instant holds the UTC day already, and is shown as written: re-reading a bare day as an
+ * instant would move it to the day before, west of UTC.
+ */
+function noticeDay(value: string, display: NotificationDisplay | undefined): string {
+    if (UTC_DAY.test(value)) return value
+    const at = Date.parse(value)
+    if (Number.isNaN(at)) return value
+    const timeZone = display?.timeZone
+    if (timeZone === undefined || !isIanaTimeZone(timeZone)) return new Date(at).toISOString().slice(0, 10)
+    return formatInstant(at, { locale: display?.locale ?? DEFAULT_LOCALE, style: 'day', timeZone })
+}
+
+/**
  * Map a notification (kind + payload) to the i18n message keys and interpolation values that render it.
  * PURE and framework-free: it returns RELATIVE keys in the `notifications` namespace plus a values bag,
  * so the SAME mapping drives the email/SMS copy (server, `getTranslations`), the header bell list
@@ -434,11 +482,19 @@ export function unreadCount(items: { readAt: string | null }[]): number {
  * the returned `namespace` tells the caller which CATALOG to resolve those keys in, so app copy stays
  * out of the framework's catalog too.
  */
-export function notificationCopy(kind: NotificationKind, payload: NotificationPayload): NotificationCopy {
-    return { ...copyKeys(kind, payload), namespace: notificationNamespace(kind) }
+export function notificationCopy(
+    kind: NotificationKind,
+    payload: NotificationPayload,
+    display?: NotificationDisplay,
+): NotificationCopy {
+    return { ...copyKeys(kind, payload, display), namespace: notificationNamespace(kind) }
 }
 
-function copyKeys(kind: NotificationKind, payload: NotificationPayload): NotificationCopy {
+function copyKeys(
+    kind: NotificationKind,
+    payload: NotificationPayload,
+    display: NotificationDisplay | undefined,
+): NotificationCopy {
     switch (kind) {
         case 'org.invited': {
             const p = payload as FrameworkNotificationPayloadMap['org.invited']
@@ -470,7 +526,7 @@ function copyKeys(kind: NotificationKind, payload: NotificationPayload): Notific
                 bodyKey: 'bodyPersonalDataErasureHeld',
                 smsKey: 'smsPersonalDataErasureHeld',
                 subjectKey: 'subjectPersonalDataErasureHeld',
-                values: { email: p.email, holdUntil: p.holdUntil },
+                values: { email: p.email, holdUntil: noticeDay(p.holdUntil, display) },
             }
         }
         case 'personal-data.erasure-stuck': {
@@ -494,7 +550,7 @@ function copyKeys(kind: NotificationKind, payload: NotificationPayload): Notific
                 smsKey: 'smsPersonalDataExportReady',
                 subjectKey: 'subjectPersonalDataExportReady',
                 actionKey: 'actionPersonalDataExportReady',
-                values: { expiresAt: p.expiresAt },
+                values: { expiresAt: noticeDay(p.expiresAt, display) },
             }
         }
         default:
