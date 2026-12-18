@@ -900,10 +900,13 @@ export interface RequestErasureWithoutAccountInput {
 
 /**
  * Opens an operator's erasure, by address, of a person the identity provider does not hold in the tenant
- * (safeinsights/sssb#400): an invitee who never signed up, an outside sender of inbound mail, an account deleted at the
- * provider directly. The request names a stand-in id no row holds (`no-account-<token>`), as the replay after a backup
- * restore does, and the person's rows are erased by the addresses given. Never by an id: the erasers match an id against
- * records as well as people, and only an id the provider vouches for is known to be a person's.
+ * (safeinsights/sssb#400): an invitee who never signed up, an outside sender of inbound mail. The request names a
+ * stand-in id no row holds (`no-account-<token>`), as the replay after a backup restore does, and the person's rows are
+ * erased by the addresses given. Never by an id: the erasers match an id against records as well as people, and only an
+ * id the provider vouches for is known to be a person's. So it is not for an account deleted at the provider directly:
+ * everything keyed by that account's id (its directory row, notices, preferences, audit actor, acceptances, an app's
+ * `match: 'id'` rows) would stay while the request reads `done`; that waits for an erasure by the old id
+ * (safeinsights/sssb#804).
  *
  * Refused (PreconditionFailedError, a 409) where the provider holds an account in the tenant for any of the addresses,
  * or an active member of one of the tenant's teams goes by one (`memberAddresses`: an account the lookup does not place
@@ -919,9 +922,11 @@ export interface RequestErasureWithoutAccountInput {
  *
  * Its run is the ordinary one (`runPersonalDataRequest`), but for the provider's half: it asks the provider nothing about
  * the stand-in id (no teams, no account: `-erased` says `account: absent`), while each address's invitations are still
- * revoked in every team of the tenant (an invitee's are the provider's copy of them). An address another account comes
- * to hold before the run is left out, as on every run; where that leaves none, the request is blocked
- * (`last_error` `account-exists`) for an operator to cancel and erase the person by their account. The caller
+ * revoked in every team of the tenant (an invitee's are the provider's copy of them). Where an account or a team member
+ * holds any address it was opened by when its first pass runs, it is blocked before it erases anything (`last_error`
+ * `account-exists`) for an operator to cancel and erase the person by their account, or fails at `subject` on a retry
+ * once it has started (its settle pass is not asked); a request the replay after a backup restore resumed is not asked.
+ * The caller
  * authorizes: only an operator (`manageAll`) may open one. Whether an address is the requester's is for the operator to
  * establish before, outside the app.
  */
@@ -1593,7 +1598,9 @@ function accountOutcomeAfter(before: ErasureAccountOutcome | null, answer: Accou
  * its first pass keeps every stored address its entry holds the hash of (`keptLoggedAddresses`). An erasure of a person
  * the provider does not hold (a `no-account-` stand-in, `requestErasureWithoutAccount`) asks the provider nothing about
  * its id (no team removal in step 3, no step 6: `absent`) and still revokes its addresses' invitations; where someone
- * holds one of its addresses, it is blocked (`account-exists`) before step 2, or its run fails (`subject`) after. A
+ * holds one of its addresses, it is blocked (`account-exists`) before step 2, or its run fails (`subject`) after, but
+ * for a request the replay resumed, which is not asked (the erasure it replays passed it on its first pass, after the
+ * backup it was restored from). A
  * request the backup
  * held from before its first pass, whose own entry is stored and which the replay has not resumed yet, is not run at
  * all: released untouched for the replay to resume, the attempt given back, due at once, `last_error` `erase.replay`
@@ -1787,13 +1794,19 @@ export async function runPersonalDataRequest(
             account: !noAccount,
             beforeDeadline,
         })
-        if (noAccount && !settle) {
+        if (noAccount && !settle && replay?.found !== 'marked') {
             // An address it was opened by that someone now holds (an invitee who signed up during the hold, an account the
             // lookup did not place in the tenant, two accounts at once) is not this person's: erasing the rest and calling
             // it done would tell the operator the person is gone. Before anything is erased (a run from held or blocked)
             // it is blocked, its addresses kept, for an operator to cancel and erase the person by their account; once it
             // has started erasing, the step fails, backs off, and in time is reported stuck. The settle pass, after the
-            // first pass erased them all, narrows and finishes as any run does.
+            // first pass erased them all, narrows and finishes as any run does. A request the replay after a backup
+            // restore resumed (`marked`; one it reopens or revives never has a `no-account-` subject) is not asked: the
+            // erasure it was restored from got past this check before it erased and logged anything, so its addresses
+            // were nobody else's then, and the rows it erases again were restored from before that (or written since
+            // the restore, which a replay erases with them, `keptLoggedAddresses`); a replayed request cannot be
+            // cancelled, so failing it here would leave the restored rows for good. A first pass retried after it wrote
+            // its own entry (`log`) is asked as any run: its rows may be the new holder's.
             const orgSlugs = (await tenantOrgs(db, tenantId)).map((org) => org.slug)
             const members = await memberAddresses(deps.auth, tenantId, orgSlugs, emails, beforeDeadline)
             if (emails.filter((email) => !members.has(email)).length < stored.length) {
