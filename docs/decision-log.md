@@ -17519,6 +17519,7 @@ framework.
   locale with the default; the framework's own en/es parity stays). `ProfileScreen` hides its language field whenever
   it is handed fewer than two locales, and the Simulator panel its language switch when `LOCALES` has one.
 - **Both apps register `['en', 'es']` with `en` explicitly**, so the generated app shows where the setting lives.
+
 ## The workspace-coder and e-sign recipes put their ports in the app (2026-12-18, `docs/recipes-app-owned-ports`)
 
 safeinsights/sssb#130: both recipes predated app-owned ports and placed port, fake and real adapter under
