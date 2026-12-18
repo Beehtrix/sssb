@@ -17445,3 +17445,28 @@ to fail stopped the rest, and a session fixed one failure, ran `verify` again, a
   and consume apply. Both were seen red with the flag put back.
 - **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
   that did not run, or a check that ends `SIGTERM`, as unknown, not passed.
+
+## The Simulator's LLM tab reads the fake adapter, not the `llm` port (2026-12-18, `feat/llm-fixtures-tab`)
+
+safeinsights/sssb#116 asked for a tab naming the fixture that answered the assistant's last call, the other fixtures,
+and the re-record command, and proposed pairing it with an `llm` port surface for "list recorded conversations".
+
+- **No port surface.** The fixtures and the catch store exist only in the fake adapter, so the readers are
+  simulated-mode exports of `packages/kit/src/adapters/fake/llm.ts` beside `listCaughtLlmRequests`:
+  `listLlmFixtures`, `listRecentLlmRequests` and `llmRecordCommand`. A method on `LlmPort` would oblige the real
+  adapter, and an app's own adapter for the port (ADR-0015), to answer a question only replay can.
+- **What answered is written on the caught request.** After the lookup the adapter writes the caught file again with
+  `answer` (file, entry, request or default match, failure, the recorded turns) or the lookup's error, so the request
+  is still caught before a lookup that throws. The answer holds the fixture's turns, never the live tool results the
+  replay interleaves: the tab shows what the fixture says, and the catch store keeps no world data it did not already
+  hold. The tab reads only the newest 20 files, so its poll costs the same however long a dev session runs.
+- **Shown by data.** The kit's server host cannot read an app's `params.ports.llm`, so the tab shows when the app has
+  a fixture file or a caught call, which the host asks on mount and on each expand. A tab wired only once data answers
+  would lose a remembered tab on every reload, so the panel takes `laterTabs`: ids kept across a reload before the
+  host wires them.
+- **The re-record command is the app's script or nothing.** The starter ships no `llm:record` (adopting-reference,
+  root scripts), so the tab names `pnpm llm:record` only where the app's `package.json` has it, and otherwise says the
+  showcase's recorder can be copied.
+- **No static demo twin** (the issue's other option). Its assistant replays the fixtures the app imports into its own
+  bundle (`@sssb/kit/demo-static/assistant-replay`): there is no catch store or fixture directory to read, and no
+  command to run from a browser. `docs/development-approach.md` says so.

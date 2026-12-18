@@ -223,6 +223,15 @@ way the fake email adapter catches a send. A fixture proves what the app does wi
 proves what the app put into the prompt — including for a request that matches no fixture. A world reset
 clears it and a snapshot carries it.
 
+**The Simulator's LLM tab shows which fixture answered.** Once the lookup has run, the fake adapter writes
+the caught request again with its answer: the fixture file, the entry, whether the entry matched its
+recorded request or is the purpose's default, and the turns it replays (a `tool_use` names the tool), or
+the error that no entry answered. The tab lists the recent calls that way, every fixture file in
+`fixtures/llm/` with its entries, and the re-record command where the app has one (an `llm:record` script).
+It shows only in an app that has a fixture or has made a call. The static demo has no twin: its assistant
+replays the fixtures the app imports into its own bundle, with no catch store or fixture directory to read,
+and there is no command to run from a browser.
+
 **Tradeoff.** Fixtures must be re-recorded when prompts or models change — a one-command chore (`pnpm
 llm:record` / `.claude/commands/record-fixtures.md`), with the diff reviewed like any other change. See ADR
 [0009](adr/0009-llm-anthropic.md).
