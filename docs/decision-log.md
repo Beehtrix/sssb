@@ -17035,6 +17035,7 @@ closed, without waiting for that observation.
     - a "sign in again" that asks the thief for no password: if Clerk lets a stale session add a first factor (an
       address of their own for an emailed code, a passkey, a linked account), they can sign in afresh with it and their
       own second factor. The cutover row asks which of those Clerk's reverification stops.
+
 ## SSSB's notices carry the instant and name its day in the reader's zone (2026-12-17, `fix/notification-time-zone`)
 
 safeinsights/sssb#460. Since #454 the personal-data screens name a held erasure's end and a copy's expiry as a day in
