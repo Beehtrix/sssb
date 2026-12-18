@@ -1,3 +1,4 @@
+import path from 'node:path'
 import { describe, expect, it, vi } from 'vitest'
 
 /**
@@ -52,6 +53,17 @@ describe('the catalog checks, in an app that serves only en', () => {
         const { auditSeam } = await import('./audit-seam')
         asked.length = 0
         await auditSeam.tests['every group of the app’s has a plain label in every locale']!(context)
+        expect(new Set(asked)).toEqual(new Set(['en']))
+    })
+
+    it("audit-seam's verb label check passes, asking for no catalog but en", async () => {
+        const { auditSeam } = await import('./audit-seam')
+        asked.length = 0
+        // The fixture's own directory, where the check reads its AppAuditAction (two verbs).
+        const fixture = { appDir: path.resolve(import.meta.dirname, '../../../test-fixture') }
+        await auditSeam.tests['every audit verb of the app’s has a plain label, nested by its dots, in every locale']!(
+            fixture,
+        )
         expect(new Set(asked)).toEqual(new Set(['en']))
     })
 })
