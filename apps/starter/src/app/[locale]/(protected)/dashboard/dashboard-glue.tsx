@@ -24,7 +24,7 @@ async function fetchItemsPage(
     try {
         const response = await fetchJson(
             after === null ? '/api/items' : `/api/items?cursor=${encodeURIComponent(after)}`,
-            { signal },
+            { signal: signal ?? null },
         )
         return response.ok ? ((await response.json()) as { items: Item[]; nextCursor: string | null }) : null
     } catch {

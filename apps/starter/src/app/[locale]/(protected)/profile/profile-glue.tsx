@@ -28,7 +28,7 @@ async function post(run: Run, fetchJson: FetchJson, path: string, body: unknown 
 /** Reads the person's own "Your data" view; null when it could not be read (a flaky network is a page that waits). */
 async function fetchView(fetchJson: FetchJson, signal?: AbortSignal): Promise<PersonalDataSelfView | null> {
     try {
-        const response = await fetchJson('/api/personal-data', { signal })
+        const response = await fetchJson('/api/personal-data', { signal: signal ?? null })
         return response.ok ? ((await response.json()) as PersonalDataSelfView) : null
     } catch {
         return null
