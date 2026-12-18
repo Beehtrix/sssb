@@ -3,22 +3,13 @@ import { NextIntlClientProvider } from 'next-intl'
 import { act } from 'react'
 import { createRoot } from 'react-dom/client'
 import { Button, useMantineTheme, type MantineThemeOverride } from '@mantine/core'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import enFramework from '../i18n/messages/en.json'
 import { mergeMessages } from '../i18n/messages'
 import type { DemoShellProps } from './shell'
 import type { DemoWorldOptions } from './contracts'
 import { DemoShell } from './shell'
 import { useDemoWorld } from './world'
-
-// The identity seam, with the theme functions a test sets (`themeFunctions`), read as SSSB's provider reads them.
-const seam = vi.hoisted(() => ({ themeFunctions: undefined as unknown }))
-vi.mock('@sssb/app-config/identity', async (importOriginal) => ({
-    ...(await importOriginal<Record<string, unknown>>()),
-    get themeFunctions() {
-        return seam.themeFunctions
-    },
-}))
 
 /**
  * The static demo's theme is the shell's (safeinsights/sssb#105): the signed-in person's tenant's, as the server's
@@ -33,7 +24,6 @@ const unmounts: Array<() => void> = []
 afterEach(() => {
     for (const unmount of unmounts.splice(0)) act(unmount)
     window.location.hash = ''
-    seam.themeFunctions = undefined
 })
 
 const settle = async () => {
@@ -123,8 +113,8 @@ describe("the static demo's theme", () => {
 })
 
 /**
- * The parts of an app's theme that are functions or class maps, the identity seam's `themeFunctions`
- * (safeinsights/sssb#945): SSSB's provider merges them where it renders, which in the static demo is the shell's.
+ * The parts of an app's theme that are functions or class maps (safeinsights/sssb#945), which the app hands the shell's
+ * provider as `themeProvider.themeFunctions`.
  */
 const APP_FUNCTIONS: MantineThemeOverride = {
     variantColorResolver: (input) =>
@@ -149,8 +139,7 @@ function OverlayProbe() {
 
 describe("the static demo's theme with the app's theme functions", () => {
     it('applies its variant resolver, a vars function and a class map', async () => {
-        seam.themeFunctions = APP_FUNCTIONS
-        await mount({}, undefined, { welcome: welcomeButton })
+        await mount({}, { themeFunctions: APP_FUNCTIONS }, { welcome: welcomeButton })
         const button = document.querySelector<HTMLElement>('[data-testid="docket-button"]')!
         expect(button.style.getPropertyValue('--button-bg')).toBe('rgb(1, 2, 3)')
         expect(button.style.getPropertyValue('--button-height')).toBe('77px')
@@ -158,8 +147,7 @@ describe("the static demo's theme with the app's theme functions", () => {
     })
 
     it("keeps the tenant's tokens under them", async () => {
-        seam.themeFunctions = APP_FUNCTIONS
-        const world = await mount({}, undefined, { welcome: welcomeButton })
+        const world = await mount({}, { themeFunctions: APP_FUNCTIONS }, { welcome: welcomeButton })
         expect(primaryColor()).toBe('teal')
         await run(() => world.current.signIn('fixture-limited'))
         expect(primaryColor()).toBe('grape')

@@ -1,18 +1,20 @@
 import type { MantineThemeOverride } from '@mantine/core'
-import { seamThemeFunctions } from './seam-theme-tokens'
 
 /**
- * The parts of an app's theme that are functions or class maps (safeinsights/sssb#945): the identity seam's optional
- * `themeFunctions` export, a Mantine theme override holding a `variantColorResolver`, a component's `vars` or `styles`
- * function, `classNames`. They cannot cross from a server layout to a client provider as the rest of the theme does, so
- * SSSB's `ThemeProvider`, a client component on both hosts, merges them over the theme it is handed. Kept apart from
- * `./theme.ts`, which reads the seed, so the provider does not put the seed in the browser's bundle.
+ * The parts of an app's theme that are functions or class maps (safeinsights/sssb#945): a `variantColorResolver`, a
+ * component's `vars` or `styles` function, `classNames`. They cannot cross from a server layout to a client provider as
+ * the rest of the theme does, and cannot live in a seam module the server or the proxy also loads (a component's
+ * `extend` is a client reference there), so the app hands them to SSSB's `ThemeProvider` from client code of its own, as
+ * `themeFunctions`, and the provider merges them over the theme it is handed. Kept apart from `./theme.ts`, which reads
+ * the seed, so the provider does not put the seed in the browser's bundle.
  */
 
-/** `theme` with the seam's `themeFunctions` merged over it; `theme` itself when the app exports none. */
-export function withThemeFunctions(theme: MantineThemeOverride): MantineThemeOverride {
-    const functions = seamThemeFunctions()
-    return functions === undefined ? theme : mergeThemeOverride(theme, functions as MantineThemeOverride)
+/** `theme` with `functions` merged over it; `theme` itself when there are none. */
+export function withThemeFunctions(
+    theme: MantineThemeOverride,
+    functions: MantineThemeOverride | undefined,
+): MantineThemeOverride {
+    return functions === undefined ? theme : mergeThemeOverride(theme, functions)
 }
 
 /**

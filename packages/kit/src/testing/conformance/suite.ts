@@ -1,3 +1,4 @@
+import type { MantineThemeOverride } from '@mantine/core'
 import { existsSync, realpathSync } from 'node:fs'
 import type { AppContext } from '../../core/app-context'
 import path from 'node:path'
@@ -79,6 +80,14 @@ export interface ConformanceOptions {
      * Pass your fakes, `appContext: { crm: fakeCrm }`, where a hook of yours reads it.
      */
     appContext?: AppContext
+    /**
+     * The parts of the app's theme that are functions or class maps, as it hands them to `ThemeProvider` and `DemoShell`
+     * (`themeFunctions`): the `theme-contrast` check merges them into every theme it judges and asks their
+     * `variantColorResolver` for Mantine's variants.
+     */
+    themeFunctions?: MantineThemeOverride
+    /** The app's own variants, which the `theme-contrast` check asks the resolver for in every colour, at 4.5:1. */
+    themeVariants?: readonly string[]
 }
 
 /** The nearest directory at or above `file` that holds a package.json, or null. */
@@ -125,6 +134,8 @@ export function conformanceSuite(options: ConformanceOptions): void {
         ...(options.optOut ? { optOut: options.optOut } : {}),
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
         ...('appContext' in options ? { appContext: options.appContext } : {}),
+        ...(options.themeFunctions ? { themeFunctions: options.themeFunctions } : {}),
+        ...(options.themeVariants ? { themeVariants: options.themeVariants } : {}),
     })
 }
 
@@ -164,6 +175,14 @@ export function registerConformanceSuite(options: ConformanceOptions & { appDirO
     const context: CheckContext = {
         appDir: path.resolve(options.appDir),
         ...('appContext' in options ? { appContext: { value: options.appContext } } : {}),
+        ...(options.themeFunctions || options.themeVariants
+            ? {
+                  theme: {
+                      ...(options.themeFunctions ? { functions: options.themeFunctions } : {}),
+                      ...(options.themeVariants ? { variants: options.themeVariants } : {}),
+                  },
+              }
+            : {}),
     }
     registerChecks({
         caller: 'conformanceSuite',

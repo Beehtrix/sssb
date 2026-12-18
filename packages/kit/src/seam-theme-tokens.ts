@@ -15,21 +15,3 @@ export function seamThemeTokens(): unknown {
 export function seamThemeOverride(): unknown {
     return 'themeOverride' in appIdentity ? (appIdentity as Record<string, unknown>)['themeOverride'] : undefined
 }
-
-/**
- * The identity seam's `themeFunctions`, the parts of the app's theme that are functions or class maps, which SSSB's
- * `ThemeProvider` merges where it renders (`./theme-functions.ts`). Looked up the same way.
- */
-export function seamThemeFunctions(): unknown {
-    return 'themeFunctions' in appIdentity ? (appIdentity as Record<string, unknown>)['themeFunctions'] : undefined
-}
-
-/**
- * The identity seam's `themeVariants`, the names of the app's own variants its `variantColorResolver` answers for, which
- * the conformance suite's `theme-contrast` check judges beside Mantine's. Looked up the same way.
- */
-export function seamThemeVariants(): readonly string[] {
-    const variants =
-        'themeVariants' in appIdentity ? (appIdentity as Record<string, unknown>)['themeVariants'] : undefined
-    return Array.isArray(variants) ? variants.filter((variant): variant is string => typeof variant === 'string') : []
-}

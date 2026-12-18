@@ -39,10 +39,13 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   deployment's and each seed tenant's, with your override, in the light scheme) to those minimums, and names the control
   that falls short. Opt out of it only with a reason. Theme parts that are functions or class maps (a
   `variantColorResolver`, a component's `vars` or `styles` function, `classNames`) cannot cross from the layout to the
-  provider as data: export them as the identity seam's optional `themeFunctions`, which `ThemeProvider` merges over the
-  theme it is handed on both hosts (a `styles` function over SSSB's styles for that component), and name your own
-  variants in `themeVariants`, which the `theme-contrast` check judges in every colour beside Mantine's, through your
-  resolver. Keep colors and shades in `themeOverride`, which the text colors are derived from.
+  provider as data, and do not belong in a seam module, which the server and the proxy load too (a component's `extend`
+  is a client reference there). Define them once in a `'use client'` module of your own and pass them as
+  `themeFunctions`: to `ThemeProvider` from a client glue the locale layout renders with its theme, and to `DemoShell`
+  as `themeProvider={{ themeFunctions }}`; the provider merges them over the theme (a `styles` function over SSSB's
+  styles for that component). Pass the same object to the conformance suite as `themeFunctions`, and your own variants'
+  names as `themeVariants`: the `theme-contrast` check then judges your resolver's colours, Mantine's variants and
+  yours in every colour. Keep colors and shades in `themeOverride`, which the text colors are derived from.
 - Your own overlays in the static demo (a toast region, a floating help button) go in `DemoShell`'s `overlays`, one
   node rendered inside its theme provider on every screen. Layers by z-index: Mantine's own at 100 to 400 (app, modal,
   popover, overlay); the Simulator (pill, panel, coachmark) and the demo badge at 1000; a running tour at 1100 to 1300.

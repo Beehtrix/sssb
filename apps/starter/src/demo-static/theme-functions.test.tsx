@@ -9,13 +9,14 @@ import { getTenantTheme } from '@sssb/kit/theme'
 import { NextIntlClientProvider } from 'next-intl'
 import { act, type ReactNode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 
 /**
  * The parts of a theme that are functions or class maps (a variant colour resolver, a component's `vars` function, its
- * `classNames`) go in the identity seam's `themeFunctions`, which the seam's plain-data `themeOverride` cannot carry.
- * SSSB's `ThemeProvider` merges them where it renders: around the server's pages, and inside the static demo's shell.
- * Here this app's seam is given some, against its own world and tokens, which they leave as they are.
+ * `classNames`), which the identity seam's plain-data `themeOverride` cannot carry: client code of the app hands them to
+ * SSSB's `ThemeProvider` as `themeFunctions`, which merges them where it renders, around the server's pages (from a
+ * client glue of the app's) and inside the static demo's shell (`DemoShell`'s `themeProvider`). Here against this app's
+ * own world and tokens, which they leave as they are.
  */
 const FUNCTIONS: MantineThemeOverride = {
     variantColorResolver: (input) => ({
@@ -31,13 +32,6 @@ const FUNCTIONS: MantineThemeOverride = {
         }),
     },
 }
-vi.mock('@sssb/app-config/identity', async (importOriginal) => ({
-    ...(await importOriginal<Record<string, unknown>>()),
-    // Read when SSSB's provider asks for it, after this module has defined it.
-    get themeFunctions() {
-        return FUNCTIONS
-    },
-}))
 
 /** An overlay with no provider of its own (a toast outlet, say): it reads the theme it renders in. */
 function Outlet() {
@@ -57,6 +51,7 @@ function Demo() {
             dashboard={() => <p />}
             extraTabs={[]}
             appName="App"
+            themeProvider={{ themeFunctions: FUNCTIONS }}
             overlays={<Outlet />}
         />
     )
@@ -97,7 +92,7 @@ function expectFunctionsApplied(container: HTMLElement) {
 describe("the theme's functions", () => {
     it('apply around a page as the server layout renders it, from the plain-data theme it hands the provider', async () => {
         const container = await mount(
-            <ThemeProvider theme={getTenantTheme()}>
+            <ThemeProvider theme={getTenantTheme()} themeFunctions={FUNCTIONS}>
                 <Button variant="brand" data-testid="brand-button" />
             </ThemeProvider>,
         )
