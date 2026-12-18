@@ -1,6 +1,7 @@
 import path from 'node:path'
 import { expect, test } from '@playwright/test'
 import { clickUserMenuItem, expectFrameParts, expectHomeLink, expectPageFrame, expectTeamLink } from '../page-frame'
+import { seedPeople } from '../people'
 
 /**
  * The page frame (`src/components/app-frame.tsx`) around a signed-in page, as the static demo renders it through
@@ -13,7 +14,7 @@ test('the page frame shows the product, the tenant, the nav and the user menu, a
 }) => {
     await page.goto(indexUrl)
     await page.getByTestId('dashboard-link').click()
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     await expectPageFrame(page)
     await expectTeamLink(page)
 })
@@ -21,7 +22,7 @@ test('the page frame shows the product, the tenant, the nav and the user menu, a
 test("the header's product name links to the welcome route, and Tab reaches it", async ({ page }) => {
     await page.goto(indexUrl)
     await page.getByTestId('dashboard-link').click()
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     await expectTeamLink(page)
     await expectHomeLink(page, {
         href: '#/',
@@ -35,7 +36,7 @@ test("the header's product name links to the welcome route, and Tab reaches it",
 test('the security page is inside the page frame once signed in', async ({ page }) => {
     await page.goto(indexUrl)
     await page.getByTestId('dashboard-link').click()
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     await clickUserMenuItem(page, 'menu-security')
     await expect(page.getByTestId('security-screen')).toBeVisible()
     // The frame's own parts, as on every framed page (`expectPageFrame` also reads the dashboard's greeting).

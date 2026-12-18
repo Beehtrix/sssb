@@ -1,6 +1,7 @@
 import { expect, test, type Page } from '@playwright/test'
 import { clickUserMenuItem } from '../page-frame'
 import { TOTP_PERIOD_SECONDS, totpCode } from '@sssb/kit/testing/e2e'
+import { seedPeople } from '../people'
 
 /**
  * A person sets up an authenticator app from the security page, signs in with a code and with a backup code, replaces
@@ -11,7 +12,7 @@ import { TOTP_PERIOD_SECONDS, totpCode } from '@sssb/kit/testing/e2e'
  * NEXT step's (within the one step either way it allows) and no step of this spec waits for the clock. Wrong codes count
  * towards a lockout of five minutes, so this spec gives none: the one refusal it looks for is a backup code used a second time.
  */
-const PERSON = 'person-teammate'
+const PERSON = seedPeople.member.id
 
 const codeField = (page: Page) => page.locator('[data-testid="second-factor-step"] input[name="code"]')
 

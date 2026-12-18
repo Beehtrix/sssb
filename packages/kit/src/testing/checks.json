@@ -166,6 +166,7 @@
             "tests": [
                 "the app's verb groups are well formed",
                 "every group of the app’s has a plain label in every locale",
+                "every audit verb of the app’s has a plain label, nested by its dots, in every locale",
                 "the app's auditListSubject admits no one the app has not granted"
             ]
         },

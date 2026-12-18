@@ -1,8 +1,9 @@
 import { expect, test, type Page } from '@playwright/test'
+import { seedPeople } from '../people'
 
 /**
  * The page every app that keeps personal data owes: a person asks for a copy of their data and downloads it, and
- * asks to be erased and changes their mind. Wes (`person-other-tenant`) is the person, and nobody is erased: the
+ * asks to be erased and changes their mind. The other tenant's admin is the person, and nobody is erased: the
  * erasure is cancelled during its hold, so the world is left as it was found and no other spec's data is touched.
  *
  * Scheduled work only runs when something ticks it; here the Simulator's run-due does.
@@ -15,7 +16,7 @@ async function signInAs(page: Page, personId: string) {
 }
 
 test('a person asks for a copy of their data and downloads it', async ({ page }) => {
-    await signInAs(page, 'person-other-tenant')
+    await signInAs(page, seedPeople.otherTenantAdmin.id)
     await page.goto('/en/profile')
     await expect(page.getByTestId('your-data')).toBeVisible()
 
@@ -42,7 +43,7 @@ test('a person asks for a copy of their data and downloads it', async ({ page })
 })
 
 test('a person asks to be erased, sees when, and cancels it during the hold', async ({ page }) => {
-    await signInAs(page, 'person-other-tenant')
+    await signInAs(page, seedPeople.otherTenantAdmin.id)
     await page.goto('/en/profile')
     // An erasure a failed earlier run left held on this world is cancelled first (once the section has loaded).
     await expect(page.getByTestId('your-data')).toBeVisible()
@@ -54,7 +55,7 @@ test('a person asks to be erased, sees when, and cancels it during the hold', as
     await page.getByTestId('your-data-erase-confirm-input').fill('someone.else@example.test')
     await expect(page.getByTestId('your-data-erase-submit')).toBeDisabled()
     await expect(async () => {
-        await page.getByTestId('your-data-erase-confirm-input').fill('wes.westgate@example.test')
+        await page.getByTestId('your-data-erase-confirm-input').fill(seedPeople.otherTenantAdmin.email)
         await expect(page.getByTestId('your-data-erase-submit')).toBeEnabled({ timeout: 1_000 })
     }).toPass()
     await page.getByTestId('your-data-erase-submit').click()
