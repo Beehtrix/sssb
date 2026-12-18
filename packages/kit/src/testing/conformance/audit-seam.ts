@@ -7,7 +7,7 @@ import esFramework from '../../i18n/messages/es.json'
 import { authorize } from '../../authz/authorize'
 import type { AbilitySubject } from '../../core/abilities'
 import { LOCALES, type Locale } from '../../core/locale'
-import { isAuditVerb } from '../../core/audit'
+import { isAuditVerb, isFrameworkAuditAction } from '../../core/audit'
 import { auditVerbGroupProblems, seamAuditVerbGroups } from '../../core/audit-list'
 import { composeMessages, type MessageTree } from '../../i18n/messages'
 import type { AuthUser } from '../../ports/auth'
@@ -86,8 +86,16 @@ async function composedCatalogs(): Promise<Record<string, MessageTree>> {
     )
 }
 
-/** Where an app keeps its audit seam: an app's `src/app-config`, or the `app-config` of SSSB's fixture. */
-const AUDIT_SEAM_FILES = ['src/app-config/audit.ts', 'app-config/audit.ts']
+/**
+ * Where an app keeps its audit seam: an app's `src/app-config`, or the `app-config` of SSSB's fixture, as a module or as
+ * a directory's index (both resolve `@sssb/app-config/audit`).
+ */
+const AUDIT_SEAM_FILES = [
+    'src/app-config/audit.ts',
+    'src/app-config/audit/index.ts',
+    'app-config/audit.ts',
+    'app-config/audit/index.ts',
+]
 
 /**
  * The verbs of the app's `AppAuditAction`, read from its audit seam's type with TypeScript, and what kept any from
@@ -105,17 +113,16 @@ export function appAuditVerbs(appDir: string): { verbs: string[]; problems: stri
 /** `appAuditVerbs`, for one seam file; `shown` is how the file is named in a problem. */
 export function auditVerbsOfFile(file: string, shown: string = file): { verbs: string[]; problems: string[] } {
     // The app's own module settings, so an alias (`@/…`) in an import of the seam resolves as it does in the app.
-    const config = ts.findConfigFile(path.dirname(file), ts.sys.fileExists)
-    const parsed = config
-        ? ts.getParsedCommandLineOfConfigFile(config, {}, { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} })
-        : undefined
+    const parsed = projectOf(file)
     const options: ts.CompilerOptions = {
         ...(parsed?.options ?? { module: ts.ModuleKind.ESNext, moduleResolution: ts.ModuleResolutionKind.Bundler }),
         noEmit: true,
         types: [],
         skipLibCheck: true,
     }
-    const program = ts.createProgram({ rootNames: [file], options })
+    // The project's declaration files too, where a verb type may be declared globally.
+    const declarations = (parsed?.fileNames ?? []).filter((name) => name.endsWith('.d.ts'))
+    const program = ts.createProgram({ rootNames: [file, ...declarations], options })
     const source = program.getSourceFile(file)
     const checker = program.getTypeChecker()
     const seam = source && checker.getSymbolAtLocation(source)
@@ -129,7 +136,13 @@ export function auditVerbsOfFile(file: string, shown: string = file): { verbs: s
     const problems: string[] = []
     for (const member of members) {
         if (member.isStringLiteral()) verbs.push(member.value)
-        else {
+        else if (member.flags & ts.TypeFlags.Any) {
+            // What TypeScript makes of a name it could not resolve (an import it could not follow).
+            problems.push(
+                `${shown}'s AppAuditAction could not be resolved: an import of the seam's did not resolve under its ` +
+                    'tsconfig, so its verbs cannot be listed',
+            )
+        } else {
             problems.push(
                 `${shown}'s AppAuditAction holds ${checker.typeToString(member)}, not one verb: declare it as a union ` +
                     "of string literals, so the app's verbs can be listed and labelled",
@@ -137,6 +150,23 @@ export function auditVerbsOfFile(file: string, shown: string = file): { verbs: s
         }
     }
     return { verbs: verbs.sort(), problems }
+}
+
+/**
+ * The tsconfig that holds `file`: the nearest above it, or, when that one is a solution (`files: []` and
+ * `references`), the referenced project that includes the file. Undefined when there is none.
+ */
+function projectOf(file: string): ts.ParsedCommandLine | undefined {
+    const host = { ...ts.sys, onUnRecoverableConfigFileDiagnostic: () => {} }
+    const parse = (config: string) => ts.getParsedCommandLineOfConfigFile(config, {}, host)
+    const nearest = ts.findConfigFile(path.dirname(file), ts.sys.fileExists)
+    const parsed = nearest ? parse(nearest) : undefined
+    if (!parsed || parsed.fileNames.includes(file)) return parsed
+    for (const reference of parsed.projectReferences ?? []) {
+        const referenced = parse(ts.resolveProjectReferencePath(reference))
+        if (referenced?.fileNames.includes(file)) return referenced
+    }
+    return parsed
 }
 
 /**
@@ -150,6 +180,8 @@ export function auditVerbLabelProblems(
 ): string[] {
     const problems: string[] = []
     for (const verb of verbs) {
+        // One of SSSB's own verbs is labelled by SSSB (`auditTrail.actions.<verb>`), and the list reads it there.
+        if (isFrameworkAuditAction(verb)) continue
         if (!isAuditVerb(verb)) {
             problems.push(`${verb} is not an audit verb (letters, digits and hyphens, in segments joined by dots)`)
             continue

@@ -5,6 +5,7 @@ import type { AbilitySubject } from '../../core/abilities'
 import type { AuthUser } from '../../ports/auth'
 import { makeTestTmpDir } from '../tmp-dir'
 import {
+    auditSeam,
     appAuditVerbs,
     auditGroupLabelProblems,
     auditVerbLabelProblems,
@@ -117,6 +118,10 @@ describe("the audit-seam check's verb labels (safeinsights/sssb#850)", () => {
         expect(auditVerbLabelProblems(['created'], { en: { auditActions: { created: 'made' } } })).toEqual([])
     })
 
+    it("asks no label of SSSB's own verbs, which the list reads from SSSB's catalog", () => {
+        expect(auditVerbLabelProblems(['personal-data.exported'], { en: { auditActions: {} } })).toEqual([])
+    })
+
     it('fails a verb that is not one, whose label the list never reads', () => {
         expect(auditVerbLabelProblems(['Visit Created'], { en: labelled })).toEqual([
             'Visit Created is not an audit verb (letters, digits and hyphens, in segments joined by dots)',
@@ -164,6 +169,50 @@ describe("the audit-seam check's reading of AppAuditAction", () => {
         expect(appAuditVerbs(makeTestTmpDir('sssb-audit-verbs-')).problems).toEqual([
             "no src/app-config/audit.ts, which declares the app's AppAuditAction",
         ])
+    })
+
+    it('reads a seam that is a directory, and one importing its verbs through a tsconfig alias', () => {
+        const dir = makeTestTmpDir('sssb-audit-verbs-')
+        mkdirSync(path.join(dir, 'src/app-config/audit'), { recursive: true })
+        writeFileSync(path.join(dir, 'src/app-config/audit/index.ts'), "export type AppAuditAction = 'd.e'\n")
+        expect(appAuditVerbs(dir)).toEqual({ verbs: ['d.e'], problems: [] })
+
+        const seam = "import type { Verbs } from '@/domain/verbs'\nexport type AppAuditAction = Verbs\n"
+        const aliased = app(seam)
+        mkdirSync(path.join(aliased, 'src/domain'))
+        writeFileSync(path.join(aliased, 'src/domain/verbs.ts'), "export type Verbs = 'v.a' | 'v.b'\n")
+        // Unresolved, the import is `any`: named as such, never passed.
+        expect(appAuditVerbs(aliased).problems).toEqual([
+            expect.stringMatching(/AppAuditAction could not be resolved: an import of the seam's did not resolve/),
+        ])
+        const options = {
+            module: 'esnext',
+            moduleResolution: 'bundler',
+            baseUrl: '.',
+            paths: { '@/*': ['./src/*'] },
+        }
+        writeFileSync(
+            path.join(aliased, 'tsconfig.json'),
+            JSON.stringify({ compilerOptions: options, include: ['src'] }),
+        )
+        expect(appAuditVerbs(aliased)).toEqual({ verbs: ['v.a', 'v.b'], problems: [] })
+        // A solution tsconfig, its options in the referenced project that includes the seam.
+        writeFileSync(
+            path.join(aliased, 'tsconfig.json'),
+            JSON.stringify({ files: [], references: [{ path: './tsconfig.app.json' }] }),
+        )
+        writeFileSync(
+            path.join(aliased, 'tsconfig.app.json'),
+            JSON.stringify({ compilerOptions: { ...options, composite: true }, include: ['src'] }),
+        )
+        expect(appAuditVerbs(aliased)).toEqual({ verbs: ['v.a', 'v.b'], problems: [] })
+    })
+
+    it('fails the conformance test itself on a seam whose verbs cannot be listed, before it reads a catalog', async () => {
+        const test =
+            auditSeam.tests['every audit verb of the app’s has a plain label, nested by its dots, in every locale']!
+        const wide = app('export type AppAuditAction = `visit.${string}`\n')
+        await expect(Promise.resolve(test({ appDir: wide }))).rejects.toThrow(/reading AppAuditAction/)
     })
 
     it("reads SSSB's fixture, whose seam is test-fixture/app-config/audit.ts", () => {

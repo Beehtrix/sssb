@@ -17769,13 +17769,20 @@ resolves, and nothing noticed until an audit list rendered the bare verb.
 - **A test in the existing `audit-seam` check, not a check of its own.** It is the audit list's seam doing what the
   list needs, beside the group-label test it shares its catalogs with; an app that opts out of one has opted out of
   the list's seam as a whole.
-- **The verbs come from `AppAuditAction`'s type, read with TypeScript** (a program rooted at the seam file, under the
-  app's own tsconfig so an alias in an import resolves), because the type is all the seam holds of them; an app's
+- **The verbs come from `AppAuditAction`'s type, read with TypeScript** (a program rooted at the seam file, a module or
+  a directory's `index.ts`, under the tsconfig that includes it, a solution config's referenced project included, so an
+  alias in an import resolves, and with that project's declaration files), because the type is all the seam holds of
+  them; an app's
   `auditVerbGroups` is optional and need not list every verb. `never` passes; a union of string literals (written out,
   re-exported, or `(typeof VERBS)[number]` over a const list) is listed; anything else (`string`, a template literal)
   fails, naming the member, since its verbs cannot be listed and so cannot be held to labels. Rejected: a runtime list
   the seam must export (one more thing to keep in step with the type), and checking only the grouped verbs.
 - **The failure names the nested form to write**, and says so when a flat key holding the whole verb is present.
+  A member TypeScript could not resolve (an import that did not resolve reads as `any`) is named as such, never passed.
+  One of SSSB's own verbs in the union asks for no app label: the list reads it from `auditTrail.actions`.
+- **Review** (one Opus round): no blocking finding; four LOWs, all fixed. The seam as a directory, a solution
+  tsconfig, an unresolved import's `any`, SSSB's verbs in the union, and two tests: the conformance entry itself
+  rejecting a seam it cannot read, and an aliased import.
 - **Group labels needed nothing new**: a group id has no dot (`GROUP_ID`), so `auditGroups.<id>` is one level and the
   existing flat lookup is right.
 - Seen red: a flat `ticket.created` in the showcase's `es` catalog, and a template literal member in the fixture's
