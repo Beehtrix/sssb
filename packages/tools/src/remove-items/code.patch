@@ -260,7 +260,7 @@ index 4be74939..956be7b3 100644
  /**
   * The app's catalog for one locale. Framework code (the next-intl request config, the parity tests)
 diff --git a/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx b/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
-index 84ff5868..874f935a 100644
+index e8e99546..874f935a 100644
 --- a/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
 +++ b/src/app/[locale]/(protected)/dashboard/dashboard-glue.tsx
 @@ -1,80 +1,7 @@
@@ -272,8 +272,8 @@ index 84ff5868..874f935a 100644
  
 -/**
 - * The first page with the rows added on this page put back above it, each once. A row can be added before the first
-- * page lands: a page read after the insert already holds it, and one read before it does not, so the list takes the
-- * page and then each added row the page lacks, newest first.
+- * page lands: a page read after the insert already holds it, and one read before it does not, so each added row the
+- * page lacks goes above the page, newest first.
 - */
 -function withAdded(page: Item[], added: Item[]): Item[] {
 -    const onPage = new Set(page.map((item) => item.id))
@@ -912,7 +912,7 @@ index 508f0a50..a493b987 100644
      await page.getByTestId('simulator-pill').click()
 diff --git a/tests/e2e/items.spec.ts b/tests/e2e/items.spec.ts
 deleted file mode 100644
-index 45e1dba0..00000000
+index a938abe8..00000000
 --- a/tests/e2e/items.spec.ts
 +++ /dev/null
 @@ -1,203 +0,0 @@
@@ -988,8 +988,8 @@ index 45e1dba0..00000000
 -
 -/**
 - * True for a request for the list's first page (no cursor), the one the dashboard makes as it loads. Under `next dev`
-- * the dashboard asks for it more than once (React's development checks run its effect twice, and the page can mount
-- * again), so each spec below holds every such request, not just the first.
+- * the dashboard asks for it more than once in a load (four times, when this was written), so each spec below holds
+- * every such request, not just the first.
 - */
 -const isFirstPage = (url: string, method: string) => method === 'GET' && new URL(url).search === ''
 -
