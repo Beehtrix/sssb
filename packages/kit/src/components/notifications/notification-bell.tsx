@@ -92,7 +92,7 @@ export function NotificationBell({
                     <ScrollArea.Autosize mah={360} type="auto">
                         <Stack gap={0}>
                             {items.map((item) => {
-                                const copy = notificationCopy(item.kind, item.payload)
+                                const copy = notificationCopy(item.kind, item.payload, { locale, timeZone })
                                 const ns = copy.namespace ?? FRAMEWORK_NOTIFICATION_NAMESPACE
                                 const href = hrefFor?.(item) ?? null
                                 const text = (

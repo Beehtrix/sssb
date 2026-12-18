@@ -60,6 +60,7 @@ import {
     NotFoundError,
     SecondFactorRequiredError,
     SecondFactorStepUpError,
+    stepUpBody,
 } from '../ports/errors'
 import { refuseCrossSite } from './cross-site'
 import { applyDemoPreset } from './demo-presets'
@@ -269,10 +270,7 @@ export async function simulatorApi(request: Request, context: SimulatorRouteCont
         // Before ForbiddenError, which it extends: a client asks for a code and tries again, or sends a person with no
         // factor set up to the security page (`enrol`).
         if (error instanceof SecondFactorStepUpError) {
-            return Response.json(
-                { error: 'second-factor-step-up', maxAgeMinutes: error.maxAgeMinutes, enrol: error.enrol },
-                { status: 403 },
-            )
+            return Response.json(stepUpBody(error), { status: 403 })
         }
         if (error instanceof ForbiddenError) return Response.json({ error: 'forbidden' }, { status: 403 })
         if (error instanceof NotFoundError) return Response.json({ error: 'not found' }, { status: 404 })

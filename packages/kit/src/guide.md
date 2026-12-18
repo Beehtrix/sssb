@@ -661,9 +661,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   the stricter choice: it asks every person on that route for a recent factor, the setting off included, and sends one
   with no authenticator app to set one up first. Nothing holds your own routes to it: SSSB's own helpers step up only
   team management (above) and personal data (below). Answer it
-  in `src/app/api/respond.ts` with 403 `{ error: 'second-factor-step-up', maxAgeMinutes, enrol }` (`enrol` is true for a
-  person with no authenticator app: nothing set up, or a phone alone, which a step-up cannot ask for), before the
-  `ForbiddenError` line, and make the call from the browser through
+  in `src/app/api/respond.ts` with 403 `{ error: 'second-factor-step-up', maxAgeMinutes, enrol, signInAgain? }` (`enrol`
+  is true for a person with no authenticator app: nothing set up, or a phone alone, which a step-up cannot ask for), before the
+  `ForbiddenError` line (SSSB's `mapPortError` does both), and make the call from the browser through
   `useSecondFactorStepUp` (`@sssb/kit/components/auth/second-factor-step-up`), which asks for a code on SSSB's own dialog
   and makes the call once more. Its client is the security page's: `useRealSecondFactorClient()` from
   `@sssb/kit/adapters/real/security-form` in real mode, `simulatedSecondFactorClient()` in simulated mode. Where the
@@ -675,6 +675,15 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   `stepUpForPersonalData(user)` alone and a 204, after the same lookup and `authorize` as the download
   (`@sssb/kit/server-lib/personal-data-routes`), and let the browser navigate only after that 204, made through the
   hook's `run`.
+- A step-up refuses a session that began before a second factor now on the person's account was added, however recent
+  its check (`signInAgain: true`; `AuthUser.sessionPredatesSecondFactor`): someone holding only a stolen session could
+  have added that factor, an authenticator app or a phone, through the identity provider's own API. The dialog asks for
+  no code then and tells the person to sign out and sign in again. In real mode SSSB records the factors it sees on the
+  account, and when it first saw each, in the account's private metadata under `sssbSecondFactorsSeen`, so a person
+  signs in again once after adding a factor, and a person who already has one once after you upgrade, before a step-up
+  passes. Leave that key alone
+  in your own Clerk code, and never replace a user's private metadata whole (`replaceUserMetadata`), which drops it and
+  sends everyone with a factor to sign in again.
 - Turning the setting on revokes no token minted before, and credentials with no session, personal tokens and inbound
   mail, are not covered by it or by the step-up.
 - An account with no factor set up is protected only once its owner sets one up: whoever holds its password can sign
@@ -762,8 +771,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   about a change, record on the audit row as an id or a code (`detail`), never a name or an address.
 - Times are shown in the display time zone, with the zone's short name; storage stays UTC. The zone is the person's
   own, else their team's, else `params.ui.timeZone` (an IANA name, which `SssbApp` passes as `DISPLAY_TIME_ZONE`, the
-  one `pnpm dev` reads); with none set, every time renders as before. Emails, notification copy and schedule summaries
-  keep UTC. The locale layout renders `DisplayTimeZone` (`@sssb/kit/server-lib/display-time-zone`) inside
+  one `pnpm dev` reads); with none set, every time renders as before. SSSB's notices name their days in the zone of
+  whoever reads them: the bell in its reader's, an email or SMS in its recipient's team's, else the deployment's (a
+  person's own zone lives on their account, which a deployment reads only in their session; the simulated world reads
+  it). Schedule summaries keep UTC, and an app's own notification copy formats its own values. The locale layout renders `DisplayTimeZone` (`@sssb/kit/server-lib/display-time-zone`) inside
   `NextIntlClientProvider`, around everything that shows a time, and the static demo gives `DisplayTimeZoneProvider`
   (`@sssb/kit/components/time-zone`) a zone of its own, never by importing `config/params.ts`, which would put every
   parameter in its bundle. A component of your own formats an instant with `formatInstant` (`@sssb/kit/core/time-zone`)

@@ -17031,3 +17031,153 @@ can grow. Decided overnight without the maintainer, as the batch's brief allows.
 - **Reviews:** two Opus code rounds and one independent Fable security review. Round 1 and Fable agreed on the
   guard's reach (then `next dev` only), the Origin check's weakness and the inbound write; round 2 found only lows, three
   in round 1's fixes and one in the original work (`service-token`), which are fixed or recorded above.
+## A step-up refuses a session older than a second factor on the account (2026-12-17, `fix/stale-session-step-up`)
+
+safeinsights/sssb#806: someone holding a stolen session of a person whose only factor is a phone could add their own
+authenticator app through Clerk's Frontend API (`createTOTP`, `verifyTOTP`), skipping SSSB's security page, and pass
+every step-up with codes from it. Whether Clerk's own reverification stops that on a stale session has not been observed
+(cutover row `auth-second-factor`). The maintainer decided on 2026-12-17 to build the guard hermetically and fail
+closed, without waiting for that observation.
+
+- **Every second factor, not only the app.** The first build watched `totpEnabled` alone. The review's first round pointed
+  out the same thief adding their own phone, reserving it for second factor and passing the session's check by text: the
+  session token's `fva` says how long ago a factor was passed, not which. So the record is the set of factors Clerk
+  reports (`totp`, `backup`, and `phone:<id>` for each number reserved for second factor, by Clerk's id for it), and a
+  step-up refuses a predating session whatever its factors, a phone-only one included.
+- **Where it is kept: the account's private metadata in Clerk**, `sssbSecondFactorsSeen: { at, factors }`, written by
+  the real adapter when it reads an account whose factors are not the record's. A factor the record lacks sets `at` to
+  now; one the record has and the account no longer does is dropped and keeps `at`, so the same kind added later is new
+  again; no factor at all clears the record. `factors` is one comma-joined string, since Clerk deep-merges a metadata
+  update and a list might be merged into the old one. Only a server holding the secret key reads or writes it.
+    - Rejected: a table of SSSB's own, the issue's sketch. It needs a framework migration, a table keyed by a person
+      outside any tenant, a place in the erasure machinery and the contract proofs, for one record that belongs with the
+      account it describes. Clerk deletes it with the account; an erasure that keeps the account keeps it, as it keeps
+      `totpEnabled`.
+- **What is compared: the session's start (`sessions.getSession`'s `createdAt`) against `at`**, strictly earlier
+  refused. The start never changes, so each server keeps it per session id (1000 at most), and a person with a factor
+  costs one Backend API read per session per server, beside the membership read, plus the writes. A failed read or
+  write is tried again after a minute, refused meanwhile, so a call Clerk keeps refusing costs one a minute, not one a
+  request; concurrent requests make one write.
+    - Rejected: the session token's first-factor age (`fva[0]`), which costs nothing. It is in whole minutes, so a
+      session signed in within a minute after the moment stays ambiguous, and a fail-closed reading of it could refuse
+      a person who signed in again promptly for that session's whole life.
+    - Rejected: skipping the check where no second factor is required (`AUTH_SECOND_FACTOR` off). An app may call
+      `requireRecentSecondFactor` without that guard, which the guide offers as the stricter choice.
+- **The moment is the later of the server's clock and the account's `updatedAt`** (Clerk's clock, which adding a factor
+  is expected to move; the cutover row checks it), so a server whose clock is behind Clerk's lets through no session
+  Clerk created before the factor.
+- **Fail-closed everywhere it cannot tell:** a record it cannot write for a factor just seen, no session id, a session
+  it cannot read, one owned by another account or with no start, and a phone reserved for second factor with no usable
+  id are all read as predating. A clear it cannot write is only a warning: an account with no factor has nothing for a
+  step-up to take, and a later read tries again.
+- **Only the step-up reads it.** A required second factor (`AUTH_SECOND_FACTOR`) still counts the session: refusing
+  there would hold the person who just set up an app to the security page in the very session they set it up from.
+- **The refusal is `SecondFactorStepUpError` with `signInAgain`**, answered 403 with `signInAgain: true` added to the
+  body (only when true, so every other answer is unchanged), and checked before the check's age: no code gets such a
+  session past, so the dialog asks for none and says to sign out and sign in again.
+    - Rejected: a sign-out button or a link in the dialog. Signing out is the provider client's in real mode and a
+      route of the app's in simulated mode; the hook knows neither, and the sign-in page sends a signed-in person on to
+      where they were going.
+- **The cost, accepted:** every person signs in again once after adding a factor, and every person who already has one
+  once after the upgrade, before a step-up passes; that includes one whose first request after the upgrade is a fresh
+  sign-in, since the first sighting's moment is later than any session it sees.
+    - Rejected (round 1's suggestion): passing such a session when it passed a second factor at sign-in. A session made
+      before a thief added a factor may also have passed one at sign-in, with the person's own phone.
+- **The simulated adapter says nothing** (the field is absent, and passes): the Simulator's factors are set up only by
+  the person on its own page, and there is no stolen session to model.
+- **What it cannot see, left with the cutover row:**
+    - a factor removed and the same kind added again with no read of SSSB's between, so the record never drops it: an
+      authenticator app replaced (Clerk names no app), backup codes renewed, or an app removed elsewhere (another
+      product on a shared instance, Clerk's own pages) before a thief adds theirs. A phone added again is caught if Clerk gives
+      the number a new id, as it is expected to for each one it creates (the cutover row checks it). Clerk's
+      `user.updated` webhook may show every change; safeinsights/sssb#828 proposes reading it;
+    - a record written by a slow request after a concurrent clear, which a later read with no factor clears again;
+    - a "sign in again" that asks the thief for no password: if Clerk lets a stale session add a first factor (an
+      address of their own for an emailed code, a passkey, a linked account), they can sign in afresh with it and their
+      own second factor. The cutover row asks which of those Clerk's reverification stops.
+
+## The gitleaks allowlist names values and rules, never paths, and CI probes it (2026-12-17, `fix/gitleaks-allowlist`)
+
+safeinsights/sssb#817: under gitleaks 8.30.1 the three `.gitleaks.toml` entries that paired `paths` with `regexes`
+under `condition = "AND"` skipped every finding in their files (probed: a Stripe-shaped value that was not the
+allowlisted one passed in `audit.test.ts` and was reported elsewhere).
+
+- **Every entry is `targetRules` and `regexes` alone, each regex `^…$` around one literal value.** The values were read
+  from a full-history scan without the three entries (`gitleaks git --log-opts=--all`, 2,600 commits): five findings,
+  four values, two rules (`generic-api-key`, `stripe-access-token`). A value is now allowed anywhere, which is what an
+  entry kept for history needs (the files moved from `packages/keel/` to `packages/kit/`, and two no longer hold the
+  literal). Rejected: keeping `paths` and dropping `condition` (OR, the same hole), and a `regexTarget = "line"` regex
+  (it still came with the path).
+- **The probe is a script CI's `secret-scan` job runs** (`scripts/secret-scan-probe.mjs`, after the history scan, with
+  the binary that step checked), not only a unit test, because CI's unit jobs have no gitleaks and installing one there
+  would be a download in the unit run. It checks the config's shape and, for each allowlisted value, runs `gitleaks dir`
+  over the file it came from twice: the exact value must pass, and a near-miss (its last character changed) must be
+  reported by the same rule. `tests/tooling/gitleaks-allowlist.test.ts` runs the shape checks everywhere, and the
+  gitleaks cases where the version CI pins is on the PATH; it also runs the probe against the old entries and expects
+  each near-miss to go unreported, which is the gate seen to fail.
+- **The shape check reads the whole file and refuses what it does not read.** The branch's two reviews (Opus, and an
+  independent one on Fable) each built configs that widened the scan while a reader of `[[allowlists]]` tables alone
+  passed them: a `[[rules]]` table overriding a default rule or carrying an inline allowlist, `disabledRules` or `path`
+  under `[extend]`, and a header TOML reads as `allowlists` but the text does not (`[["allow\u006cists"]]`). Now the
+  file holds `[extend]` with `useDefault = true` and `[[allowlists]]` entries of `description`, `targetRules` and
+  `regexes`, each a one-line value, and nothing else. Every pair of a target rule and a literal needs its own probe
+  case, so `audit.test.ts`'s entry became one per rule. An entry that needs more (a `stopwords` list, a custom rule)
+  extends the script and its test in the same change.
+- **Two ways around any allowlist are closed in SSSB's own scan.** CI's scan passes `--ignore-gitleaks-allow`, so a
+  `gitleaks:allow` comment on a line skips nothing (the full history passes with it), and the probe refuses a
+  `.gitleaksignore` at the repository's root, which `gitleaks git` reads from the directory it runs in. The generated
+  workspace's scan passes `--ignore-gitleaks-allow` too (`create-generate.test.ts` holds its command equal to SSSB's);
+  it has no probe and no `.gitleaksignore` refusal, which is safeinsights/sssb#827.
+- **The probe has a control.** CI only ever hands it the good config, so a probe that could see no hole would pass
+  for ever: it also runs against the config plus an entry that skips every file, and fails unless that shows a hole for
+  every case. Its gitleaks half is tested against a stand-in binary as well (reporting nothing, everything, or writing
+  no report), so the unit jobs, which have no gitleaks, still cover it.
+- **No allowlisted value sits under a key a rule reads.** The probe first held its cases' values under `secret:`,
+  which `generic-api-key` reads, so the script's own commit was a finding (the second review round found it, by running
+  CI's range scan); the field is `allowed`, and the branch was rewritten before it was pushed.
+- **The probe judges the pull request's own config with the pull request's own script.** A change that weakens both
+  passes it; review of `.gitleaks.toml` and `scripts/secret-scan-probe.mjs` is the guard there, as for every other
+  gate in the repository.
+- **The generated `.gitleaks.toml`'s comment advised the AND shape**; it now shows a value-and-rule entry, with a
+  changeset for `@sssb/create` (Kind `scaffold`, Action `optional`) that also corrects v0.2.0-rc.2's advice to keep
+  keel's path-scoped entry.
+- **Not reported upstream.** Whether gitleaks means `condition` to be ignored for `paths` in a global allowlist was not
+  read in its source; only the behaviour was probed. Reporting it to the gitleaks project is left to the maintainer.
+
+## SSSB's notices carry the instant and name its day in the reader's zone (2026-12-17, `fix/notification-time-zone`)
+
+safeinsights/sssb#460. Since #454 the personal-data screens name a held erasure's end and a copy's expiry as a day in
+the display zone, while the notices about the same request carried the UTC day (`YYYY-MM-DD`), so west of UTC the two
+could name different days.
+
+- **The payload carries the instant; the copy formats it when it is shown** (the issue's open question). The bell is
+  read by its recipient, in a page that has already resolved their zone, so it formats there (`useDisplayTimeZone()`);
+  the server's email and SMS format at send time for the recipient. `notificationCopy` takes an optional reader,
+  `{ locale, timeZone }`, and a framework kind's day becomes `formatInstant(…, 'day')` in that zone, with its short name.
+  With no zone, or no reader, it names the UTC day, exactly as before. Rejected: formatting when the row is written,
+  which would freeze the zone of whoever the server resolved at that moment into a row its reader may read after
+  changing theirs, and could only be the server's guess for a person who chose their browser's zone.
+- **A notice stored before the change keeps its bare UTC day, shown as written.** Read as an instant it would be
+  midnight UTC, the day before anywhere west of it. No migration rewrites old rows: they keep the day they always said.
+- **The recipient's zone outside a request.** Their own zone where the fan-out's deps can say it (`resolveTimeZone`,
+  beside `resolveLocale`: the simulated world reads the person's profile), then the zone of the team the notice is in
+  (`organizations.time_zone`, read by the fan-out), then `DISPLAY_TIME_ZONE`. A person's `browser` names no zone
+  outside a browser and is passed over, as the server's request config passes it over. Real mode has no
+  `resolveTimeZone`, as it has no `resolveLocale`: the person's setting is on their identity provider account, which
+  the auth port reads only for the person's own session, and a lookup per recipient would be a provider call per
+  notice. The team's zone covers the common case; a per-recipient lookup for locale and zone together is safeinsights/sssb#825.
+  Each layer that cannot be read (the team's row, a malformed variable, the resolver throwing) is passed over with a
+  log line: a display setting never costs a notice its delivery. The zone is read only for a kind whose copy names a
+  day (`notificationNamesDay`), only when an email or SMS is due, and inside the deferred send: after the response in
+  real mode, inline in simulated mode, where `deferAfterResponse` runs its work at once.
+- **The copy is still made before the hand-off** (review round 1): made only inside the deferred send, a copy that
+  throws (an app's, for a payload it cannot read) failed a send nobody counts, and a member whose preferences left only
+  email counted as reached. The fan-out makes the zone-free copy first, as it did, and remakes a day-naming kind's copy
+  with the zone inside the send.
+- **The static demo** formats its emails and SMS in the demo's one zone (its URL's), which stands for every
+  recipient's there, as its screens do.
+- **App kinds are unchanged**: `appNotificationCopy` is handed its payload alone, and the seam's signature is not
+  widened here (the conformance suite's stand-in call and every app's two-parameter function stay as they are). Handing
+  the app's copy the reader is safeinsights/sssb#826.
+- **Changeset:** Kind and Action `none`, a `patch`: no adopter has to do anything, and the two payload fields' new shape
+  is named in it for an app that reads them.

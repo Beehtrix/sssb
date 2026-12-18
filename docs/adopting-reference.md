@@ -1559,8 +1559,11 @@ stays UTC: this is display only. The zone is the first of these that is set:
 3. the deployment's: `params.ui.timeZone` in `apps/<app>/config/params.ts`, an IANA name such as `America/Chicago`.
 
 With none set, every time renders exactly as it did before the zone existed: no short name, the personal-data screens'
-days in UTC, and everything else in the runtime's own zone. Emails, notification copy and schedule summaries keep
-their UTC days and times whatever is set (safeinsights/sssb#460).
+days in UTC, and everything else in the runtime's own zone. SSSB's notices (a held erasure's, a ready copy's) carry the
+instant and name its day in the reader's zone: the bell in the zone its page resolved, an email or SMS in the
+recipient's team's zone, else the deployment's, since a person's own zone is read only in their session (the simulated
+world reads it too). Schedule summaries keep UTC, and an app kind's copy (`appNotificationCopy`) is handed its payload
+alone, so a time it names is formatted as the app chooses.
 
 The deployment's layer is read from the server's environment alone, `DISPLAY_TIME_ZONE`, which `SssbApp` sets from
 `params.ui.timeZone` and refuses at synth when it is no zone. **`pnpm dev` ignores `params.ui.timeZone`**: set
