@@ -10,7 +10,8 @@ several). Paths below are relative to an app's directory.
    (Playwright is each app's dependency, not the workspace root's), then retry.
 2. Spawn a read-only review subagent on the full branch diff against the base branch. Give it this checklist, and
    the SSSB app guide as the rules it holds the diff to: `.claude/sssb-guide.md` at the workspace root, which the
-   project's CLAUDE.md imports (in SSSB's own repository, CLAUDE.md imports the guide's source):
+   project's CLAUDE.md imports, and every topic file in `.claude/sssb-guide/` whose row in the core's table the diff
+   touches (in SSSB's own repository, CLAUDE.md imports the guide's source, core and topics):
     - App-guide violations: vendor SDK imports (static or `import()`) outside `src/adapters/real/` (if any);
       `process.env` reads outside it and the guide's other named places; a framework import that is not a
       published `@sssb/kit/…` subpath; a framework union or registry edited instead of registered through

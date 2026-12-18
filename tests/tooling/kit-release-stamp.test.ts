@@ -49,7 +49,10 @@ const stamped = (kit: string) => path.join(kit, 'dist/release.json')
 describe("@sssb/kit's release stamp", () => {
     it('is written when the package is packed, after the build that empties dist/', () => {
         const manifest = JSON.parse(readFileSync(path.join(REPO, 'packages/kit/package.json'), 'utf8'))
-        expect(manifest.scripts.prepack).toBe('node scripts/build-testing-e2e.mjs && node scripts/stamp-release.mjs')
+        expect(manifest.scripts.prepack).toBe(
+            // Then the API index (safeinsights/sssb#854), into the same dist/.
+            'node scripts/build-testing-e2e.mjs && node scripts/stamp-release.mjs && node scripts/api-index.mjs',
+        )
         // It ships with dist/, which the files allowlist already names (and the changeset gate already knows).
         expect(manifest.files).toContain('dist')
     })

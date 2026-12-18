@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto'
 import { CommitTransactionCommand, ExecuteStatementCommand } from '@aws-sdk/client-rds-data'
 import { AbortedTransactionError, PostgresIntrospector, sql, type Kysely } from 'kysely'
 import { Migrator } from 'kysely/migration'
@@ -175,6 +176,39 @@ describe('SSSB on the RDS Data API driver (contract, through the emulator)', () 
             select current_user as role, current_setting('app.current_tenant', true) as tenant`.execute(db())
         expect(after.rows[0]!.role).not.toBe('app_user')
         expect(['', null]).toContain(after.rows[0]!.tenant)
+    })
+
+    test("the team-schedule reconcile gives each of a tenant's teams one schedule, once, through the Data API", async () => {
+        const suffix = randomUUID().slice(0, 8)
+        const [tenant] = await db()
+            .insertInto('tenants')
+            .values({ slug: `team-schedules-${suffix}`, name: 'Team schedules' })
+            .returning('id')
+            .execute()
+        const orgs = await db()
+            .insertInto('organizations')
+            .values([0, 1].map((i) => ({ tenant_id: tenant!.id, slug: `team-schedules-${suffix}-${i}`, name: `${i}` })))
+            .returning('id')
+            .execute()
+        const kind = `fixture-sweep-${suffix}`
+        const entries = [{ kind, spec: { type: 'interval', everyMinutes: 30 } as const }]
+        const now = new Date(Date.UTC(2031, 0, 1, 0, 10))
+        const { reconcileTeamSchedules } = await import('../../db/schedules')
+        const made = await dataApi.withTenant(tenant!.id, (trx) =>
+            reconcileTeamSchedules(trx, tenant!.id, now, entries),
+        )
+        const again = await dataApi.withTenant(tenant!.id, (trx) =>
+            reconcileTeamSchedules(trx, tenant!.id, now, entries),
+        )
+        expect([made, again]).toEqual([2, 0])
+        const rows = await db()
+            .selectFrom('job_schedules')
+            .select(['org_id', 'spec', 'next_run_at'])
+            .where('kind', '=', kind)
+            .execute()
+        expect(rows.map((row) => row.org_id).sort()).toEqual(orgs.map((org) => org.id).sort())
+        expect(rows.every((row) => new Date(row.next_run_at).toISOString() === '2031-01-01T00:40:00.000Z')).toBe(true)
+        expect(rows[0]!.spec).toEqual(entries[0]!.spec)
     })
 
     test('a throw inside a transaction rolls the Data API transaction back, and its writes with it', async () => {

@@ -22,7 +22,7 @@ import { columns, CreateError, displayName } from './args.js'
 import * as files from './files.js'
 import { formatJson, packageJson } from './json.js'
 import { holdSignals, releaseSignals } from './signals.js'
-import { filesUnder, fromStored, GUIDE_FILE, readTemplate } from './template.js'
+import { filesUnder, fromStored, GUIDE_FILE, GUIDE_TOPICS_DIR, readTemplate } from './template.js'
 
 /** The @sssb packages the workspace installs (the seam, @sssb/app-config, is the app's own and never installed). */
 export const SSSB_PACKAGES = ['kit', 'tools', 'eslint-plugin', 'cdk']
@@ -380,11 +380,20 @@ function writeWorkspace(root, c, templateDir) {
     }
     // The app guide's stamped copy, as `sssb guide` writes it (@sssb/tools' guide.js; the generator depends on no SSSB
     // package): `sssb doctor` fails a workspace without it, and fails it again once an upgrade's guide differs.
+    // Its topic files go beside it, each under the same stamp, whose hash covers the set as @sssb/tools' guideSetHash does.
     const guide = readFileSync(path.join(templateDir, GUIDE_FILE))
-    written['.claude/sssb-guide.md'] =
-        `<!-- sssb-guide sha256:${createHash('sha256').update(guide).digest('hex')} (copied from @sssb/kit ` +
-        `${meta.version} by \`sssb guide\`: edit nothing here; rerun it after an upgrade and review the diff) -->\n\n` +
-        guide.toString('utf8')
+    const topicsDir = path.join(templateDir, GUIDE_TOPICS_DIR)
+    const topics = readdirSync(topicsDir)
+        .filter((name) => name.endsWith('.md'))
+        .sort()
+        .map((name) => ({ name, body: readFileSync(path.join(topicsDir, name)) }))
+    const setHash = createHash('sha256').update(guide)
+    for (const topic of topics) setHash.update(`\n<!-- sssb-guide topic ${topic.name} -->\n`).update(topic.body)
+    const stamp =
+        `<!-- sssb-guide sha256:${setHash.digest('hex')} (copied from @sssb/kit ` +
+        `${meta.version} by \`sssb guide\`: edit nothing here; rerun it after an upgrade and review the diff) -->\n\n`
+    written['.claude/sssb-guide.md'] = stamp + guide.toString('utf8')
+    for (const topic of topics) written[`.claude/sssb-guide/${topic.name}`] = stamp + topic.body.toString('utf8')
     for (const [relative, text] of Object.entries(written)) {
         const file = path.join(root, relative)
         mkdirSync(path.dirname(file), { recursive: true })

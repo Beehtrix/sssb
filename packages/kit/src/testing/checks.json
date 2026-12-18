@@ -170,6 +170,15 @@
             ]
         },
         {
+            "id": "job-schedules",
+            "runner": "unit",
+            "title": "every recurring app job runs in a deployment, not only in the seed",
+            "tests": [
+                "every teamSchedules entry names an app job kind and a schedule SSSB takes",
+                "no app job kind is scheduled by the seed alone"
+            ]
+        },
+        {
             "id": "contract-owner-pass",
             "runner": "contract",
             "title": "a non-superuser owner on real Postgres",

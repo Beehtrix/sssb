@@ -39,8 +39,9 @@ export interface DocPathsConfig {
     buildOutputs?: string[]
     /**
      * Docs whose citations are relative to a directory rather than to the root: doc path (root-relative, as `include`
-     * finds it) to that directory. SSSB maps the app guide `@sssb/kit` ships, `packages/kit/src/guide.md`, to
-     * `apps/starter`; an adopter maps its copy, `.claude/sssb-guide.md`, to its own app. Every citation in such a doc
+     * finds it) to that directory. SSSB maps the app guide `@sssb/kit` ships, `packages/kit/src/guide.md` and each of
+     * its topic files under `packages/kit/src/guide/`, to `apps/starter`; an adopter maps its copies,
+     * `.claude/sssb-guide.md` and each file in `.claude/sssb-guide/`, to its own app. Every citation in such a doc
      * is joined onto the directory before it is resolved, and the reference-app rule then applies to the result.
      * Optional, default none. A doc is gated only if `include` reaches it; this says only how to read it.
      */
