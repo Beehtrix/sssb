@@ -51,6 +51,7 @@ export async function AcceptInvitationPage({
                         ticket={search.__clerk_ticket ?? null}
                         status={search.__clerk_status ?? null}
                         redirectTo={`/${locale}/dashboard`}
+                        signInHref={`/${locale}/signin`}
                         labels={{
                             missingTicket: t('ticketMissing'),
                             accepting: t('ticketAccepting'),

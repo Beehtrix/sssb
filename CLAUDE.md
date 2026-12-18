@@ -133,7 +133,8 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
 
 ## Workflow
 
-- **`pnpm verify`** here runs typecheck + lint + unit + knip + `sssb doctor` + `sssb check-e2e` in parallel, then e2e,
+- **`pnpm verify`** here runs typecheck + lint + unit + knip + `sssb doctor` + `sssb check-e2e` in parallel, each to the
+  end (a red run lists every check that failed), then e2e,
   static-demo build, demo size budget, static-demo e2e. E2E needs Playwright chromium installed
   once: `pnpm exec playwright install chromium`. **`sssb doctor`** (`pnpm sssb:doctor`, or `pnpm exec sssb doctor` from the root: one run checks
   every app, starting from the first when the root takes no `@sssb/kit`; never `pnpm doctor`, which is pnpm's own) fails unless the config a bare `vitest` would load for each app

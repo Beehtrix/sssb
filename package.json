@@ -30,7 +30,7 @@
         "jscpd": "jscpd",
         "sssb:doctor": "sssb doctor",
         "check:e2e": "pnpm --filter './apps/*' check:e2e",
-        "verify": "concurrently --kill-others-on-fail --group 'pnpm:typecheck' 'pnpm:lint' 'pnpm:test:unit' 'pnpm:knip' 'pnpm:sssb:doctor' 'pnpm:check:e2e' && pnpm test:e2e && pnpm build:demo-static && pnpm check:demo-size && pnpm e2e:demo-static",
+        "verify": "concurrently --group 'pnpm:typecheck' 'pnpm:lint' 'pnpm:test:unit' 'pnpm:knip' 'pnpm:sssb:doctor' 'pnpm:check:e2e' && pnpm test:e2e && pnpm build:demo-static && pnpm check:demo-size && pnpm e2e:demo-static",
         "ladle": "pnpm --filter showcase ladle",
         "pre:commit": "pnpm exec lint-staged",
         "build:demo": "pnpm --filter showcase build:demo",
