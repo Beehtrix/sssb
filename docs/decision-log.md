@@ -17031,6 +17031,42 @@ can grow. Decided overnight without the maintainer, as the batch's brief allows.
 - **Reviews:** two Opus code rounds and one independent Fable security review. Round 1 and Fable agreed on the
   guard's reach (then `next dev` only), the Origin check's weakness and the inbound write; round 2 found only lows, three
   in round 1's fixes and one in the original work (`service-token`), which are fixed or recorded above.
+## An app with no notification kinds exports no copy function (2026-12-17, `fix/optional-notification-copy`)
+
+safeinsights/sssb#115. `appNotificationCopy` was the one seam export an empty registration still had to write: the
+framework imported it by name and called it from `copyKeys`'s `default:`, so the starter carried a function whose
+parameters were both `never`. The 2026-11-18 entry deferred this half because a named import has no "absent" form a
+type checker accepts.
+
+- **Read through the namespace, required by a type.** `core/notifications.ts` no longer imports the copy by name: it
+  reads it from the seam's namespace behind an `in` guard (as `notificationEmailHtml` is read, so a test's mock without
+  it does not throw), and assigns the namespace to `NotificationsSeamCopy`, which makes the export optional when
+  `AppNotificationKind` is `never` and required, typed `AppNotificationCopy`, otherwise. Seen to fail: with the
+  fixture's copy renamed away, `tsc -p packages/kit/tsconfig.strict.json` reports at the assignment that the property
+  `appNotificationCopy` is missing but required. The type carries `appNotificationKinds` too, since TypeScript refuses
+  to assign a module to a type whose properties are all optional.
+    - **Coverage of the kinds is checked on the parameter list as a tuple** (review round 1, Opus, LOW): assigning the
+      copy to `AppNotificationCopy` compares parameters bivariantly where an adopter compiles the kit with
+      `strictFunctionTypes` off (allowed beside `strict`), so a copy for fewer kinds than the seam registers passed,
+      where the named import's direct call had refused it under every option. `NotificationsSeamCopyCoversKinds` asks
+      that `[AppNotificationKind, AppNotificationPayloadMap[AppNotificationKind]]` extend the copy's `Parameters`, which
+      tuple assignability checks one way. Seen to fail: with the fixture given a second kind and a copy typed for the
+      first only, `tsc -p packages/kit/tsconfig.strict.json --strictFunctionTypes false` reports the copy, naming the
+      rule in the error. The review also compiled the seam under `exactOptionalPropertyTypes` off,
+      `verbatimModuleSyntax` and `isolatedModules`, with `export const`, a re-export under the name, and a generic copy,
+      all as expected.
+    - Rejected: a default copy the framework falls back to for an app kind with none (the issue's first sketch). It
+      would let an app with kinds forget its copy and render raw keys, which the conformance suite's
+      `notification-copy` check would then be the only thing to catch.
+    - Rejected: dropping the type check and relying on the runtime error alone. A forgotten copy should fail the build,
+      as the named import made it fail before.
+- **The runtime guard stays.** A seam no type checker saw that registers a kind and no copy throws, naming the kind and
+  the export, when the kind's copy is asked for.
+- **The starter** drops the function and its comment's "rough edge"; its header says the copy comes with the first kind.
+  `sssb remove-items`' diffs do not touch the file, and its prose names nothing of this repository's.
+- **Changeset:** Kind `scaffold`, Action `optional`, a `patch` naming `@sssb/kit` and `@sssb/create` (the plugin's
+  `/sssb:new-notification-kind` changed, which ships through the generator's pin). An existing app's placeholder still
+  type-checks: a function of `never` parameters is assignable to `AppNotificationCopy` when the app has no kinds.
 
 ## A step-up refuses a session older than a second factor on the account (2026-12-17, `fix/stale-session-step-up`)
 
@@ -17182,3 +17218,27 @@ could name different days.
   the app's copy the reader is safeinsights/sssb#826.
 - **Changeset:** Kind and Action `none`, a `patch`: no adopter has to do anything, and the two payload fields' new shape
   is named in it for an app that reads them.
+
+## `pnpm verify` runs every check of its group to the end (2026-12-17, `fix/verify-every-failure`)
+
+safeinsights/sssb#111: `verify`'s parallel group ran under concurrently's `--kill-others-on-fail`, so the first check
+to fail stopped the rest, and a session fixed one failure, ran `verify` again, and only then saw the next.
+
+- **Dropped the flag**, in this repository's root `verify` and in the one `@sssb/create` writes, over the issue's
+  other option (fail-fast by default with a `verify:all` mode). `verify` is a gate that sessions run and read as the
+  list of what is broken, and a second, opt-in script is the one nobody runs. Measured with concurrently 10.0.7: without
+  the flag, two commands that fail and one that passes all report, and the exit code is 1; with it, of two that fail,
+  the slower ends `exited with code SIGTERM` and its output never prints. A red run now waits for the slowest
+  check, which already sets the wall clock of a green one. The `&&` steps after the group keep stopping at the first
+  red: they are the expensive ones, and would run against a tree known to be broken.
+- **The cost: a check that hangs now holds the run open.** With the flag, another check's failure stopped it; now the
+  run waits until it is stopped (Ctrl-C locally, the job's timeout on CI), and `--group` holds back the other checks'
+  output until then. Accepted: a hang is rare and visible, a hidden second failure was neither.
+- **Found beside it:** `verifyGateProblems` refused `--success first` but not its short form, `-s first`, which also
+  lets a failed check pass; it refuses both now.
+- **Held by tests.** `tests/tooling/verify-script.test.ts` holds the root's `verify`; the generated one is held by
+  `verifyGateProblems` (`scripts/pack-and-consume/checks.mjs`), which now refuses concurrently's `--kill-others` in a
+  script `verify` reaches beside the forms that let a gate pass unrun, and which `create-generate.test.ts` and pack
+  and consume apply. Both were seen red with the flag put back.
+- **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
+  that did not run, or a check that ends `SIGTERM`, as unknown, not passed.
