@@ -76,9 +76,9 @@ export interface WorkspacePort {
 }
 ```
 
-Export a typed conflict error from the port module (§6, owner mismatch) so a route can map it to a 409
-without importing the adapter. If you also need account erasure, add a fifth operation, `deleteOwner(email)`, that deletes the
-owner and everything they own ("Erasure" below says how it joins the erasure); §6 is the part of that which bites.
+Export a typed conflict error from the port module (§6, owner mismatch) so a route can map it to a 409 without importing
+the adapter. If you also need account erasure, add a fifth operation, `deleteOwner(email)`, that deletes the owner and
+everything they own ("Erasure" below says how it joins the erasure); §6 is the part of that which bites.
 
 ## 3. The fake
 
@@ -231,17 +231,25 @@ one operation to the port, `deleteOwner(email): Promise<'done' | 'pending'>`.
 
 The `erase` hook cannot call it itself. `apps/<app>/src/app-config/personal-data.ts` is bundled into client code (the
 policy is read in the browser, and the static demo imports it), and a hook is handed only SSSB's `db` and `storage`, so
-an `import()` of your registry there would pull its server-only graph into the client bundle (safeinsights/sssb#884;
-the same holds for a job handler, safeinsights/sssb#885). So the work is split:
+an `import()` of your registry there would pull its server-only graph into the client bundle (safeinsights/sssb#884; the
+same holds for a job handler, safeinsights/sssb#885). So the work is split, around a tenant table of your app's that
+records who has an owner:
 
-- **The hook queues and waits.** Inside `context.db.withTenant(context.subject.tenantId, …)` it inserts a row per
-  address into a tenant table of your app's (`workspace_teardowns`: tenant, request id, address, done-at), unless one
-  is there, and answers `pending` until every row of the request is done; then it deletes the request's rows and
-  answers `done`. Classify the table in the inventory under `covers` (the hook takes care of it).
-- **A server-only route of your app's works the queue**: one under `webhooks/`, wrapped in `withWebhookSecret`
-  (`@sssb/kit/service-auth/webhook`) so it passes SSSB's machine-route gate, that imports the registry, calls
-  `deleteOwner` for each row not done, and marks a row done when it answers `done`. Your deployment's scheduler calls it
-  as it calls SSSB's cron route; in dev, call it the way `pnpm tick` calls the cron route.
+- **`ensure` records the owner.** The route that provisions a workspace writes a row to `workspace_owners` (tenant,
+  user id, the address it joined on, `teardown_requested_at`, `torn_down_at`) inside its `withTenant`. A person with no
+  row was never provisioned, which is every seed person.
+- **The hook marks and waits.** Inside `context.db.withTenant(context.subject.tenantId, …)` it reads the person's rows.
+  None: it answers `done` at once. Otherwise it sets `teardown_requested_at` where it is empty and answers `pending`
+  until every row has `torn_down_at`. On the `first` pass it then answers `done` and keeps the rows; on the `settle`
+  pass (`context.pass`) it deletes them and answers `done`, so the settle pass never finds the person unrecorded and
+  queues them again. Classify the table in the inventory under `covers` (the hook takes care of it).
+- **Your cron route works the queue.** SSSB's scheduler calls one route, `src/app/api/webhooks/cron/route.ts`, and
+  `pnpm tick` calls the same one, so that is where the teardown runs: keep the export a call to `withWebhookSecret`
+  (`@sssb/kit/service-auth/webhook`), which is what passes SSSB's machine-route gate, and inside it, after
+  `scheduledTickResponse()`, import the registry, read each tenant's requested rows (`allTenantIds` from
+  `@sssb/kit/db/tenant-lookup`, then `withTenant`; the raw handle is banned), call `deleteOwner` outside the
+  transaction, and set `torn_down_at` where it answers `done`. It shares the tick's 30 seconds, so do a few rows per
+  tick. A route whose body you change is yours to keep (the app guide's "Personal data").
 
 `deleteOwner` runs the steps of gotcha 3, but answers `pending` where gotcha 3 polls to a deadline, and is
 **idempotent**, since every run calls it again: it finds the owner by exact email (gotcha 4), lists their workspaces,
@@ -249,17 +257,19 @@ posts a `delete` transition for each that is not already going, and answers `pen
 user delete has not yet gone through. It answers `done` only when the owner is gone (a lookup that finds no account is
 `done`: a second run, or an account never made). It never polls to a deadline: the next call is the wait.
 
-A Coder deployment's owners are deployment-wide, while an erasure is a tenant's. If one deployment serves several of
-your tenants, name each owner per tenant (the tenant's slug in the username), so erasing a person in one tenant removes
-only that tenant's owner. Name the cutover row `workspace-erasure` in §8's table.
+A Coder deployment's owners are deployment-wide and joined on the address (gotcha 4), while an erasure is a tenant's. On
+a deployment shared by several of your tenants, a person in two of them is one owner, and erasing them in one tears down
+their workspaces in both. Run a Coder deployment per tenant if that is not acceptable. Name the cutover row
+`workspace-erasure` in §8's table.
 
 ## 7. Testing
 
-Write the contract as one shared function over a `WorkspacePort`, the way SSSB's RLS proofs
-(`@sssb/kit/db/rls-proofs`) are one proof set run by both the pglite suite and `pnpm test:contract`. Put it at
-`apps/<app>/src/adapters/workspace-contract.ts`, imported by both suites and by nothing else, and cover: create then `status` (phase advances to `running`); `ensure` twice is idempotent and leaves
-parameters alone; `stop` then `ensure` resumes; a missing workspace is `gone`; an email-bound-to-another-
-username throws the typed conflict; `mintAccess` returns a token whose `expiresAt` honours the lifetime.
+Write the contract as one shared function over a `WorkspacePort`, the way SSSB's RLS proofs (`@sssb/kit/db/rls-proofs`)
+are one proof set run by both the pglite suite and `pnpm test:contract`. Put it at
+`apps/<app>/src/adapters/workspace-contract.ts`, imported by both suites and by nothing else, and cover: create then
+`status` (phase advances to `running`); `ensure` twice is idempotent and leaves parameters alone; `stop` then `ensure`
+resumes; a missing workspace is `gone`; an email-bound-to-another- username throws the typed conflict; `mintAccess`
+returns a token whose `expiresAt` honours the lifetime.
 
 - **Fake half** — a colocated unit test, `apps/<app>/src/adapters/fake/workspace.test.ts`, in your app's vitest
   project, no credentials, runs in `pnpm verify`.

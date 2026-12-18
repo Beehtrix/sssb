@@ -17459,9 +17459,12 @@ safeinsights/sssb#130: both recipes predated app-owned ports and placed port, fa
   under `real/`, since the app's registry may not read `process.env`, and the recipe names the two rules it breaks
   while set. **Erasure is queued, not called**: the `erase` hook is in client code and is handed only SSSB's `db` and
   `storage`, so an `import()` of the app's registry there would pull a server-only graph into the browser bundle (as
-  would a job handler, whose seam is in client code too). The hook writes a row per address to an app table and
-  answers `pending`; a route of the app's under `webhooks/`, behind `withWebhookSecret` and called by its scheduler,
-  imports the registry and works the queue. The seam gap is safeinsights/sssb#885.
+  would a job handler, whose seam is in client code too). So `ensure` records each owner in an app table, the hook
+  marks the person's rows and answers `pending` (at once `done` for a person never provisioned, which keeps the
+  conformance suite's erasure of every seed person passing), and the app's own cron route, the one route SSSB's
+  scheduler and `pnpm tick` call, imports the registry and works the marked rows after SSSB's tick. The hook deletes the
+  rows only on the settle pass, which would otherwise find the person unrecorded. The seam gap is
+  safeinsights/sssb#885.
 - **E-sign**: the issue asked whether the gate's place beside SSSB's agreement gates in `evaluateGates` makes it SSSB's
   port. It does not: the evaluator is a pure function the app's own protected layout calls, with the gates the app
   hands it, and nothing of SSSB's calls the vendor. The rider moves to `apps/<app>/src/domain/`. Widening SSSB's
@@ -17474,8 +17477,10 @@ safeinsights/sssb#130: both recipes predated app-owned ports and placed port, fa
   vendor must post JSON. The signed PDF is a storage object keyed on the app's row (the old text named the showcase's
   `attachments` table, which an adopter's app does not have), kept as evidence unless purely the person's own, and the
   new tables are classified in the personal-data inventory, the append-only one with a proved generated eraser.
-- **Reviewed** by one Opus round over what an adopter following the recipes would build (the layout gate, the
-  launcher's place, the webhook's path in the cutover row and the hook's import were found then and fixed).
+- **Reviewed** in two Opus rounds over what an adopter following the recipes would build. The first found the layout
+  gate, the launcher's place, the webhook's path in the cutover row and the hook's import; the second, only defects in
+  those fixes (a queue that never empties for seed people, the settle pass re-queuing, a queue route nothing calls, a
+  launcher creating the envelope on a page render). All were fixed, the second set without another general round.
 - **Not done:** neither recipe was built; they stay plans, checked by the doc-path gate. Whether the
   `@/adapters`-inside-a-hook pattern keeps a static demo under its size budget is unmeasured (the single-file build
   inlines dynamic imports): safeinsights/sssb#884, which also asks it of Next's client graph.

@@ -31,9 +31,10 @@ pieces wired to a new logo. Building it into SSSB would demonstrate an existing 
 ```
 
 Every arrow is an existing seam, and every piece of the rider is **your app's**: the vendor fails both of SSSB's tests
-for vendor code (`docs/development-approach.md`, "What SSSB ships"), and only your app's code calls it, so its port, its adapters, its gate, its tables and its
-routes live under `apps/<app>/` (`docs/recipes/app-owned-adapter.md`, §1). SSSB's evaluator runs the gate, but your
-protected layout is what calls it, with the gates your app hands it (§1 below); nothing of SSSB's calls the vendor.
+for vendor code (`docs/development-approach.md`, "What SSSB ships"), and only your app's code calls it, so its port, its
+adapters, its gate, its tables and its routes live under `apps/<app>/` (`docs/recipes/app-owned-adapter.md`, §1). SSSB's
+evaluator runs the gate, but your protected layout is what calls it, with the gates your app hands it (§1 below);
+nothing of SSSB's calls the vendor.
 
 - **Outbound "create envelope"** — a plain authenticated `fetch` to the vendor (or its SDK), made only by your
   real adapter, the shape SSSB's real email adapter already has (`packages/kit/src/adapters/real/email.ts`, in SSSB's
@@ -45,15 +46,15 @@ protected layout is what calls it, with the gates your app hands it (§1 below);
   signature checked through the port (`esign.verifyWebhook`, §2, since only `adapters/real/` reads the secret) before
   anything else reads the body, 404/401 fail-closed. SSSB has no HMAC helper to lend here
   (`@sssb/kit/service-auth/webhook` checks a shared secret in a header): write the vendor's scheme in
-  `apps/<app>/src/adapters/real/esign.ts` with `node:crypto`, comparing in constant time. Put the route outside SSSB's `webhooks/` prefix (say
-  `apps/<app>/src/app/api/esign/webhook/route.ts`): that prefix's exemption admits only SSSB's own three wrappers, and
-  an entry of yours may not overlap it. The route acts as no person, so it calls no `authorize(...)` and is named in
-  your `authz-exemptions.mjs`, its gate the verifying call (`{ kind: 'calls', callees: ['esign.verifyWebhook'] }`);
-  being a mutation outside SSSB's machine prefixes, it still opens with SSSB's cross-site guard (`withPortErrors`),
-  which a vendor's server-to-server POST passes only as `application/json`: confirm your vendor sends JSON (an XML or
-  form delivery gets a 415). The status change and its audit row commit together, `recordAuditEventIn` inside the
-  `withTenant` that makes the change (the app guide's "Data"). The conformance suite's `authz-mutations` check judges both (the
-  app guide's "Authorization").
+  `apps/<app>/src/adapters/real/esign.ts` with `node:crypto`, comparing in constant time. Put the route outside SSSB's
+  `webhooks/` prefix (say `apps/<app>/src/app/api/esign/webhook/route.ts`): that prefix's exemption admits only SSSB's
+  own three wrappers, and an entry of yours may not overlap it. The route acts as no person, so it calls no
+  `authorize(...)` and is named in your `authz-exemptions.mjs`, its gate the verifying call
+  (`{ kind: 'calls', callees: ['esign.verifyWebhook'] }`); being a mutation outside SSSB's machine prefixes, it still
+  opens with SSSB's cross-site guard (`withPortErrors`), which a vendor's server-to-server POST passes only as
+  `application/json`: confirm your vendor sends JSON (an XML or form delivery gets a 415). The status change and its audit row commit together,
+  `recordAuditEventIn` inside the `withTenant` that makes the change (the app guide's "Data"). The conformance suite's
+  `authz-mutations` check judges both (the app guide's "Authorization").
 - **State machine** — the envelope's lifecycle (`created → sent → viewed → signed | declined | voided`)
   is the `@sssb/kit/core/state-machine` pattern the jobs lifecycle already uses. Illegal hops 409; terminal
   transitions are idempotent (vendors retry — the redelivery lesson).
@@ -98,9 +99,9 @@ export function gatesForSignatures(
 }
 ```
 
-Your protected layout assembles the facts and calls `evaluateGates` **once** over ALL registered gates — agreement
-gates first, then signature gates, `[...gatesForAgreements(current), ...gatesForSignatures(reqs, awaiting, locale)]`,
-with SSSB's agreement facts. The generated app's layout evaluates no gates, so this is code you add; the showcase's
+Your protected layout assembles the facts and calls `evaluateGates` **once** over ALL registered gates — agreement gates
+first, then signature gates, `[...gatesForAgreements(current), ...gatesForSignatures(reqs, awaiting, locale)]`, with
+SSSB's agreement facts. The generated app's layout evaluates no gates, so this is code you add; the showcase's
 (`apps/showcase/src/app/[locale]/(protected)/layout.tsx`, in SSSB's repository) is the worked example. That layout
 renders an interstitial only for an agreement gate, by looking the blocker's id up among the pending agreements; yours
 branches on the blocker's id prefix, and for a `signature:` gate renders a **"Start signing" launcher** (not an Accept
@@ -108,7 +109,11 @@ button) that links to `resolutionPath`. Keep agreements first: blocking gates so
 order among themselves, and the layout renders only the first. This is the one place e-sign differs from clickwrap: the
 resolution flow is a redirect to a vendor-hosted ceremony, not an in-place acceptance. The launcher page
 (`apps/<app>/src/app/[locale]/sign/page.tsx`) sits outside `(protected)`, as sign-in and accept-invite do, so it
-resolves the signed-in person and authorizes its own read before it creates the envelope.
+resolves the signed-in person itself (sending a signed-out visitor to sign in) and authorizes its read on a subject of
+your app's (an `AppSubjectType` such as `SignatureRequirement`). It creates nothing: a page render is a read, which any
+link, another site's included, can trigger. It renders a "Start signing" button that POSTs to a route of yours
+(`apps/<app>/src/app/api/esign/envelopes/route.ts`, inside `withPortErrors`, authorized), which creates the envelope and
+answers its `ceremonyUrl`, and the browser then navigates there.
 
 ## 2. Sketch the vendor seam (a port, because it wraps a vendor)
 
@@ -179,7 +184,8 @@ the RLS pattern of the generated app's `1001_items.ts`, its isolation proofs in
   `provePersonEraser` in `apps/<app>/src/app-config/db/rls-proofs.ts`; the RLS coverage check fails one nothing proves.
 - A signed document is usually evidence, which the inventory keeps with the person cut out of its row, as the app guide
   says of records; decide whether yours is, and only if it is purely the person's own does the `erase` hook delete
-  the PDF from storage.
+  the PDF from storage. Either way the person's copy of their data holds it, through the `export` hook's `files`,
+  since the inventory exports columns only. Key the object by the requirement's id, never the person's.
 
 Agreements are TENANT-level; signature requirements are typically **per-user** (each signer signs their
 own copy), so `signature_requirements` carries a `user_id` (opaque, the jobs/notifications convention),
