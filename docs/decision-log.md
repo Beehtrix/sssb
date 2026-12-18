@@ -16984,7 +16984,8 @@ release notes on Opus). None found a HIGH. What was fixed before the branch's ma
   address whoever holds it now, since the rows it erases were restored from before the logged erasure (which passed the
   check itself); the check now skips a request the replay resumed (`found: 'marked'`), as it skips the settle pass.
     - Not a first pass retried after it wrote its own entry (`found: 'log'`, no restore): the round-1 fix skipped that
-      too, and both reviewers of the fix showed a new member's rows written in the retry's backoff being erased. Such a
+      too, and both reviewers of the fix found that a new member's rows written in the retry's backoff would be erased
+      (the test "keeps asking on a retry …" in `personal-data-replay.test.ts` now pins that they are not). Such a
       retry still fails at `subject` while someone holds the address (safeinsights/sssb#832).
 - **`account-deleted` is no longer a reason for an erasure without an account**, until an erasure by the old id exists
   (safeinsights/sssb#804). By address alone, such an erasure leaves everything keyed by the deleted account's id (its

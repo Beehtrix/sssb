@@ -914,9 +914,10 @@ export interface RequestErasureWithoutAccountInput {
  * Its run is the ordinary one (`runPersonalDataRequest`), but for the provider's half: it asks the provider nothing about
  * the stand-in id (no teams, no account: `-erased` says `account: absent`), while each address's invitations are still
  * revoked in every team of the tenant (an invitee's are the provider's copy of them). Where an account or a team member
- * holds any address it was opened by when it runs, it is blocked before it erases anything (`last_error`
- * `account-exists`) for an operator to cancel and erase the person by their account, or fails at `subject` once it has
- * started; a request the replay after a backup restore resumed is not asked. The caller
+ * holds any address it was opened by when its first pass runs, it is blocked before it erases anything (`last_error`
+ * `account-exists`) for an operator to cancel and erase the person by their account, or fails at `subject` on a retry
+ * once it has started (its settle pass is not asked); a request the replay after a backup restore resumed is not asked.
+ * The caller
  * authorizes: only an operator (`manageAll`) may open one. Whether an address is the requester's is for the operator to
  * establish before, outside the app.
  */
@@ -1791,7 +1792,7 @@ export async function runPersonalDataRequest(
             // it is blocked, its addresses kept, for an operator to cancel and erase the person by their account; once it
             // has started erasing, the step fails, backs off, and in time is reported stuck. The settle pass, after the
             // first pass erased them all, narrows and finishes as any run does. A request the replay after a backup
-            // restore resumed (`marked`; one it reopens or revives never has a stand-in subject) is not asked: the
+            // restore resumed (`marked`; one it reopens or revives never has a `no-account-` subject) is not asked: the
             // erasure it was restored from got past this check before it erased and logged anything, so its addresses
             // were nobody else's then, and the rows it erases again were restored from before that (or written since
             // the restore, which a replay erases with them, `keptLoggedAddresses`); a replayed request cannot be
