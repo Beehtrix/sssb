@@ -17007,6 +17007,7 @@ type checker accepts.
 - **Changeset:** Kind `scaffold`, Action `optional`, a `patch` naming `@sssb/kit` and `@sssb/create` (the plugin's
   `/sssb:new-notification-kind` changed, which ships through the generator's pin). An existing app's placeholder still
   type-checks: a function of `never` parameters is assignable to `AppNotificationCopy` when the app has no kinds.
+
 ## The gitleaks allowlist names values and rules, never paths, and CI probes it (2026-12-17, `fix/gitleaks-allowlist`)
 
 safeinsights/sssb#817: under gitleaks 8.30.1 the three `.gitleaks.toml` entries that paired `paths` with `regexes`
