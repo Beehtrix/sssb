@@ -10,6 +10,7 @@ import {
 } from './drain-budget'
 import { type PersonalDataRequestKind, type PersonalDataRequestState } from './personal-data'
 import { ERASING_STATES } from './personal-data-export'
+import { allTenantIds } from './tenant-lookup'
 
 /**
  * The scheduled tick's personal-data drain (safeinsights/sssb#101): it starts every request that is due, an erasure or
@@ -125,7 +126,7 @@ export async function runDuePersonalDataRequests(
     let listed = 0
     const overdueBefore = now.getTime() - PERSONAL_DATA_OVERDUE_MS
     await db.ready()
-    const tenants = await db.getDb().selectFrom('tenants').select('id').execute()
+    const tenants = await allTenantIds(db)
     const perTenant = listingLimit(limit)
     const left = await drainFairly(
         tenants,

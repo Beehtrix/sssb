@@ -2,6 +2,7 @@ import { jobHandlers } from '@sssb/app-config/jobs'
 import { isJobKind } from '../core/jobs'
 import { InvalidTransitionError } from '../core/state-machine'
 import { recordJobStatus } from '../db/jobs'
+import { authInTenant } from '../server-lib/auth-in-tenant'
 import type { Locale } from '../core/locale'
 import type { AuthPort } from '../ports/auth'
 import type { DbPort } from '../ports/db'
@@ -68,6 +69,8 @@ export async function runJobInProcess(
         if (!handler) throw new Error(`no job handler registered for kind: ${job.kind}`)
         const { resultKey } = await handler(job.payload, {
             ...ports,
+            // The job's own tenant names its orgs (safeinsights/sssb#802): a team whose slug another tenant holds too.
+            auth: authInTenant(ports.auth, { tenantId: job.tenantId }),
             tenantId: job.tenantId,
             orgId: job.orgId,
             jobId: job.id,
