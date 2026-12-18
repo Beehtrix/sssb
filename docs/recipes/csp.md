@@ -86,7 +86,8 @@ frame-ancestors 'none'
 - **Clerk's hosts.** Your Frontend API host is the domain your publishable key encodes: `<name>.clerk.accounts.dev` on
   a development instance, `clerk.<your domain>` on a production one. Name that one host: a wildcard such as
   `*.clerk.accounts.dev` would let a script that got in send data to anyone's Clerk instance. Clerk also needs `img.clerk.com` for avatars and
-  `challenges.cloudflare.com` for its bot protection. Clerk's own guide, "Content Security Policy", lists them.
+  `challenges.cloudflare.com` for its bot protection. Clerk's guide to CSP headers lists them (`clerk.com/docs/guides/secure/best-practices/csp-headers`, which
+  `@clerk/shared`'s documentation of the provider's `nonce` prop links to).
 - **`frame-ancestors 'none'`** refuses every framing of the app. An app that frames its own pages sends `'self'`, as
   the showcase does for the Simulator's actor frames. One that another site frames names that site.
 - **What the policy does not cover.** The proxy sets it on page requests only:
