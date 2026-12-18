@@ -1,0 +1,76 @@
+# SSSB app guide: Callers, tokens and inbound mail
+
+Read this before accepting a personal API token, a service key, a machine upload or inbound email, or granting anything by email address. It is one of the topics of SSSB's app guide, whose core (the `sssb-guide.md` your `CLAUDE.md` imports; `guide.md` in `@sssb/kit`) holds the rules every change keeps.
+
+- A route a person may call with a token of your own in a header (a command-line tool's personal API token) as well as
+  with the session resolves the caller with `requirePersonCaller(request, verifier)` from
+  `@sssb/kit/server-lib/person-caller`, inside `withPortErrors`, and authorizes its `actor`:
+  `const { actor, tenantId, org } = await requirePersonCaller(request, cliTokens)`, then
+  `authorize(actor, action, subject)`. The verifier (`PersonCredentialVerifier`, `{ header, verify }`) lives in a
+  module of its own and is imported by name (or as a namespace import's member, never a property of an imported
+  object); one written in the route fails the check. Its `header` is `x-` and
+  lowercase letters, digits and hyphens, never `Authorization`, which the distribution replaces; `verify(token)` returns
+  the person, tenant, org and credential (`kind` one of your `AppPersonCredentialKind`s, `id` the token row's), or null.
+  With the header present the token decides: one that does not verify, or a person no longer a member, is a 401, never
+  the session. Without it, the session is read. Revoke a person's tokens when they leave a tenant: their standing is
+  re-read by org, never which tenant their account names. The cross-site guard still runs first, so a token caller sends a JSON
+  body on a POST, PUT or PATCH. Never resolve a token in a helper of your own: one that reads the header through
+  `headers()` inside itself passes the check unseen, which is the shape this rule replaces. A login trade (a route that
+  turns a one-time code a signed-in person approved into a token) acts as nobody: name it in `authz-exemptions.mjs`
+  with a `calls` gate on the function that redeems the code.
+- A service key's token must name the app in `aud`. Only a counterparty that cannot be changed is let off: an operator
+  sets `no_audience_reason` on that one row of `service_keys`, saying who and why, and its tokens may then leave `aud`
+  out, for at most five minutes each, on a route that admits them. A route admits them by passing
+  `{ allowNoAudience: true }` as `verifyServiceCaller`'s options (`@sssb/kit/service-auth/verify`), which the wrapper
+  that verifies a `service/` route's caller takes from the route and hands on: `withServiceCaller(handler, options)`.
+  Every other route refuses such a token with the same 401 as any other failure, so a named key reaches only the routes
+  that pass the option: pass it on the routes that counterparty calls, and on no other. Never set the reason for a
+  caller you can change, nor on a key the counterparty also signs with for another service: whoever it sends such a
+  token to can use it here. The identity then has `noAudience: true`.
+- A token may be at most 15 minutes old, or 5 with no audience. A route that wants its callers' tokens younger passes
+  `maxTokenAge`, in seconds, in the same options: the smaller limit applies, so a value above SSSB's changes nothing, and
+  one that is not a finite number above zero throws on every request.
+- A machine's payload over 1 MB, the most a request body may hold behind `SssbApp`, goes straight to the store:
+  `mintMachineUpload` and `confirmMachineUpload` (`@sssb/kit/server-lib/machine-upload`), each called by a `service/`
+  route of yours after it authorizes. Pass the owner from the verified `identity`, never from the request, and keep the
+  name, the content type and the ceiling constants of the route's. Use only the key confirm returns: the upload's own
+  key can still be written to. Mint with the id of the row the payload belongs to
+  (`uploadId`), or record the id you are given in a row of your own when you mint: nothing expires a confirmed object, and
+  without its id you can neither delete it nor find it in the `erase` hook. That row then has one upload, apart from
+  confirms at the same instant, which can each keep an object; use the key your own route recorded. Delete each upload
+  with `deleteMachineUpload` when you are done with it, and in the `erase` hook where it holds personal data;
+  `storage.list(machineUploadsPrefix(spec, owner))` finds one that nothing names. Confirm copies
+  the object within its own request, so keep the ceiling to what the store copies well inside 30 seconds.
+- An inbound-email handler (`src/app-config/inbound-email.ts`) matches a person only by `ctx.fromEmail`, which is null
+  unless the message's `From` header names one plain address and the mail provider verified a DKIM signature made by
+  that address's domain itself (`ctx.senderAuthenticated`). File anything else `unmatched`, or attribute it to a system
+  actor of your own, never to a person found by `ctx.claimedFrom`, which anyone can write. A provider's webhook
+  signature proves only that the provider posted the message. A route that feeds intake passes the `From` header as
+  `from` and the provider's verdict as `senderVerdict` (for Mailgun, `mailgunSenderVerdict(form)` from
+  `@sssb/kit/service-auth/mailgun`), never the envelope sender, which no signature covers. It passes the message's
+  `Message-Id` as `messageId` (for Mailgun, `mailgunMessageId(form)`), so a provider's redelivery is answered from the
+  first delivery's row and runs no handler; without one, every delivery runs the handler again. A handler runs at most
+  once per message, so `ctx.emailId` is the key for any side effect it must not repeat. Answer
+  `InboundRunInFlightError` (`@sssb/kit/inbound-email/intake`), a delivery that arrived while another runs the
+  handler, with a 503, so the provider comes back later. A handler whose run was never recorded is filed `failed`, with
+  a line in the server's log (`SSSB inbound email: <id> ran its handler, and its outcome was never recorded`) to alert
+  on, and a person decides whether its work happened. Keep a handler's run inside `INBOUND_RUN_IN_FLIGHT_MS` (two minutes):
+  past it, a redelivery takes the run for lost.
+- An inbound address names the team's tenant, `<tenant-slug>.<org-slug>+<handler>@<domain>`: build the addresses you
+  hand out with `formatInboundRecipient({ tenantSlug, orgSlug, handler, domain })` (`@sssb/kit/core/inbound-email`),
+  `tenantSlug` the team's (`user.tenantSlug`). Intake looks the team up in that tenant alone. The single-tenant shape,
+  `<org-slug>+<handler>@`, names the tenant a fixed tenancy configures, else the deployment's only tenant, and nothing
+  once a multi tenancy has two, so never hand it out where a second tenant may come. Your mail provider's route matches both (`.*\+.*@<domain>`, or every
+  address of the domain).
+- Anything granted by email address, such as a role an admin pre-authorized for an address and a person takes up when
+  they sign in, is granted only when `user.emailVerified` is `true` (`AuthUser`, from `auth.getCurrentUser()` or
+  `requireUser()`): an unverified address is whatever the person who signed up typed, and a provider that lets one sign
+  up without confirming it would hand your grant to anyone who types the address.
+  `if (!user.emailVerified) throw new ForbiddenError('email address not verified')`, before the lookup by address, and
+  compare `user.email` only after it. It is fail-closed: `false` when the provider says the primary address is unverified,
+  says nothing, or has none, and only the primary address counts, never a secondary one. The check belongs to every
+  path that grants by address, a credential's too: `getMember(orgSlug, userId)` carries the same field in
+  `MemberStanding`, which is absent (read as `false`) from a stand-in that does not say. `auth.listMembers` does not
+  carry it (the provider's member list does not say, and one call per member would): decide a grant from the person's own
+  session or standing, never from a member list. Seed a person with `emailVerified: false` (`SeedPerson`) to see the
+  refusing path in a simulated world.

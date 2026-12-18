@@ -2044,6 +2044,9 @@ step('pack every @sssb package, and extract @sssb/create', () => {
     KIT_STAMP = packedFiles(kit).includes('dist/release.json')
         ? run('tar', ['-xzOf', kit, 'package/dist/release.json'], { cwd: BASE, capture: true }).stdout
         : null
+    // Its prepack also builds the API index the guide names (dist/api-index.md, safeinsights/sssb#854).
+    if (!packedFiles(kit).includes('dist/api-index.md'))
+        fail('the packed @sssb/kit has no dist/api-index.md: its prepack (scripts/api-index.mjs) builds it')
     const manifest = packedManifest(kit)
     KIT_MANIFEST = manifest
     PACKED_VERSION = String(manifest.version)

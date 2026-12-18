@@ -15,8 +15,8 @@ evolves, never to relitigate decisions.
 list is the doc set and its `exempt` list names the dated records (append-only); `pnpm exec sssb check-doc-paths`
 checks every path those docs cite. Otherwise the set is the project's CLAUDE.md, `README.md`, and everything under
 `docs/` (a generated workspace starts with `docs/cutover-checklist.md` alone). Read the project's CLAUDE.md for any
-documentation rules of its own; they win over this list. Never edit `.claude/sssb-guide.md`: it is SSSB's stamped
-copy, refreshed only by `pnpm exec sssb guide`.
+documentation rules of its own; they win over this list. Never edit `.claude/sssb-guide.md` or the topic files in `.claude/sssb-guide/`: they are SSSB's stamped
+copies, refreshed only by `pnpm exec sssb guide`.
 
 Given a diff (the caller tells you the base ref, e.g. `git diff main...HEAD`), check each of these against what
 actually changed, in this order, skipping any the repository does not keep:

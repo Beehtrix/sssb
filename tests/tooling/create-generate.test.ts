@@ -101,6 +101,8 @@ describe('@sssb/create: the generated workspace', () => {
             [
                 '.claude/settings.json',
                 '.claude/sssb-guide.md',
+                // The guide's topic files, beside its core (safeinsights/sssb#846).
+                ...readdirSync(path.join(REPO, 'packages/kit/src/guide')).map((name) => `.claude/sssb-guide/${name}`),
                 '.editorconfig',
                 '.github/ISSUE_TEMPLATE/bug_report.yml',
                 '.github/ISSUE_TEMPLATE/config.yml',
@@ -771,6 +773,13 @@ describe('@sssb/create: the generated workspace', () => {
         )
         expect(sssb.status, sssb.stderr).toBe(0)
         expect(read(ws, '.claude/sssb-guide.md')).toBe(readFileSync(out, 'utf8'))
+        // And its topic files, beside it under the same stamp (safeinsights/sssb#846).
+        const topics = readdirSync(path.join(REPO, 'packages/kit/src/guide'))
+        expect(topics.length).toBeGreaterThan(0)
+        for (const name of topics)
+            expect(read(ws, `.claude/sssb-guide/${name}`), name).toBe(
+                readFileSync(path.join(path.dirname(out), 'sssb-guide', name), 'utf8'),
+            )
     })
 
     it('refuses a workspace: dependency on a package the workspace lacks, the seam alias aside', () => {

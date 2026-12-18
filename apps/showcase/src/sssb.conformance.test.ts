@@ -4,4 +4,12 @@ import { conformanceSuite } from '@sssb/kit/testing'
 // SSSB's conformance suite, run against THIS app's seam and route tree (ADR-0014 part 3). Keep this file in the app's
 // own tree: that is what makes the checks run by default. Leaving a check out takes a named opt-out with a reason,
 // `optOut: { '<check id>': '<why>' }`; the ids are in @sssb/kit/testing/checks.json.
-conformanceSuite({ appDir: path.resolve(import.meta.dirname, '..'), optOut: {} })
+conformanceSuite({
+    appDir: path.resolve(import.meta.dirname, '..'),
+    optOut: {
+        'job-schedules':
+            "the seed's nightly export-tickets for the frontline desk shows one team's own schedule in the simulated " +
+            'world; the reference app is deployed nowhere, so no real team needs it (an app that is would create it ' +
+            'with ensureTeamSchedule)',
+    },
+})
