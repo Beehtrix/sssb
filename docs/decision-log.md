@@ -17210,6 +17210,7 @@ safeinsights/sssb#120.
 - **Checked against safeinsights/sssb#108:** a personal token carrying its tenant's slug needs neither function: it is
   looked up in that tenant (`tenantIdForSlug`, then `orgIdentityForSlug`). The lookup is for a signed service caller
   whose key names no tenant.
+
 ## An invitation finishes for an existing account that has a second factor (2026-12-17, `feat/accept-invite-second-factor`)
 
 safeinsights/sssb#194: the real accept-invite form signed an existing account in with the invitation's ticket and
