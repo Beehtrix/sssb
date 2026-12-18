@@ -1,6 +1,15 @@
 import { findOrg, findTenant, type SeedPerson } from '@sssb/app-config/seed'
 import { presets } from '@sssb/app-config/presets'
-import { Anchor, Badge, Button, Group, Stack, Text } from '@mantine/core'
+import {
+    Anchor,
+    Badge,
+    Button,
+    Group,
+    localStorageColorSchemeManager,
+    type MantineProviderProps,
+    Stack,
+    Text,
+} from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { type ComponentType, type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { AcceptancesSection } from '../components/agreements/acceptances-section'
@@ -109,6 +118,10 @@ export interface DemoShellAppRouteContext {
     kit: DemoShellKit
 }
 
+// One color scheme manager for the shell's life: Mantine's default is a new one on every render of the provider, which
+// the shell renders with the world, so it would unsubscribe and subscribe its storage listener on every change.
+const DEMO_COLOR_SCHEME = localStorageColorSchemeManager()
+
 export interface DemoShellProps {
     world: DemoWorld
     locale: Locale
@@ -198,6 +211,11 @@ export interface DemoShellProps {
      * card has no From line. The server's Simulator takes the same prop on `SimulatorHost`.
      */
     mailFrom?: string | undefined
+    /**
+     * Props for the shell's `ThemeProvider` beside the theme, which the shell takes from the signed-in person's tenant:
+     * the app's own `cssVariablesResolver`, as its locale layout passes one, a `colorSchemeManager`, a style nonce.
+     */
+    themeProvider?: Omit<MantineProviderProps, 'theme' | 'children'> | undefined
 }
 
 /**
@@ -250,6 +268,7 @@ export function DemoShell({
     notificationHref,
     coachmark,
     mailFrom,
+    themeProvider,
 }: DemoShellProps) {
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
@@ -259,17 +278,18 @@ export function DemoShell({
     // An invitation the step-up refused: the world did not run, so it has no error of its own to show.
     const [inviteRefused, setInviteRefused] = useState(false)
     const { person, tenant, org, activeOrgSlug, name, route } = world
-    // The theme of the signed-in person's tenant, as the server's locale layout renders it (`getTenantTheme` of the
-    // session's tenant), and the deployment's while nobody is: switching to a person of another tenant re-themes the
-    // page and the Simulator alike (safeinsights/sssb#105).
-    const themeTenant = person?.tenantSlug
-    const theme = useMemo(() => getTenantTheme(themeTenant), [themeTenant])
     // The route without its query: SSSB's own routes read no query but the team's activity, which takes it apart itself.
     const path = route.split('?')[0] ?? ''
     const pd = world.personalData
     // A person whose session lacks a required second factor is kept on the security screen, as the server keeps them;
     // a route they ask for meanwhile is where they are going once they have signed in again.
     const pending = person !== null && world.pendingSecondFactor
+    // The theme of the signed-in person's tenant, as the server's locale layout renders it (`getTenantTheme` of the
+    // session's tenant), and the deployment's while nobody is, a session still owing its second factor included (the
+    // server's `auth.getCurrentUser()` answers null for it): switching to a person of another tenant re-themes the page
+    // and the Simulator alike (safeinsights/sssb#105).
+    const themeTenant = pending ? undefined : person?.tenantSlug
+    const theme = useMemo(() => getTenantTheme(themeTenant), [themeTenant])
     const personId = person?.id ?? ''
     const profileRoute = routeOf(routes?.profile, 'profile')
     const securityRoute = routeOf(routes?.security, 'security')
@@ -845,7 +865,7 @@ export function DemoShell({
     )
 
     return (
-        <ThemeProvider theme={theme}>
+        <ThemeProvider colorSchemeManager={DEMO_COLOR_SCHEME} {...themeProvider} theme={theme}>
             <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'stretch' }}>
                 {stepUp.dialog}
                 <div style={{ flex: 1, minWidth: 0 }}>

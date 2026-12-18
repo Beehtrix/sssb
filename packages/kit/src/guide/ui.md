@@ -22,7 +22,8 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   writes none of SSSB's text colors (the `theme-provider` check). Anything else of your own (a palette, the text colors
   in `other.sssbText`, Mantine's other settings) goes in the identity seam's optional `themeOverride` export, plain data
   `getTenantTheme` merges over SSSB's, never in the layout (a `cssVariablesResolver` of your own is passed to
-  `ThemeProvider`, which merges it over SSSB's): the `theme-contrast` check holds every theme the app renders (the
+  `ThemeProvider`, which merges it over SSSB's, and to `DemoShell` as `themeProvider`, since the static demo's shell
+  renders the provider itself, with the signed-in person's tenant's theme): the `theme-contrast` check holds every theme the app renders (the
   deployment's and each seed tenant's, with your override, in the light scheme) to those minimums, and names the control
   that falls short. Opt out of it only with a reason.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
