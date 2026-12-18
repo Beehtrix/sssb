@@ -36,7 +36,7 @@ async function addItem(page: Page, title: string) {
 test('an item created in one tenant is invisible from the other', async ({ page }) => {
     const secret = `first-tenant-item-${Date.now()}`
 
-    // The first person's home tenant is the first tenant.
+    // The team admin's tenant.
     await signInAs(page, seedPeople.teamAdmin.id)
     await expect(page.getByTestId('active-tenant')).toHaveText(seedPeople.teamAdmin.tenantName)
     await addItem(page, secret)

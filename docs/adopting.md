@@ -78,11 +78,12 @@ generated. The removed files stay readable in SSSB's repository at the commit yo
 the `uses:` line in `.github/workflows/checks.yml`), under `apps/starter/`.
 
 Then replace the seed world in `apps/<app>/src/seed/index.ts` with your own, rather than adding yours beside it: every
-sign-in picker lists all of it. `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name one of your teams. The tests name the seed's
-people in one file, `apps/<app>/tests/people.ts`: edit it to name your people by the roles it lists (an admin of a team,
-a member of the same team, an admin of another tenant). `pnpm test:unit` fails, naming the file, at anything that still names
-the old ones, and a tenant must be in the seed to be named by the frame. The welcome copy is `welcome.subtitle` in `apps/<app>/messages/en.json` and
-`apps/<app>/messages/es.json`.
+sign-in picker lists all of it. `staffOrgSlug` in `apps/<app>/src/app-config/abilities.ts` must name one of your teams.
+The tests name the seed's people in one file, `apps/<app>/tests/people.ts`: edit its ids to name your people by the
+roles it lists (an admin of a team, a member of the same team, an admin of another tenant).
+`apps/<app>/src/seed/people.test.ts`, which `pnpm test:unit` runs, fails at a role your seed cannot fill and at a test
+that still names a person or a tenant of your seed, or of the generated one, but through `tests/people.ts`. The welcome
+copy is `welcome.subtitle` in `apps/<app>/messages/en.json` and `apps/<app>/messages/es.json`.
 
 ## 4. Your first entity
 

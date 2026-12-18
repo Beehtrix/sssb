@@ -11,15 +11,15 @@ import type { SeedAgreement, SeedJobSchedule, SeedOrg, SeedPerson, SeedTenant } 
  * package: this world fills the same contracts with no `@app/seed` anywhere in sight.
  *
  * Deliberately smaller than SSSB's reference app's: two tenants (the minimum that makes tenant isolation
- * observable), one team each, and the roles the framework's own screens need to stay interesting —
- * an admin who can invite, a plain member, and a restricted member whose authoring surface is
- * reduced. `preAcceptedByAllInTenant` is unused because this app seeds no agreements.
+ * observable), one team each, and the roles the framework's own screens need to stay interesting — an admin who can
+ * invite and a plain member in one tenant, and an admin in the other. `preAcceptedByAllInTenant` is unused because this
+ * app seeds no agreements.
  *
  * This content came with the generated app, and every sign-in picker lists all of it. Replace it with
  * your own world rather than adding yours beside it (SSSB's adoption guide says what else the generated
  * app still shows). The tests name these people only through `tests/people.ts`, which `src/seed/people.test.ts` holds to
- * this file. The frame takes a tenant's display name from `tenants` below (`findTenant`), so a tenant the app serves
- * must be listed here to be named.
+ * this file. The page frame names a tenant by its entry in `tenants` below (`findTenant`) and shows the slug of any
+ * other.
  */
 
 export type {

@@ -4,7 +4,9 @@ import { findTenant, people, type PersonRole, type SeedPerson } from '../src/see
  * The one place the tests name the seed world's people and tenants, by the role a test needs of them. When you replace
  * the seed (`src/seed/index.ts`), edit the three ids below to name your people: each one's other fields are read from
  * the seed, and `src/seed/people.test.ts` fails, naming the entry, when an id, tenant, team or role does not match.
- * A spec names a person only through `seedPeople`, never by a literal id, name or address.
+ * A spec names a person only through `seedPeople`, never by a literal id, name or address. Specs load the seed through
+ * this file, so the seed may import `@sssb/kit` only as types (`import type`): a value import would put the kit in every
+ * spec, which `sssb check-e2e` refuses.
  */
 
 export interface SeedPersonRole {

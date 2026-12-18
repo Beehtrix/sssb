@@ -3,6 +3,7 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
 import type { AuthUser } from '@sssb/kit/ports/auth'
 import { noteSessionOrg } from '@sssb/kit/testing/session-org'
+import { staffOrgSlug } from '@/app-config/abilities'
 import { tenants } from '@/seed'
 import { GET as getView } from './route'
 import { POST as postErase } from './erase/route'
@@ -22,16 +23,19 @@ const h = vi.hoisted(() => ({
     cancelRequest: vi.fn(),
     downloadExport: vi.fn(),
 }))
-vi.mock('@sssb/kit/adapters/index', () => ({
+// The staff org is this app's own (`staffOrgSlug`), read here rather than written, so replacing the seed and the staff
+// org leaves this file as it is.
+vi.mock('@sssb/kit/adapters/index', async () => ({
     auth: { requireUser: h.requireUser },
     // The tenant's orgs, read through `withTenant` and a query builder (a person with no membership uses the staff org).
     db: {
-        withTenant: (_tenantId: string, run: (trx: unknown) => unknown) => {
+        withTenant: async (_tenantId: string, run: (trx: unknown) => unknown) => {
             const query: Record<string, unknown> = {}
             for (const step of ['selectFrom', 'select', 'where', 'orderBy']) query[step] = () => query
+            const staff = (await import('@/app-config/abilities')).staffOrgSlug
             query['execute'] = () => [
                 { id: 'org-frontline', slug: 'frontline' },
-                { id: 'org-ops', slug: 'ops' },
+                { id: 'org-staff', slug: staff },
             ]
             return run(query)
         },
@@ -41,10 +45,13 @@ vi.mock('@sssb/kit/adapters/index', () => ({
     isSimulated: false,
 }))
 vi.mock('@sssb/kit/db/tenant-lookup', () => ({ tenantIdForSlug: async () => 'tenant-1' }))
-vi.mock('@sssb/kit/db/org-lookup', () => ({
-    orgIdForSlug: async (_db: unknown, _tenantId: string, slug: string) =>
-        ({ frontline: 'org-frontline', ops: 'org-ops' })[slug] ?? null,
-}))
+vi.mock('@sssb/kit/db/org-lookup', async () => {
+    const { staffOrgSlug } = await import('@/app-config/abilities')
+    return {
+        orgIdForSlug: async (_db: unknown, _tenantId: string, slug: string) =>
+            ({ frontline: 'org-frontline', [staffOrgSlug]: 'org-staff' })[slug] ?? null,
+    }
+})
 vi.mock('@sssb/kit/db/personal-data', async (importOriginal) => ({
     ...(await importOriginal<typeof import('@sssb/kit/db/personal-data')>()),
     getPersonalDataRequest: h.getPersonalDataRequest,
@@ -94,7 +101,7 @@ beforeEach(() => {
         orgSlug: 'frontline',
         orgId: 'org-frontline',
     })
-    noteSessionOrg({ tenantSlug: tenants[0]!.slug, tenantId: 'tenant-1', orgSlug: 'ops', orgId: 'org-ops' })
+    noteSessionOrg({ tenantSlug: tenants[0]!.slug, tenantId: 'tenant-1', orgSlug: staffOrgSlug, orgId: 'org-staff' })
     for (const fn of Object.values(h)) fn.mockReset()
     h.requireUser.mockResolvedValue(user)
     h.listPersonalDataRequestsOfPerson.mockResolvedValue([])
@@ -138,7 +145,7 @@ describe('the personal-data routes, as this app mounts them', () => {
 // This app's own operator and team admin, against its real abilities and staff org (`staffOrgSlug`,
 // src/app-config/abilities.ts). Who may download a copy is the kit's rule, held here as this app mounts it; an
 // operator's cancel rests on this app's staff org.
-const OPERATOR: AuthUser = { ...user, id: 'user-ops', role: 'admin', orgSlug: 'ops' }
+const OPERATOR: AuthUser = { ...user, id: 'user-ops', role: 'admin', orgSlug: staffOrgSlug }
 const TEAM_ADMIN: AuthUser = { ...user, id: 'user-lead', role: 'admin' }
 const OTHER_ID = '22222222-2222-4222-8222-222222222222'
 const download = (id: string) =>
@@ -174,5 +181,5 @@ describe('what this app’s operators and team admins may do with someone else�
 test('a person with no membership asks to be erased, recorded in this app’s staff org', async () => {
     h.requireUser.mockResolvedValue({ ...user, role: 'none', restricted: true, orgSlug: '' })
     expect((await postErase(post('/api/personal-data/erase', { confirm: user.email }))).status).toBe(200)
-    expect(h.requestErasure).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ orgId: 'org-ops' }))
+    expect(h.requestErasure).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ orgId: 'org-staff' }))
 })
