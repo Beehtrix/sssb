@@ -62,6 +62,7 @@ const MIGRATIONS = [
     '0033_organizations_update_slug',
     '0034_personal_data_replay_progress',
     '0035_webhook_replay_claims',
+    '0036_second_factor_sweep',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */
@@ -82,6 +83,8 @@ const POSTGRES_FAMILY: Readonly<Record<string, string>> = {
         "the framework's half of the family's isolation proofs: the replay's progress after a backup restore",
     'db/webhook-replay-proofs.ts':
         "the framework's half of the family's isolation proofs: the webhook replay store's grants and claims",
+    'db/second-factor-sweep-proofs.ts':
+        "the framework's half of the family's isolation proofs: the second-factor sweep's grants and progress",
     'db/person-eraser.ts':
         "a migration helper: writes an app table's person eraser, a Postgres SECURITY DEFINER function",
     'db/person-eraser-proofs.ts': "the family's eraser proofs: reads pg_proc and calls the eraser as app_user",

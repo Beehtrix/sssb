@@ -24,6 +24,7 @@ import { runDueRetries } from '../db/jobs'
 import type { PersonalDataDrainResult } from '../db/personal-data-drain'
 import { runDueSchedules } from '../db/schedules'
 import { runDueDeliveries } from '../db/webhooks'
+import type { AuthPort } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import type { SweepOutcome } from '../ports/jobs'
 import { DatabaseUnavailableError } from '../ports/errors'
@@ -421,9 +422,10 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
     // a warning here, since until it reaches an account that account is stamped when first read, as before it existed.
     const sweepDeadline = startedAt + SECOND_FACTOR_SWEEP_WINDOW_MS
     let secondFactorSweep: SecondFactorSweepResult | null = null
-    if (auth.sweepSecondFactorsSeen && clock() < sweepDeadline) {
+    const sweeping = authForSweep()
+    if (sweeping?.sweepSecondFactorsSeen && clock() < sweepDeadline) {
         try {
-            secondFactorSweep = await runSecondFactorSweep(db, auth, { deadline: sweepDeadline, clock })
+            secondFactorSweep = await runSecondFactorSweep(db, sweeping, { deadline: sweepDeadline, clock })
         } catch (error) {
             console.warn(
                 `SSSB tick: the second-factor sweep stopped: ${error instanceof Error ? error.message : String(error)}`,
@@ -465,6 +467,20 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
     }
     if (starved.length > 0 || sweepFailed) throw new ScheduledTickIncompleteError(result, { starved, sweepFailed })
     return result
+}
+
+/**
+ * The registry's auth port, for the one-time second-factor sweep (safeinsights/sssb#956), or undefined when the registry
+ * has none to give: an app's own test that mocks the registry for its cron route (`vi.mock('@sssb/kit/adapters/index')`)
+ * names what the tick read before the sweep existed, and a mocked module throws on an export it does not name. Such a
+ * registry has no sweep, as the simulated one has none; the deployed registry always has the port.
+ */
+function authForSweep(): Pick<AuthPort, 'sweepSecondFactorsSeen'> | undefined {
+    try {
+        return auth
+    } catch {
+        return undefined
+    }
 }
 
 /**

@@ -32,6 +32,10 @@ first read was refused again. The maintainer's session asked for it fixed as a P
   tick's failure (`ScheduledTickIncompleteError`), since until the sweep reaches an account that account behaves as
   before it existed. Rejected: a cutover command an operator runs. It would need the provider's secret on a laptop, and
   until someone ran it the bug would stay.
+- **The tick reads the registry's auth port defensively** (`authForSweep`): an app's own test that mocks the registry
+  for its cron route, as the generated app's does, names what the tick read before the sweep existed, and a mocked
+  module throws on an export it does not name. Read plainly, the upgrade would have broken every such test in an
+  adopter's tree; read inside a `try`, such a registry has no sweep, as the simulated one has none.
 - **Progress: a singleton framework table, `second_factor_sweep` (migration 0036), with an offset, never a person's
   id.** Clerk's cursor (`startingAfter`) is a user id: kept in a framework table, it would be personal data, for the
   erasure machinery to find. With an offset in creation order, a user created mid-sweep lands after the offset and is
