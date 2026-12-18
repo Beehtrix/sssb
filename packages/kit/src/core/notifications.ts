@@ -341,7 +341,23 @@ type NotificationsSeamCopy = [AppNotificationKind] extends [never]
           readonly appNotificationCopy: AppNotificationCopy
       }
 
-const seamCopy: NotificationsSeamCopy = notificationsSeam
+/**
+ * That the seam's copy takes every registered kind with its payload, checked on its parameter list as a tuple. Assigning
+ * the copy to `AppNotificationCopy` alone compares parameters bivariantly where an app compiles the kit with
+ * `strictFunctionTypes` off, which would let a copy for fewer kinds through; a tuple's elements are compared one way
+ * under every option, as the direct call this replaced was.
+ */
+type NotificationsSeamCopyCoversKinds = typeof notificationsSeam extends {
+    readonly appNotificationCopy: (...args: infer Parameters) => unknown
+}
+    ? [AppNotificationKind, AppNotificationPayloadMap[AppNotificationKind]] extends Parameters
+        ? unknown
+        : {
+              readonly appNotificationCopy: 'appNotificationCopy must take every kind the seam registers, with its payload'
+          }
+    : unknown
+
+const seamCopy: NotificationsSeamCopy & NotificationsSeamCopyCoversKinds = notificationsSeam
 
 /**
  * The app's copy function, or undefined where the seam leaves it out (an app with no kinds). Read behind an `in` guard,
@@ -542,7 +558,7 @@ function copyKeys(kind: NotificationKind, payload: NotificationPayload): Notific
             const copy = appCopy()
             if (copy === undefined) {
                 throw new Error(
-                    `SSSB notifications: the kind "${kind}" has no copy: the notifications seam registers it, so it must export appNotificationCopy`,
+                    `SSSB notifications: the kind "${kind}" has no copy: the notifications seam registers it, so it must export appNotificationCopy as a function`,
                 )
             }
             return copy(kind, payload as AppNotificationPayloadMap[AppNotificationKind])

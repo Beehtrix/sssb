@@ -16982,9 +16982,19 @@ type checker accepts.
   reads it from the seam's namespace behind an `in` guard (as `notificationEmailHtml` is read, so a test's mock without
   it does not throw), and assigns the namespace to `NotificationsSeamCopy`, which makes the export optional when
   `AppNotificationKind` is `never` and required, typed `AppNotificationCopy`, otherwise. Seen to fail: with the
-  fixture's copy renamed away, `tsc -p packages/kit/tsconfig.strict.json` reports `Property 'appNotificationCopy' is
-missing … but required` at the assignment. The type carries `appNotificationKinds` too, since TypeScript refuses to
-  assign a module to a type whose properties are all optional.
+  fixture's copy renamed away, `tsc -p packages/kit/tsconfig.strict.json` reports at the assignment that the property
+  `appNotificationCopy` is missing but required. The type carries `appNotificationKinds` too, since TypeScript refuses
+  to assign a module to a type whose properties are all optional.
+    - **Coverage of the kinds is checked on the parameter list as a tuple** (review round 1, Opus, LOW): assigning the
+      copy to `AppNotificationCopy` compares parameters bivariantly where an adopter compiles the kit with
+      `strictFunctionTypes` off (allowed beside `strict`), so a copy for fewer kinds than the seam registers passed,
+      where the named import's direct call had refused it under every option. `NotificationsSeamCopyCoversKinds` asks
+      that `[AppNotificationKind, AppNotificationPayloadMap[AppNotificationKind]]` extend the copy's `Parameters`, which
+      tuple assignability checks one way. Seen to fail: with the fixture given a second kind and a copy typed for the
+      first only, `tsc -p packages/kit/tsconfig.strict.json --strictFunctionTypes false` reports the copy, naming the
+      rule in the error. The review also compiled the seam under `exactOptionalPropertyTypes` off,
+      `verbatimModuleSyntax` and `isolatedModules`, with `export const`, a re-export under the name, and a generic copy,
+      all as expected.
     - Rejected: a default copy the framework falls back to for an app kind with none (the issue's first sketch). It
       would let an app with kinds forget its copy and render raw keys, which the conformance suite's
       `notification-copy` check would then be the only thing to catch.

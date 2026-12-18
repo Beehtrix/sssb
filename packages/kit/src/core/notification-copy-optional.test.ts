@@ -36,7 +36,7 @@ describe('a notifications seam with no copy', () => {
         expect(() =>
             core.notificationCopy('docket.flagged', { docketId: 'd-1', label: 'Late', orgName: 'Depot' }),
         ).toThrow(
-            /"docket.flagged" has no copy: the notifications seam registers it, so it must export appNotificationCopy/,
+            /"docket.flagged" has no copy: the notifications seam registers it, so it must export appNotificationCopy as a function/,
         )
     })
 
