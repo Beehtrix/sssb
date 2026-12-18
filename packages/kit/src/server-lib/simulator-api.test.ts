@@ -10,6 +10,7 @@ import type {
     SimulatorFlags,
     SimulatorHooks,
     SimulatorInbound,
+    SimulatorLlm,
     SimulatorMessages,
     SimulatorMail,
     SimulatorSchedules,
@@ -491,6 +492,26 @@ describe('the subsystem tabs', () => {
         } as never)
         const body = (await (await call('messages')).json()) as SimulatorMessages
         expect(body.messages.map((message) => message.body)).toContain('The crane is fixed.')
+    })
+
+    test('llm shows which fixture answered each recent call, newest first, beside every fixture', async () => {
+        const { clearCaughtLlmRequests, fakeLlm } = await import('../adapters/fake/llm')
+        clearCaughtLlmRequests()
+        await fakeLlm.complete({ purpose: 'fixture-echo', messages: [{ role: 'user', content: 'first' }] })
+        await expect(
+            fakeLlm.complete({ purpose: 'fixture-unrecorded', messages: [{ role: 'user', content: 'second' }] }),
+        ).rejects.toThrow()
+        const body = (await (await call('llm')).json()) as SimulatorLlm
+        expect(body.calls.map((c) => [c.question, c.call])).toEqual([
+            ['second', 'complete'],
+            ['first', 'complete'],
+        ])
+        expect(body.calls[0]!.answer).toMatchObject({ error: expect.stringMatching(/fixture-unrecorded/) })
+        expect(body.calls[1]!.answer).toMatchObject({ entry: 'default', match: 'default', failure: null })
+        // The fixture's own directory (APP_FIXTURES_DIR, the `kit` project's), every purpose in it.
+        expect(body.fixtures.map((f) => f.purpose)).toEqual(['fixture-echo'])
+        expect(body.fixtures[0]!.entries.map((e) => e.name)).toEqual(['default'])
+        expect(Object.keys(body)).toEqual(['calls', 'fixtures', 'recordCommand'])
     })
 
     test('inbound offers the fixture handler, and compose takes mail in through it', async () => {

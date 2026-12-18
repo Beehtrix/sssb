@@ -268,6 +268,7 @@ export function SimulatorPanel({
     jobs,
     hooks,
     llm,
+    laterTabs = [],
     extraTabs = [],
     runServerErrorScenario,
     snapshots,
@@ -304,6 +305,11 @@ export function SimulatorPanel({
     hooks?: HooksAppProps | undefined
     /** The fake llm's recent calls, its fixtures and the re-record command (`LlmApp`). */
     llm?: LlmAppProps | undefined
+    /**
+     * Tabs the host decides to wire only once its data has answered (the LLM tab, `llm`): a remembered one is kept
+     * across a reload rather than falling back to People, and is shown once the host wires it.
+     */
+    laterTabs?: string[] | undefined
     /** App-registered tabs (@sssb/app-config/simulator), composed by the host. Rendered between Hooks and
      *  Errors — visual order and the `simulator-tab-<id>` testid derive from each tab's id. */
     extraTabs?: SimulatorExtraTab[] | undefined
@@ -421,7 +427,7 @@ export function SimulatorPanel({
         const storedCollapsed = readStoredCollapsed()
         // The tabs this host wires (core and extra): a persisted app tab survives a reload, and one this host
         // does not show falls back to People.
-        const storedTab = readStoredTab(allTabs.map((tab) => tab.id))
+        const storedTab = readStoredTab([...allTabs.map((tab) => tab.id), ...laterTabs])
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setCollapsed(storedCollapsed)
         setWidth(readStoredWidth())

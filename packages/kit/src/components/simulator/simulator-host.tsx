@@ -43,6 +43,8 @@ const EMPTY_INBOUND: SimulatorInbound = { inbound: [], orgs: [], people: [], han
 const EMPTY_MESSAGES: SimulatorMessages = { messages: [] }
 const SMS_IN_USE = NOTIFICATION_CHANNELS_IN_USE.includes('sms')
 const EMPTY_LLM: SimulatorLlm = { calls: [], fixtures: [], recordCommand: null }
+/** The LLM tab is wired once its data answers, so a reload on it stays on it (the panel's `laterTabs`). */
+const LATER_TABS = ['llm']
 const EMPTY_EVENTS: SimulatorEvents = { events: [] }
 const EMPTY_AUDIT: SimulatorAudit = { audit: [] }
 const EMPTY_HOOKS: SimulatorHooks = { endpoints: [], deliveries: [], failingEndpointIds: [] }
@@ -868,6 +870,7 @@ export function SimulatorHost({
                     // The LLM tab, for an app with an LLM fixture or a call to show: an app with neither makes no model
                     // call in this world (safeinsights/sssb#116).
                     llm={llmData.fixtures.length > 0 || llmData.calls.length > 0 ? llmData : undefined}
+                    laterTabs={LATER_TABS}
                     runServerErrorScenario={handleServerErrorScenario}
                     jobs={{
                         jobs: jobsData.jobs,
