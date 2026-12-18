@@ -7,7 +7,7 @@ import type { Locale } from '../core/locale'
 import type { AuthPort } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import type { EmailPort } from '../ports/email'
-import type { SubmittedJob } from '../ports/jobs'
+import type { JobNotifier, SubmittedJob } from '../ports/jobs'
 import type { LlmPort } from '../ports/llm'
 import type { StoragePort } from '../ports/storage'
 
@@ -19,6 +19,12 @@ export interface JobRunPorts {
     llm: LlmPort
     auth: AuthPort
     resolveLocale?: ((userId: string) => Locale | undefined) | undefined
+    /**
+     * The handler's `ctx.notify`, built by the caller: the adapter registry for the in-process runner, the simulated
+     * world for its own. Never built here, since the notification modules import the registry, which no job path may
+     * reach (./no-erasure-log.test.ts).
+     */
+    notify?: JobNotifier | undefined
     /**
      * The clock a failure's retry delay is measured from: the simulated world's (so a demo whose clock was moved reaches
      * the retry by moving it again), else the real one.
