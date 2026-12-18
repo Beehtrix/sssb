@@ -859,7 +859,12 @@ describe('the plugin: every reference resolves in a generated workspace', () => 
     })
 
     it('excuses "(if any)" only for places the app guide names, and runtime output only where the app makes it', () => {
-        const guide = readFileSync(path.join(REPO, 'packages/kit/src/guide.md'), 'utf8')
+        // The guide is its core and its topic files (safeinsights/sssb#846): a place it names may be in any of them.
+        const guideDir = path.join(REPO, 'packages/kit/src/guide')
+        const guide = [
+            readFileSync(path.join(REPO, 'packages/kit/src/guide.md'), 'utf8'),
+            ...readdirSync(guideDir).map((name) => readFileSync(path.join(guideDir, name), 'utf8')),
+        ].join('\n')
         for (const place of OPTIONAL) expect(guide, place).toContain(place.replace(/^src\//, ''))
         const spec = readFileSync(path.join(ctx.app, 'tests/demo-static/static-shell.spec.ts'), 'utf8')
         for (const [output, script] of RUNTIME_OUTPUTS) {
