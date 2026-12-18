@@ -79,10 +79,11 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   neither app's: **never reach for an app's slugs, tables or job kinds in a `packages/kit` test** —
   that regression is what the odd vocabulary exists to make obvious, and it is what used to leave
   deleting the showcase with a red gate.
-- **`@sssb/kit`'s public surface is `packages/kit/package.json`'s `exports` map**: its keys, less `./package.json`,
-  are the published subpaths. Never write their number down, here or in any doc: two branches that each add one merge
-  into a number that is wrong (safeinsights/sssb#967). Count the map when you need it
-  (`node -p "Object.keys(require('./packages/kit/package.json').exports).length - 1"`). Lint-enforced
+- **`@sssb/kit`'s public surface is `packages/kit/package.json`'s `exports` map**: its keys, less `.` and
+  `./package.json`, are the published subpaths. Never write their number down, here or in any doc: two branches that
+  each add one merge into a number that is wrong (safeinsights/sssb#967). Count the map when you need it
+  (`node -p "Object.keys(require('./packages/kit/package.json').exports).filter((k) => ['.', './package.json'].indexOf(k) < 0).length"`,
+  from the repository's root). Lint-enforced
   (`sssb/public-surface`, which reads that map, so the map is the only list). Adding a module does NOT
   publish it; add the `exports` line deliberately, and never widen the map to silence the rule.
 - **Vendor SDKs in the framework** go only in `packages/kit/src/adapters/`, for SSSB's ports; an app's go in its own
