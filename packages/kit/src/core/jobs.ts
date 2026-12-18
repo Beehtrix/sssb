@@ -1,5 +1,6 @@
 import * as jobsSeam from '@sssb/app-config/jobs'
 import { appJobKinds, type AppJobKind } from '@sssb/app-config/jobs'
+import { parseScheduleSpec, type ScheduleSpec } from './schedules'
 import { defineStateMachine } from './state-machine'
 import { backoffDelayMs } from './webhook-events'
 
@@ -109,6 +110,28 @@ export function jobRetryFor(kind: string): JobRetry {
     const setting = (jobsSeam as Record<string, unknown>)['jobRetry'] as Record<string, unknown> | undefined
     const entry = setting?.[kind]
     return isJobRetry(entry) ? entry : { attempts: 1 }
+}
+
+/**
+ * The app's recurring kinds that every team runs: the seam's optional `teamSchedules` export
+ * (`@sssb/app-config/jobs`, `Partial<Record<AppJobKind, ScheduleSpec>>`), read through the namespace as `jobRetry` is.
+ * The scheduled tick gives each team of a tenant a schedule of every kind named here that it does not have yet
+ * (`reconcileTeamSchedules`, ../db/schedules.ts), so a deployment, which has no seed, runs them too. An entry whose
+ * kind is not an app kind, or whose spec `parseScheduleSpec` refuses, is left out; the conformance suite's
+ * `job-schedules` check names it.
+ */
+export function teamScheduleEntries(): { kind: AppJobKind; spec: ScheduleSpec }[] {
+    const setting = (jobsSeam as Record<string, unknown>)['teamSchedules'] as Record<string, unknown> | undefined
+    const entries: { kind: AppJobKind; spec: ScheduleSpec }[] = []
+    for (const [kind, value] of Object.entries(setting ?? {})) {
+        if (!(appJobKinds as readonly string[]).includes(kind)) continue
+        try {
+            entries.push({ kind: kind as AppJobKind, spec: parseScheduleSpec(value) })
+        } catch {
+            // Refused: the check names it, and the tick never writes a spec it could not run.
+        }
+    }
+    return entries
 }
 
 export function isJobStatus(value: string): value is JobStatus {

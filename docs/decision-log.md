@@ -17273,6 +17273,47 @@ could name different days.
 - **Changeset:** Kind and Action `none`, a `patch`: no adopter has to do anything, and the two payload fields' new shape
   is named in it for an app that reads them.
 
+## A recurring app job is declared for every team, and the tick keeps its schedules (2026-12-17, `feat/job-schedule-upsert`)
+
+safeinsights/sssb#848. An adoption probe's agent built a nightly job the way `/sssb:new-job` said, a seed row in
+`jobSchedules`, and it would have run in `pnpm dev` and never in a deployment: nothing but the seeder wrote
+`job_schedules`, and a deployment has no seed.
+
+- **A seam declaration, kept by the tick.** The jobs seam's optional `teamSchedules`
+  (`Partial<Record<AppJobKind, ScheduleSpec>>`, the shape of `jobNotify` and `jobRetry`) names the kinds every team
+  runs. `reconcileTeamSchedules` gives each team of a tenant a schedule of each such kind it lacks. The tick's
+  per-tenant listing asks, in the listing's transaction, whether any (team, kind) pair is missing; only then does a
+  transaction of its own write them, bounded (at most 500 a tenant, 100 to a statement, within a second, and never
+  past the drain's deadline), so a failure there is logged and cannot take the listing or the tick with it (but the
+  database being unavailable, which stops the tick as before). The seeder calls it at boot. A team created later (an operator's SQL at cutover, an app's route) gets its schedules on the next tick. Rejected:
+  only an API an app calls when it creates a team, since in most deployments teams are made by an operator binding
+  rows, which no app code sees; and a hook in a team-creation path, for the same reason.
+- **One team's opt-in is `ensureTeamSchedule`**, which the reconcile uses too: it checks the spec, adds nothing beside a
+  schedule of the kind the team already has (whoever made it), and inserts under an id derived from the team and kind
+  (a version-8 UUID of a SHA-256), so two ticks, or a tick and a route, that race on one team insert one row and the
+  second does nothing (`ON CONFLICT (id) DO NOTHING`). Rejected: a unique index on `(org_id, kind)` (a migration, and
+  nothing stops an app keeping two schedules of one kind for a team, two cadences say, through its own code), and an
+  advisory lock (a second mechanism, where the derived id already serialises the inserts).
+- **No audit row for a created schedule,** as the seeder writes none: the declaration in code is the record, and the
+  firing is audited (`schedule.fired`) as before. A team's schedule is turned off with `enabled = false`; a deleted one
+  of a declared kind comes back on the next tick, which the guide says.
+- **The operator team gets them too.** A declaration means every team; a handler with nothing to do for a team does
+  nothing. A filter (`teams: 'customers'`) waits for an app that needs it.
+- **A conformance check, `job-schedules`,** fails a `teamSchedules` entry that is not an app kind or whose spec does not
+  parse, and an app kind that the seed alone schedules, naming both ways out. The reference app seeds `export-tickets`
+  for one desk only and opts out with that reason; showing `teamSchedules` and `ensureTeamSchedule` there is a
+  follow-up.
+- **The static demo** takes the same map as `useDemoWorld`'s `teamSchedules` (the jobs seam imports server handlers,
+  which the static bundle cannot carry), and seeds a schedule per seeded team and kind as the seeder does.
+- **Cost on the tick:** with no `teamSchedules`, nothing (no query). With one, one more read per tenant listed, inside
+  the listing's transaction (none of it indexed for the pair: `job_schedules` holds a few rows per team, and an index
+  is a migration, left for when a deployment shows the scan), and a write transaction only while a team lacks a
+  schedule; a tenant the tick's budget does not reach is reconciled on a later tick. A row under a pair's derived id
+  that no longer holds the pair (`app_user` may change a schedule's kind or team) would make the pair's insert conflict
+  forever, so such a pair takes a fresh id.
+- **Changeset:** Kind `seam`, Action `required`, a `minor`: the new check fails an app whose recurring kind exists only
+  in its seed, which is the bug it names.
+
 ## The map of what CI runs is a doc held to the workflows (2026-12-17, `docs/ci-checks-map`)
 
 safeinsights/sssb#110: sessions took a local `pnpm verify` green for a CI green, then went red on a check `verify`
@@ -17486,3 +17527,70 @@ cannot do: the `chromium` and `destructive` projects still ran one after the oth
     230 s, from the original note) was not re-measured at low load: the machine did not drop below a load of 200 again
     during the session. The tests that failed or flaked under load (`simulator-snapshots`' presets, `simulator-webhooks`,
     the tours) failed the same way on the serial `next dev` run, so they are load-sensitive tests, not a world crossing.
+## The people directory's rule on a server-only seam (2026-12-18, `fix/people-directory-server-rule`)
+
+safeinsights/sssb#558: under a fixed org source, admins a deployment configures were recorded in the people directory
+only after their first action, and up to an hour late. `peopleDirectoryRecords` sat on the abilities seam, which the
+browser bundles, so it could not read the deployment's parameters; it named them only once the app's own data did, and
+the directory remembered its first "no" for an hour.
+
+- **A server-only seam module, `src/app-config/server.ts` (`@sssb/app-config/server`)**, whose optional
+  `peopleDirectoryRecords` the directory asks beside the abilities seam's: the server's first, and either one's `true`
+  records. It may import `config/params.ts`, so a deployment's admins are recorded at their first sighting. ADR-0012's
+  addendum of the same date records the module. Rejected: an `await import()` of the parameters inside the abilities
+  rule (the browser bundles still emit the chunk, and the static demo must never hold `config/params.ts`); a
+  registration call from the app's server code (ADR-0012's "The seam" rejects runtime registration calls, and an API route reached first
+  after a cold start would find nothing registered); a kit setting listing user ids (`AUTH_PEOPLE_DIRECTORY_*`), which
+  serves only a list of ids and not a rule over the deployment's own parameters; a module per capability, where
+  safeinsights/sssb#557's list subject would add a second.
+- **One module for every server-only answer.** Named for where it runs, not for the directory, so the next answer that
+  needs the server (#557) adds an export rather than a file every app must write.
+- **Every app writes the file.** Seam modules are required (an app without one does not build), so an adopter adds
+  `export {}` on upgrade; the changeset says so, filed `minor`. Rejected: an optional module, which a bundler
+  cannot import when absent.
+- **The same rule type, by the same name.** An app moving its rule to the server moves the export as it is.
+- **A declined sighting is remembered for five minutes, not an hour** (`DECLINED_TTL_MS`). The issue asked that a "no"
+  a server input could turn into a "yes" not hold for an hour. A recorded sighting still holds the hour, its hash
+  catching a renamed person. Under the provider's organizations a decline turns on standing and the binding, which the
+  hash already holds, so the shorter memo there costs no database read; under a fixed org source it asks the app's
+  rule again, once per five minutes per person per process. Rejected: no memo for a "no", which would ask the rule on
+  every request of everyone on a shared instance the rule declines; an invalidation call, which reaches one process of
+  many.
+- **The framework loads the module with `import()` when the rule is first asked, never statically** (review rounds 1
+  to 3, Opus). A server seam that imports the registry, as the guide tells an app to import `isSimulated` and `db`,
+  closes a cycle with the registry, which builds the strategy while it loads: a static import broke whichever loaded
+  first (Node: `Cannot access 'built' before initialization`; Vitest: a load that never finishes). The rule is looked up
+  per question (`askAppPeopleDirectoryRule`), the load is memoized and retried after a failure, which the strategy
+  takes for the rule's throw, and under a fixed org source the strategy starts the load when it is built, unawaited, so
+  the first sighting does not spend its one-second budget on it. Rejected: telling apps not to import the registry from
+  the seam, which no gate could hold.
+- **`sssb check-real-env` gives the bundle an empty server seam.** It bundles the real adapters as CommonJS with
+  esbuild, which bundles an `import()` like a static import and refuses the registry's top-level await in CommonJS.
+  The check asks the seam nothing. Rejected: an ESM preflight bundle, a larger change to a command that works.
+- **Swept, the other loaders of the directory's module**: Next's server build and Vitest load the `import()` lazily;
+  the Migrator's bundle, the static demos and the e2e entry never reach the module.
+
+## The app guide is a core under a byte budget, with topic files read on demand (2026-12-17, `docs/guide-core-topics`)
+
+safeinsights/sssb#846 and #847. The app guide was 92 KB, about 23k tokens, imported into every session and subagent of
+an adopter's agents and growing about 3 KB a day; an adoption probe found under a tenth of it applied to a typical task.
+The maintainer decided the three open questions on 2026-12-17:
+
+- **A core of at most 15 KB** (`tests/docs/guide-budget.test.ts`, seen to fail at 8 KB): the seam, the rules every
+  change keeps, each in a line or two, and a table of the eleven topics with what to touch before reading each. It
+  starts at about 8 KB. The test also holds the table to the topic files that exist.
+- **Topics are stamped files now**: `sssb guide` copies `guide/<topic>.md`, which the kit ships beside `guide.md`, into
+  the directory named for the copy (`.claude/sssb-guide/`), every file under one stamp whose hash covers the set, so a
+  stale topic fails `--check` and doctor as a stale core does. A kit with no topics hashes as the core alone did, so an
+  older kit's copy still checks. Plugin skills built from the same files are a later step.
+- **SSSB's own `CLAUDE.md` imports the core and every topic**: a maintainer holds every rule; only an adopter's agents
+  get the slim core.
+
+How the split was made: every bullet below the seam moved word for word into exactly one topic, by its section and its
+opening words (a script that fails on a bullet placed nowhere or twice), so no rule changed in the move; the core is
+new text stating the rules every change keeps in short, naming the topic for their exceptions (a two-sided subject, a
+machine caller's wrapper, the vendor carve-outs); the topic stays the full statement. Cross-references that pointed at
+a rule "above" or "next" now name the topic that holds it (review round 1). The topics
+take the guide's `relativeTo` in the doc-path gate. Rejected: splitting by an ever finer number of topics (an agent
+must guess the right one from the table), and leaving the core to `CLAUDE.md` of each adopter (it would drift from
+releases).

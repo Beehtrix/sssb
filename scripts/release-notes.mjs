@@ -132,7 +132,7 @@ export function upgradeSection({ version, sha, repo = RELEASE_REPOSITORY }) {
         ...move,
         '',
         "**2. Refresh the app guide's copy,** the rules every agent in your repository follows. `sssb doctor` fails until the",
-        "copy is the installed kit's; read the diff of `.claude/sssb-guide.md`.",
+        "copy is the installed kit's; read the diff of `.claude/sssb-guide.md` and its topic files in `.claude/sssb-guide/`.",
         '',
         '```sh',
         'pnpm exec sssb guide',

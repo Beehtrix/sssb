@@ -31,8 +31,13 @@ are the framework's). You register the app side, and never edit a framework unio
    dashboard glue for the submit and timeline pattern) is the fuller example; its `resolveOrgContext` is a helper of
    that app's own, which a generated app does not have. Job authorization rides the framework's `Job` subject, so no
    new ability rules unless your kind implies a new entity.
-4. **Recurring?** Seed a `job_schedules` row through the app seed's `jobSchedules` (`src/seed/index.ts`); the
-   schedules machinery is the framework's and needs no registration.
+4. **Recurring?** A deployment has no seed, so a seed row alone never runs there. If every team runs the kind, name it
+   in the seam's `teamSchedules` in `src/app-config/jobs.ts`
+   (`export const teamSchedules: Partial<Record<AppJobKind, ScheduleSpec>> = { '<kind>': { type: 'daily', atUtcHour: 2, atUtcMinute: 0 } }`,
+   `ScheduleSpec` from `@sssb/kit/core/schedules`): the scheduled tick and the seeder give every team its schedule.
+   If a team opts in, the route that turns it on calls `ensureTeamSchedule` (`@sssb/kit/db/schedules`) inside its
+   `withTenant`, after it authorizes. The conformance suite's `job-schedules` check fails an app kind only the seed's
+   `jobSchedules` schedules. If the static demo shows the kind, pass the same map as `useDemoWorld`'s `teamSchedules`.
 5. **Colocated test** beside the handler (fake ports; the reference app's
    `https://github.com/safeinsights/sssb/blob/<ref>/apps/showcase/src/app-config/jobs.test.ts`): it is what runs
    your handler. On `pnpm dev`, Simulator → Jobs lists the app's jobs and runs what is queued (or, with the world
