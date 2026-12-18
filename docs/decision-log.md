@@ -17951,6 +17951,7 @@ to fill the host's disk until a reset. Decided overnight without the maintainer,
   hosted demo's disk.
 - **Not done:** nothing tells a visitor the world is full but the 507 and the server's log; a notice in the panel is
   safeinsights/sssb#903.
+
 ## A generated workspace's secret scan proves its allowlist: `sssb check-gitleaks` (2026-12-18, `feat/generated-secret-scan-probe`)
 
 safeinsights/sssb#827: SSSB's own `secret-scan` job held `.gitleaks.toml` to a closed shape and probed it with
