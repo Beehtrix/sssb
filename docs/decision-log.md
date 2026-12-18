@@ -18084,13 +18084,18 @@ reproduced with gitleaks 8.30.1 in a scratch repository.
 ${range:?}"`. `--text` shows every file's lines. `--no-textconv` and `--no-ext-diff` keep a diff driver from standing
   in for them, though a pull request cannot configure one (the drivers live in `.git/config`). `remerge` shows what a
   merge changed beyond git's own merge of its parents: the secret added while resolving it, and nothing the parents
-  already brought. Rejected: `-m` (each merge diffed against every parent, so main's changes were read again, twice
-  each); `--diff-merges=first-parent` (everything main brought in, read again); `--cc` (missed the planted secret); a
+  already brought. git skips remerge for a merge of three or more parents (an octopus, which the review found still
+  hid a secret), so a second gitleaks run in the step reads only those, `--diff-merges=separate --min-parents=3`,
+  against each parent; SSSB's history has none, so it costs the push scan nothing here. Rejected: failing the step on
+  any octopus merge in the range (a workspace with one in its history could never pass the push scan again); `-m` (each
+  merge diffed against every parent, so main's changes were read again, twice each); `--diff-merges=first-parent` (everything main brought in, read again); `--cc` (missed the planted secret); a
   second `gitleaks dir` pass over the tree (it reads only what survives to the last commit, so a secret added in a merge
   and removed later passes, and it scans untracked files such as the downloaded binary). SSSB's whole history passes
-  with the new options (about 19 s, 34 MB read). `tests/tooling/secret-scan-range.test.ts` runs the workflow's own line
-  over a repository with both, against real gitleaks where the pinned version is on the PATH, and the line without the
-  options, which finds neither. `remerge` needs git 2.36, which hosted runners have; an older git fails the step.
+  with the new options (about 19 s, 34 MB read). `tests/tooling/secret-scan-range.test.ts` runs the workflow's own
+  lines over a repository with all three, against real gitleaks where the pinned version is on the PATH, and the line
+  without the options, which finds none. CI's unit jobs have no gitleaks, so there the case skips and the lines' exact
+  text is what is pinned (as for #817's probe cases); `create-generate.test.ts` holds the generated step's lines to
+  SSSB's. `remerge` needs git 2.36, which hosted runners have; an older git fails the step.
 - **The default path allowlist: written down as a limit, not closed.** `useDefault = true` brings gitleaks' own
   allowlist of paths, which the shape `sssb check-gitleaks` holds the config to cannot remove. In the history scan,
   measured: `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `poetry.lock`, `node_modules/`, `.pdf`,

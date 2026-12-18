@@ -13,12 +13,15 @@ as "Binary files differ", and did not show a merge commit's own changes at all. 
 such a file, or add one while resolving a merge, and the `secret-scan` job passed it with "no leaks found", on the pull
 request and again on `main`. The generated `secret-scan` step now passes git `--text --no-textconv --no-ext-diff
 --diff-merges=remerge` ahead of the range, so every changed line is read, and so is whatever a merge changed beyond
-git's own merge of its parents. `git` 2.36 or later is needed, which GitHub's hosted runners have.
+git's own merge of its parents. git skips that for a merge of three or more parents (an octopus), so a second pass
+reads those merges alone, against each parent. `git` 2.36 or later is needed, which GitHub's hosted runners have.
 
-**To adopt.** In `.github/workflows/checks.yml`, change the `./gitleaks git` line of the `secret-scan` step to:
+**To adopt.** In `.github/workflows/checks.yml`, replace the `./gitleaks git` line of the `secret-scan` step with these
+two:
 
 ```sh
 ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --diff-merges=remerge ${range:?}"
+./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --diff-merges=separate --min-parents=3 ${range:?}"
 ```
 
 The next push to `main` rescans its whole history with the new options. A finding there is a secret the scan could not

@@ -174,9 +174,10 @@ describe('the secret-scan step of checks.yml', () => {
         const scan = lines.findIndex((line) => line.startsWith('./gitleaks git'))
         expect(captured).toBeGreaterThanOrEqual(0)
         expect(scan).toBeGreaterThan(captured)
-        expect(lines[scan]).toBe(
+        expect(lines.slice(scan).filter((line) => line !== '')).toEqual([
             './gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --diff-merges=remerge ${range:?}"',
-        )
+            './gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --diff-merges=separate --min-parents=3 ${range:?}"',
+        ])
         expect(found.env).toEqual({
             EVENT_NAME: '${{ github.event_name }}',
             BASE_SHA: '${{ github.event.pull_request.base.sha }}',
@@ -208,33 +209,38 @@ const gitleaks = gitleaksFound.status === 0 && gitleaksFound.stdout.trim() === G
 describe.skipIf(!gitleaks)(`the secret-scan line, running gitleaks ${GITLEAKS_VERSION}`, () => {
     const secret = () =>
         `sk_live_${[...Array(24)].map(() => 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789'[Math.floor(Math.random() * 56)]).join('')}`
-    const scanLine = (() => {
+    const scanLines = (() => {
         const workflow = parseYaml(readFileSync(path.join(ROOT, '.github/workflows/checks.yml'), 'utf8')) as {
             jobs: Record<string, { steps: { name?: string; run?: string }[] }>
         }
         const run = workflow.jobs['secret-scan']?.steps.find((s) => s.name?.startsWith('gitleaks'))?.run ?? ''
-        return (
-            run
-                .split('\n')
-                .map((line) => line.trim())
-                .find((line) => line.startsWith('./gitleaks git')) ?? ''
-        )
+        return run
+            .split('\n')
+            .map((line) => line.trim())
+            .filter((line) => line.startsWith('./gitleaks git'))
     })()
 
-    /** The files gitleaks reports for `line` over `range` in `dir`, run as the step runs it. */
-    function reported(dir: string, line: string, range: string): string[] {
-        const report = path.join(makeTestTmpDir('scan-report-'), 'report.json')
-        const command = `${line.replace(/^\.\/gitleaks /, 'gitleaks ')} --report-format json --report-path '${report}' --exit-code 0`
-        const result = spawnSync('bash', ['-eo', 'pipefail', '-c', command], {
-            cwd: dir,
-            encoding: 'utf8',
-            env: { ...GIT_ENV, range },
-        })
-        if (result.status !== 0) throw new Error(`the scan line exited ${result.status}: ${result.stderr}`)
-        return (JSON.parse(readFileSync(report, 'utf8')) as { File: string }[]).map((f) => f.File).sort()
+    /** The files gitleaks reports, once each, for `lines` over `range` in `dir`, each run as the step runs it. */
+    function reported(dir: string, lines: readonly string[], range: string): string[] {
+        const files = new Set<string>()
+        for (const line of lines) {
+            const report = path.join(makeTestTmpDir('scan-report-'), 'report.json')
+            const command = `${line.replace(/^\.\/gitleaks /, 'gitleaks ')} --report-format json --report-path '${report}' --exit-code 0`
+            const result = spawnSync('bash', ['-eo', 'pipefail', '-c', command], {
+                cwd: dir,
+                encoding: 'utf8',
+                env: { ...GIT_ENV, range },
+            })
+            if (result.status !== 0) throw new Error(`the scan line exited ${result.status}: ${result.stderr}`)
+            for (const f of JSON.parse(readFileSync(report, 'utf8')) as { File: string }[]) files.add(f.File)
+        }
+        return [...files].sort()
     }
 
-    /** A repository whose pull request range holds a secret under `-diff` and one added while resolving a merge. */
+    /**
+     * A repository whose pull request range holds a secret under `-diff`, one added while resolving a merge, and one
+     * added while resolving a merge of three parents (an octopus, for which git skips remerge).
+     */
     function blindSpots(): { dir: string; range: string } {
         const dir = makeTestTmpDir('scan-blind-')
         git(dir, 'init', '-q', '-b', 'main')
@@ -251,20 +257,30 @@ describe.skipIf(!gitleaks)(`the secret-scan line, running gitleaks ${GITLEAKS_VE
         writeFileSync(path.join(dir, 'evil.ts'), `const key = '${secret()}'\n`)
         git(dir, 'add', 'evil.ts')
         git(dir, 'commit', '-q', '-m', 'merge main into feature')
+        for (const branch of ['one', 'two']) {
+            git(dir, 'switch', '-q', '-c', branch, 'main')
+            commit(dir, branch, `${branch}.txt`, `${branch}\n`)
+        }
+        git(dir, 'switch', '-q', 'feature')
+        git(dir, 'merge', '-q', '--no-commit', 'one', 'two')
+        writeFileSync(path.join(dir, 'octopus.ts'), `const key = '${secret()}'\n`)
+        git(dir, 'add', 'octopus.ts')
+        git(dir, 'commit', '-q', '-m', 'merge one and two into feature')
         return { dir, range: `${base}..${git(dir, 'rev-parse', 'HEAD')}` }
     }
 
-    it('reads a file marked -diff and a merge commit’s own changes', () => {
+    it('reads a file marked -diff and a merge commit’s own changes, an octopus’s included', () => {
         const { dir, range } = blindSpots()
-        expect(reported(dir, scanLine, range)).toEqual(['evil.ts', 'hidden.ts'])
+        expect(scanLines).toHaveLength(2)
+        expect(reported(dir, scanLines, range)).toEqual(['evil.ts', 'hidden.ts', 'octopus.ts'])
         // and the whole history, as a push to main scans it
-        expect(reported(dir, scanLine, 'HEAD')).toEqual(['evil.ts', 'hidden.ts'])
+        expect(reported(dir, scanLines, 'HEAD')).toEqual(['evil.ts', 'hidden.ts', 'octopus.ts'])
     })
 
-    it('read neither with the range alone, as the line was before #902', () => {
+    it('read none of them with the range alone, as the line was before #902', () => {
         const { dir, range } = blindSpots()
-        const before = scanLine.replace(/--log-opts="[^"]*"/, '--log-opts="${range:?}"')
-        expect(before).not.toBe(scanLine)
-        expect(reported(dir, before, range)).toEqual([])
+        const before = (scanLines[0] ?? '').replace(/--log-opts="[^"]*"/, '--log-opts="${range:?}"')
+        expect(before).not.toBe(scanLines[0])
+        expect(reported(dir, [before], range)).toEqual([])
     })
 })

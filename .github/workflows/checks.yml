@@ -706,13 +706,15 @@ jobs:
                   tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
                   range=$(bash .github/scripts/secret-scan-range.sh)
                   ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --diff-merges=remerge ${range:?}"
+                  ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --diff-merges=separate --min-parents=3 ${range:?}"
             # `--ignore-gitleaks-allow`: a `gitleaks:allow` comment on a line would skip its finding whatever the allowlist
             # says; a value is allowed only in .gitleaks.toml, where the probe below holds it.
             # The log options ahead of the range (safeinsights/sssb#902): gitleaks reads `git log -p`, which shows a file
             # marked `-diff` or `binary` in .gitattributes as "Binary files differ" and a merge commit's own changes not at
             # all. `--text` (with no textconv or external diff driver) shows every file's lines, and
             # `--diff-merges=remerge` shows what a merge changed beyond git's own merge of its parents, where a secret
-            # added while resolving it would otherwise never be read.
+            # added while resolving it would otherwise never be read. git skips remerge for a merge of three or more
+            # parents (an octopus), so the second pass reads those alone, diffed against each parent.
             # The allowlist probe, `sssb check-gitleaks` (safeinsights/sssb#817, #827), the command a generated
             # workspace's secret-scan job runs too: "no leaks found" cannot tell a narrow allowlist from a hole, so it
             # fails an entry not shaped to skip exactly one value and a .gitleaksignore, plants a canary that must be

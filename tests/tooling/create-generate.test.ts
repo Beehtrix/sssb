@@ -399,7 +399,7 @@ describe('@sssb/create: the generated workspace', () => {
             (run ?? '')
                 .trim()
                 .split('\n')
-                .slice(-2)
+                .slice(-3)
                 .map((line) => line.trim())
         expect(tail(generated?.run)).toEqual(tail(ours?.run))
         expect(tail(generated?.run)[0]).toBe('range=$(bash .github/scripts/secret-scan-range.sh)')
