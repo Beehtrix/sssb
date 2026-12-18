@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { mkdirSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { makeTestTmpDir } from '../support/tmp-dir'
@@ -177,6 +177,27 @@ describe('sssb check-real-env', () => {
         const result = checkRealEnv(appD)
         expect(result.status).toBe(1)
         expect(result.output).toContain('missing for delta')
+    })
+
+    it('leaves out the server-only seam, which may hold a top-level await (the registry it imports) a CommonJS bundle cannot', () => {
+        const appS = writeApp(root, 's', "export const APP_SLUG = 'sigma'\n")
+        const realIndex = path.join(appS, 'node_modules/@sssb/kit/src/adapters/real/index.ts')
+        write(
+            realIndex,
+            [
+                readFileSync(realIndex, 'utf8'),
+                // As the people directory asks it: loaded when asked, never during the check.
+                "export const askServerSeam = () => import('@sssb/app-config/server')",
+                '',
+            ].join('\n'),
+        )
+        write(
+            path.join(appS, 'src/app-config/server.ts'),
+            'await Promise.resolve()\nexport const peopleDirectoryRecords = () => true\n',
+        )
+        const result = checkRealEnv(appS, { FAKE_READY: '1' })
+        expect(result.output).toContain('real-mode env complete')
+        expect(result.status).toBe(0)
     })
 
     it('bundles a workspace package the seam imports, extensionless relative imports and all', () => {
