@@ -86,6 +86,7 @@ test('an item added while the first page loads shows once, when that page read i
     const insertDone = new Promise<void>((resolve) => (inserted = resolve))
     let asked = 0
     let landed = 0
+    let askedBeforeInsert = -1
     await page.route('**/api/items', async (route) => {
         const request = route.request()
         if (isFirstPage(request.url(), request.method())) {
@@ -95,6 +96,7 @@ test('an item added while the first page loads shows once, when that page read i
             landed += 1
             return
         }
+        askedBeforeInsert = asked
         const answer = await route.fetch()
         inserted()
         await expect.poll(() => landed).toBe(asked)
@@ -106,6 +108,8 @@ test('an item added while the first page loads shows once, when that page read i
     await addItem(page, title)
     await addSettled(page)
     await expect(rows).toHaveCount(1)
+    // A first page asked for after the insert was let through would land on its own and could hide a duplicate.
+    expect(asked).toBe(askedBeforeInsert)
 })
 
 test('an item added while the first page loads stays, when that page read before it and lands last', async ({
@@ -123,6 +127,8 @@ test('an item added while the first page loads stays, when that page read before
     const added = new Promise<void>((resolve) => (release = resolve))
     let asked = 0
     let read = 0
+    let landed = 0
+    let askedBeforeInsert = -1
     await page.route('**/api/items', async (route) => {
         const request = route.request()
         if (isFirstPage(request.url(), request.method())) {
@@ -131,9 +137,11 @@ test('an item added while the first page loads stays, when that page read before
             read += 1
             await added
             await route.fulfill({ response: answer })
+            landed += 1
             return
         }
         await expect.poll(() => asked > 0 && read === asked).toBe(true)
+        askedBeforeInsert = asked
         await route.continue()
     })
 
@@ -141,9 +149,12 @@ test('an item added while the first page loads stays, when that page read before
     await addItem(page, title)
     await addSettled(page)
     release()
-    // The held page has landed once its own row shows.
+    // Every held page has landed, and the list shows one of them (its landmark row).
+    await expect.poll(() => landed).toBe(asked)
     await expect(landmark.rows).toHaveCount(1)
     await expect(rows).toHaveCount(1)
+    // A first page asked for after the insert would hold the row, and landing last could put it back.
+    expect(asked).toBe(askedBeforeInsert)
 })
 
 test('the items list pages, and the endpoint refuses a cursor it cannot read', async ({ page }) => {

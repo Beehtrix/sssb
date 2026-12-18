@@ -45,7 +45,12 @@ export function DashboardGlue({ user, canCreateItem }: { user: DashboardUser; ca
     async function loadMore() {
         const page = await fetchItemsPage(cursor)
         if (!page) return
-        setItems((previous) => [...previous, ...page.items])
+        // A row added on this page can come round again on an older page when many newer rows were written before the
+        // first page was read, so a row already shown is not appended twice.
+        setItems((previous) => {
+            const shown = new Set(previous.map((item) => item.id))
+            return [...previous, ...page.items.filter((item) => !shown.has(item.id))]
+        })
         setCursor(page.nextCursor)
     }
 
