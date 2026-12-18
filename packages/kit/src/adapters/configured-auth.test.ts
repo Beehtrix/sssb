@@ -328,6 +328,76 @@ describe('a credential under a multi tenancy names its org by slug alone', () =>
     })
 })
 
+describe('an org slug two tenants hold, read in the tenant the caller names (safeinsights/sssb#802)', () => {
+    // `depot` of `harbor` is bound to the provider organization holding the slug; `lakeside` holds a `depot` of its own,
+    // which no provider organization can stand for (the provider's slugs are one per instance).
+    const TWIN: OrgBinding[] = [
+        ...BOUND_ROWS,
+        { id: 'row-depot-2', tenantId: 'tenant-lakeside', slug: 'depot', providerOrgId: null },
+    ]
+    const twin = () => setup({ tenancy: MULTI, orgSource: PROVIDER }, null, {}, undefined, TWIN)
+    const HARBOR = [{ tenantSlug: 'harbor' }, { tenantId: 'tenant-harbor' }] as const
+    const LAKESIDE = [{ tenantSlug: 'lakeside' }, { tenantId: 'tenant-lakeside' }] as const
+
+    it.each(HARBOR)('gives the bound tenant its members and standing, named by %o', async (tenant) => {
+        const { auth } = twin()
+        expect(await auth.listMembers('depot', tenant)).toHaveLength(1)
+        expect(await auth.getMember('depot', 'user_a', tenant)).toMatchObject({ role: 'member' })
+    })
+
+    it.each(LAKESIDE)(
+        "gives the other tenant's team nothing of the provider organization's, named by %o",
+        async (tenant) => {
+            const { auth, base } = twin()
+            expect(await auth.listMembers('depot', tenant)).toEqual([])
+            expect(base.listMembers).not.toHaveBeenCalled()
+            expect(await auth.getMember('depot', 'user_a', tenant)).toBeNull()
+            await expect(auth.createInvite({ ...INVITE, tenant })).rejects.toThrow(ForbiddenError)
+            await expect(auth.updateOrgName('depot', 'Renamed', tenant)).rejects.toThrow(ForbiddenError)
+            await expect(
+                auth.removeMember({ orgSlug: 'depot', userId: 'user_b', actorUserId: 'user_a', tenant }),
+            ).rejects.toThrow(ForbiddenError)
+        },
+    )
+
+    it("manages the bound tenant's team, its last-admin check reading the same tenant", async () => {
+        const { auth, base } = twin()
+        vi.mocked(base.listMembers).mockResolvedValue([
+            { id: 'user_admin', name: 'Admin', email: 'a@example.test', role: 'admin', status: 'active' },
+            { id: 'user_b', name: 'B', email: 'b@example.test', role: 'admin', status: 'active' },
+        ])
+        vi.mocked(base.getMember).mockResolvedValue({ role: 'admin', restricted: false, providerOrgId: 'org_depot' })
+        base.removeMember = vi.fn(async () => true)
+        base.updateOrgName = vi.fn(async () => {})
+        const tenant = { tenantSlug: 'harbor' }
+        expect(await auth.removeMember({ orgSlug: 'depot', userId: 'user_b', actorUserId: 'user_admin', tenant })).toBe(
+            true,
+        )
+        await auth.updateOrgName('depot', 'Renamed', tenant)
+        expect(base.updateOrgName).toHaveBeenCalledWith('depot', 'Renamed')
+        await auth.createInvite({ ...INVITE, tenant })
+        expect(base.createInvite).toHaveBeenCalled()
+    })
+
+    it('still names no team by the slug alone, and nothing in a tenant that holds no such row', async () => {
+        const { auth } = twin()
+        expect(await auth.listMembers('depot')).toEqual([])
+        expect(await auth.getMember('depot', 'user_a')).toBeNull()
+        expect(await auth.listMembers('depot', { tenantSlug: 'elsewhere' })).toEqual([])
+        expect(await auth.listMembers('depot', { tenantId: 'tenant-elsewhere' })).toEqual([])
+    })
+
+    it('under a single tenancy, reads the configured tenant and nothing in another one named', async () => {
+        const { auth } = setup({ tenancy: SINGLE, orgSource: PROVIDER }, null, { user_a: 'harbor' }, undefined, TWIN)
+        expect(await auth.listMembers('depot')).toHaveLength(1)
+        expect(await auth.listMembers('depot', { tenantSlug: 'harbor' })).toHaveLength(1)
+        expect(await auth.listMembers('depot', { tenantId: 'tenant-harbor' })).toHaveLength(1)
+        expect(await auth.listMembers('depot', { tenantSlug: 'lakeside' })).toEqual([])
+        expect(await auth.listMembers('depot', { tenantId: 'tenant-lakeside' })).toEqual([])
+        expect(await auth.getMember('depot', 'user_a', { tenantSlug: 'lakeside' })).toBeNull()
+    })
+})
+
 describe('a single tenancy over the provider organizations: only the tenant changes', () => {
     const settings = { tenancy: SINGLE, orgSource: PROVIDER }
 
