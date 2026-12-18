@@ -17164,6 +17164,7 @@ release notes on Opus). None found a HIGH. What was fixed before the branch's ma
   rough edges), #837 (a package shipped as committed `dist/`, and `check-fences --packages`'s output), and a
   comment on #813 (another app's code reached by name or alias). The uncited AWS fact in `aurora-force-ssl` was
   checked against AWS's reference by the infra reviewer and holds, so it is left as it is.
+
 ## `pnpm verify` runs every check of its group to the end (2026-12-17, `fix/verify-every-failure`)
 
 safeinsights/sssb#111: `verify`'s parallel group ran under concurrently's `--kill-others-on-fail`, so the first check
