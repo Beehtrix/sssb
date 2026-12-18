@@ -2,7 +2,7 @@ import { findOrg, findTenant, type SeedPerson } from '@sssb/app-config/seed'
 import { presets } from '@sssb/app-config/presets'
 import { Anchor, Badge, Button, Group, Stack, Text } from '@mantine/core'
 import { useTranslations } from 'next-intl'
-import { type ComponentType, type ReactElement, type ReactNode, useEffect, useRef, useState } from 'react'
+import { type ComponentType, type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { AcceptancesSection } from '../components/agreements/acceptances-section'
 import { AgreementAdvisoryBanner } from '../components/agreements/agreement-advisory-banner'
 import { AgreementGate } from '../components/agreements/agreement-gate'
@@ -25,6 +25,7 @@ import { NotificationPrefsSection } from '../components/notifications/notificati
 import { OrgScreen, type OrgMember } from '../components/org-screen'
 import { YourDataSection } from '../components/personal-data/your-data-section'
 import { ProfileScreen } from '../components/profile-screen'
+import { ThemeProvider } from '../components/theme-provider'
 import type { ScreenLayoutProps } from '../components/parts'
 import { WebhookEndpointsCard } from '../components/webhook-endpoints-card'
 import { type Locale, LOCALES } from '../core/locale'
@@ -33,6 +34,7 @@ import { resolveWorldStart } from '../core/presets'
 import { canManageOrg, grantableRoles } from '../core/roles'
 import { WEBHOOK_ENDPOINTS_OFFERED, WEBHOOK_EVENT_KINDS } from '../core/webhook-events'
 import { scrubEvent } from '../observability/scrub'
+import { getTenantTheme } from '../theme'
 import { AUDIT_ROUTE, AuditListRoute } from './audit-list-route'
 import { go, matchHashRoute } from './hash-route'
 import { PersonalDataHeldNoticeRoute, PersonalDataOperatorsRoute } from './personal-data-screens'
@@ -257,6 +259,11 @@ export function DemoShell({
     // An invitation the step-up refused: the world did not run, so it has no error of its own to show.
     const [inviteRefused, setInviteRefused] = useState(false)
     const { person, tenant, org, activeOrgSlug, name, route } = world
+    // The theme of the signed-in person's tenant, as the server's locale layout renders it (`getTenantTheme` of the
+    // session's tenant), and the deployment's while nobody is: switching to a person of another tenant re-themes the
+    // page and the Simulator alike (safeinsights/sssb#105).
+    const themeTenant = person?.tenantSlug
+    const theme = useMemo(() => getTenantTheme(themeTenant), [themeTenant])
     // The route without its query: SSSB's own routes read no query but the team's activity, which takes it apart itself.
     const path = route.split('?')[0] ?? ''
     const pd = world.personalData
@@ -838,122 +845,124 @@ export function DemoShell({
     )
 
     return (
-        <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'stretch' }}>
-            {stepUp.dialog}
-            <div style={{ flex: 1, minWidth: 0 }}>
-                {content}
-                <Group justify="center" py="sm">
-                    <Badge color="orange" variant="filled" radius="sm" data-testid="demo-badge">
-                        {t('staticDemoBadge')}
-                    </Badge>
-                </Group>
+        <ThemeProvider theme={theme}>
+            <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'stretch' }}>
+                {stepUp.dialog}
+                <div style={{ flex: 1, minWidth: 0 }}>
+                    {content}
+                    <Group justify="center" py="sm">
+                        <Badge color="orange" variant="filled" radius="sm" data-testid="demo-badge">
+                            {t('staticDemoBadge')}
+                        </Badge>
+                    </Group>
+                </div>
+                <SimulatorPanel
+                    people={world.people}
+                    viewpoint={world.viewpoint}
+                    signedIn={!!person}
+                    authenticatorCode={world.authenticatorCode}
+                    onSelect={world.selectPerson}
+                    onLocaleChange={(next) => onLocaleChange(next as Locale)}
+                    notices={world.notices}
+                    mail={{
+                        emails: world.mail.scoped,
+                        scope: world.mail.scope,
+                        onScopeChange: world.mail.setScope,
+                        personEmail: world.personEmail,
+                        mailSeenAt: world.mail.seenAt,
+                        allCount: world.mail.allCount,
+                        onOpenLink: world.mail.openLink,
+                        onSeen: world.mail.markSeen,
+                        onClear: world.mail.clear,
+                        onCopyLink: world.mail.copyLink,
+                    }}
+                    inbound={{
+                        inbound: world.inbound,
+                        orgs: world.inboundOrgs,
+                        people: world.allPeople.map((p) => ({ email: p.email, name: p.name })),
+                        handlers: world.inboundHandlerSlugs,
+                        domain: world.inboundDomain,
+                        onCompose: world.composeInbound,
+                    }}
+                    messages={NOTIFICATION_CHANNELS_IN_USE.includes('sms') ? world.smsMessages : undefined}
+                    events={world.events}
+                    audit={world.auditEntries}
+                    jobs={{
+                        jobs: world.jobs,
+                        held: world.jobsHeld,
+                        onRunPending: world.runPendingJobs,
+                        schedules: world.schedules,
+                        clock: {
+                            offsetMs: world.clock.offsetMs,
+                            worldNow: world.clock.worldNowIso,
+                            onAdvance: world.clock.advance,
+                            onReset: world.clock.reset,
+                            onRunDue: world.clock.runDue,
+                        },
+                    }}
+                    hooks={{
+                        endpoints: world.endpoints.map((e): HookEndpointRow => ({
+                            id: e.id,
+                            url: e.url,
+                            eventKinds: e.eventKinds,
+                            enabled: e.enabled,
+                            tenantSlug: e.tenantSlug,
+                            orgSlug: e.orgSlug,
+                        })),
+                        deliveries: world.deliveries.map((d): HookDeliveryRow => {
+                            const endpoint = world.endpoints.find((e) => e.id === d.endpointId)
+                            return {
+                                id: d.id,
+                                endpointUrl: endpoint?.url ?? '',
+                                eventKind: d.eventKind,
+                                status: d.status,
+                                attemptCount: d.attemptCount,
+                                nextAttemptAt: new Date(d.nextAttemptAtMs).toISOString(),
+                                lastError: d.lastError,
+                                createdAt: new Date(d.createdAtMs).toISOString(),
+                                deliveredAt: d.deliveredAtMs ? new Date(d.deliveredAtMs).toISOString() : null,
+                                tenantSlug: d.tenantSlug,
+                                orgSlug: d.orgSlug,
+                                signature: d.signature,
+                                body: d.body,
+                            }
+                        }),
+                        failingEndpointIds: world.failingEndpointIds,
+                        onToggleFail: world.toggleEndpointFailure,
+                        onRunDue: world.runDueDeliveriesNow,
+                    }}
+                    extraTabs={extraTabs}
+                    runServerErrorScenario={runServerErrorScenario}
+                    snapshots={{
+                        snapshots: undefined,
+                        onReset: world.resetWorld,
+                        flags: world.featureFlags,
+                        onToggleFlag: world.setFeatureFlag,
+                        agreements: world.agreements.map((a) => ({
+                            id: a.id,
+                            tenantSlug: a.tenantSlug,
+                            kind: a.kind,
+                            title: a.title,
+                            version: a.version,
+                            gating: a.gating,
+                            currentAcceptances: world.acceptances.filter(
+                                (x) => x.agreementId === a.id && x.version >= a.version,
+                            ).length,
+                            totalAcceptances: world.acceptances.filter((x) => x.agreementId === a.id).length,
+                        })),
+                        onBumpAgreement: world.bumpAgreement,
+                        busyAgreement: null,
+                        onLoadPreset: (id) => void loadPreset(id),
+                        busyPreset,
+                    }}
+                    tours={tours.tab}
+                    focus={tours.focus}
+                    expandRequest={tours.expandRequest}
+                    coachmark={coachmark}
+                    route={route}
+                />
+                {tours.overlay}
             </div>
-            <SimulatorPanel
-                people={world.people}
-                viewpoint={world.viewpoint}
-                signedIn={!!person}
-                authenticatorCode={world.authenticatorCode}
-                onSelect={world.selectPerson}
-                onLocaleChange={(next) => onLocaleChange(next as Locale)}
-                notices={world.notices}
-                mail={{
-                    emails: world.mail.scoped,
-                    scope: world.mail.scope,
-                    onScopeChange: world.mail.setScope,
-                    personEmail: world.personEmail,
-                    mailSeenAt: world.mail.seenAt,
-                    allCount: world.mail.allCount,
-                    onOpenLink: world.mail.openLink,
-                    onSeen: world.mail.markSeen,
-                    onClear: world.mail.clear,
-                    onCopyLink: world.mail.copyLink,
-                }}
-                inbound={{
-                    inbound: world.inbound,
-                    orgs: world.inboundOrgs,
-                    people: world.allPeople.map((p) => ({ email: p.email, name: p.name })),
-                    handlers: world.inboundHandlerSlugs,
-                    domain: world.inboundDomain,
-                    onCompose: world.composeInbound,
-                }}
-                messages={NOTIFICATION_CHANNELS_IN_USE.includes('sms') ? world.smsMessages : undefined}
-                events={world.events}
-                audit={world.auditEntries}
-                jobs={{
-                    jobs: world.jobs,
-                    held: world.jobsHeld,
-                    onRunPending: world.runPendingJobs,
-                    schedules: world.schedules,
-                    clock: {
-                        offsetMs: world.clock.offsetMs,
-                        worldNow: world.clock.worldNowIso,
-                        onAdvance: world.clock.advance,
-                        onReset: world.clock.reset,
-                        onRunDue: world.clock.runDue,
-                    },
-                }}
-                hooks={{
-                    endpoints: world.endpoints.map((e): HookEndpointRow => ({
-                        id: e.id,
-                        url: e.url,
-                        eventKinds: e.eventKinds,
-                        enabled: e.enabled,
-                        tenantSlug: e.tenantSlug,
-                        orgSlug: e.orgSlug,
-                    })),
-                    deliveries: world.deliveries.map((d): HookDeliveryRow => {
-                        const endpoint = world.endpoints.find((e) => e.id === d.endpointId)
-                        return {
-                            id: d.id,
-                            endpointUrl: endpoint?.url ?? '',
-                            eventKind: d.eventKind,
-                            status: d.status,
-                            attemptCount: d.attemptCount,
-                            nextAttemptAt: new Date(d.nextAttemptAtMs).toISOString(),
-                            lastError: d.lastError,
-                            createdAt: new Date(d.createdAtMs).toISOString(),
-                            deliveredAt: d.deliveredAtMs ? new Date(d.deliveredAtMs).toISOString() : null,
-                            tenantSlug: d.tenantSlug,
-                            orgSlug: d.orgSlug,
-                            signature: d.signature,
-                            body: d.body,
-                        }
-                    }),
-                    failingEndpointIds: world.failingEndpointIds,
-                    onToggleFail: world.toggleEndpointFailure,
-                    onRunDue: world.runDueDeliveriesNow,
-                }}
-                extraTabs={extraTabs}
-                runServerErrorScenario={runServerErrorScenario}
-                snapshots={{
-                    snapshots: undefined,
-                    onReset: world.resetWorld,
-                    flags: world.featureFlags,
-                    onToggleFlag: world.setFeatureFlag,
-                    agreements: world.agreements.map((a) => ({
-                        id: a.id,
-                        tenantSlug: a.tenantSlug,
-                        kind: a.kind,
-                        title: a.title,
-                        version: a.version,
-                        gating: a.gating,
-                        currentAcceptances: world.acceptances.filter(
-                            (x) => x.agreementId === a.id && x.version >= a.version,
-                        ).length,
-                        totalAcceptances: world.acceptances.filter((x) => x.agreementId === a.id).length,
-                    })),
-                    onBumpAgreement: world.bumpAgreement,
-                    busyAgreement: null,
-                    onLoadPreset: (id) => void loadPreset(id),
-                    busyPreset,
-                }}
-                tours={tours.tab}
-                focus={tours.focus}
-                expandRequest={tours.expandRequest}
-                coachmark={coachmark}
-                route={route}
-            />
-            {tours.overlay}
-        </div>
+        </ThemeProvider>
     )
 }
