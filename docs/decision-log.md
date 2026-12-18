@@ -17035,6 +17035,7 @@ closed, without waiting for that observation.
     - a "sign in again" that asks the thief for no password: if Clerk lets a stale session add a first factor (an
       address of their own for an emailed code, a passkey, a linked account), they can sign in afresh with it and their
       own second factor. The cutover row asks which of those Clerk's reverification stops.
+
 ## The gitleaks allowlist names values and rules, never paths, and CI probes it (2026-12-17, `fix/gitleaks-allowlist`)
 
 safeinsights/sssb#817: under gitleaks 8.30.1 the three `.gitleaks.toml` entries that paired `paths` with `regexes`
