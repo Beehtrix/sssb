@@ -118,6 +118,14 @@ adopter's tree.
   writes. Since the title becomes a list item there, CI requires it to start with a letter, a digit that does not number a
   list (`2026 plans`, not `1. Plans`), or `inline code`: anything else could make it another markdown block.
 
+## Before a release
+
+Before the integration branch's pull request into `main`, run `/adoption-probe` (`.claude/commands/adoption-probe.md`)
+on its head. It generates a workspace from the packed packages, lets coding agents adopt it as an adopter's agent would,
+and records a tally in `docs/adoption-probes/` beside the previous one. A measure that got worse (more files an agent
+read outside the workspace, a gate failure whose message did not name the fix, a change that would ship broken) is a
+finding to fix or to file, labelled `adoption-friction`, before the release merges. It costs about two agent-hours.
+
 ## Release notes
 
 ```sh

@@ -18003,3 +18003,18 @@ conformance suite's RLS proof check at a fixed 30 s.
   app's own file. The RLS proof check's own timeout is 60 s, up from 30.
 - **The tick test wakes the simulated database in `beforeAll`**, so the tick's wake is warm and its deadline is the
   tick's own; the unreachable-database test keeps its own rejecting `ready`.
+
+## An adoption probe runs before each release, and its tallies are dated records (2026-12-18, `docs/adoption-probe-command`)
+
+safeinsights/sssb#863. The 2026-12-17 adoption probe found two ship-to-production traps and a dozen costs no gate sees;
+`/adoption-probe` (`.claude/commands/adoption-probe.md`) makes it repeatable. Its two open questions, decided:
+
+- **When:** before each integration-to-main release pull request (`.changeset/README.md`, "Before a release"), and on
+  demand after a change to the guide, the generator, the plugin or the starter. Not per pull request: it costs about two
+  agent-hours, and its findings are judgement, not a pass or a fail. A measure that got worse is fixed or filed before
+  the release merges.
+- **Where the tallies live:** `docs/adoption-probes/<date>.md`, a dated record per run, as `adoption-review-2026-11.md`
+  is, each beside the previous probe's numbers, rather than in the release notes, which adopters read and which are
+  assembled from changesets.
+- The feature the agents build rotates (an entity with a job and a notice, a webhook, a page on an existing entity, an
+  upgrade by the release notes alone), with a first-day agent every time, so the probe does not keep measuring one path.

@@ -31,6 +31,7 @@ By task. The list under Doctrine is by document.
 | Changing your app's page layout              | [recipes/app-layout.md](recipes/app-layout.md): one frame for the server and the static demo                         |
 | Adopting SSSB, or upgrading to a new release | [adopting.md](adopting.md), then [adopting-reference.md](adopting-reference.md) for the detail                       |
 | Weighing how adoption could be simpler       | [adoption-review-2026-11.md](adoption-review-2026-11.md), a dated assessment with ranked follow-ups                  |
+| What adopting costs a coding agent           | [adoption-probes/](adoption-probes/), one dated tally per `/adoption-probe` run, the latest first to read            |
 | Working out why a design is the way it is    | [adr/](adr/), then [development-approach.md](development-approach.md)                                                |
 | Adding an auth capability                    | [auth-ui-playbook.md](auth-ui-playbook.md)                                                                           |
 | Deciding whether SSSB should ship a thing    | [app-coverage-gaps.md](app-coverage-gaps.md)                                                                         |

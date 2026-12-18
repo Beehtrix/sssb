@@ -313,7 +313,8 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   root `package.json`'s `sssb.apps`, and must work in a generated workspace: `tests/tooling/plugin.test.ts` fails a
   path, script, `sssb` command, `@sssb/kit` subpath or rule id one names that a generated workspace lacks. Maintainer-only, in `.claude/commands/`:
   `/new-kit-port` (a framework port in `packages/kit`), `/record-fixtures`, `/branch-review`, `/sub-review`,
-  `/repo-health`, `/backlog-triage`.
+  `/repo-health`, `/backlog-triage`, `/adoption-probe` (what adopting this commit costs a coding agent, before each
+  release: `.changeset/README.md`, "Before a release").
 - Record important lessons in `docs/build-notes.md`; unplanned decisions in `docs/decision-log.md`;
   designed-but-unbuilt work as a GitHub issue (below). Amend an ADR by appending a dated addendum — never by editing
   what its body said.
