@@ -1,5 +1,5 @@
 import { auth } from '@sssb/kit/adapters/index'
-import { LOCALES, type Locale } from '@sssb/kit/core/locale'
+import { isLocale } from '@sssb/kit/core/locale'
 import { isPersonTimeZone } from '@sssb/kit/core/time-zone'
 import { readJsonObject, withPortErrors } from '../respond'
 
@@ -27,10 +27,7 @@ export async function POST(request: Request): Promise<Response> {
                 return Response.json({ error: 'invalid-name' }, { status: 400 })
             }
         }
-        const locale =
-            typeof body.locale === 'string' && LOCALES.includes(body.locale as Locale)
-                ? (body.locale as Locale)
-                : undefined
+        const locale = isLocale(body.locale) ? body.locale : undefined
         // The display time zone: an IANA name or `browser` sets it, '' or null clears it (the team's then applies),
         // absent leaves it. Anything else is refused, before anything is written.
         let timeZone: string | null | undefined

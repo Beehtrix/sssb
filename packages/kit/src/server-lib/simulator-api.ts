@@ -42,7 +42,7 @@ import type { SmsMessageRow } from '../components/simulator/messages-app'
 import type { Person, PersonSighting } from '../components/simulator/people-app'
 import type { FeatureFlag, Snapshot, SnapshotAgreement } from '../components/simulator/snapshots-app'
 import { DEMO_INBOUND_DOMAIN, formatInboundRecipient, simulatedSenderVerdict } from '../core/inbound-email'
-import { LOCALES } from '../core/locale'
+import { isLocale } from '../core/locale'
 import { WORLD_START_NAME_PATTERN } from '../core/presets'
 import { sameOriginPath } from '../core/same-origin-path'
 import { WEBHOOK_SIGNATURE_HEADER } from '../core/webhook-signing'
@@ -390,7 +390,7 @@ async function viewpoint(request: Request): Promise<Response> {
     const body = await jsonObject(request)
     const person = body?.['person']
     const locale = body?.['locale']
-    if (typeof locale !== 'string' || !(LOCALES as readonly string[]).includes(locale)) {
+    if (typeof locale !== 'string' || !isLocale(locale)) {
         return badRequest('unknown locale')
     }
     if (typeof person !== 'string') return badRequest('unsupported person key')
@@ -648,7 +648,7 @@ async function presetLoad(request: Request): Promise<Response> {
     const locale = body?.['locale']
     // The shape a saved snapshot's name takes, checked before the registry is asked.
     if (typeof name !== 'string' || !WORLD_START_NAME_PATTERN.test(name)) return badRequest('invalid name')
-    if (typeof locale !== 'string' || !(LOCALES as readonly string[]).includes(locale)) {
+    if (typeof locale !== 'string' || !isLocale(locale)) {
         return badRequest('unknown locale')
     }
     const { signedIn } = await applyDemoPreset(name, { baseUrl: publicOrigin(request) })

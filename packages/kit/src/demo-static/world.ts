@@ -46,7 +46,7 @@ import {
     normalizeInboundBody,
     parseInboundRecipient,
 } from '../core/inbound-email'
-import { DEFAULT_LOCALE, type Locale, LOCALES } from '../core/locale'
+import { DEFAULT_LOCALE, isLocale } from '../core/locale'
 import {
     type NotificationKind,
     type NotificationPayload,
@@ -633,7 +633,7 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
                 const html =
                     appNotificationEmailHtml({
                         kind,
-                        locale: (LOCALES as readonly string[]).includes(locale) ? (locale as Locale) : DEFAULT_LOCALE,
+                        locale: isLocale(locale) ? locale : DEFAULT_LOCALE,
                         labels: { preview: title, heading: title, body, footer },
                         ...(action && { action }),
                     }) ?? buildNotificationEmailHtml({ title, body, footer }, action)

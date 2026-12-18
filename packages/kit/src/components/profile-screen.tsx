@@ -25,6 +25,7 @@ const PROFILE_NAME_MAX_LENGTH = 256
 export interface ProfileScreenProps extends ScreenLayoutProps {
     initial: ProfileValues
     email: string
+    /** The locales a person may choose (an app passes `LOCALES`): with fewer than two there is no language field. */
     locales: string[]
     /** Rejects when the profile was not saved: the screen then keeps the form and says so. */
     onSave: (values: ProfileValues) => Promise<void>
@@ -104,13 +105,15 @@ export function ProfileScreen({
                                 withAsterisk
                                 {...form.getInputProps('name')}
                             />
-                            <Select
-                                label={t('localeLabel')}
-                                data={locales}
-                                allowDeselect={false}
-                                data-testid="profile-locale"
-                                {...form.getInputProps('locale')}
-                            />
+                            {locales.length < 2 ? null : (
+                                <Select
+                                    label={t('localeLabel')}
+                                    data={locales}
+                                    allowDeselect={false}
+                                    data-testid="profile-locale"
+                                    {...form.getInputProps('locale')}
+                                />
+                            )}
                             {initial.timeZone === undefined ? null : (
                                 <TimeZoneSelect
                                     value={form.values.timeZone ?? TIME_ZONE_UNSET}

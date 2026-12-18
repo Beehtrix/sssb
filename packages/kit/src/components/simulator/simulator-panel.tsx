@@ -773,7 +773,7 @@ export function SimulatorPanel({
                         {t('panelTitle')}
                     </Text>
                     <Group gap="xs" wrap="nowrap">
-                        {onLocaleChange ? (
+                        {onLocaleChange && LOCALES.length > 1 ? (
                             <SegmentedControl
                                 aria-label={t('localeLabel')}
                                 data-testid="simulator-locale"
