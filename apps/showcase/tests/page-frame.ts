@@ -48,9 +48,9 @@ export async function openUserMenu(page: Page) {
 }
 
 /**
- * Opens the user menu and presses one of its items (`menu-signout`, `menu-security`), as one step that is tried again
+ * Opens the user menu and presses one of its entries (`menu-signout`, `menu-security`), as one step that is tried again
  * whole: the menu can close between the two (the frame mounts again when the session changes, as it does after a
- * second factor is set up), and pressing an item of a menu that has closed waits for it forever.
+ * second factor is set up), and pressing an entry of a menu that has closed waits for it forever.
  */
 export async function clickUserMenuItem(page: Page, testId: string) {
     await expect(async () => {
