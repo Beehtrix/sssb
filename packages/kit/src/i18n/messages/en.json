@@ -18,6 +18,8 @@
         "secondFactorLead": "Your account asks for a code after your password.",
         "secondFactorNewDevice": "You have not signed in on this device before, so enter a code to confirm it is you.",
         "secondFactorBack": "Back to email and password",
+        "secondFactorLeadInvitation": "Your account asks for a code before you join the team.",
+        "secondFactorBackInvitation": "Go to sign in",
         "codeLabelAuthenticator": "Code from your authenticator app",
         "codeLabelPhone": "Code from the text message",
         "codeLabelEmail": "Code from the email",

@@ -6,10 +6,8 @@ import { useForm } from '@mantine/form'
 import { useTranslations } from 'next-intl'
 import { useEffect, useRef, useState } from 'react'
 
-import { SecondFactorStep, type SecondFactor, type SecondFactorKind } from '../../components/auth/second-factor-step'
 import { sameOriginPath } from '../../core/same-origin-path'
-
-type SignIn = ReturnType<typeof useSignIn>['signIn']
+import { AttemptSecondFactorStep, stepFor, succeeds, type SignIn, type Step } from './sign-in-second-factor'
 
 /**
  * Clerk-headless credential form (ADR-0003) using @clerk/nextjs v7's signals API: `signIn.password`, then `status`, then
@@ -20,7 +18,8 @@ type SignIn = ReturnType<typeof useSignIn>['signIn']
  *
  * - `needs_second_factor`, and `needs_client_trust` (Clerk's check of a device it does not know, verified by the same
  *   `signIn.mfa` calls), show the code step for the factors SSSB takes a code for, and the unsupported message when the
- *   account offers none of them (a passkey, an emailed link).
+ *   account offers none of them (a passkey, an emailed link). The step and the mapping of Clerk's factors are
+ *   ./sign-in-second-factor.tsx, which an invitation's ticket sign-in shares.
  * - `needs_identifier` and `needs_first_factor`: Clerk did not take the password. The generic error.
  * - Any other (`needs_new_password`, `needs_protect_check`, one a later Clerk adds): the unsupported message.
  *
@@ -60,10 +59,6 @@ export function RealSignInForm({ labels, returnTo }: { labels: SignInLabels; ret
     const [busy, setBusy] = useState(false)
     const [step, setStep] = useState<Step | null>(null)
     const form = useForm({ initialValues: { email: '', password: '' } })
-
-    // Clerk accepted the step's code, kept for a `finalize` that fails after it: a code is spent once verified, so
-    // trying again finalizes the same attempt, while it is still complete, and verifies nothing.
-    const [accepted, setAccepted] = useState(false)
 
     // The session of an attempt this form saw complete and has not finished signing in (above), and whether the last try
     // to sign it out failed.
@@ -130,12 +125,11 @@ export function RealSignInForm({ labels, returnTo }: { labels: SignInLabels; ret
             case 'needs_second_factor':
             case 'needs_client_trust': {
                 if (status === from?.status) return false
-                const factors = supportedFactors(attempt)
-                if (factors) {
+                const next = stepFor(attempt, status)
+                if (next) {
                     form.setFieldValue('password', '')
-                    setAccepted(false)
                     setLeftStep(false)
-                    setStep({ attempt, status, factors })
+                    setStep(next)
                 } else {
                     leaveStep(t('signInUnsupported'))
                 }
@@ -167,26 +161,11 @@ export function RealSignInForm({ labels, returnTo }: { labels: SignInLabels; ret
     })
 
     if (step) {
-        const { attempt } = step
         return (
-            <SecondFactorStep
+            <AttemptSecondFactorStep
                 key={step.status}
-                factors={step.factors}
-                newDevice={step.status === 'needs_client_trust'}
-                onSend={(kind) =>
-                    succeeds(attempt, () =>
-                        kind === 'phone' ? attempt.mfa.sendPhoneCode() : attempt.mfa.sendEmailCode(),
-                    )
-                }
-                // A throw (the network) is the step's to show, as a code Clerk refused is.
-                onVerify={async (kind, code) => {
-                    if (!accepted || attempt.status !== 'complete') {
-                        const { error } = await verifyCode(attempt, kind, code)
-                        if (error) return false
-                        setAccepted(true)
-                    }
-                    return proceed(attempt, step)
-                }}
+                step={step}
+                proceed={proceed}
                 onBack={() => {
                     leaveStep(null)
                     // A session Clerk created for this attempt is signed out (above).
@@ -230,95 +209,6 @@ export function RealSignInForm({ labels, returnTo }: { labels: SignInLabels; ret
             </Stack>
         </form>
     )
-}
-
-/** What the code step answers, and the factors the account offered for it when the step opened. */
-interface Step {
-    /**
-     * The attempt the password opened, which every call of the step is made on, rather than the hook's current `signIn`,
-     * which a client update can replace: another tab's attempt, a code sent before the person went back, or the empty
-     * attempt `finalize` can leave when it fails half-way. (No password is submitted before clerk-js has loaded, when
-     * what the hook answers is a placeholder that follows its current attempt.)
-     */
-    attempt: SignIn
-    status: 'needs_second_factor' | 'needs_client_trust'
-    factors: [SecondFactor, ...SecondFactor[]]
-}
-
-/**
- * Whether Clerk took a call. Where clerk-js takes the browser to be offline (its test includes the user agent), it drops a
- * failed request and answers no error, with the attempt as it was: an accepted password, or a code sent, that never
- * left. So a call is taken when it answers no error and anything about the attempt has changed. A password moves its
- * status or, posted to Clerk's collection of attempts, is answered with another id, so no password depends on the
- * verification alone; a sent code moves neither, and there the verification says (clerk-js rebuilds it from every
- * success). The form makes no call before clerk-js has loaded, when every read is a default (safeinsights/sssb#198).
- */
-async function succeeds(attempt: SignIn, call: () => Promise<{ error: unknown }>): Promise<boolean> {
-    const before = fingerprint(attempt)
-    const { error } = await call()
-    const after = fingerprint(attempt)
-    return !error && after.some((value, index) => !Object.is(value, before[index]))
-}
-
-/** What a Clerk answer changes about an attempt. */
-function fingerprint(attempt: SignIn): unknown[] {
-    const { id, status, secondFactorVerification: verification } = attempt
-    return [
-        id,
-        status,
-        verification,
-        // Its values too, for one updated in place, read so that nothing a build answers can throw and break the password.
-        verification?.status,
-        verification?.strategy,
-        Number(verification?.expireAt),
-    ]
-}
-
-/**
- * The account's factors SSSB takes a code for, in Clerk's order with backup codes last, or null when there is none.
- * One per kind, Clerk's first: `signIn.mfa.sendPhoneCode` and `sendEmailCode` take no address, and send to the first
- * number or address the attempt lists, so that is the one to name.
- */
-function supportedFactors(signIn: SignIn): [SecondFactor, ...SecondFactor[]] | null {
-    const found = new Map<SecondFactorKind, SecondFactor>()
-    for (const offered of signIn.supportedSecondFactors) {
-        const factor = toFactor(offered)
-        if (factor && !found.has(factor.kind)) found.set(factor.kind, factor)
-    }
-    const factors = [...found.values()]
-    const [first, ...rest] = [
-        ...factors.filter(({ kind }) => kind !== 'backup'),
-        ...factors.filter(({ kind }) => kind === 'backup'),
-    ]
-    return first ? [first, ...rest] : null
-}
-
-function toFactor(offered: SignIn['supportedSecondFactors'][number]): SecondFactor | null {
-    switch (offered.strategy) {
-        case 'totp':
-            return { kind: 'authenticator' }
-        case 'backup_code':
-            return { kind: 'backup' }
-        case 'phone_code':
-            return { kind: 'phone', destination: offered.safeIdentifier }
-        case 'email_code':
-            return { kind: 'email', destination: offered.safeIdentifier }
-        default:
-            return null
-    }
-}
-
-function verifyCode(signIn: SignIn, kind: SecondFactorKind, code: string) {
-    switch (kind) {
-        case 'authenticator':
-            return signIn.mfa.verifyTOTP({ code })
-        case 'backup':
-            return signIn.mfa.verifyBackupCode({ code })
-        case 'phone':
-            return signIn.mfa.verifyPhoneCode({ code })
-        case 'email':
-            return signIn.mfa.verifyEmailCode({ code })
-    }
 }
 
 export interface SignInLabels {
