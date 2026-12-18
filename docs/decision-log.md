@@ -17462,7 +17462,7 @@ framework.
   first open question, what the framework's screens say in a locale the app adds, is answered by not allowing one yet:
   a third language means adding SSSB's own catalog for it first. Letting an app supply the framework's namespaces for
   a language of its own is a larger change (the `i18n-partition` check, the framework catalog loader, the email and
-  data-copy renderers), filed as a follow-up rather than guessed at here.
+  data-copy renderers), filed as safeinsights/sssb#883 rather than guessed at here.
 - **`Locale` stays the union of the supported locales**, the issue's second question. Deriving it from the seam would
   narrow it per app and break every framework module that names a catalog by its locale (`{ en, es }` objects); the
   runtime set, `LOCALES`, is what narrows, and `isLocale` is the check against it. `LOCALES` is typed
