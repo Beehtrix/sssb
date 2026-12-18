@@ -87,7 +87,7 @@ const vendorStatic = withAppVendors((group) =>
 
 const vendorDeclarationlessRule =
     "Vendor SDKs live only in packages/kit/src/adapters/ (SSSB's ports) or apps/<app>/src/adapters/real/ " +
-    '(a port the app owns) — code against the port instead (docs/recipes/app-owned-adapter.md).'
+    "(a port the app owns) — code against the port instead (SSSB's guide, topic `vendors-and-environment`)."
 const vendorDynamic = withAppVendors((group) =>
     declarationlessImportBan({
         description: 'Vendor SDKs are not imported dynamically outside an adapters directory.',
@@ -160,9 +160,18 @@ const reactJsxNoLiteralsCreate = reactJsxNoLiterals.create
 const jsxLiterals = {
     meta: {
         type: 'problem',
-        docs: { description: 'UI code holds no hard-coded strings: all copy goes through next-intl (ADR-0008).' },
+        docs: {
+            description:
+                "UI code holds no hard-coded strings: all copy goes through next-intl (SSSB's guide, topic `ui`).",
+        },
         schema: [],
-        messages: reactJsxNoLiterals.meta.messages,
+        // react's own messages, each ended with the fix and where the rule is written, since an app's agent reads them.
+        messages: Object.fromEntries(
+            Object.entries(reactJsxNoLiterals.meta.messages ?? {}).map(([id, message]) => [
+                id,
+                `${message}. Put the copy in the app's catalog and render it with next-intl's t() (SSSB's guide, topic \`ui\`).`,
+            ]),
+        ),
     },
     create(context) {
         // Every other property (report, sourceCode, filename, …) is the real context's, through the prototype.
@@ -226,7 +235,7 @@ const directMkdtemp = {
                 'makeTestTmpDirAsync() from @sssb/tools/testing/tmp-dir (in the framework, makeTestTmpDir() from ' +
                 'packages/kit/src/testing/tmp-dir.ts), which removes the directory when the test file finishes — ' +
                 'or, in a Playwright spec, testInfo.outputPath(), which Playwright ' +
-                'clears at the start of every run.',
+                "clears at the start of every run (SSSB's guide, topic `tests-and-dev-loop`).",
         },
     },
     create(context) {
@@ -433,7 +442,7 @@ const publicSurface = {
                 "`{{specifier}}` is not part of SSSB's public surface — it is an internal of packages/kit, " +
                 'reachable only by relative import inside the package. Import a published subpath ' +
                 '(packages/kit/package.json `exports`) instead, or promote this module by adding it there ' +
-                'if it is genuinely part of the contract (ADR-0012).',
+                'if it is genuinely part of the contract (SSSB\'s guide, "The seam").',
         },
     },
     create(context) {
@@ -737,10 +746,10 @@ const pathIntoKit = {
         messages: {
             kit:
                 '`{{specifier}}` is a path into @sssb/kit ({{landing}}), past its exports map. Import `@sssb/kit` by ' +
-                'a published subpath (its package.json `exports`) instead.',
+                'a published subpath (its package.json `exports`) instead (SSSB\'s guide, "The seam").',
             nodeModules:
                 '`{{specifier}}` is a path through node_modules. Import a package by its name, and `@sssb/kit` by a ' +
-                'published subpath (its package.json `exports`).',
+                'published subpath (its package.json `exports`) instead (SSSB\'s guide, "The seam").',
         },
     },
     create(context) {
