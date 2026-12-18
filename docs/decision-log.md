@@ -18134,6 +18134,7 @@ reconcile now reads which pair holds each derived id and skips a pair that holds
 pair takes a fresh one. `keepGoing` may be async, the seam a contract test uses to pause one reconcile between its
 listing and its insert while the other commits, so the race is proved every run, not when the scheduler happens to
 interleave the two.
+
 ## A package whose dist/ is committed, or unbuilt by fenced source, fails the check, and an unfenced member gets one line (2026-12-18, `fix/package-fences-dist`)
 
 safeinsights/sssb#837, from the whole-branch review of `int-p2-security`: the package preset ignores a package's root
