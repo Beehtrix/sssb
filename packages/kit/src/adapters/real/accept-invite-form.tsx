@@ -29,7 +29,7 @@ import { AttemptSecondFactorStep, isSecondFactorStatus, stepFor, type SignIn, ty
  * and `needs_client_trust` open the sign-in form's code step (./sign-in-second-factor.tsx) on the same attempt, and the
  * invitation finishes when a code completes it. The ticket is never submitted again, whatever the step answers: it is
  * single-use, and the attempt already holds it. An account that offers no factor SSSB takes a code for gets the
- * sign-in form's unsupported message. The step's back button goes to `signInHref`, since a spent ticket cannot be tried
+ * sign-in form's unsupported message, and so does a code that moves the attempt to a status no step can finish. The step's back button goes to `signInHref`, since a spent ticket cannot be tried
  * again here; a session Clerk created for the attempt (a `finalize` that failed) is signed out first. The step's copy
  * reads the framework's catalog (`auth`), so the form renders under `NextIntlClientProvider`, as the locale layout gives.
  *
@@ -102,6 +102,13 @@ export function RealAcceptInviteForm({
                 setStep(null)
                 setError(t('signInUnsupported'))
             }
+            return true
+        }
+        // From the code step, a status no step here can finish (`needs_new_password`, one a later Clerk adds) leaves the
+        // step for the unsupported message, as the sign-in form does, rather than ask again for a code Clerk has spent.
+        if (from) {
+            setStep(null)
+            setError(t('signInUnsupported'))
             return true
         }
         return false

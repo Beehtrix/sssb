@@ -48,8 +48,8 @@ const COPY = {
  *   caller replaces this step), and `false`, or a rejection, shows the one generic error and leaves the person here
  *   with every choice still open. A refused, expired or rate-limited code all read the same.
  * - `onBack` returns to the password, offered whenever no code is being verified or has been taken. After an invitation
- *   (`after="invitation"`, an existing account's ticket sign-in), which has no password step, the lead says so and the
- *   button goes to sign in.
+ *   (`after="invitation"`, an existing account's ticket sign-in), which has no password step, the lead says the code
+ *   comes before joining the team and the button is labelled for the sign-in page, where the caller's `onBack` goes.
  *
  * Opening the step moves focus to its code field, inside a group named and described by the heading and the lead, so a
  * screen reader hears the step change; a code's sending is told through a status region and an error as an alert.

@@ -17018,12 +17018,14 @@ browser Clerk did not know (`needs_client_trust`), ended there with the ticket s
 - **One module for the step, both forms.** Clerk's statuses, its factors and the `signIn.mfa` calls moved from the
   sign-in form into `packages/kit/src/adapters/real/sign-in-second-factor.tsx` (`stepFor`, `AttemptSecondFactorStep`,
   `succeeds`). Each form keeps what follows a code: the password form its held session and reset, the invite form its
-  redirect. The sign-in form's tests pass unchanged.
+  redirect. The sign-in form's tests pass unchanged. A code that moves the attempt to a status no step can finish leaves
+  the step for the unsupported message, in both forms (round 1 of the review found the invite form asking again for a
+  spent code there).
     - Rejected: one hook owning the whole flow, the issue's sketch. The two forms differ in everything around the step
       (a password, a held session the password form offers to sign out, a ticket the invite form must never send
       twice), so a hook would carry both forms' cases.
-- **The ticket is never sent again.** The step works on the attempt the ticket opened; a wrong code, a cancel and a
-  failed `finalize` stay on that attempt, and a `finalize` that fails after a code is tried again without verifying the
+- **The ticket is never sent again from the step.** The step works on the attempt the ticket opened; a wrong code and
+  a failed `finalize` stay on that attempt, and a `finalize` that fails after a code is tried again without verifying the
   spent code.
 - **Back goes to the sign-in page** (`signInHref`, `/<locale>/signin` from `AcceptInvitationPage`), since the ticket is
   spent; a session Clerk created for the attempt (a failed `finalize`) is signed out first. The step says "Go to sign

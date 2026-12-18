@@ -290,6 +290,66 @@ describe('RealAcceptInviteForm', () => {
             expect(assign).toHaveBeenCalledWith('/en/dashboard')
         })
 
+        it('a code Clerk answers without moving the attempt is refused in place, and finalizes nothing', async () => {
+            h.signIn = flow('needs_second_factor')
+            h.signIn.supportedSecondFactors = [{ strategy: 'totp' }]
+            h.signIn.mfa.verifyTOTP.mockResolvedValueOnce({ error: null })
+            await render({ ticket: 't-15', status: 'sign_in' })
+            await flush()
+            await typeCode('123456')
+            expect(container.textContent).toContain(enFramework.auth.codeError)
+            expect(h.signIn.finalize).not.toHaveBeenCalled()
+        })
+
+        it("opens a fresh step when the new device's code is followed by the account's second factor", async () => {
+            h.signIn = flow('needs_client_trust')
+            h.signIn.supportedSecondFactors = [{ strategy: 'totp' }]
+            const trust = h.signIn
+            trust.mfa.verifyTOTP.mockImplementationOnce(async () => {
+                trust.status = 'needs_second_factor'
+                return { error: null }
+            })
+            await render({ ticket: 't-16', status: 'sign_in' })
+            await flush()
+            expect(container.textContent).toContain(enFramework.auth.secondFactorNewDevice)
+            await typeCode('111111')
+            expect(container.textContent).toContain(enFramework.auth.secondFactorLeadInvitation)
+            await typeCode('123456')
+            expect(trust.mfa.verifyTOTP).toHaveBeenCalledTimes(2)
+            expect(assign).toHaveBeenCalledWith('/en/dashboard')
+        })
+
+        it('leaves the step for the unsupported message when a code moves the attempt to a status it cannot finish', async () => {
+            h.signIn = flow('needs_second_factor')
+            h.signIn.supportedSecondFactors = [{ strategy: 'totp' }]
+            const attempt = h.signIn
+            attempt.mfa.verifyTOTP.mockImplementationOnce(async () => {
+                attempt.status = 'needs_new_password'
+                return { error: null }
+            })
+            await render({ ticket: 't-17', status: 'sign_in' })
+            await flush()
+            await typeCode('123456')
+            expect(byId('second-factor-step')).toBeNull()
+            expect(container.querySelector('[role="alert"]')?.textContent).toBe(enFramework.auth.signInUnsupported)
+        })
+
+        it('goes straight to the sign-in page when the client no longer holds the session a failed finalize left', async () => {
+            h.signIn = flow('needs_second_factor')
+            h.signIn.supportedSecondFactors = [{ strategy: 'totp' }]
+            h.signIn.finalize.mockResolvedValueOnce({ error: { code: 'failed' } })
+            h.signedInSessions = []
+            const signOut = vi.fn(async () => {})
+            h.signOut = signOut
+            await render({ ticket: 't-18', status: 'sign_in' })
+            await flush()
+            await typeCode('123456')
+            await act(async () => byId('second-factor-back')!.click())
+            await flush()
+            expect(signOut).not.toHaveBeenCalled()
+            expect(assign).toHaveBeenCalledWith('/en/signin')
+        })
+
         it('goes back to the sign-in page, never submitting the ticket again', async () => {
             h.signIn = flow('needs_second_factor')
             h.signIn.supportedSecondFactors = [{ strategy: 'totp' }]
