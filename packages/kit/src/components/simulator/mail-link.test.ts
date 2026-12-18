@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mailLinkTarget } from './mail-link'
+import { bridgeScript, mailLinkTarget } from './mail-link'
 
 const PAGE = 'http://localhost:3000/en/dashboard'
 
@@ -25,5 +25,15 @@ describe('mailLinkTarget', () => {
         })
         expect(mailLinkTarget('mailto:a@b.test', PAGE)).toEqual({ refused: 'unusable' })
         expect(mailLinkTarget('not a url', PAGE)).toEqual({ refused: 'unusable' })
+    })
+})
+
+describe('bridgeScript', () => {
+    it("carries the page's nonce, which the srcdoc frame's inherited policy asks for, and only a nonce (#453)", () => {
+        expect(bridgeScript('YWJj+/==')).toMatch(/^<script nonce="YWJj\+\/==">document/)
+        expect(bridgeScript(undefined)).toMatch(/^<script>document/)
+        for (const bad of ['"><img src=x onerror=alert(1)>', 'a b', '']) {
+            expect(bridgeScript(bad), bad).toMatch(/^<script>document/)
+        }
     })
 })
