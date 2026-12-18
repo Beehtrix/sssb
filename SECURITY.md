@@ -143,12 +143,14 @@ It is gated by **mode, not by role**, and the mode is fail-closed:
 
 Inside a simulated world the surface is still bounded (safeinsights/sssb#203):
 
-- On a developer's own `next dev`, every page and route answers only a request addressed to `localhost`, a name
-  under it or an IP address (`packages/kit/src/adapters/dev-host.ts`), so a page on a DNS name rebound to the
-  developer's machine cannot drive their world.
-- A world keeps at most 20 snapshots, and a hosted demo (`DEMO_MODE=1`) saves and deletes none, so no visitor can
-  fill its disk through the Simulator; and the showcase's `webhook-secret` route, which hands out the cron route's
-  credential, answers 404 there.
+- On every simulated server but a hosted demo (a developer's `next dev`, an e2e build), every page and route answers
+  only a request addressed to `localhost`, a name under it or an IP address (`packages/kit/src/adapters/dev-host.ts`),
+  so a page on a DNS name rebound to the developer's machine cannot drive their world. A demo build (`DEMO_MODE=1`) is
+  not guarded, wherever it runs.
+- A world keeps at most 20 snapshots. A hosted demo saves and deletes none and takes at most 200 inbound messages from
+  the Simulator, and the showcase's `webhook-secret` route, which hands out the cron route's credential, answers 404
+  there. What a visitor writes through the app itself, signed in as anyone, is not bounded yet
+  (safeinsights/sssb#829): a hosted demo's disk can still be filled that way until its world is reset.
 
 **In scope:** any way to reach a simulator route, or fake adapters generally, in a build that has not
 explicitly opted in, and any way past the bounds above. That is a real vulnerability and we want to hear about it.
