@@ -137,7 +137,7 @@ describe('the plugin marketplace: shape', () => {
             for (const { kind, file } of componentFiles(dir)) {
                 if (kind !== 'commands') continue
                 const text = readFileSync(file, 'utf8')
-                if (!/a migration numbered|create[^.]*migration/i.test(text)) continue
+                if (!/\b(add|write|create|new)\b[^.]{0,40}\bmigration|a migration numbered/i.test(text)) continue
                 expect(text, `${path.relative(REPO, file)}: name src/app-config/personal-data.ts`).toContain(
                     'src/app-config/personal-data.ts',
                 )

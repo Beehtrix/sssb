@@ -15,5 +15,7 @@ commands are new: `/sssb:start` (take out the generated Items example, put in yo
 authorized as the conformance suite reads it). `/sssb:new-entity` and `/sssb:new-slice` now have the agent classify a new
 table in `src/app-config/personal-data.ts`, which the `personal-data` check otherwise asks for one verify later.
 
-**To adopt.** Raise your plugin's pin (`pnpm exec sssb pin`) to get the commands. Your `CLAUDE.md` is yours, so the
+**To adopt.** The commands arrive with the plugin's pin, which `pnpm exec sssb pin` raises after the packages are
+upgraded; then each person runs `claude plugin marketplace update sssb` and `claude plugin update sssb@sssb --scope
+project`, and restarts Claude Code. Your `CLAUDE.md` is yours, so the
 list is not added to it: copy the "SSSB's commands" section from a newly generated workspace if you want it.

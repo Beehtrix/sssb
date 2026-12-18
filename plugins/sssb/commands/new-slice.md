@@ -49,8 +49,10 @@ House shape for a slice:
    `@sssb/kit/db/keyset`.
    **Classify the table** in the personal-data inventory, `src/app-config/personal-data.ts`, in the same change: under
    `tables` if a column names a person (which columns match them, what each becomes on erasure, whether rows are kept,
-   what goes in their copy), else under `noPersonalData`. The conformance suite's `personal-data` check fails a table
-   in neither; the app guide's `personal-data` topic says how to write the entry.
+   what goes in their copy, and `app_user`'s UPDATE on those columns or its DELETE), under `covers` if the inventory's
+   `erase` hook takes care of it, else under `noPersonalData`. The conformance suite's `personal-data` check fails a
+   table in none of the three; an `export` section needs `personalDataSections.<section>.title` and `.description` in
+   every catalog. The app guide's `personal-data` topic says how to write the entry.
 5. **App vocabulary** registers through the matching seam module, never a framework union: job kinds and handlers
    in `src/app-config/jobs.ts`, notification kinds, payloads and copy in `src/app-config/notifications.ts`,
    outbound webhook event kinds in `src/app-config/webhooks.ts`, inbound-email handlers in
