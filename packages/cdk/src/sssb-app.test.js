@@ -13,7 +13,7 @@ import process from 'node:process'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import vm from 'node:vm'
 import * as cdk from 'aws-cdk-lib'
-import { Template } from 'aws-cdk-lib/assertions'
+import { Annotations, Match, Template } from 'aws-cdk-lib/assertions'
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { makeTestTmpDir } from '../../../tests/support/tmp-dir'
 import { dataApiShapeProblems, lambdaBundles, lambdaFunction, secretGrantProblems } from '@sssb/tools/assembly-checks'
@@ -88,6 +88,7 @@ const APPS = readdirSync(path.join(REPO, 'apps')).filter((app) =>
  *   auth?: import('./index.d.ts').AuthTenancyParams,
  *   ui?: { timeZone?: string },
  *   scheduledTick?: (stack: cdk.Stack) => import('./index.d.ts').ScheduledTickProps,
+ *   extra?: (stack: cdk.Stack) => Partial<import('./index.d.ts').SssbAppProps>,
  * }} options
  */
 function synthesize({
@@ -102,6 +103,7 @@ function synthesize({
     auth,
     ui,
     scheduledTick,
+    extra,
 }) {
     const outdir = makeTestTmpDir('sssb-cdk-')
     const context = bundle ? {} : { 'aws:cdk:bundling-stacks': [] }
@@ -114,6 +116,7 @@ function synthesize({
         environment: production ? 'Production' : 'Staging',
         production,
         ...(scheduledTick && { scheduledTick: scheduledTick(stack) }),
+        ...extra?.(stack),
     })
     configure?.(construct)
     const assembly = app.synth()
@@ -1160,6 +1163,14 @@ describe('the storage port', () => {
                     bundle: false,
                     production,
                     ports: { storage: /** @type {any} */ (choice) },
+                    // The snapshot's shapes tick, so the tick's log group is among the ids compared below.
+                    scheduledTick: (stack) => ({
+                        webhookSecret: cdk.aws_secretsmanager.Secret.fromSecretCompleteArn(
+                            stack,
+                            'WebhookSecret',
+                            'arn:aws:secretsmanager:us-east-1:111111111111:secret:app-webhook-AbCdEf',
+                        ),
+                    }),
                 })
                 const server = lambdaFunction(all, 'Server')
                 expect(server.env['STORAGE_PROVIDER']).toBe(choice)
@@ -1324,6 +1335,210 @@ describe('the scheduled tick', () => {
         const { all } = withTick('pg', cdk.Duration.minutes(1))
         const rule = Object.values(all).find((r) => r.Type === 'AWS::Events::Rule')
         expect(rule?.Properties?.['ScheduleExpression']).toBe('rate(1 minute)')
+    })
+})
+
+describe("alarms on the kit's warning lines, and where they alert (safeinsights/sssb#948, #348)", () => {
+    const appDir = path.join(REPO, 'apps', /** @type {string} */ (APPS[0]))
+    const slug = /** @type {string} */ (
+        /export const APP_SLUG = '([^']+)'/.exec(readFileSync(path.join(appDir, 'config/app.ts'), 'utf8'))?.[1]
+    )
+    /** The kit's own terms, as the construct reads them from the app's kit. */
+    const KIT_TERMS = /** @type {Record<string, string[]>} */ (
+        JSON.parse(readFileSync(path.join(REPO, 'packages/kit/src/core/log-terms.json'), 'utf8'))
+    )
+    const SECRET_ARN = 'arn:aws:secretsmanager:us-east-1:111111111111:secret:app-webhook-AbCdEf'
+
+    /** @param {Partial<import('./index.d.ts').SssbAppProps> | ((stack: cdk.Stack) => Partial<import('./index.d.ts').SssbAppProps>)} [props] @param {import('./index.d.ts').OptionalPorts} [ports] */
+    function withProps(props, ports) {
+        return synthesize({
+            appDir,
+            slug,
+            transport: 'pg',
+            bundle: false,
+            ...(ports && { ports }),
+            scheduledTick: (stack) => ({
+                webhookSecret: cdk.aws_secretsmanager.Secret.fromSecretCompleteArn(stack, 'WebhookSecret', SECRET_ARN),
+            }),
+            extra: typeof props === 'function' ? props : () => props ?? {},
+        })
+    }
+    /** @param {Resources} all @param {string} type @returns {[string, any][]} */
+    const ofType = (all, type) => Object.entries(all).filter(([, r]) => r.Type === type)
+    /** @param {Resources} all @param {string} prefix @returns {[string, any]} */
+    const byPrefix = (all, prefix) => {
+        const found = Object.entries(all).find(([id]) => id.startsWith(prefix))
+        if (!found) throw new Error(`no resource ${prefix}* in the template`)
+        return found
+    }
+
+    it("gives each function a log group of its own, kept three months, and filters the server's for each warning line", () => {
+        const { all } = withProps()
+        for (const [fn, group] of /** @type {[string, string][]} */ ([
+            ['Server', 'ServerLogs'],
+            ['Migrator', 'MigratorLogs'],
+            ['ScheduledTick', 'ScheduledTickLogs'],
+        ])) {
+            const [groupId, resource] = byPrefix(all, group)
+            expect(resource.Type).toBe('AWS::Logs::LogGroup')
+            expect(resource.Properties?.['RetentionInDays'], group).toBe(90)
+            const fnId = lambdaFunction(all, /** @type {string} */ (fn)).id
+            expect(all[fnId]?.Properties?.['LoggingConfig'], fn).toEqual({ LogGroup: { Ref: groupId } })
+        }
+        const serverLogs = byPrefix(all, 'ServerLogs')[0]
+        const filters = ofType(all, 'AWS::Logs::MetricFilter').map(([, r]) => r.Properties ?? {})
+        expect(filters.map((f) => f['MetricTransformations'][0].MetricName).sort()).toEqual(
+            Object.keys(KIT_TERMS).sort(),
+        )
+        for (const filter of filters) {
+            const name = filter['MetricTransformations'][0].MetricName
+            // The kit's terms, each quoted, all required: what `cloudWatchFilterPattern` gives an app building its own.
+            expect(filter['FilterPattern'], name).toBe(KIT_TERMS[name]?.map((term) => `"${term}"`).join(' '))
+            expect(filter['LogGroupName']).toEqual({ Ref: serverLogs })
+            expect(filter['MetricTransformations'][0].MetricNamespace).toBe(`SSSB/ShapeCheck-pg/${slug}`)
+        }
+        const alarm = (/** @type {string} */ id) => byPrefix(all, id)[1].Properties ?? {}
+        expect(alarm('ErasureStuckAlarm')).toMatchObject({ Threshold: 1, Period: 900, Statistic: 'Sum' })
+        expect(alarm('PersonalDataOverdueAlarm')).toMatchObject({ Threshold: 1 })
+        expect(alarm('InboundOutcomeLostAlarm')).toMatchObject({ Threshold: 1 })
+        // A database waking says it once or twice; one down says it on every tick.
+        expect(alarm('TickDatabaseUnavailableAlarm')).toMatchObject({
+            Threshold: 3,
+            ComparisonOperator: 'GreaterThanOrEqualToThreshold',
+        })
+    })
+
+    it('alerts nobody when alerts is left out: no alarm has an action and the budget has no subscriber', () => {
+        const { all } = withProps()
+        for (const [id, alarm] of ofType(all, 'AWS::CloudWatch::Alarm')) {
+            expect(alarm.Properties?.['AlarmActions'], id).toBeUndefined()
+        }
+        const budget = ofType(all, 'AWS::Budgets::Budget')[0]?.[1].Properties ?? {}
+        expect(budget['NotificationsWithSubscribers']).toBeUndefined()
+        expect(JSON.stringify(budget)).not.toContain('PLACEHOLDER')
+        // Per region, stack and construct path, as the CloudFront names: one slug and environment twice in an account.
+        expect(JSON.stringify(budget['Budget']['BudgetName'])).toContain('AWS::Region')
+    })
+
+    it("counts the tick's database line so that two ticks failing set it off, at any tick interval", () => {
+        const alarmFor = (/** @type {cdk.Duration} */ every) =>
+            byPrefix(
+                synthesize({
+                    appDir,
+                    slug,
+                    transport: 'pg',
+                    bundle: false,
+                    scheduledTick: (stack) => ({
+                        webhookSecret: cdk.aws_secretsmanager.Secret.fromSecretCompleteArn(stack, 'Secret', SECRET_ARN),
+                        every,
+                    }),
+                }).all,
+                'TickDatabaseUnavailableAlarm',
+            )[1].Properties
+        // Two attempts per tick: three lines in 15 minutes is two ticks at 7.5 minutes or less.
+        expect(alarmFor(cdk.Duration.minutes(5))).toMatchObject({ Period: 900, Threshold: 3, EvaluationPeriods: 1 })
+        // Slower: a line in each of two periods in a row, a period being the tick's interval (at least 15 minutes).
+        expect(alarmFor(cdk.Duration.minutes(10))).toMatchObject({
+            Period: 900,
+            Threshold: 1,
+            EvaluationPeriods: 2,
+            DatapointsToAlarm: 2,
+        })
+        expect(alarmFor(cdk.Duration.hours(1))).toMatchObject({ Period: 3600, Threshold: 1, EvaluationPeriods: 2 })
+        expect(alarmFor(cdk.Duration.days(1))).toMatchObject({ Period: 86_400, Threshold: 1, EvaluationPeriods: 2 })
+        // Slower than a day, CloudWatch's longest period here: any line.
+        expect(alarmFor(cdk.Duration.days(2))).toMatchObject({ Period: 86_400, Threshold: 1, EvaluationPeriods: 1 })
+    })
+
+    it('warns at synth that a topic of your own must let AWS Budgets and CloudWatch publish', () => {
+        const app = new cdk.App({ context: { 'aws:cdk:bundling-stacks': [] } })
+        const stack = new cdk.Stack(app, 'Warned')
+        new SssbApp(stack, 'Default', {
+            appDir,
+            slug,
+            params: { database: { transport: 'pg' } },
+            environment: 'Staging',
+            production: false,
+            alerts: { topic: new cdk.aws_sns.Topic(stack, 'OpsTopic') },
+        })
+        const warnings = Annotations.fromStack(stack).findWarning('*', Match.stringLikeRegexp('alerts.topic'))
+        expect(warnings).toHaveLength(1)
+        expect(JSON.stringify(warnings[0]?.entry.data)).toContain('budgets.amazonaws.com')
+    })
+
+    it('alarms on an inbound email outcome lost only where the app takes inbound email', () => {
+        const { all } = withProps({}, { inboundEmail: 'none' })
+        expect(Object.keys(all).some((id) => id.startsWith('InboundOutcomeLostAlarm'))).toBe(false)
+        expect(Object.keys(all).some((id) => id.startsWith('ErasureStuckAlarm'))).toBe(true)
+    })
+
+    it('with addresses: a topic with one subscription each, every alarm alerting it, the budget mailing them', () => {
+        const { all } = withProps({ alerts: { emails: ['ops@example.com', 'oncall@example.com'] } })
+        const [topicId] = byPrefix(all, 'Alerts')
+        expect(all[topicId]?.Type).toBe('AWS::SNS::Topic')
+        const subscriptions = ofType(all, 'AWS::SNS::Subscription').map(([, r]) => r.Properties ?? {})
+        expect(subscriptions.map((s) => [s['Protocol'], s['Endpoint']]).sort()).toEqual([
+            ['email', 'oncall@example.com'],
+            ['email', 'ops@example.com'],
+        ])
+        const alarms = ofType(all, 'AWS::CloudWatch::Alarm')
+        // The server's errors and throttles, the tick's errors and the four warning lines.
+        expect(alarms).toHaveLength(7)
+        for (const [id, alarm] of alarms) expect(alarm.Properties?.['AlarmActions'], id).toEqual([{ Ref: topicId }])
+        const budget = ofType(all, 'AWS::Budgets::Budget')[0]?.[1].Properties ?? {}
+        expect(budget['NotificationsWithSubscribers'][0].Subscribers).toEqual([
+            { SubscriptionType: 'EMAIL', Address: 'ops@example.com' },
+            { SubscriptionType: 'EMAIL', Address: 'oncall@example.com' },
+        ])
+    })
+
+    it("with a topic of the adopter's: no topic made, every alarm alerting it, the budget publishing to it", () => {
+        const { all } = withProps((stack) => ({ alerts: { topic: new cdk.aws_sns.Topic(stack, 'OpsTopic') } }))
+        expect(ofType(all, 'AWS::SNS::Topic').map(([id]) => id)).toEqual([expect.stringMatching(/^OpsTopic/)])
+        const [topicId] = byPrefix(all, 'OpsTopic')
+        for (const [id, alarm] of ofType(all, 'AWS::CloudWatch::Alarm')) {
+            expect(alarm.Properties?.['AlarmActions'], id).toEqual([{ Ref: topicId }])
+        }
+        const budget = ofType(all, 'AWS::Budgets::Budget')[0]?.[1].Properties ?? {}
+        expect(budget['NotificationsWithSubscribers'][0].Subscribers).toEqual([
+            { SubscriptionType: 'SNS', Address: { Ref: topicId } },
+        ])
+        // Never a policy on a topic it did not make: one would replace SNS's default, which lets the alarms publish.
+        expect(ofType(all, 'AWS::SNS::TopicPolicy')).toEqual([])
+    })
+
+    it('keeps the logs for the retention it is given', () => {
+        const { all } = withProps({ logRetention: cdk.aws_logs.RetentionDays.ONE_YEAR })
+        const groups = ofType(all, 'AWS::Logs::LogGroup')
+        expect(groups).toHaveLength(3)
+        for (const [id, group] of groups) expect(group.Properties?.['RetentionInDays'], id).toBe(365)
+    })
+
+    it('refuses alerts that are neither a topic nor addresses, or both, and a retention CloudWatch does not offer', () => {
+        const build = (/** @type {any} */ props) => () =>
+            new SssbApp(new cdk.Stack(new cdk.App()), 'Default', {
+                appDir,
+                slug,
+                params: { database: { transport: 'pg' } },
+                environment: 'Staging',
+                production: false,
+                ...props,
+            })
+        expect(build({ alerts: { emails: [] } })).toThrow(/alerts must be \{ topic \} or \{ emails/)
+        expect(build({ alerts: { emails: ['not an address'] } })).toThrow(/each an email address/)
+        expect(build({ alerts: { topic: 'arn:aws:sns:us-east-1:1:x' } })).toThrow(/alerts\.topic must be an SNS topic/)
+        expect(
+            build({
+                alerts: {
+                    topic: cdk.aws_sns.Topic.fromTopicArn(new cdk.Stack(), 'T', 'arn:aws:sns:us-east-1:1:x'),
+                    emails: ['a@b.co'],
+                },
+            }),
+        ).toThrow(/a topic or emails, not both/)
+        const eleven = Array.from({ length: 11 }, (_, i) => `ops${i}@example.com`)
+        expect(build({ alerts: { emails: eleven } })).toThrow(/at most 10 addresses/)
+        expect(build({ logRetention: 'ONE_DAY' })).toThrow(/logRetention must be one of/)
+        expect(build({ logRetention: 2 })).toThrow(/logRetention must be one of/)
     })
 })
 

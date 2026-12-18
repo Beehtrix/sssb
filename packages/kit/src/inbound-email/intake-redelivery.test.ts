@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vitest'
 import { DEMO_INBOUND_DOMAIN, formatInboundRecipient, normalizeEmailAddress } from '../core/inbound-email'
 import { DatabaseUnavailableError } from '../ports/errors'
+import { logLineMatches } from '../core/log-terms'
 import type { DbPort } from '../ports/db'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type { InboundHandler } from './handlers'
@@ -178,6 +179,8 @@ describe('intakeInboundEmail: a redelivered message', () => {
             expect(logged.mock.calls.map((call) => String(call[0]))).toEqual([
                 `SSSB inbound email: ${first.id} ran its handler, and its outcome was never recorded (outcome-unknown)`,
             ])
+            // An operator's alarm finds it by `@sssb/kit/core/log-terms`: a rewording that loses a term fails here.
+            expect(logLineMatches('inboundOutcomeLost', String(logged.mock.calls[0]?.[0]))).toBe(true)
             await intakeInboundEmail(db, fakeAuth, input)
             expect(logged).toHaveBeenCalledTimes(1)
         } finally {

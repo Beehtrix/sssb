@@ -115,6 +115,8 @@
         "./core/keyset": "./src/core/keyset.ts",
         "./core/llm-models": "./src/core/llm-models.ts",
         "./core/locale": "./src/core/locale.ts",
+        "./core/log-terms": "./src/core/log-terms.ts",
+        "./core/log-terms.json": "./src/core/log-terms.json",
         "./core/notifications": "./src/core/notifications.ts",
         "./core/people-directory": "./src/core/people-directory.ts",
         "./core/personal-data": "./src/core/personal-data.ts",
