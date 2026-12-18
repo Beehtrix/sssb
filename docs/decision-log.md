@@ -17552,6 +17552,43 @@ WHERE expires_at < now() RETURNING key`, atomic on its own: a held key returns n
   both verifiers. Seen red: a grant of INSERT to `app_user` (the coverage check refuses it, for want of FORCE, before
   the proofs run), a claim that reclaims a held key (`webhookReplayProofs`), and the timestamp read with `Number()`
   again (`webhook-hmac.test.ts` and `mailgun.test.ts`, each with its re-split case).
+## The workspace-coder and e-sign recipes put their ports in the app (2026-12-18, `docs/recipes-app-owned-ports`)
+
+safeinsights/sssb#130: both recipes predated app-owned ports and placed port, fake and real adapter under
+`packages/kit/src/`, which an adopter's workspace installs and cannot change. Each was run through the rule in
+`plugins/sssb/commands/new-port.md`, and both ports are the app's.
+
+- **Workspace (Coder)**: it fails both vendor tests and only the app calls it, so the recipe now writes the five files
+  `docs/recipes/app-owned-adapter.md` lays out, under `apps/<app>/src/`, with its variables in the app's own
+  `real/index.ts`. The fake keeps its state in memory (or the app's tables), never under `.data/`, which an app cannot
+  reach (safeinsights/sssb#168). The "real backend in an otherwise simulated app" override moved to a module of its
+  own under `real/`, since the app's registry may not read `process.env`, and the recipe names the two rules it breaks
+  while set. **Erasure is queued, not called**: the `erase` hook is in client code and is handed only SSSB's `db` and
+  `storage`, so an `import()` of the app's registry there may pull a server-only graph into the browser bundle (as
+  would a job handler, whose seam is in client code too). (It is inferred from the import graph, not measured.) So
+  `ensure` records each owner in an app table, the hook marks the person's rows and answers `pending` (at once `done`
+  for a person never provisioned, which keeps the conformance suite's erasure of every seed person passing), and the
+  app's own cron route, the one route SSSB's scheduler and `pnpm tick` call, imports the registry and works the marked
+  rows after SSSB's tick. The seam gap is safeinsights/sssb#885.
+- **E-sign**: the issue asked whether the gate's place beside SSSB's agreement gates in `evaluateGates` makes it SSSB's
+  port. It does not: the evaluator is a pure function the app's own protected layout calls, with the gates the app
+  hands it, and nothing of SSSB's calls the vendor. The rider moves to `apps/<app>/src/domain/`. Widening SSSB's
+  `GateFacts` from an app would take a module augmentation of the kit's type, global to the program, so the rider takes
+  the actor's pending ids as an argument instead, and SSSB's gates module is unchanged. The launcher page sits outside
+  `(protected)` (whose layout would cover it with the gate it resolves), and the layout branches on the blocker's id
+  prefix with agreements listed first. The webhook secret is readable only in `adapters/real/`, so the port gains
+  `verifyWebhook`, which the route calls and its authorization exemption names (`calls`); the route sits outside SSSB's
+  `webhooks/` prefix, whose exemption admits only SSSB's three wrappers, and opens with the cross-site guard, so the
+  vendor must post JSON. The signed PDF is a storage object keyed on the app's row (the old text named the showcase's
+  `attachments` table, which an adopter's app does not have), kept as evidence unless purely the person's own, and the
+  new tables are classified in the personal-data inventory, the append-only one with a proved generated eraser.
+- **Reviewed** in two Opus rounds over what an adopter following the recipes would build. The first found the layout
+  gate, the launcher's place, the webhook's path in the cutover row and the hook's import; the second, only defects in
+  those fixes (a queue that never empties for seed people, a queue route nothing calls, a
+  launcher creating the envelope on a page render). All were fixed, the second set without another general round; a claim-check pass then corrected five claims.
+- **Not done:** neither recipe was built; they stay plans, checked by the doc-path gate. Whether the
+  `@/adapters`-inside-a-hook pattern keeps a static demo under its size budget is unmeasured (the single-file build
+  inlines dynamic imports): safeinsights/sssb#884; safeinsights/sssb#885 asks the same of Next's client graph.
 
 ## The people directory's rule on a server-only seam (2026-12-18, `fix/people-directory-server-rule`)
 
