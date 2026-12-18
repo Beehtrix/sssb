@@ -1,6 +1,7 @@
 'use client'
 
 import { useEffect, useRef, useState } from 'react'
+import { useKitFetch } from '@sssb/kit/components/kit-fetch'
 import { DashboardScreen, type DashboardUser } from '@/components/dashboard-screen'
 import { ItemsCard, type Item } from '@/components/items-card'
 
@@ -15,9 +16,16 @@ function withAdded(page: Item[], added: Item[]): Item[] {
 }
 
 /** One page of items; no cursor is the first page. Null when the request failed, so a flaky network is a page that does not grow, not an unhandled rejection. */
-async function fetchItemsPage(after: string | null): Promise<{ items: Item[]; nextCursor: string | null } | null> {
+async function fetchItemsPage(
+    fetchJson: (input: string, init?: RequestInit) => Promise<Response>,
+    after: string | null,
+    signal?: AbortSignal,
+): Promise<{ items: Item[]; nextCursor: string | null } | null> {
     try {
-        const response = await fetch(after === null ? '/api/items' : `/api/items?cursor=${encodeURIComponent(after)}`)
+        const response = await fetchJson(
+            after === null ? '/api/items' : `/api/items?cursor=${encodeURIComponent(after)}`,
+            { signal: signal ?? null },
+        )
         return response.ok ? ((await response.json()) as { items: Item[]; nextCursor: string | null }) : null
     } catch {
         return null
@@ -25,6 +33,8 @@ async function fetchItemsPage(after: string | null): Promise<{ items: Item[]; ne
 }
 
 export function DashboardGlue({ user, canCreateItem }: { user: DashboardUser; canCreateItem: boolean }) {
+    // `fetch` that rides out a waking database and sends a refused session to sign in (`@sssb/kit/components/kit-fetch`).
+    const fetchJson = useKitFetch()
     const [items, setItems] = useState<Item[]>([])
     // The cursor for the NEXT page, or null at the end. The glue owns fetching; the card stays a plain list.
     const [cursor, setCursor] = useState<string | null>(null)
@@ -34,16 +44,19 @@ export function DashboardGlue({ user, canCreateItem }: { user: DashboardUser; ca
     useEffect(() => {
         // Sets state only once the response lands — the legitimate "sync with an external system"
         // case, so the react-hooks set-state-in-effect rule does not fire here.
-        void fetchItemsPage(null).then((page) => {
+        // Aborted when the page goes, so a read still waiting on a waking database stops with it.
+        const left = new AbortController()
+        void fetchItemsPage(fetchJson, null, left.signal).then((page) => {
             if (!page) return
             setItems(withAdded(page.items, added.current))
             setCursor(page.nextCursor)
         })
-    }, [])
+        return () => left.abort()
+    }, [fetchJson])
 
     /** "Show older items" APPENDS the next page, so what the reader has scrolled past stays put. */
     async function loadMore() {
-        const page = await fetchItemsPage(cursor)
+        const page = await fetchItemsPage(fetchJson, cursor)
         if (!page) return
         // A row added on this page can come round again on an older page when many newer rows were written before the
         // first page was read, so a row already shown is not appended twice.
@@ -62,7 +75,8 @@ export function DashboardGlue({ user, canCreateItem }: { user: DashboardUser; ca
                 hasMore={cursor !== null}
                 onLoadMore={loadMore}
                 onAdd={async (title) => {
-                    const response = await fetch('/api/items', {
+                    // A write is not asked again after a 503: the item may have been added.
+                    const response = await fetchJson('/api/items', {
                         method: 'POST',
                         headers: { 'content-type': 'application/json' },
                         body: JSON.stringify({ title }),
