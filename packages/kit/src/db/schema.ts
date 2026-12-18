@@ -278,6 +278,35 @@ interface PersonalDataRequestsTable {
 }
 
 /**
+ * A tenant's replay after a backup restore under way (0034, safeinsights/sssb#401): how far its scan of the tenant's
+ * values got. `after_sealed` is sealed (`sealReplayValue`), never a value in the clear.
+ */
+interface PersonalDataReplayScansTable {
+    id: Generated<string>
+    tenant_id: string
+    /** A digest of the scan's reads, in order. */
+    plan: string
+    /** The read the scan is in, from 0. */
+    read_index: Generated<number>
+    /** The last key read in it, sealed; null at a read's start. */
+    after_sealed: string | null
+    done: Generated<boolean>
+    started_at: ColumnType<Date | string, Date | string | undefined, Date | string>
+    updated_at: ColumnType<Date | string, Date | string | undefined, Date | string>
+}
+
+/** A stale entry of the erasure log that the replay has read and verified (0034), and what its scan matched, sealed. */
+interface PersonalDataReplayTargetsTable {
+    id: Generated<string>
+    tenant_id: string
+    request_id: string
+    /** The entry as the log holds it (`ErasureLogEntry`): keyed hashes, pseudonym and MAC. */
+    entry: unknown
+    found_sealed: string | null
+    created_at: ColumnType<Date | string, Date | string | undefined, Date | string>
+}
+
+/**
  * One person in one team, as their own session recorded them (migration 0028, safeinsights/sssb#474): the people
  * directory's store. Unique per `(tenant_id, org_id, user_id)`.
  */
@@ -328,4 +357,6 @@ export interface DB extends AppTables {
     agreement_acceptances: AgreementAcceptancesTable
     personal_data_requests: PersonalDataRequestsTable
     people_directory: PeopleDirectoryTable
+    personal_data_replay_scans: PersonalDataReplayScansTable
+    personal_data_replay_targets: PersonalDataReplayTargetsTable
 }
