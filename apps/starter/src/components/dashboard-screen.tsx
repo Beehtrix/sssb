@@ -9,7 +9,7 @@ export interface DashboardUser {
     role: string
 }
 
-/** Signed-in landing screen. Router-agnostic (ADR-0006); the cards are slotted in as children. */
+/** Signed-in landing screen. Router-agnostic (SSSB's guide, topic `ui`); the cards are slotted in as children. */
 export function DashboardScreen({ user, children }: { user: DashboardUser; children: ReactNode }) {
     const t = useTranslations('dashboard')
     return (

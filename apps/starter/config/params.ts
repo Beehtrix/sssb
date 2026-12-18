@@ -37,7 +37,7 @@ export const params = {
         // cutover: data-api — how the app reaches Postgres; infra/ (SssbApp) builds the matching network shape
         // and sets DATABASE_TRANSPORT from it.
         // 'pg' (the default): node-postgres from a Lambda inside the database's VPC. 'data-api' (opt-in):
-        // the RDS Data API from a Lambda outside any VPC, with no NAT (ADR-0002, addendum 2026-11-16).
+        // the RDS Data API from a Lambda outside any VPC, with no NAT.
         transport: 'pg' as 'pg' | 'data-api',
     },
     ports: {

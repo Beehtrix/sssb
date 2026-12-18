@@ -11,7 +11,7 @@ import { withPortErrors } from '../respond'
 /**
  * The app's only product route. Items are tenant-scoped by RLS (the hostile-isolation boundary) AND
  * filtered to the active org (the team boundary — an app-level WHERE, since org membership is enforced
- * at the auth port; ADR-0004). Every query runs inside withTenant.
+ * at the auth port; SSSB's guide, topic `data`). Every query runs inside withTenant.
  *
  * GET lists ONE PAGE (`?cursor=<opaque>&limit=<n>`); both parameters are untrusted input. An unreadable
  * cursor is a 400, never a silent first page, and the page size is clamped on the server: the query

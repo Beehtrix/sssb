@@ -130,7 +130,7 @@ export const REQUIRED_ALONGSIDE: Readonly<Record<string, Exemption>> = {
         reason:
             'a service route verifies its caller with withServiceCaller, which builds the machine actor ' +
             '(ctx.actor) the route should authorize. The gate proves the wrapper is the handler, not that the ' +
-            'actor authorized is the one it built (ADR-0012: a gate proves the KIND of route)',
+            'actor authorized is the one it built (a gate proves the KIND of route, not the whole claim)',
         mustMatch: SERVICE_CALLER,
     },
 }
@@ -146,7 +146,7 @@ const NON_SESSION_HINT =
     'ctx.actor), a machine the app verifies via machineActor, or a person holding a non-session credential (a ' +
     "personal API token in a header of the app's own) via requirePersonCaller(request, verifier) from " +
     '@sssb/kit/server-lib/person-caller, which resolves the session instead when the request carries no token. The ' +
-    '`service/` exemption was retired (ADR-0012 addendum, 2026-11-16).'
+    "`service/` exemption was retired on 2026-11-16 (SSSB's guide, topic `callers-and-tokens`)."
 
 /**
  * THE CROSS-SITE GUARD every mutating route handler (POST, PUT, PATCH, DELETE) opens with

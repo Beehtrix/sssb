@@ -1,5 +1,5 @@
 /**
- * The app's server-only seam module (ADR-0012): what SSSB asks the app on the server alone, so it may read what the
+ * The app's server-only seam module: what SSSB asks the app on the server alone, so it may read what the
  * browser must never hold, the deployment's parameters (`../../config/params.ts`) and modules that load server code.
  * Nothing the browser bundles imports it, unlike `./abilities.ts`, which the browser bundles too.
  *

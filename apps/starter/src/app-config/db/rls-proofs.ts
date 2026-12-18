@@ -6,14 +6,14 @@ import { runWithTenant } from '@sssb/kit/db/with-tenant'
 import { listItems } from '@/domain/db/items'
 
 /**
- * The APP's tenant-isolation proofs (the seam side of @sssb/kit/db/rls-proofs.ts, ADR-0004 + ADR-0012) —
+ * The APP's tenant-isolation proofs (the seam side of @sssb/kit/db/rls-proofs.ts; SSSB's guide, topic `data`) —
  * one section per app table, asserting exactly what the framework half asserts for its own: read
  * isolation both directions under UNFILTERED selects, WITH CHECK on cross-tenant writes, and the
  * per-table privilege grants.
  *
  * @sssb/kit/db/rls-proof-runner.ts composes this with the framework half and runs the union, so these
  * assertions execute wherever that runner does. An adopter with no tenant tables leaves the body empty
- * (ADR-0012, "unused capability = empty registration"). Kept in lockstep with ./migrations.
+ * (an unused capability is an empty registration). Kept in lockstep with ./migrations.
  */
 export const appRlsProofs: RlsProofSuite = async ({
     db,
