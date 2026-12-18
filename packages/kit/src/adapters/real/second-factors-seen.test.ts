@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import {
     forgetSecondFactorsSeen,
     recordedSeen,
+    recordUnseenSecondFactors,
     SECOND_FACTORS_SEEN_KEY,
     secondFactorsOf,
     sessionPredatesSecondFactor,
@@ -334,5 +335,77 @@ describe('the factors and the record', () => {
         expect(recordedSeen({ [SECOND_FACTORS_SEEN_KEY]: { at: NOW, factors: '' } })).toEqual({ at: NOW, factors: [] })
         expect(recordedSeen(Object.create({ [SECOND_FACTORS_SEEN_KEY]: storedSeen(seen) }))).toBeUndefined()
         for (const bad of [undefined, null, 'x', {}]) expect(recordedSeen(bad)).toBeUndefined()
+    })
+})
+
+/**
+ * The one-time sweep (safeinsights/sssb#956) records an account outside any session, so a person who has had a factor
+ * for weeks and signs in after it passes their first step-up, while #806's guarantee still holds: a session from before
+ * the sweep, and one from before a factor added after it, are refused.
+ */
+describe("the one-time sweep's record of an account (safeinsights/sssb#956)", () => {
+    /** The account as Clerk holds it after the sweep wrote `seen` into its private metadata. */
+    const sweptAccount = (factors: string[], seen: SecondFactorsSeen) => account(factors, seen)
+
+    it('records an account with factors and no record, at the moment of the sweep', async () => {
+        const { d, writes } = deps()
+        expect(await recordUnseenSecondFactors(account(['backup', 'totp']), d)).toBe(true)
+        expect(writes).toEqual([['user_1', { at: NOW, factors: ['backup', 'totp'] }]])
+    })
+
+    it("never records a moment earlier than the account's updatedAt", async () => {
+        const { d, writes } = deps()
+        await recordUnseenSecondFactors(account(['totp'], undefined, { updatedAt: NOW + 3 * MINUTE }), d)
+        expect(writes).toEqual([['user_1', { at: NOW + 3 * MINUTE, factors: ['totp'] }]])
+    })
+
+    it('leaves an account that has a record, one with no factor, and one whose phone has no id, to the request path', async () => {
+        const { d, writes } = deps()
+        expect(await recordUnseenSecondFactors(account(['totp'], { at: NOW - MINUTE, factors: ['totp'] }), d)).toBe(
+            false,
+        )
+        expect(await recordUnseenSecondFactors(account([]), d)).toBe(false)
+        const noId = account([], undefined, { phoneNumbers: [{ reservedForSecondFactor: true }] })
+        expect(await recordUnseenSecondFactors(noId, d)).toBe(false)
+        expect(writes).toEqual([])
+    })
+
+    it('throws when the write fails, so the sweep stops at the account', async () => {
+        const { d } = deps()
+        d.writeSeen = async () => {
+            throw new Error('Clerk refused the write')
+        }
+        await expect(recordUnseenSecondFactors(account(['totp']), d)).rejects.toThrow('Clerk refused the write')
+    })
+
+    it('lets a session begun after the sweep pass, and still refuses one begun before it', async () => {
+        const { d, writes, tick } = deps({
+            sess_before: { userId: 'user_1', createdAt: NOW - 1 },
+            sess_after: { userId: 'user_1', createdAt: NOW + MINUTE },
+        })
+        await recordUnseenSecondFactors(account(['totp']), d)
+        const seen = writes[0]![1]!
+        tick(2 * MINUTE)
+        // The person signed in after the sweep: their first request finds the record, writes nothing, and passes.
+        expect(await sessionPredatesSecondFactor(sweptAccount(['totp'], seen), 'sess_after', d)).toBe(false)
+        expect(await sessionPredatesSecondFactor(sweptAccount(['totp'], seen), 'sess_before', d)).toBe(true)
+        expect(writes).toHaveLength(1)
+    })
+
+    it('still refuses a session begun after the sweep when a factor was added after the sweep, before the first read', async () => {
+        const { d, writes, tick } = deps({ sess_stolen: { userId: 'user_1', createdAt: NOW + MINUTE } })
+        await recordUnseenSecondFactors(account(['phone:idn_1']), d)
+        const seen = writes[0]![1]!
+        tick(5 * MINUTE)
+        // A thief holding a session begun after the sweep adds their own app; the first read sees it as new.
+        expect(await sessionPredatesSecondFactor(sweptAccount(['phone:idn_1', 'totp'], seen), 'sess_stolen', d)).toBe(
+            true,
+        )
+        expect(writes[1]).toEqual(['user_1', { at: NOW + 5 * MINUTE, factors: ['phone:idn_1', 'totp'] }])
+    })
+
+    it('refuses, as before, the first read of an account the sweep has not reached', async () => {
+        const { d } = deps({ sess_fresh: { userId: 'user_1', createdAt: NOW - MINUTE } })
+        expect(await sessionPredatesSecondFactor(account(['totp']), 'sess_fresh', d)).toBe(true)
     })
 })

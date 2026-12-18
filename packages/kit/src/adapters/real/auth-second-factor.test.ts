@@ -16,6 +16,8 @@ const h = vi.hoisted(() => ({
     writes: [] as unknown[],
     banned: false,
     sessionReads: 0,
+    listed: [] as Array<Record<string, unknown>>,
+    listCalls: [] as unknown[],
 }))
 
 const account = () => ({
@@ -49,6 +51,10 @@ vi.mock('@clerk/nextjs/server', () => ({
                 totalCount: 1,
             }),
             getUser: async () => account(),
+            getUserListWithoutCount: async (params: { offset: number; limit: number }) => {
+                h.listCalls.push(params)
+                return { data: h.listed.slice(params.offset, params.offset + params.limit) }
+            },
             updateUserMetadata: async (userId: string, update: { privateMetadata: Record<string, unknown> }) => {
                 h.writes.push([userId, update])
                 Object.assign(h.privateMetadata, update.privateMetadata)
@@ -73,6 +79,8 @@ beforeEach(() => {
     h.writes = []
     h.banned = false
     h.sessionReads = 0
+    h.listed = []
+    h.listCalls = []
     vi.stubEnv('CLERK_SECRET_KEY', 'sk_test_1')
     vi.stubEnv('NEXT_PUBLIC_CLERK_KEYLESS_DISABLED', '1')
 })
@@ -204,5 +212,69 @@ describe('the Clerk adapter says whether this session began before a second fact
         h.privateMetadata = { sssbSecondFactorsSeen: { at: 1_000, factors: 'totp' } }
         expect(await predates()).toEqual(both(undefined))
         expect(h.writes).toEqual([['user_1', { privateMetadata: { sssbSecondFactorsSeen: null } }]])
+    })
+})
+
+/**
+ * One page of the one-time sweep (safeinsights/sssb#956): the instance's users oldest first, each account with factors
+ * and no record written, outside any session; and then a person who signs in passes the step-up's check.
+ */
+describe("the Clerk adapter's page of the second-factor sweep", () => {
+    const user = (id: string, extra: Record<string, unknown> = {}) => ({
+        id,
+        updatedAt: 0,
+        privateMetadata: {},
+        totpEnabled: false,
+        backupCodeEnabled: false,
+        phoneNumbers: [],
+        ...extra,
+    })
+
+    it('reads the users oldest first from the offset, records those with factors and no record, and says the last page', async () => {
+        const { realAuth } = await import('./auth')
+        h.listed = [
+            user('user_a', { totpEnabled: true }),
+            user('user_b'),
+            user('user_c', {
+                totpEnabled: true,
+                privateMetadata: { sssbSecondFactorsSeen: { at: 5, factors: 'totp' } },
+            }),
+            user('user_d', { phoneNumbers: [{ id: 'idn_1', reservedForSecondFactor: true }] }),
+        ]
+        const page = await realAuth.sweepSecondFactorsSeen!({ offset: 0, limit: 3, keepGoing: () => true })
+        expect(page).toEqual({ read: 3, recorded: 1, last: false })
+        expect(h.listCalls).toEqual([{ orderBy: '+created_at', offset: 0, limit: 3 }])
+        expect(h.writes.map(([userId]) => userId)).toEqual(['user_a'])
+
+        const next = await realAuth.sweepSecondFactorsSeen!({ offset: 3, limit: 3, keepGoing: () => true })
+        expect(next).toEqual({ read: 1, recorded: 1, last: true })
+        expect(h.writes.map(([userId]) => userId)).toEqual(['user_a', 'user_d'])
+    })
+
+    it('stops at the account where the time runs out, and that page is not the last', async () => {
+        const { realAuth } = await import('./auth')
+        h.listed = [user('user_a', { totpEnabled: true }), user('user_b', { totpEnabled: true })]
+        let left = 1
+        const page = await realAuth.sweepSecondFactorsSeen!({ offset: 0, limit: 10, keepGoing: () => left-- > 0 })
+        expect(page).toEqual({ read: 1, recorded: 1, last: false })
+    })
+
+    it("lets a person who signs in after the sweep reached their account pass the step-up's check", async () => {
+        const { realAuth } = await import('./auth')
+        h.totpEnabled = true
+        h.listed = [{ ...account(), privateMetadata: {} }]
+        vi.useFakeTimers({ toFake: ['Date'] })
+        try {
+            const swept = Date.now()
+            await realAuth.sweepSecondFactorsSeen!({ offset: 0, limit: 10, keepGoing: () => true })
+            // The person signs in a second after the sweep, and their first request comes a minute later: without the
+            // sweep's record that first read would stamp the factor then, after the session began, and refuse it.
+            h.sessionCreatedAt = swept + 1_000
+            vi.setSystemTime(swept + 60_000)
+            const current = await realAuth.getCurrentUser()
+            expect(current?.sessionPredatesSecondFactor).toBe(false)
+        } finally {
+            vi.useRealTimers()
+        }
     })
 })
