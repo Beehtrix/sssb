@@ -1,7 +1,7 @@
 import path from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
-import { clickUserMenuItem, expectHomeLink } from '../page-frame'
+import { clickUserMenuItem, expectAppMenuEntry, expectHomeLink } from '../page-frame'
 
 /**
  * The showcase's sidebar frame (`src/components/app-frame.tsx`) in the static demo: the nav in a column from the `md`
@@ -49,6 +49,12 @@ test('the nav sits in a sidebar, and an operator reaches the personal-data page 
     await sidebar.getByTestId('nav-personal-data').click()
     await expect(page).toHaveURL(/#\/personal-data$/)
     await expect(page.getByTestId('personal-data-find')).toBeVisible()
+})
+
+test("the user menu holds the app's own entry, and its rows and the bell take a finger", async ({ page }) => {
+    await page.setViewportSize({ width: 1280, height: 800 })
+    await signIn(page, 'person-admin')
+    await expectAppMenuEntry(page, { arrived: () => expect(page).toHaveURL(/#\/org$/) })
 })
 
 test('below the breakpoint the nav folds into a drawer the burger opens', async ({ page }) => {
