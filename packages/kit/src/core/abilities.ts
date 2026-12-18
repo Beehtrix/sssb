@@ -65,7 +65,8 @@ export type AbilityAction =
  * 'NotificationPref' and 'AgreementAcceptance' are SELF-ONLY, like 'User'. 'PersonalDataRequest' is a request to
  * erase (or export) a person, which operators decide on, the person may cancel if they started it, and a team admin
  * may pause while it is held, unless it is their own (safeinsights/sssb#101). 'AuditEvent' is one org's audit trail,
- * which its admins and staff may read as a list (safeinsights/sssb#473). A new base subject must also
+ * which its admins and staff may read as a list (safeinsights/sssb#473). 'PersonalToken' is a personal API token,
+ * its owner's alone (safeinsights/sssb#108). A new base subject must also
  * say what a MACHINE may do with it: {@link frameworkMachineRules} is keyed by this union, so leaving it
  * out fails the typecheck.
  */
@@ -83,6 +84,7 @@ export const BASE_SUBJECT_TYPES = [
     'AgreementAcceptance',
     'PersonalDataRequest',
     'AuditEvent',
+    'PersonalToken',
 ] as const
 type BaseSubjectType = (typeof BASE_SUBJECT_TYPES)[number]
 
@@ -142,10 +144,14 @@ export type AbilitySubject = AppSubjectFields & {
 
 /**
  * The credential kinds a PERSON can reach the app with: a browser `session`, an `inbound-email` from a
- * member's address (SSSB's intake), and whatever the app registers on the seam (`AppPersonCredentialKind`,
- * e.g. a personal API token). Composed, never edited, so an app's kinds need no framework change.
+ * member's address (SSSB's intake), SSSB's personal API tokens (`api-token`, `@sssb/kit/server-lib/personal-tokens`,
+ * safeinsights/sssb#108), and whatever the app registers on the seam (`AppPersonCredentialKind`, a token of its own).
+ * Composed, never edited, so an app's kinds need no framework change.
  */
-export type PersonCredentialKind = 'session' | 'inbound-email' | AppPersonCredentialKind
+export type PersonCredentialKind = FrameworkPersonCredentialKind | AppPersonCredentialKind
+
+/** SSSB's own person credential kinds, which an app's `AppPersonCredentialKind` may not name. */
+export type FrameworkPersonCredentialKind = 'session' | 'inbound-email' | 'api-token'
 
 /**
  * The credential kinds a MACHINE can reach the app with: SSSB's own per-org `service-key`, and whatever
@@ -211,6 +217,9 @@ type Named<K> = string extends K ? false : true
  * `string` would let a person claim `service-key`. Either mistake fails the typecheck here.
  */
 const credentialKindsAreDisjoint: Disjoint<PersonCredentialKind, MachineCredentialKind> = true
+// An app kind named like one of SSSB's would read as SSSB's in the audit trail and in `requirePersonCaller`'s checks.
+const appPersonKindsAreTheApps: Disjoint<AppPersonCredentialKind, FrameworkPersonCredentialKind> = true
+void appPersonKindsAreTheApps
 const credentialKindsAreNamed: Named<PersonCredentialKind> & Named<MachineCredentialKind> = true
 void credentialKindsAreDisjoint
 void credentialKindsAreNamed
@@ -345,6 +354,7 @@ const frameworkMachineRules: Record<BaseSubjectType, FrameworkMachineRule> = {
     AgreementAcceptance: denyMachine,
     PersonalDataRequest: denyMachine,
     AuditEvent: denyMachine,
+    PersonalToken: denyMachine,
 }
 
 export interface Ability {
@@ -392,6 +402,8 @@ function inActiveOrg(subject: AbilitySubject, activeOrgId: string): boolean {
  *               download = the person it is about (subject.ownerId === actor.userId) through a stated session, and
  *               NOBODY ELSE, an operator included: it is decided before manageAll, which never reaches it, and no
  *               `nonSessionAdministration` widening does either. A copy of a person's data is theirs alone.
+ * - PersonalToken: create = self only through a stated session; read|delete = self only. Decided before manageAll,
+ *               which never reaches it, and no `nonSessionAdministration` widening does either.
  * - AgreementAcceptance: create|read = self only (subject.ownerId === actor.userId) — accept for myself.
  * - Notification / NotificationPref: self only (subject.ownerId === actor.userId).
  * - WebhookEndpoint: read = sameOrg; create|update|delete = canManageOrg && sameOrg (org-admin only).
@@ -476,6 +488,17 @@ export function defineAbilitiesFor(actor: Actor): Ability {
         // org source's `none`) still owns their copy.
         if (subject.type === 'PersonalDataRequest' && action === 'download') {
             return session && typeof subject.ownerId === 'string' && subject.ownerId === person.userId
+        }
+        // A personal API token acts as its owner, so it is its owner's alone: minted only by them, through a session
+        // (a token never mints its successor, and no widening reaches it), and listed and revoked only by them. Decided
+        // BEFORE the staff-org superpower, so no operator mints a token that acts as someone else. Standing is not
+        // asked: the token is judged by its owner's standing each time it is used.
+        if (subject.type === 'PersonalToken') {
+            if (typeof subject.ownerId !== 'string' || subject.ownerId === '' || subject.ownerId !== person.userId) {
+                return false
+            }
+            if (action === 'create') return session
+            return action === 'read' || action === 'delete'
         }
         // The staff-org superpower. manageAll precedes
         // the restricted checks: a restricted staff-org member would gain full authoring. Staff-org

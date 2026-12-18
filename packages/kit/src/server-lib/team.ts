@@ -5,6 +5,7 @@ import { orgNameForSlugs } from '../db/org-lookup'
 import { setOrgName } from '../db/org-name'
 import type { AuthUser, Membership } from '../ports/auth'
 import { NotFoundError } from '../ports/errors'
+import { revokeMemberPersonalTokens } from './personal-tokens'
 
 /**
  * Managing a team, AFTER the caller has decided it may happen (safeinsights/sssb#123): change a member's role, remove
@@ -57,7 +58,8 @@ export async function changeMemberRole(
 /**
  * Takes the active member `userId` (holding `role`, for the audit row) out of the team, or throws `NotFoundError` when
  * they were no member of it by then. Their account and their other teams stay. Refused as `changeMemberRole` is: oneself,
- * the last admin, and a member who no longer holds `role`.
+ * the last admin, and a member who no longer holds `role`. Their personal API tokens bound to the team are revoked
+ * (`member-removed`); a token would no longer verify anyway, since its owner's standing is read on every use.
  */
 export async function removeTeamMember(
     scope: TeamScope,
@@ -79,6 +81,12 @@ export async function removeTeamMember(
         subjectType: 'Membership',
         subjectId: input.userId,
         detail: { role: input.role },
+    })
+    await revokeMemberPersonalTokens({
+        tenantId: scope.tenantId,
+        orgId: scope.orgId,
+        userId: input.userId,
+        actorUserId: input.actorUserId,
     })
 }
 

@@ -63,6 +63,7 @@ const MIGRATIONS = [
     '0034_personal_data_replay_progress',
     '0035_webhook_replay_claims',
     '0036_second_factor_sweep',
+    '0038_personal_tokens',
 ]
 
 /** The Postgres family's own modules, relative to `packages/kit/src`, each with why it is the family's. */
@@ -78,6 +79,7 @@ const POSTGRES_FAMILY: Readonly<Record<string, string>> = {
     ),
     'db/rls-proofs.ts': "the framework's half of the family's isolation proofs",
     'db/personal-data-proofs.ts': "the framework's half of the family's isolation proofs: its personal-data section",
+    'db/personal-tokens-proofs.ts': "the framework's half of the family's isolation proofs: the personal tokens'",
     'db/people-directory-proofs.ts': "the framework's half of the family's isolation proofs: the people directory's",
     'db/personal-data-replay-proofs.ts':
         "the framework's half of the family's isolation proofs: the replay's progress after a backup restore",

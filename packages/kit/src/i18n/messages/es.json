@@ -771,7 +771,8 @@
             "scheduler": "El programador de tareas",
             "webhooks": "El envío de webhooks",
             "inbound-email": "El correo entrante",
-            "erasure-replay": "La repetición de borrados"
+            "erasure-replay": "La repetición de borrados",
+            "personal-tokens": "Tokens de API personales"
         },
         "actions": {
             "membership": {
@@ -807,6 +808,10 @@
                 "binding-refused": "rechazó un acceso a través de una organización que no está vinculada al equipo",
                 "time-zone-set": "cambió la zona horaria del equipo",
                 "renamed": "cambió el nombre del equipo"
+            },
+            "personal-token": {
+                "created": "creó un token de API personal",
+                "revoked": "revocó un token de API personal"
             },
             "personal-data": {
                 "erasure-requested": "pidió borrar los datos de una persona",
