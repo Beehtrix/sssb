@@ -18097,6 +18097,7 @@ under the backlog push's rule to decide and record.
   deadline is left stale and counted deferred.
 - **Met locally:** a million rows and a thousand entries in 5 one-second ticks on an idle laptop. The Data API is
   unmeasured (about ten round trips a batch).
+
 ## The generated app shows its bell, through kit handlers and a kit hook (2026-12-18, `feat/notification-handlers-565`)
 
 safeinsights/sssb#565, with #594's first half. SSSB tells a person in-app when a copy of their data is ready, and the
