@@ -1,3 +1,4 @@
+import type { AppContext } from './app-context'
 import type { AppTables } from '@sssb/app-config/db/schema'
 import type { PersonEraseAction, PersonMatch } from '../db/person-eraser'
 import type { DbPort } from '../ports/db'
@@ -102,6 +103,13 @@ export interface PersonalDataHookContext {
     readonly subject: PersonalDataSubject
     readonly db: DbPort
     readonly storage: StoragePort | null
+    /**
+     * What the app's server-only seam (`src/app-config/server.ts`) exports as `appContext`: its own ports, or an
+     * outside tool's client, for a hook to reach without importing them, which this module, bundled for the browser
+     * too, may not do even with `import()` (safeinsights/sssb#885). SSSB's runner sets it whenever the seam exports
+     * one; absent otherwise, and in a test that builds a context itself.
+     */
+    readonly app?: AppContext
     /** The request's run time. */
     readonly now: Date
     /**

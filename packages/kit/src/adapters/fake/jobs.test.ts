@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, test } from 'vitest'
+import { afterAll, beforeAll, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '../../testing/tmp-dir'
 
 // Point all fake-adapter state at a throwaway dir BEFORE importing the adapters.
@@ -272,6 +272,27 @@ describe('produceJobArtifact (artifact-only, no status write)', () => {
             })
             expect((await listJobs(fakeDb, tenantId, orgId)).find((v) => v.id === id)!.timeline).toHaveLength(1)
         } finally {
+            setFlag(JOBS_HELD_FLAG, false)
+        }
+    })
+
+    test("hands the handler the server-only seam's appContext as ctx.app (#885)", async () => {
+        const { fakeDb } = await import('./db')
+        const { fakeJobs, produceJobArtifact, JOBS_HELD_FLAG } = await import('./jobs')
+        const { setFlag } = await import('./analytics')
+        const { submitJob } = await import('../../db/jobs')
+        const { jobHandlers } = await import('@sssb/app-config/jobs')
+        const { appContext } = await import('@sssb/app-config/server')
+        const { tenantId, orgId } = await depotIds()
+
+        setFlag(JOBS_HELD_FLAG, true)
+        const handler = vi.spyOn(jobHandlers, 'export-dockets')
+        try {
+            const { id } = await submitJob(fakeDb, fakeJobs, { tenantId, orgId, kind: 'export-dockets', payload: {} })
+            await produceJobArtifact(tenantId, id)
+            expect(handler).toHaveBeenCalledWith({}, expect.objectContaining({ app: appContext }))
+        } finally {
+            handler.mockRestore()
             setFlag(JOBS_HELD_FLAG, false)
         }
     })

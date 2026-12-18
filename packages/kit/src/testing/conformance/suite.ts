@@ -1,4 +1,5 @@
 import { existsSync, realpathSync } from 'node:fs'
+import type { AppContext } from '../../core/app-context'
 import path from 'node:path'
 import { expect } from 'vitest'
 import { auditSeam } from './audit-seam'
@@ -71,6 +72,13 @@ export interface ConformanceOptions {
      * rather than opting a check out: `timeoutMs: 180_000`.
      */
     timeoutMs?: number
+    /**
+     * What the `personal-data` check hands the app's hooks as `context.app`, in place of the server-only seam's
+     * `appContext` (`src/app-config/server.ts`). That seam imports your registry, which imports SSSB's, and so
+     * `server-only`, which refuses to load under Vitest: without this option the check's hooks get no `context.app`.
+     * Pass your fakes, `appContext: { crm: fakeCrm }`, where a hook of yours reads it.
+     */
+    appContext?: AppContext
 }
 
 /** The nearest directory at or above `file` that holds a package.json, or null. */
@@ -116,6 +124,7 @@ export function conformanceSuite(options: ConformanceOptions): void {
         appDir: options.appDir,
         ...(options.optOut ? { optOut: options.optOut } : {}),
         ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+        ...('appContext' in options ? { appContext: options.appContext } : {}),
     })
 }
 
@@ -152,7 +161,10 @@ export function registerConformanceSuite(options: ConformanceOptions & { appDirO
     // Before the checks, so the scratch directories' cleanup is this file's own, at its top level, and runs after the
     // checks' teardown, even under `isolate: false`, where the helper loads once per worker (../tmp-dir.ts).
     registerTestTmpDirCleanup()
-    const context: CheckContext = { appDir: path.resolve(options.appDir) }
+    const context: CheckContext = {
+        appDir: path.resolve(options.appDir),
+        ...('appContext' in options ? { appContext: { value: options.appContext } } : {}),
+    }
     registerChecks({
         caller: 'conformanceSuite',
         runner: 'unit',

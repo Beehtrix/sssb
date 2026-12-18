@@ -36,7 +36,8 @@ a line each: search it before you read a source file. SSSB's Claude Code plugin 
   registry.
 - An answer SSSB asks on the server alone that needs the deployment's parameters (`config/params.ts`) or server code
   goes in `src/app-config/server.ts`, the one seam module nothing the browser bundles imports (the personal-data
-  topic's people directory is its first).
+  topic's people directory is its first). A personal-data hook or a job handler reaches the app's own server code (its
+  ports) through `context.app`, the seam's `appContext`, never by importing it, not even with `import()`.
 - Import `@sssb/kit` only by a published subpath, a key of its `exports` map, never by a path into the package
   (`sssb/no-path-into-kit`). Everything else in the package is internal.
 
