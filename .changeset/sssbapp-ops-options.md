@@ -12,8 +12,8 @@
 
 - **`scheduledTick.schedule`.** An EventBridge `Schedule`, a rate or a cron (a time of day, in UTC), in place of
   `every`.
-- **`scheduledTick.retries`.** 1 or 2: Lambda retries a failed tick a minute and then two later. Only with a cron;
-  a rate refuses it.
+- **`scheduledTick.retries`.** 1 or 2: Lambda retries a failed tick a minute and then two later. Only with a cron,
+  and with no extra schedule on a rate (the retries are every rule's).
 - **`scheduledTick.extraSchedules`.** More rules that tick the same function, such as a follow-up a few minutes after
   a long daily job.
 - **`domain: { names, certificate }`.** The distribution serves your names with your ACM certificate (us-east-1). It

@@ -117,7 +117,8 @@ export interface ScheduledTickProps {
     /**
      * How many times Lambda retries a failed tick, 0 (the default) to 2, a minute and then two minutes after the
      * failure. Only with a cron `schedule`: a tick that runs once a day loses the day's work when it fails, where a
-     * rate's next tick covers a failed one and a retry would overlap it.
+     * rate's next tick covers a failed one and a retry would overlap it. They apply to every rule's ticks, so not with
+     * an extra schedule on a rate either.
      */
     readonly retries?: 0 | 1 | 2
     /**
