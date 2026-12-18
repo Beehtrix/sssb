@@ -4,6 +4,8 @@ import { Box, Button, Group, SegmentedControl, Stack, Text, UnstyledButton } fro
 import { useLocale, useTranslations } from 'next-intl'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { formatWhen } from './format-when'
+import { bridgeScript } from './mail-link'
+import { useScriptNonce } from './script-nonce'
 import { useDisplayTimeZone } from '../time-zone'
 
 export interface MailItem {
@@ -23,21 +25,6 @@ const linkRowStyle = {
     border: '1px solid rgba(255,255,255,0.2)',
     background: 'rgba(255,255,255,0.06)',
 }
-
-/**
- * The reading-pane iframe is sandboxed with ONLY allow-scripts (opaque origin, no top-navigation),
- * so the email can't navigate anything itself. This bridge script, appended to the srcDoc,
- * intercepts anchor clicks inside the message and postMessages the href to the parent — which
- * routes it through the caller's onOpenLink, the SAME policy gate the extracted link rows use.
- * That makes the email's own buttons/links actually work without widening what they're allowed
- * to do. Caught mail is app-composed (the fake adapter stores our own sends), so running its
- * scripts in an opaque origin is an acceptable dev-tool tradeoff.
- */
-const BRIDGE_SCRIPT =
-    '<script>document.addEventListener("click",function(e){' +
-    'var t=e.target;var a=t&&t.closest?t.closest("a[href]"):null;if(!a)return;' +
-    'e.preventDefault();parent.postMessage({type:"app-mail-link",href:a.getAttribute("href")},"*")' +
-    '})</script>'
 
 /** Pulls `a[href]` out of the message html with DOMParser so the caller can offer link rows with
  *  copy buttons (handy for opening an invite in a second browser profile). Browser API only;
@@ -114,6 +101,7 @@ export function MailApp({
 }) {
     const t = useTranslations('simulator')
     const locale = useLocale()
+    const nonce = useScriptNonce()
     const timeZone = useDisplayTimeZone()
     const [openId, setOpenId] = useState<string | null>(null)
     const open = emails.find((email) => email.id === openId) ?? null
@@ -234,7 +222,7 @@ export function MailApp({
                                         <iframe
                                             ref={frameRef}
                                             title={email.subject}
-                                            srcDoc={email.html + BRIDGE_SCRIPT}
+                                            srcDoc={email.html + bridgeScript(nonce)}
                                             sandbox="allow-scripts"
                                             style={{
                                                 width: '100%',

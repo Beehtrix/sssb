@@ -3390,6 +3390,28 @@ describe('what a page may name and still read nothing: the page allow-list (safe
         ).toEqual({ default: 'reads nothing' })
     })
 
+    it("passes the request's CSP nonce (cspNonce), and still refuses headers() itself (#453)", () => {
+        const layout = (read: string, imports: string) =>
+            pageStates(
+                {
+                    'layout.tsx':
+                        `${imports}import { ColorSchemeScript } from '@mantine/core'\n` +
+                        'export default async function L({ children }: { children: unknown }) {\n' +
+                        `  const nonce = ${read}\n` +
+                        '  return <html><head><ColorSchemeScript nonce={nonce} /></head><body>{children}</body></html>\n}\n',
+                },
+                'layout.tsx',
+            )
+        expect(layout('await cspNonce()', "import { cspNonce } from '@sssb/kit/server-lib/csp-nonce'\n")).toEqual({
+            default: 'reads nothing',
+        })
+        expect(layout('(await headers()).get("x-nonce")', "import { headers } from 'next/headers'\n").default).toBe(
+            'names: headers',
+        )
+        // The name alone is not the gate: one of the app's own is read like any other import.
+        expect(layout('await cspNonce()', "import { cspNonce } from '@/lib/csp'\n").default).not.toBe('reads nothing')
+    })
+
     it('holds the allow-list to the page: a route that names the same imports names them', () => {
         const route = scanTree({
             'route.ts':
@@ -3899,7 +3921,8 @@ describe('round-1 review of the page scan (safeinsights/sssb#221)', () => {
             'the inert values a read route may name, `getLocale`, `getMessages`, `getTranslations`, `setRequestLocale` ' +
                 '(next-intl/server), `use` (react), `hasLocale`, `useTranslations` (next-intl), `canInActiveOrg` (@sssb/kit/authz/authorize), `isDemoMode` ' +
                 '(@sssb/kit/adapters/index), `sameOriginPath` (@sssb/kit/core/same-origin-path), `getTenantTheme` ' +
-                '(@sssb/kit/theme), `mantineHtmlProps` (@mantine/core), `auth.getCurrentUser()`, `auth.listMyOrgs()`, ' +
+                '(@sssb/kit/theme), `mantineHtmlProps` (@mantine/core), `cspNonce` (@sssb/kit/server-lib/csp-nonce), ' +
+                '`auth.getCurrentUser()`, `auth.listMyOrgs()`, ' +
                 '`auth.pendingSecondFactor()`, `auth.refusal()`, `auth.requireUser()`, `auth.signInPath()` (@sssb/kit/adapters/index; `auth` itself, or ' +
                 'any other member of it, is not), `routing.locales` (@sssb/kit/i18n/routing; `routing` itself, or any other ' +
                 'member of it, is not), a component it only renders',

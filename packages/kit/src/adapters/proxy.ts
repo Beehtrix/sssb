@@ -2,6 +2,9 @@ import type { NextFetchEvent, NextProxy, NextRequest } from 'next/server'
 import { guardsLocalHosts, refuseNonLocalDevHost } from './dev-host'
 import { isSimulated } from './run-mode'
 
+/** Whether this server is `next dev` (./run-mode.ts), for a proxy's policy that differs there (`docs/recipes/csp.md`). */
+export { isDevServer } from './run-mode'
+
 type ProxyResult = Awaited<ReturnType<NextProxy>>
 
 /**
