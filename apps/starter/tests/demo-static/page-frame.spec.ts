@@ -47,8 +47,7 @@ test("a person's ready copy of their data shows in the bell, linked to the profi
     await page.goto(indexUrl)
     await page.getByTestId('dashboard-link').click()
     await page.getByTestId('person-person-owner').click()
-    await page.getByTestId('user-menu').click()
-    await page.getByTestId('menu-profile').click()
+    await clickUserMenuItem(page, 'menu-profile')
     // The static demo makes a copy at once, and tells the person as the server's tick does.
     await page.getByTestId('your-data-export-request').click()
     await expect(page.getByTestId('your-data-export-download')).toBeVisible()
