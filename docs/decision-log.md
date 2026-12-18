@@ -17007,6 +17007,53 @@ type checker accepts.
 - **Changeset:** Kind `scaffold`, Action `optional`, a `patch` naming `@sssb/kit` and `@sssb/create` (the plugin's
   `/sssb:new-notification-kind` changed, which ships through the generator's pin). An existing app's placeholder still
   type-checks: a function of `never` parameters is assignable to `AppNotificationCopy` when the app has no kinds.
+## The gitleaks allowlist names values and rules, never paths, and CI probes it (2026-12-17, `fix/gitleaks-allowlist`)
+
+safeinsights/sssb#817: under gitleaks 8.30.1 the three `.gitleaks.toml` entries that paired `paths` with `regexes`
+under `condition = "AND"` skipped every finding in their files (probed: a Stripe-shaped value that was not the
+allowlisted one passed in `audit.test.ts` and was reported elsewhere).
+
+- **Every entry is `targetRules` and `regexes` alone, each regex `^…$` around one literal value.** The values were read
+  from a full-history scan without the three entries (`gitleaks git --log-opts=--all`, 2,600 commits): five findings,
+  four values, two rules (`generic-api-key`, `stripe-access-token`). A value is now allowed anywhere, which is what an
+  entry kept for history needs (the files moved from `packages/keel/` to `packages/kit/`, and two no longer hold the
+  literal). Rejected: keeping `paths` and dropping `condition` (OR, the same hole), and a `regexTarget = "line"` regex
+  (it still came with the path).
+- **The probe is a script CI's `secret-scan` job runs** (`scripts/secret-scan-probe.mjs`, after the history scan, with
+  the binary that step checked), not only a unit test, because CI's unit jobs have no gitleaks and installing one there
+  would be a download in the unit run. It checks the config's shape and, for each allowlisted value, runs `gitleaks dir`
+  over the file it came from twice: the exact value must pass, and a near-miss (its last character changed) must be
+  reported by the same rule. `tests/tooling/gitleaks-allowlist.test.ts` runs the shape checks everywhere, and the
+  gitleaks cases where the version CI pins is on the PATH; it also runs the probe against the old entries and expects
+  each near-miss to go unreported, which is the gate seen to fail.
+- **The shape check reads the whole file and refuses what it does not read.** The branch's two reviews (Opus, and an
+  independent one on Fable) each built configs that widened the scan while a reader of `[[allowlists]]` tables alone
+  passed them: a `[[rules]]` table overriding a default rule or carrying an inline allowlist, `disabledRules` or `path`
+  under `[extend]`, and a header TOML reads as `allowlists` but the text does not (`[["allow\u006cists"]]`). Now the
+  file holds `[extend]` with `useDefault = true` and `[[allowlists]]` entries of `description`, `targetRules` and
+  `regexes`, each a one-line value, and nothing else. Every pair of a target rule and a literal needs its own probe
+  case, so `audit.test.ts`'s entry became one per rule. An entry that needs more (a `stopwords` list, a custom rule)
+  extends the script and its test in the same change.
+- **Two ways around any allowlist are closed in SSSB's own scan.** CI's scan passes `--ignore-gitleaks-allow`, so a
+  `gitleaks:allow` comment on a line skips nothing (the full history passes with it), and the probe refuses a
+  `.gitleaksignore` at the repository's root, which `gitleaks git` reads from the directory it runs in. The generated
+  workspace's scan passes `--ignore-gitleaks-allow` too (`create-generate.test.ts` holds its command equal to SSSB's);
+  it has no probe and no `.gitleaksignore` refusal, which is safeinsights/sssb#827.
+- **The probe has a control.** CI only ever hands it the good config, so a probe that could see no hole would pass
+  for ever: it also runs against the config plus an entry that skips every file, and fails unless that shows a hole for
+  every case. Its gitleaks half is tested against a stand-in binary as well (reporting nothing, everything, or writing
+  no report), so the unit jobs, which have no gitleaks, still cover it.
+- **No allowlisted value sits under a key a rule reads.** The probe first held its cases' values under `secret:`,
+  which `generic-api-key` reads, so the script's own commit was a finding (the second review round found it, by running
+  CI's range scan); the field is `allowed`, and the branch was rewritten before it was pushed.
+- **The probe judges the pull request's own config with the pull request's own script.** A change that weakens both
+  passes it; review of `.gitleaks.toml` and `scripts/secret-scan-probe.mjs` is the guard there, as for every other
+  gate in the repository.
+- **The generated `.gitleaks.toml`'s comment advised the AND shape**; it now shows a value-and-rule entry, with a
+  changeset for `@sssb/create` (Kind `scaffold`, Action `optional`) that also corrects v0.2.0-rc.2's advice to keep
+  keel's path-scoped entry.
+- **Not reported upstream.** Whether gitleaks means `condition` to be ignored for `paths` in a global allowlist was not
+  read in its source; only the behaviour was probed. Reporting it to the gitleaks project is left to the maintainer.
 
 ## SSSB's notices carry the instant and name its day in the reader's zone (2026-12-17, `fix/notification-time-zone`)
 

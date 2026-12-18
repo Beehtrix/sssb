@@ -174,7 +174,9 @@ describe('the secret-scan step of checks.yml', () => {
         const scan = lines.findIndex((line) => line.startsWith('./gitleaks git'))
         expect(captured).toBeGreaterThanOrEqual(0)
         expect(scan).toBeGreaterThan(captured)
-        expect(lines[scan]).toBe('./gitleaks git --redact --config .gitleaks.toml --log-opts="${range:?}"')
+        expect(lines[scan]).toBe(
+            './gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="${range:?}"',
+        )
         expect(found.env).toEqual({
             EVENT_NAME: '${{ github.event_name }}',
             BASE_SHA: '${{ github.event.pull_request.base.sha }}',
