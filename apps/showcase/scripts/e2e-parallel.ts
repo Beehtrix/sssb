@@ -41,9 +41,12 @@ interface Options {
     playwrightArgs: string[]
 }
 
-/** Three workers each: measured fastest here (the decision log, "The parallel e2e runner"). */
+/**
+ * Three workers for `chromium` and four for `destructive`, all seven worlds a checkout has besides its own: the
+ * destructive project is the long pole (116 s against 56 s at three each, the decision log's "The parallel e2e runner").
+ */
 function parseArgs(argv: string[]): Options {
-    const options: Options = { chromium: 3, destructive: 3, playwrightArgs: [] }
+    const options: Options = { chromium: 3, destructive: 4, playwrightArgs: [] }
     for (let i = 0; i < argv.length; i++) {
         const arg = argv[i]
         if (arg === '--') {
