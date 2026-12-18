@@ -4,20 +4,24 @@
 # fetches. A secret-like string on one branch then failed the scan on every other open pull request, and the pressure
 # fell on the wrong people: each author saw a finding in a file their pull request never touched.
 #
-#   pull_request  <base sha>..<head sha>: the pull request's own commits, including one it added a secret in and
-#                 deleted again (a secret committed then deleted is still leaked, which is why the checkout is
-#                 full-depth). Commits reachable from the base are not read here; they were read when they landed.
+#   pull_request  <default branch>..<head sha>: every commit the pull request would bring to the default branch,
+#                 including one it added a secret in and deleted again (a secret committed then deleted is still
+#                 leaked, which is why the checkout is full-depth). Measured from the default branch, not the pull
+#                 request's base: a pull request into another branch (one that holds a secret, say) and then retargeted
+#                 at the default branch runs no new scan, so its first run must already have read everything the
+#                 default branch lacks. Commits on the default branch were read when they landed there.
 #   push          HEAD: the whole history of the branch that was pushed (only `main` triggers the workflow), never
 #                 `--all`, so whatever reaches `main` is still scanned in full.
 #   anything else fails: a new trigger decides its own range here, in review, rather than silently scanning
 #                 everything (the failure this script exists to end) or nothing.
 #
-# Inputs, all environment: EVENT_NAME (github.event_name), and for a pull request BASE_SHA and HEAD_SHA
-# (github.event.pull_request.base.sha and .head.sha). They are passed as environment, never interpolated into the
+# Inputs, all environment: EVENT_NAME (github.event_name), and for a pull request DEFAULT_BRANCH and HEAD_SHA
+# (github.event.repository.default_branch and github.event.pull_request.head.sha); the default branch's tip is read
+# from the clone's remote-tracking ref for it. They are passed as environment, never interpolated into the
 # script, so a value cannot become shell. Prints the range alone on stdout, one line with no space in it:
 # gitleaks splits `--log-opts` on spaces, and warns about a value that carries its own quotes. Diagnostics go to
 # stderr; a failure exits non-zero having printed nothing, so a caller that captures the range and runs under `set -e`
-# stops. The checkout must hold both commits of a pull request (fetch-depth 0).
+# stops. The checkout must hold the head and the default branch (fetch-depth 0, which fetches every branch).
 set -euo pipefail
 
 fail() {
@@ -33,11 +37,20 @@ commit() {
     git cat-file -e "${value}^{commit}" 2> /dev/null || fail "$name ($value) is not a commit in this clone: check out with fetch-depth 0"
 }
 
+# The default branch's tip, by its name: a plain branch name (no option, no range, no `..`), whose remote-tracking ref
+# the clone holds.
+default_tip() {
+    local name=${DEFAULT_BRANCH:-}
+    [[ "$name" =~ ^[A-Za-z0-9._][A-Za-z0-9._/-]*$ && "$name" != *..* ]] || fail "DEFAULT_BRANCH is not a branch name (${name:-unset})"
+    git rev-parse --verify --quiet "refs/remotes/origin/${name}^{commit}" ||
+        fail "DEFAULT_BRANCH ($name) has no refs/remotes/origin/$name in this clone: check out with fetch-depth 0"
+}
+
 case "${EVENT_NAME:-}" in
 pull_request)
-    commit BASE_SHA "${BASE_SHA:-}"
     commit HEAD_SHA "${HEAD_SHA:-}"
-    echo "${BASE_SHA}..${HEAD_SHA}"
+    tip=$(default_tip)
+    echo "${tip}..${HEAD_SHA}"
     ;;
 push)
     echo HEAD
