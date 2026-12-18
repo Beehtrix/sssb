@@ -237,6 +237,8 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   further, and a pull request waits on `lint-typecheck-unit` (6 to 10 min) whatever the e2e shards do. The starter has no
   per-worker worlds: its `workers` stays 1, as the guide says for an adopter's app. Read
   [safeinsights/sssb#99](https://github.com/safeinsights/sssb/issues/99) and the decision log before raising either.
+  Locally, `pnpm test:e2e:parallel` (`apps/showcase/scripts/e2e-parallel.ts`) builds once and runs the showcase's two
+  projects at the same time over those worlds (`E2E_FIRST_WORLD`), each worker on a server and a world of its own.
 - Component workshop: `pnpm ladle` (screens AND react-email templates).
 - **The dev ticker** (the guide's dev loop) is `@sssb/tools/ticker` (start, stop, status), policy-free; all of it
   lives in `packages/tools/src/tick`. Here `pnpm tick` ticks the showcase and `pnpm tick:starter` the starter, and

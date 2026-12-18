@@ -1,7 +1,6 @@
-import { createHash } from 'node:crypto'
-import { tmpdir } from 'node:os'
 import path from 'node:path'
 import { E2E_BUILD } from './budgets'
+import { MAX_WORLDS, worldOriginOf, worldRootOf, worldServerEnv } from './world-band'
 
 /**
  * A WORLD PER PLAYWRIGHT WORKER (safeinsights/sssb#99): its own server, its own `.data`, so specs in different workers
@@ -29,12 +28,6 @@ import { E2E_BUILD } from './budgets'
  * `chromium` project and the `destructive` one) go at the same time without sharing a world, a port or a moment when
  * a server copies its static assets into the one standalone directory the others serve from.
  */
-
-/** The app's directory, whatever the working directory: this file is `<app>/tests/e2e/support/worlds.ts`. */
-const APP_DIR = path.resolve(__dirname, '../../..')
-
-/** At most this many worlds (0 to 7): each checkout's band of worker ports is this wide. */
-export const MAX_WORLDS = 8
 
 /**
  * How many workers, and so how many worlds: `E2E_WORKERS` (1 when unset) on a production build, and always 1 on
@@ -102,15 +95,9 @@ if (parallelIndex() >= E2E_WORKERS) {
     )
 }
 
-/**
- * Where world `index` keeps its state: the app's `.data` for world 0, as every server and every helper has always
- * assumed, and a directory under the system's temp directory for the others, named for this checkout so two checkouts'
- * runs never share one. Outside `.data`, so nothing that clears `.data` (a spec, a person) reaches another world.
- */
+/** Where world `index` keeps its state (./world-band.ts): this worker's world when `index` is left out. */
 export function worldRoot(index = worldIndex()): string {
-    if (index === 0) return path.join(APP_DIR, '.data')
-    const checkout = createHash('sha256').update(APP_DIR).digest('hex').slice(0, 12)
-    return path.join(tmpdir(), `sssb-e2e-${checkout}`, `world-${index}`)
+    return worldRootOf(index)
 }
 
 /** A path in this worker's world, for a spec or helper that reads or writes it on disk: `worldPath('simulator', 'state.json')`. */
@@ -118,19 +105,9 @@ export function worldPath(...segments: string[]): string {
     return path.join(worldRoot(), ...segments)
 }
 
-/**
- * The origin of world `index`'s server: `base` itself for world 0, and for the others a port in a band of
- * MAX_WORLDS ports derived from `base`'s port, so each checkout (whose app port `@sssb/tools/ports` already derives)
- * has a band of its own: 10000 to 19999, clear of the app ports (3000-3599), contract Postgres (5439-5639), the custom
- * slots (20000-29999), Ladle (61000 and up) and the ports the OS hands out on its own (Linux from 32768, macOS from
- * 49152). The main checkout's 3000 and every derived 3200-3598 land on bands of their own: 14001 to 14007, and
- * 15601 up to 18791.
- */
+/** The origin of world `index`'s server (./world-band.ts): this worker's when `index` is left out. */
 export function worldOrigin(base: string, index = worldIndex()): string {
-    if (index === 0) return base
-    const url = new URL(base)
-    url.port = String(10_000 + (Number(url.port) % 1250) * MAX_WORLDS + index)
-    return url.origin
+    return worldOriginOf(base, index)
 }
 
 /**
@@ -153,9 +130,4 @@ export function workerServers(base: string, count = E2E_WORKERS) {
             timeout: 60_000,
         }
     })
-}
-
-/** What a server of world `index` (1 and up) is started with: its port and its world, and a scheduler left alone. */
-export function worldServerEnv(base: string, index: number): Record<string, string> {
-    return { DEV_TICK_SECONDS: '', PORT: new URL(worldOrigin(base, index)).port, APP_DATA_DIR: worldRoot(index) }
 }

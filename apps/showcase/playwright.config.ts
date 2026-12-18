@@ -65,7 +65,8 @@ export default defineConfig({
         // (seen on CI when it ran Playwright's default worker count). Playwright has no per-project worker count,
         // so `pnpm test:e2e` runs two passes and pins the destructive one to a single worker (`--no-deps`, since
         // the script already ordered them), as `sssb ci e2e --project destructive` does on CI. With a world per
-        // worker (./tests/e2e/support/worlds.ts) that pin could go; it stays while `workers` is 1 by default.
+        // worker (./tests/e2e/support/worlds.ts) that pin could go: the parallel runner (scripts/e2e-parallel.ts), which
+        // gives each of its workers a world, runs this project on four. It stays here while `workers` is 1 by default.
         { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: '**/destructive/**' },
         {
             name: 'destructive',
