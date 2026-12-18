@@ -2131,6 +2131,12 @@ class Reach {
     /** Those of them `withServiceCaller` is handed: its parameter's `actor` is the machine it verified. */
     private readonly serviceHanded = new Set<ts.Node>()
     /**
+     * The functions the outermost wrapper call hands any wrapper but SSSB's `withServiceCaller`, anywhere in it, found
+     * before any is walked (`plainHandedIn`). Such a function is never `serviceHanded`, whichever order the arguments
+     * come in: the other wrapper may call it with a context of its own (safeinsights/sssb#942).
+     */
+    private plainHanded: Set<ts.Node> | undefined
+    /**
      * A parameter of a function of this file the walk is in, called directly: undefined when the call handed it an
      * actor the handler resolved, else why not (`actorRefusal`). Set for the call's walk, then restored.
      */
@@ -2213,11 +2219,13 @@ class Reach {
      * call included (safeinsights/sssb#735).
      */
     wrapped(call: ts.CallExpression, outcome: Outcome = HANDLER_OUTCOME): void {
+        this.plainHanded ??= this.plainHandedIn(call, new Set())
+        const plain = this.plainHanded
         const own = this.isSameFile(call.expression) ? NEVER : outcome
         const service = isKitServiceCaller(this.src, call.expression, this.sameModule)
         const handedTo = (fn: ts.FunctionLikeDeclaration): void => {
             this.wrapperHanded.add(fn)
-            if (service) this.serviceHanded.add(fn)
+            if (service && !plain.has(fn)) this.serviceHanded.add(fn)
             this.invoke(fn, own)
         }
         for (const argument of service ? call.arguments.slice(0, 1) : call.arguments) {
@@ -2229,6 +2237,20 @@ class Reach {
                 if (local) handedTo(local)
             }
         }
+    }
+
+    /** The functions `call` and the wrapper calls inside its arguments hand a wrapper that is not SSSB's `withServiceCaller`. */
+    private plainHandedIn(call: ts.CallExpression, into: Set<ts.Node>): Set<ts.Node> {
+        const service = isKitServiceCaller(this.src, call.expression, this.sameModule)
+        for (const argument of service ? call.arguments.slice(0, 1) : call.arguments) {
+            const a = unwrap(argument)
+            if (ts.isCallExpression(a)) this.plainHandedIn(a, into)
+            else if (!service) {
+                const fn = isFunctionLiteral(a) ? a : this.localFunction(a)
+                if (fn) into.add(fn)
+            }
+        }
+        return into
     }
 
     /**

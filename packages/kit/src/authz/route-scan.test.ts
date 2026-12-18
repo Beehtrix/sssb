@@ -5218,6 +5218,23 @@ describe('whose actor an authorize call is handed', () => {
         }
     })
 
+    it("does not trust withServiceCaller's actor in a function another wrapper is handed too, in either order", () => {
+        // The other wrapper may call the function itself, with a context of its own (safeinsights/sssb#942).
+        const prelude =
+            `${KIT}import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'\nimport { appWrap } from '../respond'\n` +
+            "async function h({ actor }: never) { authorize(actor, 'update', { type: 'Job', orgId: 'depot' }); return new Response() }\n"
+        for (const call of [
+            'appWrap(withServiceCaller(h), h)',
+            'appWrap(h, withServiceCaller(h))',
+            'withServiceCaller(appWrap(h))',
+        ]) {
+            expectVerdicts(verdicts({ 'route.ts': `${prelude}export const POST = ${call}\n` }), { POST: 'open' })
+        }
+        expectVerdicts(verdicts({ 'route.ts': `${prelude}export const POST = withServiceCaller(h)\n` }), {
+            POST: 'authorized',
+        })
+    })
+
     it("passes a service route's wrapper parameter, and refuses one of a function handed to a wrapper of this file", () => {
         const wrapped = (wrapper: string) =>
             `${KIT}${wrapper}export const POST = withServiceCaller(async ({ actor }) => { authorize(actor, 'update', { type: 'Job', orgId: 'depot' }); return new Response() })\n`

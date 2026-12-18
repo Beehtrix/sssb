@@ -89,8 +89,16 @@ describe('withServiceCaller', () => {
             expect(answer.status).toBe(401)
             expect(await answer.json()).toEqual(UNAUTHORIZED)
         }
-        // Another audience is refused alike.
+        // Another audience is refused alike, and an unsigned token whose `iss` can be no slug (a NUL, which the database
+        // would refuse as a query parameter) never reaches the database.
         expect((await call(route, await sign({ aud: 'another-app' }))).status).toBe(401)
+        const unsigned = (iss: string) =>
+            `${Buffer.from('{"alg":"none"}').toString('base64url')}.${Buffer.from(JSON.stringify({ iss })).toString('base64url')}.`
+        for (const iss of ['a\u0000b', 'depot\n', 'x'.repeat(256)]) {
+            const answer = await call(route, unsigned(iss))
+            expect(answer.status, JSON.stringify(iss)).toBe(401)
+            expect(await answer.json()).toEqual(UNAUTHORIZED)
+        }
         expect(handler).not.toHaveBeenCalled()
     })
 
