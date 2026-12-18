@@ -17554,3 +17554,22 @@ a rule "above" or "next" now name the topic that holds it (review round 1). The 
 take the guide's `relativeTo` in the doc-path gate. Rejected: splitting by an ever finer number of topics (an agent
 must guess the right one from the table), and leaving the core to `CLAUDE.md` of each adopter (it would drift from
 releases).
+
+## The static demo's shell renders the tenant's theme (2026-12-18, `feat/demo-retheme`)
+
+safeinsights/sssb#105: each app's `src/demo-static/main.tsx` wrapped the demo in `ThemeProvider` with
+`getTenantTheme()` once, so becoming a person of another tenant in the Simulator left the page in the theme it loaded
+with, while the server's locale layout re-themes on every request.
+
+- **`DemoShell` renders the provider**, kit-side and in one place, as the issue proposed: the shell holds the world, so
+  it is the one component that knows whose tenant is on screen. The apps' entry modules render none.
+- **The theme follows the signed-in person's tenant, not `world.tenant`.** The issue named `world.tenant`, but the
+  server's layout themes by `getTenantTheme(user?.tenantSlug)`: the session's tenant, and the deployment's theme (else
+  the first seeded tenant's) while nobody is signed in. `world.tenant` also answers for a signed-out page (the
+  viewpoint org's tenant), which would theme a welcome page the server shows in the deployment's theme. The twin keeps
+  the server's rule.
+- **An app that keeps its own provider still re-themes**: the shell's is inside it, and the innermost Mantine provider's
+  theme and CSS variables win. The changeset files the removal as optional for that reason.
+- **Held by a static-demo e2e in each app** (`tests/demo-static/tenant-theme.spec.ts`): a person of another tenant
+  changes the painted primary color and default radius, and the first person brings them back. Seen red against the
+  previous shell and entry module.
