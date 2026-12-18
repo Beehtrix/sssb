@@ -17535,6 +17535,7 @@ cannot do: the `chromium` and `destructive` projects still ran one after the oth
     run, so they are load-sensitive tests, not a world crossing; the `a11y` and `audit-list` flakes were seen only in
     parallel runs under load, and passed on retry. `auth-flows`' search-tool test failed on both attempts once, in the
     first run after the merge, and passed alone and in the next full run: filed as safeinsights/sssb#894.
+
 ## SSSB's emails take the deployment's theme (2026-12-18, `fix/email-theme`)
 
 safeinsights/sssb#119, as rescoped on 2026-12-17: the invitation and notification emails, and the static demo's twins
