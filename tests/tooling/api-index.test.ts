@@ -37,12 +37,35 @@ describe("@sssb/kit's API index", () => {
         expect(sections).toEqual(subpaths)
     })
 
+    /** The lines of one subpath's section. */
+    const section = (subpath: string) =>
+        index
+            .split('\n## ')
+            .find((part) => part.startsWith(`\`@sssb/kit/${subpath}\``))
+            ?.split('\n') ?? []
+
     it("lists a module's exports with the first sentence of their JSDoc", () => {
-        const section = index.split('\n## ').find((part) => part.startsWith('`@sssb/kit/authz/authorize`'))
-        expect(section).toMatch(/^- `authorize` \(function\)/m)
+        expect(section('authz/authorize')).toContainEqual(expect.stringMatching(/^- `authorize` \(function\): \S/))
     })
 
-    it('is built when the package is packed, into dist/, which ships', () => {
-        expect(kitManifest.scripts['prepack']).toMatch(/node scripts\/api-index\.mjs$/)
+    it('follows `export *`, and describes a name a module imports and exports again from where it was declared', () => {
+        expect(section('core/webhook-signing')).toContainEqual(
+            expect.stringMatching(/^- `hmacSha256Hex` \(function\): \S/),
+        )
+        // `import type { EnrolledFactor } ...; export type { EnrolledFactor }`: a type, never a const.
+        expect(section('ports/second-factor')).toContainEqual(expect.stringMatching(/^- `EnrolledFactor` \(type\): \S/))
+    })
+
+    it('describes the built subpath from its source, and a data file by what it is', () => {
+        expect(section('testing/e2e').join('\n')).toMatch(/Built to/)
+        expect(section('guide.md').join('\n')).toMatch(/Markdown document/)
+    })
+
+    it('keeps text inside code spans as written, so a grep for it finds it', () => {
+        expect(index).toContain('`erased:<uuid>`')
+    })
+
+    it('is built when the package is packed, into dist/, which ships, and a failure stops the pack', () => {
+        expect(kitManifest.scripts['prepack']).toMatch(/&& node scripts\/api-index\.mjs$/)
     })
 })

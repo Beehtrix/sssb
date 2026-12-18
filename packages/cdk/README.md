@@ -1,7 +1,7 @@
 # @sssb/cdk
 
 SSSB's deployment construct: `SssbApp`, an app's server, migrator, database and CDN, composed inside your own CDK
-stack. It is plain JavaScript that never depends on `@sssb/kit`; it reaches the kit only from the app's own directory.
+stack. It is plain JavaScript that never depends on `@sssb/kit`.
 
 ```ts
 // apps/<app>/infra/app.ts

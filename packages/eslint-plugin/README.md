@@ -5,12 +5,14 @@ its own config, `configs.package({ root })` for a package of your own in the wor
 `pnpm exec sssb check-fences` runs through that composed config. It is plain JavaScript that ESLint loads directly.
 
 ```js
-// eslint.config.mjs
-import { join } from 'node:path'
+// apps/<app>/eslint.config.mjs, as a generated workspace writes it
 import sssb from '@sssb/eslint-plugin'
 
-export default [...(await sssb.configs.app({ root: join(import.meta.dirname, 'apps/*') }))]
+export default [...(await sssb.configs.app({ root: import.meta.dirname }))]
 ```
+
+The workspace root's `eslint.config.mjs` applies `configs.package({ root: join(import.meta.dirname, 'packages/*') })`
+to packages of your own.
 
 ## Where the rules and the API are
 

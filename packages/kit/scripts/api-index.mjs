@@ -21,6 +21,7 @@ const DEFAULT_OUT = path.join(KIT, 'dist/api-index.md')
 const MAX_LINE = 130
 
 /** The compiled subpath the package builds on pack, described from its source. */
+/** @type {Record<string, string>} */
 const BUILT_FROM = { './dist/testing/e2e.js': './src/testing/e2e.ts' }
 
 /** @type {Map<string, ts.SourceFile>} */
@@ -52,7 +53,12 @@ export function firstSentence(text) {
     flat = flat.slice(0, end)
     if (flat.length > MAX_LINE) flat = `${flat.slice(0, MAX_LINE - 3).replace(/\s+\S*$/, '')}...`
     if ((flat.match(/`/g) ?? []).length % 2) flat += '`'
-    return flat.replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/\|/g, '\\|')
+    // Angle brackets are escaped outside code spans only: CommonMark shows a code span's text as written, so an
+    // entity there would read `&lt;` and spoil a grep for the real text.
+    return flat
+        .split('`')
+        .map((part, i) => (i % 2 ? part : part.replace(/</g, '&lt;').replace(/>/g, '&gt;')))
+        .join('`')
 }
 
 /** @param {ts.Node} node */
@@ -111,17 +117,21 @@ function resolveRelative(from, spec) {
  * The names a module exports.
  * @typedef {{ name: string, kind: string, doc: string }} Entry
  * @param {string} file
- * @param {Set<string>} [seen]
  * @returns {{ entries: Map<string, Entry>, notes: string[] }}
  */
-function exportsOf(file, seen = new Set()) {
+function exportsOf(file) {
+    const done = exportsCache.get(file)
+    if (done) return done
     /** @type {Map<string, Entry>} */
     const entries = new Map()
     /** @type {string[]} */
     const notes = []
-    if (seen.has(file)) return { entries, notes }
-    seen.add(file)
+    // A cycle of re-exports reaches this file again before it is done: it adds nothing the first visit does not.
+    if (inProgress.has(file)) return { entries, notes }
+    inProgress.add(file)
     const source = parse(file)
+    /** Names this module imports from a relative module, by local name. @type {Map<string, { target: string | undefined, name: string, typeOnly: boolean }>} */
+    const imports = new Map()
     /** @type {Map<string, { kind: string, doc: string }>} */
     const locals = new Map()
     /** @param {string} name @param {string} kind @param {string} doc */
@@ -131,6 +141,20 @@ function exportsOf(file, seen = new Set()) {
         else if (!had.doc && doc) had.doc = doc
     }
     for (const st of source.statements) {
+        if (ts.isImportDeclaration(st) && ts.isStringLiteral(st.moduleSpecifier) && st.importClause) {
+            const spec = st.moduleSpecifier.text
+            const target = spec.startsWith('.') ? resolveRelative(file, spec) : undefined
+            const clauseTypeOnly = st.importClause.isTypeOnly
+            const bindings = st.importClause.namedBindings
+            if (bindings && ts.isNamedImports(bindings))
+                for (const el of bindings.elements)
+                    imports.set(el.name.text, {
+                        target,
+                        name: (el.propertyName ?? el.name).text,
+                        typeOnly: clauseTypeOnly || el.isTypeOnly,
+                    })
+            continue
+        }
         /** @type {{ name: string, kind: string }[]} */
         const declared = []
         if (ts.isFunctionDeclaration(st) && st.name) declared.push({ name: st.name.text, kind: 'function' })
@@ -157,7 +181,7 @@ function exportsOf(file, seen = new Set()) {
             const spec =
                 st.moduleSpecifier && ts.isStringLiteral(st.moduleSpecifier) ? st.moduleSpecifier.text : undefined
             const target = spec?.startsWith('.') ? resolveRelative(file, spec) : undefined
-            const inner = target ? exportsOf(target, seen) : undefined
+            const inner = target ? exportsOf(target) : undefined
             if (!st.exportClause) {
                 if (inner)
                     for (const e of inner.entries.values())
@@ -166,14 +190,30 @@ function exportsOf(file, seen = new Set()) {
             } else if (ts.isNamedExports(st.exportClause)) {
                 for (const el of st.exportClause.elements) {
                     const local = (el.propertyName ?? el.name).text
-                    const there = spec ? inner?.entries.get(local) : locals.get(local)
-                    add(el.name.text, there?.kind ?? (spec ? 're-export' : 'const'), there?.doc ?? '')
+                    // A local export of an imported name (`import type { X } from './x'; export type { X }`) is
+                    // described from the module it was imported from.
+                    const imported = spec ? undefined : imports.get(local)
+                    const there = spec
+                        ? inner?.entries.get(local)
+                        : (locals.get(local) ??
+                          (imported?.target ? exportsOf(imported.target).entries.get(imported.name) : undefined))
+                    const typeOnly = st.isTypeOnly || el.isTypeOnly || !!imported?.typeOnly
+                    const fallback = typeOnly ? 'type' : spec || imported ? 're-export' : 'const'
+                    add(el.name.text, there?.kind ?? fallback, there?.doc ?? '')
                 }
             } else notes.push(`re-exports \`${st.exportClause.name.text}\` as a namespace from \`${spec}\``)
         }
     }
-    return { entries, notes }
+    inProgress.delete(file)
+    const result = { entries, notes }
+    exportsCache.set(file, result)
+    return result
 }
+
+/** @type {Map<string, { entries: Map<string, Entry>, notes: string[] }>} */
+const exportsCache = new Map()
+/** @type {Set<string>} */
+const inProgress = new Set()
 
 /** One line of what a non-TypeScript target is. @param {string} target */
 function describeData(target) {
@@ -192,7 +232,7 @@ export function buildIndex() {
     const out = [
         '# @sssb/kit API index',
         '',
-        `Generated by \`pnpm api-index\` from the package's \`exports\` map and its JSDoc; do not edit. ${subpaths.length} published subpaths, each a key of \`exports\`, imported as \`@sssb/kit/<subpath>\`; nothing else in the package is surface.`,
+        `Generated when \`@sssb/kit\` is packed (its \`scripts/api-index.mjs\`), from the package's \`exports\` map and its JSDoc; do not edit. ${subpaths.length} published subpaths, each a key of \`exports\`, imported as \`@sssb/kit/<subpath>\`; nothing else in the package is surface.`,
         'Each section lists what the module exports with the first sentence of its JSDoc, names alphabetically. Search it (`grep -n "notifyMember" node_modules/@sssb/kit/dist/api-index.md`) before opening a source file, then open the one module named.',
         '',
     ]

@@ -13,6 +13,7 @@ pnpm create @sssb my-workspace
 
 - **The app guide**, every rule an app follows: `.claude/sssb-guide.md` in the generated workspace, written by
   `pnpm exec sssb guide` (the package's source is `@sssb/kit/guide.md`). Rerun it after an upgrade.
-- **The API index** of the framework the workspace installs: `node_modules/@sssb/kit/dist/api-index.md`.
+- **The API index** of the framework the workspace installs: `node_modules/@sssb/kit/dist/api-index.md`, from an
+  app's directory.
 - **SSSB's docs at the installed version**:
   `https://github.com/safeinsights/sssb/blob/v<version>/docs/adopting.md`, with `<version>` this package's version.

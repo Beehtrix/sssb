@@ -3,7 +3,7 @@
 SSSB's framework: the ports and their adapters, authorization, the database layer, i18n, email, jobs, the framework's
 screens and the conformance suite. An app is built on it and extends it only through the `@sssb/app-config/*` seam.
 
-It ships TypeScript source, not compiled output: import it by a published subpath, a key of the `exports` map, never by
+It ships TypeScript source (and, in `dist/`, the e2e helpers compiled and the API index): import it by a published subpath, a key of the `exports` map, never by
 a path into the package.
 
 ```ts
