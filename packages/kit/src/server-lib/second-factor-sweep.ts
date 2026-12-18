@@ -30,9 +30,9 @@ export interface SecondFactorSweepResult {
 }
 
 /**
- * Runs the sweep until `deadline` (the clock's milliseconds): pages until one is the last or the time is up, then saves
- * how far it got. A failed page (a write Clerk refused, a read that failed) saves the progress made before it and
- * throws, so the tick says so and a later tick goes on from the account that failed.
+ * Runs the sweep until `deadline` (the clock's milliseconds): pages until one is the last or the time is up, saving how
+ * far it got after each. A failed page (a call Clerk failed for a while) throws, with the pages before it saved, so the
+ * tick says so and a later tick starts that page again.
  */
 export async function runSecondFactorSweep(
     db: DbPort,
@@ -49,30 +49,33 @@ export async function runSecondFactorSweep(
     let read = 0
     let recorded = 0
     let done = false
-    let failure: unknown = null
-    try {
-        while (!done && keepGoing()) {
-            const page = await sweep({ offset, limit: SECOND_FACTOR_SWEEP_PAGE, keepGoing })
-            offset += page.read
-            read += page.read
-            recorded += page.recorded
-            done = page.last
-            // A page cut short by the time leaves the rest of it to the next tick.
-            if (!done && page.read < SECOND_FACTOR_SWEEP_PAGE) break
-        }
-    } catch (error) {
-        failure = error
-    }
-    if (read > 0 || done || !row) {
+    // Saved after every page, so a call that hangs into the server's limit loses one page at most. Never backwards, and
+    // never undone once done: a stale tick that overlaps this one (a timed-out tick and its retry) only ever moves it on.
+    const save = async () => {
         const now = new Date()
         await raw
             .insertInto('second_factor_sweep')
             .values({ next_offset: offset, done_at: done ? now : null, updated_at: now })
             .onConflict((oc) =>
-                oc.column('id').doUpdateSet({ next_offset: offset, done_at: done ? now : null, updated_at: now }),
+                oc
+                    .column('id')
+                    .doUpdateSet({ next_offset: offset, done_at: done ? now : null, updated_at: now })
+                    .where('second_factor_sweep.done_at', 'is', null)
+                    .where('second_factor_sweep.next_offset', '<=', offset),
             )
             .execute()
     }
-    if (failure !== null) throw failure
+    if (!row) await save()
+    while (!done && keepGoing()) {
+        // A page that throws leaves the pages before it saved, and a later tick starts it again.
+        const page = await sweep({ offset, limit: SECOND_FACTOR_SWEEP_PAGE, keepGoing })
+        offset += page.read
+        read += page.read
+        recorded += page.recorded
+        done = page.last
+        if (page.read > 0 || done) await save()
+        // A page cut short by the time leaves the rest of it to the next tick.
+        if (!done && page.read < SECOND_FACTOR_SWEEP_PAGE) break
+    }
     return { read, recorded, done }
 }

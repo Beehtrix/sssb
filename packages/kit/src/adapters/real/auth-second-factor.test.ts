@@ -55,7 +55,8 @@ vi.mock('@clerk/nextjs/server', () => ({
                 totalCount: 1,
             }),
             getUser: async (userId?: string) =>
-                (userId !== undefined && (h.fresh[userId] ?? h.listed.find((user) => user.id === userId))) || account(),
+                (userId !== undefined && (h.fresh[userId] ?? h.listed.find((user) => user['id'] === userId))) ||
+                account(),
             getUserListWithoutCount: async (params: { offset: number; limit: number }) => {
                 h.listCalls.push(params)
                 return { data: h.listed.slice(params.offset, params.offset + params.limit) }

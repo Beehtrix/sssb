@@ -36,7 +36,9 @@ export function useStepUp({ simulated, locale }: { simulated: boolean; locale: s
     const signInAgain = useCallback(async (): Promise<boolean> => {
         const here = `${window.location.pathname}${window.location.search}`
         const signIn = `/${locale}/signin?returnTo=${encodeURIComponent(here)}`
-        if (!simulated) return (await realSignOut.current?.(signIn)) ?? false
+        // Real mode signs out through the provider's client, once its half has loaded; until then, and in simulated mode,
+        // through the app's sign-out route, which revokes this session alone.
+        if (!simulated && realSignOut.current) return realSignOut.current(signIn)
         const response = await fetch('/api/auth/signout', {
             method: 'POST',
             headers: { 'content-type': 'application/json' },

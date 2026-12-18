@@ -111,6 +111,25 @@ describe('the one-time second-factor sweep', () => {
         expect(next.pages[0]?.offset).toBe(SECOND_FACTOR_SWEEP_PAGE)
     })
 
+    it('a stale tick that overlaps never moves the offset back, nor undoes the sweep being done', async () => {
+        // Tick A reads the progress (none), then waits inside its first page while tick B sweeps everything.
+        let release: () => void = () => {}
+        const held = new Promise<void>((resolve) => (release = resolve))
+        const slow = {
+            sweepSecondFactorsSeen: async () => {
+                await held
+                return { read: 40, recorded: 40, last: false }
+            },
+        }
+        const a = runSecondFactorSweep(db, slow, { deadline: 1, clock: () => 0 })
+        await new Promise((resolve) => setTimeout(resolve, 20))
+        const { auth } = provider(230)
+        expect(await runSecondFactorSweep(db, auth, always)).toMatchObject({ done: true })
+        release()
+        await a
+        expect(await progress()).toMatchObject({ next_offset: 230, done_at: expect.any(Date) })
+    })
+
     it('marks an instance with no users done on the first tick', async () => {
         const { auth } = provider(0)
         expect(await runSecondFactorSweep(db, auth, always)).toEqual({ read: 0, recorded: 0, done: true })

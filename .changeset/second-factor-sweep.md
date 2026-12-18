@@ -17,7 +17,8 @@ sweep reaches an account passes. A session from before the sweep, and one from b
 refused, as before. The sweep keeps its progress in a new framework table, `second_factor_sweep` (migration 0036; not
 `app_user`'s, and it holds no person's id). It stops once it has read the last user, and the tick's answer says what it
 did while it runs (`secondFactorSweep`). It reads and writes every user of a Clerk instance, those of another product on
-a shared instance included, under SSSB's own key.
+a shared instance included, under SSSB's own key. `AuthPort` gains the optional `sweepSecondFactorsSeen`, the sweep's
+page, which SSSB's real Clerk adapter implements.
 
 Correction to 0.32.0's note on a step-up refusing a session older than its second factor: a person who already had a
 factor does not pass after "signing in again once after the upgrade" if their first request after that sign-in is the
