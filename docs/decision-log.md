@@ -17007,6 +17007,70 @@ type checker accepts.
 - **Changeset:** Kind `scaffold`, Action `optional`, a `patch` naming `@sssb/kit` and `@sssb/create` (the plugin's
   `/sssb:new-notification-kind` changed, which ships through the generator's pin). An existing app's placeholder still
   type-checks: a function of `never` parameters is assignable to `AppNotificationCopy` when the app has no kinds.
+## A step-up refuses a session older than a second factor on the account (2026-12-17, `fix/stale-session-step-up`)
+
+safeinsights/sssb#806: someone holding a stolen session of a person whose only factor is a phone could add their own
+authenticator app through Clerk's Frontend API (`createTOTP`, `verifyTOTP`), skipping SSSB's security page, and pass
+every step-up with codes from it. Whether Clerk's own reverification stops that on a stale session has not been observed
+(cutover row `auth-second-factor`). The maintainer decided on 2026-12-17 to build the guard hermetically and fail
+closed, without waiting for that observation.
+
+- **Every second factor, not only the app.** The first build watched `totpEnabled` alone. The review's first round pointed
+  out the same thief adding their own phone, reserving it for second factor and passing the session's check by text: the
+  session token's `fva` says how long ago a factor was passed, not which. So the record is the set of factors Clerk
+  reports (`totp`, `backup`, and `phone:<id>` for each number reserved for second factor, by Clerk's id for it), and a
+  step-up refuses a predating session whatever its factors, a phone-only one included.
+- **Where it is kept: the account's private metadata in Clerk**, `sssbSecondFactorsSeen: { at, factors }`, written by
+  the real adapter when it reads an account whose factors are not the record's. A factor the record lacks sets `at` to
+  now; one the record has and the account no longer does is dropped and keeps `at`, so the same kind added later is new
+  again; no factor at all clears the record. `factors` is one comma-joined string, since Clerk deep-merges a metadata
+  update and a list might be merged into the old one. Only a server holding the secret key reads or writes it.
+    - Rejected: a table of SSSB's own, the issue's sketch. It needs a framework migration, a table keyed by a person
+      outside any tenant, a place in the erasure machinery and the contract proofs, for one record that belongs with the
+      account it describes. Clerk deletes it with the account; an erasure that keeps the account keeps it, as it keeps
+      `totpEnabled`.
+- **What is compared: the session's start (`sessions.getSession`'s `createdAt`) against `at`**, strictly earlier
+  refused. The start never changes, so each server keeps it per session id (1000 at most), and a person with a factor
+  costs one Backend API read per session per server, beside the membership read, plus the writes. A failed read or
+  write is tried again after a minute, refused meanwhile, so a call Clerk keeps refusing costs one a minute, not one a
+  request; concurrent requests make one write.
+    - Rejected: the session token's first-factor age (`fva[0]`), which costs nothing. It is in whole minutes, so a
+      session signed in within a minute after the moment stays ambiguous, and a fail-closed reading of it could refuse
+      a person who signed in again promptly for that session's whole life.
+    - Rejected: skipping the check where no second factor is required (`AUTH_SECOND_FACTOR` off). An app may call
+      `requireRecentSecondFactor` without that guard, which the guide offers as the stricter choice.
+- **The moment is the later of the server's clock and the account's `updatedAt`** (Clerk's clock, which adding a factor
+  is expected to move; the cutover row checks it), so a server whose clock is behind Clerk's lets through no session
+  Clerk created before the factor.
+- **Fail-closed everywhere it cannot tell:** a record it cannot write for a factor just seen, no session id, a session
+  it cannot read, one owned by another account or with no start, and a phone reserved for second factor with no usable
+  id are all read as predating. A clear it cannot write is only a warning: an account with no factor has nothing for a
+  step-up to take, and a later read tries again.
+- **Only the step-up reads it.** A required second factor (`AUTH_SECOND_FACTOR`) still counts the session: refusing
+  there would hold the person who just set up an app to the security page in the very session they set it up from.
+- **The refusal is `SecondFactorStepUpError` with `signInAgain`**, answered 403 with `signInAgain: true` added to the
+  body (only when true, so every other answer is unchanged), and checked before the check's age: no code gets such a
+  session past, so the dialog asks for none and says to sign out and sign in again.
+    - Rejected: a sign-out button or a link in the dialog. Signing out is the provider client's in real mode and a
+      route of the app's in simulated mode; the hook knows neither, and the sign-in page sends a signed-in person on to
+      where they were going.
+- **The cost, accepted:** every person signs in again once after adding a factor, and every person who already has one
+  once after the upgrade, before a step-up passes; that includes one whose first request after the upgrade is a fresh
+  sign-in, since the first sighting's moment is later than any session it sees.
+    - Rejected (round 1's suggestion): passing such a session when it passed a second factor at sign-in. A session made
+      before a thief added a factor may also have passed one at sign-in, with the person's own phone.
+- **The simulated adapter says nothing** (the field is absent, and passes): the Simulator's factors are set up only by
+  the person on its own page, and there is no stolen session to model.
+- **What it cannot see, left with the cutover row:**
+    - a factor removed and the same kind added again with no read of SSSB's between, so the record never drops it: an
+      authenticator app replaced (Clerk names no app), backup codes renewed, or an app removed elsewhere (another
+      product on a shared instance, Clerk's own pages) before a thief adds theirs. A phone added again is caught if Clerk gives
+      the number a new id, as it is expected to for each one it creates (the cutover row checks it). Clerk's
+      `user.updated` webhook may show every change; safeinsights/sssb#828 proposes reading it;
+    - a record written by a slow request after a concurrent clear, which a later read with no factor clears again;
+    - a "sign in again" that asks the thief for no password: if Clerk lets a stale session add a first factor (an
+      address of their own for an emailed code, a passkey, a linked account), they can sign in afresh with it and their
+      own second factor. The cutover row asks which of those Clerk's reverification stops.
 
 ## The gitleaks allowlist names values and rules, never paths, and CI probes it (2026-12-17, `fix/gitleaks-allowlist`)
 
