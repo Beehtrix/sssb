@@ -646,7 +646,8 @@ const sequencedText = (script) =>
 
 /**
  * The shell and runner forms that let a script exit 0 with a step failed or never run, so that naming a gate's script
- * is not running it, or that stop a step before it reports (safeinsights/sssb#111): each with what it does. Deliberately plain text matches over the whole script, quoted or not,
+ * is not running it; and concurrently's `--kill-others`, which exits non-zero but stops the other checks before they
+ * report, so a red run shows one failure of several (safeinsights/sssb#111). Each with what it does. Deliberately plain text matches over the whole script, quoted or not,
  * except a `;` inside quotes where no other shell reads it (sequencedText): the generator writes none of them, and an
  * adopter's verify that needs one can say why in review.
  * @type {[{ test: (script: string) => boolean }, string][]}
@@ -659,12 +660,12 @@ const SWALLOWING_FORMS = [
     [/(?<![&>])&(?![&>])/, '`&` (a step put in the background is never waited for)'],
     [/--if-present/, '`--if-present` (a script that is missing passes)'],
     [
-        /--success(?:=|\s+)(?!all\b)/,
-        "concurrently's `--success` other than `all` (one step's exit code stands for all)",
+        /(?:--success|(?:^|\s)-s)(?:=|\s+)(?!all\b)/,
+        "concurrently's `--success` (or `-s`) other than `all` (one step's exit code stands for all)",
     ],
     [
         /--kill-others\b/,
-        "concurrently's `--kill-others` (the first check to fail stops the rest, so a second failure is never reported)",
+        "concurrently's `--kill-others` (a check that ends stops the rest, so another's failure is never reported)",
     ],
     [/(?:^|[\s'"(&|])echo\b/, '`echo` (it prints a step instead of running it)'],
     [/(?:^|\s)#/, '`#` (the rest of the line is a comment)'],

@@ -769,6 +769,7 @@ describe('verifyGateProblems', () => {
             "concurrently's `--success`",
             { checks: scripts.checks!.replace('concurrently', 'concurrently --success=last') },
         ],
+        ["concurrently's `--success`", { checks: scripts.checks!.replace('concurrently', 'concurrently -s first') }],
         [
             "concurrently's `--kill-others`",
             { checks: scripts.checks!.replace('concurrently', 'concurrently --kill-others-on-fail') },

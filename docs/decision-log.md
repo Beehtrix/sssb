@@ -17016,11 +17016,16 @@ to fail stopped the rest, and a session fixed one failure, ran `verify` again, a
 
 - **Dropped the flag**, in this repository's root `verify` and in the one `@sssb/create` writes, over the issue's
   other option (fail-fast by default with a `verify:all` mode). `verify` is a gate that sessions run and read as the
-  list of what is broken, and a second, opt-in script is the one nobody runs. Measured with concurrently 10.0.7 (two
-  commands that fail and one that passes): without the flag all three report and the exit code is 1; with it the
-  slower failure ends `exited with code SIGTERM` and its output never prints. A red run now waits for the slowest
+  list of what is broken, and a second, opt-in script is the one nobody runs. Measured with concurrently 10.0.7: without
+  the flag, two commands that fail and one that passes all report, and the exit code is 1; with it, of two that fail,
+  the slower ends `exited with code SIGTERM` and its output never prints. A red run now waits for the slowest
   check, which already sets the wall clock of a green one. The `&&` steps after the group keep stopping at the first
   red: they are the expensive ones, and would run against a tree known to be broken.
+- **The cost: a check that hangs now holds the run open.** With the flag, another check's failure stopped it; now the
+  run waits until it is stopped (Ctrl-C locally, the job's timeout on CI), and `--group` holds back the other checks'
+  output until then. Accepted: a hang is rare and visible, a hidden second failure was neither.
+- **Found beside it:** `verifyGateProblems` refused `--success first` but not its short form, `-s first`, which also
+  lets a failed check pass; it refuses both now.
 - **Held by tests.** `tests/tooling/verify-script.test.ts` holds the root's `verify`; the generated one is held by
   `verifyGateProblems` (`scripts/pack-and-consume/checks.mjs`), which now refuses concurrently's `--kill-others` in a
   script `verify` reaches beside the forms that let a gate pass unrun, and which `create-generate.test.ts` and pack

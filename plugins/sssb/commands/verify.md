@@ -9,8 +9,9 @@ is each app's dependency, not the workspace root's), then retry. Report what fai
 The checks of its first, parallel group (typecheck, lint, the unit tests, knip, doctor and the others) all run to the
 end, so a red run lists every one that failed: fix them all before you run it again. The steps after that group (the
 contract tests in a generated workspace, the e2e suites, the static demo) run only once the group is green, and stop at
-the first that fails, so a step that did not run is unknown, not passed. A check that ends `exited with code SIGTERM`
-was stopped before it finished (a `verify` from before SSSB stopped doing so, or a Ctrl-C): its result is unknown too.
+the first that fails, so a step that did not run is unknown, not passed. A check that ends `exited with code` and a signal
+(`SIGTERM`, `SIGINT`) was stopped before it finished, by a `verify` from before SSSB stopped doing so or from outside:
+its result is unknown too. A check that hangs now holds the run open until you stop it.
 
 A generated workspace's `pnpm verify` runs the contract tests (the real-Postgres RLS proofs) too; SSSB's own
 repository's does not. **If you touched a migration or anything under an app's `src/app-config/db/`, make sure

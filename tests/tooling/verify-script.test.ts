@@ -7,8 +7,9 @@ import { describe, expect, it } from 'vitest'
  * (safeinsights/sssb#111). concurrently's `--kill-others-on-fail` stopped the other checks when one failed, so a second
  * failure showed only once the first was fixed, after another full run; a stopped check printed `exited with code
  * SIGTERM`, which reads as interrupted, not failed. Without it every check runs to the end, and concurrently still
- * exits non-zero when any one fails (its default `--success all`). The generated workspace's verify is held to the
- * same by pack and consume (`verifyGateProblems` in scripts/pack-and-consume/checks.mjs).
+ * exits non-zero when any one fails (its default `--success all`). The generated workspace's verify is held to
+ * the same by `verifyGateProblems` (scripts/pack-and-consume/checks.mjs), which refuses `--kill-others` in a script
+ * verify reaches, and which `create-generate.test.ts` and pack and consume apply.
  */
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const verify: string = JSON.parse(readFileSync(`${ROOT}package.json`, 'utf8')).scripts.verify
