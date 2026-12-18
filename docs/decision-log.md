@@ -17008,3 +17008,33 @@ could name different days.
   the app's copy the reader is safeinsights/sssb#826.
 - **Changeset:** Kind and Action `none`, a `patch`: no adopter has to do anything, and the two payload fields' new shape
   is named in it for an app that reads them.
+## The auth port reads an org slug in the caller's tenant (2026-12-17, `fix/multi-tenant-slugs`)
+
+safeinsights/sssb#802. Under a multi tenancy the configured auth port found an org's row by slug in every tenant, and a
+slug two tenants held named no row, so that team had no members, no standing for a credential and nothing to manage.
+
+- **The org-scoped methods take the tenant, optionally** (`OrgTenant`, `@sssb/kit/ports/auth`: `{ tenantSlug }` or
+  `{ tenantId }`): a last argument of `listMembers`, `getMember` and `updateOrgName`, and `tenant` in the inputs of
+  `createInvite`, `updateMemberRole`, `removeMember` and `revokeInvite`. The configured port reads the row in that tenant
+  alone; under a single tenancy only in the configured one, so another named tenant has no row. With none, the port
+  reads every tenant as before, so a twin slug still fails closed.
+    - Optional rather than required: required, every adopter's `auth.listMembers(user.orgSlug)` stops compiling, for a
+      case only a multi tenancy with a twin slug reaches. The guide's rule says to pass it, and every caller in the kit
+      and the showcase does.
+    - Both a slug and an id, because the callers hold one or the other: a session its `tenantSlug`, a job, an inbound
+      email and the team handlers' scope a `tenantId`. The id is matched against the binding row's `tenant_id`, which the
+      read already returns, so it costs no query.
+    - The adapters (the fake, Clerk) ignore it: the identity provider names its organizations one per slug per instance,
+      so only the binding check has a tenant to read in.
+- **A job's and an inbound handler's `ctx.auth` is a tenant-scoped view** (`authInTenant`,
+  `packages/kit/src/server-lib/auth-in-tenant.ts`, not published), filling in the job's or the address's tenant where
+  the handler names none. So a handler written as the guide teaches (`ctx.auth.listMembers(ctx.orgSlug)`) is right
+  without a change. A tenant the handler names itself wins. The #211 entry rejected a view built inside intake because
+  every port method would change shape; with an optional parameter none does, and the view only fills it in.
+- **`OrgIdentity` carries its row's `tenantId`**, so `abilityActorFromCredential` reads the standing in the org's
+  tenant. An identity a test casts from a bare `{ id, slug }` names none and is read by slug alone.
+- **Under a fixed org source** a tenant named by slug other than the configured one has no standing in `getMember`; a
+  tenant named by id is not checked there, since that path reads no row.
+- **The provider's own limit stays:** only one of two twin rows can be bound, since a provider organization stands for
+  at most one row (0026's unique `provider_org_id`) and the provider holds one organization per slug. The other
+  tenant's team is unbound and has no members, which the proof shows (`intake-twin-slug.test.ts`). No database change.
