@@ -22,9 +22,10 @@ Read this before touching sign-in, the security page, the second-factor setting,
   `src/app/api/respond.ts` answers 401 `{ error: 'second-factor-required' }` (checked before `AuthRequiredError`, which
   it extends), with which a client can send the person to the security page rather than to sign in. In real mode a
   browser's `fetch` from such a session has been seen to answer 401 `unauthorized` instead, while a navigation gets
-  `second-factor-required`: read either 401 as a refusal. Nothing in SSSB's clients reads that body yet: a session that
-  becomes pending while a page is open sees its calls fail until the next navigation, which the sign-in page routes to
-  the security page.
+  `second-factor-required`: read either 401 as a refusal. The generated app's glue calls its routes through
+  `useKitFetch` (`@sssb/kit/components/kit-fetch`, UI topic), which sends the browser on a 401 `second-factor-required`
+  to the security page, and on any other 401 to sign in, which routes a pending session on to the security page, each
+  with `returnTo` the page the person was on. A call of your own that skips it fails until the next navigation.
 - What such a session still reaches: sign-in, accept-invite, sign-out, the security page, the identity provider's own
   browser API and, in simulated mode, the Simulator's enrolment routes. The security page stays out of `(protected)`, reads `auth.pendingSecondFactor()` (which
   answers who the person is and what they have set up, nothing to authorize with), and sits under no layout that
