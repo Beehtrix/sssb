@@ -1,5 +1,23 @@
 # @sssb/tools
 
+## 0.33.0
+
+### Minor Changes
+
+- The secret scan reads the paths gitleaks' default rules skip
+- The secret scan reads text stored as UTF-16, and a pull request from the default branch
+
+### Patch Changes
+
+- `sssb check-gitleaks` proves a value that spans lines, and checks its own cases file
+- `sssb check-gitleaks` takes a value that spans lines, and probes as the scan reads
+- A client fetch that rides out a waking database and sends a refused session on
+- The doc steward writes a decision or a build note where the repository keeps them
+- The generated app's glue calls its routes through the kit's client fetch
+- The secret scan's UTF-16 pass reads a file whatever its name
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.33.0/docs/releases/v0.33.0.md
+
 ## 0.32.0
 
 ### Minor Changes

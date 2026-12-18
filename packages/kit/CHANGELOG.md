@@ -1,5 +1,27 @@
 # @sssb/kit
 
+## 0.33.0
+
+### Minor Changes
+
+- Hooks and job handlers reach the app's own ports through `context.app`
+- `withServiceCaller` is the kit's, and the authorization scan accepts only the kit's
+- The conformance suite checks where your org and tenant ids come from, and a route test can model a fresh instance
+
+### Patch Changes
+
+- The request's Content-Security-Policy nonce reaches Clerk's provider and the layout's scripts
+- The generated app's locale layout passes the request's CSP nonce on
+- A client fetch that rides out a waking database and sends a refused session on
+- `@sssb/kit/core/log-terms`: the warning lines an operator alarms on, as terms
+- A one-time sweep records the second factors people already had, so a fresh sign-in passes the first step-up
+- The step-up dialog offers to sign out and sign in again, and returns to the screen
+- SSSB's theme shows the hand cursor over clickable controls
+- Theme functions on both hosts, and an overlays slot in the static demo
+- Your own entries in SSSB's user menu, and a touch size for it and the bell
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.33.0/docs/releases/v0.33.0.md
+
 ## 0.32.0
 
 ### Minor Changes
