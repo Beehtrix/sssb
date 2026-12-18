@@ -891,10 +891,13 @@ export interface RequestErasureWithoutAccountInput {
 
 /**
  * Opens an operator's erasure, by address, of a person the identity provider does not hold in the tenant
- * (safeinsights/sssb#400): an invitee who never signed up, an outside sender of inbound mail, an account deleted at the
- * provider directly. The request names a stand-in id no row holds (`no-account-<token>`), as the replay after a backup
- * restore does, and the person's rows are erased by the addresses given. Never by an id: the erasers match an id against
- * records as well as people, and only an id the provider vouches for is known to be a person's.
+ * (safeinsights/sssb#400): an invitee who never signed up, an outside sender of inbound mail. The request names a
+ * stand-in id no row holds (`no-account-<token>`), as the replay after a backup restore does, and the person's rows are
+ * erased by the addresses given. Never by an id: the erasers match an id against records as well as people, and only an
+ * id the provider vouches for is known to be a person's. So it is not for an account deleted at the provider directly:
+ * everything keyed by that account's id (its directory row, notices, preferences, audit actor, acceptances, an app's
+ * `match: 'id'` rows) would stay while the request reads `done`; that waits for an erasure by the old id
+ * (safeinsights/sssb#804).
  *
  * Refused (PreconditionFailedError, a 409) where the provider holds an account in the tenant for any of the addresses,
  * or an active member of one of the tenant's teams goes by one (`memberAddresses`: an account the lookup does not place

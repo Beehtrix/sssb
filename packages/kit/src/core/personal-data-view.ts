@@ -91,10 +91,12 @@ export type PersonalDataPauseReason = (typeof PERSONAL_DATA_PAUSE_REASONS)[numbe
 
 /**
  * Why an operator erases a person the identity provider does not hold (safeinsights/sssb#400), recorded on the request's
- * `-requested` event: someone invited who never signed up, an outside sender of inbound mail, an account deleted at the
- * provider directly, or another reason. Codes, as the service takes them, never free text.
+ * `-requested` event: someone invited who never signed up, an outside sender of inbound mail, or another reason. Codes,
+ * as the service takes them, never free text. An account deleted at the provider directly is not among them: an erasure
+ * by address leaves everything keyed by the account's id, so that case waits for an erasure by the old id
+ * (safeinsights/sssb#804).
  */
-export const PERSONAL_DATA_NO_ACCOUNT_REASONS = ['invitee', 'inbound-sender', 'account-deleted', 'other'] as const
+export const PERSONAL_DATA_NO_ACCOUNT_REASONS = ['invitee', 'inbound-sender', 'other'] as const
 export type PersonalDataNoAccountReason = (typeof PERSONAL_DATA_NO_ACCOUNT_REASONS)[number]
 
 /**

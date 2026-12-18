@@ -1,5 +1,6 @@
 ---
 '@sssb/kit': minor
+'@sssb/create': minor
 ---
 
 ### `@electric-sql/pglite` is a peer, 0.5 or 0.6
