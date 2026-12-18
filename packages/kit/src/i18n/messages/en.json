@@ -452,6 +452,7 @@
         "llmCallsEmpty": "No model calls yet.",
         "llmCallKind": "{kind, select, complete {complete} stream {stream} other {tool loop}}",
         "llmAnswerPending": "Looking up its fixture…",
+        "llmAnswerUnknown": "No record of what answered this call.",
         "llmNoAnswer": "No fixture answered this call.",
         "llmAnsweredByRequest": "Answered by <code>{entry}</code>, which matched its recorded request, in <code>{file}</code>.",
         "llmAnsweredByDefault": "Answered by <code>{entry}</code>, the default entry, in <code>{file}</code>: no entry matched the request.",

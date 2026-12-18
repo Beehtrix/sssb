@@ -227,7 +227,7 @@ clears it and a snapshot carries it.
 the caught request again with its answer: the fixture file, the entry, whether the entry matched its
 recorded request or is the purpose's default, and the turns it replays (a `tool_use` names the tool), or
 the error that no entry answered. The tab lists the recent calls that way, every fixture file in
-`fixtures/llm/` with its entries, and the re-record command where the app has one (an `llm:record` script).
+`apps/<app>/fixtures/llm/` with its entries, and the re-record command where the app has one (an `llm:record` script).
 It shows only in an app that has a fixture or has made a call. The static demo has no twin: its assistant
 replays the fixtures the app imports into its own bundle, with no catch store or fixture directory to read,
 and there is no command to run from a browser.

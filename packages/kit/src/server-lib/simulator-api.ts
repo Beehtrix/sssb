@@ -198,6 +198,8 @@ export type SimulatorLlm = LlmAppProps
 
 /** How many of the newest calls the LLM tab shows. */
 const LLM_CALLS_SHOWN = 20
+/** How long a caught call may go unanswered before the LLM tab stops calling it pending: replay answers at once. */
+const LLM_PENDING_MS = 30_000
 
 /** GET `webhooks`: every endpoint and delivery in the world, each delivery with what was signed and sent. */
 export interface SimulatorHooks {
@@ -669,13 +671,18 @@ async function messages(): Promise<Response> {
 }
 
 async function llm(): Promise<Response> {
+    const now = Date.now()
     const calls = listRecentLlmRequests(LLM_CALLS_SHOWN).map((caught): LlmCallRow => ({
         id: caught.id,
         at: caught.at,
         purpose: caught.purpose,
         call: caught.call ?? null,
-        question: [...caught.messages].reverse().find((message) => message.role === 'user')?.content ?? null,
+        question:
+            (Array.isArray(caught.messages) ? [...caught.messages] : [])
+                .reverse()
+                .find((message) => message?.role === 'user')?.content ?? null,
         answer: caught.answer ?? null,
+        pending: !caught.answer && caught.call !== undefined && now - Date.parse(caught.at) < LLM_PENDING_MS,
     }))
     const body: SimulatorLlm = { calls, fixtures: listLlmFixtures(), recordCommand: llmRecordCommand() }
     return Response.json(body)

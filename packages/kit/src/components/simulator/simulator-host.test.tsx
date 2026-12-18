@@ -396,6 +396,7 @@ describe('SimulatorHost: the subsystem tabs', () => {
                 purpose: 'fixture-dockets',
                 call: 'tool-loop',
                 question: 'Is the annex open?',
+                pending: false,
                 answer: {
                     file: 'fixtures/llm/fixture-dockets.json',
                     entry: 'annex-status',
@@ -410,6 +411,7 @@ describe('SimulatorHost: the subsystem tabs', () => {
                 purpose: 'fixture-unrecorded',
                 call: 'complete',
                 question: 'lost',
+                pending: false,
                 answer: { file: 'fixtures/llm/fixture-unrecorded.json', error: 'no llm fixtures for purpose' },
             },
         ],
@@ -463,6 +465,28 @@ describe('SimulatorHost: the subsystem tabs', () => {
         expect(container.querySelector('[data-testid="simulator-tab-llm"]')).toBeNull()
         expect(container.querySelector('[data-testid="simulator-llm"]')).toBeNull()
         expect(gets).toContain('llm')
+    })
+
+    it("the LLM tab appears with an app's first call, on the expanded panel's next beat", async () => {
+        vi.useFakeTimers({ toFake: ['setInterval'] })
+        try {
+            answers['GET llm'] = { body: { calls: [], fixtures: [], recordCommand: null } }
+            const container = await openTab('mail')
+            expect(container.querySelector('[data-testid="simulator-tab-llm"]')).toBeNull()
+            answers['GET llm'] = { body: LLM }
+            await act(async () => vi.advanceTimersByTime(4_000))
+            await settle()
+            expect(byTestId(container, 'simulator-tab-llm')).toBeTruthy()
+        } finally {
+            vi.useRealTimers()
+        }
+    })
+
+    it('LLM says a call has no record of what answered it, rather than looking it up for ever', async () => {
+        const old = { ...LLM.calls[1]!, id: 'c0', call: null, answer: null, pending: false }
+        answers['GET llm'] = { body: { ...LLM, calls: [old] } }
+        const container = await openTab('llm')
+        expect(byTestId(container, 'simulator-llm-call-c0-answer-unknown')).toBeTruthy()
     })
 
     it('LLM says where an app has no re-record script', async () => {

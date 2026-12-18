@@ -424,6 +424,8 @@ export function SimulatorHost({
     // A boolean, not the array: an app that builds `extraTabs` afresh on each render must not restart the poll.
     const appTabOpen = extraTabs?.some((tab) => tab.id === activeTab) ?? false
 
+    const llmWired = llmData.fixtures.length > 0 || llmData.calls.length > 0
+
     /** The open tab's own data, when the panel is expanded. */
     const refreshOpenTab = useCallback(() => {
         if (!expanded) return
@@ -433,7 +435,8 @@ export function SimulatorHost({
             void refreshInbound()
         }
         if (activeTab === 'messages') void refreshMessages()
-        if (activeTab === 'llm') void refreshLlm()
+        // And while the tab is not wired, on every expanded beat: an app's first call shows it without a reload.
+        if (activeTab === 'llm' || !llmWired) void refreshLlm()
         if (activeTab === 'events') void refreshEvents()
         if (activeTab === 'jobs') {
             void refreshJobs()
@@ -450,6 +453,7 @@ export function SimulatorHost({
         refreshInbound,
         refreshMessages,
         refreshLlm,
+        llmWired,
         refreshEvents,
         refreshJobs,
         refreshTicker,
@@ -869,7 +873,7 @@ export function SimulatorHost({
                     }}
                     // The LLM tab, for an app with an LLM fixture or a call to show: an app with neither makes no model
                     // call in this world (safeinsights/sssb#116).
-                    llm={llmData.fixtures.length > 0 || llmData.calls.length > 0 ? llmData : undefined}
+                    llm={llmWired ? llmData : undefined}
                     laterTabs={LATER_TABS}
                     runServerErrorScenario={handleServerErrorScenario}
                     jobs={{

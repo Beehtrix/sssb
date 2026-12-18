@@ -33,6 +33,12 @@ export interface LlmCallRow {
     /** The request's last user message. */
     question: string | null
     answer: LlmAnswerRow | null
+    /**
+     * No answer yet, and one may still come: the call was caught moments ago. False for a catch that will never be
+     * answered (one from before answers were recorded, one a snapshot took between the two writes, one whose second
+     * write failed), which the tab says rather than "looking up" for ever.
+     */
+    pending: boolean
 }
 
 /** One entry of a fixture file. */
@@ -139,12 +145,14 @@ function Turns({ turns, testId }: { turns: LlmTurn[]; testId: string }) {
     )
 }
 
-function Answer({ answer, testId }: { answer: LlmAnswerRow | null; testId: string }) {
+function Answer({ call, testId }: { call: LlmCallRow; testId: string }) {
     const t = useTranslations('simulator')
+    const answer = call.answer
     if (!answer) {
+        const pending = call.pending
         return (
-            <Text size="xs" c="gray.5" data-testid={`${testId}-pending`}>
-                {t('llmAnswerPending')}
+            <Text size="xs" c="gray.5" data-testid={`${testId}-${pending ? 'pending' : 'unknown'}`}>
+                {t(pending ? 'llmAnswerPending' : 'llmAnswerUnknown')}
             </Text>
         )
     }
@@ -235,7 +243,7 @@ function Calls({ calls }: { calls: LlmCallRow[] }) {
                                 </UnstyledButton>
                                 {open ? (
                                     <Box px={8} pb="xs">
-                                        <Answer answer={call.answer} testId={`${testId}-answer`} />
+                                        <Answer call={call} testId={`${testId}-answer`} />
                                     </Box>
                                 ) : null}
                             </Box>

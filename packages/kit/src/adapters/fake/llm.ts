@@ -121,7 +121,12 @@ const caughtPath = (id: string) => path.join(dataDir('llm-requests'), `${id}.jso
 /** Writes the caught request again, with what answered it. A reset that emptied the store meanwhile is not undone. */
 async function recordAnswer(caught: CaughtLlmRequest, answer: LlmAnswer): Promise<void> {
     if (!existsSync(caughtPath(caught.id))) return
-    await writeJsonAtomic(caughtPath(caught.id), { ...caught, answer })
+    try {
+        await writeJsonAtomic(caughtPath(caught.id), { ...caught, answer })
+    } catch {
+        // What answered is for the Simulator to show, never part of the call: a store a reset emptied meanwhile (the
+        // write's directory gone) must neither fail the call nor hide its own error.
+    }
 }
 
 function hashLlmRequest(request: LlmRequest): string {
@@ -191,6 +196,8 @@ interface Answer {
     failure: LlmUnavailableReason | undefined
     entry: string
     match: 'request' | 'default'
+    /** What the entry records: its `response` as one text turn, or none for a failing entry that has no answer. */
+    turns: LlmTurn[]
 }
 
 function lookup(request: LlmRequest, fixturesDir?: string): Answer {
@@ -200,7 +207,13 @@ function lookup(request: LlmRequest, fixturesDir?: string): Answer {
         if (entry.request && entry.response !== null) {
             const entryHash = hashLlmRequest({ ...entry.request, purpose: request.purpose } as LlmRequest)
             if (entryHash === hash) {
-                return { text: entry.response, failure: entry.failure?.reason, entry: entry.name, match: 'request' }
+                return {
+                    text: entry.response,
+                    failure: entry.failure?.reason,
+                    entry: entry.name,
+                    match: 'request',
+                    turns: textTurns(entry.response),
+                }
             }
         }
     }
@@ -216,6 +229,7 @@ function lookup(request: LlmRequest, fixturesDir?: string): Answer {
             failure: fallback.failure?.reason,
             entry: fallback.name,
             match: 'default',
+            turns: typeof fallback.response === 'string' ? textTurns(fallback.response) : [],
         }
     }
     throw new Error(
@@ -266,6 +280,39 @@ function lookupToolLoop(
 /** A single-turn answer as the one text turn a tool loop would replay it as. */
 const textTurns = (text: string): LlmTurn[] => [{ role: 'assistant', content: [{ type: 'text', text }] }]
 
+/**
+ * The turns of a fixture as the Simulator can render them, whatever a hand edit left there: a turn that is not an
+ * object is dropped, a turn whose `content` is a string becomes one text block, a block of a kind the port does not
+ * name is dropped, and every text a block shows is a string. Replay itself reads the fixture as it is.
+ */
+function wellFormedTurns(turns: unknown): LlmTurn[] {
+    if (!Array.isArray(turns)) return []
+    const shown = (value: unknown) => (typeof value === 'string' ? value : (JSON.stringify(value) ?? ''))
+    return turns.flatMap((turn): LlmTurn[] => {
+        if (typeof turn !== 'object' || turn === null) return []
+        const { role, content } = turn as { role?: unknown; content?: unknown }
+        const blocks: unknown[] =
+            typeof content === 'string' ? [{ type: 'text', text: content }] : Array.isArray(content) ? content : []
+        return [
+            {
+                role: role === 'user' ? 'user' : 'assistant',
+                content: blocks.flatMap((block): LlmTurn['content'] => {
+                    if (typeof block !== 'object' || block === null) return []
+                    const b = block as Record<string, unknown>
+                    if (b['type'] === 'text') return [{ type: 'text', text: shown(b['text']) }]
+                    if (b['type'] === 'tool_use') {
+                        return [{ type: 'tool_use', id: shown(b['id']), name: shown(b['name']), input: b['input'] }]
+                    }
+                    if (b['type'] === 'tool_result') {
+                        return [{ type: 'tool_result', toolUseId: shown(b['toolUseId']), content: shown(b['content']) }]
+                    }
+                    return []
+                }),
+            },
+        ]
+    })
+}
+
 function textOf(turn: LlmTurn): string {
     return turn.content
         .filter((b): b is Extract<typeof b, { type: 'text' }> => b.type === 'text')
@@ -308,24 +355,35 @@ export function createFakeLlm(options: FakeLlmOptions = {}): LlmPort {
             found = find()
         } catch (error) {
             if (caught) {
+                const file = shownFixturePath(request.purpose, fixturesDir)
                 const message = error instanceof Error ? error.message : String(error)
-                await recordAnswer(caught, { file: shownFixturePath(request.purpose, fixturesDir), error: message })
+                // The Simulator shows the file as it shows every other, relative to the app, never the server's own path.
+                const shown =
+                    file === null ? message : message.split(fixturePath(request.purpose, fixturesDir)).join(file)
+                await recordAnswer(caught, { file, error: shown })
             }
             throw error
         }
         // The lookup has read the file, so its purpose is a valid one and its path is known.
-        if (caught)
+        if (caught) {
+            const described = describe(found)
             await recordAnswer(caught, {
                 file: shownPath(fixturePath(request.purpose, fixturesDir)),
-                ...describe(found),
+                ...described,
+                // A hand-edited fixture may hold what replay never reads (an entry with no name, a failure that is no
+                // reason, turns it cannot run); the Simulator renders only well-formed ones.
+                entry: typeof described.entry === 'string' ? described.entry : '',
+                failure: typeof described.failure === 'string' ? described.failure : null,
+                turns: wellFormedTurns(described.turns),
             })
+        }
         return found
     }
     const single = (answer: Answer) => ({
         entry: answer.entry,
         match: answer.match,
         failure: answer.failure ?? null,
-        turns: textTurns(answer.text),
+        turns: answer.turns,
     })
     return {
         async complete(request) {
@@ -369,7 +427,8 @@ export function createFakeLlm(options: FakeLlmOptions = {}): LlmPort {
                     entry: found.entry,
                     match: found.match,
                     failure: found.failure ?? null,
-                    turns: found.conversation,
+                    // The turns replay drives: no more than `maxTurns`, as the loop below.
+                    turns: found.conversation.slice(0, request.maxTurns ?? 6),
                 }),
             )
             const turns: LlmTurn[] = []
@@ -495,8 +554,14 @@ export interface LlmFixtureSummary {
  */
 export function listLlmFixtures(fixturesDir?: string): LlmFixtureSummary[] {
     const dir = path.join(fixturesRoot(fixturesDir), 'llm')
-    if (!existsSync(dir)) return []
-    return readdirSync(dir)
+    let files: string[]
+    try {
+        files = readdirSync(dir)
+    } catch {
+        // No fixture directory (or something else by its name): nothing to replay from.
+        return []
+    }
+    return files
         .filter((f) => f.endsWith('.json') && PURPOSE_PATTERN.test(f.slice(0, -'.json'.length)))
         .sort()
         .map((f): LlmFixtureSummary => {
@@ -510,13 +575,18 @@ export function listLlmFixtures(fixturesDir?: string): LlmFixtureSummary[] {
             }
             const entries = (parsed as Partial<LlmFixtureFile> | null)?.entries
             if (!Array.isArray(entries)) return { purpose, file, entries: [], error: 'no entries list' }
-            return {
-                purpose,
-                file,
-                entries: entries
-                    .filter((e): e is LlmFixtureEntry => typeof e === 'object' && e !== null)
-                    .map(summarizeEntry),
-                error: null,
+            try {
+                return {
+                    purpose,
+                    file,
+                    entries: entries
+                        .filter((e): e is LlmFixtureEntry => typeof e === 'object' && e !== null)
+                        .map(summarizeEntry),
+                    error: null,
+                }
+            } catch (error) {
+                // One odd entry costs its file, never the listing.
+                return { purpose, file, entries: [], error: error instanceof Error ? error.message : String(error) }
             }
         })
 }
@@ -524,18 +594,20 @@ export function listLlmFixtures(fixturesDir?: string): LlmFixtureSummary[] {
 function summarizeEntry(entry: LlmFixtureEntry): LlmFixtureEntrySummary {
     // A hand-edited file may leave out what replay does not read, so nothing here assumes a field is there.
     const messages = Array.isArray(entry.request?.messages) ? entry.request.messages : []
-    const question = [...messages].reverse().find((m) => m.role === 'user')?.content ?? null
-    const turns = entry.conversation?.length
-        ? entry.conversation
-        : typeof entry.response === 'string'
-          ? textTurns(entry.response)
-          : []
+    const question = [...messages].reverse().find((m) => m?.role === 'user')?.content ?? null
+    const turns = wellFormedTurns(
+        Array.isArray(entry.conversation) && entry.conversation.length > 0
+            ? entry.conversation
+            : typeof entry.response === 'string'
+              ? textTurns(entry.response)
+              : [],
+    )
     return {
         name: typeof entry.name === 'string' ? entry.name : '',
         note: typeof entry.note === 'string' ? entry.note : null,
         match: entry.request ? 'request' : 'default',
         question: typeof question === 'string' ? question : null,
         turns,
-        failure: entry.failure?.reason ?? null,
+        failure: typeof entry.failure?.reason === 'string' ? entry.failure.reason : null,
     }
 }

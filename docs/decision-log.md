@@ -17467,6 +17467,13 @@ and the re-record command, and proposed pairing it with an `llm` port surface fo
 - **The re-record command is the app's script or nothing.** The starter ships no `llm:record` (adopting-reference,
   root scripts), so the tab names `pnpm llm:record` only where the app's `package.json` has it, and otherwise says the
   showcase's recorder can be copied.
+- **Served on a hosted demo too.** There the `llm` route shows anyone the last 20 prompts, other visitors' questions
+  included, as the Mail tab and the audit trail already show the shared world's mail and actions: a hosted demo is one
+  world everyone drives, with seed data only. The recorded error names the fixture file relative to the app, never the
+  server's own path.
+- **A hand-edited fixture never breaks the panel.** The answer and the listing carry only well-formed turns (a string
+  `content` becomes a text block, anything else unknown is dropped), one odd entry costs only its own file's listing,
+  and a failed second write is swallowed: what answered is for the Simulator, never part of the call.
 - **No static demo twin** (the issue's other option). Its assistant replays the fixtures the app imports into its own
   bundle (`@sssb/kit/demo-static/assistant-replay`): there is no catch store or fixture directory to read, and no
   command to run from a browser. `docs/development-approach.md` says so.

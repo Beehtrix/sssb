@@ -123,6 +123,71 @@ describe('what answered a caught request', () => {
         expect(invalid!.answer).toEqual({ file: null, error: 'invalid llm purpose: Not A Purpose' })
     })
 
+    test('a hand-edited entry the replay cannot run is recorded as the Simulator can render it', async () => {
+        writeFixture('fixture-torn', {
+            purpose: 'fixture-torn',
+            entries: [
+                {
+                    name: 'string-content',
+                    request: { messages: [user('Torn?')], tools: [lookupDepot] },
+                    response: null,
+                    conversation: [{ role: 'assistant', content: 'The annex is open.' }, 5],
+                },
+                { name: 'object-response', request: { messages: [user('Object?')] }, response: { not: 'text' } },
+                { name: 'fails-silently', request: null, response: null, failure: { reason: 'overloaded' } },
+            ],
+        })
+        const { createFakeLlm, listCaughtLlmRequests } = await import('./llm')
+        const llm = createFakeLlm({ fixturesDir: fixtures })
+        // Replay reads the fixture as it is, and fails as it always has.
+        await expect(
+            llm.runToolLoop({
+                purpose: 'fixture-torn',
+                messages: [user('Torn?')],
+                tools: [lookupDepot],
+                execute: async () => '',
+            }),
+        ).rejects.toThrow()
+        await llm.complete({ purpose: 'fixture-torn', messages: [user('Object?')] })
+        await expect(llm.complete({ purpose: 'fixture-torn', messages: [user('other')] })).rejects.toMatchObject({
+            name: 'LlmUnavailableError',
+        })
+        const [torn, object, silent] = listCaughtLlmRequests()
+        expect(torn!.answer).toMatchObject({
+            entry: 'string-content',
+            turns: [{ role: 'assistant', content: [{ type: 'text', text: 'The annex is open.' }] }],
+        })
+        expect(object!.answer).toMatchObject({
+            turns: [{ role: 'assistant', content: [{ type: 'text', text: '{"not":"text"}' }] }],
+        })
+        // A failing default with no answer recorded none, as the fixture list says.
+        expect(silent!.answer).toMatchObject({ entry: 'fails-silently', failure: 'overloaded', turns: [] })
+    })
+
+    test('a tool loop records only the turns maxTurns lets it replay', async () => {
+        const { createFakeLlm, listCaughtLlmRequests } = await import('./llm')
+        const llm = createFakeLlm({ fixturesDir: fixtures })
+        await llm.runToolLoop({
+            purpose: 'fixture-dockets',
+            system: 'steward',
+            messages: [user('Is the annex open?')],
+            tools: [lookupDepot],
+            maxTurns: 1,
+            execute: async () => '{}',
+        })
+        expect(listCaughtLlmRequests()[0]!.answer).toMatchObject({ turns: [depotTurns[0]] })
+    })
+
+    test("an error names the fixture file as the Simulator shows it, never the server's own path", async () => {
+        const { createFakeLlm, listCaughtLlmRequests } = await import('./llm')
+        const llm = createFakeLlm({ fixturesDir: fixtures })
+        await expect(llm.complete({ purpose: 'fixture-never', messages: [user('lost')] })).rejects.toThrow(fixtures)
+        const answer = listCaughtLlmRequests()[0]!.answer as { file: string; error: string }
+        expect(answer.error).toContain(answer.file)
+        // Relative to the working directory, which a scratch directory's path still ends like: look past the shown path.
+        expect(answer.error.split(answer.file).join('')).not.toContain(path.join(fixtures, 'llm'))
+    })
+
     test('listRecentLlmRequests reads the newest, newest first, up to its limit', async () => {
         const { createFakeLlm, listRecentLlmRequests } = await import('./llm')
         const llm = createFakeLlm({ fixturesDir: fixtures })
@@ -175,6 +240,24 @@ describe('listLlmFixtures', () => {
             { name: '', note: null, match: 'request', question: null, turns: [], failure: null },
         ])
         expect(listed[2]).toMatchObject({ entries: [], error: expect.any(String) })
+    })
+
+    test('an entry whose messages are not messages costs only its own file', async () => {
+        const dir = makeTestTmpDir('fake-llm-answers-odd-')
+        mkdirSync(path.join(dir, 'llm'))
+        writeFileSync(
+            path.join(dir, 'llm', 'fixture-odd.json'),
+            JSON.stringify({ entries: [{ name: 'nulls', request: { messages: [null] }, response: 'x' }] }),
+        )
+        const { listLlmFixtures } = await import('./llm')
+        expect(listLlmFixtures(dir)[0]!.entries).toMatchObject([{ name: 'nulls', question: null }])
+    })
+
+    test('is empty where fixtures/llm is a file, not a directory', async () => {
+        const dir = makeTestTmpDir('fake-llm-answers-file-')
+        writeFileSync(path.join(dir, 'llm'), '')
+        const { listLlmFixtures } = await import('./llm')
+        expect(listLlmFixtures(dir)).toEqual([])
     })
 
     test('is empty where there is no fixture directory', async () => {

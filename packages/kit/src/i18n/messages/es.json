@@ -452,6 +452,7 @@
         "llmCallsEmpty": "Todavía no hay llamadas al modelo.",
         "llmCallKind": "{kind, select, complete {completa} stream {en streaming} other {bucle de herramientas}}",
         "llmAnswerPending": "Buscando su fixture…",
+        "llmAnswerUnknown": "No consta qué respondió a esta llamada.",
         "llmNoAnswer": "Ningún fixture respondió a esta llamada.",
         "llmAnsweredByRequest": "Respondió <code>{entry}</code>, que coincidió con su petición grabada, en <code>{file}</code>.",
         "llmAnsweredByDefault": "Respondió <code>{entry}</code>, la entrada por defecto, en <code>{file}</code>: ninguna entrada coincidió con la petición.",
