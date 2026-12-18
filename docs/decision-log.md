@@ -17121,6 +17121,7 @@ could name different days.
   the app's copy the reader is safeinsights/sssb#826.
 - **Changeset:** Kind and Action `none`, a `patch`: no adopter has to do anything, and the two payload fields' new shape
   is named in it for an app that reads them.
+
 ## The whole-branch review of `int-p2-security` (2026-12-17, `fix/p2-security-branch-review`)
 
 Four reviewers read the whole branch against `main` (data and security, auth and UI, infra and tooling on Fable; the
