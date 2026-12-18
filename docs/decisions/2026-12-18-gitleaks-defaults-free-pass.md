@@ -42,4 +42,10 @@ history without the list: no finding, about 11% longer. The maintainer chose to 
   from the `@sssb/tools` it fetches, so it takes the pass with the release that ships it, and the vendored rules move
   with that release. A workspace that pins a newer gitleaks than its `@sssb/tools` was built for scans with the older
   rules in this pass, and with its own binary's in the first.
+- **The file is named `defaults.gitleaks.toml`**, so the first scan skips it by gitleaks' own pattern (`gitleaks\.toml`),
+  and the second pass skips it by its exact path where it is committed, which is SSSB's own checkout alone. Some rules'
+  patterns are matched by the rules themselves: `aws-amazon-bedrock-api-key-short-lived` is a fixed key prefix, so its
+  regex line is a finding. Allowlisting that value would allowlist every real short-lived Bedrock key, since the rule
+  reports exactly the prefix. SSSB's CI holds the file byte for byte to what the pinned binary embeds (`--check`), so it
+  can hold nothing else. In a workspace it sits under `node_modules/`, never committed.
 - `@sssb/tools` now ships one data file more; `toolsShippedFileProblems` names it.
