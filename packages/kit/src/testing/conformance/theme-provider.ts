@@ -57,7 +57,7 @@ export const themeProvider: CheckImpl = {
             expect(
                 modulesMatching(appDir, /from\s*['"]@sssb\/kit\/components\/theme-provider['"]/),
                 "no module of the app's src imports '@sssb/kit/components/theme-provider': render its ThemeProvider " +
-                    'where the locale layout and the static demo render their theme',
+                    'where the locale layout renders its theme',
             ).not.toEqual([])
         },
         "no module of the app's src names Mantine's provider": ({ appDir }) => {
