@@ -1,5 +1,6 @@
 ---
 '@sssb/cdk': minor
+'@sssb/create': minor
 ---
 
 ### A stack deploy no longer puts the server's placeholder back over its live code

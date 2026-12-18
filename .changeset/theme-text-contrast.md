@@ -9,7 +9,9 @@
 **Action.** required
 
 **What changed.** Links, `c="<color>"` text and outline, light and subtle buttons and badges now clear WCAG AA's
-4.5:1 in every theme color, and 7:1 where the reader's system asks for more contrast (`prefers-contrast: more`):
+4.5:1 in every theme color, and 7:1 where the reader's system asks for more contrast (`prefers-contrast: more`), or
+on a background where no text reaches 7:1, the most black or white reaches there (5.46:1 on Mantine's hover for a light
+`dark` control):
 
 - `getTenantTheme` (`@sssb/kit/theme`) derives darker text colors where Mantine's fall short, as plain data on the
   theme (`theme.other.sssbText`). That is green, lime, yellow and orange as text, and light and subtle hover text in
