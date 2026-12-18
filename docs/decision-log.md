@@ -17524,6 +17524,7 @@ and the re-record command, and proposed pairing it with an `llm` port surface fo
 - **No static demo twin** (the issue's other option). Its assistant replays the fixtures the app imports into its own
   bundle (`@sssb/kit/demo-static/assistant-replay`): there is no catch store or fixture directory to read, and no
   command to run from a browser. `docs/development-approach.md` says so.
+
 ## The app guide is a core under a byte budget, with topic files read on demand (2026-12-17, `docs/guide-core-topics`)
 
 safeinsights/sssb#846 and #847. The app guide was 92 KB, about 23k tokens, imported into every session and subagent of
