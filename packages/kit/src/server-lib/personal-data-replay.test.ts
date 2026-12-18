@@ -3339,12 +3339,21 @@ describe("the replay's progress across ticks (safeinsights/sssb#401)", () => {
         let clock = 0
         const pages: string[] = []
         const progressReads: string[] = []
+        let lastQuery = ''
+        const unlockedTargetReads: string[] = []
         const port = watched(restored, (sql) => {
             if (sql.includes('as "k"')) {
                 clock += 1
                 pages.push(sql)
             }
             if (sql.includes('from "personal_data_replay_scans"') && sql.includes('"plan"')) progressReads.push(sql)
+            if (sql.includes('from "personal_data_replay_targets"') && sql.includes('"found_sealed"')) {
+                // The targets are read only with the scan's row locked: right after its locked read.
+                if (!(lastQuery.includes('from "personal_data_replay_scans"') && lastQuery.includes('for update'))) {
+                    unlockedTargetReads.push(sql)
+                }
+            }
+            lastQuery = sql
         })
         const deps = { erasureLog: log, inventory: personalData, auth }
         const positions: number[] = []
@@ -3384,6 +3393,7 @@ describe("the replay's progress across ticks (safeinsights/sssb#401)", () => {
         // is never read beside a scan still marked done).
         expect(progressReads.length).toBeGreaterThan(0)
         expect(progressReads.every((sql) => sql.includes('for update'))).toBe(true)
+        expect(unlockedTargetReads).toEqual([])
     })
 
     it('holds nothing of the person in the clear between ticks', async () => {
@@ -3548,6 +3558,9 @@ describe("the replay's progress across ticks (safeinsights/sssb#401)", () => {
         await sql`CREATE UNIQUE INDEX fixture_repeated_idx ON fixture_repeated (id, version)`.execute(world.db)
         await sql`CREATE TABLE fixture_nullable (id uuid UNIQUE, tenant_id uuid)`.execute(world.db)
         await sql`CREATE TABLE fixture_unique (id uuid NOT NULL UNIQUE, tenant_id uuid)`.execute(world.db)
+        await sql`CREATE TABLE fixture_composite (id uuid, version int, tenant_id uuid, PRIMARY KEY (id, version))`.execute(
+            world.db,
+        )
         await sql`CREATE TABLE fixture_partial (id uuid NOT NULL, tenant_id uuid)`.execute(world.db)
         await sql`CREATE UNIQUE INDEX fixture_partial_idx ON fixture_partial (id) WHERE tenant_id IS NOT NULL`.execute(
             world.db,
@@ -3558,6 +3571,7 @@ describe("the replay's progress across ticks (safeinsights/sssb#401)", () => {
                 'fixture_repeated',
                 'fixture_nullable',
                 'fixture_unique',
+                'fixture_composite',
                 'fixture_partial',
                 'audit_events',
                 'dockets',

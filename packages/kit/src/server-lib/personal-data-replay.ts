@@ -466,7 +466,7 @@ const scanPlans = new WeakMap<DbPort, WeakMap<object, Promise<ScanPlan>>>()
 
 /**
  * The scan's reads, in their fixed order (the framework's person columns, then each inventory entry's `match` columns),
- * and their digest. A table whose `id` is a unique, non-null key (`family.idKeyedTables`: every framework table, and an
+ * and their digest. A table whose `id` is its primary key, alone (`family.idKeyedTables`: every framework table, and an
  * app's that copies the tenant-table pattern) is read by `id`; any other by value (`PersonRead`). Read from the
  * database's catalog once per process, inside a transaction of `tenantId`'s; a schema changed under a running server
  * (an index added) is seen when it restarts, as a deployment does.
