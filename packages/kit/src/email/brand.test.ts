@@ -1,4 +1,4 @@
-import { createTheme, DEFAULT_THEME, virtualColor } from '@mantine/core'
+import { createTheme, DEFAULT_THEME, type MantineColorsTuple, virtualColor } from '@mantine/core'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { expectEmailsThemed } from '../testing/conformance/theme-tokens'
 import { getTenantTheme } from '../theme'
@@ -75,7 +75,44 @@ describe('emailBrandFor', () => {
         expect(emailBrandFor(createTheme({ defaultRadius: '3px' })).radius).toBe('3px')
     })
 
-    it("falls back to Mantine's md for a radius a mail client could not read", () => {
+    it("falls back to Mantine's md for a radius a mail client could not read, and scales the rest as Mantine does", () => {
         expect(emailBrandFor(createTheme({ defaultRadius: 'var(--app-radius)' })).radius).toBe('8px')
+        expect(emailBrandFor(createTheme({ defaultRadius: Number.NaN })).radius).toBe('8px')
+        expect(emailBrandFor(createTheme({ defaultRadius: '1.2.3rem' })).radius).toBe('8px')
+        expect(emailBrandFor(createTheme({ defaultRadius: 'md', scale: 1.5 })).radius).toBe('12px')
+        expect(emailBrandFor(createTheme({ defaultRadius: 10, scale: 0.5 })).radius).toBe('5px')
+        expect(emailBrandFor(createTheme({ defaultRadius: '50%' })).radius).toBe('50%')
+    })
+
+    it('follows a virtual colour that names another', () => {
+        const colors = {
+            inner: virtualColor({ name: 'inner', light: 'orange', dark: 'pink' }),
+            outer: virtualColor({ name: 'outer', light: 'inner', dark: 'pink' }),
+        }
+        expect(emailBrandFor(createTheme({ colors, primaryColor: 'outer', primaryShade: 9 })).fill).toBe(
+            DEFAULT_THEME.colors.orange[9],
+        )
+    })
+
+    it('never draws a fill or a label a mail client could not read', () => {
+        const unreadable = Array.from({ length: 10 }, () => 'oklch(60% 0.2 250)') as unknown as MantineColorsTuple
+        expect(emailBrandFor(createTheme({ colors: { brand: unreadable }, primaryColor: 'brand' }))).toMatchObject({
+            fill: DEFAULT_THEME.colors.indigo[8],
+            text: '#fff',
+        })
+        expect(emailBrandFor(createTheme({ white: 'var(--app-white)' })).text).toBe('#fff')
+        const yellow = { primaryColor: 'yellow', primaryShade: 4 as const, autoContrast: true }
+        expect(emailBrandFor(createTheme({ ...yellow, black: 'var(--app-black)' })).text).toBe('#000')
+    })
+})
+
+describe('emailBrand', () => {
+    it("is made again only when the seam's tokens change", () => {
+        deployment.themeTokens = { primaryColor: 'pink' }
+        const first = emailBrand()
+        expect(emailBrand()).toBe(first)
+        deployment.themeTokens = { primaryColor: 'pink' }
+        expect(emailBrand()).not.toBe(first)
+        expect(emailBrand()).toEqual(first)
     })
 })

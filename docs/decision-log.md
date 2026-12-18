@@ -17467,8 +17467,22 @@ app's `config/theme.ts` never reached email.
   a virtual colour through its light palette), the text (black where `autoContrast` makes a light fill black, as
   Mantine's filled button does, else the theme's white) and the radius as pixels: mail clients do not resolve
   `calc(... var(--mantine-scale))`. A radius it cannot read as a length (an app's own CSS variable) falls back to
-  Mantine's `md`, 8px. The templates call `emailBrand()` themselves rather than taking a prop, so their published
-  props (`@sssb/kit/email/templates/*`) are unchanged and no caller can forget to pass it.
+  Mantine's `md`, 8px; a length is scaled by the theme's `scale`, as Mantine scales it, and a percentage or an `em`
+  length is kept as written. A fill a mail client could not read (an `oklch()` or a CSS variable in the app's own
+  palette) is SSSB's indigo at shade 8 instead, with white text, and an unreadable `white` or `black` is replaced by
+  `#fff` or `#000`, so the label never sits white on a background the client dropped. The templates call
+  `emailBrand()` themselves rather than taking a prop, so their published props (`@sssb/kit/email/templates/*`) are
+  unchanged and no caller can forget to pass it; `emailBrand()` keeps its last result while the seam's `themeTokens`
+  and `themeOverride` are the same objects, since building the theme takes milliseconds and a fan-out sends one email
+  per admin.
+- **Accepted from the review:** the templates, and so `@sssb/kit/server-lib/notify` and `invite`, now load
+  `@sssb/kit/theme` and with it the seed's `tenants` and the identity seam when imported. A unit test of an app's that
+  mocks `@sssb/app-config/seed` without `tenants` and reaches one of them now fails to import; the seam is an app's in
+  every build, and the static demo and the layouts already load both.
+- **Not followed: the theme's own `Button` settings.** An app whose `themeOverride` sets `components.Button.defaultProps`
+  (a colour, a radius) sees them on its pages' buttons and not in the email, which reads the primary colour and the
+  default radius alone. Reading a component's default props would make the email follow one component's settings
+  among many; an app that wants its own email registers `notificationEmailHtml`.
 - **The test runs in every app** as a third test of the `theme-tokens` conformance check: it renders both templates and
   both twins and holds each button to `emailBrandFor(getTenantTheme())`. The kit's own test
   (`packages/kit/src/email/brand.test.ts`) changes the identity seam's `themeTokens` and sees the button change in all

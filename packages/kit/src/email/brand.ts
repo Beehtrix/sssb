@@ -5,7 +5,9 @@ import {
     mergeMantineTheme,
     type MantineThemeOverride,
 } from '@mantine/core'
+import { seamThemeOverride, seamThemeTokens } from '../seam-theme-tokens'
 import { getTenantTheme } from '../theme'
+import { isParsableColour } from '../theme-text'
 
 /**
  * The look of the one button SSSB's invitation and notification emails draw, taken from the deployment's theme
@@ -32,38 +34,70 @@ const REM_PX = 16
 /** Mantine's `md`, for a radius this cannot read as a length (a CSS variable of the app's own). */
 const FALLBACK_RADIUS = '8px'
 
-/** The emails' brand for the deployment's theme: `getTenantTheme()` as a signed-out page renders it. */
+/** SSSB's own button, for a theme whose fill a mail client could not read (a CSS variable, `oklch()`). */
+const FALLBACK_FILL = DEFAULT_THEME.colors.indigo[8]
+
+/** The last brand `emailBrand` made, and the seam values it was made from. */
+let memo: { tokens: unknown; override: unknown; brand: EmailBrand } | undefined
+
+/**
+ * The emails' brand for the deployment's theme: `getTenantTheme()` as a signed-out page renders it. Made once for the
+ * seam's values, which a build fixes: building the theme takes milliseconds, and a fan-out sends one email per person.
+ */
 export function emailBrand(): EmailBrand {
-    return emailBrandFor(getTenantTheme())
+    const [tokens, override] = [seamThemeTokens(), seamThemeOverride()]
+    if (memo === undefined || memo.tokens !== tokens || memo.override !== override) {
+        memo = { tokens, override, brand: emailBrandFor(getTenantTheme()) }
+    }
+    return memo.brand
 }
 
 /**
  * The brand `override` (a theme `getTenantTheme` returns) gives: Mantine's own reading of the primary colour, shade,
- * contrast and default radius, after merging the override over Mantine's defaults, as the app's provider does.
+ * contrast and default radius, after merging the override over Mantine's defaults, as the app's provider does. A fill
+ * a mail client could not read is SSSB's indigo instead, and a text colour it could not read is black or white, as
+ * the fill needs, so the button's label never vanishes into a background the client dropped.
  */
 export function emailBrandFor(override: MantineThemeOverride): EmailBrand {
     const theme = mergeMantineTheme(DEFAULT_THEME, override)
     const shade = typeof theme.primaryShade === 'number' ? theme.primaryShade : theme.primaryShade.light
-    const named = theme.colors[theme.primaryColor]
-    // A virtual colour (`virtualColor`) names a palette per scheme; an email is read in the light one.
-    const palette = named !== undefined && isVirtualColor(named) ? theme.colors[named.light] : named
-    const fill = palette?.[shade] ?? DEFAULT_THEME.colors.indigo[8]
-    const text = theme.autoContrast && isLightColor(fill, theme.luminanceThreshold) ? theme.black : theme.white
+    const themed = lightPalette(theme.colors as Readonly<Record<string, unknown>>, theme.primaryColor)?.[shade]
+    const fill = themed !== undefined && isParsableColour(themed) ? themed : FALLBACK_FILL
+    const light = isLightColor(fill, theme.luminanceThreshold)
+    // Mantine's filled button: black text on a light fill where `autoContrast` is on, else the theme's white.
+    const wanted = theme.autoContrast && light ? theme.black : theme.white
+    const text = fill !== themed ? '#fff' : isParsableColour(wanted) ? wanted : light ? '#000' : '#fff'
     return {
         fill,
         text,
-        radius: radiusPx((theme.radius as Record<string, string>)[String(theme.defaultRadius)] ?? theme.defaultRadius),
+        radius: radiusPx(
+            (theme.radius as Record<string, string>)[String(theme.defaultRadius)] ?? theme.defaultRadius,
+            theme.scale,
+        ),
     }
 }
 
+/** The light scheme's palette `name` gives, through any virtual colours (`virtualColor`) it names, as Mantine reads it. */
+function lightPalette(colors: Readonly<Record<string, unknown>>, name: string): readonly string[] | undefined {
+    let current = colors[name]
+    for (let hops = 0; current !== undefined && isVirtualColor(current as never) && hops < 10; hops += 1) {
+        current = colors[(current as { light: string }).light]
+    }
+    return Array.isArray(current) ? (current as readonly string[]) : undefined
+}
+
 /**
- * A Mantine radius as pixels: a number is pixels already (Mantine converts it to rem), and a string is read as
- * Mantine writes its scale (`calc(0.5rem * var(--mantine-scale))`) or as a plain `rem` or `px` length.
+ * A Mantine radius in a unit a mail client reads: pixels at the theme's `scale` for a number (pixels already, which
+ * Mantine converts to rem), Mantine's own scale (`calc(0.5rem * var(--mantine-scale))`) and a plain `rem` or `px`
+ * length, as Mantine scales each of them; a percentage or an `em` length as written.
  */
-function radiusPx(value: string | number): string {
-    if (typeof value === 'number') return `${value}px`
-    const rem = /^(?:calc\(\s*)?([\d.]+)rem(?:\s*\*\s*var\(--mantine-scale\)\s*\))?$/.exec(value.trim())
-    if (rem) return `${Number(rem[1]) * REM_PX}px`
-    const px = /^([\d.]+)(?:px)?$/.exec(value.trim())
-    return px ? `${Number(px[1])}px` : FALLBACK_RADIUS
+function radiusPx(value: string | number, scale: number): string {
+    const px = (n: number) => (Number.isFinite(n) ? `${Math.round(n * scale * 100) / 100}px` : FALLBACK_RADIUS)
+    if (typeof value === 'number') return px(value)
+    const trimmed = value.trim()
+    const rem = /^(?:calc\(\s*)?(\d+(?:\.\d+)?|\.\d+)rem(?:\s*\*\s*var\(--mantine-scale\)\s*\))?$/.exec(trimmed)
+    if (rem) return px(Number(rem[1]) * REM_PX)
+    const plain = /^(\d+(?:\.\d+)?|\.\d+)(?:px)?$/.exec(trimmed)
+    if (plain) return px(Number(plain[1]))
+    return /^(?:\d+(?:\.\d+)?|\.\d+)(?:%|em)$/.test(trimmed) ? trimmed : FALLBACK_RADIUS
 }
