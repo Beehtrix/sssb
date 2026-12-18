@@ -17847,3 +17847,32 @@ with, while the server's locale layout re-themes on every request.
   changes the painted primary color and default radius, and the first person brings them back. Seen red against the
   previous shell and entry module. `packages/kit/src/demo-static/shell-theme.test.tsx` holds the signed-out and
   pending-factor themes and the props passed through, each seen red without its line.
+
+## A generated workspace's secret scan proves its allowlist: `sssb check-gitleaks` (2026-12-18, `feat/generated-secret-scan-probe`)
+
+safeinsights/sssb#827: SSSB's own `secret-scan` job held `.gitleaks.toml` to a closed shape and probed it with
+gitleaks (`scripts/secret-scan-probe.mjs`, #817), while a generated workspace had only a comment showing the safe
+shape, and nothing against a `.gitleaksignore`.
+
+- **One command for both, in `@sssb/tools`** (`sssb check-gitleaks`), as the issue proposed: the script's logic moved
+  to `packages/tools/src/gitleaks-check.js`, and SSSB's job runs `node packages/tools/bin/sssb.js check-gitleaks` from
+  the source tree. A copy written into each workspace (as `.github/scripts/secret-scan-range.sh` is) would need no
+  install, but would never take a fix from an upgrade; the command does, for the cost of an install in the job. The
+  command and what it loads stay on Node's own modules (a test holds that), so SSSB's job still installs nothing.
+- **The near-miss half ships too** (the issue's open question). Its cases leave the code for a data file beside the
+  config, `.gitleaks-probe.json`, each a file, a rule, the value and a line with `{value}` in it. The shape check alone
+  cannot prove that gitleaks reports anything; deriving a case's line from its rule would guess at each default rule's
+  context (`generic-api-key` needs a keyword before the value), and a guessed line that gitleaks does not flag fails
+  for no fault of the config. A case's `file` must be a relative path with no `..`, since the check writes it under its
+  scratch directory.
+- **A canary every run**: a Stripe-shaped value made up for the run, which the default `stripe-access-token` rule must
+  report. A generated workspace starts with no entries, so without it the gitleaks half would check nothing and its
+  control nothing; with it, a scan that reports nothing, `disabledRules`, or a config that skips everything fails even
+  with no cases. The control now also requires the canary to go unreported under an entry that skips every file.
+- **`--no-scan`** checks the shapes and the ignore file alone, for a machine with no gitleaks: pack and consume's
+  `generated` shape runs the packed command that way on the generated config, and on a copy widened with `paths`
+  outside the workspace, which must fail. Fetching gitleaks there would make the shape need the network; the gitleaks
+  half runs in SSSB's own `secret-scan` job, with the same code.
+- **The generated job installs** (`pnpm/action-setup`, `setup-node`, `pnpm install --frozen-lockfile`) after the scan,
+  then runs `pnpm exec sssb check-gitleaks ./gitleaks`. The scan step stays first and unchanged, so the history is
+  read before any dependency's install script runs.

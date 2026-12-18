@@ -18,6 +18,7 @@ import { parse as parseYaml } from 'yaml'
 import { CreateError } from '../../packages/create/src/args.js'
 import { FIRST_APP_PORT, firstAppSlot, generate } from '../../packages/create/src/generate.js'
 import { buildTemplate, filesUnder, fromStored, ROOT_FILES } from '../../packages/create/src/template.js'
+import { run as checkGitleaks } from '../../packages/tools/src/commands/check-gitleaks.js'
 import { verifyGateProblems } from '../../scripts/pack-and-consume/checks.mjs'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
@@ -404,6 +405,46 @@ describe('@sssb/create: the generated workspace', () => {
         expect(tail(generated?.run)[0]).toBe('range=$(bash .github/scripts/secret-scan-range.sh)')
         expect(read(ws, '.github/scripts/secret-scan-range.sh')).toBe(
             readFileSync(path.join(REPO, '.github/scripts/secret-scan-range.sh'), 'utf8'),
+        )
+    })
+
+    // "No leaks found" cannot tell a narrow allowlist from a hole (safeinsights/sssb#827): the job runs SSSB's allowlist
+    // check after the scan, with the binary it checked, as SSSB's own job does; the generated config passes it, and
+    // the shapes that widen what gitleaks skips fail it.
+    it('runs sssb check-gitleaks after the scan, and the generated config passes it while a widened one fails', async () => {
+        const workflow = parseYaml(read(ws, '.github/workflows/checks.yml')) as {
+            jobs: Record<string, { steps: { name?: string; run?: string; uses?: string }[] }>
+        }
+        const steps = workflow.jobs['secret-scan'].steps
+        const at = (test: (step: (typeof steps)[number]) => boolean) => steps.findIndex(test)
+        const scan = at((s) => s.run?.includes('./gitleaks git') ?? false)
+        const install = at((s) => s.run?.trim() === 'pnpm install --frozen-lockfile')
+        const check = at((s) => s.run?.trim() === 'pnpm exec sssb check-gitleaks ./gitleaks')
+        expect(scan).toBeGreaterThanOrEqual(0)
+        expect(install).toBeGreaterThan(scan)
+        expect(check).toBeGreaterThan(install)
+        expect(at((s) => s.uses?.startsWith('pnpm/action-setup@') ?? false)).toBeLessThan(install)
+        expect(at((s) => s.uses?.startsWith('actions/setup-node@') ?? false)).toBeLessThan(install)
+
+        const quiet = (lines: string[]) => ({ log: (line: string) => lines.push(line) })
+        const lines: string[] = []
+        expect(await checkGitleaks(['--no-scan', '--root', ws], quiet(lines))).toBe(0)
+        const config = read(ws, '.gitleaks.toml')
+        const widened = {
+            paths: `${config}\n[[allowlists]]\ndescription = "x"\npaths = ['''src/.*''']\n`,
+            rules: `${config}\n[[rules]]\nid = "stripe-access-token"\nregex = '''nevermatches'''\n`,
+        }
+        for (const [name, text] of Object.entries(widened)) {
+            const root = makeTestTmpDir('create-gitleaks-')
+            writeFileSync(path.join(root, '.gitleaks.toml'), text)
+            expect(await checkGitleaks(['--no-scan', '--root', root], quiet(lines)), name).toBe(1)
+        }
+        const root = makeTestTmpDir('create-gitleaks-')
+        writeFileSync(path.join(root, '.gitleaks.toml'), config)
+        writeFileSync(path.join(root, '.gitleaksignore'), 'abc:src/x.ts:generic-api-key:1\n')
+        expect(await checkGitleaks(['--no-scan', '--root', root], quiet(lines))).toBe(1)
+        expect(lines.join('\n')).toMatch(
+            /`paths` is not allowed[\s\S]*not `\[\[rules\]\]`[\s\S]*\.gitleaksignore: not allowed/,
         )
     })
 

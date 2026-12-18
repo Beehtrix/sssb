@@ -152,7 +152,11 @@ ends as the signal asked.
   alone): worth it once the unit tests are your pull requests' longest job. Its `coverage` input (true unless you set
   it) set to false runs `test:unit` rather than `test:coverage`. `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
   `secret-scan` runs gitleaks with your `.gitleaks.toml` over a pull request's own commits, and over a push to `main`'s whole
-  history, never every branch (`.github/scripts/secret-scan-range.sh` picks the range).
+  history, never every branch (`.github/scripts/secret-scan-range.sh` picks the range), then
+  `pnpm exec sssb check-gitleaks`, which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
+  one value and one rule, fails a `.gitleaksignore`, and proves each entry with gitleaks: the value is skipped and a
+  near-miss of it is reported. Each entry's value and rule needs a case in `.gitleaks-probe.json` (the generated
+  `.gitleaks.toml`'s comment shows one); a workspace with no entries needs no file.
 - **The owner files**, from `--repo` and `--owner`: `CODEOWNERS`, `SECURITY.md` (your own short policy, which
   points at SSSB only for a root cause in a shape SSSB gave the app), `CODE_OF_CONDUCT.md`, and under
   `.github/ISSUE_TEMPLATE/` a two-field bug form and a `config.yml` linking the security advisory form.

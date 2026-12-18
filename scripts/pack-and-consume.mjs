@@ -12,7 +12,8 @@
 //   generated  (shape 2) the generator's output and NOTHING else: not one file of it is edited (the run fails if one
 //              changed), and the workspace's OWN gates run: `pnpm verify`, the unit tests and `pnpm test:contract` (on
 //              embedded Postgres) held to the conformance suite, the reusable workflow's `sssb ci lint-typecheck-unit`
-//              and `sssb ci synth`, `pnpm knip` and `pnpm jscpd` (the workspace's own CI job), then that the workflow's
+//              and `sssb ci synth`, `pnpm knip` and `pnpm jscpd` (the workspace's own CI job), `sssb check-gitleaks
+//              --no-scan` (its secret-scan job's check, without the binary), then that the workflow's
 //              pin, the plugin marketplace's in `.claude/settings.json` and the packed kit's release stamp are one
 //              commit, which holds the plugin, and that `sssb doctor` says they match. Then it runs `sssb remove-items --drop-migrations` on the app (after the untouched
 //              check, which it would trip, and before the partial installs) and the gates again over what is left. CI's `adoption-probe`
@@ -1817,6 +1818,32 @@ function synthGenerated() {
     run('pnpm', ['exec', 'sssb', 'ci', 'synth', '--filter', /** @type {string} */ (selector)], { cwd: GEN })
 }
 
+/**
+ * The generated `secret-scan` job's allowlist check, `sssb check-gitleaks` from the PACKED @sssb/tools (safeinsights/sssb#827),
+ * with `--no-scan`: CI's job has the gitleaks binary, this run does not, and SSSB's own `secret-scan` job runs the same
+ * code with it. The generated config must pass; a copy widened with a `paths` entry, outside the workspace, must fail.
+ */
+function gitleaksGenerated() {
+    run('pnpm', ['exec', 'sssb', 'check-gitleaks', '--no-scan'], { cwd: GEN })
+    const widened = path.join(BASE, 'gitleaks-widened')
+    rmSync(widened, { recursive: true, force: true })
+    mkdirSync(widened, { recursive: true })
+    const config = readFileSync(path.join(GEN, '.gitleaks.toml'), 'utf8')
+    writeFileSync(
+        path.join(widened, '.gitleaks.toml'),
+        `${config}\n[[allowlists]]\ndescription = "every file under src"\npaths = ['''src/.*''']\n`,
+    )
+    const result = run('pnpm', ['exec', 'sssb', 'check-gitleaks', '--no-scan', '--root', widened], {
+        cwd: GEN,
+        capture: true,
+        allowFailure: true,
+    })
+    if (result.status !== 1 || !result.stdout.includes('`paths` is not allowed')) {
+        fail(`sssb check-gitleaks passed a .gitleaks.toml with a paths entry (exit ${result.status}): ${result.stdout}`)
+    }
+    console.log('sssb check-gitleaks passes the generated .gitleaks.toml and fails one with a paths entry')
+}
+
 /** `pnpm test:contract` on an embedded Postgres, held to every contract test the PACKED registry names. */
 function contractGenerated() {
     const count = heldRun('test:contract', 'contract', 'tests/contract/rls-contract.test.ts')
@@ -2206,6 +2233,7 @@ if (RUN_GENERATED) {
     step('generated: sssb ci synth (the reusable workflow’s job, offline)', synthGenerated)
     step('generated: pnpm knip (the workspace’s own job)', () => run('pnpm', ['knip'], { cwd: GEN }))
     step('generated: pnpm jscpd (the workspace’s own job)', () => run('pnpm', ['jscpd'], { cwd: GEN }))
+    step('generated: sssb check-gitleaks --no-scan (the workspace’s secret-scan job, without gitleaks)', gitleaksGenerated)
     step('generated: the workflow and plugin pins are the kit’s release commit, and the plugin is there', pinsGenerated)
     step('generated: every file the generator wrote is unchanged', generatedUntouched)
     step(

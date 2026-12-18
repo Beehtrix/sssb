@@ -31,7 +31,8 @@ import {
     runProbe,
 } from '../gitleaks-check.js'
 
-const USAGE = 'usage: sssb check-gitleaks <gitleaks binary> [--root <dir>], or sssb check-gitleaks --no-scan [--root <dir>]'
+const USAGE =
+    'usage: sssb check-gitleaks <gitleaks binary> [--root <dir>], or sssb check-gitleaks --no-scan [--root <dir>]'
 
 /**
  * @param {string[]} args
@@ -67,7 +68,9 @@ export async function run(args, io = {}) {
     for (const problem of shape) log(`check-gitleaks: ${problem}`)
     if (gitleaks === undefined) {
         if (shape.length > 0) return 1
-        log(`check-gitleaks: ${CONFIG_FILE}, ${CASES_FILE} and the root pass the shape checks (--no-scan: gitleaks not run)`)
+        log(
+            `check-gitleaks: ${CONFIG_FILE}, ${CASES_FILE} and the root pass the shape checks (--no-scan: gitleaks not run)`,
+        )
         return 0
     }
 
@@ -75,7 +78,13 @@ export async function run(args, io = {}) {
     try {
         const canary = canaryCase()
         const problems = [
-            ...runProbe({ gitleaks, config: configPath, workDir: path.join(workDir, 'probe'), cases: read.cases, canary }),
+            ...runProbe({
+                gitleaks,
+                config: configPath,
+                workDir: path.join(workDir, 'probe'),
+                cases: read.cases,
+                canary,
+            }),
             ...controlProblems({ gitleaks, text, workDir, cases: read.cases, canary }),
         ]
         for (const problem of problems) log(`check-gitleaks: ${problem}`)

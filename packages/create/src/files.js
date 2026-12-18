@@ -356,6 +356,14 @@ export const GITLEAKS = `# gitleaks' default rules (the secret-scan job in .gith
 #
 # Never \`paths\`: under gitleaks 8.30.1 an entry with \`paths\` skips every finding in those files, whatever its
 # \`regexes\` say, with \`condition = "AND"\` or without it.
+#
+# The secret-scan job then runs \`pnpm exec sssb check-gitleaks\`, which fails this file unless it holds \`[extend]\`
+# and entries of exactly that shape, fails a .gitleaksignore, and proves each entry with gitleaks: the value is not
+# reported, and a near-miss of it is. Each pair of a rule and a value needs a case in .gitleaks-probe.json: the file
+# the value was flagged in, and a line like the one flagged, with {value} where it stands:
+#
+#   { "cases": [{ "file": "src/x.test.ts", "rule": "generic-api-key", "allowed": "the-whole-flagged-value",
+#                 "line": "const token = '{value}'" }] }
 [extend]
 useDefault = true
 `
@@ -532,6 +540,16 @@ jobs:
                   tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
                   range=$(bash .github/scripts/secret-scan-range.sh)
                   ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="\${range:?}"
+            # "No leaks found" cannot tell a narrow allowlist from a hole: this fails a .gitleaks.toml entry not shaped to
+            # skip exactly one value, a .gitleaksignore, and an entry whose near-miss gitleaks does not report.
+            - uses: ${c.meta.actions['pnpm/action-setup']}
+            - uses: ${c.meta.actions['actions/setup-node']}
+              with:
+                  node-version-file: .nvmrc
+                  cache: pnpm
+            - run: pnpm install --frozen-lockfile
+            - name: gitleaks allowlist check
+              run: pnpm exec sssb check-gitleaks ./gitleaks
 `
 }
 

@@ -118,7 +118,8 @@ export function readCases(text, name = CASES_FILE) {
         return { cases: [], problems: [`${name}: not JSON: ${/** @type {Error} */ (error).message}`] }
     }
     const list = isRecord(json) && Object.keys(json).join() === 'cases' ? json.cases : undefined
-    if (!Array.isArray(list)) return { cases: [], problems: [`${name}: must be an object holding only \`cases\`, a list`] }
+    if (!Array.isArray(list))
+        return { cases: [], problems: [`${name}: must be an object holding only \`cases\`, a list`] }
     /** @type {ProbeCase[]} */
     const cases = []
     const problems = []
@@ -216,7 +217,8 @@ export function readConfig(text, name = CONFIG_FILE) {
         const match = /^([A-Za-z]+)\s*=\s*(.*)$/.exec(line)
         const value = match ? parseValue(/** @type {string} */ (match[2])) : undefined
         if (!match || value === undefined) problems.push(`${where}: not understood here, so not allowed: ${line}`)
-        else if (entry.keys.has(/** @type {string} */ (match[1]))) problems.push(`${where}: \`${match[1]}\` twice in one entry`)
+        else if (entry.keys.has(/** @type {string} */ (match[1])))
+            problems.push(`${where}: \`${match[1]}\` twice in one entry`)
         else entry.keys.set(/** @type {string} */ (match[1]), value)
     }
     if (!extendSeen) problems.push(`${name}: no \`[extend]\` with \`useDefault = true\``)
@@ -418,7 +420,8 @@ export function runProbe({ gitleaks, config, workDir, cases, canary }) {
         file: canary.file,
         line: plant(canary, canary.allowed),
     })
-    if (!planted.some((f) => f.rule === canary.rule && f.secret === canary.allowed)) problems.push(canaryProblem(canary))
+    // The file holds the canary's line alone, so a finding by its rule is the canary.
+    if (!planted.some((f) => f.rule === canary.rule)) problems.push(canaryProblem(canary))
     for (const [index, c] of cases.entries()) {
         const dir = path.join(workDir, `case-${index}`)
         const exact = scan({ gitleaks, config, dir, file: c.file, line: plant(c, c.allowed) })

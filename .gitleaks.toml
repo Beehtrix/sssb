@@ -8,9 +8,9 @@
 # history, which gitleaks scans commit by commit; some were committed under `packages/keel/`, the framework's path
 # before the SSSB rename, which no longer matters once nothing names a path.
 #
-# `scripts/secret-scan-probe.mjs`, which CI's `secret-scan` job runs, plants a near-miss of each value in the file it
-# came from and fails unless gitleaks flags it; `tests/tooling/gitleaks-allowlist.test.ts` holds every entry to this
-# shape and to a probe case. An entry added here needs one there.
+# `sssb check-gitleaks` (`packages/tools/src/gitleaks-check.js`), which CI's `secret-scan` job runs, holds this file to
+# that shape and plants a near-miss of each value in the file it came from, failing unless gitleaks flags it. Each pair
+# of a rule and a value needs a case in `.gitleaks-probe.json`: an entry added here needs one there.
 [extend]
 useDefault = true
 
