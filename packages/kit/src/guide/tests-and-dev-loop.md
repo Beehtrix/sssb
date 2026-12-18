@@ -8,7 +8,12 @@ Read this before writing tests, running the app in development, ticking schedule
   contract runner on real Postgres). Leave a check out only by a named opt-out with its reason,
   `optOut: { '<check id>': '<why>' }`. `sssb doctor` fails when the Vitest config does not run them. The suite's
   `appDir` is the app's own directory: it refuses, while the file is collected, one that is not the package the suite
-  file sits in.
+  file sits in. Where a check times out on a slow or loaded machine, raise the suite's `timeoutMs` (the least time each
+  check gets, in milliseconds) rather than opting the check out.
+- A spec that opens a menu or presses a control right after a navigation presses again until it responds: before React
+  hydrates the page, a press reaches no handler, and `next dev` compiles a page on its first visit. The generated
+  app's `openUserMenu` (`tests/page-frame.ts`) is the pattern: `expect(async () => { … }).toPass()`, never one press
+  and a long wait.
 - A test that needs a scratch directory calls `makeTestTmpDir()` or `makeTestTmpDirAsync()` from
   `@sssb/tools/testing/tmp-dir`, never `mkdtemp` directly. A script that runs Vitest as a gate goes through
   `sssb check-tmpdir-leak`.
