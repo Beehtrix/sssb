@@ -14,10 +14,12 @@ const h = vi.hoisted(() => ({
     privateMetadata: {} as Record<string, unknown>,
     sessionCreatedAt: 0,
     writes: [] as unknown[],
+    banned: false,
+    sessionReads: 0,
 }))
 
 const account = () => ({
-    banned: false,
+    banned: h.banned,
     fullName: 'Ada Lane',
     primaryEmailAddress: { emailAddress: 'ada@example.test', verification: { status: 'verified' } },
     emailAddresses: [],
@@ -53,11 +55,10 @@ vi.mock('@clerk/nextjs/server', () => ({
             },
         },
         sessions: {
-            getSession: async (sessionId: string) => ({
-                id: sessionId,
-                userId: 'user_1',
-                createdAt: h.sessionCreatedAt,
-            }),
+            getSession: async (sessionId: string) => {
+                h.sessionReads++
+                return { id: sessionId, userId: 'user_1', createdAt: h.sessionCreatedAt }
+            },
         },
     }),
 }))
@@ -70,6 +71,8 @@ beforeEach(() => {
     h.privateMetadata = {}
     h.sessionCreatedAt = 0
     h.writes = []
+    h.banned = false
+    h.sessionReads = 0
     vi.stubEnv('CLERK_SECRET_KEY', 'sk_test_1')
     vi.stubEnv('NEXT_PUBLIC_CLERK_KEYLESS_DISABLED', '1')
 })
@@ -145,7 +148,7 @@ describe('the Clerk adapter says which second factors the account has', () => {
     })
 })
 
-describe('the Clerk adapter says whether this session began before the authenticator app (safeinsights/sssb#806)', () => {
+describe('the Clerk adapter says whether this session began before a second factor on the account (safeinsights/sssb#806)', () => {
     async function predates() {
         const { realAuth, clerkIdentitySource } = await import('./auth')
         return {
@@ -187,6 +190,14 @@ describe('the Clerk adapter says whether this session began before the authentic
         h.sessionCreatedAt = 2_000
         expect(await predates()).toEqual(both(false))
         expect(h.writes).toEqual([])
+    })
+
+    it('reads and writes nothing for a banned account, which is no one', async () => {
+        h.banned = true
+        h.totpEnabled = true
+        expect(await predates()).toEqual(both(undefined))
+        expect(h.writes).toEqual([])
+        expect(h.sessionReads).toBe(0)
     })
 
     it('clears the record once every factor is gone', async () => {

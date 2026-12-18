@@ -162,6 +162,19 @@ describe('a session older than a second factor (safeinsights/sssb#806)', () => {
         expect(warnings.join('\n')).toMatch(/could not record sssbSecondFactorsSeen for user_1 \(Clerk is down\)/)
     })
 
+    it('a factor added beside a record it cannot update is refused, as Clerk fails and through the back-off', async () => {
+        const { d, tick } = deps({ sess_1: { userId: 'user_1', createdAt: NOW - 30 * MINUTE } })
+        const write = vi.fn(async () => Promise.reject(new Error('Clerk is down')))
+        const failing = { ...d, writeSeen: write }
+        const victim = { at: NOW - 60 * MINUTE, factors: ['phone:idn_victim'] }
+        const both = account(['phone:idn_thief', 'phone:idn_victim'], victim)
+        // The session began after the recorded moment, so only the unrecorded addition refuses it.
+        expect(await sessionPredatesSecondFactor(both, 'sess_1', failing)).toBe(true)
+        tick(MINUTE / 2)
+        expect(await sessionPredatesSecondFactor(both, 'sess_1', failing)).toBe(true)
+        expect(write).toHaveBeenCalledTimes(1)
+    })
+
     it('a removal it cannot record still compares against the moment, which covers what is left', async () => {
         const { d } = deps({ sess_1: { userId: 'user_1', createdAt: NOW } })
         const failing = { ...d, writeSeen: async () => Promise.reject(new Error('Clerk is down')) }
@@ -262,6 +275,37 @@ describe('writes to the record', () => {
         // The second joined the first's write, of NOW, so a session begun after NOW passes in both.
         expect(await Promise.all([first, second])).toEqual([false, false])
         expect(write).toHaveBeenCalledTimes(1)
+    })
+
+    it('never joins a write of another set: a factor added while a removal is in flight gets its own moment', async () => {
+        let release: () => void = () => {}
+        const writes: Array<SecondFactorsSeen | null> = []
+        const write = vi.fn((_userId: string, seen: SecondFactorsSeen | null) => {
+            writes.push(seen)
+            return writes.length === 1 ? new Promise<void>((resolve) => (release = resolve)) : Promise.resolve()
+        })
+        const at = NOW - 60 * MINUTE
+        const { d } = deps({ sess_1: { userId: 'user_1', createdAt: NOW - 30 * MINUTE } })
+        const racing = { ...d, writeSeen: write }
+        // A removal (the app goes) is written under the old moment and held open.
+        const removal = sessionPredatesSecondFactor(
+            account(['phone:idn_1'], { at, factors: ['phone:idn_1', 'totp'] }),
+            'sess_1',
+            racing,
+        )
+        // Meanwhile a phone is added: its write is its own, under a new moment, and the session is refused.
+        const addition = sessionPredatesSecondFactor(
+            account(['phone:idn_1', 'phone:idn_2', 'totp'], { at, factors: ['phone:idn_1', 'totp'] }),
+            'sess_1',
+            racing,
+        )
+        expect(await addition).toBe(true)
+        release()
+        expect(await removal).toBe(false)
+        expect(writes).toEqual([
+            { at, factors: ['phone:idn_1'] },
+            { at: NOW, factors: ['phone:idn_1', 'phone:idn_2', 'totp'] },
+        ])
     })
 })
 
