@@ -17572,7 +17572,7 @@ with, while the server's locale layout re-themes on every request.
   `auth.getCurrentUser()` answers null for it and its layout themes as for nobody.
 - **The shell passes the provider's other props on** (`themeProvider`, `Omit<MantineProviderProps, 'theme' |
 'children'>`): an app passed its own `cssVariablesResolver` to the provider in its entry module, and would otherwise
-  lose it with that provider. The shell also gives the provider one `colorSchemeManager` for its life, since it now
+  lose it with that provider. Each shell also gives the provider one `colorSchemeManager` for its life, since it now
   renders with every change to the world and Mantine's default is a new manager on every render.
 - **An app that keeps its own provider still re-themes**: the shell's is inside it, and the innermost Mantine provider's
   theme and CSS variables win. The changeset files the removal as optional for that reason.

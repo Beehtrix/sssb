@@ -118,10 +118,6 @@ export interface DemoShellAppRouteContext {
     kit: DemoShellKit
 }
 
-// One color scheme manager for the shell's life: Mantine's default is a new one on every render of the provider, which
-// the shell renders with the world, so it would unsubscribe and subscribe its storage listener on every change.
-const DEMO_COLOR_SCHEME = localStorageColorSchemeManager()
-
 export interface DemoShellProps {
     world: DemoWorld
     locale: Locale
@@ -290,6 +286,10 @@ export function DemoShell({
     // and the Simulator alike (safeinsights/sssb#105).
     const themeTenant = pending ? undefined : person?.tenantSlug
     const theme = useMemo(() => getTenantTheme(themeTenant), [themeTenant])
+    // One color scheme manager for this shell's life: Mantine's default is a new one on every render of the provider,
+    // which the shell renders with every change to the world, so it would drop and add its storage listener each time;
+    // and one per shell, since a manager holds one listener.
+    const [colorSchemeManager] = useState(() => localStorageColorSchemeManager())
     const personId = person?.id ?? ''
     const profileRoute = routeOf(routes?.profile, 'profile')
     const securityRoute = routeOf(routes?.security, 'security')
@@ -865,7 +865,7 @@ export function DemoShell({
     )
 
     return (
-        <ThemeProvider colorSchemeManager={DEMO_COLOR_SCHEME} {...themeProvider} theme={theme}>
+        <ThemeProvider colorSchemeManager={colorSchemeManager} {...themeProvider} theme={theme}>
             <div style={{ display: 'flex', minHeight: '100vh', alignItems: 'stretch' }}>
                 {stepUp.dialog}
                 <div style={{ flex: 1, minWidth: 0 }}>
