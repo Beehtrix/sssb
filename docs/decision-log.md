@@ -17487,6 +17487,55 @@ to fail stopped the rest, and a session fixed one failure, ran `verify` again, a
 - **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
   that did not run, or a check that ends `SIGTERM`, as unknown, not passed.
 
+## The parallel e2e runner: one build, both projects at once, a world per worker (2026-12-18, `feat/e2e-shard-runner`)
+
+safeinsights/sssb#113 asked for a local runner that shards the showcase's e2e across production-build servers, each
+with its own port and world. safeinsights/sssb#99 had since given each Playwright worker exactly that inside one run
+(`E2E_BUILD=1 E2E_WORKERS=<n>`, `apps/showcase/tests/e2e/support/worlds.ts`), so what was left was the part one run
+cannot do: the `chromium` and `destructive` projects still ran one after the other (they shared world 0), and each
+`playwright test` built the app again.
+
+- **`pnpm test:e2e:parallel`** (`apps/showcase/scripts/e2e-parallel.ts`) builds once, starts a server of that build for
+  each world the two runs use, one after another, each answering before the next starts, and then runs the two projects
+  as two Playwright runs at the same time, three workers for `chromium` and four for `destructive` by default (all seven
+  worlds of the checkout's band; the destructive project is the long pole). It fails if either run fails, and stops
+  every server it started. World 0 (the app's port and `.data`) is never used, so a `pnpm dev` left running is left
+  alone, and a port in the band that something holds is named before the build.
+- **`E2E_FIRST_WORLD=<k>`** tells a run where its worlds start; past 0 the config starts no server, because the runner
+  has. That is what makes the runner start the servers itself rather than each Playwright run starting its own:
+  every `sssb serve-standalone` copies the build's static assets into the one standalone directory all of them serve
+  from, and two runs starting servers on their own could copy while the other's servers already answer requests. Each
+  run has its own `--output` directory under `test-results-parallel/` (`chromium/`, `destructive/`), beside the
+  servers' logs, out of the way of a plain run's `test-results/`; a lock there keeps one runner per checkout.
+- **Not a new `sssb` command**: the worlds are the showcase's (`worlds.ts`), and an adopter's app has none (the app
+  guide keeps its `workers` at 1). **Not in `pnpm verify`**: local `test:e2e` stays on `next dev`, where routes compile
+  as they are hit and a reused server stays warm, and `verify`'s e2e step also runs the starter. Making the showcase's
+  `test:e2e` this runner is a one-line change once a maintainer prefers it.
+- **The `serve-standalone.js` comment** the issue asked to make true already was: since #99 it names the showcase's
+  `worlds.ts`, a server per worker over one build, which the runner reuses unchanged.
+- **Measured locally** (a 10-core machine shared with other agent sessions, so the load average is given; each run
+  `/usr/bin/time`, the whole command):
+
+    | run                                                    | load at start          | wall clock | result                               |
+    | ------------------------------------------------------ | ---------------------- | ---------- | ------------------------------------ |
+    | `pnpm test:e2e:parallel`, 3 + 3 workers                | 4                      | 151 s      | green (1 flaky)                      |
+    | `pnpm --filter showcase test:e2e` (`next dev`, serial) | 44, rising to over 300 | 2,646 s    | 3 failed, 2 flaky                    |
+    | `pnpm test:e2e:parallel`, 3 + 4 workers                | 339                    | 588 s      | 1 failed, 5 flaky                    |
+    | `pnpm test:e2e:parallel`, 3 + 4 workers                | 245                    | 338 s      | green (3 flaky)                      |
+    | `pnpm test:e2e:parallel`, 3 + 4 workers, after review  | 285                    | 307 s      | green (4 flaky)                      |
+    | the same, after merging `int-p2-backlog`               | 58                     | 201 s      | 1 failed (`auth-flows`, search tool) |
+    | the same, again                                        | 40                     | 153 s      | green (no flaky)                     |
+    | `pnpm --filter showcase test:e2e` (`next dev`, serial) | 25                     | 641 s      | green                                |
+
+    The load is `uptime`'s, read just before each run. At the same heavy load the runner took 307 to 588 s against the
+    serial suite's 2,646 s. At low load it took 153 s (load 40, its build warm: 12 s, against 50 s on the run before it)
+    against the serial suite's 641 s (load 25), about four times faster; the issue's older figure of about 230 s for the
+    serial suite was not reproduced on this machine. The failures under
+    load (`simulator-snapshots`' presets, `simulator-webhooks`, the tours) failed the same way on the serial `next dev`
+    run, so they are load-sensitive tests, not a world crossing; the `a11y` and `audit-list` flakes were seen only in
+    parallel runs under load, and passed on retry. `auth-flows`' search-tool test failed on both attempts once, in the
+    first run after the merge, and passed alone and in the next full run: filed as safeinsights/sssb#894.
+
 ## The Simulator's LLM tab reads the fake adapter, not the `llm` port (2026-12-18, `feat/llm-fixtures-tab`)
 
 safeinsights/sssb#116 asked for a tab naming the fixture that answered the assistant's last call, the other fixtures,

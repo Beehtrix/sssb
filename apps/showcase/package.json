@@ -16,6 +16,7 @@
         "sssb:doctor": "sssb doctor",
         "check:e2e": "sssb check-e2e",
         "test:e2e": "NEXT_TELEMETRY_DISABLED=1 playwright test --project=chromium && NEXT_TELEMETRY_DISABLED=1 playwright test --project=destructive --workers=1 --no-deps",
+        "test:e2e:parallel": "tsx scripts/e2e-parallel.ts",
         "ladle": "PANDA_LOG_LEVEL=silent ladle serve --port \"$(sssb port ladle)\"",
         "build:e2e": "NEXT_TELEMETRY_DISABLED=1 E2E_BUILD=1 APP_MODE=simulated next build",
         "start:e2e": "E2E_BUILD=1 APP_MODE=simulated sssb serve-standalone",
