@@ -16,6 +16,11 @@ Read this before adding a table, a column that names a person, storage objects, 
   are purely the person's own. "Unlinked" does not mean unjoinable inside the database: an audit row whose actor is the
   pseudonym and whose subject is a record can be joined to that record's unlinked column. That is the cost of keeping
   an evidence trail of what the person did; one token per person keeps the counting a coarse record needs.
+- With more than one `match` column, a row is the person's when any of them names them. A `match` column that `erase`
+  lists is rewritten only where it names the person: another person's id or address in it stays. An `erase` column that
+  is not a `match` column is rewritten on every such row, and `rows: 'delete'` deletes every such row. So a row that
+  names two people (a creator and an assignee, both `match` columns) keeps the other one's id under `erase` and is lost
+  to both under `delete`: keep such rows. A generated eraser does the same.
 - The framework carries the entries out as `app_user` inside `withTenant`, so `app_user` needs the UPDATE on every
   `erase` column, or the DELETE. A table that refuses those by design (append-only) gets an eraser that its migration
   generates with `createPersonEraser` (`@sssb/kit/db/person-eraser`) from the same spec, proved with
