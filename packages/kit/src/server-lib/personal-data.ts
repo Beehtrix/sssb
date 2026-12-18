@@ -1882,7 +1882,7 @@ export async function runPersonalDataRequest(
                 pairs,
                 MEMBER_LISTS_AT_ONCE,
                 async (pair) => {
-                    await deps.auth.revokeInvites(pair.email, [pair.slug])
+                    await deps.auth.revokeInvites(pair.email, [pair.slug], tenantSlug)
                     step3Done.add(step3Key(pair))
                     step3Unsaved += 1
                     if (step3Unsaved >= MEMBER_LISTS_AT_ONCE) await saveStep3()

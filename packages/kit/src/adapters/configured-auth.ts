@@ -290,7 +290,7 @@ interface RowScope {
 function adapterAccountMethods(base: AuthPort): AccountMethods {
     return {
         findAccount: (tenantSlug, lookup) => base.findAccount(tenantSlug, lookup),
-        revokeInvites: (email, orgSlugs) => base.revokeInvites(email, orgSlugs),
+        revokeInvites: (email, orgSlugs, tenantSlug) => base.revokeInvites(email, orgSlugs, tenantSlug),
         removeFromOrgs: (tenantSlug, userId, orgSlugs) => base.removeFromOrgs(tenantSlug, userId, orgSlugs),
         memberOrgs: (tenantSlug, userId, orgSlugs) => base.memberOrgs(tenantSlug, userId, orgSlugs),
         deleteAccount: (tenantSlug, userId, orgSlugs) => base.deleteAccount(tenantSlug, userId, orgSlugs),
@@ -501,6 +501,52 @@ export function configuredAuth(
         if (!row?.providerOrgId) return false
         return bindingHolds(row.providerOrgId, await source.orgId(orgSlug))
     }
+
+    /**
+     * Of `orgSlugs`, in their order, those whose org row in `scope` is bound to the provider organization holding the
+     * slug now (safeinsights/sssb#839): what a personal-data request's provider operations may act on. The rows are read
+     * once, then the provider once per slug with a bound row, one after another. A slug the tenant holds unbound (a twin
+     * of another tenant's team, which the provider organization stands for) is left out, so an erasure in one tenant
+     * never revokes, removes or deletes through another tenant's team.
+     */
+    const boundSlugs = async (orgSlugs: readonly string[], scope: RowScope | null): Promise<string[]> => {
+        if (scope === null || orgSlugs.length === 0) return []
+        const unique = [...new Set(orgSlugs)]
+        const held = (await rows.bindings(unique, scope.tenantSlug)).filter(
+            (row) => scope.tenantId === undefined || row.tenantId === scope.tenantId,
+        )
+        const bound = new Set<string>()
+        for (const slug of unique) {
+            const rowsOfSlug = held.filter((row) => row.slug === slug)
+            const row = rowsOfSlug.length === 1 ? rowsOfSlug[0]! : null
+            if (row?.providerOrgId && bindingHolds(row.providerOrgId, await source.orgId(slug))) bound.add(slug)
+        }
+        return orgSlugs.filter((slug) => bound.has(slug))
+    }
+
+    /**
+     * The personal-data methods over the tenant's bound orgs only (`boundSlugs`). Under a fixed org source the methods
+     * already act on no provider organization, so they are left as they are.
+     */
+    const boundAccountMethods = (methods: AccountMethods): AccountMethods =>
+        fixed
+            ? methods
+            : {
+                  findAccount: (tenantSlug, lookup) => methods.findAccount(tenantSlug, lookup),
+                  revokeInvites: async (email, orgSlugs, tenantSlug) =>
+                      methods.revokeInvites(
+                          email,
+                          await boundSlugs(orgSlugs, scopeOf(tenantSlug === undefined ? undefined : { tenantSlug })),
+                          tenantSlug,
+                      ),
+                  removeFromOrgs: async (tenantSlug, userId, orgSlugs) =>
+                      methods.removeFromOrgs(tenantSlug, userId, await boundSlugs(orgSlugs, scopeOf({ tenantSlug }))),
+                  memberOrgs: async (tenantSlug, userId, orgSlugs) =>
+                      methods.memberOrgs(tenantSlug, userId, await boundSlugs(orgSlugs, scopeOf({ tenantSlug }))),
+                  // An org left out counts as outside the tenant: membership there keeps the account, never deletes it.
+                  deleteAccount: async (tenantSlug, userId, orgSlugs) =>
+                      methods.deleteAccount(tenantSlug, userId, await boundSlugs(orgSlugs, scopeOf({ tenantSlug }))),
+              }
 
     /** The person, acting in no org: what a session whose active org is not bound to its provider organization gets. */
     const inNoOrg = (user: AuthUser): AuthUser => {
@@ -900,9 +946,11 @@ export function configuredAuth(
         // Personal-data requests: the provider's operations, confined to the tenant as these settings place people. On
         // the defaults the adapter's own, which are the same confinement over the same operations (each adapter builds
         // them with `accountMethods`), plus whatever the adapter adds (the fake finishes an erasure it finds cut off).
-        ...(tenancy.kind === 'multi' && !fixed
-            ? adapterAccountMethods(base)
-            : accountMethods(source.accounts, settings)),
+        ...boundAccountMethods(
+            tenancy.kind === 'multi' && !fixed
+                ? adapterAccountMethods(base)
+                : accountMethods(source.accounts, settings),
+        ),
     }
     return port
 }
