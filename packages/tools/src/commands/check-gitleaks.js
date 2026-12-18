@@ -3,8 +3,13 @@
 // beside them, and no `.gitleaksignore` skips findings past it (safeinsights/sssb#817, #827). A workspace's
 // `secret-scan` job runs it after the scan, with the gitleaks binary the job has just checked and unpacked:
 //
-//   sssb check-gitleaks <gitleaks binary> [--root <dir>]
+//   sssb check-gitleaks <gitleaks binary> [--range <range>] [--root <dir>]
 //   sssb check-gitleaks --no-scan [--root <dir>]
+//
+// `--range` (the scan's own, `HEAD` or `<commit id>..<commit id>`) adds two passes over the range: the second pass
+// (`../gitleaks-defaults.js`), which reads it with gitleaks' default rules but without their default path allowlist,
+// and the wide-text pass (`../gitleaks-utf16.js`), in which text the range's commits add as UTF-16 or UTF-32, which
+// the scan cannot read, is pulled out and read by gitleaks under the same config.
 //
 // The config is `<root>/.gitleaks.toml`, its cases `<root>/.gitleaks-probe.json` (`../gitleaks-check.js` says what
 // each holds and what is checked). `--no-scan` checks the shapes and the ignore file alone, for a machine with no
@@ -13,7 +18,7 @@
 // cannot be run or its report cannot be read; the shape problems are printed first, so a config gitleaks cannot load
 // still says what to fix.
 //
-// Node's own modules only (and `../app.js`, `../gitleaks-check.js`, which are too), so SSSB's CI runs it from the
+// Node's own modules only (and `../app.js` and the `../gitleaks-*.js` modules, which are too), so SSSB's CI runs it from the
 // source tree with nothing installed.
 import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import os from 'node:os'
@@ -23,6 +28,7 @@ import { takeFlag, takeOption, UsageError, workspaceRootOf } from '../app.js'
 import {
     allowlistProblems,
     canaryCase,
+    casesFileProblems,
     CASES_FILE,
     CheckError,
     CONFIG_FILE,
@@ -31,9 +37,11 @@ import {
     readCases,
     runProbe,
 } from '../gitleaks-check.js'
+import { defaultsFreeProblems } from '../gitleaks-defaults.js'
+import { wideTextProblems } from '../gitleaks-utf16.js'
 
 const USAGE =
-    'usage: sssb check-gitleaks <gitleaks binary> [--root <dir>], or sssb check-gitleaks --no-scan [--root <dir>]'
+    'usage: sssb check-gitleaks <gitleaks binary> [--range <range>] [--root <dir>], or sssb check-gitleaks --no-scan [--root <dir>]'
 
 /**
  * @param {string[]} args
@@ -46,11 +54,21 @@ export async function run(args, io = {}) {
     const rest = [...args]
     const noScan = takeFlag(rest, '--no-scan')
     const rootOption = takeOption(rest, '--root')
+    const range = takeOption(rest, '--range')
     const [binary, ...extra] = rest
     if (extra.length > 0 || (binary !== undefined && binary.startsWith('-'))) {
         throw new UsageError(`sssb check-gitleaks: unexpected argument ${extra[0] ?? binary} (${USAGE})`)
     }
     if (noScan === (binary !== undefined)) throw new UsageError(`sssb check-gitleaks: ${USAGE}`)
+    // What the range script prints, and nothing else: a token git could read as an option (`--output=…`) never reaches it.
+    if (
+        range !== undefined &&
+        (noScan || !/^(HEAD|[0-9a-f]{40}(?:[0-9a-f]{24})?\.\.[0-9a-f]{40}(?:[0-9a-f]{24})?)$/.test(range))
+    ) {
+        throw new UsageError(
+            `sssb check-gitleaks: --range is HEAD or <commit id>..<commit id>, with gitleaks (${USAGE})`,
+        )
+    }
     // A path is resolved here, since gitleaks runs in a scratch directory; a bare name is looked up on the PATH.
     const gitleaks = binary === undefined || !binary.includes('/') ? binary : path.resolve(cwd, binary)
     const root = rootOption === undefined ? workspaceRootOf(cwd) : path.resolve(cwd, rootOption)
@@ -64,7 +82,8 @@ export async function run(args, io = {}) {
         return 2
     }
     const casesPath = path.join(root, CASES_FILE)
-    const read = readCases(existsSync(casesPath) ? readFileSync(casesPath, 'utf8') : undefined)
+    const casesText = existsSync(casesPath) ? readFileSync(casesPath, 'utf8') : undefined
+    const read = readCases(casesText)
     const shape = [...read.problems, ...allowlistProblems(text, read.cases), ...ignoreFileProblems(root)]
     for (const problem of shape) log(`check-gitleaks: ${problem}`)
     if (gitleaks === undefined) {
@@ -87,12 +106,41 @@ export async function run(args, io = {}) {
                 canary,
             }),
             ...controlProblems({ gitleaks, text, workDir, cases: read.cases, canary }),
+            ...casesFileProblems({ gitleaks, config: configPath, workDir, text: casesText }),
         ]
+        // With the scan's range: the second pass, with gitleaks' default rules but not its default path allowlist,
+        // and the wide-text pass, under the same config, so wide text in a path the scan skips is read too.
+        const second =
+            range === undefined
+                ? undefined
+                : defaultsFreeProblems({
+                      gitleaks,
+                      workspaceConfig: text,
+                      root,
+                      range,
+                      workDir: path.join(workDir, 'second'),
+                  })
+        const wide =
+            range === undefined || second === undefined
+                ? undefined
+                : wideTextProblems({
+                      gitleaks,
+                      config: second.config,
+                      root,
+                      range,
+                      workDir: path.join(workDir, 'range'),
+                  })
+        problems.push(...(second?.problems ?? []), ...(wide?.problems ?? []))
         for (const problem of problems) log(`check-gitleaks: ${problem}`)
         if (shape.length > 0 || problems.length > 0) return 1
         log(
             `check-gitleaks: the canary is reported, ${read.cases.length} allowlisted value(s) pass, a near-miss of ` +
-                'each is reported, and a config that skips every file is seen to',
+                'each is reported, and a config that skips every file is seen to' +
+                (wide
+                    ? '; with the default path allowlist set aside, its canary is reported and the range holds no ' +
+                      `finding; the wide-text canary is reported, and the wide text of the range's ${wide.files} ` +
+                      'file(s) holds no finding'
+                    : ''),
         )
         return 0
     } catch (error) {

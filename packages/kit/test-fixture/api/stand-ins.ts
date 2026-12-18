@@ -4,7 +4,6 @@ import type { LlmPort } from '@sssb/kit/ports/llm'
 import type { StoragePort } from '@sssb/kit/ports/storage'
 import { refuseCrossSite } from '@sssb/kit/server-lib/cross-site'
 import type { PersonCredentialVerifier } from '@sssb/kit/server-lib/person-caller'
-import type { ServiceCallerOptions, ServiceIdentity } from '@sssb/kit/service-auth/verify'
 
 /**
  * STAND-INS for the fixture routes in this tree, which are scanned and never served (see ./dockets/route.ts).
@@ -16,7 +15,9 @@ import type { ServiceCallerOptions, ServiceIdentity } from '@sssb/kit/service-au
  *
  * Why stand-ins at all: the real ones cannot be imported into this tree. `isSimulated`, `auth`, `llm` and
  * `analytics` come from @sssb/kit/adapters, which pulls the whole adapter registry and `server-only`; and the
- * wrappers are app-side machinery, each app composing them over its own respond helpers. `auth`, `llm` and `analytics`
+ * webhook wrappers are app-side machinery, each app composing them over its own respond helpers. SSSB's
+ * `withServiceCaller` is the real one (./service/jobs/route.ts): the scan knows it by the file it resolves to, so a
+ * stand-in would not be the gate (safeinsights/sssb#942). `auth`, `llm` and `analytics`
  * are typed against the ports they stand for, so a port rename breaks the build here instead of leaving an exemption's
  * gate pointed at a call that no longer exists.
  *
@@ -74,24 +75,6 @@ export const withStandardWebhookSignature: (
     options: { secretEnv: string },
 ) => (request: Request) => Promise<Response> = (handler) => () =>
     handler({ webhook: { id: 'fixture-message', timestamp: 0, body: '' } })
-
-const IDENTITY: ServiceIdentity = {
-    kind: 'org-service',
-    keyId: 'wharf-key',
-    tenantId: 'harbor',
-    tenantSlug: 'harbor',
-    orgId: 'wharf',
-    orgSlug: 'wharf',
-}
-
-/**
- * Verifies nothing; hands the handler the identity a verified service key would carry, as `ctx.identity`. Takes the
- * options the real wrapper hands `verifyServiceCaller`, so a route can be scanned with them.
- */
-export const withServiceCaller: (
-    handler: (ctx: { identity: ServiceIdentity }) => Promise<Response>,
-    options?: ServiceCallerOptions,
-) => (request: Request) => Promise<Response> = (handler) => () => handler({ identity: IDENTITY })
 
 /**
  * The app's error-mapping wrapper, reduced to what the scan reads in it: the cross-site guard first, its refusal

@@ -145,8 +145,8 @@ describe('@sssb/create: the template holds what git tracks, and only that', () =
     it('refuses a source workflow that pins a gitleaks version and no digest for it', () => {
         const repo = standIn()
         const file = path.join(repo, '.github/workflows/checks.yml')
-        const unchecked = readFileSync(file, 'utf8').replace(/^.*sha256sum -c -.*\n/m, '')
-        expect(unchecked).toMatch(/gitleaks\/releases\/download\/v\d/)
+        const unchecked = readFileSync(file, 'utf8').replace(/^.*GITLEAKS_SHA256: .*\n/m, '')
+        expect(unchecked).toMatch(/GITLEAKS_VERSION: \d/)
         writeFileSync(file, unchecked)
         git(repo, ['add', '-A'])
         commit(repo)

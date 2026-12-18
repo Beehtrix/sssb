@@ -1,5 +1,10 @@
 # Build notes
 
+> **Frozen on 2026-12-18** (safeinsights/sssb#932). New build notes are files of their own,
+> `docs/build-notes/<yyyy-mm-dd>-<slug>.md`, so that two pull requests never edit the same file; `pnpm notes [term]` lists those and
+> this file's entries together, newest first. This file keeps every entry written before, unchanged, and is never
+> appended to: `tests/docs/records.test.ts` pins its content.
+
 Important things learned while building — the "wish someone had told me" file.
 
 **Reading older entries.** These are dated and append-only: an entry was true when written and is

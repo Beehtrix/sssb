@@ -4,8 +4,8 @@ import { mapPortError } from '@sssb/kit/server-lib/route-respond'
 
 /**
  * Maps port errors to HTTP for route handlers (SSSB's `mapPortError`). A rejected state-machine hop
- * (InvalidTransitionError) becomes 409 `{ error: 'invalid-transition', from, to }` — the SAME body the service wrapper returns
- * (src/app/api/service/respond.ts) — so a product mutation that lost a lifecycle race (e.g. accepting
+ * (InvalidTransitionError) becomes 409 `{ error: 'invalid-transition', from, to }` — the SAME body SSSB's `withServiceCaller`
+ * (`@sssb/kit/server-lib/service-caller`) returns — so a product mutation that lost a lifecycle race (e.g. accepting
  * an already-decided escalation, or a PATCH that asks a ticket for a hop its machine forbids) reports
  * it identically.
  *
@@ -21,8 +21,9 @@ export async function withPortErrors(request: Request, fn: () => Promise<Respons
 }
 
 /**
- * The error mapping of withPortErrors with no cross-site guard, for the machine wrappers (`withWebhookSecret`,
- * `withMailgunSignature`, `withServiceCaller`): their callers send no cookie, and Mailgun posts a form.
+ * The error mapping of withPortErrors with no cross-site guard, for the app's machine wrappers (`withWebhookSecret`,
+ * `withMailgunSignature`): their callers send no cookie, and Mailgun posts a form. SSSB's `withServiceCaller`
+ * (`@sssb/kit/server-lib/service-caller`) maps its own.
  */
 export async function mapPortErrors(fn: () => Promise<Response>): Promise<Response> {
     try {

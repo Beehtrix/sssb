@@ -2,7 +2,7 @@ import { db } from '@sssb/kit/adapters/index'
 import { authorize } from '@sssb/kit/authz/authorize'
 import { isJobStatus, type JobStatus } from '@sssb/kit/core/jobs'
 import { listServiceJobs } from '@sssb/kit/db/jobs'
-import { withServiceCaller } from '../respond'
+import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'
 
 /**
  * Service-caller job poll: an org's jobs newest-first, no timelines (light polling). The caller's

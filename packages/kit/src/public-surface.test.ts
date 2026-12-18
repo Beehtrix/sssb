@@ -1,4 +1,4 @@
-import { existsSync, readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readFileSync, statSync } from 'node:fs'
 import path from 'node:path'
 import { describe, expect, it } from 'vitest'
 
@@ -10,7 +10,7 @@ import { describe, expect, it } from 'vitest'
  *
  * - a target that no longer exists. The lint rule matches on KEYS, so deleting or renaming a
  *   published module leaves an entry that points at nothing and still lets the import pass lint.
- * - a catch-all pattern. `"./*": "./src/*.ts"` is what the map used to be, and re-adding it would
+ * - a pattern or folder key. `"./*": "./src/*.ts"` is what the map used to be, and re-adding it would
  *   publish every module in the package again while every check in the repo stayed green — the exact regression
  *   this surface exists to prevent, and the one nothing else can see.
  */
@@ -46,68 +46,48 @@ describe('SSSB public surface', () => {
         expect(leaked).toEqual([])
     })
 
-    it('has no catch-all pattern that would republish the whole package', () => {
-        // A pattern is only a surface if it names a bounded set. `./*` and `./*.<ext>` re-export the
-        // entire tree; a scoped pattern like `./i18n/messages/*.json` is fine.
-        const catchAll = Object.keys(exportsMap).filter((key) => /^\.\/\*(\.[a-z]+)?$/.test(key))
-        expect(catchAll).toEqual([])
+    it('has no pattern or folder key, which would publish modules it does not name', () => {
+        // `./*` re-exports the whole tree, and even a scoped `./adapters/*` or a folder key (`./adapters/`) publishes
+        // every module under it, internals included. Each published module has a key of its own. A pattern that is truly
+        // bounded (a set of data files) changes this test deliberately, with the reason.
+        const patterns = Object.keys(exportsMap).filter((key) => key.includes('*') || key.endsWith('/'))
+        expect(patterns).toEqual([])
+    })
+
+    it('has only a path, a list of paths or null as a target', () => {
+        // A conditions object (`{ "import": … }`) is not read by the checks here, so it would pass them unread.
+        const other = Object.entries(exportsMap)
+            .filter(([, target]) => !(target === null || typeof target === 'string' || Array.isArray(target)))
+            .map(([key]) => key)
+        expect(other).toEqual([])
     })
 
     /**
-     * The size of the surface is quoted in doctrine, and quoting it by hand has gone wrong every
-     * single time: the number has been 120, then 124, then 126, each written down confidently and
-     * each measured differently (whether `./package.json` counts, whether the two JSON catalogs do).
-     * A norm — "re-derive a number before you quote it" — did not survive three attempts, so the
-     * count becomes a gate: change the map without changing the sentence and this goes red.
-     *
-     * Counted exactly as the `sssb/public-surface` rule counts it, since that rule
-     * is what the sentence is describing.
+     * A key publishes the file it names: `./ports/db` publishes `src/ports/db.ts` (or `.tsx`), a directory's key its
+     * `index.ts`, a data file's key itself (`./i18n/messages/en.json`), and a compiled entry the source it is built from.
+     * So an internal module cannot be published under another module's name, and with no pattern or folder key (above) no module
+     * the map does not name by its own path is reachable through the package. Computed from the map, never compared
+     * with a number in prose: the surface's size was written by hand in the docs and held by tests here, and two
+     * branches that each added a module merged into a count that was wrong (safeinsights/sssb#967). Count the map when
+     * you need the number.
      */
-    it('is the size CLAUDE.md says it is', () => {
-        const published = Object.keys(exportsMap).filter((key) => key !== '.' && key !== './package.json').length
-        const claude = readFileSync(path.resolve(process.cwd(), 'CLAUDE.md'), 'utf8')
-        const stated = /(\d+)\s+published subpaths/.exec(claude)
-        expect(stated, 'CLAUDE.md no longer states a published-subpath count').not.toBeNull()
-        expect(Number(stated?.[1])).toBe(published)
-    })
-
-    /** The same count where an adopter reads it, which drifted while CLAUDE.md's was held (186 stated, 190 real). */
-    it('is the size docs/adopting-reference.md says it is', () => {
-        const published = Object.keys(exportsMap).filter((key) => key !== '.' && key !== './package.json').length
-        const adopting = readFileSync(path.resolve(process.cwd(), 'docs/adopting-reference.md'), 'utf8')
-        const stated = /lists the\s+(\d+)\s+subpaths your app may/.exec(adopting)
-        expect(stated, 'docs/adopting-reference.md no longer states a published-subpath count').not.toBeNull()
-        expect(Number(stated?.[1])).toBe(published)
-    })
-
-    /**
-     * The complement: every module under `src/` the map does NOT publish. It was quoted by hand and
-     * ungated, and it drifted twice (build-notes: 33 stated, 34 real; then 34 stated while two new
-     * Simulator internals made it 36). `docs/adopting-reference.md` is where an adopter reads it, so that sentence
-     * is the one held. A module is a non-test, non-story, non-declaration `.ts`/`.tsx` file; a published
-     * target counts once however many keys point at it.
-     */
-    it('leaves exactly as many modules internal as docs/adopting-reference.md says', () => {
-        const published = new Set(
-            Object.values(exportsMap)
-                .flatMap(targetsFor)
-                .map((file) => path.join(packageDir, file)),
-        )
-        const modules: string[] = []
-        const walk = (dir: string) => {
-            for (const entry of readdirSync(dir, { withFileTypes: true })) {
-                const full = path.join(dir, entry.name)
-                if (entry.isDirectory()) walk(full)
-                else if (/\.tsx?$/.test(entry.name) && !/\.(test|stories)\.tsx?$|\.d\.ts$/.test(entry.name)) {
-                    modules.push(full)
-                }
-            }
+    it('publishes under each key the file the key names', () => {
+        // The file a resolver picks for the key's path, in its order: the path itself (a data file), then `.ts`, `.tsx`,
+        // `/index.ts`, `/index.tsx`. Not any of them: with both `src/a.ts` and `src/a/index.ts`, a key `./a` must
+        // publish `src/a.ts`, which is what this repository's own `@sssb/kit/*` alias resolves to.
+        const isFile = (file: string) =>
+            existsSync(path.join(packageDir, file)) && statSync(path.join(packageDir, file)).isFile()
+        const named = (key: string): string | undefined => {
+            const stem = key === '.' ? './src/index' : `./src/${key.slice(2)}`
+            return [stem, `${stem}.ts`, `${stem}.tsx`, `${stem}/index.ts`, `${stem}/index.tsx`].find(isFile)
         }
-        walk(path.join(packageDir, 'src'))
-        const internal = modules.filter((file) => !published.has(file)).length
-        const adopting = readFileSync(path.resolve(process.cwd(), 'docs/adopting-reference.md'), 'utf8')
-        const stated = /other\s+(\d+)\s+modules of the package are internals/.exec(adopting)
-        expect(stated, 'docs/adopting-reference.md no longer states an internal-module count').not.toBeNull()
-        expect(Number(stated?.[1])).toBe(internal)
+        const misnamed = Object.entries(exportsMap)
+            .filter(([key]) => key !== './package.json')
+            .flatMap(([key, target]) =>
+                targetsFor(target)
+                    .filter((file) => file !== named(key))
+                    .map((file) => `${key} -> ${file} (the key names ${named(key) ?? 'no file'})`),
+            )
+        expect(misnamed).toEqual([])
     })
 })

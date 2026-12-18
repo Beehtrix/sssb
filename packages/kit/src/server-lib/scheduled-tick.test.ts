@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type { DbPort } from '../ports/db'
 import { DatabaseUnavailableError } from '../ports/errors'
+import { logLineMatches } from '../core/log-terms'
 import type { JobsPort, SubmittedJob, SweepOutcome } from '../ports/jobs'
 
 // The registry is the one thing `runScheduledTick` takes from '../adapters/index' (a real import trips
@@ -23,6 +24,8 @@ const state = vi.hoisted(() => ({
     onStart: undefined as (() => void) | undefined,
     /** The database the tick is handed, when a test wants another than the fake one. */
     db: undefined as unknown,
+    /** The auth port the tick is handed, when a test wants another than the fake one (the second-factor sweep's). */
+    auth: undefined as unknown,
 }))
 vi.mock('../adapters/index', async () => {
     const { fakeDb } = await import('../adapters/fake/db')
@@ -49,7 +52,9 @@ vi.mock('../adapters/index', async () => {
             return state.db ?? fakeDb
         },
         jobs,
-        auth: fakeAuth,
+        get auth() {
+            return state.auth ?? fakeAuth
+        },
         email: fakeEmail,
         storage: fakeStorage,
         storageInUse: fakeStorage,
@@ -401,6 +406,8 @@ describe('runScheduledTick', () => {
         expect(response.headers.get('retry-after')).toBe('5')
         expect(await response.json()).toEqual({ ok: false, error: 'database-unavailable', reason: 'resuming' })
         expect(warn).toHaveBeenCalled()
+        // An operator's alarm finds it by `@sssb/kit/core/log-terms`: a rewording that loses a term fails here.
+        expect(warn.mock.calls.some(([line]) => logLineMatches('tickDatabaseUnavailable', String(line)))).toBe(true)
 
         // Any other failure of the wake says the same: the database cannot be used now.
         state.db = await slowFirstQuery(() => {
@@ -704,6 +711,8 @@ describe('runScheduledTick', () => {
         expect(result.personalData).toMatchObject({ ran: 1, overdue: 1 })
         expect(result).toMatchObject({ personalDataShiftMs: 0, exportsLeftForTime: 0 })
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('1 request(s) have been due for a day or more'))
+        // An operator's alarm finds it by `@sssb/kit/core/log-terms`: a rewording that loses a term fails here.
+        expect(warn.mock.calls.some(([line]) => logLineMatches('personalDataOverdue', String(line)))).toBe(true)
         expect(await erasureState(id), 'run all the same').toBe('settling')
     })
 
@@ -921,5 +930,61 @@ describe('runScheduledTick', () => {
             deferred: expect.any(Number),
             stoppedBy: null,
         })
+    })
+})
+
+/**
+ * The one-time second-factor sweep (safeinsights/sssb#956) runs last, on the time the rest left, only under a provider
+ * that has it, and stops nothing when it fails.
+ */
+describe("the scheduled tick's second-factor sweep", () => {
+    afterEach(async () => {
+        state.auth = undefined
+        const { fakeDb } = await import('../adapters/fake/db')
+        await fakeDb.getDb().deleteFrom('second_factor_sweep').execute()
+    })
+
+    const sweepingAuth = (answer: () => Promise<{ read: number; recorded: number; last: boolean }>) => {
+        const sweepSecondFactorsSeen = vi.fn(answer)
+        state.auth = { sweepSecondFactorsSeen }
+        return sweepSecondFactorsSeen
+    }
+
+    test('is not run under a provider without it, and the result does not mention it', async () => {
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const result = await runScheduledTick()
+        expect(result).not.toHaveProperty('secondFactorSweep')
+    })
+
+    test('runs under a provider that has it, says what it did, and once done is not run again', async () => {
+        const sweep = sweepingAuth(async () => ({ read: 3, recorded: 2, last: true }))
+        const { runScheduledTick } = await import('./scheduled-tick')
+        expect((await runScheduledTick()).secondFactorSweep).toEqual({ read: 3, recorded: 2, done: true })
+        expect(sweep).toHaveBeenCalledTimes(1)
+        expect(await runScheduledTick()).not.toHaveProperty('secondFactorSweep')
+        expect(sweep).toHaveBeenCalledTimes(1)
+    })
+
+    test('a sweep that fails is a warning, and the tick answers as it would have', async () => {
+        sweepingAuth(async () => {
+            throw new Error('Clerk refused the write')
+        })
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const result = await runScheduledTick()
+        expect(result).not.toHaveProperty('secondFactorSweep')
+        expect(warn.mock.calls.flat().join('\n')).toContain('the second-factor sweep stopped: Clerk refused the write')
+        warn.mockRestore()
+    })
+
+    test("starts nothing once the tick is 24 seconds old, the sweep's window", async () => {
+        const sweep = sweepingAuth(async () => ({ read: 1, recorded: 1, last: true }))
+        let now = 1_000_000
+        // The clock moves past the sweep's window inside the job sweep, the tick's first drain.
+        state.onSweep = () => (now += 24_000)
+        const { runScheduledTick } = await import('./scheduled-tick')
+        const result = await runScheduledTick({ clock: () => now })
+        expect(result).not.toHaveProperty('secondFactorSweep')
+        expect(sweep).not.toHaveBeenCalled()
     })
 })

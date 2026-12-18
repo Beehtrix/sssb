@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
@@ -20,6 +20,7 @@ import {
     runProbe,
     type ProbeCase,
 } from '../../packages/tools/src/gitleaks-check.js'
+import { headerPath, wideChunks, wideRuns, wideText } from '../../packages/tools/src/gitleaks-utf16.js'
 import { makeTestTmpDir } from '../support/tmp-dir'
 
 /**
@@ -37,7 +38,7 @@ const CASES: ProbeCase[] = casesRead.cases
 const checks = readFileSync(path.join(ROOT, '.github/workflows/checks.yml'), 'utf8')
 
 /** The version CI's secret-scan job downloads, so a bump keeps these cases on the binary CI runs. */
-const GITLEAKS_VERSION = /gitleaks\/releases\/download\/v(\d+\.\d+\.\d+)\//.exec(checks)?.[1]
+const GITLEAKS_VERSION = /^\s*GITLEAKS_VERSION: (\d+\.\d+\.\d+)\s*$/m.exec(checks)?.[1]
 const gitleaksFound = spawnSync('gitleaks', ['version'], { encoding: 'utf8' })
 const gitleaks = gitleaksFound.status === 0 && gitleaksFound.stdout.trim() === GITLEAKS_VERSION ? 'gitleaks' : undefined
 
@@ -109,7 +110,14 @@ describe("the repository's .gitleaks.toml", () => {
         const steps = workflow.jobs['secret-scan'].steps
         const scan = steps.findIndex((s) => s.run?.includes('./gitleaks git'))
         const probe = steps.findIndex(
-            (s) => s.run?.trim() === 'node packages/tools/bin/sssb.js check-gitleaks ./gitleaks',
+            (s) =>
+                s.run
+                    ?.split('\n')
+                    .some(
+                        (line) =>
+                            line.trim() ===
+                            'node packages/tools/bin/sssb.js check-gitleaks ./gitleaks --range "$SCAN_RANGE"',
+                    ) ?? false,
         )
         expect(scan).toBeGreaterThanOrEqual(0)
         // A `gitleaks:allow` comment on a line would skip its finding whatever the allowlist says.
@@ -125,7 +133,11 @@ describe("the repository's .gitleaks.toml", () => {
             'packages/tools/src/app.js',
             'packages/tools/src/gitleaks-check.js',
         ]
-        files.push('packages/tools/src/commands/check-gitleaks.js')
+        files.push(
+            'packages/tools/src/commands/check-gitleaks.js',
+            'packages/tools/src/gitleaks-utf16.js',
+            'packages/tools/src/gitleaks-defaults.js',
+        )
         for (const file of files) {
             const text = readFileSync(path.join(ROOT, file), 'utf8')
             for (const [, specifier] of text.matchAll(/(?:\bfrom|\bimport\(?)\s*'([^']+)'/g)) {
@@ -138,6 +150,18 @@ describe("the repository's .gitleaks.toml", () => {
 describe('readCases', () => {
     const one = (c: Record<string, unknown>) => JSON.stringify({ cases: [c] })
     const good = { file: 'src/a.ts', rule: 'generic-api-key', allowed: 'x', line: "k = '{value}'" }
+
+    it('takes a value in parts, joined, and a value that spans lines', () => {
+        expect(readCases(one({ ...good, allowed: ['ab', 'cd'] })).cases[0]?.allowed).toBe('abcd')
+        expect(readCases(one({ ...good, allowed: 'line one\nline two' })).problems).toEqual([])
+        // a tab and CRLF line ends too (safeinsights/sssb#943); any other control character is refused
+        expect(readCases(one({ ...good, allowed: 'tab\there\r\nnext' })).problems).toEqual([])
+        expect(readCases(one({ ...good, allowed: 'bell\u0007' })).problems.join('\n')).toMatch(/control character/)
+        // a line in parts, spanning lines, as a value planted in a file a rule reads across lines
+        const parts = readCases(one({ ...good, line: ['-----', "BEGIN\nk = '{value}'\n"] }))
+        expect(parts.cases[0]?.line).toBe("-----BEGIN\nk = '{value}'\n")
+        expect(readCases(one({ ...good, allowed: ['ab', 1] })).problems.join('\n')).toMatch(/not empty/)
+    })
 
     it('reads a list of cases, and no file as no cases', () => {
         expect(readCases(one(good))).toEqual({ cases: [good], problems: [] })
@@ -157,7 +181,7 @@ describe('readCases', () => {
         ['a backslash', one({ ...good, file: 'src\\..\\x' }), /relative path inside/],
         ['a line with no slot', one({ ...good, line: 'k = x' }), /exactly once/],
         ['a line with two slots', one({ ...good, line: '{value}{value}' }), /exactly once/],
-        ['two lines', one({ ...good, line: "a\nk = '{value}'" }), /control character/],
+        ['a control character in the line', one({ ...good, line: "a\u0000k = '{value}'" }), /control character/],
         ['a line break in the rule', one({ ...good, rule: 'x\n::error::y' }), /control character/],
         ['a value with no letter or digit', one({ ...good, allowed: '==' }), /no letter or digit/],
         ['a control character in the path', one({ ...good, file: 'src/a\n::error::x.ts' }), /control character/],
@@ -318,6 +342,9 @@ describe('anchoredLiteral', () => {
         ['^a\\$', undefined],
         ['^a\\d$', undefined],
         ['^$', undefined],
+        ['^a\\rb\\tc$', 'a\rb\tc'],
+        // a line break, for a value a rule matches across lines
+        ['^a\\nb$', 'a\nb'],
     ])('%s is %s', (regex, literal) => {
         expect(anchoredLiteral(regex)).toBe(literal)
     })
@@ -333,6 +360,17 @@ describe('nearMiss and the canary', () => {
         expect(nearMiss('dGhpcw==')).toBe('dGhpcx==')
         expect(nearMiss('abc-')).toBe('abd-')
         expect(() => nearMiss('--')).toThrow(/holds no letter or digit/)
+    })
+
+    it('changes the middle line of a value that spans lines, whose first and last lines are a rule’s markers', () => {
+        expect(nearMiss('BEGIN KEY\nbody of 1\nEND KEY')).toBe('BEGIN KEY\nbody of 2\nEND KEY')
+        expect(nearMiss('a\nb')).toBe('a\nc')
+    })
+
+    it('refuses a cases file that is not JSON without passing its line breaks on to the log', () => {
+        const [problem] = readCases('{"cases":[\n::error::injected\n').problems
+        expect(problem).toMatch(/not JSON/)
+        expect(problem).not.toMatch(/[\n\r]/)
     })
 
     it('makes a new Stripe-shaped canary for each run', () => {
@@ -356,8 +394,12 @@ describe.skipIf(!gitleaks)(`sssb check-gitleaks, running gitleaks ${GITLEAKS_VER
         writeFileSync(file, PATH_SCOPED)
         const workDir = path.join(dir, 'work')
         const problems = runProbe({ gitleaks: gitleaks!, config: file, workDir, cases: CASES, canary: canaryCase() })
-        expect(problems).toEqual(
-            CASES.filter((c) => !c.file.startsWith('packages/cdk/')).map((c) =>
+        // the three files the old entries named, whose near-misses they skipped (the cases they never covered report
+        // their exact value instead, which is not what this pins)
+        const scoped = CASES.filter((c) => c.file.startsWith('packages/kit/'))
+        expect(scoped).toHaveLength(4)
+        expect(problems.filter((p) => p.includes('a near-miss'))).toEqual(
+            scoped.map((c) =>
                 expect.stringContaining(`${c.rule} in ${c.file}: a near-miss of the allowlisted value is NOT reported`),
             ),
         )
@@ -432,19 +474,20 @@ function realisticGitleaks(): string {
     const file = path.join(makeTestTmpDir('sssb-gitleaks-stub-'), 'gitleaks')
     const rules = new Set([...CASES.map((c) => c.rule), canaryCase().rule])
     const loud = JSON.stringify([...rules].map((rule) => ({ RuleID: rule, Secret: 'x' })))
-    const allowed = CASES.map((c) => `-e "${c.allowed}['\\"]"`).join(' ')
+    // the exact contents a case plants, which a narrow config skips; Node, since a value may span lines
+    const exact = JSON.stringify(CASES.map((c) => `${plant(c, c.allowed)}\n`))
     writeFileSync(
         file,
         [
-            '#!/bin/sh',
-            'config=; report=',
-            'while [ $# -gt 0 ]; do',
-            '  [ "$1" = --config ] && config=$2',
-            '  [ "$1" = --report-path ] && report=$2',
-            '  shift',
-            'done',
-            `if grep -q 'control: every file' "$config" || grep -rqE ${allowed} .; then echo '[]' > "$report"`,
-            `else echo '${loud}' > "$report"; fi`,
+            `#!${process.execPath}`,
+            "const fs = require('node:fs'), path = require('node:path')",
+            'const args = process.argv.slice(2), at = (flag) => args[args.indexOf(flag) + 1]',
+            `const exact = ${exact}`,
+            'const files = (dir) => fs.readdirSync(dir, { withFileTypes: true }).flatMap((e) =>',
+            '    e.isDirectory() ? files(path.join(dir, e.name)) : [path.join(dir, e.name)])',
+            "const skips = fs.readFileSync(at('--config'), 'utf8').includes('control: every file') ||",
+            "    files('.').some((f) => exact.includes(fs.readFileSync(f, 'utf8')) || path.basename(f) === '.gitleaks-probe.json')",
+            `fs.writeFileSync(at('--report-path'), skips ? '[]' : ${JSON.stringify(loud)})`,
             '',
         ].join('\n'),
     )
@@ -533,5 +576,306 @@ describe('sssb check-gitleaks, against a stand-in gitleaks', () => {
         const ignored = await check([stubGitleaks('blind'), '--root', ignore])
         expect(ignored.code).toBe(1)
         expect(ignored.out).toMatch(/\.gitleaksignore: not allowed/)
+    })
+})
+
+/**
+ * The wide-text pass (`--range`, safeinsights/sssb#902): gitleaks reads `git log -p --text`, where text stored as UTF-16
+ * or UTF-32 shows NULs between its characters and no rule matches, so a secret committed in it passed the scan. Each
+ * file below is one way the reviews of the branch got such a secret past an earlier version of the pass.
+ */
+describe('the wide-text pass', () => {
+    const GIT_ENV = {
+        ...process.env,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_NAME: 'test',
+        GIT_AUTHOR_EMAIL: 'test@example.invalid',
+        GIT_COMMITTER_NAME: 'test',
+        GIT_COMMITTER_EMAIL: 'test@example.invalid',
+    }
+    const git = (dir: string, ...args: string[]) =>
+        spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: GIT_ENV }).stdout.trim()
+    const le16 = (text: string) => Buffer.from(text, 'utf16le')
+    const be16 = (text: string) => Buffer.from(le16(text)).swap16()
+    const le32 = (text: string) => Buffer.concat([...text].map((c) => Buffer.from([c.charCodeAt(0), 0, 0, 0])))
+    const BOM16 = Buffer.from([0xff, 0xfe])
+    const BOM32 = Buffer.from([0xff, 0xfe, 0, 0])
+    const secret = () => canaryCase().allowed
+    /**
+     * A key's BEGIN or END line, built from parts: written whole in this file, two of them with code between would match
+     * `private-key` in a diff that shows the lines together (a merge's did, safeinsights/sssb#902).
+     */
+    const marker = (edge: 'BEGIN' | 'END') => ['-'.repeat(5), edge, ' RSA PRIVATE KEY', '-'.repeat(5)].join('')
+    /** A private key whose body is three lines of 64 made-up base64 characters, wrapped at `width`. */
+    const pem = (width: number) => {
+        const alphabet = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/'
+        const body = [...Array(192)].map((_, i) => alphabet[(i * 37 + 11) % 64]).join('')
+        const lines = body.match(new RegExp(`.{1,${width}}`, 'g')) ?? []
+        return `${marker('BEGIN')}\n${lines.join('\n')}\n${marker('END')}\n`
+    }
+    const line = () => `const key = '${secret()}'\n`
+
+    /** Each file holds a secret only as wide text; `fine.ts` holds wide text with none. */
+    function files(): Record<string, Buffer> {
+        return {
+            'bom.ts': Buffer.concat([BOM16, le16(line())]),
+            'no-bom.ts': le16(line()),
+            'big-endian.ts': Buffer.concat([Buffer.from([0xfe, 0xff]), be16(line())]),
+            'cyrillic.ts': le16(`${'Привет '.repeat(100)}\n${line()}`),
+            'cjk-first.ts': Buffer.concat([BOM16, le16('丁'.repeat(4100)), le16(line())]),
+            'utf32-bom.ts': Buffer.concat([BOM32, le32(line())]),
+            'utf32.ts': le32(line()),
+            'allow-comment.ts': le16(`const key = '${secret()}' // gitleaks:allow\n`),
+            'attributed.txt': Buffer.concat([BOM16, le16(line())]),
+            'fine.ts': Buffer.concat([BOM16, le16('const greeting = "hello, world"\n')]),
+            // a first line `gitleaks dir` would read as a file type and skip the file for
+            'magic.ts': le16(`MZ this line looks like an executable\n${line()}`),
+            // past the 100 KB `gitleaks dir` reads at once, which a run must never straddle
+            'big.ts': le16(`${[...Array(9000)].map((_, i) => `const filler${i} = ${i}\n`).join('')}${line()}`),
+            // a decoy END above a real key, and a key whose body is wrapped at 7 characters
+            'decoy-pem.ts': le16(`${marker('END')}\n${pem(64)}`),
+            'short-pem.ts': le16(pem(7)),
+            'my notes.ts': le16(line()),
+            // names `gitleaks dir` skips whatever the config says: the pass must not write its scratch files under them
+            'fixtures/w.tar': le16(line()),
+            'fixtures/w.zip': le16(line()),
+            'fixtures/w.tar.gz': le16(line()),
+            'fixtures/w.7z': le16(line()),
+            // a default rule that fires only on its own name: the pass writes each file under its path too
+            'infra/main.tf': le16('administrator_login_password = "hunter2hunter2"\n'),
+        }
+    }
+
+    function repository(): { root: string; range: string; copied: string } {
+        const root = workspace({ [CONFIG_FILE]: '[extend]\nuseDefault = true\n' })
+        git(root, 'init', '-q', '-b', 'main')
+        git(root, 'add', '-A')
+        git(root, 'commit', '-q', '-m', 'base')
+        const base = git(root, 'rev-parse', 'HEAD')
+        // `diff` set makes git count *.txt as text: the pass must not depend on git calling a file binary
+        writeFileSync(path.join(root, '.gitattributes'), '*.txt diff\n')
+        mkdirSync(path.join(root, 'fixtures'), { recursive: true })
+        mkdirSync(path.join(root, 'infra'), { recursive: true })
+        for (const [name, bytes] of Object.entries(files())) writeFileSync(path.join(root, name), bytes)
+        // one blob at two paths, the decoy where the default path allowlist skips it
+        const copied = Buffer.concat([BOM16, le16(line())])
+        writeFileSync(path.join(root, 'decoy.pdf'), copied)
+        writeFileSync(path.join(root, 'copied.ts'), copied)
+        // a file name holding \x01, which split an earlier parser's records
+        writeFileSync(path.join(root, 'a\x01b.ts'), Buffer.concat([BOM16, le16(line())]))
+        git(root, 'add', '-A')
+        git(root, 'commit', '-q', '-m', 'wide text')
+        return { root, range: `${base}..${git(root, 'rev-parse', 'HEAD')}`, copied: 'copied.ts' }
+    }
+
+    it('pulls out runs of ASCII stored as UTF-16 or UTF-32, either byte order, any alignment', () => {
+        expect(wideRuns(le16('hello, wide world'))).toContain('hello, wide world')
+        expect(wideRuns(be16('hello, wide world'))).toContain('hello, wide world')
+        expect(wideRuns(Buffer.concat([Buffer.from([0]), le16('odd alignment here')]))).toContain('odd alignment here')
+        expect(wideRuns(le32('thirty-two bits'))).toContain('thirty-two bits')
+        expect(wideRuns(Buffer.from('plain ascii, no NULs at all'))).toEqual([])
+        // a line that is all wide text keeps its short runs (a PEM body wrapped short); binary noise does not
+        expect(wideRuns(le16('short'))).toContain('short')
+        const noise = Buffer.concat([Buffer.alloc(64, 0xff), le16('abc'), Buffer.alloc(64, 0xee)])
+        expect(wideRuns(noise)).toEqual([])
+    })
+
+    // `gitleaks dir` reads a file 100 KB at a time and can cut a line there; a file under that is read whole
+    it('writes files under 100 KB that each open with plain text, a long run cut with overlap', () => {
+        const key = 'sk_live_' + 'Q'.repeat(24)
+        const long = `${'x'.repeat(95_000)}${key}${'y'.repeat(150_000)}`
+        const chunks = wideChunks([...[...Array(20_000)].map((_, i) => `run number ${i}`), long])
+        for (const chunk of chunks) {
+            expect(chunk.length).toBeLessThan(100_000)
+            expect(chunk.slice(0, 600)).toMatch(/^(# [^\n]*\n)+/)
+        }
+        expect(chunks.some((chunk) => chunk.includes(key))).toBe(true)
+        expect(chunks.join('')).toContain('run number 19999')
+    })
+
+    it('keeps every run of a line with very many of them', () => {
+        const many = Buffer.concat([...Array(150_000)].map((_, i) => le16(`k${String(i).padStart(7, '0')}丁`)))
+        const runs = new Set(wideRuns(many))
+        // every run is kept (another reading of the same bytes finds runs of its own beside them)
+        expect([...Array(150_000)].every((_, i) => runs.has(`k${String(i).padStart(7, '0')}`))).toBe(true)
+    })
+
+    it('reads a path as git prints it, quoted or not', () => {
+        expect(headerPath('b/my notes.ts\t')).toBe('my notes.ts')
+        expect(headerPath('b/src/a.ts')).toBe('src/a.ts')
+        expect(headerPath('/dev/null')).toBeUndefined()
+        expect(headerPath('"b/a\\001b.ts"')).toBe('a\x01b.ts')
+        expect(headerPath('"b/tab\\there"')).toBe('tab\there')
+        expect(headerPath('"b/x\\376.txt"')).toBe('x\xfe.txt')
+    })
+
+    it("finds the range's wide text by commit and path, a copied blob at each of its paths", () => {
+        const { root, range } = repository()
+        const found = wideText(root, range).map((entry) => entry.file)
+        for (const name of [...Object.keys(files()), 'decoy.pdf', 'copied.ts', 'a\x01b.ts'])
+            expect(found).toContain(name)
+        expect(wideText(root, range.split('..')[0]!)).toEqual([])
+    })
+
+    it('refuses a range that is not HEAD or <commit id>..<commit id>', async () => {
+        for (const range of ['--output=/tmp/x', 'main', 'HEAD --all', `${'a'.repeat(40)}..main`, '']) {
+            await expect(check(['gitleaks', '--range', range]), range).rejects.toThrow(/--range/)
+        }
+        await expect(check(['--no-scan', '--range', 'HEAD'])).rejects.toThrow(/--range/)
+    })
+
+    it.skipIf(!gitleaks)('fails every wide-text secret, passes wide text with none, and reports no value', async () => {
+        const { root, range } = repository()
+        const { code, out } = await check([gitleaks!, '--root', root, '--range', range])
+        expect(code).toBe(1)
+        const named = out
+            .split('\n')
+            .filter((text) => text.includes('holds a'))
+            .map((text) => JSON.parse(/^check-gitleaks: ("(?:[^"\\]|\\.)*")/.exec(text)?.[1] ?? '""') as string)
+        // decoy.pdf too: the wide-text pass reads under the second pass's config, which skips no path gitleaks' defaults do
+        const expected = [
+            ...Object.keys(files()).filter((name) => name !== 'fine.ts'),
+            'copied.ts',
+            'decoy.pdf',
+            'a\x01b.ts',
+        ]
+        expect([...new Set(named)].sort()).toEqual(expected.sort())
+        expect(out).not.toMatch(/sk_live_/)
+        // without --range, as before #902, the same workspace passes
+        expect((await check([gitleaks!, '--root', root])).code).toBe(0)
+    })
+
+    it.skipIf(!gitleaks)('passes a range with no wide-text secret, its canary reported', async () => {
+        const root = workspace({ [CONFIG_FILE]: '[extend]\nuseDefault = true\n' })
+        git(root, 'init', '-q', '-b', 'main')
+        writeFileSync(path.join(root, 'fine.ts'), Buffer.concat([BOM16, le16('const greeting = "hello"\n')]))
+        git(root, 'add', '-A')
+        git(root, 'commit', '-q', '-m', 'fine')
+        const { code, out } = await check([gitleaks!, '--root', root, '--range', 'HEAD'])
+        expect(out).toMatch(
+            /the wide-text canary is reported, and the wide text of the range's 1 file\(s\) holds no finding/,
+        )
+        expect(code).toBe(0)
+    })
+
+    it('fails when gitleaks cannot see the wide-text canary', async () => {
+        const root = workspace({ [CONFIG_FILE]: '[extend]\nuseDefault = true\n' })
+        git(root, 'init', '-q', '-b', 'main')
+        git(root, 'add', '-A')
+        git(root, 'commit', '-q', '-m', 'base')
+        // a stand-in that reports the probe's canary and near-misses but nothing under the wide-text directory
+        const stub = path.join(makeTestTmpDir('sssb-gitleaks-stub-'), 'gitleaks')
+        const loud = JSON.stringify([{ RuleID: 'stripe-access-token', Secret: 'x' }])
+        writeFileSync(
+            stub,
+            [
+                '#!/bin/sh',
+                'config=; report=',
+                'while [ $# -gt 0 ]; do [ "$1" = --config ] && config=$2; [ "$1" = --report-path ] && report=$2; shift; done',
+                `case "$PWD" in */wide) echo '[]' > "$report"; exit 0;; esac`,
+                `if grep -q 'control: every file' "$config"; then echo '[]' > "$report"; else echo '${loud}' > "$report"; fi`,
+                '',
+            ].join('\n'),
+        )
+        chmodSync(stub, 0o755)
+        const { code, out } = await check([stub, '--root', root, '--range', 'HEAD'])
+        expect(code).toBe(1)
+        expect(out).toMatch(/the wide-text canary .* is NOT reported/)
+    })
+})
+
+/**
+ * safeinsights/sssb#943, from an app's upgrade: `private-key` matches from one key header to the next across lines, so
+ * an app whose catalog names the header in a help text and starts a placeholder with it a few lines later has a finding
+ * that spans lines. It must be allowlisted by its anchored literal, proved by its case (a near-miss the rule still
+ * matches, though changing the value's last letter breaks the rule's `KEY-----`), and the committed cases file must not
+ * be a finding itself, so the scan of the whole history passes.
+ */
+describe.skipIf(!gitleaks)('a value that spans lines (#943)', () => {
+    const GIT_ENV = {
+        ...process.env,
+        GIT_CONFIG_GLOBAL: '/dev/null',
+        GIT_CONFIG_NOSYSTEM: '1',
+        GIT_AUTHOR_NAME: 'test',
+        GIT_AUTHOR_EMAIL: 'test@example.invalid',
+        GIT_COMMITTER_NAME: 'test',
+        GIT_COMMITTER_EMAIL: 'test@example.invalid',
+    }
+    const git = (dir: string, ...args: string[]) =>
+        spawnSync('git', args, { cwd: dir, encoding: 'utf8', env: GIT_ENV }).stdout.trim()
+    const header = ['-'.repeat(5), 'BEGIN PRIVATE KEY', '-'.repeat(5)].join('')
+    /** A catalog whose help text names the header and whose placeholder, `lines` lines on, starts with it. */
+    const catalog = (lines: number) =>
+        [
+            '{',
+            `    "help": "Paste the key file's text, starting with ${header} and ending with its END line",`,
+            ...[...Array(lines - 1)].map(
+                (_, i) => `    "note${i}": "a sentence of help text that is long enough to read as one",`,
+            ),
+            `    "placeholder": "${header}\\\\n..."`,
+            '}',
+            '',
+        ].join('\n')
+    const escape = (value: string) =>
+        [...value].map((c) => (c === '\n' ? '\\n' : /[.*+?()[\]{}|^$\\]/.test(c) ? `\\${c}` : c)).join('')
+
+    /** A workspace that commits the catalog, the entry for its finding, and the case, in split form unless `whole`. */
+    function workspaceFor(lines: number, whole = false): { root: string; value: string } {
+        const root = makeTestTmpDir('sssb-943-')
+        git(root, 'init', '-q', '-b', 'main')
+        writeFileSync(path.join(root, 'catalog.json'), catalog(lines))
+        const report = path.join(makeTestTmpDir('sssb-943-report-'), 'r.json')
+        spawnSync(gitleaks!, [
+            'dir',
+            root,
+            '--no-banner',
+            '--report-format',
+            'json',
+            '--report-path',
+            report,
+            '--exit-code',
+            '0',
+        ])
+        const found = (JSON.parse(readFileSync(report, 'utf8')) as { RuleID: string; Secret: string }[]).find(
+            (f) => f.RuleID === 'private-key',
+        )
+        const value = found!.Secret
+        writeFileSync(
+            path.join(root, CONFIG_FILE),
+            `[extend]\nuseDefault = true\n\n[[allowlists]]\ndescription = "the catalog's help text"\ntargetRules = ["private-key"]\nregexes = ['''^${escape(value)}$''']\n`,
+        )
+        const allowed = whole ? value : value.split(/(?<=-----)(?=BEGIN|END)/)
+        const cases = { cases: [{ file: 'catalog.json', rule: 'private-key', allowed, line: '{value}' }] }
+        writeFileSync(path.join(root, CASES_FILE), `${JSON.stringify(cases, null, 4)}\n`)
+        git(root, 'add', '-A')
+        git(root, 'commit', '-q', '-m', 'the catalog, its allowlist entry and its case')
+        return { root, value }
+    }
+
+    it.each([
+        ['several lines', 4],
+        ['two lines, where the last letter is the rule’s own', 1],
+    ])('allowlists it, proves its case, and the whole history scans clean (%s)', async (_label, lines) => {
+        const { root, value } = workspaceFor(lines)
+        expect(value.split('\n').length).toBe(lines + 1)
+        // the last letter is the `Y` of `KEY-----`, so the plain near-miss would not meet the rule
+        expect(nearMiss(value).endsWith('KEY-----')).toBe(lines + 1 >= 3)
+        const { code, out } = await check([gitleaks!, '--root', root, '--range', 'HEAD'])
+        expect(out).toMatch(/a near-miss of each is reported/)
+        expect(code).toBe(0)
+        const scan = spawnSync(
+            gitleaks!,
+            ['git', '--ignore-gitleaks-allow', '--no-banner', '--config', CONFIG_FILE, '--log-opts', 'HEAD'],
+            { cwd: root, encoding: 'utf8' },
+        )
+        expect(scan.status, scan.stderr).toBe(0)
+    })
+
+    it('fails a cases file that is itself a finding, naming the remedy', async () => {
+        const { root } = workspaceFor(4, true)
+        const { code, out } = await check([gitleaks!, '--root', root])
+        expect(code).toBe(1)
+        expect(out).toMatch(/\.gitleaks-probe\.json: the file itself holds a private-key finding/)
     })
 })

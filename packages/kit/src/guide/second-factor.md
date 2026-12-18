@@ -22,9 +22,10 @@ Read this before touching sign-in, the security page, the second-factor setting,
   `src/app/api/respond.ts` answers 401 `{ error: 'second-factor-required' }` (checked before `AuthRequiredError`, which
   it extends), with which a client can send the person to the security page rather than to sign in. In real mode a
   browser's `fetch` from such a session has been seen to answer 401 `unauthorized` instead, while a navigation gets
-  `second-factor-required`: read either 401 as a refusal. Nothing in SSSB's clients reads that body yet: a session that
-  becomes pending while a page is open sees its calls fail until the next navigation, which the sign-in page routes to
-  the security page.
+  `second-factor-required`: read either 401 as a refusal. The generated app's glue calls its routes through
+  `useKitFetch` (`@sssb/kit/components/kit-fetch`, UI topic), which sends the browser on a 401 `second-factor-required`
+  to the security page, and on any other 401 to sign in, which routes a pending session on to the security page, each
+  with `returnTo` the page the person was on. A call of your own that skips it fails until the next navigation.
 - What such a session still reaches: sign-in, accept-invite, sign-out, the security page, the identity provider's own
   browser API and, in simulated mode, the Simulator's enrolment routes. The security page stays out of `(protected)`, reads `auth.pendingSecondFactor()` (which
   answers who the person is and what they have set up, nothing to authorize with), and sits under no layout that
@@ -63,10 +64,13 @@ Read this before touching sign-in, the security page, the second-factor setting,
 - A step-up refuses a session that began before a second factor now on the person's account was added, however recent
   its check (`signInAgain: true`; `AuthUser.sessionPredatesSecondFactor`): someone holding only a stolen session could
   have added that factor, an authenticator app or a phone, through the identity provider's own API. The dialog asks for
-  no code then and tells the person to sign out and sign in again. In real mode SSSB records the factors it sees on the
-  account, and when it first saw each, in the account's private metadata under `sssbSecondFactorsSeen`, so a person
-  signs in again once after adding a factor, and a person who already has one once after you upgrade, before a step-up
-  passes. Leave that key alone
+  no code then and tells the person to sign out and sign in again; given `signInAgain` (`useStepUp` gives it), it
+  offers a button that does, and brings them back to the screen once they have. In real mode SSSB records the factors
+  it sees on the account, and when it first saw each, in the account's private metadata under `sssbSecondFactorsSeen`,
+  so a person signs in again once after adding a factor before a step-up passes. A person who already had one when you
+  upgraded is recorded by a one-time sweep the scheduled tick runs over the identity provider's users, outside any
+  session; a session they begin after the sweep reaches their account passes, and one begun before it signs in again
+  once. Leave that key alone
   in your own Clerk code, and never replace a user's private metadata whole (`replaceUserMetadata`), which drops it and
   sends everyone with a factor to sign in again.
 - Turning the setting on revokes no token minted before, and credentials with no session, personal tokens and inbound

@@ -151,19 +151,23 @@ ends as the signal asked.
   typecheck and the checks into a `lint-typecheck` job beside them (`split-lint-typecheck: true` makes that move
   alone): worth it once the unit tests are your pull requests' longest job. Its `coverage` input (true unless you set
   it) set to false runs `test:unit` rather than `test:coverage`. `workspace-checks` runs knip and jscpd, which SSSB's workflow does not;
-  `secret-scan` runs gitleaks with your `.gitleaks.toml` over a pull request's own commits, and over a push to `main`'s whole
-  history, never every branch (`.github/scripts/secret-scan-range.sh` picks the range), then `sssb check-gitleaks`
+  `secret-scan` runs gitleaks with your `.gitleaks.toml` over every commit a pull request would bring to your default
+  branch (measured from that branch, not the pull request's base, so a pull request opened into another branch and
+  retargeted later was already read in full), and over a push to `main`'s whole history, never every branch
+  (`.github/scripts/secret-scan-range.sh` picks the range), then `sssb check-gitleaks`
   (fetched from the registry at the version range your root `package.json` gives `@sssb/tools`, so no pnpm command runs
   after the scan), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
   one value and one rule, fails a `.gitleaksignore`, and proves each entry with gitleaks: the value is skipped and a
   near-miss of it is reported. Each entry's value and rule needs a case in `.gitleaks-probe.json` (the generated
   `.gitleaks.toml`'s comment shows one); a workspace with no entries needs no file. The scan reads every changed line:
   a file `.gitattributes` marks `-diff` or `binary` (`--text`), a renamed file (`--no-renames`), and each merge against
-  its first parent (`--diff-merges=first-parent`). It does not read the paths gitleaks' default rules skip, which
-  include `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `poetry.lock`, `node_modules/` at any depth,
-  `.pdf`, `.svg`, `.png`, font and `.bin` files, and any path containing `gitleaks.toml` (gitleaks 8.30.1; SSSB's
-  allowlist shape cannot turn that list off), nor a UTF-16 or gzipped file, nor a value in a file name or commit
-  message. The range script and the
+  its first parent (`--diff-merges=first-parent`). The scan skips the paths gitleaks' default rules skip
+  (`pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `node_modules/` at any depth, `.pdf`, `.svg`, `.png`,
+  font and `.bin` files, and more), so `sssb check-gitleaks --range` reads the same range again with the same rules,
+  shipped in `@sssb/tools` without that path list, and your own entries: only your root `.gitleaks.toml` is skipped,
+  whose regexes are the values it allows. It also pulls text stored as UTF-16 or UTF-32, which the scan cannot read as
+  committed, out of the same diff and reads it. Neither reads a compressed file (gzip; a stored zip or tar is read) or
+  a value in a file name, a commit message or an author. The range script and the
   workflow run as the pull request writes them, so review a change under `.github/` as you would the workflow itself:
   `CODEOWNERS` is the place to require it.
 - **The owner files**, from `--repo` and `--owner`: `CODEOWNERS`, `SECURITY.md` (your own short policy, which
@@ -406,8 +410,8 @@ rest of this repository's are SSSB's own: the second app's (`dev:starter`, `tick
 
 One gate is relaxed in the generated workspace. SSSB's knip workspace carries `includeEntryExports: true`, which
 means "every symbol SSSB PUBLISHES must have a consumer" — an invariant the showcase made true by using
-nearly all of it. A one-entity app does not: `apps/starter` imports about 40 of SSSB's more than 150 published subpaths from its source (a
-few more counting its tests), so the same setting would start demanding you delete the hundred or so others — capabilities you merely have not
+nearly all of it. A one-entity app does not: `apps/starter` imports only some of SSSB's published subpaths from its
+source, so the same setting would start demanding you delete most of the rest — capabilities you merely have not
 reached yet, not dead code. The generated `knip.json` therefore leaves it off. knip keeps reporting unused
 files, and the declared `exports` surface goes back to being what it is without a rich consumer: a
 declaration. The generated `knip.json` carries a few narrow entries beside the app's entry files: at the root,
@@ -504,9 +508,11 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 207 subpaths your app may
-import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
-other 195 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
+lists the subpaths your app may
+import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`), each
+the module it names; `node_modules/@sssb/kit/dist/api-index.md`, generated when the package is packed, lists them and
+says how many there are. The
+other modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
 analyser — and importing one fails
 `pnpm lint` with the rule `sssb/public-surface`, which reads that map directly. Your Playwright specs may import
@@ -982,6 +988,17 @@ the conformance suite's `job-schedules` check fails an app kind the seed alone s
   construct never puts the secret's value in an environment, so getting it into the server's `WEBHOOK_SECRET` is
   yours, as for your other secrets. Without the option nothing in a deployment ticks the route: the `scheduled-tick`
   row of the [cutover checklist](cutover-checklist.md).
+    - **A time of day.** `schedule: Schedule.cron({ hour: '3', minute: '0' })` (UTC) runs it there instead of on a
+      rate, and only then takes `retries` (1 or 2): Lambda tries a failed tick again a minute and then two minutes
+      later. A daily tick that fails loses a day's work, while on a rate the next tick covers a failed one and a retry
+      would overlap it. A cron that fires every few minutes is a rate in effect: give it no retries.
+    - **More rules.** `extraSchedules` runs the same tick on schedules of its own: a follow-up a few minutes after a
+      long daily job, so the personal-data work that job's tick had no time for runs soon (safeinsights/sssb#475,
+      #486). Ticks that overlap both run every drain (safeinsights/sssb#922), so space them further apart than a tick
+      runs.
+    - **A longer server timeout** is not a prop: the tick's windows below are written for the server's 30 seconds,
+      and nothing yet derives them from another (safeinsights/sssb#951). An app that raises it by an escape hatch
+      passes `runScheduledTick` a budget of its own.
 - **How much one tick does** is bounded, so a backlog cannot run the route past the server's 30-second limit: a tick's
   sweep for lost jobs fails at most 100, starting none after its first 2 seconds (this window, the schedules' and the
   retries' counted from the database's wake, below) (a CodeBuild read already under way
@@ -1151,8 +1168,9 @@ SSSB issues, stores and revokes no tokens yet (safeinsights/sssb#108); when it d
 
 Another system calls your app as one of your teams. It signs a short token with a private key of its own, and you
 register the public half for that team. A route for it lives under `apps/<app>/src/app/api/service/` and is wrapped in
-`withServiceCaller`, as the showcase's `apps/showcase/src/app/api/service/respond.ts` writes it, which hands the route
-the caller's team and an actor to authorize.
+SSSB's `withServiceCaller` (`@sssb/kit/server-lib/service-caller`), which hands the route the caller's team and an actor
+to authorize. The authorization scan knows it by the file it resolves to: a wrapper of your own under the same name is
+not the gate a `service/` route needs (safeinsights/sssb#942).
 
 - **The token** is a JWT signed with RS256: `iss` the team's slug, `aud` `<your app's slug>-service`, `iat` and `exp`.
   It may be at most 15 minutes old, or less where the route says so: `withServiceCaller(handler, { maxTokenAge: 120 })`
@@ -1244,8 +1262,8 @@ the caller's team and an actor to authorize.
     )
     ```
 
-    Your `withServiceCaller` takes `options` as its second argument and hands it to `verifyServiceCaller` as its third,
-    as the showcase's `apps/showcase/src/app/api/service/respond.ts` does. The identity then says `noAudience: true`.
+    `withServiceCaller` takes `options` as its second argument and hands it to `verifyServiceCaller`. The identity then
+    says `noAudience: true`.
 
     Know what you accept: `aud` is what stops a token the partner signed for another service from being used here. If the
     partner signs with the same key for someone else, and also sends no `aud` there, that someone can call the routes
@@ -1581,9 +1599,16 @@ of `src` that names Mantine's provider, and an app that imports SSSB's nowhere. 
 checked. An app changes the rest of the theme
 through the identity seam's optional `themeOverride` (`apps/<app>/src/app-config/identity.ts`), a Mantine theme override
 in plain data that `getTenantTheme` merges over SSSB's, then derives the text colors from the result unless the
-override sets its own `other.sssbText`. The `theme-contrast` check computes every pair above for the theme with no
-tenant and each seed tenant's, through Mantine's own variant resolver and CSS variables and SSSB's provider's, and fails
-the app naming each control below its minimum; SSSB's own test of its theme runs the same computation.
+override sets its own `other.sssbText`. The parts of a theme that are functions or class maps (a `variantColorResolver`,
+a component's `vars` or `styles` function, its `classNames`) cannot cross from the layout to the client provider as
+data, nor live in a seam module the server and the proxy load. An app defines them in a `'use client'` module of its
+own and hands them to `ThemeProvider` as `themeFunctions`, from a client glue around the layout's children on the
+server and through `DemoShell`'s `themeProvider` in the static demo; the provider merges them over the theme it is
+handed, a `styles` function over SSSB's styles for that component rather than replacing them. The `theme-contrast`
+check computes every pair above for the theme with no tenant and each seed tenant's, through the theme's variant
+resolver (the app's, where the `themeFunctions` it passes the conformance suite has one) and the CSS variables
+Mantine's provider and SSSB's write, plus every colour of each variant the suite's `themeVariants` names at 4.5:1, and
+fails the app naming each control below its minimum; SSSB's own test of its theme runs the same computation.
 
 ### The display time zone: `params.ui.timeZone`
 
@@ -1736,12 +1761,48 @@ addendum of that date.
 
     A policy of your own, as `responseHeadersPolicy`, replaces the whole set.
 
+- **Your domain.** `domain: { names, certificate }` serves the app on your names with your ACM certificate, which
+  must be in us-east-1, CloudFront's region for one. Viewers must then speak TLS 1.2 or later (`TLSv1.2_2021`), by
+  SNI, which CloudFront's own certificate cannot require. The DNS records that point the names at
+  `sssbApp.distribution.distributionDomainName`, `PUBLIC_ORIGIN` and the auth provider's allowed origins are yours: the
+  `domains-and-certs` row of the [cutover checklist](cutover-checklist.md).
+- **A web ACL.** `webAclArn` puts a WAF web ACL of yours (WAFv2, CloudFront scope) on the distribution. The
+  construct makes none.
 - **A behavior you add.** A behavior you add to `sssbApp.distribution` gets none of this unless you give it all three:
     - `viewerProtocolPolicy: REDIRECT_TO_HTTPS`;
     - `responseHeadersPolicy: sssbApp.responseHeadersPolicy`;
     - for one that reaches the server, `sssbApp.forwardedHost` on `viewer-request`, or `cdk synth` fails: without it, a
       visitor would write the host and address the server believes. The check covers every distribution in the
       construct's stack, and an origin group with the server among its members.
+
+### What `SssbApp` alarms on, and where its logs go
+
+- **Logs.** The construct makes a log group for each of its functions (the server, the migrator, and the tick when it
+  ticks), kept for `logRetention` (one of `aws_logs.RetentionDays`, three months when left out), as
+  `sssbApp.logGroups`. A deployment from a release before the construct made them wrote to the groups Lambda made,
+  `/aws/lambda/<name>`, which never expire. After the upgrade nothing writes to them, and nothing deletes them: delete
+  them yourself once their logs no longer matter.
+- **Alarms.**
+    - **Kept:** the server's errors and throttles, and, with `scheduledTick`, the tick's errors.
+    - **New:** one per warning line of the kit's that a person acts on, counted from the server's log by a metric filter
+      in the namespace `SSSB/<stack name>/<slug>`:
+        - an erasure that keeps failing;
+        - personal-data requests due for a day or more;
+        - the tick finding the database unavailable: on a rate, when two ticks in a row meet it (a database waking
+          from a pause says it once or twice, on one tick); on a cron, when a run fails every time it tries, two lines
+          for each of its invocations (the first and `scheduledTick.retries` more) in an hour;
+        - where the app takes inbound email, an inbound email whose outcome was never recorded.
+    - **Where the terms come from.** The filters' terms are `@sssb/kit/core/log-terms`, read from your app's own kit at
+      synth, so an alarm follows the wording of the release you run. Without `SssbApp`, build the same filters from
+      `cloudWatchFilterPattern(name)` in that module.
+    - **Adding your own action.** All of them are `sssbApp.alarms`, by id.
+- **Where they alert.** `alerts: { emails: [...] }` (at most 10) makes a topic with one subscription per address. Each
+  address confirms by email. `alerts: { topic }` uses yours. Every alarm alerts it, and so does the budget: it mails
+  the addresses, or publishes to your topic. The construct never changes your topic's policy, and warns at synth. Let
+  `budgets.amazonaws.com` publish in it, and, since a topic policy replaces SNS's default, `cloudwatch.amazonaws.com`
+  too. Left out, nothing alerts anyone.
+- **The budget** is named per region, stack and construct path, as the CloudFront names are, so one slug and
+  environment deployed twice into an account no longer collide. The upgrade replaces the budget under its new name.
 
 ## Upgrading, step by step
 
@@ -1865,8 +1926,9 @@ guide), `docs/cutover-checklist.md` and `apps/<app>/DEMO-SIZE.md`. SSSB's doc se
 the runbooks, and its dated records) stays in SSSB's repository, mapped in [docs/README.md](README.md); the generator
 copies none of it but the app guide (`.claude/sssb-guide.md`), so read it there, at the release you are on.
 
-The habits worth taking with you: record unplanned decisions and hard-won lessons as they happen (SSSB keeps
-`docs/decision-log.md` and `docs/build-notes.md`, append-only, and a file of your own does the same job); amend a
+The habits worth taking with you: record unplanned decisions and hard-won lessons as they happen (SSSB keeps each as
+a dated file of its own, under `docs/decisions/` and `docs/build-notes/`, so two branches never edit the same file;
+records of your own do the same job); amend a
 decision by appending a dated note, never by editing what it said; run the plugin's `sssb:doc-steward` agent on a
 branch diff before a PR; and `/sssb:pre-pr` runs the verify gate plus a branch review. `CLAUDE.md` teaches all of this
 to agent sessions: keep it current as your product diverges.

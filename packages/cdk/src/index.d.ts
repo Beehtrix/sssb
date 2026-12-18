@@ -107,8 +107,27 @@ export interface ScheduledTickProps {
      * construct never puts its value in an environment: the tick's function reads it on each run.
      */
     readonly webhookSecret: cdk.aws_secretsmanager.ISecret
-    /** How often the tick runs, in whole minutes: 5 minutes when left out. */
+    /** How often the tick runs, in whole minutes: 5 minutes when left out (with no `schedule`). */
     readonly every?: cdk.Duration
+    /**
+     * When the tick runs, in place of `every`: an EventBridge schedule, a rate (`Schedule.rate`) or a cron
+     * (`Schedule.cron({ hour: '3', minute: '0' })`, a time of day in UTC). Not with `every`.
+     */
+    readonly schedule?: cdk.aws_events.Schedule
+    /**
+     * How many times Lambda retries a failed tick, 0 (the default) to 2, a minute and then two minutes after the
+     * failure. Only with a cron `schedule`: a tick that runs once a day loses the day's work when it fails, where a
+     * rate's next tick covers a failed one and a retry would overlap it. They apply to every rule's ticks, so not with
+     * an extra schedule on a rate either.
+     */
+    readonly retries?: 0 | 1 | 2
+    /**
+     * More rules that run the same tick on schedules of their own: a follow-up tick a few minutes after a long daily
+     * job, so the work that job's tick ran out of time for (the personal-data windows, safeinsights/sssb#475, #486)
+     * runs soon. A tick from one rule can overlap one from another, and two at once both run every drain
+     * (safeinsights/sssb#922): space them further apart than a tick runs.
+     */
+    readonly extraSchedules?: readonly cdk.aws_events.Schedule[]
 }
 
 export interface SssbAppProps {
@@ -169,6 +188,48 @@ export interface SssbAppProps {
      * invoking the server directly. Left out, nothing in the deployment ticks it.
      */
     readonly scheduledTick?: ScheduledTickProps
+    /**
+     * Where the construct's alarms and its budget alert (safeinsights/sssb#348): a topic of your own, or email addresses,
+     * for which the construct makes a topic with one subscription each (each address confirms it by email). Left out,
+     * the alarms and the budget alert nobody. Every alarm gets it: the server's errors and throttles, the tick's errors,
+     * and one per warning line of the kit's an operator acts on (`@sssb/kit/core/log-terms`). With a topic, the budget
+     * publishes to it, and the construct leaves the topic's policy as it is: let `budgets.amazonaws.com` publish in it
+     * (a topic policy you add replaces SNS's default, so let `cloudwatch.amazonaws.com` publish there too, or no alarm
+     * reaches the topic). With addresses, at most 10 (AWS Budgets' limit), the budget mails them directly.
+     */
+    readonly alerts?: { readonly topic: cdk.aws_sns.ITopic } | { readonly emails: readonly string[] }
+    /**
+     * How long the server's, the migrator's and the tick's logs are kept: one of `aws_logs.RetentionDays`, three months
+     * when left out. The construct makes a log group for each function; the groups Lambda made before (`/aws/lambda/<name>`)
+     * are no longer written to, and are left, with their retention, for you to delete.
+     */
+    readonly logRetention?: cdk.aws_logs.RetentionDays
+    /**
+     * The distribution's own domain names, and the ACM certificate (from us-east-1, CloudFront's region for it) that
+     * covers them. Viewers then must speak TLS 1.2 or later (`TLSv1.2_2021`), by SNI. Left out, the app is served on the
+     * distribution's `*.cloudfront.net` name with CloudFront's certificate, whose minimum stays TLSv1. The DNS records
+     * that point the names at `distribution.distributionDomainName` are yours, as is `PUBLIC_ORIGIN`.
+     */
+    readonly domain?: {
+        readonly names: readonly string[]
+        readonly certificate: cdk.aws_certificatemanager.ICertificate
+    }
+    /**
+     * A WAF web ACL of your own on the distribution: the ARN of a WAFv2 web ACL of CloudFront scope (made in
+     * us-east-1). The construct makes none.
+     */
+    readonly webAclArn?: string
+    /**
+     * The server's code, shipped by the stack, in place of the placeholder the deploy pipeline replaces with
+     * `update-function-code` (ADR-0001, addendum 2026-12-18). `code` is the standalone server's bundle with its `run.sh`
+     * (`aws_lambda.Code.fromAsset(dir)`, say); `staticAssets` are sources copied into the assets bucket at their own
+     * keys (a directory holding `_next/static/...`), never pruned. With it, never ship the code another way too: the
+     * stack's next deploy puts its own code back. Left out, the placeholder, as before.
+     */
+    readonly serverCode?: {
+        readonly code: cdk.aws_lambda.Code
+        readonly staticAssets?: readonly cdk.aws_s3_deployment.ISource[]
+    }
 }
 
 /**
@@ -216,4 +277,19 @@ export declare class SssbApp extends Construct {
     readonly databaseTransport: DatabaseTransport
     /** The scheduled tick's function, when `scheduledTick` is given. */
     readonly scheduledTick: cdk.aws_lambda.Function | undefined
+    /** The topic the alarms and the budget alert: `alerts`' own, or the one made for its addresses. */
+    readonly alertTopic: cdk.aws_sns.ITopic | undefined
+    /**
+     * Every alarm the construct makes, by construct id: `ServerErrorsAlarm`, `ServerThrottlesAlarm`,
+     * `ScheduledTickErrorsAlarm` (with `scheduledTick`), and one per warning line of the kit's: `ErasureStuckAlarm`,
+     * `PersonalDataOverdueAlarm`, `TickDatabaseUnavailableAlarm` and `InboundOutcomeLostAlarm` (where the app takes inbound
+     * email). Add an action of your own to any of them here.
+     */
+    readonly alarms: Readonly<Record<string, cdk.aws_cloudwatch.Alarm>>
+    /** The log groups the construct made for its functions, with `logRetention`. */
+    readonly logGroups: {
+        readonly server: cdk.aws_logs.ILogGroup
+        readonly migrator: cdk.aws_logs.ILogGroup
+        readonly scheduledTick?: cdk.aws_logs.ILogGroup
+    }
 }

@@ -132,7 +132,7 @@ const ROOT_DEV_DEPENDENCIES = [
 ]
 
 /** The actions the generated workflow's own jobs use, pinned as SSSB's reusable workflow pins them. */
-const ACTIONS = ['actions/checkout', 'pnpm/action-setup', 'actions/setup-node']
+const ACTIONS = ['actions/checkout', 'pnpm/action-setup', 'actions/setup-node', 'actions/cache']
 
 /**
  * @typedef {{
@@ -455,15 +455,15 @@ function writeTemplate({ repoRoot, outDir, workflowRef, warn = () => {} }) {
     const releaseAge = /^minimumReleaseAge:\s*(\d+)\s*$/m.exec(workspace)?.[1]
     const appChecks = readFileSync(at('.github/workflows/app-checks.yml'), 'utf8')
     const checks = readFileSync(at('.github/workflows/checks.yml'), 'utf8')
-    const gitleaksVersion = /gitleaks\/releases\/download\/v(\d+\.\d+\.\d+)\//.exec(checks)?.[1]
+    const gitleaksVersion = /^\s*GITLEAKS_VERSION: (\d+\.\d+\.\d+)\s*$/m.exec(checks)?.[1]
     if (!gitleaksVersion) throw new CreateError("could not read the gitleaks version from the repository's checks.yml")
     // The release asset's sha256, which the secret-scan step checks before it runs the binary: an asset is as
     // replaceable as a tag, and this one is executed. Read beside the version, so the two move together.
-    const gitleaksSha256 = /\becho "([0-9a-f]{64}) +[^"\n]*gitleaks[^"\n]*" *\| *sha256sum -c -/.exec(checks)?.[1]
+    const gitleaksSha256 = /^\s*GITLEAKS_SHA256: ([0-9a-f]{64})\s*$/m.exec(checks)?.[1]
     if (!gitleaksSha256) {
         throw new CreateError(
-            "could not read the gitleaks download's sha256 from the repository's checks.yml (an " +
-                '`echo "<sha256>  <file>" | sha256sum -c -` line beside the download)',
+            "could not read the gitleaks download's sha256 from the repository's checks.yml (a " +
+                "`GITLEAKS_SHA256: <sha256>` line beside `GITLEAKS_VERSION`, in the secret-scan job's `env`)",
         )
     }
 

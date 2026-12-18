@@ -1,0 +1,6 @@
+{
+    "erasureStuck": ["SSSB personal data: erasure", "keeps failing"],
+    "personalDataOverdue": ["SSSB personal data:", "have been due for a day or more"],
+    "tickDatabaseUnavailable": ["SSSB tick: database unavailable"],
+    "inboundOutcomeLost": ["SSSB inbound email:", "its outcome was never recorded"]
+}

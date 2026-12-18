@@ -19,9 +19,11 @@ import { PERSONAL_DATA_COPY_EXPIRY_DAYS, PERSONAL_DATA_COPY_PREFIX } from './per
 import { portsEnvironment } from './optional-ports.js'
 import { assertUiTheme } from './theme-tokens.js'
 import { addScheduledTick } from './scheduled-tick.js'
+import { distributionOptions, serverCodeOf } from './distribution-options.js'
+import { alertOn, alertTarget, budgetSubscribers, kitLogTerms, logRetentionOf, logTermAlarms } from './alerts.js'
 
-const { aws_budgets, aws_cloudfront, aws_cloudfront_origins, aws_cloudwatch, aws_ec2, aws_lambda } = cdk
-const { aws_lambda_nodejs, aws_rds, aws_s3, aws_secretsmanager } = cdk
+const { aws_budgets, aws_cloudfront, aws_cloudfront_origins, aws_cloudwatch, aws_ec2, aws_lambda, aws_logs } = cdk
+const { aws_lambda_nodejs, aws_rds, aws_s3, aws_s3_deployment, aws_secretsmanager, custom_resources } = cdk
 
 const HERE = path.dirname(fileURLToPath(import.meta.url))
 
@@ -490,9 +492,24 @@ export class SssbApp extends Construct {
         ) {
             throw new Error("SssbApp: scheduledTick.webhookSecret must be the secret the server's WEBHOOK_SECRET holds")
         }
+        // The distribution's domain and web ACL, and the server's code: validated here (./distribution-options.js).
+        const ownDistribution = distributionOptions({ domain: props.domain, webAclArn: props.webAclArn })
+        const serverCode = serverCodeOf(props.serverCode)
         const dataApi = transport === 'data-api'
         const removalPolicy = isProd ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY
         const migratorSource = resolveMigrator(appDir)
+        // The kit's warning lines an operator alarms on (`@sssb/kit/core/log-terms`), read from the app's own kit, so
+        // the alarms below match the wording of the release the app runs (./alerts.js).
+        const logTerms = kitLogTerms(appDir)
+        const logRetention = logRetentionOf(props.logRetention)
+        // Where the alarms and the budget alert (safeinsights/sssb#348): none given, they alert nobody, as before.
+        const alerts = alertTarget(this, props.alerts)
+        // The construct's own log groups, one per function, so it owns their retention and can filter the server's for
+        // the kit's warning lines. Lambda's own (`/aws/lambda/<name>`) are no longer written to, and are left as they
+        // are: nothing here deletes them. Each has the stack's removal policy; their logical ids are stateful (the
+        // stateful logical ids snapshot): a new id is a new group, empty.
+        /** @param {string} id */
+        const logGroup = (id) => new aws_logs.LogGroup(this, id, { retention: logRetention, removalPolicy })
 
         // ---- networking -------------------------------------------------------------------
         // pg: one NAT gateway so the in-VPC Lambdas can reach the hosted auth/email/LLM services —
@@ -675,10 +692,12 @@ export class SssbApp extends Construct {
         const server = new aws_lambda.Function(this, 'Server', {
             runtime: aws_lambda.Runtime.NODEJS_22_X,
             architecture: aws_lambda.Architecture.X86_64,
-            code: serverPlaceholderCode(),
+            // The placeholder, unless the stack ships the code itself (`serverCode`, ./distribution-options.js).
+            code: serverCode?.code ?? serverPlaceholderCode(),
             handler: 'run.sh',
             memorySize: 1769, // 1 vCPU-second per second — the sweet spot for SSR cold starts
             timeout: cdk.Duration.seconds(30),
+            logGroup: logGroup('ServerLogs'),
             ...lambdaNetwork,
             layers: [
                 aws_lambda.LayerVersion.fromLayerVersionArn(
@@ -714,6 +733,8 @@ export class SssbApp extends Construct {
             },
         })
         grantDatabase(server)
+        /** The server's function resource, for what its code must wait on (`serverCode`, below). */
+        const serverFunction = /** @type {cdk.CfnResource} */ (server.node.defaultChild)
         storageBucket?.grantReadWrite(server)
         erasureLogKey?.grantRead(server)
 
@@ -736,6 +757,7 @@ export class SssbApp extends Construct {
             depsLockFilePath: migratorSource.lockFile,
             handler: 'handler',
             timeout: cdk.Duration.minutes(5),
+            logGroup: logGroup('MigratorLogs'),
             ...lambdaNetwork,
             // pg: the handler builds its own connection string from the secret. data-api: the same
             // variables as the server (the handler follows DATABASE_TRANSPORT too).
@@ -764,6 +786,46 @@ export class SssbApp extends Construct {
             },
         })
         grantDatabase(migrator)
+        // Where the stack ships the server's code (`serverCode`), one deploy updates the server and the Migrator
+        // together, and the server's update is the traffic shift (docs/runbooks/deploy.md, which runs the Migrator
+        // first). So a custom resource runs the Migrator in the deploy, before the server's code changes, and fails the
+        // deploy when it fails (assets/migrate-before-server). It names the Migrator's published version, so it runs
+        // whenever the Migrator's code changed, which is when the bundle carries migrations not yet run. It waits for
+        // the whole cluster, writer included: on a first deploy the cluster is complete before its writer exists. A
+        // rollback to an older version runs nothing, since that bundle would refuse the database it left ahead of it.
+        if (serverCode) {
+            const migrateHandler = new aws_lambda.Function(this, 'MigrateBeforeServerHandler', {
+                description: `${slug}: runs the Migrator before the server's new code, in a deploy that ships it`,
+                runtime: aws_lambda.Runtime.NODEJS_22_X,
+                architecture: aws_lambda.Architecture.ARM_64,
+                code: aws_lambda.Code.fromAsset(path.join(HERE, 'assets/migrate-before-server')),
+                handler: 'index.onEvent',
+                memorySize: 256,
+                // The Migrator's 5 minutes, and the invoke around it.
+                timeout: cdk.Duration.minutes(7),
+                logGroup: logGroup('MigrateBeforeServerLogs'),
+            })
+            migrator.grantInvoke(migrateHandler)
+            // Whether the stack is rolling back: this stack's status, and nothing else's.
+            migrateHandler.addToRolePolicy(
+                new cdk.aws_iam.PolicyStatement({
+                    actions: ['cloudformation:DescribeStacks'],
+                    resources: [cdk.Aws.STACK_ID],
+                }),
+            )
+            const provider = new custom_resources.Provider(this, 'MigrateBeforeServerProvider', {
+                onEventHandler: migrateHandler,
+                logGroup: logGroup('MigrateBeforeServerProviderLogs'),
+            })
+            const migrate = new cdk.CustomResource(this, 'MigrateBeforeServer', {
+                serviceToken: provider.serviceToken,
+                resourceType: 'Custom::SssbMigrateBeforeServer',
+                properties: { HandlerArn: migrator.currentVersion.functionArn },
+            })
+            migrate.node.addDependency(db)
+            // The function itself, not its security group: the cluster admits that group, and waits on nothing here.
+            serverFunction.node.addDependency(migrate)
+        }
 
         // ---- the request body's hash (Lambda@Edge) ------------------------------------------
         // Lambda takes no unsigned payload behind origin access control: a request with a body must carry its
@@ -896,6 +958,7 @@ export class SssbApp extends Construct {
         // First deploys ride *.cloudfront.net; custom domains + certs are cutover row
         // `domains-and-certs`. Every behavior redirects plain HTTP to HTTPS.
         const distribution = new aws_cloudfront.Distribution(this, 'Distribution', {
+            ...ownDistribution,
             defaultBehavior: {
                 // withOriginAccessControl, not the plain constructor: it creates the OAC and grants
                 // this distribution — and only this distribution — permission to invoke the URL.
@@ -932,6 +995,21 @@ export class SssbApp extends Construct {
             },
         })
 
+        // The server's static files, where the stack ships the code (`serverCode.staticAssets`): copied into the assets
+        // bucket at their own keys, never pruned, so a page a browser loaded before a deploy still finds its scripts.
+        // The server waits for them: its new pages name the new files.
+        if (serverCode?.staticAssets) {
+            const staticAssets = new aws_s3_deployment.BucketDeployment(this, 'StaticAssets', {
+                sources: [...serverCode.staticAssets],
+                destinationBucket: assetsBucket,
+                prune: false,
+                // A Next build's static files run to thousands; 128 MB, the default, is short of what the copy needs.
+                memoryLimit: 512,
+                logGroup: logGroup('StaticAssetsLogs'),
+            })
+            serverFunction.node.addDependency(staticAssets)
+        }
+
         // ---- scheduled-work tick (cutover `scheduled-tick`) ------------------------------
         // Opt-in: given the secret the server's WEBHOOK_SECRET holds, an EventBridge rule runs a function that
         // POSTs the app's cron route with it, by invoking the server directly (./scheduled-tick.js). Left out, nothing
@@ -943,43 +1021,70 @@ export class SssbApp extends Construct {
                   functionUrl,
                   webhookSecret: scheduledTick.webhookSecret,
                   every: scheduledTick.every,
+                  schedule: scheduledTick.schedule,
+                  retries: scheduledTick.retries,
+                  extraSchedules: scheduledTick.extraSchedules,
+                  logGroup: logGroup('ScheduledTickLogs'),
               })
             : undefined
 
         // ---- basic alarms ---------------------------------------------------------------------
         // Draft thresholds; replaced by the shared monitoring constructs at cutover.
-        new aws_cloudwatch.Alarm(this, 'ServerErrorsAlarm', {
+        const serverErrorsAlarm = new aws_cloudwatch.Alarm(this, 'ServerErrorsAlarm', {
             metric: server.metricErrors({ period: cdk.Duration.minutes(5) }),
             threshold: 5,
             evaluationPeriods: 1,
             treatMissingData: aws_cloudwatch.TreatMissingData.NOT_BREACHING,
         })
-        new aws_cloudwatch.Alarm(this, 'ServerThrottlesAlarm', {
+        const serverThrottlesAlarm = new aws_cloudwatch.Alarm(this, 'ServerThrottlesAlarm', {
             metric: server.metricThrottles({ period: cdk.Duration.minutes(5) }),
             threshold: 1,
             evaluationPeriods: 1,
             treatMissingData: aws_cloudwatch.TreatMissingData.NOT_BREACHING,
         })
+        // The kit's warning lines (`@sssb/kit/core/log-terms`), counted from the server's log (./alerts.js).
+        const logAlarms = logTermAlarms(this, {
+            logGroup: server.logGroup,
+            terms: logTerms,
+            namespace: `SSSB/${stack.stackName}/${slug}`,
+            inboundEmail: (portsEnv['INBOUND_EMAIL_PROVIDER'] ?? 'mailgun') !== 'none',
+            // The tick's interval where it runs on a rate; a cron's is not one number, and counts otherwise (./alerts.js).
+            ...(tick?.rateMinutes !== undefined && { tickEvery: cdk.Duration.minutes(tick.rateMinutes) }),
+            // A cron tick's run: its invocation and Lambda's retries of it, each saying the line at most twice.
+            ...(tick && tick.rateMinutes === undefined && { cronTickInvocations: 1 + (scheduledTick?.retries ?? 0) }),
+        })
+        /** @type {Record<string, cdk.aws_cloudwatch.Alarm>} */
+        const alarms = {
+            ServerErrorsAlarm: serverErrorsAlarm,
+            ServerThrottlesAlarm: serverThrottlesAlarm,
+            ...(tick && { ScheduledTickErrorsAlarm: tick.errorsAlarm }),
+            ...logAlarms,
+        }
+        alertOn(Object.values(alarms), alerts)
 
         // ---- budget guard -------------------------------------------------------------------
+        // Named like the CloudFront names, per region, stack and construct path: budget names are unique per account, so
+        // one slug and environment deployed twice into an account would otherwise collide (safeinsights/sssb#348). It
+        // alerts where `alerts` says, and nobody when it is left out.
         new aws_budgets.CfnBudget(this, 'Budget', {
             budget: {
-                budgetName: `${slug}-${props.environment.toLowerCase()}`,
+                budgetName: accountUniqueName('budget'),
                 budgetType: 'COST',
                 timeUnit: 'MONTHLY',
                 budgetLimit: { amount: 50, unit: 'USD' },
             },
-            notificationsWithSubscribers: [
-                {
-                    notification: {
-                        notificationType: 'ACTUAL',
-                        comparisonOperator: 'GREATER_THAN',
-                        threshold: 80,
+            ...(alerts && {
+                notificationsWithSubscribers: [
+                    {
+                        notification: {
+                            notificationType: 'ACTUAL',
+                            comparisonOperator: 'GREATER_THAN',
+                            threshold: 80,
+                        },
+                        subscribers: budgetSubscribers(alerts),
                     },
-                    // cutover `cloud-accounts`: replace with a real alert address from config/params.ts
-                    subscribers: [{ subscriptionType: 'EMAIL', address: 'PLACEHOLDER_BUDGET_ALERT_EMAIL' }],
-                },
-            ],
+                ],
+            }),
         })
 
         new cdk.CfnOutput(this, 'DistributionDomain', { value: distribution.distributionDomainName })
@@ -1046,5 +1151,12 @@ export class SssbApp extends Construct {
         this.erasureLogKey = erasureLogKey
         this.databaseTransport = transport
         this.scheduledTick = tick?.ticker
+        this.alertTopic = alerts?.topic
+        this.alarms = alarms
+        this.logGroups = {
+            server: server.logGroup,
+            migrator: migrator.logGroup,
+            ...(tick && { scheduledTick: tick.ticker.logGroup }),
+        }
     }
 }

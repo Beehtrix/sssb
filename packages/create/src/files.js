@@ -364,6 +364,10 @@ export const GITLEAKS = `# gitleaks' default rules (the secret-scan job in .gith
 #
 #   { "cases": [{ "file": "src/x.test.ts", "rule": "generic-api-key", "allowed": "the-whole-flagged-value",
 #                 "line": "const token = '{value}'" }] }
+#
+# A value a rule matches across lines (private-key, from one key header to the next): write its line breaks as \\n in
+# the regex, and give the case's "allowed" as a list of strings cut between "-----" and "BEGIN", so the cases file is
+# not itself a finding.
 [extend]
 useDefault = true
 `
@@ -521,15 +525,29 @@ jobs:
         timeout-minutes: 30
         permissions:
             contents: read
+        env:
+            # The pinned binary, stated once: the cache key and the download read both. The digest is the one gitleaks
+            # publishes for this asset; the binary runs only if the tarball, cached or downloaded, matches it.
+            GITLEAKS_VERSION: ${c.meta.gitleaksVersion}
+            GITLEAKS_SHA256: ${c.meta.gitleaksSha256}
         steps:
             - uses: ${c.meta.actions['actions/checkout']}
               with:
                   fetch-depth: 0 # every commit of the range: a secret committed then deleted is still leaked
                   persist-credentials: false # gitleaks reads the local history; nothing here needs the token
+            # The tarball is cached so a slow or briefly unreachable github.com costs nothing once a run has fetched it.
+            - name: cache the gitleaks download
+              uses: ${c.meta.actions['actions/cache']}
+              with:
+                  path: \${{ runner.temp }}/gitleaks.tar.gz
+                  key: gitleaks-\${{ env.GITLEAKS_VERSION }}-\${{ env.GITLEAKS_SHA256 }}
             - name: gitleaks (pinned binary; gitleaks-action requires a license key for organization repositories)
               # The range is captured on its own line, so a failure of the script stops the step: inside the gitleaks
               # command's arguments it would not, and gitleaks would run with no range, which is \`--all\`.
-              # The digest is the one gitleaks publishes for this asset; the binary runs only if the download matches it.
+              # The tarball is used only if it matches the digest in the job's \`env\`, whether the cache restored it or
+              # curl fetched it. A restored file that does not match is deleted and fetched again; a fetch that does not
+              # match fails the step. curl gives up on a connection after 20 seconds, a transfer after 120, and retries
+              # every failure five times, ten seconds apart: its default waits five minutes to connect and never retries.
               # \`--ignore-gitleaks-allow\`: a \`gitleaks:allow\` comment on a line would skip its finding whatever
               # .gitleaks.toml says, so a value is allowed only there.
               # The log options ahead of the range: gitleaks reads \`git log -p\`, which shows a file marked \`-diff\` or
@@ -540,16 +558,22 @@ jobs:
               # merge against its first parent.
               env:
                   EVENT_NAME: \${{ github.event_name }}
-                  BASE_SHA: \${{ github.event.pull_request.base.sha }}
+                  DEFAULT_BRANCH: \${{ github.event.repository.default_branch }}
                   HEAD_SHA: \${{ github.event.pull_request.head.sha }}
               run: |
-                  curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" https://github.com/gitleaks/gitleaks/releases/download/v${c.meta.gitleaksVersion}/gitleaks_${c.meta.gitleaksVersion}_linux_x64.tar.gz
-                  echo "${c.meta.gitleaksSha256}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
-                  tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
+                  tarball="$RUNNER_TEMP/gitleaks.tar.gz"
+                  if ! { [ -f "$tarball" ] && echo "$GITLEAKS_SHA256  $tarball" | sha256sum -c -; }; then
+                      rm -f "$tarball"
+                      curl -sSfL --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors --retry-delay 10 -o "$tarball" "https://github.com/gitleaks/gitleaks/releases/download/v\${GITLEAKS_VERSION}/gitleaks_\${GITLEAKS_VERSION}_linux_x64.tar.gz"
+                      echo "$GITLEAKS_SHA256  $tarball" | sha256sum -c -
+                  fi
+                  tar -xzf "$tarball" gitleaks
                   range=$(bash .github/scripts/secret-scan-range.sh)
+                  echo "SCAN_RANGE=\${range}" >> "$GITHUB_ENV"
                   ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --no-renames --diff-merges=first-parent \${range:?}"
             # "No leaks found" cannot tell a narrow allowlist from a hole: this fails a .gitleaks.toml entry not shaped to
-            # skip exactly one value, a .gitleaksignore, and an entry whose near-miss gitleaks does not report. No pnpm
+            # skip exactly one value, a .gitleaksignore, and an entry whose near-miss gitleaks does not report, and reads
+            # the text the range adds as UTF-16 or UTF-32, which the scan cannot read as committed. No pnpm
             # command runs in the checkout after the scan (an install, \`pnpm exec\` and setup-node's pnpm cache each run
             # code a pull request can change: a lifecycle script, a .pnpmfile), so nothing outside .github/ can rewrite
             # what the scan read before the check reads it. @sssb/tools is fetched instead, into the runner's temp directory, at the
@@ -569,7 +593,7 @@ jobs:
                   fi
                   tarball=$(cd "$RUNNER_TEMP" && npm pack "@sssb/tools@$spec" --silent)
                   tar -xzf "$RUNNER_TEMP/$tarball" -C "$RUNNER_TEMP"
-                  node "$RUNNER_TEMP/package/bin/sssb.js" check-gitleaks ./gitleaks --root "$GITHUB_WORKSPACE"
+                  node "$RUNNER_TEMP/package/bin/sssb.js" check-gitleaks ./gitleaks --root "$GITHUB_WORKSPACE" --range "$SCAN_RANGE"
 `
 }
 

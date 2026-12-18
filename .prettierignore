@@ -22,3 +22,8 @@ packages/create/template/
 
 # pack and consume's lockfile seed: written by pnpm, refreshed by `pnpm pack-and-consume --update-lockfile`
 scripts/pack-and-consume/consumer-lock.yaml
+
+# SSSB's two frozen records (safeinsights/sssb#932): tests/docs/records.test.ts pins their content, so a Prettier release
+# that formats Markdown differently must not rewrite them.
+docs/decision-log.md
+docs/build-notes.md

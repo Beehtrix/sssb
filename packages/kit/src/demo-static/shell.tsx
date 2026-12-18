@@ -1,15 +1,6 @@
 import { findOrg, findTenant, type SeedPerson } from '@sssb/app-config/seed'
 import { presets } from '@sssb/app-config/presets'
-import {
-    Anchor,
-    Badge,
-    Button,
-    Group,
-    localStorageColorSchemeManager,
-    type MantineProviderProps,
-    Stack,
-    Text,
-} from '@mantine/core'
+import { Anchor, Badge, Button, Group, localStorageColorSchemeManager, Stack, Text } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { type ComponentType, type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from 'react'
 import { AcceptancesSection } from '../components/agreements/acceptances-section'
@@ -34,7 +25,7 @@ import { NotificationPrefsSection } from '../components/notifications/notificati
 import { OrgScreen, type OrgMember } from '../components/org-screen'
 import { YourDataSection } from '../components/personal-data/your-data-section'
 import { ProfileScreen } from '../components/profile-screen'
-import { ThemeProvider } from '../components/theme-provider'
+import { ThemeProvider, type ThemeProviderProps } from '../components/theme-provider'
 import type { ScreenLayoutProps } from '../components/parts'
 import { WebhookEndpointsCard } from '../components/webhook-endpoints-card'
 import { type Locale, LOCALES } from '../core/locale'
@@ -209,9 +200,16 @@ export interface DemoShellProps {
     mailFrom?: string | undefined
     /**
      * Props for the shell's `ThemeProvider` beside the theme, which the shell takes from the signed-in person's tenant:
-     * the app's own `cssVariablesResolver`, as its locale layout passes one, a `colorSchemeManager`, a style nonce.
+     * the app's own `cssVariablesResolver`, as its locale layout passes one, its `themeFunctions` (the parts of its theme
+     * that are functions or class maps, one object for the app's life), a `colorSchemeManager`, a style nonce.
      */
-    themeProvider?: Omit<MantineProviderProps, 'theme' | 'children'> | undefined
+    themeProvider?: Omit<ThemeProviderProps, 'theme' | 'children'> | undefined
+    /**
+     * The app's own overlays (a toast region, a floating help button), rendered once at the shell's root inside its
+     * theme provider, on every screen, signed out included. Keep them below the Simulator's layer (the guide's UI topic
+     * names the z-index bands).
+     */
+    overlays?: ReactNode
 }
 
 /**
@@ -265,6 +263,7 @@ export function DemoShell({
     coachmark,
     mailFrom,
     themeProvider,
+    overlays,
 }: DemoShellProps) {
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
@@ -983,6 +982,7 @@ export function DemoShell({
                 />
                 {tours.overlay}
             </div>
+            {overlays}
         </ThemeProvider>
     )
 }

@@ -9,10 +9,11 @@ import type { JobHandler } from '../ports/jobs'
  * one that tells a member of its team, and each runner is driven through it: the simulated runner (`fakeJobs.start`),
  * whose notifier it builds itself, and the in-process runner (`createInProcessJobs`), which hands the handler the
  * notifier it is given (the adapter registry gives it one over the request path's deps, which load the registry, so it
- * is stood in for here).
+ * is stood in for here). Each runner also hands it the app's own services from the server-only seam, `ctx.app`
+ * (safeinsights/sssb#885): the fixture's seam exports `appContext`.
  */
 
-const told = vi.hoisted(() => ({ reached: [] as boolean[] }))
+const told = vi.hoisted(() => ({ reached: [] as boolean[], apps: [] as unknown[] }))
 
 const notifyingHandler: JobHandler = async (_payload, ctx) => {
     const members = await ctx.auth.listMembers('depot')
@@ -25,6 +26,7 @@ const notifyingHandler: JobHandler = async (_payload, ctx) => {
         payload: { docketId: ctx.jobId, label: 'from a job', orgName: 'Depot' },
     })
     told.reached.push(reached ?? false)
+    told.apps.push(ctx.app)
     return {}
 }
 
@@ -89,11 +91,12 @@ async function flagged(jobId: string): Promise<string[]> {
 // The first run migrates the simulated world's database, which takes more than the default hook timeout on a busy machine.
 beforeEach(async () => {
     told.reached.length = 0
+    told.apps.length = 0
     const { fakeAuth } = await world()
     vi.spyOn(fakeAuth, 'listMembers').mockResolvedValue(MEMBERS)
 }, 60_000)
 
-describe("a job handler's ctx.notify (#851)", () => {
+describe("a job handler's ctx.notify (#851) and ctx.app (#885)", () => {
     test('the simulated runner hands it one that reaches the member', async () => {
         const { fakeDb, tenantId, orgId } = await world()
         const { fakeJobs } = await import('../adapters/fake/jobs')
@@ -101,6 +104,7 @@ describe("a job handler's ctx.notify (#851)", () => {
         const { id } = await submitJob(fakeDb, fakeJobs, { tenantId, orgId, kind: 'quiet-dockets', payload: {} })
         expect(told.reached).toEqual([true])
         expect(await flagged(id)).toEqual(['admin-active'])
+        expect(told.apps).toEqual([(await import('@sssb/app-config/server')).appContext])
     })
 
     test('the in-process runner hands it the notifier it is given', async () => {
@@ -126,5 +130,6 @@ describe("a job handler's ctx.notify (#851)", () => {
         const { id } = await submitJob(fakeDb, jobs, { tenantId, orgId, kind: 'quiet-dockets', payload: {} })
         expect(told.reached).toEqual([true])
         expect(await flagged(id)).toEqual(['admin-active'])
+        expect(told.apps).toEqual([(await import('@sssb/app-config/server')).appContext])
     })
 })

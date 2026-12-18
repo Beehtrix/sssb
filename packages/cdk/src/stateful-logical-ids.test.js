@@ -7,7 +7,7 @@
 // The snapshot is a plain JSON file compared with `toEqual`, never a Vitest snapshot: `vitest -u` rewrites those, and
 // a local run writes a missing one, so a deleted or regenerated snapshot would pass. This file is changed by hand, in a
 // diff a reviewer reads, with the changeset beside it.
-import { readFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import * as cdk from 'aws-cdk-lib'
@@ -82,12 +82,16 @@ const STATEFUL_TYPES = [
 ]
 const KEEPING_POLICIES = ['Retain', 'RetainExceptOnCreate', 'Snapshot']
 
-/** The shapes an app can deploy: each transport, as a staging (`production: false`) and a production deployment. */
+/**
+ * The shapes an app can deploy: each transport, as a staging (`production: false`) and a production deployment, and a
+ * production deployment that ships its server's code through the stack (`serverCode`), which adds log groups of its own.
+ */
 const SHAPES = /** @type {const} */ ([
-    ['pg', false],
-    ['pg', true],
-    ['data-api', false],
-    ['data-api', true],
+    ['pg', false, false],
+    ['pg', true, false],
+    ['data-api', false, false],
+    ['data-api', true, false],
+    ['pg', true, true],
 ])
 
 /** What the snapshot file says it is, so that a reader of its diff needs nothing else. */
@@ -98,11 +102,13 @@ const COMMENT =
 
 /**
  * The stateful resources of one shape, by logical id, as an adopter's stack holds them: SssbApp under the id
- * `Default`, which CDK leaves out of every logical id under it (the starter's `infra/app.ts`).
+ * `Default`, which CDK leaves out of every logical id under it (the starter's `infra/app.ts`), with the scheduled
+ * tick, whose function's log group is one of them.
  * @param {'pg' | 'data-api'} transport
  * @param {boolean} production
+ * @param {boolean} withServerCode
  */
-function statefulResources(transport, production) {
+function statefulResources(transport, production, withServerCode) {
     const app = new cdk.App({ outdir: makeTestTmpDir('sssb-cdk-'), context: { 'aws:cdk:bundling-stacks': [] } })
     const stack = new cdk.Stack(app, 'Snapshot')
     new SssbApp(stack, 'Default', {
@@ -113,6 +119,14 @@ function statefulResources(transport, production) {
         params: { database: { transport } },
         environment: production ? 'Production' : 'Staging',
         production,
+        scheduledTick: {
+            webhookSecret: cdk.aws_secretsmanager.Secret.fromSecretCompleteArn(
+                stack,
+                'WebhookSecret',
+                'arn:aws:secretsmanager:us-east-1:111111111111:secret:app-webhook-AbCdEf',
+            ),
+        },
+        ...(withServerCode && { serverCode: serverCode() }),
     })
     const resources =
         /** @type {Record<string, { Type: string, DeletionPolicy?: string, UpdateReplacePolicy?: string }>} */ (
@@ -128,13 +142,29 @@ function statefulResources(transport, production) {
     return stateful
 }
 
+/** A server bundle and its static files, as an app that ships its code through the stack hands them over. */
+function serverCode() {
+    const dir = makeTestTmpDir('sssb-cdk-server-')
+    writeFileSync(path.join(dir, 'run.sh'), '#!/bin/sh\nexec node server.js\n')
+    const staticDir = makeTestTmpDir('sssb-cdk-static-')
+    mkdirSync(path.join(staticDir, '_next/static'), { recursive: true })
+    writeFileSync(path.join(staticDir, '_next/static/app.js'), 'export {}\n')
+    return {
+        code: cdk.aws_lambda.Code.fromAsset(dir),
+        staticAssets: [cdk.aws_s3_deployment.Source.asset(staticDir)],
+    }
+}
+
 describe("SssbApp's stateful logical ids", () => {
     /** Each shape's stateful resources, keyed as the snapshot keys them. */
     /** @type {Map<string, Record<string, string>>} */
     const synthesized = new Map()
     beforeAll(() => {
-        for (const [transport, production] of SHAPES) {
-            synthesized.set(`${transport}${production ? ', production' : ''}`, statefulResources(transport, production))
+        for (const [transport, production, withServerCode] of SHAPES) {
+            synthesized.set(
+                `${transport}${production ? ', production' : ''}${withServerCode ? ', server code' : ''}`,
+                statefulResources(transport, production, withServerCode),
+            )
         }
     })
 

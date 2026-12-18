@@ -1,6 +1,6 @@
 # Architecture Decision Records
 
-Fourteen of the sixteen decisions below are **Accepted** (approver: JP Slavinsky). They are the one-way doors — the
+The decisions below are **Accepted** (approver: JP Slavinsky), but for those this paragraph names. They are the one-way doors — the
 choices that shaped everything after them and are expensive to reverse — and they are not open for
 relitigation in routine work. If new information genuinely challenges one, raise it with the approver.
 0013 is **Superseded** by [0014](0014-distribution-as-versioned-packages.md): adopters no longer fork and merge, they

@@ -24,6 +24,7 @@ import {
 } from '../ports/errors'
 import type { StoragePort } from '../ports/storage'
 import { expectPersonErased } from '../testing/person-erased'
+import { logLineMatches } from '../core/log-terms'
 import {
     approveRequest,
     cancelRequest,
@@ -1072,6 +1073,58 @@ describe('runPersonalDataRequest', () => {
         expect(cancelled.state).toBe('cancelled')
     })
 
+    it("hands the app's precheck and erase hooks its server-only seam's appContext as context.app (#885)", async () => {
+        const seen: unknown[] = []
+        const inventory = withPolicy(
+            { holdDays: 0 },
+            {
+                precheck: async ({ app }) => {
+                    seen.push(app)
+                    return { ok: true as const }
+                },
+                erase: async ({ app }) => {
+                    seen.push(app)
+                    return 'done' as const
+                },
+            },
+        )
+        const { request } = await operatorRequest(person, inventory)
+        await runPersonalDataRequest(port, harbor, request.id, deps(inventory), T0)
+        const { appContext } = await import('@sssb/app-config/server')
+        expect(seen.length).toBeGreaterThanOrEqual(2)
+        expect(seen.every((app) => app === appContext)).toBe(true)
+    })
+
+    it('asks for the app context only for an inventory with a hook, and hands on what a test passes', async () => {
+        const passed = { docketClerk: { stamp: (id: string) => `passed:${id}` } }
+        const asked = vi.fn(async () => passed as never)
+        // The fixture's inventory has hooks; this one has none.
+        const hookless: AppPersonalData = {
+            policy: zero.policy,
+            tables: zero.tables,
+            noPersonalData: zero.noPersonalData,
+            covers: zero.covers,
+        }
+        const { request } = await operatorRequest(person, hookless)
+        await runPersonalDataRequest(port, harbor, request.id, { ...deps(hookless), appContext: asked }, T0)
+        expect(asked).not.toHaveBeenCalled()
+
+        const seen: unknown[] = []
+        const hooked = withPolicy(
+            { holdDays: 0 },
+            {
+                erase: async ({ app }) => {
+                    seen.push(app)
+                    return 'done' as const
+                },
+            },
+        )
+        const other = await operatorRequest(await newPerson(), hooked)
+        await runPersonalDataRequest(port, harbor, other.request.id, { ...deps(hooked), appContext: asked }, T0)
+        expect(asked).toHaveBeenCalled()
+        expect(seen).toEqual([passed])
+    })
+
     it("leaves the request running, backed off, while the app's erase hook answers pending", async () => {
         let answer: 'pending' | 'done' = 'pending'
         const inventory = withPolicy({ holdDays: 0 }, { erase: async () => answer })
@@ -1092,6 +1145,21 @@ describe('runPersonalDataRequest', () => {
             'settling',
         )
         expect(auth.calls.filter((call) => call === 'delete')).toHaveLength(1)
+    })
+
+    it('fails the step, code only, and runs no hook, where the app context cannot be had (#885)', async () => {
+        vi.spyOn(console, 'warn').mockImplementation(() => undefined)
+        const erase = vi.fn(async () => 'done' as const)
+        const hooked = withPolicy({ holdDays: 0 }, { erase })
+        const { request } = await operatorRequest(person, hooked)
+        const failing = async () => {
+            throw new Error('the seam failed to load: /srv/app/src/adapters/real/index.ts')
+        }
+        expect(
+            await runPersonalDataRequest(port, harbor, request.id, { ...deps(hooked), appContext: failing }, T0),
+        ).toMatchObject({ outcome: 'failed', code: 'app-context' })
+        expect(erase).not.toHaveBeenCalled()
+        expect(await reread(request.id)).toMatchObject({ attempts: 1, lastError: 'app-context' })
     })
 
     it("records a failing step's code, never its message, backs off, and succeeds on the retry", async () => {
@@ -1629,6 +1697,8 @@ describe('an erasure that has started is finished', () => {
             expect(stuckWarnings).toHaveLength(2)
             expect(stuckWarnings[0]).toContain("told 2 of the tenant's operators")
             expect(stuckWarnings[1]).toContain('it was reported on an earlier run')
+            // An operator's alarm finds them by `@sssb/kit/core/log-terms`: a rewording that loses a term fails here.
+            for (const line of stuckWarnings) expect(logLineMatches('erasureStuck', line), line).toBe(true)
         },
     )
 
@@ -1811,11 +1881,11 @@ describe('an erasure that has started is finished', () => {
         expect(await stuckEvents()).toEqual([])
         await runPersonalDataRequest(port, harbor, request.id, late, at((ERASURE_STUCK_ATTEMPTS + 1) * DAY_MS))
         expect(await stuckEvents()).toEqual([])
-        expect(
-            warn.mock.calls.some(
-                ([line]) => String(line).includes(request.id) && String(line).includes('no time left in this tick'),
-            ),
-        ).toBe(true)
+        const noTime = warn.mock.calls
+            .map(([line]) => String(line))
+            .filter((line) => line.includes(request.id) && line.includes('no time left in this tick'))
+        expect(noTime.length).toBeGreaterThan(0)
+        for (const line of noTime) expect(logLineMatches('erasureStuck', line), line).toBe(true)
         expect((await runPersonalDataRequest(port, harbor, request.id, deps(zero), at(30 * DAY_MS))).outcome).toBe(
             'settling',
         )

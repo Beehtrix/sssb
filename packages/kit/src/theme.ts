@@ -9,6 +9,7 @@ import {
 import { findTenant, tenants } from '@sssb/app-config/seed'
 import { parseThemeTokens } from './core/theme-tokens'
 import { seamThemeOverride, seamThemeTokens } from './seam-theme-tokens'
+import { mergeThemeOverride } from './theme-functions'
 import { deriveThemeText } from './theme-text'
 
 /**
@@ -76,6 +77,10 @@ const PRIMARY_FILLED_OPTIONS: Readonly<Record<string, readonly string[]>> = {
  * `other.sssbText` (#787), which `ThemeProvider` (`@sssb/kit/components/theme-provider`) applies. Last, the identity
  * seam's optional `themeOverride` is merged over all of it, its own `primaryColor` beating a tenant's, before the text
  * colours are derived. The theme is plain data, so a server layout can hand it to the client provider.
+ *
+ * The app's theme functions (functions and class maps, which cannot cross from a server layout to the client) are not
+ * here: SSSB's `ThemeProvider` takes them as `themeFunctions` and merges them over this theme where it renders
+ * (`./theme-functions.ts`).
  */
 export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
     const deployment = parseThemeTokens(seamThemeTokens())
@@ -87,6 +92,9 @@ export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
         // green, lime, yellow, orange), which the settings below fix.
         primaryShade: 8,
         autoContrast: true,
+        // The hand over a checkbox, radio, switch, chip and the controls Mantine renders as buttons, where Mantine's
+        // default keeps the arrow: they are clickable (safeinsights/sssb#966). An app's `themeOverride` sets it back.
+        cursorType: 'pointer',
         luminanceThreshold: AA_WHITE_TEXT_MAX_LUMINANCE,
         colors: { cyan: shiftedDarkEnd('cyan'), teal: shiftedDarkEnd('teal') },
         components: Object.fromEntries(
@@ -100,8 +108,8 @@ export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
         // broken seam.
         defaultRadius: own?.themeRadius ?? deployment.radius ?? standIn?.themeRadius ?? 'md',
     })
-    const theme = mergeOverride(sssb, (seamThemeOverride() ?? {}) as MantineThemeOverride)
-    return mergeOverride(theme, { other: { sssbText: themeTextFor(theme) } })
+    const theme = mergeThemeOverride(sssb, (seamThemeOverride() ?? {}) as MantineThemeOverride)
+    return mergeThemeOverride(theme, { other: { sssbText: themeTextFor(theme) } })
 }
 
 /**
@@ -115,22 +123,4 @@ function themeTextFor(theme: MantineThemeOverride): unknown {
     const built = mergeMantineTheme(DEFAULT_THEME, theme)
     const shade = typeof built.primaryShade === 'number' ? built.primaryShade : built.primaryShade.light
     return deriveThemeText(built.colors as Record<string, readonly string[]>, shade, built.white)
-}
-
-/**
- * `override` merged over `base` as Mantine merges theme overrides: plain objects key by key, anything else (an array, a
- * palette, a string) replaced. Written here because Mantine's own `mergeThemeOverrides` and `getPrimaryShade` are
- * client modules (`"use client"`), which a server layout, where `getTenantTheme` runs, cannot call.
- */
-function mergeOverride(base: MantineThemeOverride, override: MantineThemeOverride): MantineThemeOverride {
-    const isPlain = (value: unknown): value is Record<string, unknown> =>
-        typeof value === 'object' && value !== null && !Array.isArray(value)
-    const merge = (into: Record<string, unknown>, from: Record<string, unknown>): Record<string, unknown> => {
-        const out: Record<string, unknown> = { ...into }
-        for (const [key, value] of Object.entries(from)) {
-            out[key] = isPlain(value) && isPlain(out[key]) ? merge(out[key], value) : value
-        }
-        return out
-    }
-    return merge(base as Record<string, unknown>, override as Record<string, unknown>) as MantineThemeOverride
 }

@@ -4,11 +4,14 @@ import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { THEME_PRIMARY_COLOR_CHOICES, THEME_RADIUS_CHOICES } from './core/theme-tokens'
 import { getTenantTheme } from './theme'
 
-const deployment = vi.hoisted(() => ({ themeTokens: undefined as unknown }))
+const deployment = vi.hoisted(() => ({ themeTokens: undefined as unknown, themeOverride: undefined as unknown }))
 
 vi.mock('@sssb/app-config/identity', () => ({
     get themeTokens() {
         return deployment.themeTokens
+    },
+    get themeOverride() {
+        return deployment.themeOverride
     },
 }))
 
@@ -34,6 +37,15 @@ const first = () => [tenants[0]!.themePrimaryColor, tenants[0]!.themeRadius]
 describe('getTenantTheme', () => {
     beforeEach(() => {
         deployment.themeTokens = undefined
+        deployment.themeOverride = undefined
+    })
+
+    it("shows the hand over clickable controls in every tenant's theme, and an app's override sets it back", () => {
+        for (const slug of [undefined, 'unseeded', ...tenants.map((tenant) => tenant.slug)]) {
+            expect(getTenantTheme(slug).cursorType, String(slug)).toBe('pointer')
+        }
+        deployment.themeOverride = { cursorType: 'default' }
+        expect(getTenantTheme().cursorType).toBe('default')
     })
 
     it("accepts exactly Mantine's colours and radius tokens", () => {

@@ -26,8 +26,8 @@ checks its paths against `apps/starter`.
 
 Multi-tenant web app foundation, built to be adopted: `docs/adopting.md` is the adopter guide, a newcomer's path in
 the order they act, and `docs/adopting-reference.md` holds the rest; keep both truthful, and keep the guide short.
-Architecture decisions are recorded in `docs/adr/`. Follow the Accepted ones (0001–0012, 0014 and 0016, and 0015 in the
-parts its second addendum accepts) and don't relitigate them; 0013 (fork and merge) is Superseded by 0014, so nothing here tells an adopter to fork, merge or
+Architecture decisions are recorded in `docs/adr/`. Follow the Accepted ones (`docs/adr/README.md` says which, and which
+parts of one accepted in part) and don't relitigate them; 0013 (fork and merge) is Superseded by 0014, so nothing here tells an adopter to fork, merge or
 send a change "upstream" from a fork. 0014 is a plan carried out in steps (its implementation plan), so until a step
 lands, the tree and the docs describe what is built, not what 0014 will build.
 The philosophy behind these rules — thin slices, ports/adapters, hermetic dev, demo mode, one-app default —
@@ -79,8 +79,11 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   neither app's: **never reach for an app's slugs, tables or job kinds in a `packages/kit` test** —
   that regression is what the odd vocabulary exists to make obvious, and it is what used to leave
   deleting the showcase with a red gate.
-- **`@sssb/kit`'s public surface is `packages/kit/package.json`'s `exports` map** — 207 published subpaths
-  (its `exports` keys minus `.` and `./package.json`; count it, never remember it). Lint-enforced
+- **`@sssb/kit`'s public surface is `packages/kit/package.json`'s `exports` map**: its keys, less `.` and
+  `./package.json`, are the published subpaths. Never write their number down, here or in any doc: two branches that
+  each add one merge into a number that is wrong (safeinsights/sssb#967). Count the map when you need it
+  (`node -p "Object.keys(require('./packages/kit/package.json').exports).filter((k) => ['.', './package.json'].indexOf(k) < 0).length"`,
+  from the repository's root). Lint-enforced
   (`sssb/public-surface`, which reads that map, so the map is the only list). Adding a module does NOT
   publish it; add the `exports` line deliberately, and never widen the map to silence the rule.
 - **Vendor SDKs in the framework** go only in `packages/kit/src/adapters/`, for SSSB's ports; an app's go in its own
@@ -112,8 +115,9 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   `database.patch`, applied exactly by `exact-patch.js`): the starter's Items slice taken out of an adopter's app (the
   starter's e2e specs that do not name Items, the Simulator's among them, keep the app's e2e directory from emptying). **A change to a starter file the diffs touch, or to the Items slice itself, fails
   `tests/tooling/remove-items.test.ts`** until the diffs are regenerated (the command's header says how), and pack and
-  consume's `generated` shape runs the command and the workspace's gates over what it leaves. The two files are the only
-  non-JavaScript files `@sssb/tools` ships (`toolsShippedFileProblems` names them).
+  consume's `generated` shape runs the command and the workspace's gates over what it leaves. The two files, and
+  `packages/tools/src/defaults.gitleaks.toml` (gitleaks' default rules, which `scripts/gitleaks-defaults.mjs` writes from the pinned
+  binary), are the only non-JavaScript files `@sssb/tools` ships (`toolsShippedFileProblems` names them).
 - **`@sssb/create` (`packages/create`) is the generator** (ADR-0014 P12): `pnpm create @sssb <dir>` runs its bin,
   `sssb-create`. Plain JavaScript with no dependencies at all, SSSB's packages included (rule 4), because it runs
   before anything is installed. **Its template is the files git tracks in `apps/starter`**, copied from the working
@@ -218,7 +222,7 @@ screen does; a sortable table does not (`docs/recipes/list-kit.md`).
   judged only in each app's scan, since the fixture renders none: their cases are `route-scan.test.ts`'s and
   `app-exemptions.test.ts`'s, and the page allow-list (`PAGE_IMPORTS`, `PAGE_MEMBERS` in `route-scan.ts`) grows only by a
   case the decision log names.
-- A `knip.json` entry is justified in `docs/build-notes.md`. CI additionally runs coverage reporting, jscpd
+- A `knip.json` entry is justified in a build note (`docs/build-notes/`; older ones in the frozen `docs/build-notes.md`). CI additionally runs coverage reporting, jscpd
   duplication, gitleaks secret scanning and the licence scan (`scripts/licence-scan.mjs` against
   `.github/licence-policy.json`: a new copyleft, source-available or unknown licence in the installed closure fails
   it unless the policy names it with a reason; `pnpm install` first, then `node scripts/licence-scan.mjs`) — see
@@ -316,8 +320,11 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   `/new-kit-port` (a framework port in `packages/kit`), `/record-fixtures`, `/branch-review`, `/sub-review`,
   `/repo-health`, `/backlog-triage`, `/adoption-probe` (what adopting this commit costs a coding agent, before each
   release: `.changeset/README.md`, "Before a release").
-- Record important lessons in `docs/build-notes.md`; unplanned decisions in `docs/decision-log.md`;
-  designed-but-unbuilt work as a GitHub issue (below). Amend an ADR by appending a dated addendum — never by editing
+- Record important lessons and unplanned decisions as a file each: `docs/build-notes/<yyyy-mm-dd>-<slug>.md` and
+  `docs/decisions/<yyyy-mm-dd>-<slug>.md`, opening with the entry's `# Title`, then a line with its date, branch and
+  issue (`tests/docs/records.test.ts` checks the name and the one heading). Never append to `docs/build-notes.md` or `docs/decision-log.md`:
+  they are frozen (safeinsights/sssb#932), and `pnpm notes [term]` and `pnpm decisions [term]` list both homes, newest
+  first. Designed-but-unbuilt work goes in a GitHub issue (below). Amend an ADR by appending a dated addendum — never by editing
   what its body said.
 - **The backlog is this repository's GitHub issues**, ranked on the [SSSB backlog Project](https://github.com/orgs/safeinsights/projects/6): its **Do next**
   status, in row order, is what to work on now. Anything found and not done in a session (a review aside, a deferred
@@ -335,7 +342,8 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   that doesn't exist. The doc set and its exemptions are `sssb.docPaths` in the root `package.json`, read by
   `@sssb/tools/doc-paths` (`sssb check-doc-paths` runs the same engine) through `tests/docs/doc-set.ts`; the app guide
   is read against `apps/starter` (`sssb.docPaths.relativeTo`). The dated
-  records (`build-notes.md`, `decision-log.md`, ADR bodies and anything appended to them) are exempt — see
+  records (`docs/decisions/`, `docs/build-notes/`, the frozen `decision-log.md` and `build-notes.md`, ADR bodies and
+  anything appended to them) are exempt — see
   `docs/README.md` for the split. If you move a directory, the gate is what tells you which docs you
   just falsified. A citation of `apps/showcase` or `apps/starter` is checked strictly while that app
   exists and passes where it does not (it then names SSSB's reference app; `sssb.docPaths.referenceApps` lists
@@ -354,6 +362,6 @@ E2E_WORKERS=<n>` gives each Playwright worker a server and a world of its own (`
   doc's, say) passes it, so say it is SSSB's. The app guide is held to the same test: the workspace carries a copy.
   See `docs/adopting-reference.md`, "`pnpm create @sssb`".
 - At the end of a slice or before a PR, run the `sssb:doc-steward` agent on the branch diff — it
-  proposes updates to development-approach, an ADR addendum, decision-log, build-notes, and the
+  proposes updates to development-approach, an ADR addendum, a decision and a build note, and the
   cutover checklist so the docs keep telling the truth. It also reports the net line delta of each doctrine doc
   the diff touches, and proposes deleting superseded text in the same pass (records excepted).

@@ -229,34 +229,30 @@ backend's source rather than observed, it says so — your first cutover run is 
 A person's erasure (`docs/recipes/personal-data.md`, ADR-0016) has to tear down what this seam provisioned for them. Add
 one operation to the port, `deleteOwner(email): Promise<'done' | 'pending'>`.
 
-The `erase` hook cannot call it itself. `apps/<app>/src/app-config/personal-data.ts` is bundled into client code (the
-policy is read in the browser, and the static demo imports it), and a hook is handed only SSSB's `db` and `storage`, so
-an `import()` of your registry there may pull its server-only graph into the client bundles, which nobody has measured
-yet (safeinsights/sssb#885 for a hook and a job handler under `next build`, safeinsights/sssb#884 for the static
-demo). So the work is split, around a tenant table of your app's that
-records who has an owner:
+The `erase` hook calls it through `context.app`. Export the registry's port from the server-only seam,
+`apps/<app>/src/app-config/server.ts`, as `appContext` (`export const appContext = { workspace }`, importing `workspace`
+from `@/adapters` there), and SSSB's runner hands it to every hook. The hook never imports the registry itself, not
+even with `import()`: `apps/<app>/src/app-config/personal-data.ts` is bundled for the browser too, so Next refuses the
+build and the static demo inlines the whole server graph (safeinsights/sssb#885 measured both). For each of
+`context.subject.emails`:
 
-- **`ensure` records the owner.** The route that provisions a workspace writes a row to `workspace_owners` (tenant,
-  user id, the address it joined on, `teardown_requested_at`, `torn_down_at`) inside its `withTenant`. A person with no
-  row was never provisioned, which is every seed person.
-- **The hook marks and waits.** Inside `context.db.withTenant(context.subject.tenantId, …)` it reads the person's
-  rows. None: it answers `done` at once. Otherwise it sets `teardown_requested_at` where it is empty and answers
-  `pending` until every row has `torn_down_at`; then it deletes the rows and answers `done`, and a later pass finds
-  none. Classify the table in the inventory under `covers` (the hook takes care of it).
-- **Your cron route works the queue.** SSSB's scheduler calls one route,
-  `apps/<app>/src/app/api/webhooks/cron/route.ts`, and `pnpm tick` calls the same one, so that is where the teardown
-  runs: keep the export a call to `withWebhookSecret` (`@sssb/kit/service-auth/webhook`), which is what passes SSSB's
-  machine-route gate, and inside it, after `scheduledTickResponse()`, import the registry, read each tenant's
-  requested rows (`allTenantIds` from `@sssb/kit/db/tenant-lookup`, then `withTenant`; the raw handle is banned), call
-  `deleteOwner` outside the transaction, and set `torn_down_at` where it answers `done`. It shares the tick's 30
-  seconds, so do a few rows per tick. A route whose body you change is yours to keep (the app guide's "Personal
-  data").
+```ts
+erase: async (context) => {
+    const workspace = context.app?.workspace
+    if (!workspace) throw new Error('the server seam exports no appContext.workspace')
+    for (const email of context.subject.emails) {
+        if ((await workspace.deleteOwner(email)) === 'pending') return 'pending'
+    }
+    return 'done'
+},
+```
 
 `deleteOwner` runs the steps of gotcha 3, but answers `pending` where gotcha 3 polls to a deadline, and is
 **idempotent**, since every run calls it again: it finds the owner by exact email (gotcha 4), lists their workspaces,
 posts a `delete` transition for each that is not already going, and answers `pending` while any is still there, or the
 user delete has not yet gone through. It answers `done` only when the owner is gone (a lookup that finds no account is
-`done`: a second run, or an account never made). It never polls to a deadline: the next call is the wait.
+`done`: a second run, or an account never made, which is every seed person's case). It never polls to a deadline
+inside the hook: the erasure is resumed after a backoff, which is the wait.
 
 A Coder deployment's owners are deployment-wide and joined on the address (gotcha 4), while an erasure is a tenant's. On
 a deployment shared by several of your tenants, a person in two of them is one owner, and erasing them in one tears down
@@ -286,10 +282,10 @@ returns a token whose `expiresAt` honours the lifetime.
 Add to `docs/cutover-checklist.md`, copying the existing rows' format; the `workspace-backend` comment in
 `apps/<app>/config/params.ts` points here:
 
-| Status | Item                | What it is                                                                                         | What unlocks it                                 | Deferred verification                                                                                                                                                                                                                       |
-| ------ | ------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| ⬜     | `workspace-backend` | Coder deployment URL, admin token (name in `apps/<app>/config/params.ts`), template name/version   | you provision a Coder deployment and a template | A real `ensure` → `running` with the readiness gates observed; `mintAccess` token accepted for its owner's workspace and rejected after expiry; the shared contract suite green against the real adapter                                    |
-| ⬜     | `workspace-erasure` | Account deletion removes the owner and every workspace they own (only if you built that operation) | the row above, plus a throwaway owner to delete | Delete sequence run live: workspaces deleted and awaited (by `pending` and a later run of the queue's route, not a poll) before the user; 410 vs 404 observed on a finished delete; the user delete succeeds on the first try, not by retry |
+| Status | Item                | What it is                                                                                         | What unlocks it                                 | Deferred verification                                                                                                                                                                                                  |
+| ------ | ------------------- | -------------------------------------------------------------------------------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| ⬜     | `workspace-backend` | Coder deployment URL, admin token (name in `apps/<app>/config/params.ts`), template name/version   | you provision a Coder deployment and a template | A real `ensure` → `running` with the readiness gates observed; `mintAccess` token accepted for its owner's workspace and rejected after expiry; the shared contract suite green against the real adapter               |
+| ⬜     | `workspace-erasure` | Account deletion removes the owner and every workspace they own (only if you built that operation) | the row above, plus a throwaway owner to delete | Delete sequence run live: workspaces deleted and awaited (by `pending` and a later run, not a poll) before the user; 410 vs 404 observed on a finished delete; the user delete succeeds on the first try, not by retry |
 
 Secret values never enter the repo — only the secret-store entry name does, as with `mailgun.apiKeyName`.
 Until both rows close, the real adapter is authored but unverified and should carry the

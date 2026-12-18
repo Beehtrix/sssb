@@ -1,6 +1,6 @@
 # Contributing
 
-Read `docs/adr/` first — fourteen decisions are Accepted and not relitigated in routine work. `CLAUDE.md` is
+Read `docs/adr/` first — its Accepted decisions (`docs/adr/README.md` says which) are not relitigated in routine work. `CLAUDE.md` is
 the same rulebook in agent-sized form.
 
 SSSB is maintained by SafeInsights, and it is not SafeInsights-specific. The guard is the universality test in

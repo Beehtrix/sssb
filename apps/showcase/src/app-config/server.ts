@@ -7,6 +7,10 @@
  * - `peopleDirectoryRecords` (`PeopleDirectoryRule`, `@sssb/kit/core/people-directory`): under a fixed org source, a
  *   person the people directory records, beside the abilities seam's rule of the same name. Name people by `userId`,
  *   from your deployment's parameters or your own data (`ctx.db`), never by address.
+ * - `appContext`: your own server-side services (your ports' registry, an outside tool's client), which SSSB hands your
+ *   personal-data hooks and job handlers as `context.app`: `export const appContext = { crm }`, with `crm` imported
+ *   from your registry here. Those hooks and handlers are registered in seam modules the browser bundles too, so they
+ *   never import such code themselves, not even with `import()`.
  *
  * EMPTY REGISTRATION: the showcase runs the provider's organizations, where the directory asks no rule.
  */

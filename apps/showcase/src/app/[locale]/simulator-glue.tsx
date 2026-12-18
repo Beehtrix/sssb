@@ -20,13 +20,34 @@ import { useMailFrom } from '@/components/mail-from'
  * self-contained process frames: the panel and its polling must not mount inside them (no nested Simulator, no poll
  * storm across every frame), so a pathname check renders just the page there.
  */
-export function SimulatorGlue({ locale, children }: { locale: string; children: ReactNode }) {
+export function SimulatorGlue({
+    locale,
+    nonce,
+    children,
+}: {
+    locale: string
+    /** The request's Content-Security-Policy nonce (`src/csp.ts`), for the Simulator's mail viewer. */
+    nonce: string | undefined
+    children: ReactNode
+}) {
     const pathname = usePathname()
     if (pathname?.includes('/simulator/actors/')) return <>{children}</>
-    return <SimulatorWithActors locale={locale}>{children}</SimulatorWithActors>
+    return (
+        <SimulatorWithActors locale={locale} nonce={nonce}>
+            {children}
+        </SimulatorWithActors>
+    )
 }
 
-function SimulatorWithActors({ locale, children }: { locale: string; children: ReactNode }) {
+function SimulatorWithActors({
+    locale,
+    nonce,
+    children,
+}: {
+    locale: string
+    nonce: string | undefined
+    children: ReactNode
+}) {
     const t = useTranslations('simulator')
     // Who the tour's email card says the app's email comes from.
     const mailFrom = useMailFrom()
@@ -43,7 +64,7 @@ function SimulatorWithActors({ locale, children }: { locale: string; children: R
         [t, locale],
     )
     return (
-        <SimulatorHost locale={locale} extraTabs={extraTabs} mailFrom={mailFrom}>
+        <SimulatorHost locale={locale} extraTabs={extraTabs} mailFrom={mailFrom} nonce={nonce}>
             {children}
         </SimulatorHost>
     )

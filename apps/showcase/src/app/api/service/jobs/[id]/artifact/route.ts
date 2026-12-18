@@ -4,7 +4,7 @@ import { jobForOrg } from '@sssb/kit/db/jobs'
 import { mintMachineUpload } from '@sssb/kit/server-lib/machine-upload'
 import { JOB_ARTIFACT, takesArtifact } from '@/domain/job-artifacts'
 import { readJsonObject, requireUuidParam } from '../../../../respond'
-import { withServiceCaller } from '../../../respond'
+import { withServiceCaller } from '@sssb/kit/server-lib/service-caller'
 
 /**
  * A worker with a result too large to post (a request body stops at 1 MB in a deployment) asks where to send it:

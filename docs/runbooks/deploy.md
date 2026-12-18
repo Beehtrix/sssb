@@ -21,6 +21,28 @@
   deploys**, deliberately — the deploy pipeline is the piece most tied to an organisation's accounts and
   approval gates, so SSSB declines to guess it.
 
+## Shipping the code through the stack instead (`serverCode`)
+
+`SssbApp`'s `serverCode` (ADR-0001, addendum 2026-12-18) makes the stack deploy ship the server's code, where the
+sequence below ships it with `update-function-code`:
+
+- `code` is the zip's contents as a Lambda `Code` (`aws_lambda.Code.fromAsset(dir)`, `run.sh` at its root).
+- `staticAssets` are sources copied into the assets bucket at their own keys (a directory holding `_next/static/...`
+  and `assets/...`), never pruned.
+
+A deploy is then `cdk deploy` alone:
+
+- **Migrations first.** The stack runs the Migrator before the server's new code goes live, whenever the Migrator's
+  code changed, and fails the deploy when it fails. It runs after the cluster's writer exists.
+- **Rollbacks.** A rollback runs nothing: the older Migrator would refuse a database already migrated past it.
+- **Static files.** They are in the bucket before the code that names them.
+
+Two cautions:
+
+- Never also run steps 2 to 4 on such a stack: its next deploy would put its own code back.
+- Never take `serverCode` out of a deployed stack's props: the server's code would go back to the placeholder, and
+  every request would fail until the pipeline shipped the code again.
+
 ## Deploy sequence
 
 0. ⛔ When the release changes the stack (`@sssb/cdk`), deploy it first (`cdk deploy` of `apps/<app>/infra/`), before
@@ -44,7 +66,7 @@
    version or alias: its Function URL, which CloudFront calls, is on the unqualified function, so the code update is
    the traffic shift.
 5. Verify: `GET /api/health` returns `{ ok: true, mode: "real" }`; smoke the sign-in page.
-6. Record cold-start p50/p95 after the FIRST staging deploy in `docs/build-notes.md`, and size the
+6. Record cold-start p50/p95 after the FIRST staging deploy in a build note (`docs/build-notes/`), and size the
    function from the measurement rather than from a guess. It is not a cutover row — nothing is gated on
    it — but it is the number every later performance question starts from.
 

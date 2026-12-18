@@ -686,27 +686,48 @@ jobs:
         timeout-minutes: 30
         permissions:
             contents: read
+        env:
+            # The pinned binary, stated once: the cache key and the download read both. The digest is the one gitleaks
+            # publishes for this asset (gitleaks_8.30.1_checksums.txt on the v8.30.1 release): a replaced asset, or a
+            # cache entry that is not it, fails the check before the binary runs.
+            GITLEAKS_VERSION: 8.30.1
+            GITLEAKS_SHA256: 551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb
         steps:
             - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
               with:
                   fetch-depth: 0 # every commit of the range: a secret committed then deleted is still leaked
                   persist-credentials: false
+            # The tarball is cached so a slow or briefly unreachable github.com costs nothing once a run has fetched it. What
+            # the cache restores is untrusted like a download: the step below checks it against the digest on every run.
+            - name: cache the gitleaks download
+              uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+              with:
+                  path: ${{ runner.temp }}/gitleaks.tar.gz
+                  key: gitleaks-${{ env.GITLEAKS_VERSION }}-${{ env.GITLEAKS_SHA256 }}
             - name: gitleaks (pinned binary; gitleaks-action requires a license key for org repos)
               # What it reads: a pull request's own commits, and on a push to main its whole history, never every branch
               # on the remote (`.github/scripts/secret-scan-range.sh` picks the range). The range is captured on its
               # own line, so a failure of the script stops the step: inside the gitleaks command's arguments it
               # would not, and gitleaks would run with no range, which is `--all`.
-              # The digest is the one gitleaks publishes for this asset (gitleaks_8.30.1_checksums.txt on the v8.30.1
-              # release): a replaced asset fails here before it runs.
+              # The tarball is used only if it matches the digest in the job's `env`, whether the cache restored it or
+              # curl fetched it, so the check gates every run. A restored file that does not match is deleted and fetched
+              # again (a bad cache entry never fails the job); a fetch that does not match fails it. curl gives up on a
+              # connection after 20 seconds, a transfer after 120, and retries every failure five times, ten seconds apart:
+              # its default waits five minutes to connect and never retries.
               env:
                   EVENT_NAME: ${{ github.event_name }}
-                  BASE_SHA: ${{ github.event.pull_request.base.sha }}
+                  DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
                   HEAD_SHA: ${{ github.event.pull_request.head.sha }}
               run: |
-                  curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz" https://github.com/gitleaks/gitleaks/releases/download/v8.30.1/gitleaks_8.30.1_linux_x64.tar.gz
-                  echo "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -
-                  tar -xzf "$RUNNER_TEMP/gitleaks.tar.gz" gitleaks
+                  tarball="$RUNNER_TEMP/gitleaks.tar.gz"
+                  if ! { [ -f "$tarball" ] && echo "$GITLEAKS_SHA256  $tarball" | sha256sum -c -; }; then
+                      rm -f "$tarball"
+                      curl -sSfL --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors --retry-delay 10 -o "$tarball" "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz"
+                      echo "$GITLEAKS_SHA256  $tarball" | sha256sum -c -
+                  fi
+                  tar -xzf "$tarball" gitleaks
                   range=$(bash .github/scripts/secret-scan-range.sh)
+                  echo "SCAN_RANGE=${range}" >> "$GITHUB_ENV"
                   ./gitleaks git --ignore-gitleaks-allow --redact --config .gitleaks.toml --log-opts="--text --no-textconv --no-ext-diff --no-renames --diff-merges=first-parent ${range:?}"
             # `--ignore-gitleaks-allow`: a `gitleaks:allow` comment on a line would skip its finding whatever the allowlist
             # says; a value is allowed only in .gitleaks.toml, where the probe below holds it.
@@ -722,9 +743,14 @@ jobs:
             # workspace's secret-scan job runs too: "no leaks found" cannot tell a narrow allowlist from a hole, so it
             # fails an entry not shaped to skip exactly one value and a .gitleaksignore, plants a canary that must be
             # reported, and plants a near-miss of each allowlisted value (.gitleaks-probe.json's cases) in the file it
-            # came from, which must be reported too. Run from the source tree: Node's own modules only, no install.
+            # came from, which must be reported too. With the scan's range it also has gitleaks read the text the range's
+            # commits add as UTF-16 or UTF-32, which the scan cannot (safeinsights/sssb#902). Run from the
+            # source tree: Node's own modules only, no install. Then the default rules `@sssb/tools` ships for its second
+            # pass are held to what this very binary embeds (scripts/gitleaks-defaults.mjs).
             - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
               with:
                   node-version-file: .nvmrc
             - name: secret-scan allowlist probe
-              run: node packages/tools/bin/sssb.js check-gitleaks ./gitleaks
+              run: |
+                  node packages/tools/bin/sssb.js check-gitleaks ./gitleaks --range "$SCAN_RANGE"
+                  node scripts/gitleaks-defaults.mjs ./gitleaks --check

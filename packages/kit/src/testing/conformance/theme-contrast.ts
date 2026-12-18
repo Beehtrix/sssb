@@ -1,6 +1,5 @@
 import {
     defaultCssVariablesResolver,
-    defaultVariantColorsResolver,
     DEFAULT_THEME,
     getContrastColor,
     mergeMantineTheme,
@@ -11,6 +10,7 @@ import {
 import { expect } from 'vitest'
 import { tenants } from '@sssb/app-config/seed'
 import { getTenantTheme } from '../../theme'
+import { withThemeFunctions } from '../../theme-functions'
 import { AA_TEXT, AAA_TEXT, contrastRatio, isParsableColour, themeTextOf, themeTextVariables } from '../../theme-text'
 import type { CheckImpl } from './types'
 
@@ -18,8 +18,11 @@ import type { CheckImpl } from './types'
  * `theme-contrast`: text in every theme the app renders clears WCAG AA's 4.5:1 in the light scheme (safeinsights/sssb#458, #787), on a
  * filled control and as a link, an outline, light or subtle text, and AAA's 7:1 as text where the reader's system asks
  * for more contrast. The themes are `getTenantTheme`'s: the deployment's (`params.ui.theme`) and each seed tenant's,
- * with the app's own `themeOverride` merged in. The colours are the ones Mantine paints: its variant resolver and the
- * CSS variables its provider writes, SSSB's provider's included, resolved to the values a browser would use.
+ * with the app's own `themeOverride` merged in, and the `themeFunctions` it passes the suite merged as SSSB's provider
+ * merges them. The colours are the ones Mantine paints: the theme's variant resolver (the app's, where its functions
+ * have one) and the CSS variables its provider writes, SSSB's provider's included, resolved to the values a browser
+ * would use. The resolver is asked for Mantine's variants and for each of the app's own (`themeVariants`), in every
+ * colour (safeinsights/sssb#945).
  * SSSB's own test of its theme (`../../theme-contrast.test.tsx`) runs the same computation.
  */
 
@@ -87,18 +90,67 @@ function providerVariables(theme: MantineTheme, more: boolean): Record<string, s
     return variables
 }
 
+/**
+ * The theme's resolver's colours for `variant` in `color`, its hover text the resolver's `hoverColor` where it gives
+ * one, as Mantine's button paints it. An answer without a text, a background or a hover is refused by name: Mantine
+ * would paint nothing there. Null for one the check cannot measure.
+ */
+function variantColors(theme: MantineTheme, color: string, variant: string) {
+    const colors = theme.variantColorResolver({ color, theme, variant })
+    for (const part of ['color', 'background', 'hover'] as const) {
+        if (typeof colors[part] !== 'string') {
+            throw new Error(
+                `The theme's variantColorResolver answers no ${part} for the variant "${variant}" in ${color}`,
+            )
+        }
+    }
+    const answer = {
+        text: colors.color,
+        hoverText: colors.hoverColor ?? colors.color,
+        background: colors.background,
+        hover: colors.hover,
+    }
+    // A value no colour can be read from (a gradient, `currentColor`) cannot be judged: the variant is left out in that
+    // colour rather than failing every other proof of the theme.
+    return Object.values(answer).every(isMeasurable) ? answer : null
+}
+
+/** Whether the check can read a colour from `value`: a colour, `transparent`, or a variable or mix it can resolve. */
+function isMeasurable(value: string): boolean {
+    const trimmed = value.trim()
+    return (
+        trimmed === 'transparent' ||
+        /^var\(--[\w-]+\)$/.test(trimmed) ||
+        /^color-mix\(in srgb, var\(--[\w-]+\), transparent [\d.]+%\)$/.test(trimmed) ||
+        isParsableColour(trimmed)
+    )
+}
+
 /** Text on a filled control: every colour's, at rest and on hover, and Mantine's contrast colour on the primary. */
 export function filledPairs(theme: MantineTheme): ContrastPair[] {
     const resolve = resolverOf(providerVariables(theme, false), 'var(--mantine-color-body)')
     const pairs: ContrastPair[] = []
     for (const color of Object.keys(theme.colors)) {
-        const { color: text, background, hover } = defaultVariantColorsResolver({ color, theme, variant: 'filled' })
+        const filled = variantColors(theme, color, 'filled')
+        if (!filled) continue
+        const { text, hoverText, background, hover } = filled
         const named = color === theme.primaryColor ? `primary ${color}` : color
         pairs.push({ control: `filled ${named}`, text: resolve(text), background: resolve(background) })
-        pairs.push({ control: `filled ${named}, hover`, text: resolve(text), background: resolve(hover) })
+        pairs.push({ control: `filled ${named}, hover`, text: resolve(hoverText), background: resolve(hover) })
     }
     const fill = resolve('var(--mantine-primary-color-filled)')
     const contrast = resolve(getContrastColor({ color: theme.primaryColor, theme }))
+    // A button with no colour of its own takes its text from the resolver's filled answer for the primary colour, and
+    // its fill from the primary's variables, which only the theme's own resolver keeps in step.
+    const plain = variantColors(theme, theme.primaryColor, 'filled')
+    if (plain) {
+        pairs.push({ control: 'default button', text: resolve(plain.text), background: fill })
+        pairs.push({
+            control: 'default button, hover',
+            text: resolve(plain.hoverText),
+            background: resolve('var(--mantine-primary-color-filled-hover)'),
+        })
+    }
     pairs.push({ control: 'contrast colour on the primary', text: contrast, background: fill })
     pairs.push({
         control: 'primary contrast variable (a highlighted option)',
@@ -118,19 +170,35 @@ export function textPairs(theme: MantineTheme, more = false): ContrastPair[] {
     ]
     for (const color of Object.keys(theme.colors)) {
         pairs.push({ control: `text ${color}`, text: resolve(`var(--mantine-color-${color}-text)`), background: page })
-        for (const variant of ['outline', 'light', 'subtle'] as const) {
-            const colors = defaultVariantColorsResolver({ color, theme, variant })
+        for (const variant of ['outline', 'light', 'subtle']) {
+            const colors = variantColors(theme, color, variant)
+            if (!colors) continue
+            const { text, hoverText, background, hover } = colors
             const on = (fill: string) => (fill === 'transparent' ? page : resolve(fill))
-            pairs.push({
-                control: `${variant} ${color}`,
-                text: resolve(colors.color),
-                background: on(colors.background),
-            })
-            pairs.push({
-                control: `${variant} ${color}, hover`,
-                text: resolve(colors.color),
-                background: on(colors.hover),
-            })
+            pairs.push({ control: `${variant} ${color}`, text: resolve(text), background: on(background) })
+            pairs.push({ control: `${variant} ${color}, hover`, text: resolve(hoverText), background: on(hover) })
+        }
+    }
+    return pairs
+}
+
+/**
+ * The app's own variants (the conformance suite's `themeVariants`), as its resolver answers them in every colour: the text
+ * on the variant's background at rest and on hover, a transparent one read as the page. Judged at 4.5:1, as Mantine's
+ * filled controls are: their colours are the resolver's, which no contrast setting of SSSB's changes.
+ */
+export function appVariantPairs(theme: MantineTheme, variants: readonly string[]): ContrastPair[] {
+    const resolve = resolverOf(providerVariables(theme, false), 'var(--mantine-color-body)')
+    const page = resolve('var(--mantine-color-body)')
+    const on = (fill: string) => (fill === 'transparent' ? page : resolve(fill))
+    const pairs: ContrastPair[] = []
+    for (const variant of variants) {
+        for (const color of Object.keys(theme.colors)) {
+            const colors = variantColors(theme, color, variant)
+            if (!colors) continue
+            const { text, hoverText, background, hover } = colors
+            pairs.push({ control: `${variant} ${color}`, text: resolve(text), background: on(background) })
+            pairs.push({ control: `${variant} ${color}, hover`, text: resolve(hoverText), background: on(hover) })
         }
     }
     return pairs
@@ -145,10 +213,14 @@ function bestOn(background: string): number {
 }
 
 /** The pairs of `override`'s theme below their minimum: 4.5:1, and 7:1 for text where more contrast is asked for. */
-export function themeContrastFailures(override: MantineThemeOverride): ContrastFailure[] {
+export function themeContrastFailures(
+    override: MantineThemeOverride,
+    variants: readonly string[] = [],
+): ContrastFailure[] {
     const theme = providerTheme(override)
     const checked: [ContrastPair[], number][] = [
         [filledPairs(theme), AA_TEXT],
+        [appVariantPairs(theme, variants), AA_TEXT],
         [textPairs(theme), AA_TEXT],
         [textPairs(theme, true).map((pair) => ({ ...pair, control: `${pair.control} (more contrast)` })), AAA_TEXT],
     ]
@@ -163,28 +235,37 @@ export function themeContrastFailures(override: MantineThemeOverride): ContrastF
     )
 }
 
-/** The themes an app renders: the one for no tenant (a signed-out page, the static demo) and each seed tenant's. */
-function renderedThemes(): { name: string; theme: MantineThemeOverride }[] {
+/**
+ * The themes an app renders: the one for no tenant (a signed-out page, the static demo) and each seed tenant's, with the
+ * app's theme functions merged as its provider merges them.
+ */
+function renderedThemes(functions: MantineThemeOverride | undefined): { name: string; theme: MantineThemeOverride }[] {
     return [
-        { name: 'no tenant', theme: getTenantTheme() },
-        ...tenants.map((tenant) => ({ name: `tenant ${tenant.slug}`, theme: getTenantTheme(tenant.slug) })),
+        { name: 'no tenant', theme: withThemeFunctions(getTenantTheme(), functions) },
+        ...tenants.map((tenant) => ({
+            name: `tenant ${tenant.slug}`,
+            theme: withThemeFunctions(getTenantTheme(tenant.slug), functions),
+        })),
     ]
 }
 
 export const themeContrast: CheckImpl = {
     tests: {
         'text on filled controls, links and outline, light and subtle controls clears 4.5:1 in every theme the app renders':
-            () => {
-                for (const { name, theme } of renderedThemes()) {
-                    const failing = themeContrastFailures(theme).filter(
+            ({ theme: app }) => {
+                for (const { name, theme } of renderedThemes(app?.functions)) {
+                    const failing = themeContrastFailures(theme, app?.variants).filter(
                         (failure) => !failure.control.endsWith('(more contrast)'),
                     )
-                    expect(failing, `${name}: below 4.5:1 (src/app-config/identity.ts's themeOverride?)`).toEqual([])
+                    expect(
+                        failing,
+                        `${name}: below 4.5:1 (src/app-config/identity.ts's themeOverride, or the themeFunctions passed to the suite?)`,
+                    ).toEqual([])
                 }
             },
-        'text clears 7:1 in every theme the app renders where the system asks for more contrast': () => {
-            for (const { name, theme } of renderedThemes()) {
-                const failing = themeContrastFailures(theme).filter((failure) =>
+        'text clears 7:1 in every theme the app renders where the system asks for more contrast': ({ theme: app }) => {
+            for (const { name, theme } of renderedThemes(app?.functions)) {
+                const failing = themeContrastFailures(theme, app?.variants).filter((failure) =>
                     failure.control.endsWith('(more contrast)'),
                 )
                 expect(failing, `${name}: below 7:1 under prefers-contrast: more`).toEqual([])

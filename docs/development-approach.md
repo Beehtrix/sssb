@@ -578,8 +578,11 @@ closed, and the two-way door (this written plan) cost a page.
 - **[ADRs](adr/)** — the one-way-door decisions. Accepted, not relitigated in routine work; challenge one
   only with new information, and record the outcome as a superseding ADR. An ADR body is a dated record:
   amend it by appending a dated addendum, never by editing what it said.
-- **`docs/decision-log.md`** — unplanned decisions a plan didn't anticipate, with rationale.
-- **`docs/build-notes.md`** — lessons and gotchas learned while building ("wish someone had told me").
+- **`docs/decisions/`** — unplanned decisions a plan didn't anticipate, with rationale, one dated file each
+  (`<yyyy-mm-dd>-<slug>.md`); the frozen `docs/decision-log.md` holds those before 2026-12-18.
+- **`docs/build-notes/`** — lessons and gotchas learned while building ("wish someone had told me"), the same way;
+  the frozen `docs/build-notes.md` holds those before 2026-12-18. `pnpm decisions [term]` and `pnpm notes [term]` list
+  each record, newest first.
 - **GitHub issues** — designed-but-unbuilt work, one issue per item, carrying its design, a priority label and
   a rank on the backlog Project. Close one with the PR that does the work; the issue and its PR are the record.
 - **This document** — the operating philosophy behind all of the above.

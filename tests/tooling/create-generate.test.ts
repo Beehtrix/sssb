@@ -188,6 +188,7 @@ describe('@sssb/create: the generated workspace', () => {
             'spikes/',
             'build-notes',
             'decision-log',
+            'docs/decisions',
         ]
         const survivors: string[] = []
         for (const file of filesUnder(ws)) {
@@ -382,22 +383,39 @@ describe('@sssb/create: the generated workspace', () => {
     })
 
     // A release asset is as replaceable as a tag, and this one is executed: the step checks it against the digest SSSB's
-    // own workflow carries for the same version before it runs it.
+    // own workflow carries for the same version before it runs it, a cached copy and a downloaded one alike.
     it('verifies the gitleaks download against the digest SSSB pins, before running it', () => {
         const ours = readFileSync(path.join(REPO, '.github/workflows/checks.yml'), 'utf8')
-        const digest = /echo "([0-9a-f]{64}) /.exec(ours)?.[1]
+        const digest = /^\s*GITLEAKS_SHA256: ([0-9a-f]{64})\s*$/m.exec(ours)?.[1]
+        const version = /^\s*GITLEAKS_VERSION: (\d+\.\d+\.\d+)\s*$/m.exec(ours)?.[1]
         expect(digest).toMatch(/^[0-9a-f]{64}$/)
-        const step =
-            /- name: gitleaks[\s\S]*?\.\/gitleaks git[^\n]*/.exec(read(ws, '.github/workflows/checks.yml'))?.[0] ?? ''
+        const text = read(ws, '.github/workflows/checks.yml')
+        expect(text).toMatch(new RegExp(`^\\s*GITLEAKS_SHA256: ${digest}\\s*$`, 'm'))
+        expect(text).toMatch(new RegExp(`^\\s*GITLEAKS_VERSION: ${version?.replaceAll('.', '\\.')}\\s*$`, 'm'))
+        const step = /- name: gitleaks[\s\S]*?\.\/gitleaks git[^\n]*/.exec(text)?.[0] ?? ''
         const lines = step.split('\n').map((line) => line.trim())
         const at = (fragment: string) => lines.findIndex((line) => line.includes(fragment))
-        expect(lines[at('sha256sum -c -')]).toBe(`echo "${digest}  $RUNNER_TEMP/gitleaks.tar.gz" | sha256sum -c -`)
-        // downloaded, then checked, then unpacked, then run
-        expect(at('curl -sSfL -o "$RUNNER_TEMP/gitleaks.tar.gz"')).toBeGreaterThanOrEqual(0)
-        expect(at('curl')).toBeLessThan(at('sha256sum -c -'))
-        expect(at('sha256sum -c -')).toBeLessThan(at('tar -xzf'))
+        const check = 'echo "$GITLEAKS_SHA256  $tarball" | sha256sum -c -'
+        // a cached tarball is checked, else downloaded (with retries and short timeouts) and checked, then unpacked, then run
+        expect(lines.filter((line) => line.includes('sha256sum -c -'))).toHaveLength(2)
+        expect(lines.filter((line) => line.includes(check)).length).toBe(2)
+        expect(
+            at('curl -sSfL --connect-timeout 20 --max-time 120 --retry 5 --retry-all-errors --retry-delay 10'),
+        ).toBeGreaterThan(at('sha256sum -c -'))
+        expect(lines.lastIndexOf(check)).toBeGreaterThan(at('curl'))
+        expect(lines.lastIndexOf(check)).toBeLessThan(at('tar -xzf'))
         expect(at('tar -xzf')).toBeLessThan(at('./gitleaks git'))
         expect(step).not.toMatch(/\| *tar/)
+        // the cache is its own step, ahead of the scan, keyed on the version and the digest
+        const workflow = parseYaml(text) as {
+            jobs: Record<string, { steps: { name?: string; uses?: string; with?: Record<string, string> }[] }>
+        }
+        const steps = workflow.jobs['secret-scan']?.steps ?? []
+        const cache = steps.findIndex((s) => s.uses?.startsWith('actions/cache@'))
+        expect(cache).toBeGreaterThanOrEqual(0)
+        expect(steps[cache]?.uses).toMatch(/^actions\/cache@[0-9a-f]{40}$/)
+        expect(steps[cache]?.with?.key).toBe('gitleaks-${{ env.GITLEAKS_VERSION }}-${{ env.GITLEAKS_SHA256 }}')
+        expect(cache).toBeLessThan(steps.findIndex((s) => s.name?.startsWith('gitleaks')))
     })
 
     // The scan reads a pull request's own commits, not every branch on the remote (safeinsights/sssb#106). The script
@@ -417,7 +435,7 @@ describe('@sssb/create: the generated workspace', () => {
             (run ?? '')
                 .trim()
                 .split('\n')
-                .slice(-2)
+                .slice(-3)
                 .map((line) => line.trim())
         expect(tail(generated?.run)).toEqual(tail(ours?.run))
         expect(tail(generated?.run)[0]).toBe('range=$(bash .github/scripts/secret-scan-range.sh)')
@@ -460,16 +478,42 @@ describe('@sssb/create: the generated workspace', () => {
         )
         chmodSync(path.join(bin, 'npm'), 0o755)
         const finding = JSON.stringify([{ RuleID: 'stripe-access-token', Secret: 'x' }])
+        const canaryFiles = ['pnpm-lock.yaml', 'node_modules/pkg/index.js', 'logo.png', 'go.sum', 'data.bin']
+        const canaryFindings = JSON.stringify(
+            canaryFiles.map((File) => ({ RuleID: 'stripe-access-token', Secret: 'x', File })),
+        )
         const gitleaksStub = [
             '#!/bin/sh',
-            'config=; report=',
+            'config=; report=; sub=$1',
             'while [ $# -gt 0 ]; do [ "$1" = --config ] && config=$2; [ "$1" = --report-path ] && report=$2; shift; done',
+            // the wide-text pass runs in a directory named wide, where the canary is the one finding to report
+            `case "$PWD" in */wide) echo '[{"RuleID":"stripe-access-token","Secret":"x","File":"canary-0/sssb-check-gitleaks/canary.ts"}]' > "$report"; exit 1;; esac`,
+            // the second pass: its canary in pnpm-lock.yaml reported, and the range (a git scan) clean
+            `case "$PWD" in */defaults-free-canary) echo '${canaryFindings}' > "$report"; exit 0;; esac`,
+            `if [ "$sub" = git ]; then echo '[]' > "$report"; exit 0; fi`,
             `if grep -q 'control: every file' "$config"; then echo '[]' > "$report"; else echo '${finding}' > "$report"; fi`,
             '',
         ].join('\n')
         const runStep = (files: Record<string, string>) => {
             const root = makeTestTmpDir('create-gitleaks-ws-')
             for (const [name, text] of Object.entries(files)) writeFileSync(path.join(root, name), text)
+            // a checkout, whose history the step's UTF-16 pass reads over the scan's range (here HEAD, as on a push)
+            const gitEnv = {
+                ...process.env,
+                GIT_CONFIG_GLOBAL: '/dev/null',
+                GIT_CONFIG_NOSYSTEM: '1',
+                GIT_AUTHOR_NAME: 'test',
+                GIT_AUTHOR_EMAIL: 'test@example.invalid',
+                GIT_COMMITTER_NAME: 'test',
+                GIT_COMMITTER_EMAIL: 'test@example.invalid',
+            }
+            for (const args of [
+                ['init', '-q'],
+                ['add', '-A'],
+                ['commit', '-q', '-m', 'checkout'],
+            ]) {
+                execFileSync('git', args, { cwd: root, env: gitEnv })
+            }
             writeFileSync(path.join(root, 'gitleaks'), gitleaksStub)
             chmodSync(path.join(root, 'gitleaks'), 0o755)
             const temp = makeTestTmpDir('create-gitleaks-runner-')
@@ -477,7 +521,13 @@ describe('@sssb/create: the generated workspace', () => {
             const result = spawnSync('bash', ['--noprofile', '--norc', '-eo', 'pipefail', '-c', steps[check]!.run!], {
                 cwd: root,
                 encoding: 'utf8',
-                env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: temp, GITHUB_WORKSPACE: root },
+                env: {
+                    ...process.env,
+                    PATH: `${bin}:${process.env.PATH}`,
+                    RUNNER_TEMP: temp,
+                    GITHUB_WORKSPACE: root,
+                    SCAN_RANGE: 'HEAD',
+                },
             })
             return {
                 root,

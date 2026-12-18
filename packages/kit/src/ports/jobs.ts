@@ -1,3 +1,4 @@
+import type { AppContext } from '../core/app-context'
 import type { Locale } from '../core/locale'
 import type { NotifyAdminsInput, NotifyMemberInput } from '../server-lib/notify'
 import type { AuthPort } from './auth'
@@ -78,6 +79,14 @@ interface JobContext {
     attempt?: number
     /** The first attempt's job id, the same on every attempt: the key to deduplicate a retried handler's side effects on. */
     firstJobId?: string
+    /**
+     * What the app's server-only seam (`src/app-config/server.ts`) exports as `appContext`: its own ports, or an
+     * outside tool's client, for a handler to reach without importing them, which the jobs seam that registers it,
+     * bundled for the browser too, may not do even with `import()` (safeinsights/sssb#885). SSSB's runners (simulated
+     * and `in-process`) set it whenever the seam exports one; under the `codebuild` runner the app's build harness
+     * sets it from the seam itself. Absent otherwise, and in a test that calls a handler directly.
+     */
+    app?: AppContext
 }
 
 export type JobHandler = (payload: unknown, ctx: JobContext) => Promise<{ resultKey?: string }>

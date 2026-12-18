@@ -37,7 +37,20 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   `ThemeProvider`, which merges it over SSSB's, and to `DemoShell` as `themeProvider`, since the static demo's shell
   renders the provider itself, with the signed-in person's tenant's theme): the `theme-contrast` check holds every theme the app renders (the
   deployment's and each seed tenant's, with your override, in the light scheme) to those minimums, and names the control
-  that falls short. Opt out of it only with a reason.
+  that falls short. Opt out of it only with a reason. Theme parts that are functions or class maps (a
+  `variantColorResolver`, a component's `vars` or `styles` function, `classNames`) cannot cross from the layout to the
+  provider as data, and do not belong in a seam module, which the server and the proxy load too (a component's `extend`
+  is a client reference there). Define them once in a `'use client'` module of your own and pass them as
+  `themeFunctions`: to `ThemeProvider` from a client glue the locale layout renders with its theme, and to `DemoShell`
+  as `themeProvider={{ themeFunctions }}`; the provider merges them over the theme (a `styles` function over SSSB's
+  styles for that component). Pass the same object to the conformance suite as `themeFunctions`, and your own variants'
+  names as `themeVariants`: the `theme-contrast` check then judges your resolver's colours, Mantine's variants and
+  yours in every colour. Keep colors and shades in `themeOverride`, which the text colors are derived from. SSSB's theme shows the hand cursor over Mantine's clickable controls
+  (`cursorType: 'pointer'`); `themeOverride: { cursorType: 'default' }` gives Mantine's arrow back.
+- Your own overlays in the static demo (a toast region, a floating help button) go in `DemoShell`'s `overlays`, one
+  node rendered inside its theme provider on every screen. Layers by z-index: Mantine's own at 100 to 400 (app, modal,
+  popover, overlay); the Simulator (pill, panel, coachmark) and the demo badge at 1000; a running tour at 1100 to 1300.
+  Keep yours below 1000, so the Simulator and a tour stay on top.
 - Screens are router-agnostic: they live in `src/components`, and the files under `src/app` are thin wrappers with no
   logic, so the `file://` static demo still builds.
 - The signed-in page frame (the header, a sidebar, whatever surrounds the page) is one component,
@@ -49,6 +62,16 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   route (`#/<page>`), passing it as `nav`. The name goes home without loading the page when the glue passes its router's push as `onHome`. A frame that leaves `AppHeader` out keeps `data-testid="active-tenant"` on the tenant's name. A page of yours under
   `(protected)` gets its twin in the demo through `DemoShell`'s `appRoute` (read the route with `matchHashRoute`, from
   `@sssb/kit/demo-static/hash-route`).
+- Entries of your own in SSSB's user menu (Settings, a page of your app's) and a touch size for the frame's controls go
+  in `FrameControlsProvider` (`@sssb/kit/components/frame-controls`), never in a person menu of your own: SSSB's menu
+  keeps its sign-out, which in real mode ends the session in the identity provider's client too. Wrap the frame in it
+  in both hosts, the protected layout's client glue around `AppFrame` and the static demo around `DemoShell`, with the
+  same node: `<FrameControlsProvider userMenuItems={<MenuItems hrefFor={…} />} size="touch">`. The entries are Mantine
+  `Menu.Item`s from a `'use client'` module of yours, shown before Sign out; a router-agnostic component taking
+  `hrefFor`, as the nav does, serves both hosts. The provider reaches the user menu the server builds in real mode
+  (`RealUserMenu`), whose props are written on the server, where the functions your entries take cannot be. `size: 'touch'` gives the user menu's trigger
+  and rows and the notification bell's button a 44 px hit area; `UserMenu` and `RealUserMenu` also take `items` and
+  `size` as props, and `NotificationBell` takes `size`, a prop winning over the provider.
 - SSSB's page screens (`SecurityScreen`, `ProfileScreen`, `OrgScreen`, `AuditListScreen`, `PersonalDataRequestsScreen`,
   `PersonalDataHeldNoticeScreen`) are whole pages by default, each with its own `main` and `h1`. A frame that brings its
   own `main` renders `ScreenLayout` (`@sssb/kit/components/screen-layout`) once, around the page, in
@@ -82,3 +105,9 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   wherever you render `SignInScreen`, `AcceptInviteScreen`, `AcceptInviteShell` or `AcceptInvitationPage`, in every branch of the page, and to
   `DemoShell` in your static demo. Make it a `'use client'` component, since a page
   may render one without authorizing, with its copy and accessible names from your catalog. Nothing renders without it.
+- Client glue calls the app's routes through `useKitFetch()` (`@sssb/kit/components/kit-fetch`) in place of `fetch`,
+  and the frame glue renders its `WakingNotice` once. A 503 `database-unavailable` (a paused database resuming) is asked
+  again after its `Retry-After`, for up to 70 seconds, with the notice after 3: a GET or HEAD by itself, a write only
+  when the call says `{ repeatable: true }`, since a write that answered 503 may have happened. A 401 sends the person
+  to the security page (`second-factor-required`) or to sign in (any other), with `returnTo`. Every other answer, the
+  last 503 included, comes back to the caller as `fetch`'s would.

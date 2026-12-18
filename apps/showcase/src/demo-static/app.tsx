@@ -20,6 +20,7 @@ import {
     serviceTick,
 } from '@sssb/kit/components/simulator/actor-runtime'
 import { ActorShell } from '@sssb/kit/components/simulator/actor-shell'
+import { FrameControlsProvider } from '@sssb/kit/components/frame-controls'
 import type { SimulatorExtraTab } from '@sssb/kit/components/simulator/simulator-panel'
 import { type AssistantFixture, replayAssistant } from '@sssb/kit/demo-static/assistant-replay'
 import { LlmUnavailableError } from '@sssb/kit/ports/errors'
@@ -34,6 +35,7 @@ import type { Locale } from '@sssb/kit/core/locale'
 import { ACCOUNT_HEADING_ID, AccountPage } from '../components/account-page'
 import { AttachmentsCard, type AttachmentItem } from '../components/attachments-card'
 import { AppFrame } from '../components/app-frame'
+import { AppMenuItems } from '../components/app-menu-items'
 import { AppNav } from '../components/app-nav'
 import { DashboardScreen } from '../components/dashboard-screen'
 import { EscalationsCard, type EscalationItem } from '../components/escalations-card'
@@ -671,40 +673,43 @@ export function StaticDemoApp({ locale, onLocaleChange }: { locale: Locale; onLo
         )
     }
 
+    // The same user-menu entries and touch size as the server's frame glue gives, around the shell's menu and bell.
     return (
-        <DemoShell
-            world={world}
-            locale={locale}
-            onLocaleChange={onLocaleChange}
-            appName={tWelcome('appName')}
-            welcome={<WelcomeScreen dashboardHref="#/dashboard" />}
-            frame={AppFrame}
-            nav={<AppNav showPersonalData={world.personalData.isOperator} hrefFor={(target) => `#/${target}`} />}
-            dashboard={renderDashboard}
-            // The app's own pages: a ticket's page, scoped to the team the person acts in (`activeOrg`, which at sign-in
-            // is the team they will land in), and the account page, which holds the shell's security screen under the
-            // app's own heading, as the server's security page does.
-            appRoute={(route, person, { activeOrg, kit }) => {
-                const ticket = matchHashRoute('tickets/:id', route)
-                if (ticket) {
-                    const found = ticketOfTeam(demoTickets, ticket.params.id, {
-                        orgSlug: activeOrg,
-                        tenantSlug: findOrg(activeOrg)?.tenantSlug,
-                        canRead: abilityIn(person, activeOrg).can('read', { type: 'Ticket', orgId: activeOrg }),
-                    })
-                    return found ? (
-                        <TicketScreen ticket={found} backHref="#/dashboard" />
-                    ) : (
-                        <TicketNotFoundScreen backHref="#/dashboard" />
-                    )
-                }
-                if (matchHashRoute('security', route)) {
-                    return <AccountPage>{kit.security({ headingId: ACCOUNT_HEADING_ID })}</AccountPage>
-                }
-                return null
-            }}
-            extraTabs={extraTabs}
-            mailFrom={mailFrom}
-        />
+        <FrameControlsProvider userMenuItems={<AppMenuItems hrefFor={(target) => `#/${target}`} />} size="touch">
+            <DemoShell
+                world={world}
+                locale={locale}
+                onLocaleChange={onLocaleChange}
+                appName={tWelcome('appName')}
+                welcome={<WelcomeScreen dashboardHref="#/dashboard" />}
+                frame={AppFrame}
+                nav={<AppNav showPersonalData={world.personalData.isOperator} hrefFor={(target) => `#/${target}`} />}
+                dashboard={renderDashboard}
+                // The app's own pages: a ticket's page, scoped to the team the person acts in (`activeOrg`, which at sign-in
+                // is the team they will land in), and the account page, which holds the shell's security screen under the
+                // app's own heading, as the server's security page does.
+                appRoute={(route, person, { activeOrg, kit }) => {
+                    const ticket = matchHashRoute('tickets/:id', route)
+                    if (ticket) {
+                        const found = ticketOfTeam(demoTickets, ticket.params.id, {
+                            orgSlug: activeOrg,
+                            tenantSlug: findOrg(activeOrg)?.tenantSlug,
+                            canRead: abilityIn(person, activeOrg).can('read', { type: 'Ticket', orgId: activeOrg }),
+                        })
+                        return found ? (
+                            <TicketScreen ticket={found} backHref="#/dashboard" />
+                        ) : (
+                            <TicketNotFoundScreen backHref="#/dashboard" />
+                        )
+                    }
+                    if (matchHashRoute('security', route)) {
+                        return <AccountPage>{kit.security({ headingId: ACCOUNT_HEADING_ID })}</AccountPage>
+                    }
+                    return null
+                }}
+                extraTabs={extraTabs}
+                mailFrom={mailFrom}
+            />
+        </FrameControlsProvider>
     )
 }
