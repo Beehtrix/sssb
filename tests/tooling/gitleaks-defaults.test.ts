@@ -16,7 +16,7 @@ import { makeTestTmpDir } from '../support/tmp-dir'
  */
 const ROOT = fileURLToPath(new URL('../..', import.meta.url))
 const checks = readFileSync(path.join(ROOT, '.github/workflows/checks.yml'), 'utf8')
-const PINNED = /gitleaks\/releases\/download\/v(\d+\.\d+\.\d+)\//.exec(checks)?.[1]
+const PINNED = /^\s*GITLEAKS_VERSION: (\d+\.\d+\.\d+)\s*$/m.exec(checks)?.[1]
 const found = spawnSync('gitleaks', ['version'], { encoding: 'utf8' })
 const gitleaks = found.status === 0 && found.stdout.trim() === PINNED ? 'gitleaks' : undefined
 const shipped = readFileSync(DEFAULTS_FILE, 'utf8')

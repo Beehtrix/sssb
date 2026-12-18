@@ -92,6 +92,9 @@ export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
         // green, lime, yellow, orange), which the settings below fix.
         primaryShade: 8,
         autoContrast: true,
+        // The hand over a checkbox, radio, switch, chip and the controls Mantine renders as buttons, where Mantine's
+        // default keeps the arrow: they are clickable (safeinsights/sssb#966). An app's `themeOverride` sets it back.
+        cursorType: 'pointer',
         luminanceThreshold: AA_WHITE_TEXT_MAX_LUMINANCE,
         colors: { cyan: shiftedDarkEnd('cyan'), teal: shiftedDarkEnd('teal') },
         components: Object.fromEntries(

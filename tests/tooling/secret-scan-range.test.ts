@@ -212,7 +212,7 @@ describe('the secret-scan step of checks.yml', () => {
 })
 
 /** The version CI's secret-scan job downloads; the cases below run only where that gitleaks is on the PATH. */
-const GITLEAKS_VERSION = /gitleaks\/releases\/download\/v(\d+\.\d+\.\d+)\//.exec(
+const GITLEAKS_VERSION = /^\s*GITLEAKS_VERSION: (\d+\.\d+\.\d+)\s*$/m.exec(
     readFileSync(path.join(ROOT, '.github/workflows/checks.yml'), 'utf8'),
 )?.[1]
 const gitleaksFound = spawnSync('gitleaks', ['version'], { encoding: 'utf8' })

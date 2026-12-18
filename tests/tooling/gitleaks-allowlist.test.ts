@@ -38,7 +38,7 @@ const CASES: ProbeCase[] = casesRead.cases
 const checks = readFileSync(path.join(ROOT, '.github/workflows/checks.yml'), 'utf8')
 
 /** The version CI's secret-scan job downloads, so a bump keeps these cases on the binary CI runs. */
-const GITLEAKS_VERSION = /gitleaks\/releases\/download\/v(\d+\.\d+\.\d+)\//.exec(checks)?.[1]
+const GITLEAKS_VERSION = /^\s*GITLEAKS_VERSION: (\d+\.\d+\.\d+)\s*$/m.exec(checks)?.[1]
 const gitleaksFound = spawnSync('gitleaks', ['version'], { encoding: 'utf8' })
 const gitleaks = gitleaksFound.status === 0 && gitleaksFound.stdout.trim() === GITLEAKS_VERSION ? 'gitleaks' : undefined
 

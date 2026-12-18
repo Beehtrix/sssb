@@ -45,7 +45,8 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   as `themeProvider={{ themeFunctions }}`; the provider merges them over the theme (a `styles` function over SSSB's
   styles for that component). Pass the same object to the conformance suite as `themeFunctions`, and your own variants'
   names as `themeVariants`: the `theme-contrast` check then judges your resolver's colours, Mantine's variants and
-  yours in every colour. Keep colors and shades in `themeOverride`, which the text colors are derived from.
+  yours in every colour. Keep colors and shades in `themeOverride`, which the text colors are derived from. SSSB's theme shows the hand cursor over Mantine's clickable controls
+  (`cursorType: 'pointer'`); `themeOverride: { cursorType: 'default' }` gives Mantine's arrow back.
 - Your own overlays in the static demo (a toast region, a floating help button) go in `DemoShell`'s `overlays`, one
   node rendered inside its theme provider on every screen. Layers by z-index: Mantine's own at 100 to 400 (app, modal,
   popover, overlay); the Simulator (pill, panel, coachmark) and the demo badge at 1000; a running tour at 1100 to 1300.
