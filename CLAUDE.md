@@ -1,9 +1,23 @@
 # SSSB — maintainer guide
 
 @packages/kit/src/guide.md
+@packages/kit/src/guide/authorization.md
+@packages/kit/src/guide/callers-and-tokens.md
+@packages/kit/src/guide/data.md
+@packages/kit/src/guide/jobs.md
+@packages/kit/src/guide/notifications.md
+@packages/kit/src/guide/personal-data.md
+@packages/kit/src/guide/second-factor.md
+@packages/kit/src/guide/teams-and-audit.md
+@packages/kit/src/guide/tests-and-dev-loop.md
+@packages/kit/src/guide/ui.md
+@packages/kit/src/guide/vendors-and-environment.md
 
-The import above is the app guide, the rules every app on SSSB follows, as `@sssb/kit` ships it (`@sssb/kit/guide.md`;
-an adopter's workspace imports the stamped copy `sssb guide` writes). In this repository it holds for BOTH apps,
+The imports above are the app guide, the rules every app on SSSB follows, as `@sssb/kit` ships it: its core
+(`@sssb/kit/guide.md`) and its topic files (`packages/kit/src/guide/`). An adopter's workspace imports only the core's
+stamped copy, which `sssb guide` writes with the topics beside it for agents to read on demand; here every topic is
+imported, so a maintainer holds every rule (safeinsights/sssb#846). The core stays under its byte budget
+(`tests/docs/guide-budget.test.ts`): a new rule names the gate that enforces it, or goes in a topic. In this repository it holds for BOTH apps,
 `apps/showcase` and `apps/starter`, and its paths are relative to each app's directory.
 This file is the other half: what holds for SSSB's own repository, where the framework, the fixture, the packages, the
 release and the gates are made. Nothing the guide says is repeated here. An app-facing rule an adopter needs goes in

@@ -148,8 +148,8 @@ open with "Upgrading to this release", which gives steps 2 to 6 below as command
    and `apps/<app>/infra/package.json`), then `pnpm install`, and commit the lockfile. First make any "Scaffold changes
    to apply by hand" entry that touches how packages install, or the install keeps the old release. `sssb doctor` fails
    on packages out of step.
-3. **`pnpm exec sssb guide`** refreshes `.claude/sssb-guide.md`, the rules your agents follow, so their change reaches
-   your diff.
+3. **`pnpm exec sssb guide`** refreshes `.claude/sssb-guide.md` and its topic files beside it, the rules your agents
+   follow, so their change reaches your diff.
 4. **`pnpm exec sssb pin`** raises your CI workflow's pin and your plugin's to the release's commit. Then each person
    runs `claude plugin marketplace update sssb` and `claude plugin update sssb@sssb --scope project`, and restarts
    Claude Code.

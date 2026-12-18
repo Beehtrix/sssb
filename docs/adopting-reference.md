@@ -158,8 +158,9 @@ ends as the signal asked.
   `.github/ISSUE_TEMPLATE/` a two-field bug form and a `config.yml` linking the security advisory form.
 - **A `README.md`** of your own, **`docs/cutover-checklist.md`** and **`apps/<app>/DEMO-SIZE.md`** (both under
   "What the generator leaves for you" below).
-- **`.claude/sssb-guide.md`**, SSSB's app guide as `pnpm exec sssb guide` writes it: a stamped copy of the one
-  `@sssb/kit` ships, which `sssb doctor` requires, and a short **`CLAUDE.md`** that imports it (below, "Your README
+- **`.claude/sssb-guide.md`**, SSSB's app guide as `pnpm exec sssb guide` writes it: a stamped copy of the core
+  `@sssb/kit` ships, which `sssb doctor` requires, with its topic files beside it, in its `sssb-guide/` directory (read
+  on demand: the core says which before what), and a short **`CLAUDE.md`** that imports the core (below, "Your README
   and agent guide").
 - **`.claude/settings.json`**: SSSB's Claude Code plugin marketplace (`sssb`), pinned to the same commit as the
   workflow, and its plugin enabled (`sssb@sssb`; below, "Your README and agent guide").
@@ -479,7 +480,8 @@ apps/<app>/messages/          your i18n namespaces (the framework ships its own 
 apps/<app>/tests/             your e2e, static-demo and contract specs
 apps/<app>/infra/             the app's deployment: a CDK app holding SSSB's SssbApp construct (@sssb/cdk)
 docs/cutover-checklist.md     what the app defers until it has real accounts
-.claude/sssb-guide.md         SSSB's app guide, a stamped copy that `sssb guide` refreshes; CLAUDE.md imports it
+.claude/sssb-guide.md         SSSB's app guide's core, a stamped copy that `sssb guide` refreshes; CLAUDE.md imports it
+.claude/sssb-guide/           its topic files, under the same stamp, read on demand
 .github/workflows/checks.yml  your CI, calling SSSB's reusable workflow at a pinned commit
 ```
 

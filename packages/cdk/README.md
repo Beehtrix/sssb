@@ -12,7 +12,7 @@ new SssbApp(stack, 'Default', { appDir, slug, params, environment, production })
 
 ## Where the rules and the API are
 
-- **The app guide**, including what a deployment must set: `.claude/sssb-guide.md` in a generated workspace, written by
+- **The app guide**, a short core and topic files beside it (what a deployment must set is in its topics): `.claude/sssb-guide.md` in a generated workspace, written by
   `pnpm exec sssb guide` (the package's source is `@sssb/kit/guide.md`). The workspace's cutover checklist lists what
   needs real credentials.
 - **The construct's props** are typed in this package's `.d.ts` files.
