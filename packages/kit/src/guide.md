@@ -716,7 +716,7 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   included (`sssb/no-jsx-literals`, `sssb/no-literal-a11y-copy`). The app's namespaces live in `messages/en.json` and
   `messages/es.json`; the framework ships its own catalog, and the two are composed wherever messages load, with
   `composeMessages` from `@sssb/kit/i18n/messages` (the static demo's `src/demo-static/messages.ts`, through
-  `staticDemoMessages` from `@sssb/kit/demo-static/mount`): the app's over the framework's. The composed catalogs stay key- and placeholder-identical.
+  `staticDemoMessages` from `@sssb/kit/demo-static/entry`): the app's over the framework's. The composed catalogs stay key- and placeholder-identical.
 - To change the framework's copy (the sign-in screen's subtitle, the team switcher's label), put the key in your own
   catalog under its framework namespace, `"auth": { "signInSubtitle": "…" }`, in every locale: your message wins on the
   server, in emails, in a person's copy of their data and in the static demo. An override names a message the

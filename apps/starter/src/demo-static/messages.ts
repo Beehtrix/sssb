@@ -1,4 +1,4 @@
-import { staticDemoMessages } from '@sssb/kit/demo-static/mount'
+import { staticDemoMessages } from '@sssb/kit/demo-static/entry'
 import enApp from '../../messages/en.json'
 import esApp from '../../messages/es.json'
 

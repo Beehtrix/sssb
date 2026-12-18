@@ -17458,8 +17458,9 @@ files; after: 47 clones, 778 of 101,138 (0.77%), 554 files.
   (`@sssb/kit/server-lib/session-handlers`), `devSignInPOST` and `acceptInvitePOST`
   (`@sssb/kit/server-lib/simulated-session-handlers`), `simulatorGET` and `simulatorPOST`
   (`@sssb/kit/server-lib/simulator-routes`); the client glue `SimulatedSignInPicker`, `SimulatedAccountRefused`,
-  `SimulatedSecurityScreen` and `useStepUp` (`@sssb/kit/components/auth/*`); and `mountStaticDemo` with
-  `staticDemoMessages` (`@sssb/kit/demo-static/mount`). Seven new published subpaths, no new internal module.
+  `SimulatedSecurityScreen` and `useStepUp` (`@sssb/kit/components/auth/*`); and the static demo's
+  `StaticDemo` with `staticDemoMessages` (`@sssb/kit/demo-static/entry`), which the app renders with its own
+  `react-dom`: the kit declares no `react-dom`, and pack and consume refuses an import its manifest leaves out. Seven new published subpaths, no new internal module.
 - **Three server modules, not one.** The simulated handlers import the fake auth adapter statically (the
   `acceptInvite` gate needs a value import kept under its name), so they sit apart from the two routes real mode
   serves; the Simulator's pair keeps its own module so its route still loads `simulatorApi` only by `import()` after

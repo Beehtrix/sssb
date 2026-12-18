@@ -16,8 +16,8 @@ the generated app mounts them with one line each, as it mounts team management's
 `simulatorPOST` (`@sssb/kit/server-lib/simulator-routes`). The glue: `SimulatedSignInPicker` and
 `SimulatedAccountRefused` (`@sssb/kit/components/auth/simulated-sign-in`), `SimulatedSecurityScreen`
 (`@sssb/kit/components/auth/simulated-security-screen`, which also takes the screen's layout keys, `headingId`
-included), `useStepUp` (`@sssb/kit/components/auth/step-up`), and the static demo's entry, `mountStaticDemo` and
-`staticDemoMessages` (`@sssb/kit/demo-static/mount`). Each route passes the authorization check by the framework's
+included), `useStepUp` (`@sssb/kit/components/auth/step-up`), and the static demo's entry, `StaticDemo` and
+`staticDemoMessages` (`@sssb/kit/demo-static/entry`). Each route passes the authorization check by the framework's
 exemption for its path, judged on the kit's body; mounted at another path it fails, as before. Your own copies keep
 working: nothing that exists changed.
 
@@ -41,7 +41,8 @@ In `src/app/[locale]/signin/page.tsx`, render `SimulatedSignInPicker` where you 
 `src/app/[locale]/(account)/security/page.tsx`, render `SimulatedSecurityScreen` where you rendered `SecurityGlue`.
 Import `useStepUp` from `@sssb/kit/components/auth/step-up` wherever you imported it from `../../step-up-glue`. In the
 static demo, `src/demo-static/messages.ts` becomes `export const MESSAGES = staticDemoMessages({ en: enApp, es: esApp })`
-and `src/demo-static/main.tsx`, after its stylesheet imports, `mountStaticDemo(StaticDemoApp, MESSAGES)`. A route
+and `src/demo-static/main.tsx` renders
+`<StaticDemo app={StaticDemoApp} messages={MESSAGES} />` in place of its own `Root`. A route
 whose behaviour you changed stays yours: keep it, and it is judged on its own body as before.
 
 **Now deletable.** A route under `src/app/api/auth/` (`org`, `signout`, `dev-signin`, `accept-invite`) or
