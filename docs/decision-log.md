@@ -17847,3 +17847,26 @@ with, while the server's locale layout re-themes on every request.
   changes the painted primary color and default radius, and the first person brings them back. Seen red against the
   previous shell and entry module. `packages/kit/src/demo-static/shell-theme.test.tsx` holds the signed-out and
   pending-factor themes and the props passed through, each seen red without its line.
+
+## Personal data's provider operations act only on the tenant's bound orgs (2026-12-18, `fix/personal-data-twin-slugs`)
+
+safeinsights/sssb#839, found in review of #802. An erasure handed the provider the tenant's org slugs as they were:
+`memberOrgs`, `removeFromOrgs`, `revokeInvites` and `deleteAccount`'s list of the tenant's orgs. Under a multi
+tenancy, a tenant holding an unbound twin of another tenant's team slug could revoke that team's invitations to an
+address, and its `deleteAccount` read a provider membership of the other team as one of its own, so `delete` erased an
+account it should have kept.
+
+- **The configured port filters the slugs, once, for every caller** (`boundSlugs` in
+  `packages/kit/src/adapters/configured-auth.ts`): a slug stays only when the tenant's row for it is bound to the
+  provider organization holding the slug, which is the binding check `listMembers` and team management already make. One
+  row read per call, then the provider once per bound slug, one after another.
+    - In the port, not the personal-data service: the binding is the port's knowledge, and a later caller of these methods
+      gets it without knowing.
+    - An org left out of `deleteAccount`'s list counts as outside the tenant, so a membership there keeps the account.
+      Keeping is what the tenant's operator would want for an account another tenant's team also holds.
+- **`revokeInvites` takes the tenant**, as an optional third argument (the others already take it), and the erasure
+  passes it. Without it, under a multi tenancy, a slug two tenants hold is skipped, as #802's calls are.
+- **Under a fixed org source nothing changes:** those methods act on no provider organization already.
+- **Proof:** `configured-auth.test.ts` (each operation, both tenancies, a look-alike provider organization) and
+  `packages/kit/src/adapters/twin-org-slug.test.ts` (an invitation to `harbor`'s team survives `lakeside`'s revocation
+  and falls to `harbor`'s). Both go red with the filter removed.
