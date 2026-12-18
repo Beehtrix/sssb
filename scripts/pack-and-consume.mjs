@@ -2233,7 +2233,10 @@ if (RUN_GENERATED) {
     step('generated: sssb ci synth (the reusable workflow’s job, offline)', synthGenerated)
     step('generated: pnpm knip (the workspace’s own job)', () => run('pnpm', ['knip'], { cwd: GEN }))
     step('generated: pnpm jscpd (the workspace’s own job)', () => run('pnpm', ['jscpd'], { cwd: GEN }))
-    step('generated: sssb check-gitleaks --no-scan (the workspace’s secret-scan job, without gitleaks)', gitleaksGenerated)
+    step(
+        'generated: sssb check-gitleaks --no-scan (the workspace’s secret-scan job, without gitleaks)',
+        gitleaksGenerated,
+    )
     step('generated: the workflow and plugin pins are the kit’s release commit, and the plugin is there', pinsGenerated)
     step('generated: every file the generator wrote is unchanged', generatedUntouched)
     step(
