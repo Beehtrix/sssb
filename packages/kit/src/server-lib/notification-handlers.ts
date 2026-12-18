@@ -16,7 +16,7 @@ import { refuseOtherMethod, withPortErrors } from './route-respond'
  *     export { markNotificationsReadPOST as POST } from '@sssb/kit/server-lib/notification-handlers'
  *
  * The page frame's glue polls the first and calls the second when the bell opens, through `useNotificationFeed`
- * (`@sssb/kit/components/notifications/notification-bell`), which reads these paths by default.
+ * (`@sssb/kit/components/notifications/notification-bell`), which reads them at these paths.
  *
  * Both act on the signed-in person's own notifications only: each authorizes its self-only `Notification` subject on its
  * own path, and the queries filter on the session's user id, never one the request names. The authorization scan judges

@@ -12,7 +12,8 @@
 one line: `notificationsGET` (the signed-in person's newest notifications and their unread count) and
 `markNotificationsReadPOST` (marks them read, all or the ids listed). Each authorizes the self-only `Notification`
 subject and reads only the session person's rows. `useNotificationFeed` (`@sssb/kit/components/notifications/notification-bell`)
-reads the feed on mount, every 30 seconds and when its argument changes, and marks everything read when the bell opens:
+reads the feed on mount, every 30 seconds and when its argument changes, and marks the person's notices read when the
+bell opens (the listed ones by id while the list holds every unread one, else all), dropping a read answered late:
 `<NotificationBell {...useNotificationFeed(usePathname())} hrefFor={…} />`.
 
 **To adopt.** Replace your own notifications routes with

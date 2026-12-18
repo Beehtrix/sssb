@@ -17887,6 +17887,15 @@ wanted a notice "in the app" copied about 60 lines from the showcase, rewriting 
   changes (the glue passes `usePathname()`, so a navigation reads it; the kit stays router-agnostic), mark-all-read on
   open with the badge cleared at once. Unlike the showcase's glue it swallows a failed fetch, which the showcase left
   as an unhandled rejection. Both apps use it; the showcase mounts the kit's handlers too, so the code lives once.
+- **Review round 1 (Opus), two LOWs in the hook, both taken.**
+    - A read answered after a later one is dropped (a counter in a ref): a poll begun before the bell opened no longer
+      brings back the badge the open cleared.
+    - Opening no longer marks unseen notices read when it need not. While the list holds every unread notice (the
+      feed's `unread` is no more than the listed unread rows), it marks those by id, so a notice that arrived since the
+      last read (an operator's alarm, say) stays unread and shows on the next read. When more are unread than the
+      newest 20 it lists, it still marks them all, as the recorded mark-all-on-open decision did. Rejected: marking only
+      the listed ids always, which the reviewer proposed: with no paging, a person with more than 20 unread could
+      never clear the badge. Paging the list, or saying how many more there are, stays with safeinsights/sssb#594.
 - **Links.** The starter's glue links a ready copy to the profile and a held erasure to nothing: it mounts none of the
   operators' pages a team admin pauses one from. The static demo's `DemoShell` links a held erasure to its own page,
   as before; the starter's demo has that page, its server does not.
