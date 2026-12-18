@@ -1,55 +1,53 @@
 # Extends the built-in default ruleset. Add allowlist entries only with justification.
 #
-# The paths below name `packages/(keel|kit)`: the framework package was `packages/keel` until the SSSB rename,
-# and CI scans every commit, so a literal committed before the rename is a finding at the OLD path. Dropping
-# `keel` from these patterns un-allowlists every historical finding.
+# Every entry is scoped the same way, `targetRules` and `regexes` and nothing else: `targetRules` names the rule that
+# flags the value, and each regex is anchored to the WHOLE flagged secret (`^…$`, matched against the secret,
+# gitleaks' default `regexTarget`). A value here is then allowed anywhere, in the tree and in history, and no other
+# value is. Never `paths`: under gitleaks 8.30.1, the version CI pins, an entry with `paths` and `regexes` skips EVERY
+# finding in its paths, whatever its regexes say, with `condition = "AND"` as without it (safeinsights/sssb#817). Most entries below exist only because a literal is in
+# history, which gitleaks scans commit by commit; some were committed under `packages/keel/`, the framework's path
+# before the SSSB rename, which no longer matters once nothing names a path.
+#
+# `scripts/secret-scan-probe.mjs`, which CI's `secret-scan` job runs, plants a near-miss of each value in the file it
+# came from and fails unless gitleaks flags it; `tests/tooling/gitleaks-allowlist.test.ts` holds every entry to this
+# shape and to a probe case. An entry added here needs one there.
 [extend]
 useDefault = true
 
-# Test fixture, not a real credential: webhook.test.ts asserts the real-mode WEBHOOK_SECRET branch
-# of verifyWebhookCaller, which needs a literal env secret in the test body. The value is an obvious
-# placeholder ("env-secret-…"). Scoped to that one file AND that one string so any genuine leak — in
-# this file or elsewhere — is still caught. That scope needs `condition = "AND"`: gitleaks's default is
-# OR, under which this entry exempted every finding in the file. History-safe: the allowlist applies to
-# every scanned commit, including the one that first introduced the literal.
+# Test fixture, not a real credential: webhook.test.ts asserts the real-mode WEBHOOK_SECRET branch of
+# verifyWebhookCaller, which needs a literal env secret in the test body. The value is an obvious placeholder
+# ("env-secret-…").
 [[allowlists]]
 description = "webhook.test.ts real-mode WEBHOOK_SECRET fixture"
-condition = "AND"
-paths = ['''packages/(keel|kit)/src/service-auth/webhook\.test\.ts''']
-regexes = ['''env-secret-abcdef0123456789''']
-regexTarget = "line"
+targetRules = ["generic-api-key"]
+regexes = ['''^env-secret-abcdef0123456789$''']
 
-# Test fixtures in audit.test.ts's detail-refusal cases, not credentials: a Stripe-shaped `sk_live_…`
-# string the detail check must refuse as a Bearer credential, and a shorter one under a `sessionToken`
-# key. The test now BUILDS its secret-shaped values (as the keyset note below asks); this entry exists
-# only because both literals are in the repository's history, and gitleaks scans every commit.
-# `condition = "AND"`, as on the entry above: a finding is skipped only when it is in that file AND its
-# line holds that string.
+# Test fixtures in audit.test.ts's detail-refusal cases, not credentials: a Stripe-shaped `sk_live_…` string the
+# detail check must refuse as a Bearer credential (flagged by `stripe-access-token`), and a shorter one under a
+# `sessionToken` key (flagged by `generic-api-key`): one entry per rule. The test now BUILDS its secret-shaped values
+# (as the keyset note below asks); these entries exist only because both literals are in the repository's history.
 [[allowlists]]
-description = "audit.test.ts detail-refusal fixtures, in history only"
-condition = "AND"
-paths = ['''packages/(keel|kit)/src/db/audit\.test\.ts''']
-regexes = ['''sk_live_51HxYz''']
-regexTarget = "line"
+description = "audit.test.ts detail-refusal fixture (Bearer), in history only"
+targetRules = ["stripe-access-token"]
+regexes = ['''^sk_live_51HxYzAbCdEfGh0123$''']
 
-# The Standard Webhooks specification's published example secret, not a credential: standard-webhooks.test.ts checks the
-# verifier against the specification's worked example. The test now BUILDS the value; this entry exists only because
-# the whole literal is in the history of the commit that added the test, and gitleaks scans every commit.
-# `condition = "AND"`: skipped only in that file AND on a line holding that string.
+[[allowlists]]
+description = "audit.test.ts detail-refusal fixture (sessionToken), in history only"
+targetRules = ["generic-api-key"]
+regexes = ['''^sk_live_51HxYz$''']
+
+# The Standard Webhooks specification's published example secret, not a credential: standard-webhooks.test.ts checks
+# the verifier against the specification's worked example. The test now BUILDS the value; this entry exists only
+# because the whole literal is in the history of the commit that added the test.
 [[allowlists]]
 description = "standard-webhooks.test.ts specification example secret, in history only"
-condition = "AND"
-paths = ['''packages/kit/src/service-auth/standard-webhooks\.test\.ts''']
-regexes = ['''MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw''']
-regexTarget = "line"
+targetRules = ["generic-api-key"]
+regexes = ['''^whsec_MfKQ9r8GKYqrTwjUPD8ILPZIo2LaLaSw$''']
 
 # Not a credential: the S3 key `SssbApp` deploys its server placeholder under, which
 # packages/cdk/release-snapshots/server-placeholder.json pins (safeinsights/sssb#334). It is the SHA-256 of a constant
 # in packages/cdk/src/sssb-app.js, public in the source, and the default `generic-api-key` rule matches it by the field
-# name `s3Key`. Scoped to that rule and to the whole secret being exactly that value, with no `paths`: under gitleaks
-# 8.30.1 an entry with `condition = "AND"` skips EVERY finding in its paths, whatever its `regexes` say (probed: another
-# 64-hex value in the same file passed), so a path here would be the broader allowlist. A new placeholder hash changes
-# the value, and this entry with it.
+# name `s3Key`. A new placeholder hash changes the value, and this entry with it.
 [[allowlists]]
 description = "SssbApp server placeholder S3 key, a hash of a public constant"
 targetRules = ["generic-api-key"]

@@ -2598,3 +2598,15 @@ SSSB_REPLAY_SCALE_ENTRIES=1000 SSSB_REPLAY_SCALE_TICKS=400`). Local Postgres thr
 - **Under a load average above 200, pglite suites time out in their setup hook at 10 s.** Vitest's `--hookTimeout` on
   the command line does not reach the projects in `vitest.config.ts`. Raising `hookTimeout` in a local, uncommitted copy
   of the config is what ran them.
+## A gitleaks allowlist entry with `paths` skips the whole file, AND or not (2026-12-17, `fix/gitleaks-allowlist`)
+
+- **The 2026-11-17 note above ("unless it says AND") was wrong.** Under gitleaks 8.30.1 an `[[allowlists]]` entry that
+  sets `paths` and `regexes` skips every finding in its paths with `condition = "AND"` too, and with
+  `regexTarget = "line"` (safeinsights/sssb#817). The note was believed because a scan said "no leaks found", which is
+  what a hole says as well. An entry now names the value (`^…$`) and the rule (`targetRules`), and
+  `scripts/secret-scan-probe.mjs` plants a near-miss of each value to prove the scan still reports it.
+- **`gitleaks dir` reproduces an allowlist question in a second**, against a scratch directory holding the file at the
+  path the entry names: the full-history `gitleaks git` takes about 40 s here.
+- **`knip.json` ignores the `gitleaks` binary at the root.** `tests/tooling/gitleaks-allowlist.test.ts` runs it when the
+  version CI pins is on the PATH, and skips those cases otherwise; no package provides it (CI's `secret-scan` job
+  downloads the release and checks its digest).

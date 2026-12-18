@@ -6,7 +6,7 @@ import { NotFoundError } from '../../ports/errors'
 import type { JobsPort, SubmittedJob } from '../../ports/jobs'
 import { jobCompletionToken } from '../../service-auth/job-completion'
 import { readFlags } from './analytics'
-import { personLocale } from './auth'
+import { personLocale, personTimeZone } from './auth'
 import { devWebhookSecret } from './service-auth'
 import { worldNow } from './clock'
 import { fakeDb } from './db'
@@ -34,7 +34,13 @@ async function notifyTerminal(job: SubmittedJob, status: 'completed' | 'failed')
     try {
         const { notifyJobTerminal } = await import('../../server-lib/notify')
         await notifyJobTerminal(
-            { db: fakeDb, email: fakeEmail, sms: fakeSendSms, resolveLocale: personLocale },
+            {
+                db: fakeDb,
+                email: fakeEmail,
+                sms: fakeSendSms,
+                resolveLocale: personLocale,
+                resolveTimeZone: personTimeZone,
+            },
             simulatedAuth(),
             { tenantId: job.tenantId, jobId: job.id, status },
         )
