@@ -17065,9 +17065,11 @@ safeinsights/sssb#848. An adoption probe's agent built a nightly job the way `/s
 
 - **A seam declaration, kept by the tick.** The jobs seam's optional `teamSchedules`
   (`Partial<Record<AppJobKind, ScheduleSpec>>`, the shape of `jobNotify` and `jobRetry`) names the kinds every team
-  runs. `reconcileTeamSchedules` gives each team of a tenant a schedule of each such kind it lacks, inside the tick's
-  per-tenant listing transaction (so under `withTenant`, before the due rows are listed), and the seeder calls it at
-  boot. A team created later (an operator's SQL at cutover, an app's route) gets its schedules on the next tick. Rejected:
+  runs. `reconcileTeamSchedules` gives each team of a tenant a schedule of each such kind it lacks. The tick's
+  per-tenant listing asks, in its own transaction, whether any (team, kind) pair is missing; only then does a
+  transaction of its own write them, bounded (at most 500 a tenant, 100 to a statement, within a second, and never
+  past the drain's deadline), so a failure there is logged and cannot take the listing or the tick with it (but the
+  database being unavailable, which stops the tick as before). The seeder calls it at boot. A team created later (an operator's SQL at cutover, an app's route) gets its schedules on the next tick. Rejected:
   only an API an app calls when it creates a team, since in most deployments teams are made by an operator binding
   rows, which no app code sees; and a hook in a team-creation path, for the same reason.
 - **One team's opt-in is `ensureTeamSchedule`**, which the reconcile uses too: it checks the spec, adds nothing beside a
@@ -17087,8 +17089,11 @@ safeinsights/sssb#848. An adoption probe's agent built a nightly job the way `/s
   follow-up.
 - **The static demo** takes the same map as `useDemoWorld`'s `teamSchedules` (the jobs seam imports server handlers,
   which the static bundle cannot carry), and seeds a schedule per seeded team and kind as the seeder does.
-- **Cost on the tick:** with no `teamSchedules`, nothing (no query). With one, two reads per tenant listed, plus an
-  insert per missing schedule, inside a listing the tick already makes; a tenant the tick's budget does not reach is
-  reconciled on a later tick.
+- **Cost on the tick:** with no `teamSchedules`, nothing (no query). With one, one more read per tenant listed, inside
+  the listing's transaction (none of it indexed for the pair: `job_schedules` holds a few rows per team, and an index
+  is a migration, left for when a deployment shows the scan), and a write transaction only while a team lacks a
+  schedule; a tenant the tick's budget does not reach is reconciled on a later tick. A row under a pair's derived id
+  that no longer holds the pair (`app_user` may change a schedule's kind or team) would make the pair's insert conflict
+  forever, so such a pair takes a fresh id.
 - **Changeset:** Kind `seam`, Action `required`, a `minor`: the new check fails an app whose recurring kind exists only
   in its seed, which is the bug it names.

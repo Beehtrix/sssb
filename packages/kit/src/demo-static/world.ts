@@ -709,10 +709,11 @@ export function useDemoWorld(options: DemoWorldOptions = {}): DemoWorld {
      * The server gates this on NOTIFIED_JOB_KINDS — `appJobKinds`, i.e. "kinds the app registered are
      * work someone submitted and is waiting on; the framework's scheduled kinds are internal machinery
      * and would just be noise" (see the decision log). The twin gets the same gate STRUCTURALLY rather
-     * than from a list: only startJob puts a job in the queue (a retry is a later attempt of one it queued),
-     * and it is the composition root's twin of a user submitting work, while runDueSchedules spawns its jobs
-     * already completed. So the callers below ARE the app-submitted kinds. Importing the seam's registry to
-     * re-derive that would have dragged every server handler's db/email dependencies into a bundle that has neither.
+     * than from a list: a job reaches runAttempt only from startJob (the composition root's twin of a user
+     * submitting work), from runDueSchedules for a scheduled kind other than the framework's digest (which it spawns
+     * already completed, notifying no one), or as a later attempt of one of those. So the callers below ARE the
+     * app's kinds. Importing the seam's registry to re-derive that would have dragged every server handler's db/email
+     * dependencies into a bundle that has neither.
      */
     function notifyJobTerminal(
         job: { id: string; kind: string; orgSlug: string | null; requestedBy?: string | null; attempt?: number },
