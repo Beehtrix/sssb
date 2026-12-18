@@ -17524,6 +17524,7 @@ and the re-record command, and proposed pairing it with an `llm` port surface fo
 - **No static demo twin** (the issue's other option). Its assistant replays the fixtures the app imports into its own
   bundle (`@sssb/kit/demo-static/assistant-replay`): there is no catch store or fixture directory to read, and no
   command to run from a browser. `docs/development-approach.md` says so.
+
 ## The workspace-coder and e-sign recipes put their ports in the app (2026-12-18, `docs/recipes-app-owned-ports`)
 
 safeinsights/sssb#130: both recipes predated app-owned ports and placed port, fake and real adapter under
