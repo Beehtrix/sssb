@@ -17187,6 +17187,7 @@ never runs, and CLAUDE.md named some of those checks without saying which job ra
   already reads it from `packages/tools/src/commands/ci.js` for the generated workspace's `verify`.
 - **Rejected:** generating the table from the workflows (the "local command" and "covered" columns are judgement the
   workflow does not hold), and a doc-only change (a stale map is worse than none, as the issue says).
+
 ## The whole-branch review of `int-p2-security` (2026-12-17, `fix/p2-security-branch-review`)
 
 Four reviewers read the whole branch against `main` (data and security, auth and UI, infra and tooling on Fable; the
