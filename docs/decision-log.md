@@ -17529,6 +17529,7 @@ app's `config/theme.ts` never reached email.
   (`packages/kit/src/email/brand.test.ts`) changes the identity seam's `themeTokens` and sees the button change in all
   four, and sees the check fail for a theme the emails were not drawn in; the check was also seen red with one
   template put back to the fixed colour.
+
 ## The workspace-coder and e-sign recipes put their ports in the app (2026-12-18, `docs/recipes-app-owned-ports`)
 
 safeinsights/sssb#130: both recipes predated app-owned ports and placed port, fake and real adapter under
