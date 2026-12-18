@@ -141,8 +141,17 @@ It is gated by **mode, not by role**, and the mode is fail-closed:
   server's final environment pins `APP_MODE=real` and carries neither flag
   (`packages/cdk/src/sssb-app.test.js` sees it fail).
 
+Inside a simulated world the surface is still bounded (safeinsights/sssb#203):
+
+- On a developer's own `next dev`, every page and route answers only a request addressed to `localhost`, a name
+  under it or an IP address (`packages/kit/src/adapters/dev-host.ts`), so a page on a DNS name rebound to the
+  developer's machine cannot drive their world.
+- A world keeps at most 20 snapshots, and a hosted demo (`DEMO_MODE=1`) saves and deletes none, so no visitor can
+  fill its disk through the Simulator; and the showcase's `webhook-secret` route, which hands out the cron route's
+  credential, answers 404 there.
+
 **In scope:** any way to reach a simulator route, or fake adapters generally, in a build that has not
-explicitly opted in. That is a real vulnerability and we want to hear about it.
+explicitly opted in, and any way past the bounds above. That is a real vulnerability and we want to hear about it.
 
 **Not in scope:** the simulator surface being open in a build that _has_ opted in — a demo deployment
 is a shared world by construction, and `docs/cutover-checklist.md` carries a row (`demo-url`) requiring

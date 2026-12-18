@@ -856,6 +856,15 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   accepts that guard only right after the 404, so it never reaches a real build; put the route under
   `src/app/api/simulator/`, where the 404 also exempts it from `authorize(...)`. A simulated build can be hosted, which
   is why the cross-site rule stays.
+- A simulated world signs anyone in without a credential, so SSSB bounds who can drive it. On your own `next dev`,
+  `withAuthProxy` answers 403 `dev-host` to every page and route addressed to a name other than `localhost`, a name
+  under it (`<name>.app.localhost`) or an IP address, since a page on a DNS name its owner points at your machine is
+  same-origin to the browser and no other guard stops it: reach the dev server by one of those, never by a `.local`
+  name or a tunnel's. A world keeps at most 20 snapshots (a save under a new name past that is 409), and a hosted demo
+  (`DEMO_MODE=1`), which anyone who reaches it drives, saves and deletes none: it still resets, restores and loads
+  presets. A simulated-only route of your own that hands out a credential (a webhook secret, a service token) answers
+  404 on a hosted demo too, right after its simulated-mode 404:
+  `if (isDemoMode) return new Response(null, { status: 404 })`, with `isDemoMode` from `@sssb/kit/adapters/index`.
 - An app that serves many hosts under one parent domain, where a page on one posts a form to another, passes that
   parent to the same guard: `refuseCrossSiteAcceptingForms(request, { siblingsOf: 'app.localhost' })`, the parent
   written as a string literal there, which the check reads. A same-site post then passes only as a form navigation
