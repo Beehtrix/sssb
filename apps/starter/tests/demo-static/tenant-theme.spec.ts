@@ -1,5 +1,6 @@
 import path from 'node:path'
 import { expect, test, type Page } from '@playwright/test'
+import { seedPeople } from '../people'
 
 const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
 
@@ -16,17 +17,17 @@ const paintedTheme = (page: Page) =>
 test('becoming a person of another tenant re-themes the static demo', async ({ page }) => {
     await page.goto(indexUrl)
     await page.getByTestId('dashboard-link').click()
-    await page.getByTestId('person-person-owner').click()
+    await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
     const firstTenant = await page.getByTestId('active-tenant').textContent()
     const firstTheme = await paintedTheme(page)
 
     await page.getByTestId('simulator-pill').click()
-    await page.getByTestId('people-person-other-tenant').click()
+    await page.getByTestId(`people-${seedPeople.otherTenantAdmin.id}`).click()
     await expect(page.getByTestId('active-tenant')).not.toHaveText(firstTenant ?? '')
     await expect.poll(() => paintedTheme(page)).not.toBe(firstTheme)
 
     // And back: the first tenant's theme returns with its person.
-    await page.getByTestId('people-person-owner').click()
+    await page.getByTestId(`people-${seedPeople.teamAdmin.id}`).click()
     await expect(page.getByTestId('active-tenant')).toHaveText(firstTenant ?? '')
     await expect.poll(() => paintedTheme(page)).toBe(firstTheme)
 })

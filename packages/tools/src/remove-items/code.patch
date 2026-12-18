@@ -358,13 +358,14 @@ index 1794523d..9fba9ebb 100644
  }
 diff --git a/src/app/api/items/route.test.ts b/src/app/api/items/route.test.ts
 deleted file mode 100644
-index c347a41a..00000000
+index 2d7cd28b..00000000
 --- a/src/app/api/items/route.test.ts
 +++ /dev/null
-@@ -1,108 +0,0 @@
+@@ -1,109 +0,0 @@
 -import { beforeEach, describe, expect, test, vi } from 'vitest'
 -import type { AuthUser } from '@sssb/kit/ports/auth'
 -import { noteSessionOrg } from '@sssb/kit/testing/session-org'
+-import { tenants } from '@/seed'
 -import { GET, POST } from './route'
 -
 -// Real authorize (pure abilities) runs — only the adapters and data modules are faked. Low-entropy
@@ -389,7 +390,7 @@ index c347a41a..00000000
 -        emailVerified: true,
 -        role: 'member',
 -        locale: 'en',
--        tenantSlug: 'northwind',
+-        tenantSlug: tenants[0]!.slug,
 -        orgSlug: 'frontline',
 -        restricted: false,
 -        ...overrides,
@@ -411,12 +412,12 @@ index c347a41a..00000000
 -beforeEach(() => {
 -    for (const fn of Object.values(h)) fn.mockReset()
 -    h.requireUser.mockResolvedValue(user())
--    h.tenantIdForSlug.mockResolvedValue('tenant-northwind')
+-    h.tenantIdForSlug.mockResolvedValue('tenant-1')
 -    h.orgIdForSlug.mockResolvedValue('org-frontline')
 -    // The mocked lookups read no row, so the test tells the kit which row the session's org is.
 -    noteSessionOrg({
--        tenantSlug: 'northwind',
--        tenantId: 'tenant-northwind',
+-        tenantSlug: tenants[0]!.slug,
+-        tenantId: 'tenant-1',
 -        orgSlug: 'frontline',
 -        orgId: 'org-frontline',
 -    })
@@ -431,7 +432,7 @@ index c347a41a..00000000
 -
 -        expect(response.status).toBe(200)
 -        expect(await response.json()).toEqual({ items: [{ id: 'item-1', title: 'First' }], nextCursor: null })
--        expect(h.listItems).toHaveBeenCalledWith(expect.anything(), 'tenant-northwind', 'org-frontline', {
+-        expect(h.listItems).toHaveBeenCalledWith(expect.anything(), 'tenant-1', 'org-frontline', {
 -            after: null,
 -            limit: expect.any(Number),
 -        })
@@ -867,10 +868,10 @@ index 813980df..00000000
 -    return { items: result.rows.map(({ id, title }) => ({ id, title })), nextCursor: result.nextCursor }
 -}
 diff --git a/tests/demo-static/static-shell.spec.ts b/tests/demo-static/static-shell.spec.ts
-index d859cdf2..dad4e924 100644
+index 508f0a50..a493b987 100644
 --- a/tests/demo-static/static-shell.spec.ts
 +++ b/tests/demo-static/static-shell.spec.ts
-@@ -4,7 +4,7 @@ import { welcome } from '../catalog'
+@@ -5,7 +5,7 @@ import { seedPeople } from '../people'
  
  const indexUrl = `file://${path.resolve(__dirname, '../../dist-demo/index.html')}`
  
@@ -879,9 +880,9 @@ index d859cdf2..dad4e924 100644
      await page.goto(indexUrl)
      // Asserted against the catalog, not the product name — `pnpm create @sssb` renames the app, and this
      // spec is the first thing that would have broken if it hard-coded the title.
-@@ -14,10 +14,6 @@ test('the static shell signs in and lists an item, with the framework panel inta
-     await page.getByTestId('person-person-owner').click()
-     await expect(page.getByTestId('signed-in-as')).toContainText('Nadia Owner')
+@@ -15,10 +15,6 @@ test('the static shell signs in and lists an item, with the framework panel inta
+     await page.getByTestId(`person-${seedPeople.teamAdmin.id}`).click()
+     await expect(page.getByTestId('signed-in-as')).toContainText(seedPeople.teamAdmin.name)
  
 -    await page.getByTestId('item-input').fill('write the first item')
 -    await page.getByTestId('item-add').click()
@@ -892,12 +893,13 @@ index d859cdf2..dad4e924 100644
      await page.getByTestId('simulator-pill').click()
 diff --git a/tests/e2e/items.spec.ts b/tests/e2e/items.spec.ts
 deleted file mode 100644
-index d1b20a7c..00000000
+index 86b46446..00000000
 --- a/tests/e2e/items.spec.ts
 +++ /dev/null
-@@ -1,102 +0,0 @@
+@@ -1,103 +0,0 @@
 -import { expect, test, type Page } from '@playwright/test'
 -import { clickUserMenuItem } from '../page-frame'
+-import { seedPeople } from '../people'
 -
 -/**
 - * The claim this app exists to prove: an item written in one tenant is invisible from the other, through the
@@ -930,32 +932,32 @@ index d1b20a7c..00000000
 -}
 -
 -test('an item created in one tenant is invisible from the other', async ({ page }) => {
--    const secret = `northwind-item-${Date.now()}`
+-    const secret = `first-tenant-item-${Date.now()}`
 -
--    // Nadia's home tenant is northwind.
--    await signInAs(page, 'person-owner')
--    await expect(page.getByTestId('active-tenant')).toHaveText('Northwind')
+-    // The team admin's tenant.
+-    await signInAs(page, seedPeople.teamAdmin.id)
+-    await expect(page.getByTestId('active-tenant')).toHaveText(seedPeople.teamAdmin.tenantName)
 -    await addItem(page, secret)
 -
 -    // Reload proves the row survived a round trip through Postgres rather than living in React state.
 -    await page.reload()
 -    await expect(page.getByTestId('items-list')).toContainText(secret)
 -
--    // Cross to the other tenant: Wes must not see it, and his own view starts empty.
+-    // Cross to the other tenant: the other tenant's admin must not see it, and their own view starts empty.
 -    await signOut(page)
--    await signInAs(page, 'person-other-tenant')
--    await expect(page.getByTestId('active-tenant')).toHaveText('Westgate')
+-    await signInAs(page, seedPeople.otherTenantAdmin.id)
+-    await expect(page.getByTestId('active-tenant')).toHaveText(seedPeople.otherTenantAdmin.tenantName)
 -    await expect(page.getByTestId('items-card')).toBeVisible()
 -    await expect(page.getByTestId('items-card')).not.toContainText(secret)
 -
--    // ...and back again: Nadia's item is still there.
+-    // ...and back again: the first item is still there.
 -    await signOut(page)
--    await signInAs(page, 'person-owner')
+-    await signInAs(page, seedPeople.teamAdmin.id)
 -    await expect(page.getByTestId('items-list')).toContainText(secret)
 -})
 -
 -test('the items list pages, and the endpoint refuses a cursor it cannot read', async ({ page }) => {
--    await signInAs(page, 'person-owner')
+-    await signInAs(page, seedPeople.teamAdmin.id)
 -    await expect(page.getByTestId('items-card')).toBeVisible()
 -
 -    // The default page is 20, so 22 more items guarantee the list is longer than one page whatever else this

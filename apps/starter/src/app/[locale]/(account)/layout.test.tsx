@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, test, vi } from 'vitest'
+import { tenants } from '@/seed'
 import { FrameGlue } from '../(protected)/frame-glue'
 import AccountLayout from './layout'
 
@@ -30,7 +31,13 @@ vi.mock('next/navigation', () => ({
 }))
 vi.mock('next-intl/server', () => ({ setRequestLocale: () => {} }))
 
-const USER = { id: 'user-one', name: 'Una One', email: 'una@example.test', tenantSlug: 'northwind', orgSlug: 'org-a' }
+const USER = {
+    id: 'user-one',
+    name: 'Una One',
+    email: 'una@example.test',
+    tenantSlug: tenants[0]!.slug,
+    orgSlug: 'org-a',
+}
 const ORGS = [{ slug: 'org-a', name: 'Org A' }]
 const PAGE = <p data-testid="page" />
 
@@ -57,7 +64,7 @@ describe('the (account) layout', () => {
             user: { name: 'Una One', email: 'una@example.test' },
             orgs: ORGS,
             activeSlug: 'org-a',
-            tenantName: 'Northwind',
+            tenantName: tenants[0]!.name,
             locale: 'en',
             children: PAGE,
         })
