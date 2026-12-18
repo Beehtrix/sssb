@@ -1587,7 +1587,8 @@ function accountOutcomeAfter(before: ErasureAccountOutcome | null, answer: Accou
  * its first pass keeps every stored address its entry holds the hash of (`keptLoggedAddresses`). An erasure of a person
  * the provider does not hold (a `no-account-` stand-in, `requestErasureWithoutAccount`) asks the provider nothing about
  * its id (no team removal in step 3, no step 6: `absent`) and still revokes its addresses' invitations; where someone
- * holds one of its addresses, it is blocked (`account-exists`) before step 2, or its run fails (`subject`) after. A
+ * holds one of its addresses, it is blocked (`account-exists`) before step 2, or its run fails (`subject`) after, but
+ * for a request the replay resumed, which is not asked (its first pass was, before the backup it was restored from). A
  * request the backup
  * held from before its first pass, whose own entry is stored and which the replay has not resumed yet, is not run at
  * all: released untouched for the replay to resume, the attempt given back, due at once, `last_error` `erase.replay`
@@ -1788,11 +1789,12 @@ export async function runPersonalDataRequest(
             // it is blocked, its addresses kept, for an operator to cancel and erase the person by their account; once it
             // has started erasing, the step fails, backs off, and in time is reported stuck. The settle pass, after the
             // first pass erased them all, narrows and finishes as any run does. A request the replay after a backup
-            // restore resumed or reopened (`marked`) is not asked: its addresses are those of an erasure whose own first
-            // pass passed this check, the rows it erases again were restored from before that erasure (or written since
-            // the restore, which the replay erases with them), so an address a member holds now was this person's then
-            // (`keptLoggedAddresses` keeps it for the rows); and a replayed request cannot be cancelled. A first pass
-            // retried after it wrote its own entry (`log`) is asked as any run: its rows may be the new holder's.
+            // restore resumed (`marked`; one it reopens or revives never has a stand-in subject) is not asked: the
+            // erasure it was restored from got past this check before it erased and logged anything, so its addresses
+            // were nobody else's then, and the rows it erases again were restored from before that (or written since
+            // the restore, which a replay erases with them, `keptLoggedAddresses`); a replayed request cannot be
+            // cancelled, so failing it here would leave the restored rows for good. A first pass retried after it wrote
+            // its own entry (`log`) is asked as any run: its rows may be the new holder's.
             const orgSlugs = (await tenantOrgs(db, tenantId)).map((org) => org.slug)
             const members = await memberAddresses(deps.auth, orgSlugs, emails, beforeDeadline)
             if (emails.filter((email) => !members.has(email)).length < stored.length) {
