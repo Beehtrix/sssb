@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import sssb from '@sssb/eslint-plugin'
 import { describe, expect, it } from 'vitest'
+import * as patterns from '../../packages/eslint-plugin/src/patterns.js'
 import { PROBES } from '../../packages/eslint-plugin/src/probes.js'
 import { lint } from './lint-text'
 
@@ -14,7 +15,8 @@ import { lint } from './lint-text'
  * Two readings, since neither sees everything. The findings themselves: the fence probes `sssb check-fences` runs,
  * linted through this repository's config at the starter's own path (a rule that resolves the app, as
  * `sssb/no-unfenced-import` does, fires only in a real one), each probe's rules seen to fire. That covers the messages
- * a pattern supplies (`{{rule}}`), which a rule's metadata does not hold. The probes for an app's own vendors are left
+ * a pattern supplies (`{{rule}}`), which a rule's metadata does not hold, and every message `patterns.js` exports is
+ * read on its own too, so a pattern no probe reaches is held as well. The probes for an app's own vendors are left
  * out: the starter declares none, and their rules' messages are the same patterns'. And the metadata: every other
  * message of every rule the app and package presets turn on, which covers the findings no probe provokes.
  */
@@ -70,6 +72,26 @@ describe('the fences, as an app meets them', () => {
                 problems.push(...problemsOf(`${id} (${messageId})`, message))
             }
         }
+        expect(problems).toEqual([])
+    })
+
+    it("hold every pattern message to the same, but the framework fence, which holds in SSSB's own packages alone", () => {
+        // The framework fence (the kit reaches an app only through the seam, and its core stays pure): no app or
+        // workspace package meets these, and SSSB's maintainers, who do, have the ADRs they cite.
+        const frameworkOnly = new Set(['appCodePatterns', 'coreFrameworkPattern', 'nodeModulesPathPattern'])
+        const problems: string[] = []
+        let read = 0
+        for (const [name, value] of Object.entries(patterns)) {
+            if (frameworkOnly.has(name)) continue
+            for (const item of Array.isArray(value) ? value : [value]) {
+                const message: unknown =
+                    typeof item === 'object' && item !== null && 'message' in item ? item.message : undefined
+                if (typeof message !== 'string') continue
+                read += 1
+                problems.push(...problemsOf(`patterns.js ${name}`, message))
+            }
+        }
+        expect(read).toBeGreaterThan(10)
         expect(problems).toEqual([])
     })
 })
