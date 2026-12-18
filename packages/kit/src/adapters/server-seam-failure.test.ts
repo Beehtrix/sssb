@@ -2,8 +2,9 @@ import { afterEach, expect, it, vi } from 'vitest'
 
 /**
  * A server-only seam that cannot load (an app's registry imports `server-only`, which refuses to load under Vitest; a
- * deployment's registry can throw for its missing environment): the runners hand no `context.app` and warn in the
- * server's log, rather than failing every job and erasure (./server-seam.ts). `appContext` itself still throws.
+ * deployment's registry can throw for its missing environment): the job runners hand no `ctx.app` and warn in the
+ * server's log (./server-seam.ts, `appContextOrNone`). `appContext` itself still throws, and the personal-data runner
+ * fails its step on that (`server-lib/personal-data.test.ts`).
  */
 vi.mock('@sssb/app-config/server', () => {
     throw new Error('This module cannot be imported from a Client Component module.')

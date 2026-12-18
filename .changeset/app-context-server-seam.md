@@ -12,14 +12,14 @@
 **What changed.** The server-only seam (`src/app-config/server.ts`) takes an optional `appContext` export: the app's
 own server-side services, such as its ports' registry or an outside tool's client. SSSB hands it to the app's
 personal-data hooks (`precheck`, `erase`, `export`: `PersonalDataHookContext.app`) and to its job handlers
-(`JobContext.app`), typed from the export itself. A seam that fails to load fails an erasure's or an export's step (`app-context`, the error in the server's log),
-since a hook must not run without what it erases through; a job runs without `app`, with the same warning, since most
-handlers never read it. The
+(`JobContext.app`), typed from the export itself. A seam that fails to load fails an erasure's step (`app-context`) or an export's (`export.hook`), the error in the
+server's log, since a hook must not run without what it erases through; a job runs without `app`, with a warning naming
+the error, since most handlers never read it. The
 conformance suite takes a matching `appContext` option, which its `personal-data` check hands the app's hooks in place
 of the seam, since an app's seam imports its registry and so `server-only`, which refuses to load under Vitest. The simulated and `in-process` job runners set it; under the
 `codebuild` runner the app's build harness sets it from the seam, as it sets `notify`. Before this, nothing let a hook
-or a handler reach such code. The guide's advice to load it with `await import()` inside the hook was wrong: both seam
-modules are in the browser's graph, so `next build` fails, and the static demo inlines the whole server graph
+or a handler reach such code. The guide's advice to load it with `await import()` inside the hook was wrong: both seam modules are in the browser's graph, so `next build` fails (for the jobs seam, where a client component
+imports `@sssb/kit/core/jobs`), and the static demo inlines the whole server graph
 (measured at about 52 MB against budgets near 1 MB, safeinsights/sssb#885). The generated app's `server.ts` comment
 names the new export; it exports none.
 

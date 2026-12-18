@@ -853,6 +853,26 @@ describe('the export run', () => {
         })
     })
 
+    it('asks for the app context only where the inventory has an export hook (#885)', async () => {
+        const person = newPerson()
+        const { request } = await ask(person)
+        const asked = vi.fn(async () => undefined)
+        const hookless: AppPersonalData = {
+            policy: personalData.policy,
+            tables: personalData.tables,
+            noPersonalData: personalData.noPersonalData,
+            covers: personalData.covers,
+        }
+        await runPersonalDataRequest(
+            port,
+            harbor,
+            request.id,
+            { ...deps({ inventory: hookless }), appContext: asked },
+            T0,
+        )
+        expect(asked).not.toHaveBeenCalled()
+    })
+
     it("hands the app's export hook its server-only seam's appContext as context.app (#885)", async () => {
         const person = newPerson()
         const { request } = await ask(person)

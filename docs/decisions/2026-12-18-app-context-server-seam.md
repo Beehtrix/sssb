@@ -31,9 +31,10 @@ the server-only seam (`src/app-config/server.ts`) only if needed.
   raw boot error (a module path, a missing environment) in a job's error, which team admins read. Round 1's fix let
   every run go on without `app`; round 2 showed that an erasure whose hook reads `context.app?.crm` and skips it when
   absent would then finish as done with the outside tool's data still held. So jobs run without it (a handler that
-  needs it fails its own job), while an erasure or export with a hook fails its step with the code `app-context`, its
-  error in the server's log, retried and, if it persists, reported as stuck. The log line is written once per distinct
-  error, since every job and run asks again.
+  needs it fails its own job), while an erasure with a hook fails its step with the code `app-context` (an export, at its own `export.hook`), the
+  error in the server's log, retried; an erasure that keeps failing is reported as stuck, an export is blocked after five
+  attempts (`export.timeout`). The log line is written once per distinct error and consequence, since every job and run asks again, and a job's line
+  must not silence the one saying erasures cannot run (claim-check).
 - **The conformance suite takes `appContext`** (review round 1). An app's seam imports its registry, and so SSSB's and
   `server-only`, which refuses to load under Vitest: without the option, the `personal-data` check's hooks would get
   no `app`, and one that needs it would fail every seed person's erasure. The runner's deps take the same source

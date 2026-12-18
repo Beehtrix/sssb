@@ -29,7 +29,7 @@ export async function appContext(): Promise<AppContext | undefined> {
 }
 
 /**
- * Says in the server's log that the seam failed to load, once for each distinct error in the process's life: every
+ * Says in the server's log that the seam failed to load, once for each distinct error and consequence in the process's life: every
  * job and every erasure asks again (a load that fails is tried again), and a broken deployment would otherwise write the
  * line on each. The error stays in the log: it can name a module path or the missing environment of the app's
  * registry, which nothing an admin reads should carry.
@@ -37,8 +37,10 @@ export async function appContext(): Promise<AppContext | undefined> {
 const warned = new Set<string>()
 export function warnSeamFailed(error: unknown, consequence: string): void {
     const message = error instanceof Error ? error.message : String(error)
-    if (warned.has(message)) return
-    warned.add(message)
+    // Keyed on what it stops too: a job's warning must not silence the line saying erasures cannot run.
+    const key = `${consequence}\n${message}`
+    if (warned.has(key)) return
+    warned.add(key)
     console.warn(`SSSB: the server-only seam (src/app-config/server.ts) failed to load, so ${consequence}: ${message}`)
 }
 
