@@ -18097,6 +18097,43 @@ under the backlog push's rule to decide and record.
   deadline is left stale and counted deferred.
 - **Met locally:** a million rows and a thousand entries in 5 one-second ticks on an idle laptop. The Data API is
   unmeasured (about ten round trips a batch).
+## A package whose dist/ is committed, or unbuilt by fenced source, fails the check, and an unfenced member gets one line (2026-12-18, `fix/package-fences-dist`)
+
+safeinsights/sssb#837, from the whole-branch review of `int-p2-security`: the package preset ignores a package's root
+`dist/` and `coverage/`, so a package shipped as a committed `dist/` (its `main` there, no source) was loaded by apps
+with no fence over it, while the guide said every file of a package is held. And `--packages` on a member outside
+`packages/` printed a line per file and rule, with a hint that hard-coded `packages/*`.
+
+- **Fail, don't lint `dist/`, and read the directory, not the manifest.** `checkPackageFences` fails a package whose
+  root `dist/` holds code (not `.d.ts`) that git tracks, a committed build whatever source sits beside it, or, where git
+  tracks none of it (or the workspace is no repository yet), code with no module of the package's own the `process.env`
+  fence reads (tests, root tool configs and type declarations are not source), so that nothing fenced can have built
+  it. The first version read the manifest's entries (`main`, `exports`); the review showed an extensionless `main`
+  (`./dist`), a package with no `main`, an object `browser` and a path under the package's name (`@acme/v/dist/x.js`)
+  all reaching `dist/` past it, and an ordinary `scripts/build.mjs` counting as the source behind a committed build. The
+  directory and git close both. Rejected: linting `dist/` (compiled or vendored code full of patterns the fences flag
+  for reasons its source never had), and matching each built file to a source file by name (a bundler's output need not
+  share its input's names). A `dist/` built out of git from fenced source passes, as #820 decided for another package's
+  `dist/` reached by name; the residual (an uncommitted `dist/` that does not match its source, or a decoy source file
+  beside one in a workspace with no git) is the same.
+- **One line for a member no fence holds in.** The engine tells the problems that only say the preset is not composed
+  over a file (ignored, a fence not enabled, a probe ignored or unreported) apart from the rest, as `notComposed`, and
+  says `unfenced` when no fence holds on any file. The command then prints one line, the `configs.package` block with the
+  member's own directory as `root` (never a glob the member may not be in), or `sssb.unfencedPackages`, and only the
+  other problems. The engine classifies rather than the command matching message text, since the two are different
+  packages and could be at different versions.
+- **Round 2** (Opus) found the directory rule's edges, all fixed in one pass: `.d.mts` and `.d.cts` are declarations
+  too (a narrowing in round 1's fix); `coverage/` is read as `dist/` is, since the preset ignores both; an output
+  directory that is a symbolic link fails (git lists the link, not what it points at), and so does one git tracks as a
+  submodule; a git failure other than "not a git repository" (git missing, a `safe.directory` refusal) fails the check
+  rather than passing a committed build; names are compared in NFC (macOS writes NFD, git lists NFC); and the printed
+  block's `root` escapes a newline as well as quotes.
+- **The summary** says the root does not compose the preset over the member or switches every fence off there (both
+  read the same), and writes the block's `root` as a JavaScript string whatever the directory is named.
+- **Review** (one Opus round): two MEDIUMs in the original work (the manifest-reading gaps above), one LOW (a `.d.mts`
+  entry), all closed by the directory rule; the summary's wording and quoting from its deferred prose.
+- Seen red: removing the output check fails the unbuilt-`dist/` cases (the engine's and the CLI's); ignoring what git
+  tracks fails the committed-`dist/` case; reporting an unfenced member line by line fails the one-line case.
 
 ## The generated app shows its bell, through kit handlers and a kit hook (2026-12-18, `feat/notification-handlers-565`)
 

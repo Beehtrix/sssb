@@ -14,6 +14,13 @@ export interface CheckFencesResult {
     files: number
     /** How many virtual files were linted: the fence probes, one per entry of the app's own vendors, and two per lint-exceptions.mjs entry. */
     probes: number
+    /**
+     * True when the composed config holds no fence on any file the preset lints: the directory is not linted with the
+     * preset at all (a workspace member outside the root's `configs.package` glob), which one line can say.
+     */
+    unfenced: boolean
+    /** Those of `problems` that say only that the preset is not composed over a file: what `unfenced` sums up. */
+    notComposed: string[]
 }
 
 /** Probe an app's composed lint config against `configs.app({ root: appDir })`. */
@@ -26,5 +33,9 @@ export interface CheckPackageFencesOptions {
     ESLint?: typeof ESLint
 }
 
-/** Probe the config that lints a workspace package of the adopter's own against `configs.package({ root: packageDir })`. */
+/**
+ * Probe the config that lints a workspace package of the adopter's own against `configs.package({ root: packageDir })`,
+ * and fail code in the package's root `dist/` (build output the preset does not lint) that git tracks, or that no source
+ * the preset fences could have built.
+ */
 export function checkPackageFences(options: CheckPackageFencesOptions): Promise<CheckFencesResult>

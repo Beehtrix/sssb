@@ -36,10 +36,12 @@ Read this before adding a vendor SDK, reading configuration or the environment, 
   under `src/`. Type-only imports, data files (a catalog's `.json`, a stylesheet, an image), packages, and a test's or a
   story's own helpers are fine.
 - A package of your own in the workspace (a shared package an app imports by its name, `@acme/shared`) keeps the same fences in
-  every file (its tests spared as an app's are): no raw db handle, no `process.env`, no request origin, no vendor SDK, and no
-  path out of it. The workspace root's `eslint.config.mjs` applies them, `configs.package({ root })` from
-  `@sssb/eslint-plugin` over each directory of packages, and `pnpm exec sssb check-fences --packages` fails a package
-  linted without them. A package owns no real adapters and takes no lint exceptions: an SDK is wrapped by an app's
+  every file but its root's `dist/` and `coverage/`, which are build output (its tests spared as an app's are): no raw db
+  handle, no `process.env`, no request origin, no vendor SDK, and no path out of it. The workspace root's
+  `eslint.config.mjs` applies them, `configs.package({ root })` from `@sssb/eslint-plugin` over each directory of
+  packages, and `pnpm exec sssb check-fences --packages` fails a package linted without them (naming the block that
+  fences it), and one whose build output (`dist/`, `coverage/`) holds code that git tracks, or that no source of its
+  own the fences read could have built: commit the source, build the output from it, and keep that out of git. A package owns no real adapters and takes no lint exceptions: an SDK is wrapped by an app's
   adapter, and what needs the raw db handle stays in an app. A package's own vendors go in its `package.json`
   (`sssb.vendors`), as an app's do. A workspace member no fence should hold (a documentation site no app imports) is
   named with its reason in the root `package.json`'s `sssb.unfencedPackages`, and nothing may load it.
