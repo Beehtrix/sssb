@@ -269,17 +269,15 @@ describe('the reconcile is bounded and cannot fail the tick', () => {
         await addTeam('harbor', 'fixture-reconcile-fails')
         // The tick's first transaction for a tenant is its reconcile: fail every reconcile, pass everything else.
         let reconciles = 0
-        const failing = {
-            ...fakeDb,
-            withTenant: ((id: string, fn: (trx: never) => Promise<unknown>) => {
-                const stack = new Error().stack ?? ''
-                if (stack.includes('reconcileForTick')) {
-                    reconciles += 1
-                    return Promise.reject(new Error('deadlock detected'))
-                }
-                return fakeDb.withTenant(id, fn)
-            }) as typeof fakeDb.withTenant,
+        const real = fakeDb.withTenant.bind(fakeDb)
+        const withTenant: typeof fakeDb.withTenant = (id, fn) => {
+            if ((new Error().stack ?? '').includes('reconcileForTick')) {
+                reconciles += 1
+                return Promise.reject(new Error('deadlock detected'))
+            }
+            return real(id, fn)
         }
+        const failing = { ...fakeDb, withTenant }
         const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined)
         const jobs = stubJobs()
         const result = await runDueSchedules(failing, jobs.port, new Date('2032-06-01T12:00:00.000Z'))
