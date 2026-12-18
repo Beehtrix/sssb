@@ -1,5 +1,18 @@
 # @sssb/create
 
+## 0.31.0
+
+### Minor Changes
+
+- `SssbApp`'s database refuses connections without TLS
+- A workspace's own packages keep an app's fences: `configs.package` and `sssb check-fences --packages`
+- An inbound email address names its tenant, and mail is filed only in that tenant
+- `@electric-sql/pglite` is a peer, 0.5 or 0.6
+- A stack deploy no longer puts the server's placeholder back over its live code
+- The layout and the static demo render SSSB's `ThemeProvider`
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.31.0/docs/releases/v0.31.0.md
+
 ## 0.30.0
 
 ### Minor Changes
