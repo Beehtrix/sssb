@@ -17474,6 +17474,10 @@ and the re-record command, and proposed pairing it with an `llm` port surface fo
 - **A hand-edited fixture never breaks the panel.** The answer and the listing carry only well-formed turns (a string
   `content` becomes a text block, anything else unknown is dropped), one odd entry costs only its own file's listing,
   and a failed second write is swallowed: what answered is for the Simulator, never part of the call.
+- **A reset can race the second write, and that is accepted.** The second write checks the file is still there and
+  then renames a new one over it, so a reset or a restore that lands in the few milliseconds between can leave that
+  one call in the world it emptied. It is a call the person just made, in a development tool; locking the catch store
+  against resets would cost more than the stray row.
 - **No static demo twin** (the issue's other option). Its assistant replays the fixtures the app imports into its own
   bundle (`@sssb/kit/demo-static/assistant-replay`): there is no catch store or fixture directory to read, and no
   command to run from a browser. `docs/development-approach.md` says so.

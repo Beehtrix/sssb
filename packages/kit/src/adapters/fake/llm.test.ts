@@ -72,6 +72,7 @@ describe('what answered a caught request', () => {
         expect(complete).toMatchObject({
             call: 'complete',
             answer: {
+                index: 1,
                 file: path.relative(process.cwd(), path.join(fixtures, 'llm', 'fixture-dockets.json')),
                 entry: 'wharf-hours',
                 match: 'request',
@@ -80,7 +81,7 @@ describe('what answered a caught request', () => {
             },
         })
         // No entry matched: the default answered, and says so.
-        expect(stream).toMatchObject({ call: 'stream', answer: { entry: 'default', match: 'default' } })
+        expect(stream).toMatchObject({ call: 'stream', answer: { entry: 'default', index: 0, match: 'default' } })
     })
 
     test("a tool loop's answer holds the recorded turns, the tool it asks for among them", async () => {
@@ -258,6 +259,25 @@ describe('listLlmFixtures', () => {
         writeFileSync(path.join(dir, 'llm'), '')
         const { listLlmFixtures } = await import('./llm')
         expect(listLlmFixtures(dir)).toEqual([])
+    })
+
+    test('lists a turn replay cannot run as the Simulator can render it, and a default only where replay reads one', async () => {
+        const dir = makeTestTmpDir('fake-llm-answers-torn-list-')
+        mkdirSync(path.join(dir, 'llm'))
+        writeFileSync(
+            path.join(dir, 'llm', 'fixture-torn.json'),
+            JSON.stringify({
+                entries: [
+                    { name: 'string-content', request: null, conversation: [{ role: 'assistant', content: 'x' }, 5] },
+                    { name: 'no-request', response: 'never used' },
+                ],
+            }),
+        )
+        const { listLlmFixtures } = await import('./llm')
+        expect(listLlmFixtures(dir)[0]!.entries).toMatchObject([
+            { match: 'default', turns: [{ role: 'assistant', content: [{ type: 'text', text: 'x' }] }] },
+            { name: 'no-request', match: 'request', question: null },
+        ])
     })
 
     test('is empty where there is no fixture directory', async () => {

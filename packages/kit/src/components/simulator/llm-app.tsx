@@ -18,6 +18,7 @@ export type LlmAnswerRow =
     | {
           file: string
           entry: string
+          index: number
           match: 'request' | 'default'
           failure: LlmUnavailableReason | null
           turns: LlmTurn[]
@@ -299,10 +300,7 @@ function Fixtures({ fixtures, lastAnswer }: { fixtures: LlmFixtureRow[]; lastAns
                                     const open = key === openKey
                                     const testId = `simulator-llm-entry-${fixture.purpose}-${index}`
                                     const answeredLast =
-                                        answered !== null &&
-                                        answered.file === fixture.file &&
-                                        answered.entry === entry.name &&
-                                        answered.match === entry.match
+                                        answered !== null && answered.file === fixture.file && answered.index === index
                                     return (
                                         <Box key={key} data-testid={testId} style={rowStyle}>
                                             <UnstyledButton

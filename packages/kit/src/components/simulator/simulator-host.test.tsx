@@ -400,6 +400,7 @@ describe('SimulatorHost: the subsystem tabs', () => {
                 answer: {
                     file: 'fixtures/llm/fixture-dockets.json',
                     entry: 'annex-status',
+                    index: 1,
                     match: 'request',
                     failure: null,
                     turns: LLM_TURNS,

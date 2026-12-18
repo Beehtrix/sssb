@@ -514,6 +514,35 @@ describe('the subsystem tabs', () => {
         expect(Object.keys(body)).toEqual(['calls', 'fixtures', 'recordCommand'])
     })
 
+    test('llm calls an unanswered call pending only while it is fresh, and never one from before answers', async () => {
+        const { clearCaughtLlmRequests } = await import('../adapters/fake/llm')
+        clearCaughtLlmRequests()
+        const dir = path.join(tmp, 'llm-requests')
+        const caught = (id: string, at: string, call?: string) => ({
+            id,
+            at,
+            purpose: 'fixture-echo',
+            ...(call ? { call } : {}),
+            system: null,
+            messages: [{ role: 'user', content: id }],
+            tools: null,
+        })
+        const { writeFileSync } = await import('node:fs')
+        const now = new Date().toISOString()
+        writeFileSync(
+            path.join(dir, '1-1-000001.json'),
+            JSON.stringify(caught('1-1-000001', '2026-01-01T00:00:00.000Z', 'complete')),
+        )
+        writeFileSync(path.join(dir, '1-1-000002.json'), JSON.stringify(caught('1-1-000002', now)))
+        writeFileSync(path.join(dir, '1-1-000003.json'), JSON.stringify(caught('1-1-000003', now, 'stream')))
+        const body = (await (await call('llm')).json()) as SimulatorLlm
+        expect(body.calls.map((c) => [c.question, c.pending])).toEqual([
+            ['1-1-000003', true],
+            ['1-1-000002', false],
+            ['1-1-000001', false],
+        ])
+    })
+
     test('inbound offers the fixture handler, and compose takes mail in through it', async () => {
         const offered = (await (await call('inbound')).json()) as SimulatorInbound
         expect(offered.handlers).toEqual(['support'])

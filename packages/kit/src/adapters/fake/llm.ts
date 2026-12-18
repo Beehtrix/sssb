@@ -62,7 +62,7 @@ export type LlmCallKind = 'complete' | 'stream' | 'tool-loop'
 
 /**
  * What answered a caught request. A fixture entry: its file (relative to the working directory, the app's own
- * directory under `next dev`), its `name`, whether it was matched by its recorded `request` or is the purpose's default
+ * directory under `next dev`), its `name` and place in the file, whether it was matched by its recorded `request` or is the purpose's default
  * (`request: null`), the failure it replays, and the turns it holds: a tool loop's recorded `conversation` (the model's
  * turns, `tool_use` included; the tool RESULTS are live and never in the fixture), or a single-turn `response` as one
  * text turn. Or the error the lookup threw, when nothing answered (no fixture file, a file that does not parse, no
@@ -72,6 +72,8 @@ export type LlmAnswer =
     | {
           file: string
           entry: string
+          /** Its place in the file's `entries`, which tells it apart from another of the same name. */
+          index: number
           match: 'request' | 'default'
           failure: LlmUnavailableReason | null
           turns: LlmTurn[]
@@ -195,6 +197,7 @@ interface Answer {
     text: string
     failure: LlmUnavailableReason | undefined
     entry: string
+    index: number
     match: 'request' | 'default'
     /** What the entry records: its `response` as one text turn, or none for a failing entry that has no answer. */
     turns: LlmTurn[]
@@ -203,7 +206,7 @@ interface Answer {
 function lookup(request: LlmRequest, fixturesDir?: string): Answer {
     const fixture = readFixture(request.purpose, fixturesDir)
     const hash = hashLlmRequest(request)
-    for (const entry of fixture.entries) {
+    for (const [index, entry] of fixture.entries.entries()) {
         if (entry.request && entry.response !== null) {
             const entryHash = hashLlmRequest({ ...entry.request, purpose: request.purpose } as LlmRequest)
             if (entryHash === hash) {
@@ -211,6 +214,7 @@ function lookup(request: LlmRequest, fixturesDir?: string): Answer {
                     text: entry.response,
                     failure: entry.failure?.reason,
                     entry: entry.name,
+                    index,
                     match: 'request',
                     turns: textTurns(entry.response),
                 }
@@ -220,14 +224,16 @@ function lookup(request: LlmRequest, fixturesDir?: string): Answer {
     // A default entry with a `failure` fails whatever answer it has, none included (`safeinsights/sssb#249`): it is the
     // entry the person wrote to see the failure, and a plain "no default entry" error would hide it. An empty answer is a
     // real one for it too: a call that fails before its first word.
-    const fallback = fixture.entries.find(
+    const fallbackIndex = fixture.entries.findIndex(
         (e) => e.request === null && (typeof e.response === 'string' || e.failure?.reason),
     )
+    const fallback = fixture.entries[fallbackIndex]
     if (fallback) {
         return {
             text: fallback.response ?? '',
             failure: fallback.failure?.reason,
             entry: fallback.name,
+            index: fallbackIndex,
             match: 'default',
             turns: typeof fallback.response === 'string' ? textTurns(fallback.response) : [],
         }
@@ -243,28 +249,36 @@ function lookup(request: LlmRequest, fixturesDir?: string): Answer {
 function lookupToolLoop(
     request: LlmToolLoopRequest,
     fixturesDir?: string,
-): { conversation: LlmTurn[]; failure: LlmUnavailableReason | undefined; entry: string; match: 'request' | 'default' } {
+): {
+    conversation: LlmTurn[]
+    failure: LlmUnavailableReason | undefined
+    entry: string
+    index: number
+    match: 'request' | 'default'
+} {
     const fixture = readFixture(request.purpose, fixturesDir)
     const hash = hashToolLoop(request)
-    for (const entry of fixture.entries) {
+    for (const [index, entry] of fixture.entries.entries()) {
         if (entry.request && entry.conversation && entry.conversation.length > 0) {
             if (hashToolLoop(entry.request) === hash) {
                 return {
                     conversation: entry.conversation,
                     failure: entry.failure?.reason,
                     entry: entry.name,
+                    index,
                     match: 'request',
                 }
             }
         }
     }
     // The same default entry `lookup` picks, with a recorded conversation counting as an answer too.
-    const fallback = fixture.entries.find(
+    const fallbackIndex = fixture.entries.findIndex(
         (e) => e.request === null && (typeof e.response === 'string' || e.conversation?.length || e.failure?.reason),
     )
+    const fallback = fixture.entries[fallbackIndex]
     const failure = fallback?.failure?.reason
     if (fallback) {
-        const found = { failure, entry: fallback.name, match: 'default' as const }
+        const found = { failure, entry: fallback.name, index: fallbackIndex, match: 'default' as const }
         if (fallback.conversation && fallback.conversation.length > 0) {
             return { conversation: fallback.conversation, ...found }
         }
@@ -381,6 +395,7 @@ export function createFakeLlm(options: FakeLlmOptions = {}): LlmPort {
     }
     const single = (answer: Answer) => ({
         entry: answer.entry,
+        index: answer.index,
         match: answer.match,
         failure: answer.failure ?? null,
         turns: answer.turns,
@@ -425,6 +440,7 @@ export function createFakeLlm(options: FakeLlmOptions = {}): LlmPort {
                 () => lookupToolLoop(request, fixturesDir),
                 (found) => ({
                     entry: found.entry,
+                    index: found.index,
                     match: found.match,
                     failure: found.failure ?? null,
                     // The turns replay drives: no more than `maxTurns`, as the loop below.
@@ -571,7 +587,9 @@ export function listLlmFixtures(fixturesDir?: string): LlmFixtureSummary[] {
             try {
                 parsed = JSON.parse(readFileSync(path.join(dir, f), 'utf8'))
             } catch (error) {
-                return { purpose, file, entries: [], error: error instanceof Error ? error.message : String(error) }
+                // A read error names the file by its server path; the Simulator names it as it names every other.
+                const message = error instanceof Error ? error.message : String(error)
+                return { purpose, file, entries: [], error: message.split(path.join(dir, f)).join(file) }
             }
             const entries = (parsed as Partial<LlmFixtureFile> | null)?.entries
             if (!Array.isArray(entries)) return { purpose, file, entries: [], error: 'no entries list' }
@@ -605,7 +623,9 @@ function summarizeEntry(entry: LlmFixtureEntry): LlmFixtureEntrySummary {
     return {
         name: typeof entry.name === 'string' ? entry.name : '',
         note: typeof entry.note === 'string' ? entry.note : null,
-        match: entry.request ? 'request' : 'default',
+        // As replay reads it: only `request: null` is a default (and of those, the first with an answer, the one the
+        // answered call names), and an entry with no request at all answers nothing.
+        match: entry.request === null ? 'default' : 'request',
         question: typeof question === 'string' ? question : null,
         turns,
         failure: typeof entry.failure?.reason === 'string' ? entry.failure.reason : null,
