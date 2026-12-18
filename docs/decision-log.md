@@ -18132,13 +18132,20 @@ either got nowhere.
   router-agnostic screen, the theme, personal data), it names the topic that holds that rule.
 - **The messages went further than ADRs**: they also cited SSSB's `CLAUDE.md`, `CONTRIBUTING.md` and
   `docs/recipes/app-owned-adapter.md`, none of which a workspace has, and all of them now cite the guide's
-  `vendors-and-environment` topic. The pointer ends each message. `sssb/no-jsx-literals`, which repeats
+  `vendors-and-environment` topic. The pointer ends each message, `sssb/no-unfenced-import`'s six included. `sssb/no-jsx-literals`, which repeats
   eslint-plugin-react's message, extends it with the fix and its topic.
 - **Held by two tests, each seen red with one citation put back**. `tests/lint/messages-cite-the-guide.test.ts` lints the
   fence probes `sssb check-fences` runs through an app's config. It fails a finding that cites an ADR, a spike, SSSB's
   `CLAUDE.md`, its `CONTRIBUTING.md` or a doc under its `docs/`, and one whose guide pointer is missing, is not at its end, or names a topic or
-  section the guide lacks. `create-generate.test.ts` fails any file of a generated workspace that cites an ADR or a
+  section the guide lacks. It lints at the starter's own path, since `sssb/no-unfenced-import` fires only in a real
+  app, fails a probe whose rules did not all fire, and also reads every message of every rule the app and package
+  presets turn on, which covers what no probe provokes. `remove-items.test.ts` fails a citation among the lines its
+  patches add to an app (a first regeneration had written one back). `create-generate.test.ts` fails any file of a generated workspace that cites an ADR or a
   spike, which also caught three cutover rows (`packages/kit/src/cutover/rows.json`).
+- **Beyond the lint messages, the other output an app's agent reads** cited ADRs too: `sssb doctor`, `sssb pin`,
+  `sssb guide` and the kit resolver's error, the authorization check's hint (`NON_SESSION_HINT`) and a gate's reason,
+  the RLS coverage check's reason, and the server's warning when storage is `none`. Each cites the guide's topic, or
+  nothing where the sentence stands on its own. A sweep of the shipped packages' string literals found no other.
 - **Left as they were:** the messages of fences that hold only in SSSB's own packages (the framework fence, the kit's
   edge), whose readers have the ADRs, and SSSB's code comments.
 - `sssb remove-items`' patches were regenerated as their header says: `sssb remove-items` was run on copies of the

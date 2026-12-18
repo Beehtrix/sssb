@@ -541,7 +541,7 @@ index ffb7974a..00000000
 -    })
 -}
 diff --git a/src/components/dashboard-screen.tsx b/src/components/dashboard-screen.tsx
-index 7206c7c7..20ada9e3 100644
+index 7206c7c7..f879f6ad 100644
 --- a/src/components/dashboard-screen.tsx
 +++ b/src/components/dashboard-screen.tsx
 @@ -9,8 +9,8 @@ export interface DashboardUser {
@@ -550,7 +550,7 @@ index 7206c7c7..20ada9e3 100644
  
 -/** Signed-in landing screen. Router-agnostic (SSSB's guide, topic `ui`); the cards are slotted in as children. */
 -export function DashboardScreen({ user, children }: { user: DashboardUser; children: ReactNode }) {
-+/** Signed-in landing screen. Router-agnostic (ADR-0006); an app's cards are slotted in as children. */
++/** Signed-in landing screen. Router-agnostic (SSSB's guide, topic `ui`); an app's cards are slotted in as children. */
 +export function DashboardScreen({ user, children }: { user: DashboardUser; children?: ReactNode }) {
      const t = useTranslations('dashboard')
      return (

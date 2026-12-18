@@ -1443,7 +1443,7 @@ export function pinReport({ inRepo, version, stamp, repository, workflows, setti
             title:
                 `${label}: not checked: @sssb/kit ${version} ` +
                 (stamp === null
-                    ? 'carries no release stamp (dist/release.json): it was packed before ADR-0014 P13 stamped one, or not by its own prepack'
+                    ? 'carries no release stamp (dist/release.json): it was packed by a release from before the stamp, or not by its own prepack'
                     : 'has a release stamp (dist/release.json) that names no commit') +
                 ', so there is no release commit to compare the pins with',
             lines: [

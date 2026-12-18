@@ -17,4 +17,6 @@ rule, such as ``(SSSB's guide, topic `data`)``, and cites no ADR, no spike, and 
 could follow none of them. Copy written into JSX (`sssb/no-jsx-literals`) now also says where it goes: the app's
 catalog, rendered with next-intl's `t()`. The generated app's comments, the generated `pnpm-workspace.yaml` and the
 cutover checklist rows (`auth-erasure`, `erasure-log-key`, `erasure-restore-drill`) cite the guide in the same way, or
-nothing where the comment already explains itself.
+nothing where the comment already explains itself. `sssb remove-items` writes none into the app, and neither do
+`sssb doctor`, `sssb pin`, `sssb guide`, the authorization check's failures (`authz-mutations`), the RLS coverage check
+or the server's warning when storage is `none`.

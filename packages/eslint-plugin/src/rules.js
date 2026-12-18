@@ -1028,27 +1028,30 @@ const unfencedImport = {
         messages: {
             unfencedMember:
                 '`{{specifier}}` loads {{landing}}, which no fence holds: {{why}}. What it does would reach this module ' +
-                'unchecked: load code the fences hold instead (another workspace package, or a module of your own).',
+                "unchecked: load code the fences hold instead (another workspace package, or a module of your own) (SSSB's guide, topic `vendors-and-environment`).",
             unresolvedAlias:
                 "`{{specifier}}`: this package's tsconfig `paths` do not map `@/*`, so `@/` is no alias of the package's " +
                 "own, and a bundler would read it through an app's `paths`, landing where no fence can see. Map `@/*` " +
-                "in the package's tsconfig, or import by a relative path.",
+                "in the package's tsconfig, or import by a relative path (SSSB's guide, topic `vendors-and-environment`).",
             outsidePackage:
                 '`{{specifier}}` loads {{landing}}, code beside this workspace package. The fences hold in the ' +
                 "package and in each app's src/ and config/, not beside them, so what it does reaches this module " +
-                'unchecked. Move it into the package, or into a package of its own and import that by its name.',
+                'unchecked. Move it into the package, or into a package of its own and import that by its name' +
+                " (SSSB's guide, topic `vendors-and-environment`).",
             outside:
                 "`{{specifier}}` loads {{landing}}, code outside the app's src/ and config/. The app's fences (the raw " +
                 "db handle, process.env, the request's own origin, vendor SDKs and SSSB's real adapters) do not hold " +
-                'there, so what it does reaches this module unchecked. Move it under src/ (or config/).',
+                'there, so what it does reaches this module unchecked. Move it under src/ (or config/)' +
+                " (SSSB's guide, topic `vendors-and-environment`).",
             dynamic:
                 '`{{specifier}}` loads a module chosen when it runs, which no fence can judge. A module in src/ or ' +
                 'config/ loads code only by a specifier written out in full; one chosen at run time may load only ' +
-                "data files (a template of a catalog's `.json` names).",
+                "data files (a template of a catalog's `.json` names) (SSSB's guide, topic `vendors-and-environment`).",
             relay:
                 '`{{specifier}}` loads {{landing}}, a test, a story, an instrumentation hook or a package tool config, which the fences ' +
                 'exempt: what it does reaches ' +
-                'this module unchecked. Move what this module needs into a module of its own.',
+                'this module unchecked. Move what this module needs into a module of its own' +
+                " (SSSB's guide, topic `vendors-and-environment`).",
         },
     },
     create(context) {
