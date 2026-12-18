@@ -10,6 +10,7 @@ import { findInvite, listAllPeople, readInvites } from '../adapters/fake/auth'
 import { advanceClockMs, readClockOffsetMs, resetClock, worldNow } from '../adapters/fake/clock'
 import { type CaughtEmail, clearCaughtEmails, listCaughtEmails } from '../adapters/fake/email'
 import { JOBS_HELD_FLAG, listWorldJobs, runPendingJobs } from '../adapters/fake/jobs'
+import { listLlmFixtures, listRecentLlmRequests, llmRecordCommand } from '../adapters/fake/llm'
 import { currentAuthenticatorCode, secondFactorStateFor } from '../adapters/fake/second-factor-store'
 import { listCaughtSms } from '../adapters/fake/sms'
 import {
@@ -35,6 +36,7 @@ import type { AnalyticsEvent, AuditEntry } from '../components/simulator/events-
 import type { HookDeliveryRow, HookEndpointRow } from '../components/simulator/hooks-app'
 import type { InboundEmailRow } from '../components/simulator/inbound-app'
 import type { WorldJobLike, ScheduleRowLike } from '../components/simulator/jobs-app'
+import type { LlmAppProps, LlmCallRow } from '../components/simulator/llm-app'
 import type { MailItem } from '../components/simulator/mail-app'
 import type { SmsMessageRow } from '../components/simulator/messages-app'
 import type { Person, PersonSighting } from '../components/simulator/people-app'
@@ -76,7 +78,8 @@ import { dispatchWebhook } from './webhook-dispatch'
  * (`reset`), named snapshots (`snapshots`, `snapshots/restore`, `snapshots/delete`), the feature flags (`flags`), the
  * access-gate agreements (`agreements`, `agreements/bump`) and the app's demo presets (`presets`), which with a reset
  * and a restore are also how a tour starts its world; and the subsystems' tabs, which watch what the world did:
- * Events (`events`, with `audit` beneath it), Messages (`messages`), inbound mail beside the Mail tab (`inbound`,
+ * Events (`events`, with `audit` beneath it), Messages (`messages`), LLM (`llm`: which fixture answered the fake llm's
+ * recent calls, every fixture, the re-record command), inbound mail beside the Mail tab (`inbound`,
  * `inbound/compose`), Hooks (`webhooks`, `webhooks/fail`, `webhooks/run-due`) and Errors (`error-scenario`); and the
  * simulated identity provider's second factor for the signed-in person (`second-factor/*`,
  * ./simulated-second-factor.ts), which is no tab: the security screen's simulated client calls it. Any other
@@ -190,6 +193,12 @@ export interface SimulatorInbound {
     domain: string
 }
 
+/** GET `llm`: the fake llm's recent calls, newest first, with what answered each; every fixture; the re-record command. */
+export type SimulatorLlm = LlmAppProps
+
+/** How many of the newest calls the LLM tab shows. */
+const LLM_CALLS_SHOWN = 20
+
 /** GET `webhooks`: every endpoint and delivery in the world, each delivery with what was signed and sent. */
 export interface SimulatorHooks {
     endpoints: HookEndpointRow[]
@@ -226,6 +235,7 @@ const ROUTES: Readonly<Record<string, Readonly<{ GET?: Handler; POST?: Handler }
     events: { GET: events },
     audit: { GET: audit },
     messages: { GET: messages },
+    llm: { GET: llm },
     inbound: { GET: inbound },
     'inbound/compose': { POST: inboundCompose },
     webhooks: { GET: webhooks },
@@ -655,6 +665,19 @@ async function audit(): Promise<Response> {
 
 async function messages(): Promise<Response> {
     const body: SimulatorMessages = { messages: listCaughtSms() }
+    return Response.json(body)
+}
+
+async function llm(): Promise<Response> {
+    const calls = listRecentLlmRequests(LLM_CALLS_SHOWN).map((caught): LlmCallRow => ({
+        id: caught.id,
+        at: caught.at,
+        purpose: caught.purpose,
+        call: caught.call ?? null,
+        question: [...caught.messages].reverse().find((message) => message.role === 'user')?.content ?? null,
+        answer: caught.answer ?? null,
+    }))
+    const body: SimulatorLlm = { calls, fixtures: listLlmFixtures(), recordCommand: llmRecordCommand() }
     return Response.json(body)
 }
 

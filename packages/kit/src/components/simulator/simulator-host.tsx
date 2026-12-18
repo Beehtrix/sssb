@@ -14,6 +14,7 @@ import type {
     SimulatorHooks,
     SimulatorInbound,
     SimulatorJobs,
+    SimulatorLlm,
     SimulatorMail,
     SimulatorMessages,
     SimulatorSchedules,
@@ -41,6 +42,7 @@ const EMPTY_AGREEMENTS: SimulatorAgreements = { agreements: [] }
 const EMPTY_INBOUND: SimulatorInbound = { inbound: [], orgs: [], people: [], handlers: [], domain: '' }
 const EMPTY_MESSAGES: SimulatorMessages = { messages: [] }
 const SMS_IN_USE = NOTIFICATION_CHANNELS_IN_USE.includes('sms')
+const EMPTY_LLM: SimulatorLlm = { calls: [], fixtures: [], recordCommand: null }
 const EMPTY_EVENTS: SimulatorEvents = { events: [] }
 const EMPTY_AUDIT: SimulatorAudit = { audit: [] }
 const EMPTY_HOOKS: SimulatorHooks = { endpoints: [], deliveries: [], failingEndpointIds: [] }
@@ -164,7 +166,8 @@ function readStoredScope(): 'person' | 'all' | null {
  * It wires the tabs that host serves: People (switch to anyone, signed in or not), Mail (each person's inbox, or all
  * of it, with the inbound mail the world sent the app and a form to send more), Messages (every SMS), Events (analytics
  * events, with the audit trail beneath), Jobs with the world clock (run what is queued, move the clock, run what is
- * due), Hooks (every webhook endpoint and delivery, an endpoint made to fail, due deliveries run), Errors (an error's
+ * due), Hooks (every webhook endpoint and delivery, an endpoint made to fail, due deliveries run), LLM (which fixture
+ * answered each recent model call, every fixture, the re-record command; only for an app that has either), Errors (an error's
  * event before and after scrubbing), Snapshots (reset the world, save, restore and delete snapshots, flip a feature
  * flag, bump an agreement, load a demo preset) and, when the app registers any, Tours. A reset, a restore and a preset load each reload the page, since every page shows the world
  * they replaced; a tour that starts from one of them resumes itself after the reload. The panel leaves out every tab it
@@ -228,6 +231,7 @@ export function SimulatorHost({
     const [busyAgreement, setBusyAgreement] = useState<string | null>(null)
     const [inboundData, setInboundData] = useState<SimulatorInbound>(EMPTY_INBOUND)
     const [messagesData, setMessagesData] = useState<SimulatorMessages>(EMPTY_MESSAGES)
+    const [llmData, setLlmData] = useState<SimulatorLlm>(EMPTY_LLM)
     const [eventsData, setEventsData] = useState<SimulatorEvents>(EMPTY_EVENTS)
     const [auditData, setAuditData] = useState<SimulatorAudit>(EMPTY_AUDIT)
     const [hooksData, setHooksData] = useState<SimulatorHooks>(EMPTY_HOOKS)
@@ -246,6 +250,7 @@ export function SimulatorHost({
     const tickerTickets = useTickets()
     const inboundTickets = useTickets()
     const messagesTickets = useTickets()
+    const llmTickets = useTickets()
     const eventsTickets = useTickets()
     const auditTickets = useTickets()
     const hooksTickets = useTickets()
@@ -373,6 +378,12 @@ export function SimulatorHost({
         if (next && messagesTickets.fresh(ticket)) setMessagesData(next)
     }, [messagesTickets])
 
+    const refreshLlm = useCallback(async () => {
+        const ticket = llmTickets.take()
+        const next = await getJson<SimulatorLlm>('llm')
+        if (next && llmTickets.fresh(ticket)) setLlmData(next)
+    }, [llmTickets])
+
     // The audit trail renders on the Events tab, beneath the events, so the two are fetched together; each lands on its
     // own, so one that fails never holds the other back.
     const refreshEvents = useCallback(async () => {
@@ -420,6 +431,7 @@ export function SimulatorHost({
             void refreshInbound()
         }
         if (activeTab === 'messages') void refreshMessages()
+        if (activeTab === 'llm') void refreshLlm()
         if (activeTab === 'events') void refreshEvents()
         if (activeTab === 'jobs') {
             void refreshJobs()
@@ -435,6 +447,7 @@ export function SimulatorHost({
         refreshMail,
         refreshInbound,
         refreshMessages,
+        refreshLlm,
         refreshEvents,
         refreshJobs,
         refreshTicker,
@@ -446,6 +459,8 @@ export function SimulatorHost({
         // browser's storage), which is what setting state from an effect is for.
         // eslint-disable-next-line react-hooks/set-state-in-effect
         void refresh()
+        // Whether the LLM tab shows at all is its own data's: asked on mount, and again on each expand.
+        void refreshLlm()
         const storedScope = readStoredScope()
         if (storedScope) setMailScope(storedScope)
         // What the reload before this mount did, if a reset, a restore or a preset load started it.
@@ -805,7 +820,10 @@ export function SimulatorHost({
                     onRefresh={refresh}
                     onExpandedChange={(value) => {
                         setExpanded(value)
-                        if (value) void refresh()
+                        if (value) {
+                            void refresh()
+                            void refreshLlm()
+                        }
                     }}
                     onTabChange={setActiveTab}
                     onLocaleChange={handleLocaleChange}
@@ -847,6 +865,9 @@ export function SimulatorHost({
                         onToggleFail: handleToggleFail,
                         onRunDue: handleRunDueDeliveries,
                     }}
+                    // The LLM tab, for an app with an LLM fixture or a call to show: an app with neither makes no model
+                    // call in this world (safeinsights/sssb#116).
+                    llm={llmData.fixtures.length > 0 || llmData.calls.length > 0 ? llmData : undefined}
                     runServerErrorScenario={handleServerErrorScenario}
                     jobs={{
                         jobs: jobsData.jobs,

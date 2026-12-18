@@ -22,6 +22,7 @@ import { type AuditEntry, EventsApp, type AnalyticsEvent } from './events-app'
 import { HooksApp, type HookDeliveryRow, type HookEndpointRow } from './hooks-app'
 import { InboundApp, type InboundAppProps } from './inbound-app'
 import { type DevTickerLike, JobsApp, type ScheduleRowLike, type WorldClockLike, type WorldJobLike } from './jobs-app'
+import { LlmApp, type LlmAppProps } from './llm-app'
 import { MailApp, type MailItem } from './mail-app'
 import { MessagesApp, type SmsMessageRow } from './messages-app'
 import { ToursApp, type ToursAppProps } from './tours-app'
@@ -240,7 +241,7 @@ export interface HooksAppProps {
  * product". The column is sticky so it stays docked while long pages scroll. Router-agnostic —
  * navigation happens via `onSelect`/mail's `onOpenLink`, data arrives as props; the host owns fetching and polling
  * (the kit's own server host, ./simulator-host, or the static demo's shell). Tab strip:
- * People / Mail / Messages / Events / Jobs / Hooks / …host `extraTabs`… / Errors / Snapshots / Tours —
+ * People / Mail / Messages / Events / Jobs / Hooks / LLM / …host `extraTabs`… / Errors / Snapshots / Tours —
  * `data-testid="simulator-tab-<id>"`, each tab but People present only when the host passes its props. App tabs are
  * registered on the seam (@sssb/app-config/simulator) and composed by the host into `extraTabs`, slotted in between
  * Hooks and Errors so the panel itself knows nothing of app content. Transient
@@ -266,6 +267,7 @@ export function SimulatorPanel({
     audit,
     jobs,
     hooks,
+    llm,
     extraTabs = [],
     runServerErrorScenario,
     snapshots,
@@ -300,6 +302,8 @@ export function SimulatorPanel({
     audit?: AuditEntry[] | undefined
     jobs?: JobsAppProps | undefined
     hooks?: HooksAppProps | undefined
+    /** The fake llm's recent calls, its fixtures and the re-record command (`LlmApp`). */
+    llm?: LlmAppProps | undefined
     /** App-registered tabs (@sssb/app-config/simulator), composed by the host. Rendered between Hooks and
      *  Errors — visual order and the `simulator-tab-<id>` testid derive from each tab's id. */
     extraTabs?: SimulatorExtraTab[] | undefined
@@ -360,6 +364,7 @@ export function SimulatorPanel({
         ...(events ? [{ id: 'events', label: t('eventsTab') }] : []),
         ...(jobs ? [{ id: 'jobs', label: t('jobsTab') }] : []),
         ...(hooks ? [{ id: 'hooks', label: t('hooksTab') }] : []),
+        ...(llm ? [{ id: 'llm', label: t('llmTab') }] : []),
         ...extraTabs.map((tab) => ({ id: tab.id, label: tab.label })),
         ...(runServerErrorScenario ? [{ id: 'errors', label: t('errorsTab') }] : []),
         ...(snapshots ? [{ id: 'snapshots', label: t('snapshotsTab') }] : []),
@@ -880,6 +885,7 @@ export function SimulatorPanel({
                 ) : null}
                 {showing('messages') && messages ? <MessagesApp messages={messages} /> : null}
                 {showing('hooks') && hooks ? <HooksApp {...hooks} /> : null}
+                {showing('llm') && llm ? <LlmApp {...llm} /> : null}
                 {/* App tabs render their host-built content here (between Hooks and Errors). An ordinary
                     tab's live content (iframe / mounted node) unmounts with it; a keepMounted one is there
                     from page load, stays put, and is only hidden (./tab-mount). */}
