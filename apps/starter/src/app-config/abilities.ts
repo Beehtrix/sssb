@@ -1,7 +1,7 @@
 import type { AbilityAction, AbilityActor, AbilitySubject, NonSessionAdministration } from '@sssb/kit/core/abilities'
 
 /**
- * The APP's authorization extension (the seam side of @sssb/kit/core/abilities.ts, ADR-0012). The framework
+ * The APP's authorization extension (the seam side of @sssb/kit/core/abilities.ts). The framework
  * owns the base subjects and the deny-by-default switch; this app registers ONE subject and its rules.
  * PURE TypeScript, same as core.
  */
@@ -28,7 +28,7 @@ export type AppMachineCredentialKind = never
 /**
  * The designated staff/operator org slug. ACTIVE membership in this org grants the `manageAll`
  * ability-layer superpower (derived in @sssb/kit/authz/authorize.ts). It is one ordinary org WITHIN a
- * tenant: staff powers stop at the tenant boundary and NEVER cross tenants (ADR-0004). WHICH org is
+ * tenant: staff powers stop at the tenant boundary and NEVER cross tenants (SSSB's guide, topic `authorization`). WHICH org is
  * the operator org is an app choice, so it lives here; it must name a real seed org (`src/seed`).
  */
 export const staffOrgSlug = 'ops'

@@ -7,7 +7,7 @@ import { useTranslations } from 'next-intl'
 export type NavTarget = 'dashboard' | 'org'
 
 /**
- * Router-agnostic primary nav (ADR-0006): links to the dashboard and the team, and nothing around them. The page frame
+ * Router-agnostic primary nav (SSSB's guide, topic `ui`): links to the dashboard and the team, and nothing around them. The page frame
  * (`src/components/app-frame.tsx`) puts them in its nav landmark and lays them out, a row in the header or a column in
  * a sidebar. Each host gives a page its address through `hrefFor`, a server path from the frame glue and a hash route
  * from the static demo, which is the one line that differs between them.
