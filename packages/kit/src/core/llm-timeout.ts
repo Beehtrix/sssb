@@ -2,9 +2,11 @@
  * The deadline of one LLM port call (`safeinsights/sssb#98`), shared by the real adapter and the fake one so a bad
  * value fails the same way in both.
  *
- * 25 s is the default because the app server's function has 30 s (`packages/cdk/src/sssb-app.js`): a call that is
- * still waiting at 25 s ends as an error the route can answer, where one that waits to 30 s ends as a killed
- * invocation. A job's handler on the CodeBuild runner, where no person waits, passes a longer `timeoutMs` on the
+ * 25 s is the default because a request has 30 s: the app server's function has 30 s unless the deployment raises it
+ * (`params.server.timeoutSeconds`, ./server-timeout.ts), and CloudFront waits 30 s for the server's answer whatever
+ * the function's limit, so a raised limit does not raise this default (safeinsights/sssb#951). A call that is still
+ * waiting at 25 s ends as an error the route can answer, where one that waits to 30 s ends as a killed invocation or a
+ * 504 from the distribution. A job's handler on the CodeBuild runner, where no person waits, passes a longer `timeoutMs` on the
  * request; the in-process runner shares its invocation's limit (`adapters/real/jobs-in-process.ts`), so 25 s stays
  * right there.
  */

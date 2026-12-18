@@ -15,9 +15,11 @@ Read this before adding a vendor SDK, reading configuration or the environment, 
   real adapter only with `import()`, a fake, and the real adapter in `adapters/real/`, the one directory that imports
   the SDK. Nothing imports `adapters/real/` statically, and a fake never imports it at all. Add the SDK to the ban in
   the app's own `package.json`: `"sssb": { "vendors": ["stripe", "stripe/*"] }`.
-- An LLM call (`llm.complete`, `llm.stream`, `llm.runToolLoop`) has a deadline of 25 s by default, under the 30 s the
-  server function has. The deadline is per call: a route that makes two calls passes each a `timeoutMs` that keeps their
-  sum under the function's limit. A provider rate limit, an overloaded provider and a call past its deadline all arrive as
+- An LLM call (`llm.complete`, `llm.stream`, `llm.runToolLoop`) has a deadline of 25 s by default, under the 30 s
+  CloudFront waits for the server's answer, and under the server's own limit, which is 30 s unless
+  `params.server.timeoutSeconds` raises it (a raised limit does not raise the default). The deadline is per call: a
+  route that makes two calls passes each a `timeoutMs` that keeps their sum under the function's limit and
+  CloudFront's. A provider rate limit, an overloaded provider and a call past its deadline all arrive as
   `LlmUnavailableError` (`@sssb/kit/ports/errors`), which `withPortErrors` answers with a 503 and `Retry-After`: let it
   propagate. A job handler run by the CodeBuild runner, where no person waits and the process lives longer, passes a
   longer `timeoutMs` on the request; a route, and a job the in-process runner runs inside the server's function, never

@@ -67,7 +67,8 @@ import { dispatchWebhook } from './webhook-dispatch'
  * the windows count from when it answers, so a cluster that takes 14 seconds to resume costs the drains none of theirs.
  * Each window keeps its length after the wake, but no sweep, spawn or retry starts later than `START_LEEWAY_MS` after
  * the deliveries' window, and the deliveries' window still counts from the request's start, since what follows its last
- * delivery (the POST's 10 seconds) fills the rest of the server's 30. The personal-data work's windows count from the
+ * delivery (the POST's 10 seconds) fills the rest of the server's limit (30 seconds unless the deployment declares a
+ * longer one, from which every window but the sweep's is derived: safeinsights/sssb#951). The personal-data work's windows count from the
  * request's start too, for the same reason, and it runs only after the wake answered. When the drains before it ran past
  * the deliveries' window (a long wake, a slow delivery, or a job the in-process jobs runner ran inline from a schedule or
  * a retry), its windows move later by as much, at most 4 seconds (safeinsights/sssb#471). On a database that answers at

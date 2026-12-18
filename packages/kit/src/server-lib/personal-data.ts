@@ -153,8 +153,8 @@ export interface PersonalDataRunDeps {
     exportBudgetMs?: number | undefined
     /**
      * The instant (epoch milliseconds, `Date.now`'s) after which an export's run may no longer be making a copy: the
-     * tick passes its start plus `PERSONAL_DATA_EXPORT_DEADLINE_MS` (../db/drain-budget.ts), so the put, the move, the
-     * notice and the response still fit in the server's 30 seconds. A run's budget is the lesser of `exportBudgetMs` and
+     * tick passes its start plus the server's limit less 3 seconds (`PERSONAL_DATA_EXPORT_DEADLINE_MS` under the default
+     * 30, `tickWindowsFor`, ../db/drain-budget.ts), so the put, the move, the notice and the response still fit in it. A run's budget is the lesser of `exportBudgetMs` and
      * what is left until it; a run with less than its `exportMinBudgetMs` left (a second unless given) does not start
      * its build (nothing claimed, no attempt spent: the export stays due), and one whose replay of its tenant's log
      * leaves it under a second is released (`export.replay`, no attempt spent). Absent, no deadline.
