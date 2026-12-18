@@ -17445,3 +17445,56 @@ to fail stopped the rest, and a session fixed one failure, ran `verify` again, a
   and consume apply. Both were seen red with the flag put back.
 - **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
   that did not run, or a check that ends `SIGTERM`, as unknown, not passed.
+
+## The inbound webhook verifiers share one replay store, a framework table (2026-12-18, `feat/webhook-replay-store`)
+
+safeinsights/sssb#205: Mailgun's token guard and the Standard Webhooks claim kept their memory in the process, and a
+deployment runs the server on Lambda, where every concurrent execution environment has its own. So a captured signed
+request sent several times at once, inside its five minutes, ran its handler in each environment that received a copy.
+
+- **A framework table, not DynamoDB** (the maintainer's decision for this issue). Migration
+  `0035_webhook_replay_claims`: `key` (the SHA-256, in hex, of the verifier's claim key, held to that shape by a CHECK)
+  and `expires_at`. A claim is one statement, `INSERT … ON CONFLICT (key) DO UPDATE SET expires_at = excluded.expires_at
+WHERE expires_at < now() RETURNING key`, atomic on its own: a held key returns no row, a lapsed one is taken again.
+  A digest rather than the key, so a row is one size whatever a sender put in its id, and holds nothing a sender wrote.
+- **Not tenant-scoped, and not `app_user`'s: the owner writes it.** A webhook is verified before anything says which
+  tenant it is for, so no tenant transaction can make the claim, and the coverage check allows `app_user` a write only
+  under the tenant predicate. So `app_user` is granted nothing, PUBLIC is revoked, and the store writes through the raw
+  handle, the database owner the server connects as (in `SssbApp`, the one login that also migrates). Row-level
+  security is enabled with no policy, so a grant added later still shows `app_user` no row (and the coverage check
+  then fails it for want of FORCE, seen red). Rejected: **a SECURITY DEFINER function** `app_user` may execute, which
+  runs as the owner anyway and would add a framework definer to prove; and **an RLS exemption with a write**, which
+  `SECURITY.md` and the coverage check rule out for a table no tenant predicate can hold. This is the first write the
+  framework makes on the raw handle during a request; a deployment whose server connects as a role that does not own
+  the table refuses every inbound webhook with a 5xx, which the cutover row's live check would show.
+- **The store prunes itself**, on its first claim and every 64th after, deleting lapsed claims on the database's
+  clock; a prune that fails is logged, never thrown. Rejected: **a step of the scheduled tick**, the issue's proposal,
+  which would leave the table growing wherever nothing ticks and add a drain to a tick whose windows are already
+  budgeted to the second. A claim of a lapsed key takes it again anyway, so the prune changes no answer.
+- **Real mode claims in the database by default; simulated mode in the process**, as the issue proposed: one dev
+  server is one process, and the verifiers' unit tests need no database. A route may pass `databaseReplayStore(db)`
+  as `replayStore` in either mode. The default lives in an internal module (`service-auth/replay-claim.ts`) because it
+  reads the adapter registry, which loads `server-only`; the published store module
+  (`@sssb/kit/service-auth/replay-store`) does not, so the isolation proofs can load it in every app's conformance run.
+- **Mailgun gets a new async verifier, `verifyAndClaimMailgunWebhook`, and the synchronous one is deprecated, not
+  changed.** Making `verifyMailgunWebhook` async would have changed its return from `void` to a promise, and an
+  adopter's wrapper that calls it without `await` (it is a statement today) would then verify nothing: a failed
+  signature would reject a promise nobody reads. TypeScript does not flag that. So the old function keeps its
+  in-process guard and logs one warning in real mode, and the changeset shows the new call.
+- **Keys name their verifier** (`['mailgun', token]`, `['standard-webhooks', senders, id, timestamp]`), so the two
+  verifiers sharing one table never share a key; the Standard Webhooks key was `[senders, id, timestamp]` before, and
+  claims are ephemeral, so the change is invisible.
+- **The claim does not share the handler's transaction** (the issue's open question). It commits before the handler
+  runs, so a server that dies between the two leaves the message claimed until its window closes, and a resend of the
+  same signed request inside the window is refused. A Standard Webhooks retry is re-signed with a new timestamp, a new
+  key, so it passes; handlers stay idempotent on the message, as the guide requires. Joining the transaction would
+  need every handler to run inside one the verifier opens, which neither wrapper's handler does.
+- **A database that cannot answer refuses the request** with its own error, a 5xx, never a pass and never a 401, so
+  the sender retries later. The cost is one statement per inbound webhook, one Data API call on that transport (the
+  issue's third question): accepted, against a handler that writes rows of its own anyway.
+- **Proved on every engine.** `webhookReplayProofs` (in the framework's isolation proofs: pglite in each app's
+  conformance run, `pg` and the Data API in the contract suite, as a superuser and as a non-superuser owner) holds the
+  grants, that a request transaction can neither read nor write the table, that two stores built apart over one
+  database share their claims (one of two at once wins, a release frees, a lapse is taken again, a fresh store prunes),
+  and the CHECK. `replay-store.test.ts` runs two server instances, each its own module graph, over one database, for
+  both verifiers. Seen red: a grant to `app_user`, and a claim that reclaims a held key.
