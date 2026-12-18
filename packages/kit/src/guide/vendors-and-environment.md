@@ -85,3 +85,9 @@ Read this before adding a vendor SDK, reading configuration or the environment, 
   sign-in and invite forms call the auth provider's client hooks, which throw outside it. The conformance suite's
   `real-auth-provider` check fails a page that reaches one of those forms through its imports unless a layout or
   template wrapping it reaches the provider.
+- A Content-Security-Policy is the app's to send, from its proxy; SSSB sends none. One that allows scripts by nonce
+  needs the nonce on every script the layout renders: the locale layout reads it once with `cspNonce()`
+  (`@sssb/kit/server-lib/csp-nonce`) and passes it to `RealAuthProviders`, to Mantine's `ColorSchemeScript` and to
+  `SimulatorHost` (`nonce`), as the generated app's layout does. Pass it through these props, and never wrap Clerk's
+  provider in one of your own that relies on Clerk's internals. Without a policy the nonce is `undefined`, which
+  changes nothing. SSSB's recipe on a strict Content-Security-Policy, in its repository, gives the proxy, the policy and a production-build test.

@@ -31,9 +31,10 @@ const DEFAULT_TICK = cdk.Duration.minutes(5)
  *   functionUrl: cdk.aws_lambda.FunctionUrl,
  *   webhookSecret: cdk.aws_secretsmanager.ISecret,
  *   every?: cdk.Duration | undefined,
+ *   logGroup?: cdk.aws_logs.ILogGroup | undefined,
  * }} options
  */
-export function addScheduledTick(scope, { server, functionUrl, webhookSecret, every = DEFAULT_TICK }) {
+export function addScheduledTick(scope, { server, functionUrl, webhookSecret, every = DEFAULT_TICK, logGroup }) {
     // Whole minutes, at least one: EventBridge's rate. A fraction would otherwise surface only at deploy.
     const minutes = every.toMinutes({ integral: false })
     if (!Number.isInteger(minutes) || minutes < 1) {
@@ -49,6 +50,7 @@ export function addScheduledTick(scope, { server, functionUrl, webhookSecret, ev
         // Two of the server's 30 seconds and the wait between them (`TICK_ATTEMPTS`, `MAX_RETRY_AFTER_SECONDS`), so a slow
         // tick is cut short by the server's own timeout, never this one.
         timeout: cdk.Duration.minutes(2),
+        ...(logGroup && { logGroup }),
         environment: {
             [TICK_ENV.serverFunctionName]: server.functionName,
             // The Function URL's host (`https://<host>/`): the request's Host, as the server would see it at its URL.
@@ -68,11 +70,11 @@ export function addScheduledTick(scope, { server, functionUrl, webhookSecret, ev
     })
     // A tick that fails (a 401 from a secret that drifted from the server's, a server error) is the only sign that the
     // app's scheduled work has stopped: alarm on it, as the server's own errors are.
-    new aws_cloudwatch.Alarm(scope, 'ScheduledTickErrorsAlarm', {
+    const errorsAlarm = new aws_cloudwatch.Alarm(scope, 'ScheduledTickErrorsAlarm', {
         metric: ticker.metricErrors({ period: cdk.Duration.minutes(15) }),
         threshold: 1,
         evaluationPeriods: 1,
         treatMissingData: aws_cloudwatch.TreatMissingData.NOT_BREACHING,
     })
-    return { ticker, rule }
+    return { ticker, rule, errorsAlarm }
 }

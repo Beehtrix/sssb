@@ -98,7 +98,8 @@ const COMMENT =
 
 /**
  * The stateful resources of one shape, by logical id, as an adopter's stack holds them: SssbApp under the id
- * `Default`, which CDK leaves out of every logical id under it (the starter's `infra/app.ts`).
+ * `Default`, which CDK leaves out of every logical id under it (the starter's `infra/app.ts`), with the scheduled
+ * tick, whose function's log group is one of them.
  * @param {'pg' | 'data-api'} transport
  * @param {boolean} production
  */
@@ -113,6 +114,13 @@ function statefulResources(transport, production) {
         params: { database: { transport } },
         environment: production ? 'Production' : 'Staging',
         production,
+        scheduledTick: {
+            webhookSecret: cdk.aws_secretsmanager.Secret.fromSecretCompleteArn(
+                stack,
+                'WebhookSecret',
+                'arn:aws:secretsmanager:us-east-1:111111111111:secret:app-webhook-AbCdEf',
+            ),
+        },
     })
     const resources =
         /** @type {Record<string, { Type: string, DeletionPolicy?: string, UpdateReplacePolicy?: string }>} */ (
