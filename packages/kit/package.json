@@ -190,6 +190,7 @@
         "./server-lib/cross-site": "./src/server-lib/cross-site.ts",
         "./server-lib/defer": "./src/server-lib/defer.ts",
         "./server-lib/demo-presets": "./src/server-lib/demo-presets.ts",
+        "./server-lib/csp-nonce": "./src/server-lib/csp-nonce.ts",
         "./server-lib/display-time-zone": "./src/server-lib/display-time-zone.tsx",
         "./server-lib/invite": "./src/server-lib/invite.ts",
         "./server-lib/machine-upload": "./src/server-lib/machine-upload.ts",
