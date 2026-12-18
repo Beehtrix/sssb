@@ -133,11 +133,11 @@ export function budgetSubscribers(target) {
  *   namespace: string,
  *   inboundEmail: boolean,
  *   tickEvery?: cdk.Duration | undefined,
- *   cronTick?: boolean | undefined,
+ *   cronTickInvocations?: number | undefined,
  * }} options
  * @returns {Record<string, cdk.aws_cloudwatch.Alarm>}
  */
-export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail, tickEvery, cronTick }) {
+export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail, tickEvery, cronTickInvocations }) {
     /** @type {Record<string, cdk.aws_cloudwatch.Alarm>} */
     const alarms = {}
     for (const [name, list] of Object.entries(terms)) {
@@ -151,7 +151,7 @@ export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail,
             metricName: name,
             metricValue: '1',
         })
-        const evaluation = evaluationOf(name, known?.threshold ?? 1, tickEvery, cronTick === true)
+        const evaluation = evaluationOf(name, known?.threshold ?? 1, tickEvery, cronTickInvocations)
         alarms[alarmId] = new aws_cloudwatch.Alarm(scope, alarmId, {
             alarmDescription: `SSSB's "${list.join(' … ')}" warning, in the server's log (@sssb/kit/core/log-terms: ${name})`,
             metric: filter.metric({ statistic: 'Sum', period: evaluation.period }),
@@ -172,17 +172,18 @@ export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail,
  * in a row, each period one of the tick's intervals (at least 15 minutes, at most a day, so two periods stay well inside
  * CloudWatch's seven-day evaluation range):
  * two ticks failing in a row. A tick slower than a day alarms on any line. A tick on a cron has no one interval, and
- * usually runs once a day or so, so one failed tick is a missed run: its alarm asks for two lines in an hour, one tick's
- * two attempts both failing (Lambda's retries add more), never the one line a database waking from a pause says.
+ * usually runs once a day or so, so its alarm counts one run: two lines (its two attempts) for each of its invocations,
+ * the first and Lambda's retries of it, all in an hour. That is the run failing every time it tried, so a missed run,
+ * never a database waking from a pause slowly enough to fail one invocation that a retry then gets through.
  * @param {string} name
  * @param {number} threshold
  * @param {cdk.Duration | undefined} tickEvery
- * @param {boolean} cronTick
+ * @param {number | undefined} cronTickInvocations
  * @returns {{ period: cdk.Duration, threshold: number, evaluationPeriods: number, datapointsToAlarm?: number }}
  */
-function evaluationOf(name, threshold, tickEvery, cronTick) {
-    if (name === 'tickDatabaseUnavailable' && cronTick) {
-        return { period: cdk.Duration.hours(1), threshold: 2, evaluationPeriods: 1 }
+function evaluationOf(name, threshold, tickEvery, cronTickInvocations) {
+    if (name === 'tickDatabaseUnavailable' && cronTickInvocations !== undefined) {
+        return { period: cdk.Duration.hours(1), threshold: 2 * cronTickInvocations, evaluationPeriods: 1 }
     }
     const minutes = tickEvery?.toMinutes({ integral: false })
     if (name !== 'tickDatabaseUnavailable' || minutes === undefined || minutes <= 7.5) {

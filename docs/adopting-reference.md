@@ -1786,8 +1786,9 @@ addendum of that date.
       in the namespace `SSSB/<stack name>/<slug>`:
         - an erasure that keeps failing;
         - personal-data requests due for a day or more;
-        - the tick finding the database unavailable, when two ticks in a row meet it (a database waking from a pause
-          says it once or twice, on one tick);
+        - the tick finding the database unavailable: on a rate, when two ticks in a row meet it (a database waking
+          from a pause says it once or twice, on one tick); on a cron, when a run fails every time it tries, two lines
+          for each of its invocations (the first and `scheduledTick.retries` more) in an hour;
         - where the app takes inbound email, an inbound email whose outcome was never recorded.
     - **Where the terms come from.** The filters' terms are `@sssb/kit/core/log-terms`, read from your app's own kit at
       synth, so an alarm follows the wording of the release you run. Without `SssbApp`, build the same filters from

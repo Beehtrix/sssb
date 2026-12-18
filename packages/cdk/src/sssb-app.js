@@ -1050,7 +1050,8 @@ export class SssbApp extends Construct {
             inboundEmail: (portsEnv['INBOUND_EMAIL_PROVIDER'] ?? 'mailgun') !== 'none',
             // The tick's interval where it runs on a rate; a cron's is not one number, and counts otherwise (./alerts.js).
             ...(tick?.rateMinutes !== undefined && { tickEvery: cdk.Duration.minutes(tick.rateMinutes) }),
-            ...(tick && tick.rateMinutes === undefined && { cronTick: true }),
+            // A cron tick's run: its invocation and Lambda's retries of it, each saying the line at most twice.
+            ...(tick && tick.rateMinutes === undefined && { cronTickInvocations: 1 + (scheduledTick?.retries ?? 0) }),
         })
         /** @type {Record<string, cdk.aws_cloudwatch.Alarm>} */
         const alarms = {

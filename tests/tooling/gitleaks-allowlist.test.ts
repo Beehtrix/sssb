@@ -642,6 +642,8 @@ describe('the wide-text pass', () => {
             'fixtures/w.zip': le16(line()),
             'fixtures/w.tar.gz': le16(line()),
             'fixtures/w.7z': le16(line()),
+            // a default rule that fires only on its own name: the pass writes each file under its path too
+            'infra/main.tf': le16('administrator_login_password = "hunter2hunter2"\n'),
         }
     }
 
@@ -654,6 +656,7 @@ describe('the wide-text pass', () => {
         // `diff` set makes git count *.txt as text: the pass must not depend on git calling a file binary
         writeFileSync(path.join(root, '.gitattributes'), '*.txt diff\n')
         mkdirSync(path.join(root, 'fixtures'), { recursive: true })
+        mkdirSync(path.join(root, 'infra'), { recursive: true })
         for (const [name, bytes] of Object.entries(files())) writeFileSync(path.join(root, name), bytes)
         // one blob at two paths, the decoy where the default path allowlist skips it
         const copied = Buffer.concat([BOM16, le16(line())])

@@ -19,8 +19,8 @@
     - an erasure that keeps failing;
     - personal-data requests due for a day or more;
     - the tick finding the database unavailable: on a rate, when two ticks in a row meet it; on a cron
-      (`scheduledTick.schedule`), when one tick's two attempts both meet it, since a cron tick that fails is a missed
-      run, never on the one line a database waking from a pause says;
+      (`scheduledTick.schedule`), when a run fails every time it tries (two lines for each of its invocations, the
+      first and `scheduledTick.retries` more, in an hour), since a cron tick that fails is a missed run;
     - where the app takes inbound email, an inbound email whose outcome was never recorded.
 - **Where they alert.** `alerts` (`{ emails: [...] }`, for which the construct makes a topic, or `{ topic }`, yours) is
   the action of every alarm: these, the server's errors and throttles, and the tick's errors. It is also where the
