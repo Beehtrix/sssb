@@ -508,7 +508,7 @@ The framework is not in the tree: it is `@sssb/kit` under `node_modules`, and yo
 ### What you may import from SSSB
 
 `@sssb/kit`'s `exports` map (its `package.json`; `packages/kit/package.json` in SSSB's repository) is the contract: it
-lists the 207 subpaths your app may
+lists the 209 subpaths your app may
 import as `@sssb/kit/<subpath>` (`@sssb/kit/ports/db`, `@sssb/kit/components/app-header`, `@sssb/kit/db/with-tenant`). The
 other 197 modules of the package are internals — private sub-components, the fake-db plumbing, the test helpers, the
 framework migrations, the real adapters the registry constructs for you, the authorization scan's
@@ -1760,17 +1760,18 @@ addendum of that date.
       in the namespace `SSSB/<stack name>/<slug>`:
         - an erasure that keeps failing;
         - personal-data requests due for a day or more;
-        - the tick finding the database unavailable (three lines in 15 minutes, since a database waking from a pause
-          says it once or twice);
+        - the tick finding the database unavailable (three lines in 15 minutes, or in two of the tick's intervals where
+          they are longer, since a database waking from a pause says it once or twice);
         - where the app takes inbound email, an inbound email whose outcome was never recorded.
     - **Where the terms come from.** The filters' terms are `@sssb/kit/core/log-terms`, read from your app's own kit at
       synth, so an alarm follows the wording of the release you run. Without `SssbApp`, build the same filters from
       `cloudWatchFilterPattern(name)` in that module.
     - **Adding your own action.** All of them are `sssbApp.alarms`, by id.
-- **Where they alert.** `alerts: { emails: [...] }` makes a topic with one subscription per address. Each address
-  confirms by email. `alerts: { topic }` uses yours. Every alarm alerts it, and so does the budget: it mails the
-  addresses, or publishes to your topic. An imported topic's policy must let `budgets.amazonaws.com` publish. Left
-  out, nothing alerts anyone.
+- **Where they alert.** `alerts: { emails: [...] }` (at most 10) makes a topic with one subscription per address. Each
+  address confirms by email. `alerts: { topic }` uses yours. Every alarm alerts it, and so does the budget: it mails
+  the addresses, or publishes to your topic. The construct never changes your topic's policy. Let
+  `budgets.amazonaws.com` publish in it, and, since a topic policy replaces SNS's default, `cloudwatch.amazonaws.com`
+  too. Left out, nothing alerts anyone.
 - **The budget** is named per region, stack and construct path, as the CloudFront names are, so one slug and
   environment deployed twice into an account no longer collide. The upgrade replaces the budget under its new name.
 

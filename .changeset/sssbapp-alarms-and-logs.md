@@ -18,7 +18,8 @@
   (`@sssb/kit/core/log-terms`), read from your app's own kit at synth:
     - an erasure that keeps failing;
     - personal-data requests due for a day or more;
-    - the tick finding the database unavailable (three lines in 15 minutes);
+    - the tick finding the database unavailable (three lines in 15 minutes, or in two of the tick's intervals where
+      they are longer);
     - where the app takes inbound email, an inbound email whose outcome was never recorded.
 - **Where they alert.** `alerts` (`{ emails: [...] }`, for which the construct makes a topic, or `{ topic }`, yours) is
   the action of every alarm: these, the server's errors and throttles, and the tick's errors. It is also where the
@@ -28,9 +29,10 @@
 
 **To adopt.**
 
-- **Alerts.** Pass `alerts: { emails: ['ops@example.com'] }` (each address confirms its subscription by email), or a
-  topic: `alerts: { topic }`.
-    - A topic imported by ARN must let `budgets.amazonaws.com` publish in its own policy.
+- **Alerts.** Pass `alerts: { emails: ['ops@example.com'] }` (at most 10; each address confirms its subscription by
+  email), or a topic: `alerts: { topic }`.
+    - The construct leaves your topic's policy as it is: let `budgets.amazonaws.com` publish in it, and, since a topic
+      policy replaces SNS's default, `cloudwatch.amazonaws.com` too.
     - Left out, nothing alerts anyone, as before.
 - **Retention.** Pass `logRetention` to keep logs other than three months.
 - **The old log groups.** After the first deploy, the groups Lambda made (`/aws/lambda/<function name>`) receive

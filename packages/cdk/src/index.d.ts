@@ -174,8 +174,9 @@ export interface SssbAppProps {
      * for which the construct makes a topic with one subscription each (each address confirms it by email). Left out,
      * the alarms and the budget alert nobody. Every alarm gets it: the server's errors and throttles, the tick's errors,
      * and one per warning line of the kit's an operator acts on (`@sssb/kit/core/log-terms`). With a topic, the budget
-     * publishes to it: the construct lets AWS Budgets publish to a topic made in this stack, and an imported topic's own
-     * policy must let `budgets.amazonaws.com` publish. With addresses, the budget mails them directly.
+     * publishes to it, and the construct leaves the topic's policy as it is: let `budgets.amazonaws.com` publish in it
+     * (a topic policy you add replaces SNS's default, so let `cloudwatch.amazonaws.com` publish there too, or no alarm
+     * reaches the topic). With addresses, at most 10 (AWS Budgets' limit), the budget mails them directly.
      */
     readonly alerts?: { readonly topic: cdk.aws_sns.ITopic } | { readonly emails: readonly string[] }
     /**

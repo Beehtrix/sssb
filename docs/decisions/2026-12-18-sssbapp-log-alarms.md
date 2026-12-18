@@ -22,14 +22,17 @@ budget's subscriber and its log groups through escape hatches over internal ids.
 - **Thresholds**, over 15 minutes:
     - one line for a stuck erasure, an overdue request or a lost inbound outcome, since each needs a person;
     - three for the database unavailable. A database waking from a pause says it once or twice (the tick's two
-      attempts). One that stays down says it on every tick, so three lines is two ticks failing at the default rate. A
-      daily tick with retries (safeinsights/sssb#950) reaches three from one outage too.
+      attempts). One that stays down says it on every tick, so three lines is two ticks failing. The period is two of
+      the tick's intervals where they are longer than 15 minutes, up to a day, so a slow tick still reaches three.
 - **The metric namespace** is `SSSB/<stack name>/<slug>`: unique per stack in a region, readable in the console.
 - **`alerts` is a topic or addresses, never both.**
     - With addresses, the construct makes a topic and subscribes each, and the budget mails them directly, with no
       topic policy to get right.
-    - With a topic, the budget publishes to it. The construct adds the `budgets.amazonaws.com` grant where the topic is
-      the stack's own; an imported topic's policy is the adopter's.
+    - With a topic, the budget publishes to it, and the construct never touches the topic's policy. A topic policy in
+      the template replaces SNS's default, the one that lets the account's CloudWatch alarms publish, so a Budgets grant
+      added by the construct would silence every alarm on the adopter's topic (round 1 of the branch's review). The
+      adopter's policy lets Budgets and CloudWatch publish.
+    - Addresses are at most 10, AWS Budgets' limit on one notification's email subscribers.
     - Without `alerts`, nothing alerts. Rejected: refusing `production: true` without it, as #348 proposed. That would
       fail every existing production synth on upgrade, for a setting that changes nothing until it is set.
 - **The budget is named like the CloudFront names** (region, slug, a hash of stack name and construct path), which

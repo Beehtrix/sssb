@@ -982,6 +982,7 @@ export class SssbApp extends Construct {
             terms: logTerms,
             namespace: `SSSB/${stack.stackName}/${slug}`,
             inboundEmail: (portsEnv['INBOUND_EMAIL_PROVIDER'] ?? 'mailgun') !== 'none',
+            ...(scheduledTick && { tickEvery: scheduledTick.every ?? cdk.Duration.minutes(5) }),
         })
         /** @type {Record<string, cdk.aws_cloudwatch.Alarm>} */
         const alarms = {

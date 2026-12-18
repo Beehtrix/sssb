@@ -1412,6 +1412,27 @@ describe("alarms on the kit's warning lines, and where they alert (safeinsights/
         expect(JSON.stringify(budget['Budget']['BudgetName'])).toContain('AWS::Region')
     })
 
+    it("counts the tick's database line over two of the tick's intervals where they are longer than 15 minutes", () => {
+        const period = (/** @type {cdk.Duration} */ every) =>
+            byPrefix(
+                synthesize({
+                    appDir,
+                    slug,
+                    transport: 'pg',
+                    bundle: false,
+                    scheduledTick: (stack) => ({
+                        webhookSecret: cdk.aws_secretsmanager.Secret.fromSecretCompleteArn(stack, 'Secret', SECRET_ARN),
+                        every,
+                    }),
+                }).all,
+                'TickDatabaseUnavailableAlarm',
+            )[1].Properties?.['Period']
+        expect(period(cdk.Duration.minutes(5))).toBe(900)
+        expect(period(cdk.Duration.hours(1))).toBe(7200)
+        // CloudWatch's longest period for one evaluation.
+        expect(period(cdk.Duration.days(1))).toBe(86_400)
+    })
+
     it('alarms on an inbound email outcome lost only where the app takes inbound email', () => {
         const { all } = withProps({}, { inboundEmail: 'none' })
         expect(Object.keys(all).some((id) => id.startsWith('InboundOutcomeLostAlarm'))).toBe(false)
@@ -1449,9 +1470,8 @@ describe("alarms on the kit's warning lines, and where they alert (safeinsights/
         expect(budget['NotificationsWithSubscribers'][0].Subscribers).toEqual([
             { SubscriptionType: 'SNS', Address: { Ref: topicId } },
         ])
-        const policy = JSON.stringify(ofType(all, 'AWS::SNS::TopicPolicy')[0]?.[1].Properties)
-        expect(policy).toContain('budgets.amazonaws.com')
-        expect(policy).toContain('sns:Publish')
+        // Never a policy on a topic it did not make: one would replace SNS's default, which lets the alarms publish.
+        expect(ofType(all, 'AWS::SNS::TopicPolicy')).toEqual([])
     })
 
     it('keeps the logs for the retention it is given', () => {
@@ -1482,6 +1502,8 @@ describe("alarms on the kit's warning lines, and where they alert (safeinsights/
                 },
             }),
         ).toThrow(/a topic or emails, not both/)
+        const eleven = Array.from({ length: 11 }, (_, i) => `ops${i}@example.com`)
+        expect(build({ alerts: { emails: eleven } })).toThrow(/at most 10 addresses/)
         expect(build({ logRetention: 'ONE_DAY' })).toThrow(/logRetention must be one of/)
         expect(build({ logRetention: 2 })).toThrow(/logRetention must be one of/)
     })

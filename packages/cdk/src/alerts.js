@@ -3,7 +3,10 @@ import { readFileSync } from 'node:fs'
 import * as cdk from 'aws-cdk-lib'
 import { resolveAppsKit } from '@sssb/tools/kit'
 
-const { aws_cloudwatch, aws_cloudwatch_actions, aws_iam, aws_logs, aws_sns, aws_sns_subscriptions } = cdk
+const { aws_cloudwatch, aws_cloudwatch_actions, aws_logs, aws_sns, aws_sns_subscriptions } = cdk
+
+/** The most email subscribers AWS Budgets takes on one notification ("Quotas and restrictions", AWS Budgets). */
+export const MAX_ALERT_EMAILS = 10
 
 /** The log groups' retention when `logRetention` is left out (`aws_logs.RetentionDays.THREE_MONTHS`). */
 export const DEFAULT_LOG_RETENTION = aws_logs.RetentionDays.THREE_MONTHS
@@ -85,6 +88,13 @@ export function alertTarget(scope, alerts) {
             `SssbApp: alerts must be { topic } or { emails: [...] }, each an email address (got ${JSON.stringify(alerts)})`,
         )
     }
+    // The budget mails each address itself (budgetSubscribers), and takes no more than this.
+    if (emails.length > MAX_ALERT_EMAILS) {
+        throw new Error(
+            `SssbApp: alerts.emails takes at most ${MAX_ALERT_EMAILS} addresses (AWS Budgets' limit); use a topic of ` +
+                'your own for more',
+        )
+    }
     const made = new aws_sns.Topic(scope, 'Alerts', { displayName: 'SSSB alerts' })
     for (const email of emails) made.addSubscription(new aws_sns_subscriptions.EmailSubscription(email))
     return { topic: made, emails }
@@ -92,21 +102,16 @@ export function alertTarget(scope, alerts) {
 
 /**
  * The budget's subscribers for an alert target: the addresses themselves where the construct was given addresses (a
- * budget mails them directly), else the topic, which AWS Budgets is let publish to where the topic's policy is this
- * stack's to add to. An imported topic's policy must let `budgets.amazonaws.com` publish already.
+ * budget mails them directly), else the topic. The construct never changes the policy of a topic it did not make: a
+ * topic policy in the template replaces the topic's default one, which is what lets the account's own CloudWatch alarms
+ * publish, so a statement for AWS Budgets added here would silence every alarm on it. The adopter's topic's policy must
+ * let `budgets.amazonaws.com` publish, as well as CloudWatch.
  * @param {{ topic: cdk.aws_sns.ITopic, emails: readonly string[] }} target
  */
 export function budgetSubscribers(target) {
     if (target.emails.length > 0) {
         return target.emails.map((address) => ({ subscriptionType: 'EMAIL', address }))
     }
-    target.topic.addToResourcePolicy(
-        new aws_iam.PolicyStatement({
-            actions: ['sns:Publish'],
-            principals: [new aws_iam.ServicePrincipal('budgets.amazonaws.com')],
-            resources: [target.topic.topicArn],
-        }),
-    )
     return [{ subscriptionType: 'SNS', address: target.topic.topicArn }]
 }
 
@@ -120,10 +125,11 @@ export function budgetSubscribers(target) {
  *   terms: Record<string, readonly string[]>,
  *   namespace: string,
  *   inboundEmail: boolean,
+ *   tickEvery?: cdk.Duration | undefined,
  * }} options
  * @returns {Record<string, cdk.aws_cloudwatch.Alarm>}
  */
-export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail }) {
+export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail, tickEvery }) {
     /** @type {Record<string, cdk.aws_cloudwatch.Alarm>} */
     const alarms = {}
     for (const [name, list] of Object.entries(terms)) {
@@ -139,7 +145,7 @@ export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail 
         })
         alarms[alarmId] = new aws_cloudwatch.Alarm(scope, alarmId, {
             alarmDescription: `SSSB's "${list.join(' … ')}" warning, in the server's log (@sssb/kit/core/log-terms: ${name})`,
-            metric: filter.metric({ statistic: 'Sum', period: cdk.Duration.minutes(15) }),
+            metric: filter.metric({ statistic: 'Sum', period: periodOf(name, tickEvery) }),
             threshold: known?.threshold ?? 1,
             comparisonOperator: aws_cloudwatch.ComparisonOperator.GREATER_THAN_OR_EQUAL_TO_THRESHOLD,
             evaluationPeriods: 1,
@@ -147,6 +153,21 @@ export function logTermAlarms(scope, { logGroup, terms, namespace, inboundEmail 
         })
     }
     return alarms
+}
+
+/**
+ * The period a warning line is counted over: 15 minutes, but for the tick's database line, which a tick says at most
+ * twice (its two attempts), so three lines must span two ticks: two of the tick's intervals where that is longer, up to
+ * a day, CloudWatch's longest period for one evaluation.
+ * @param {string} name
+ * @param {cdk.Duration | undefined} tickEvery
+ */
+export function periodOf(name, tickEvery) {
+    const minutes =
+        name === 'tickDatabaseUnavailable' && tickEvery !== undefined
+            ? Math.min(24 * 60, Math.max(15, 2 * tickEvery.toMinutes()))
+            : 15
+    return cdk.Duration.minutes(minutes)
 }
 
 /**
