@@ -17864,6 +17864,9 @@ account it should have kept.
       gets it without knowing.
     - An org left out of `deleteAccount`'s list counts as outside the tenant, so a membership there keeps the account.
       Keeping is what the tenant's operator would want for an account another tenant's team also holds.
+    - The same list goes to `clearAppData`, so the remembered team is cleared only when it names a bound team of the
+      tenant. A slug the tenant holds unbound may be another app's or another tenant's team on a shared instance, whose
+      value is not this erasure's to clear.
 - **`revokeInvites` takes the tenant**, as an optional third argument (the others already take it), and the erasure
   passes it. Without it, under a multi tenancy, a slug two tenants hold is skipped, as #802's calls are.
 - **Under a fixed org source nothing changes:** those methods act on no provider organization already.

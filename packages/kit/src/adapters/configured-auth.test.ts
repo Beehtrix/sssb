@@ -381,7 +381,9 @@ describe("a personal-data request's provider operations act only on the tenant's
 
     it("under a single tenancy, acts only on the configured tenant's bound orgs", async () => {
         const { auth, source } = withAccountOps(SINGLE)
-        vi.mocked(source.accounts.revokeInvites).mockImplementation(async (_e, orgSlugs) => orgSlugs.length)
+        vi.mocked(source.accounts.revokeInvites).mockImplementation(
+            (async (_email: string, orgSlugs: readonly string[]) => orgSlugs.length) as never,
+        )
         expect(await auth.revokeInvites('x@example.test', ['depot', 'annex'], 'harbor')).toBe(2)
         expect(await auth.revokeInvites('x@example.test', ['depot'], 'lakeside')).toBe(0)
         expect(source.accounts.revokeInvites).toHaveBeenLastCalledWith('x@example.test', ['depot', 'annex'])
