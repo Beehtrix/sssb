@@ -158,8 +158,9 @@ ends as the signal asked.
   `.github/ISSUE_TEMPLATE/` a two-field bug form and a `config.yml` linking the security advisory form.
 - **A `README.md`** of your own, **`docs/cutover-checklist.md`** and **`apps/<app>/DEMO-SIZE.md`** (both under
   "What the generator leaves for you" below).
-- **`.claude/sssb-guide.md`**, SSSB's app guide as `pnpm exec sssb guide` writes it: a stamped copy of the one
-  `@sssb/kit` ships, which `sssb doctor` requires, and a short **`CLAUDE.md`** that imports it (below, "Your README
+- **`.claude/sssb-guide.md`**, SSSB's app guide as `pnpm exec sssb guide` writes it: a stamped copy of the core
+  `@sssb/kit` ships, which `sssb doctor` requires, with its topic files beside it, in its `sssb-guide/` directory (read
+  on demand: the core says which before what), and a short **`CLAUDE.md`** that imports the core (below, "Your README
   and agent guide").
 - **`.claude/settings.json`**: SSSB's Claude Code plugin marketplace (`sssb`), pinned to the same commit as the
   workflow, and its plugin enabled (`sssb@sssb`; below, "Your README and agent guide").
@@ -479,7 +480,8 @@ apps/<app>/messages/          your i18n namespaces (the framework ships its own 
 apps/<app>/tests/             your e2e, static-demo and contract specs
 apps/<app>/infra/             the app's deployment: a CDK app holding SSSB's SssbApp construct (@sssb/cdk)
 docs/cutover-checklist.md     what the app defers until it has real accounts
-.claude/sssb-guide.md         SSSB's app guide, a stamped copy that `sssb guide` refreshes; CLAUDE.md imports it
+.claude/sssb-guide.md         SSSB's app guide's core, a stamped copy that `sssb guide` refreshes; CLAUDE.md imports it
+.claude/sssb-guide/           its topic files, under the same stamp, read on demand
 .github/workflows/checks.yml  your CI, calling SSSB's reusable workflow at a pinned commit
 ```
 
@@ -938,6 +940,12 @@ that calls it lives in the app you keep: `apps/<app>/src/app/api/webhooks/cron/r
 `export const POST = withWebhookSecret(() => scheduledTickResponse())`. `scheduledTickResponse` (same module) runs the
 tick and answers 200 with what it did, or 503 with `Retry-After` for a tick to run again (below). The generator writes
 it with the rest of the app and nothing deletes it; the showcase carries the same route over the same function.
+
+Where a schedule comes from: the seed's `jobSchedules` exist only in a simulated world. In a deployment, each tick
+gives every team of each tenant it reaches a schedule of each kind the jobs seam's `teamSchedules` names, where the team
+has none of that kind (`reconcileTeamSchedules`, `@sssb/kit/db/schedules`); a team's opt-in schedule comes from
+`ensureTeamSchedule`, called by the app's own route. The app guide's rule on recurring jobs says how to declare each, and
+the conformance suite's `job-schedules` check fails an app kind the seed alone schedules.
 
 - **Who may call it** is a machine, not a person. The route is guarded by the shared webhook secret, sent in
   `x-sssb-webhook-secret` (compared in constant time; anything else is an opaque 401 before the tick runs).

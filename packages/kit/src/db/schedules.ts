@@ -1,6 +1,9 @@
+import { createHash, randomUUID } from 'node:crypto'
+import type { Kysely } from 'kysely'
+import { teamScheduleEntries } from '../core/jobs'
 import { computeNextRunAt, parseScheduleSpec, type ScheduleSpec } from '../core/schedules'
 import type { DbPort } from '../ports/db'
-import { DatabaseUnavailableError } from '../ports/errors'
+import { DatabaseUnavailableError, NotFoundError } from '../ports/errors'
 import type { JobsPort } from '../ports/jobs'
 import { backoffDelayMs } from '../core/webhook-events'
 import { recordAuditEventIn } from './audit'
@@ -15,6 +18,7 @@ import {
 import { family } from './family'
 import { allTenantIds } from './tenant-lookup'
 import { toIso } from './jobs'
+import type { DB } from './schema'
 
 /** Opaque actor id for the system-initiated scheduler in the audit trail (no user drives a tick). */
 const SCHEDULER_ACTOR = 'system:scheduler'
@@ -84,12 +88,18 @@ export async function runDueSchedules(
     await db.ready()
     const tenants = await allTenantIds(db)
     const perTenant = listingLimit(limit)
+    const teamSchedules = teamScheduleEntries()
     const left = await drainFairly(
         tenants,
         limit,
-        (tenantId) =>
-            db.withTenant(tenantId, (trx) =>
-                trx
+        async (tenantId) => {
+            // The listing also asks which teams lack a schedule of a kind the jobs seam's `teamSchedules` names (none,
+            // once every team has its schedules): only then does a transaction of its own give them one, first due at
+            // its next slot after `now`, for at most RECONCILE_WINDOW_MS and never past the drain's deadline.
+            const listed = await db.withTenant(tenantId, async (trx) => ({
+                missing:
+                    teamSchedules.length > 0 ? (await missingTeamSchedules(trx, tenantId, teamSchedules, 1)).length : 0,
+                rows: await trx
                     .selectFrom('job_schedules')
                     .select('id')
                     .where('enabled', '=', true)
@@ -98,7 +108,14 @@ export async function runDueSchedules(
                     .orderBy('id', 'asc')
                     .$if(perTenant !== null, (qb) => qb.limit(perTenant ?? 0))
                     .execute(),
-            ),
+            }))
+            if (listed.missing > 0 && beforeDeadline(limit)) {
+                const started = Date.now()
+                const keepGoing = () => beforeDeadline(limit) && Date.now() - started < RECONCILE_WINDOW_MS
+                await reconcileForTick(db, tenantId, now, teamSchedules, keepGoing)
+            }
+            return listed.rows
+        },
         (row) => row.id,
         async (row, tenantId) => {
             try {
@@ -280,6 +297,217 @@ async function recordSpawnFailure(
         console.warn(
             `SSSB scheduler: schedule ${schedule.id} failed to spawn, and recording that failed too: ${
                 failure instanceof Error ? failure.message : String(failure)
+            }`,
+        )
+    }
+}
+
+/**
+ * The id of the schedule the framework keeps for one team and one kind: derived from the two, so two ticks (or a tick
+ * and the seeder) that both find the team without one insert the same row, and the second insert does nothing. A
+ * schedule someone else created for the team and kind (the seed's, an app's) has another id; the reconcile adds none
+ * beside it.
+ */
+function teamScheduleId(orgId: string, kind: string): string {
+    const hex = createHash('sha256').update(`sssb-team-schedule:${orgId}:${kind}`).digest('hex')
+    // A version-8 (custom) RFC 9562 UUID: its version and variant bits set, the rest the digest's.
+    return [
+        hex.slice(0, 8),
+        hex.slice(8, 12),
+        `8${hex.slice(13, 16)}`,
+        `${((parseInt(hex.slice(16, 17), 16) & 0x3) | 0x8).toString(16)}${hex.slice(17, 20)}`,
+        hex.slice(20, 32),
+    ].join('-')
+}
+
+/**
+ * Gives one team of `tenantId` a schedule of `kind` unless it already has one, inside the caller's `withTenant`
+ * transaction (`trx`, whose tenant must be `tenantId`), and says whether it did. The schedule's first run is the first
+ * slot of `spec` after `now`, and it is attributed to `createdBy` (a person's id, or a system actor). `spec` is checked
+ * with `parseScheduleSpec` first, so a spec that would never run throws here, before anything is written, and a team
+ * that is not the tenant's is a `NotFoundError`.
+ *
+ * For a kind a team opts into (a route of the app's, after it authorizes): a kind every team runs belongs in the jobs
+ * seam's `teamSchedules`, which the scheduled tick keeps for every team. A schedule this leaves is the team's: turn it
+ * off with `enabled = false` rather than deleting it, so a kind `teamSchedules` names is not given back on the next tick.
+ */
+export async function ensureTeamSchedule(
+    trx: Kysely<DB>,
+    input: { tenantId: string; orgId: string; kind: string; spec: ScheduleSpec; createdBy: string; now: Date },
+): Promise<boolean> {
+    const spec = parseScheduleSpec(input.spec)
+    // `organizations` is readable across tenants and `job_schedules` ties its org to no tenant, so a team of another
+    // tenant would be accepted and its jobs spawned under this one: refuse it.
+    const team = await trx
+        .selectFrom('organizations')
+        .select('id')
+        .where('id', '=', input.orgId)
+        .where('tenant_id', '=', input.tenantId)
+        .executeTakeFirst()
+    if (!team) throw new NotFoundError(`no team ${input.orgId} in this tenant`)
+    const existing = await trx
+        .selectFrom('job_schedules')
+        .select('id')
+        .where('tenant_id', '=', input.tenantId)
+        .where('org_id', '=', input.orgId)
+        .where('kind', '=', input.kind)
+        .executeTakeFirst()
+    if (existing) return false
+    const inserted = await trx
+        .insertInto('job_schedules')
+        .values({
+            id: teamScheduleId(input.orgId, input.kind),
+            tenant_id: input.tenantId,
+            org_id: input.orgId,
+            kind: input.kind,
+            spec,
+            next_run_at: computeNextRunAt(spec, input.now),
+            enabled: true,
+            created_by: input.createdBy,
+        })
+        .onConflict((oc) => oc.column('id').doNothing())
+        .returning('id')
+        .executeTakeFirst()
+    return inserted !== undefined
+}
+
+/**
+ * How many missing schedules one reconcile of a tenant creates at most, how many one insert carries, and how long the
+ * tick lets one tenant's reconcile take before it leaves the rest to a later tick (asked before each insert).
+ */
+const RECONCILE_MAX = 500
+const RECONCILE_CHUNK = 100
+const RECONCILE_WINDOW_MS = 1_000
+
+/**
+ * Gives every team of `tenantId` a schedule of each kind the jobs seam's `teamSchedules` names, where it has none of
+ * that kind yet, and returns how many it created. The scheduled tick calls it, in a transaction of its own, for each
+ * tenant whose listing found a team without one, and the seeder once the seed's teams exist, so a kind every team runs
+ * needs no seed row and runs in a deployment, which has no seed. A team created later gets its schedules on the next
+ * tick, its first run at the first slot after that tick. Attributed to the scheduler (`system:scheduler`); no audit
+ * row, as for the seed's, since the declaration in code is the record. With no `teamSchedules`, it reads nothing.
+ *
+ * BOUNDED. One statement per kind finds the missing (team, kind) pairs (none, once every team has them), at most
+ * `RECONCILE_MAX` of them, and they are inserted `RECONCILE_CHUNK` to a statement, each under the id derived from its
+ * team and kind (`ON CONFLICT DO NOTHING`, so a reconcile racing another inserts each row once; only a pair whose
+ * derived id another row took gets a fresh one, which a race can duplicate). `keepGoing` is asked before each insert:
+ * the tick passes its deadline and a window of its own, and what is left is created by a later tick.
+ */
+export async function reconcileTeamSchedules(
+    trx: Kysely<DB>,
+    tenantId: string,
+    now: Date,
+    entries: readonly { kind: string; spec: ScheduleSpec }[] = teamScheduleEntries(),
+    keepGoing: () => boolean = () => true,
+): Promise<number> {
+    if (entries.length === 0) return 0
+    const specs = new Map(entries.map((entry) => [entry.kind, entry.spec]))
+    const missing = await missingTeamSchedules(trx, tenantId, entries, RECONCILE_MAX)
+    let created = 0
+    for (let at = 0; at < missing.length && keepGoing(); at += RECONCILE_CHUNK) {
+        const chunk = missing.slice(at, at + RECONCILE_CHUNK).map((row) => ({
+            ...row,
+            id: teamScheduleId(row.org_id, row.kind),
+        }))
+        // A row under a pair's derived id that no longer holds the pair (app_user may change a schedule's kind or team)
+        // would make every insert of it a conflict, and the pair missing for good: such a pair takes a fresh id.
+        const taken = new Set(
+            (
+                await trx
+                    .selectFrom('job_schedules')
+                    .select('id')
+                    .where(
+                        'id',
+                        'in',
+                        chunk.map((row) => row.id),
+                    )
+                    .execute()
+            ).map((row) => row.id),
+        )
+        const rows = chunk.map((row) => {
+            const spec = specs.get(row.kind)!
+            return {
+                id: taken.has(row.id) ? randomUUID() : row.id,
+                tenant_id: tenantId,
+                org_id: row.org_id,
+                kind: row.kind,
+                spec,
+                next_run_at: computeNextRunAt(spec, now),
+                enabled: true,
+                created_by: SCHEDULER_ACTOR,
+            }
+        })
+        const inserted = await trx
+            .insertInto('job_schedules')
+            .values(rows)
+            .onConflict((oc) => oc.column('id').doNothing())
+            .returning('id')
+            .execute()
+        created += inserted.length
+    }
+    return created
+}
+
+/**
+ * The (team, kind) pairs of `tenantId` that have no schedule yet, of the kinds `entries` names: at most `limit`, in a
+ * fixed order (by kind as `entries` lists them, then by team id), so two reconciles insert in the same order and cannot
+ * deadlock. One statement per kind, through the query builder (the database family's fence); none once every team has
+ * its schedules.
+ */
+async function missingTeamSchedules(
+    trx: Kysely<DB>,
+    tenantId: string,
+    entries: readonly { kind: string }[],
+    limit: number,
+): Promise<{ org_id: string; kind: string }[]> {
+    const missing: { org_id: string; kind: string }[] = []
+    for (const { kind } of entries) {
+        if (missing.length >= limit) break
+        const teams = await trx
+            .selectFrom('organizations as o')
+            .select('o.id')
+            .where('o.tenant_id', '=', tenantId)
+            .where((eb) =>
+                eb.not(
+                    eb.exists(
+                        eb
+                            .selectFrom('job_schedules as s')
+                            .select('s.id')
+                            .where('s.tenant_id', '=', tenantId)
+                            .whereRef('s.org_id', '=', 'o.id')
+                            .where('s.kind', '=', kind),
+                    ),
+                ),
+            )
+            .orderBy('o.id')
+            .limit(limit - missing.length)
+            .execute()
+        for (const team of teams) missing.push({ org_id: team.id, kind })
+    }
+    return missing
+}
+
+/**
+ * The tick's reconcile of one tenant, in a transaction of its own so a failure cannot take the listing (or the tick)
+ * with it: the database being unavailable is thrown, as the drain throws it, and anything else (a deadlock with a
+ * racing tick, a team deleted meanwhile) is logged and left for the next tick.
+ */
+async function reconcileForTick(
+    db: DbPort,
+    tenantId: string,
+    now: Date,
+    entries: readonly { kind: string; spec: ScheduleSpec }[],
+    keepGoing: () => boolean,
+): Promise<void> {
+    try {
+        await db.withTenant(tenantId, (trx) => reconcileTeamSchedules(trx, tenantId, now, entries, keepGoing))
+    } catch (error) {
+        if (error instanceof DatabaseUnavailableError) throw error
+        // An error, logged on every tick it recurs: while it does, no team of the tenant gets its declared schedules, so
+        // alert on the line (`SSSB scheduler: teamSchedules`).
+        console.error(
+            `SSSB scheduler: teamSchedules for tenant ${tenantId}: giving its teams their schedules failed, and the next tick tries again: ${
+                error instanceof Error ? error.message : String(error)
             }`,
         )
     }

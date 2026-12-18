@@ -17273,6 +17273,47 @@ could name different days.
 - **Changeset:** Kind and Action `none`, a `patch`: no adopter has to do anything, and the two payload fields' new shape
   is named in it for an app that reads them.
 
+## A recurring app job is declared for every team, and the tick keeps its schedules (2026-12-17, `feat/job-schedule-upsert`)
+
+safeinsights/sssb#848. An adoption probe's agent built a nightly job the way `/sssb:new-job` said, a seed row in
+`jobSchedules`, and it would have run in `pnpm dev` and never in a deployment: nothing but the seeder wrote
+`job_schedules`, and a deployment has no seed.
+
+- **A seam declaration, kept by the tick.** The jobs seam's optional `teamSchedules`
+  (`Partial<Record<AppJobKind, ScheduleSpec>>`, the shape of `jobNotify` and `jobRetry`) names the kinds every team
+  runs. `reconcileTeamSchedules` gives each team of a tenant a schedule of each such kind it lacks. The tick's
+  per-tenant listing asks, in the listing's transaction, whether any (team, kind) pair is missing; only then does a
+  transaction of its own write them, bounded (at most 500 a tenant, 100 to a statement, within a second, and never
+  past the drain's deadline), so a failure there is logged and cannot take the listing or the tick with it (but the
+  database being unavailable, which stops the tick as before). The seeder calls it at boot. A team created later (an operator's SQL at cutover, an app's route) gets its schedules on the next tick. Rejected:
+  only an API an app calls when it creates a team, since in most deployments teams are made by an operator binding
+  rows, which no app code sees; and a hook in a team-creation path, for the same reason.
+- **One team's opt-in is `ensureTeamSchedule`**, which the reconcile uses too: it checks the spec, adds nothing beside a
+  schedule of the kind the team already has (whoever made it), and inserts under an id derived from the team and kind
+  (a version-8 UUID of a SHA-256), so two ticks, or a tick and a route, that race on one team insert one row and the
+  second does nothing (`ON CONFLICT (id) DO NOTHING`). Rejected: a unique index on `(org_id, kind)` (a migration, and
+  nothing stops an app keeping two schedules of one kind for a team, two cadences say, through its own code), and an
+  advisory lock (a second mechanism, where the derived id already serialises the inserts).
+- **No audit row for a created schedule,** as the seeder writes none: the declaration in code is the record, and the
+  firing is audited (`schedule.fired`) as before. A team's schedule is turned off with `enabled = false`; a deleted one
+  of a declared kind comes back on the next tick, which the guide says.
+- **The operator team gets them too.** A declaration means every team; a handler with nothing to do for a team does
+  nothing. A filter (`teams: 'customers'`) waits for an app that needs it.
+- **A conformance check, `job-schedules`,** fails a `teamSchedules` entry that is not an app kind or whose spec does not
+  parse, and an app kind that the seed alone schedules, naming both ways out. The reference app seeds `export-tickets`
+  for one desk only and opts out with that reason; showing `teamSchedules` and `ensureTeamSchedule` there is a
+  follow-up.
+- **The static demo** takes the same map as `useDemoWorld`'s `teamSchedules` (the jobs seam imports server handlers,
+  which the static bundle cannot carry), and seeds a schedule per seeded team and kind as the seeder does.
+- **Cost on the tick:** with no `teamSchedules`, nothing (no query). With one, one more read per tenant listed, inside
+  the listing's transaction (none of it indexed for the pair: `job_schedules` holds a few rows per team, and an index
+  is a migration, left for when a deployment shows the scan), and a write transaction only while a team lacks a
+  schedule; a tenant the tick's budget does not reach is reconciled on a later tick. A row under a pair's derived id
+  that no longer holds the pair (`app_user` may change a schedule's kind or team) would make the pair's insert conflict
+  forever, so such a pair takes a fresh id.
+- **Changeset:** Kind `seam`, Action `required`, a `minor`: the new check fails an app whose recurring kind exists only
+  in its seed, which is the bug it names.
+
 ## The map of what CI runs is a doc held to the workflows (2026-12-17, `docs/ci-checks-map`)
 
 safeinsights/sssb#110: sessions took a local `pnpm verify` green for a CI green, then went red on a check `verify`
@@ -17483,3 +17524,27 @@ and the re-record command, and proposed pairing it with an `llm` port surface fo
 - **No static demo twin** (the issue's other option). Its assistant replays the fixtures the app imports into its own
   bundle (`@sssb/kit/demo-static/assistant-replay`): there is no catch store or fixture directory to read, and no
   command to run from a browser. `docs/development-approach.md` says so.
+## The app guide is a core under a byte budget, with topic files read on demand (2026-12-17, `docs/guide-core-topics`)
+
+safeinsights/sssb#846 and #847. The app guide was 92 KB, about 23k tokens, imported into every session and subagent of
+an adopter's agents and growing about 3 KB a day; an adoption probe found under a tenth of it applied to a typical task.
+The maintainer decided the three open questions on 2026-12-17:
+
+- **A core of at most 15 KB** (`tests/docs/guide-budget.test.ts`, seen to fail at 8 KB): the seam, the rules every
+  change keeps, each in a line or two, and a table of the eleven topics with what to touch before reading each. It
+  starts at about 8 KB. The test also holds the table to the topic files that exist.
+- **Topics are stamped files now**: `sssb guide` copies `guide/<topic>.md`, which the kit ships beside `guide.md`, into
+  the directory named for the copy (`.claude/sssb-guide/`), every file under one stamp whose hash covers the set, so a
+  stale topic fails `--check` and doctor as a stale core does. A kit with no topics hashes as the core alone did, so an
+  older kit's copy still checks. Plugin skills built from the same files are a later step.
+- **SSSB's own `CLAUDE.md` imports the core and every topic**: a maintainer holds every rule; only an adopter's agents
+  get the slim core.
+
+How the split was made: every bullet below the seam moved word for word into exactly one topic, by its section and its
+opening words (a script that fails on a bullet placed nowhere or twice), so no rule changed in the move; the core is
+new text stating the rules every change keeps in short, naming the topic for their exceptions (a two-sided subject, a
+machine caller's wrapper, the vendor carve-outs); the topic stays the full statement. Cross-references that pointed at
+a rule "above" or "next" now name the topic that holds it (review round 1). The topics
+take the guide's `relativeTo` in the doc-path gate. Rejected: splitting by an ever finer number of topics (an agent
+must guess the right one from the table), and leaving the core to `CLAUDE.md` of each adopter (it would drift from
+releases).

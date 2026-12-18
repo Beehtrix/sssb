@@ -25,6 +25,7 @@ import type {
 import type { SecondFactorState } from '../core/second-factor'
 import type { SecondFactorClient } from '../ports/second-factor'
 import type { JobNotify, JobRetry } from '../core/jobs'
+import type { ScheduleSpec } from '../core/schedules'
 import type {
     NotificationChannel,
     NotificationKind,
@@ -165,6 +166,14 @@ export interface DemoWorldOptions {
      * clock: advancing the clock past it, or run-due, starts it; Run pending does not.
      */
     jobRetry?: Record<string, JobRetry>
+    /**
+     * Twin of the seam's optional `teamSchedules` export (`@sssb/app-config/jobs`): the app job kinds every team runs on
+     * a schedule. Supplied here for the reason `jobNotify` is: an app that sets `teamSchedules` passes the same map. Each
+     * seeded team gets a schedule of each kind the seed did not give it, as the server's seeder and tick do, and an
+     * entry whose spec does not parse is left out. The map names app kinds only (the conformance suite's
+     * `job-schedules` check), which this twin, having no `appJobKinds`, does not check again.
+     */
+    teamSchedules?: Record<string, ScheduleSpec>
     /**
      * How the composition root's job kinds end in this world: the twin of a handler that throws. Called once per
      * attempt with the job's kind and attempt (from 1); `{ error }` fails that attempt with that message, and
