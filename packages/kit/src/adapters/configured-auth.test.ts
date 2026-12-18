@@ -2,7 +2,7 @@ import { staffOrgSlug } from '@sssb/app-config/abilities'
 import { describe, expect, it, vi } from 'vitest'
 import { abilityActorFromUser } from '../authz/authorize'
 import { defineAbilitiesFor } from '../core/abilities'
-import type { AuthPort, AuthUser, SecondFactorPerson } from '../ports/auth'
+import type { AuthPort, AuthUser, OrgTenant, SecondFactorPerson } from '../ports/auth'
 import {
     AuthRequiredError,
     ForbiddenError,
@@ -395,6 +395,22 @@ describe('an org slug two tenants hold, read in the tenant the caller names (saf
         expect(await auth.listMembers('depot', { tenantSlug: 'lakeside' })).toEqual([])
         expect(await auth.listMembers('depot', { tenantId: 'tenant-lakeside' })).toEqual([])
         expect(await auth.getMember('depot', 'user_a', { tenantSlug: 'lakeside' })).toBeNull()
+    })
+
+    it("applies both a slug and an id where a caller's value carries both", async () => {
+        const { auth } = twin()
+        const both = (tenantSlug: string, tenantId: string) => ({ tenantSlug, tenantId }) as unknown as OrgTenant
+        expect(await auth.listMembers('depot', both('harbor', 'tenant-harbor'))).toHaveLength(1)
+        expect(await auth.listMembers('depot', both('harbor', 'tenant-lakeside'))).toEqual([])
+        expect(await auth.listMembers('depot', both('lakeside', 'tenant-harbor'))).toEqual([])
+    })
+
+    it('under a fixed org source, gives no standing in a tenant named by id that is not the configured one', async () => {
+        const { auth } = setup({ tenancy: SINGLE, orgSource: FIXED }, null, { user_a: 'harbor' }, undefined, TWIN)
+        expect(await auth.getMember('depot', 'user_a', { tenantId: 'tenant-harbor' })).toMatchObject({ role: 'none' })
+        expect(await auth.getMember('depot', 'user_a', { tenantId: 'tenant-lakeside' })).toBeNull()
+        expect(await auth.getMember('depot', 'user_a', { tenantSlug: 'lakeside' })).toBeNull()
+        expect(await auth.getMember('depot', 'user_a')).toMatchObject({ role: 'none' })
     })
 })
 

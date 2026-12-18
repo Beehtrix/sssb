@@ -434,8 +434,11 @@ export function configuredAuth(
                 ...(tenant && 'tenantId' in tenant ? { tenantId: tenant.tenantId } : {}),
             }
         }
-        if (!tenant) return {}
-        return 'tenantSlug' in tenant ? { tenantSlug: tenant.tenantSlug } : { tenantId: tenant.tenantId }
+        // Both, where a caller's value carries both (the union does not stop it): the row must match each.
+        return {
+            ...(tenant && 'tenantSlug' in tenant ? { tenantSlug: tenant.tenantSlug } : {}),
+            ...(tenant && 'tenantId' in tenant ? { tenantId: tenant.tenantId } : {}),
+        }
     }
 
     // In insertion order, so the oldest is forgotten first once it is full (a Set iterates in insertion order).
@@ -750,6 +753,9 @@ export function configuredAuth(
                 return (await bound(orgSlug, standing.providerOrgId, scopeOf(tenant), userId)) ? standing : null
             }
             if (orgSlug !== fixed.homeOrgSlug || scopeOf(tenant) === null) return null
+            // A tenant named by id must be the configured one: the home org's row read in both says so. Its slug is
+            // checked by `scopeOf` alone, which costs no read.
+            if (tenant && 'tenantId' in tenant && !(await rowOf(orgSlug, scopeOf(tenant)))) return null
             const account = await source.account(userId)
             if (!account || !admitted(account.tenantClaim)) return null
             return {
