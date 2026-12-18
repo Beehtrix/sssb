@@ -12,6 +12,7 @@
 // It also plants a canary, a made-up Stripe-shaped value encoded as UTF-16, through the same extraction and the same
 // gitleaks run, which must be reported: so the pass is seen to work in every run, including one whose range holds no
 // wide text (SSSB's history holds none). Node's own modules only, as the rest of the command.
+import { Buffer } from 'node:buffer'
 import { spawnSync } from 'node:child_process'
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
