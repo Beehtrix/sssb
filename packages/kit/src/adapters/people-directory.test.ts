@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { simulatedProviderOrgId } from '../core/org-binding'
 import { PEOPLE_DIRECTORY_MAX_IDS, type PeopleDirectoryRule } from '../core/people-directory'
 import { orgIdForSlug } from '../db/org-lookup'
@@ -7,6 +7,8 @@ import type { AuthUser } from '../ports/auth'
 import type { DbPort } from '../ports/db'
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import {
+    appPeopleDirectoryRule,
+    DECLINED_TTL_MS,
     FAILED_KEY_MS,
     FAILED_PROCESS_MS,
     noDirectory,
@@ -18,6 +20,17 @@ import {
 
 // The people directory's `sign-in` strategy (safeinsights/sssb#474): who it records, what, how often, and how it
 // fails; and its reader, by id, under the team's binding now.
+
+/** The app's server-only seam, whose `peopleDirectoryRecords` a test sets (safeinsights/sssb#558). */
+const serverSeam = vi.hoisted(() => ({ rule: undefined as unknown }))
+vi.mock('@sssb/app-config/server', () => ({
+    get peopleDirectoryRecords() {
+        return serverSeam.rule
+    },
+}))
+afterEach(() => {
+    serverSeam.rule = undefined
+})
 const tmp = makeTestTmpDir('app-people-directory-')
 beforeAll(() => {
     process.env['APP_DATA_DIR'] = tmp
@@ -189,6 +202,43 @@ describe('who the sign-in strategy records', () => {
         expect(
             (await noDirectory.lookup({ tenantId: ids.tenantId, orgId: ids.depot, providerOrgId: null }, ['x'])).size,
         ).toBe(0)
+    })
+})
+
+describe('a rule on the server-only seam (safeinsights/sssb#558)', () => {
+    it('records an admin the deployment configures at their first sighting under a fixed org source', async () => {
+        // What a deployment parameter holds: the user ids of the admins it configures. The abilities seam, which the
+        // browser bundles, cannot read it; the server-only seam can.
+        const configuredAdmins: readonly string[] = ['fixture-crew']
+        serverSeam.rule = ((person) => configuredAdmins.includes(person.userId)) satisfies PeopleDirectoryRule
+        const strategy = fixed(appPeopleDirectoryRule())
+        await strategy.seen!({ user: { ...PERSON, role: 'none' }, org: null })
+        await strategy.seen!({ user: { ...PERSON, id: 'fixture-other', role: 'none' }, org: null })
+        expect(await rows()).toMatchObject([
+            { org_id: ids.depot, user_id: 'fixture-crew', provider_org_id: null, name: 'Cy Rigger' },
+        ])
+    })
+
+    it('asks a declined person again after a few minutes, not an hour, so a rule that comes to admit them is heard', async () => {
+        let at = 40_000_000
+        const admitted = new Set<string>()
+        const strategy = fixed((person) => admitted.has(person.userId), { now: () => at })
+        const sighting = { user: { ...PERSON, role: 'none' as const }, org: null }
+        await strategy.seen!(sighting)
+        // The app's own data now names them (a row written on their first action), with the session unchanged.
+        admitted.add(PERSON.id)
+        at += DECLINED_TTL_MS - 1
+        await strategy.seen!(sighting)
+        expect(await rows()).toEqual([])
+        at += 1
+        await strategy.seen!(sighting)
+        expect((await rows()).map((row) => row.user_id)).toEqual(['fixture-crew'])
+        // A recorded sighting is still remembered for the hour.
+        const before = writes
+        at += DECLINED_TTL_MS
+        await strategy.seen!(sighting)
+        expect(writes).toBe(before)
+        expect(DECLINED_TTL_MS).toBeLessThan(SIGHTING_TTL_MS)
     })
 })
 
