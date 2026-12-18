@@ -18149,6 +18149,7 @@ under the backlog push's rule to decide and record.
   deadline is left stale and counted deferred.
 - **Met locally:** a million rows and a thousand entries in 5 one-second ticks on an idle laptop. The Data API is
   unmeasured (about ten round trips a batch).
+
 ## An adoption probe runs before each release, and its tallies are dated records (2026-12-18, `docs/adoption-probe-command`)
 
 safeinsights/sssb#863. The 2026-12-17 adoption probe found two ship-to-production traps and a dozen costs no gate sees;
