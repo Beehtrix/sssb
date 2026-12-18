@@ -13,12 +13,13 @@ import {
 import { isErasableAddress } from '../core/personal-data-view'
 import { canManageOrg, hasStanding } from '../core/roles'
 import { backoffDelayMs } from '../core/webhook-events'
-import { recordAuditEvent, recordAuditEventIn } from '../db/audit'
+import { recordAuditEvent, recordAuditEventIn, recordAuditEventsIn } from '../db/audit'
 import {
     claimPersonalDataRequest,
     type ErasureAccountOutcome,
     erasePersonRows,
     getPersonalDataRequest,
+    insertPersonalDataRequestsIn,
     newErasureToken,
     OPEN_PERSONAL_DATA_REQUEST_STATES,
     openPersonalDataRequest,
@@ -2906,6 +2907,62 @@ export async function recordReplayEvent(
     detail: Record<string, string | number | boolean>,
 ): Promise<void> {
     await audit(db, tenantId, request, VERB[event], null, { detail })
+}
+
+/**
+ * The replay's batch of reopenings (./personal-data-replay.ts, safeinsights/sssb#842): each logged erasure whose request
+ * the restored database does not hold, and whose person the scan matched by id, reopened under the entry's id,
+ * `running` and due at once, with its `-requested` event (`by: 'replay'`, `matched: true`), all in ONE tenant
+ * transaction: every request commits with its event, or none does. A row a unique index refuses (an id another tick
+ * took, a person with another open erasure, in the batch or not) is skipped, not an error; the requests returned are
+ * those it opened, and the caller takes the rest one by one. The events are recorded in the tenant's operator org, else
+ * its first, as `requestOrg` does for a request with no `-requested` event: a request just opened under an id no row
+ * held has none.
+ */
+export async function reopenReplayedErasures(
+    db: DbPort,
+    tenantId: string,
+    inputs: readonly {
+        id: string
+        subjectUserId: string
+        subjectEmails: readonly string[]
+        pseudonym: string
+        unlinked: string
+        now: Date
+    }[],
+): Promise<PersonalDataRequest[]> {
+    if (inputs.length === 0) return []
+    return db.withTenant(tenantId, async (trx) => {
+        const opened = await insertPersonalDataRequestsIn(
+            trx,
+            tenantId,
+            inputs.map(({ id, subjectUserId, subjectEmails, pseudonym, unlinked, now }) => ({
+                id,
+                kind: 'erase' as const,
+                subjectUserId,
+                subjectEmails,
+                requestedBy: ERASURE_REPLAY_ACTOR,
+                state: 'running' as const,
+                pseudonym,
+                unlinked,
+                nextRunAt: now,
+                createdAt: now,
+            })),
+        )
+        if (opened.length === 0) return []
+        const orgs = await tenantOrgsIn(trx, tenantId)
+        const org = orgs.find((o) => o.slug === staffOrgSlug) ?? orgs[0]
+        if (!org) throw new Error('SSSB personal data: the tenant has no org to record the event in')
+        await recordAuditEventsIn(
+            db,
+            trx,
+            opened.map((request) => ({
+                orgId: org.id,
+                ...eventOf(request, VERB.requested, null, { detail: { by: 'replay', matched: true } }),
+            })),
+        )
+        return opened
+    })
 }
 
 export { type ErasureLogDeps, findErasedPseudonyms } from './erasure-log'
