@@ -1,5 +1,5 @@
 import { spawnSync } from 'node:child_process'
-import { chmodSync, readFileSync, writeFileSync } from 'node:fs'
+import { chmodSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { parse as parseYaml } from 'yaml'
@@ -637,6 +637,11 @@ describe('the wide-text pass', () => {
             'decoy-pem.ts': le16(`${marker('END')}\n${pem(64)}`),
             'short-pem.ts': le16(pem(7)),
             'my notes.ts': le16(line()),
+            // names `gitleaks dir` skips whatever the config says: the pass must not write its scratch files under them
+            'fixtures/w.tar': le16(line()),
+            'fixtures/w.zip': le16(line()),
+            'fixtures/w.tar.gz': le16(line()),
+            'fixtures/w.7z': le16(line()),
         }
     }
 
@@ -648,6 +653,7 @@ describe('the wide-text pass', () => {
         const base = git(root, 'rev-parse', 'HEAD')
         // `diff` set makes git count *.txt as text: the pass must not depend on git calling a file binary
         writeFileSync(path.join(root, '.gitattributes'), '*.txt diff\n')
+        mkdirSync(path.join(root, 'fixtures'), { recursive: true })
         for (const [name, bytes] of Object.entries(files())) writeFileSync(path.join(root, name), bytes)
         // one blob at two paths, the decoy where the default path allowlist skips it
         const copied = Buffer.concat([BOM16, le16(line())])

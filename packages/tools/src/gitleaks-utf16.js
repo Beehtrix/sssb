@@ -184,26 +184,25 @@ const CHUNK = 90_000
 const OVERLAP = 4_096
 
 /**
- * Writes `runs` under `dir`, in files of at most CHUNK bytes each, at `<segment>-<n>/<file>`: one line per run, in
- * order, and a run longer than a chunk cut with OVERLAP. The path keeps its ASCII (which is what the default path
- * allowlist's patterns read) and has each other byte replaced, and each part cut to 200 bytes.
+ * The one name every scratch file takes, whatever the path it was read from: `gitleaks dir` skips a file by its name
+ * (an archive's extension, `.zip`, `.tar`, `.gz`, `.7z`, whatever the config says), so wide text read from
+ * `fixtures/w.tar` written under that name would never be read. The pass runs under the second pass's config, which
+ * has no path allowlist, so nothing depends on the path; a finding is mapped back to its commit and path by the
+ * directory's index.
+ */
+const SCRATCH_NAME = 'wide.txt'
+
+/**
+ * Writes `runs` under `dir`, in files of at most CHUNK bytes each, at `<segment>-<n>/wide.txt`: one line per run, in
+ * order, and a run longer than a chunk cut with OVERLAP.
  *
  * @param {string} dir
  * @param {string} segment the entry's index, or `canary`
- * @param {string} file the path, latin1
  * @param {readonly string[]} runs
  */
-function writeWide(dir, segment, file, runs) {
-    const safe = file
-        .replace(/[^\x20-\x7e]/g, '_')
-        .split('/')
-        .map((part) => (part === '..' || part === '.' || part === '' ? '_' : part.slice(0, 200)))
-        .join('/')
+function writeWide(dir, segment, runs) {
     for (const [n, chunk] of wideChunks(runs).entries()) {
-        const target = path.join(dir, `${segment}-${n}`, safe)
-        if (!target.startsWith(path.join(dir, `${segment}-${n}`) + path.sep)) {
-            throw new CheckError('a path git printed leaves the scratch directory')
-        }
+        const target = path.join(dir, `${segment}-${n}`, SCRATCH_NAME)
         mkdirSync(path.dirname(target), { recursive: true })
         writeFileSync(target, chunk, 'latin1')
     }
@@ -239,8 +238,8 @@ export function wideChunks(runs) {
 
 /**
  * What a secret in the range's wide text leaves unseen by the scan, one line each; empty when nothing. Each commit's
- * path is written under a directory of its own in `workDir` (the default path allowlist applies to it as to the scan),
- * beside the canary's, and one `gitleaks dir` run reads them all with the workspace's config.
+ * path is written under a directory of its own in `workDir`, numbered by its place in the range's list, beside the
+ * canary's, under one name (SCRATCH_NAME), and one `gitleaks dir` run reads them all with the config it is given.
  *
  * @param {{ gitleaks: string, config: string, root: string, range: string, workDir: string }} options
  * @returns {{ problems: string[], files: number }}
@@ -250,9 +249,9 @@ export function wideTextProblems({ gitleaks, config, root, range, workDir }) {
     rmSync(dir, { recursive: true, force: true })
     mkdirSync(dir, { recursive: true })
     const canary = canaryCase()
-    writeWide(dir, 'canary', canary.file, wideRuns(Buffer.from(plant(canary, canary.allowed), 'utf16le')))
+    writeWide(dir, 'canary', wideRuns(Buffer.from(plant(canary, canary.allowed), 'utf16le')))
     const entries = wideText(root, range)
-    for (const [index, entry] of entries.entries()) writeWide(dir, String(index), entry.file, entry.runs)
+    for (const [index, entry] of entries.entries()) writeWide(dir, String(index), entry.runs)
     const report = path.join(workDir, 'wide.json')
     rmSync(report, { force: true })
     const args = ['dir', '.', '--config', config, '--no-banner', '--redact', '--ignore-gitleaks-allow']
@@ -275,7 +274,7 @@ export function wideTextProblems({ gitleaks, config, root, range, workDir }) {
     for (const finding of findings) {
         const file = (typeof finding?.File === 'string' ? finding.File : '').replace(/^\.\//, '')
         const rule = typeof finding?.RuleID === 'string' ? finding.RuleID : 'a rule'
-        if (file.startsWith('canary-') && file.endsWith(`/${canary.file}`)) {
+        if (file.startsWith('canary-')) {
             canarySeen ||= rule === canary.rule
             continue
         }
