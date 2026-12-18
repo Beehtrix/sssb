@@ -278,3 +278,17 @@ export async function listInboundForWorld(db: DbPort): Promise<WorldInboundEmail
         orgSlug: r.org_slug ?? null,
     }))
 }
+
+/**
+ * How many inbound messages the world holds, across ALL tenants: the Simulator's bound on what a hosted demo's
+ * visitors may compose (safeinsights/sssb#203). The same raw cross-tenant read as {@link listInboundForWorld}.
+ */
+export async function countInboundForWorld(db: DbPort): Promise<number> {
+    await db.ready()
+    const row = await db
+        .getDb()
+        .selectFrom('inbound_emails')
+        .select((eb) => eb.fn.countAll<string | number>().as('count'))
+        .executeTakeFirst()
+    return Number(row?.count ?? 0)
+}

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import { readFileSync } from 'node:fs'
 import path from 'node:path'
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isLocalDevHostname, refuseNonLocalDevHost } from './dev-host'
 
 /** A hostname as the guard reads it: through `URL`, which lowercases it and normalizes an IP address. */
@@ -56,16 +56,28 @@ describe('refuseNonLocalDevHost', () => {
     })
 })
 
-describe('isSimulatedDevServerForProxy', () => {
-    // The registry (./index.ts) evaluates at load and imports `server-only`, so, as ./dev-server.test.ts does, the two
-    // readings are held to one by their source: the same function over the same variables.
-    const flat = (file: string) => readFileSync(path.join(__dirname, file), 'utf8').replace(/\s+/g, ' ')
+describe('guardsLocalHosts', () => {
+    afterEach(() => {
+        vi.unstubAllEnvs()
+        vi.resetModules()
+    })
 
-    it('reads the variables the registry reads', () => {
+    it.each<[string, Record<string, string>, boolean]>([
+        ['a simulated next dev', { APP_MODE: 'simulated', NODE_ENV: 'development' }, true],
+        ['an e2e build', { APP_MODE: 'simulated', NODE_ENV: 'production', E2E_BUILD: '1' }, true],
+        ['a hosted demo', { APP_MODE: 'simulated', NODE_ENV: 'production', DEMO_MODE: '1' }, false],
+        ['a real build', { APP_MODE: 'real', NODE_ENV: 'production' }, false],
+    ])('guards %s (%j): %s', async (_, env, expected) => {
+        for (const [name, value] of Object.entries(env)) vi.stubEnv(name, value)
+        vi.resetModules()
+        expect((await import('./dev-host')).guardsLocalHosts).toBe(expected)
+    })
+
+    // The registry (./index.ts) evaluates at load and imports `server-only`, so, as ./dev-server.test.ts does, its
+    // reading of the demo switch is held to this one by their source.
+    it('reads the demo switch as the registry does', () => {
+        const flat = (file: string) => readFileSync(path.join(__dirname, file), 'utf8').replace(/\s+/g, ' ')
         expect(flat('index.ts')).toContain("export const isDemoMode = process.env['DEMO_MODE'] === '1'")
-        expect(flat('index.ts')).toContain("const isE2eBuild = process.env['E2E_BUILD'] === '1'")
-        expect(flat('dev-host.ts')).toContain(
-            "export const isSimulatedDevServerForProxy = simulatedDevServer({ isSimulated, nodeEnv: process.env.NODE_ENV, isDemoMode: process.env['DEMO_MODE'] === '1', isE2eBuild: process.env['E2E_BUILD'] === '1', })",
-        )
+        expect(flat('dev-host.ts')).toContain("isSimulated && process.env['DEMO_MODE'] !== '1'")
     })
 })

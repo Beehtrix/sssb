@@ -28,7 +28,7 @@ afterAll(() => {
     delete process.env['APP_DATA_DIR']
 })
 
-const mode = vi.hoisted(() => ({ simulated: true, devServer: false, demo: false }))
+const mode = vi.hoisted(() => ({ simulated: true, demo: false }))
 const cookieStore = new Map<string, { value: string }>()
 vi.mock('next/headers', () => ({
     cookies: async () => ({
@@ -40,9 +40,6 @@ vi.mock('next/headers', () => ({
 vi.mock('../adapters/index', async () => ({
     get isSimulated() {
         return mode.simulated
-    },
-    get isSimulatedDevServer() {
-        return mode.devServer
     },
     get isDemoMode() {
         return mode.demo
@@ -84,7 +81,6 @@ beforeAll(async () => {
 
 beforeEach(() => {
     mode.simulated = true
-    mode.devServer = false
     mode.demo = false
     cookieStore.clear()
 })
@@ -635,7 +631,6 @@ describe('the subsystem tabs', () => {
     })
 })
 
-// Last, because a reset, a restore and a preset each rewrite the whole world under the tests above.
 describe('bounds (safeinsights/sssb#203)', () => {
     test.each(['ticker', 'webhook-secret', 'service-token', 'actors/builds'])(
         'never serves %s, which only a route of the app may, behind gates of its own',
@@ -645,11 +640,7 @@ describe('bounds (safeinsights/sssb#203)', () => {
         },
     )
 
-    describe("on a developer's own next dev", () => {
-        beforeEach(() => {
-            mode.devServer = true
-        })
-
+    describe('on every simulated server but a hosted demo: next dev, an e2e build', () => {
         test.each(['rebound.example', 'devbox.local', 'localhost.rebound.example'])(
             'refuses every call addressed to %s, a read and a POST alike, before it runs',
             async (host) => {
@@ -683,36 +674,9 @@ describe('bounds (safeinsights/sssb#203)', () => {
         })
     })
 
-    test('elsewhere (a hosted demo, e2e) the host is not asked', async () => {
+    test('a hosted demo, served under a name of its own, is asked neither its host nor an Origin', async () => {
+        mode.demo = true
         expect((await call('snapshots', { headers: { host: 'demo.example.org' } })).status).toBe(200)
-    })
-
-    test.each(['http://evil.example', 'null', 'not a url'])(
-        'a POST whose Origin is %s is refused before it runs',
-        async (origin) => {
-            const response = await call('viewpoint', {
-                method: 'POST',
-                headers: { 'content-type': 'application/json', origin },
-                body: JSON.stringify({ person: 'person:fixture-lead', locale: 'en' }),
-            })
-            expect(response.status).toBe(403)
-            expect(await response.json()).toEqual({ error: 'cross-origin' })
-            expect(cookieStore.size).toBe(0)
-        },
-    )
-
-    test('a POST from its own origin, or with none, runs', async () => {
-        for (const headers of [{ origin: 'http://localhost:3000' }, {}] as Record<string, string>[]) {
-            const response = await call('mail/clear', {
-                method: 'POST',
-                headers: { 'content-type': 'application/json', ...headers },
-                body: '{}',
-            })
-            expect(response.status).toBeLessThan(300)
-        }
-    })
-
-    test("a POST's Origin is matched against the Host it was addressed to", async () => {
         const response = await call('mail/clear', {
             method: 'POST',
             headers: {
@@ -724,8 +688,40 @@ describe('bounds (safeinsights/sssb#203)', () => {
         })
         expect(response.status).toBeLessThan(300)
     })
+
+    test.each([
+        ['another host', 'http://evil.example:3000'],
+        ['another port of the same host', 'http://localhost:8080'],
+        ['another scheme', 'https://localhost:3000'],
+        ['no origin at all', 'null'],
+        ['one that does not parse', 'not a url'],
+    ])('a POST whose Origin is %s (%s) is refused before it runs', async (_, origin) => {
+        const response = await call('viewpoint', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', host: 'localhost:3000', origin },
+            body: JSON.stringify({ person: 'person:fixture-lead', locale: 'en' }),
+        })
+        expect(response.status).toBe(403)
+        expect(await response.json()).toEqual({ error: 'cross-origin' })
+        expect(cookieStore.size).toBe(0)
+    })
+
+    test.each([
+        ['localhost:3000', 'http://localhost:3000'],
+        ['192.168.1.20:3000', 'http://192.168.1.20:3000'],
+        ['localhost:80', 'http://localhost'],
+        ['localhost:3000', undefined],
+    ])('a POST addressed to %s from %s runs', async (host, origin) => {
+        const response = await call('mail/clear', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json', host, ...(origin ? { origin } : {}) },
+            body: '{}',
+        })
+        expect(response.status).toBeLessThan(300)
+    })
 })
 
+// Last, because a reset, a restore and a preset each rewrite the whole world under the tests above.
 describe('snapshots, flags, agreements and presets', () => {
     beforeAll(async () => {
         const { fakeDb } = await import('../adapters/fake/db')
@@ -906,5 +902,30 @@ describe('snapshots, flags, agreements and presets', () => {
         [{ name: 'busy-harbor', locale: 'xx' }, 400],
     ])('a preset load of %j is refused with %i', async (json, status) => {
         expect((await call('presets', { json })).status).toBe(status)
+    })
+})
+
+describe('a hosted demo composes a bounded number of inbound messages (safeinsights/sssb#203)', () => {
+    test('past HOSTED_DEMO_INBOUND_LIMIT, inbound/compose is 409 and stores nothing; elsewhere it is not counted', async () => {
+        const { HOSTED_DEMO_INBOUND_LIMIT } = await import('./simulator-api')
+        const inboundEmail = await import('../db/inbound-email')
+        const count = vi.spyOn(inboundEmail, 'countInboundForWorld').mockResolvedValue(HOSTED_DEMO_INBOUND_LIMIT)
+        const compose = { from: 'someone@outside.test', tenantSlug: 'harbor', orgSlug: 'depot', handler: 'support' }
+        try {
+            const before = (await (await call('inbound')).json()) as SimulatorInbound
+            mode.demo = true
+            const refused = await call('inbound/compose', { json: compose })
+            expect(refused.status).toBe(409)
+            expect(await refused.json()).toEqual({ error: 'inbound-limit', limit: HOSTED_DEMO_INBOUND_LIMIT })
+            mode.demo = false
+            expect(((await (await call('inbound')).json()) as SimulatorInbound).inbound).toHaveLength(
+                before.inbound.length,
+            )
+            count.mockClear()
+            expect((await call('inbound/compose', { json: compose })).status).toBe(200)
+            expect(count).not.toHaveBeenCalled()
+        } finally {
+            count.mockRestore()
+        }
     })
 })

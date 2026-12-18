@@ -1,8 +1,8 @@
 import { findOrg } from '@sssb/app-config/seed'
 import { authSettings } from '../adapters/auth-tenancy'
 import { refuseNonLocalDevHost } from '../adapters/dev-host'
-import { addressedHost, publicOrigin } from '../adapters/edge-headers'
-import { auth, db, isDemoMode, isSimulated, isSimulatedDevServer, jobs } from '../adapters/index'
+import { addressedOrigin, publicOrigin } from '../adapters/edge-headers'
+import { auth, db, isDemoMode, isSimulated, jobs } from '../adapters/index'
 import { bumpWorldAgreement, listWorldAgreements } from '../adapters/fake/agreements'
 import { KNOWN_FLAGS, listCapturedEvents, readFlags, setFlag } from '../adapters/fake/analytics'
 import { listWorldAuditEvents } from '../adapters/fake/audit'
@@ -44,7 +44,7 @@ import { LOCALES } from '../core/locale'
 import { WORLD_START_NAME_PATTERN } from '../core/presets'
 import { sameOriginPath } from '../core/same-origin-path'
 import { WEBHOOK_SIGNATURE_HEADER } from '../core/webhook-signing'
-import { listInboundForWorld } from '../db/inbound-email'
+import { countInboundForWorld, listInboundForWorld } from '../db/inbound-email'
 import { runDueRetries } from '../db/jobs'
 import { listOrgsForWorld } from '../db/org-lookup'
 import { runPersonalDataTick } from './personal-data-tick'
@@ -89,13 +89,14 @@ import { dispatchWebhook } from './webhook-dispatch'
  * check, so in a real build it answers 404 however it is reached. Inside a simulated world it is a mode gate, never a
  * role gate: every path works signed out, so switching to a low-privilege person can never strand the operator.
  *
- * BOUNDS (safeinsights/sssb#203). On a developer's own `next dev` (`isSimulatedDevServer`) every call, a read too, must
- * be addressed to `localhost`, a name under it or an IP address (`refuseNonLocalDevHost`, @sssb/kit/adapters/dev-host),
- * as the request proxy also asks of every page and route there: a page on a rebound DNS name is same-origin to the
- * browser, so nothing else here would stop it from resetting the world or reading its mail. A POST whose `Origin`
- * names a host other than the one it was addressed to (or `PUBLIC_ORIGIN`'s) is refused 403 `cross-origin`. A world
- * keeps at most `MAX_SNAPSHOTS` snapshots (a save under a new name past it is 409 `snapshot-limit`), and a hosted
- * demo (`DEMO_MODE=1`), which anyone who reaches it drives, saves and deletes none (403 `hosted-demo`): it still
+ * BOUNDS (safeinsights/sssb#203). On every simulated server but a hosted demo (a developer's `next dev`, an e2e
+ * build) every call, a read too, must be addressed to `localhost`, a name under it or an IP address
+ * (`refuseNonLocalDevHost`, @sssb/kit/adapters/dev-host), as the request proxy also asks of every page and route
+ * there: a page on a rebound DNS name is same-origin to the browser, so nothing else here would stop it from resetting
+ * the world or reading its mail; and a POST there whose `Origin` is not the origin it was addressed to is 403
+ * `cross-origin`. A world keeps at most `MAX_SNAPSHOTS` snapshots (a save under a new name past it is 409
+ * `snapshot-limit`). A hosted demo (`DEMO_MODE=1`), which anyone who reaches it drives, saves and deletes no snapshot
+ * (403 `hosted-demo`) and composes no inbound message past `HOSTED_DEMO_INBOUND_LIMIT` (409 `inbound-limit`): it still
  * resets, restores and loads presets, which its tours start from, and the rest of the world's knobs.
  *
  * Every POST passes the cross-site guard (`refuseCrossSite`, ./cross-site.ts) first: it must say
@@ -161,6 +162,8 @@ const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{
 
 /** The most `inbound/compose` takes, in characters: an address's limit, a long subject line, a long email's text. */
 const COMPOSE_LIMITS = { address: 320, subject: 1_000, body: 100_000 }
+/** The most inbound messages a hosted demo's world holds before `inbound/compose` refuses another (409). */
+export const HOSTED_DEMO_INBOUND_LIMIT = 200
 
 /** GET `events`: every analytics event the world captured. The flags are on `flags`: the Snapshots tab owns them. */
 export interface SimulatorEvents {
@@ -236,7 +239,8 @@ const ROUTES: Readonly<Record<string, Readonly<{ GET?: Handler; POST?: Handler }
 /** The one handler behind `src/app/api/simulator/[...path]/route.ts`: GET and POST both call it. */
 export async function simulatorApi(request: Request, context: SimulatorRouteContext): Promise<Response> {
     if (!isSimulated) return new Response(null, { status: 404 })
-    if (isSimulatedDevServer) {
+    // Every simulated server but a hosted demo is addressed at a local name (@sssb/kit/adapters/dev-host).
+    if (!isDemoMode) {
         const refusedHost = refuseNonLocalDevHost(request)
         if (refusedHost) return refusedHost
     }
@@ -249,7 +253,7 @@ export async function simulatorApi(request: Request, context: SimulatorRouteCont
     if (!handler) {
         return new Response(null, { status: 405, headers: { allow: Object.keys(route).join(', ') } })
     }
-    const refused = refuseCrossSite(request) ?? (method === 'POST' ? refuseForeignOrigin(request) : null)
+    const refused = refuseCrossSite(request) ?? (method === 'POST' && !isDemoMode ? refuseForeignOrigin(request) : null)
     if (refused) return refused
     try {
         return await handler(request)
@@ -277,36 +281,20 @@ export async function simulatorApi(request: Request, context: SimulatorRouteCont
 }
 
 /**
- * A POST whose `Origin` names another host: 403 `cross-origin`. The browser writes `Origin`, and the host always calls
- * from its own page, so its host is the one the call was addressed to (`addressedHost`), or `PUBLIC_ORIGIN`'s behind a
- * proxy that does not pass the visitor's `Host` on. `Origin: null` (a sandboxed frame, a `data:` page) names no host,
- * and is refused too. A call with no `Origin` (curl, a test's request) passes: the cross-site guard has already asked a
- * browser what it can. This holds where `Sec-Fetch-Site` is not sent (plain HTTP to a host other than localhost, an
- * older browser), and costs the host nothing.
+ * A POST whose `Origin` is not the origin the call was addressed to: 403 `cross-origin`. Asked only where the host guard
+ * is (every simulated server but a hosted demo), since there `Host` is what the browser addressed, with no proxy in
+ * front to rewrite it (`addressedOrigin`, @sssb/kit/adapters/edge-headers): the origin must be its scheme, host and
+ * port. `Origin: null` (a sandboxed frame, a `data:` page) names no origin, and is refused too. A call with
+ * no `Origin` (curl, a test's request) passes: the cross-site guard has already asked a browser what it can. This
+ * holds where `Sec-Fetch-Site` is not sent: plain HTTP to a dev server by its network address, an older browser.
  */
 function refuseForeignOrigin(request: Request): Response | null {
     const origin = request.headers.get('origin')
     if (origin === null) return null
-    const from = hostnameOf(origin)
-    if (from !== null && (from === addressedHost(request) || from === publicHostname(request))) return null
+    // `addressedOrigin` normalizes the Host's default port away, as a browser's Origin never carries it.
+    const addressed = addressedOrigin(request)
+    if (addressed !== null && origin === addressed) return null
     return Response.json({ error: 'cross-origin' }, { status: 403 })
-}
-
-function hostnameOf(origin: string): string | null {
-    try {
-        return origin === 'null' ? null : new URL(origin).hostname
-    } catch {
-        return null
-    }
-}
-
-/** The hostname `publicOrigin` names for this request, or null where it cannot say (a malformed setting). */
-function publicHostname(request: Request): string | null {
-    try {
-        return new URL(publicOrigin(request)).hostname
-    } catch {
-        return null
-    }
 }
 
 /** A hosted demo (`DEMO_MODE=1`) keeps the snapshots it was deployed with: none saved, none deleted, by anyone. */
@@ -704,6 +692,10 @@ async function inboundCompose(request: Request): Promise<Response> {
         (typeof subject === 'string' && subject.length > COMPOSE_LIMITS.subject) ||
         (typeof text === 'string' && text.length > COMPOSE_LIMITS.body)
     if (oversized) return badRequest('too-large')
+    // A hosted demo's visitors are anyone: bounded, as its snapshots are, until a reset empties the world again.
+    if (isDemoMode && (await countInboundForWorld(db)) >= HOSTED_DEMO_INBOUND_LIMIT) {
+        return Response.json({ error: 'inbound-limit', limit: HOSTED_DEMO_INBOUND_LIMIT }, { status: 409 })
+    }
     const outcome = await intakeInboundEmail(db, auth, {
         to: formatInboundRecipient({ tenantSlug, orgSlug, handler, domain: DEMO_INBOUND_DOMAIN }),
         from,

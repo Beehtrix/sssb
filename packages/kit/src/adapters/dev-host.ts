@@ -1,9 +1,8 @@
-import { simulatedDevServer } from './dev-server'
 import { addressedHost } from './edge-headers'
 import { isSimulated } from './run-mode'
 
 /**
- * The DNS-rebinding guard of a developer's simulated `next dev` (safeinsights/sssb#203).
+ * The DNS-rebinding guard of a simulated server on a developer's machine (safeinsights/sssb#203).
  *
  * A simulated world signs anyone in without a credential (the Simulator's `viewpoint`, the dev sign-in route) and
  * answers its Simulator signed out: a reset, a snapshot's deletion, every caught email, the per-checkout webhook secret.
@@ -20,8 +19,11 @@ import { isSimulated } from './run-mode'
  *   from an address is that address's, not the attacker's.
  *
  * Any other name (a `.local` mDNS name, a tunnel's hostname) is refused with 403 `{ "error": "dev-host" }`, and the
- * server's log says why, once per name. Only a developer's own `next dev` of a simulated world asks
- * (`isSimulatedDevServer`): a hosted demo, CI's e2e build and every real build are served under names of their own.
+ * server's log says why, once per name. Every simulated server asks but a hosted demo (`DEMO_MODE=1`), which is served
+ * under a name of its own ({@link guardsLocalHosts}): a developer's `next dev`, and an e2e build (`E2E_BUILD=1`), which
+ * runs on the developer's machine as well as on CI's and is only ever addressed at `localhost`. A real build has no
+ * simulated world to guard. A client other than a browser writes `Host` as it likes: this stops a page, not a program
+ * on the network that can reach the server by its address.
  */
 export function refuseNonLocalDevHost(request: Request): Response | null {
     const host = addressedHost(request)
@@ -43,16 +45,11 @@ export function isLocalDevHostname(hostname: string | null): boolean {
 }
 
 /**
- * Whether this process is a developer's own simulated `next dev`: `isSimulatedDevServer` (./index.ts) over the same
- * variables, read here for the request proxy (./proxy.ts), which must not load the registry. ./dev-host.test.ts holds
- * the two readings to one.
+ * Whether this server answers only local names: a simulated one that is not a hosted demo. The request proxy
+ * (./proxy.ts) reads it here, since it must not load the registry (./index.ts), whose `isSimulated` and `isDemoMode`
+ * are the same reading of the same variables; ../server-lib/simulator-api.ts asks the registry's.
  */
-export const isSimulatedDevServerForProxy = simulatedDevServer({
-    isSimulated,
-    nodeEnv: process.env.NODE_ENV,
-    isDemoMode: process.env['DEMO_MODE'] === '1',
-    isE2eBuild: process.env['E2E_BUILD'] === '1',
-})
+export const guardsLocalHosts = isSimulated && process.env['DEMO_MODE'] !== '1'
 
 /** The names already logged, so a page that keeps calling logs its name once; bounded, since a page chooses them. */
 const warned = new Set<string>()
