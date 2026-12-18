@@ -1,5 +1,5 @@
 import { createHash, randomUUID } from 'node:crypto'
-import { type Kysely, sql } from 'kysely'
+import type { Kysely } from 'kysely'
 import { teamScheduleEntries } from '../core/jobs'
 import { computeNextRunAt, parseScheduleSpec, type ScheduleSpec } from '../core/schedules'
 import type { DbPort } from '../ports/db'
@@ -387,7 +387,7 @@ const RECONCILE_WINDOW_MS = 1_000
  * tick, its first run at the first slot after that tick. Attributed to the scheduler (`system:scheduler`); no audit
  * row, as for the seed's, since the declaration in code is the record. With no `teamSchedules`, it reads nothing.
  *
- * BOUNDED. One statement finds the missing (team, kind) pairs (none, once every team has its schedules), at most
+ * BOUNDED. One statement per kind finds the missing (team, kind) pairs (none, once every team has them), at most
  * `RECONCILE_MAX` of them, and they are inserted `RECONCILE_CHUNK` to a statement, each under the id derived from its
  * team and kind (`ON CONFLICT DO NOTHING`, so a reconcile racing another inserts each row once; only a pair whose
  * derived id another row took gets a fresh one, which a race can duplicate). `keepGoing` is asked before each insert:
@@ -450,8 +450,9 @@ export async function reconcileTeamSchedules(
 
 /**
  * The (team, kind) pairs of `tenantId` that have no schedule yet, of the kinds `entries` names: at most `limit`, in a
- * fixed order (so two reconciles insert in the same order and cannot deadlock). One statement; none once every team
- * has its schedules.
+ * fixed order (by kind as `entries` lists them, then by team id), so two reconciles insert in the same order and cannot
+ * deadlock. One statement per kind, through the query builder (the database family's fence); none once every team has
+ * its schedules.
  */
 async function missingTeamSchedules(
     trx: Kysely<DB>,
@@ -459,17 +460,31 @@ async function missingTeamSchedules(
     entries: readonly { kind: string }[],
     limit: number,
 ): Promise<{ org_id: string; kind: string }[]> {
-    const result = await sql<{ org_id: string; kind: string }>`
-        SELECT o.id AS org_id, k.kind
-        FROM organizations o
-        CROSS JOIN (VALUES ${sql.join(entries.map((entry) => sql`(${entry.kind}::text)`))}) AS k (kind)
-        WHERE o.tenant_id = ${tenantId}
-          AND NOT EXISTS (
-              SELECT 1 FROM job_schedules s WHERE s.tenant_id = ${tenantId} AND s.org_id = o.id AND s.kind = k.kind
-          )
-        ORDER BY o.id, k.kind
-        LIMIT ${limit}`.execute(trx)
-    return result.rows
+    const missing: { org_id: string; kind: string }[] = []
+    for (const { kind } of entries) {
+        if (missing.length >= limit) break
+        const teams = await trx
+            .selectFrom('organizations as o')
+            .select('o.id')
+            .where('o.tenant_id', '=', tenantId)
+            .where((eb) =>
+                eb.not(
+                    eb.exists(
+                        eb
+                            .selectFrom('job_schedules as s')
+                            .select('s.id')
+                            .where('s.tenant_id', '=', tenantId)
+                            .whereRef('s.org_id', '=', 'o.id')
+                            .where('s.kind', '=', kind),
+                    ),
+                ),
+            )
+            .orderBy('o.id')
+            .limit(limit - missing.length)
+            .execute()
+        for (const team of teams) missing.push({ org_id: team.id, kind })
+    }
+    return missing
 }
 
 /**
