@@ -425,7 +425,7 @@ describe('@sssb/create: the generated workspace', () => {
         // setup-node's pnpm cache included, loads a .pnpmfile), only Node's setup and the check itself.
         const after = steps.slice(scan + 1)
         expect(after.map((s) => s.uses?.replace(/@.*/, '') ?? 'run')).toEqual(['actions/setup-node', 'run'])
-        expect(after[0]?.with).toEqual({ 'node-version-file': '.nvmrc' })
+        expect(after[0]?.with).toEqual({ 'node-version-file': '.nvmrc', 'package-manager-cache': false })
         expect(JSON.stringify(after)).not.toMatch(/\bpnpm\b/)
 
         // The step's own script, run as Actions runs it, against a stand-in npm that packs this repository's
@@ -461,7 +461,12 @@ describe('@sssb/create: the generated workspace', () => {
                 encoding: 'utf8',
                 env: { ...process.env, PATH: `${bin}:${process.env.PATH}`, RUNNER_TEMP: temp, GITHUB_WORKSPACE: root },
             })
-            return { status: result.status, out: result.stdout + result.stderr, npm: readFileSync(npmLog, 'utf8') }
+            return {
+                root,
+                status: result.status,
+                out: result.stdout + result.stderr,
+                npm: readFileSync(npmLog, 'utf8'),
+            }
         }
         const pkg = read(ws, 'package.json')
         const spec = JSON.parse(pkg).devDependencies['@sssb/tools'] as string
@@ -489,6 +494,14 @@ describe('@sssb/create: the generated workspace', () => {
         expect(refused.status).toBe(1)
         expect(refused.out).toMatch(/is not a registry version/)
         expect(refused.npm).toBe('')
+
+        // package.json is read as data: `require` would run a package.json.js, or a package.json directory's index.js.
+        const planted = `require('node:fs').writeFileSync('ran', 'x'); module.exports = ${JSON.stringify(JSON.parse(pkg))}`
+        const js = runStep({ 'package.json.js': planted, '.gitleaks.toml': config })
+        expect(js.status).not.toBe(0)
+        expect(js.out).not.toMatch(/the canary is reported/)
+        expect(js.npm).toBe('')
+        expect(existsSync(path.join(js.root, 'ran'))).toBe(false)
 
         // And without gitleaks, as pack and consume runs it.
         const lines: string[] = []

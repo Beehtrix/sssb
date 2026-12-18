@@ -545,13 +545,16 @@ jobs:
             # command runs in the checkout after the scan (an install, \`pnpm exec\` and setup-node's pnpm cache each run
             # code a pull request can change: a lifecycle script, a .pnpmfile), so nothing can rewrite what the scan read
             # before the check reads it. @sssb/tools is fetched instead, into the runner's temp directory, at the
-            # registry version package.json names, and its command run from there: it loads only Node's own modules.
+            # registry version package.json names (read as data: \`require\` would run a package.json.js), and its
+            # command run from there: it loads only Node's own modules. No package-manager cache either: setup-node turns
+            # one on when package.json names a package manager, and runs it in the checkout.
             - uses: ${c.meta.actions['actions/setup-node']}
               with:
                   node-version-file: .nvmrc
+                  package-manager-cache: false
             - name: gitleaks allowlist check (sssb check-gitleaks)
               run: |
-                  spec=$(node -p "require('./package.json').devDependencies?.['@sssb/tools'] ?? ''")
+                  spec=$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).devDependencies?.['@sssb/tools'] ?? ''")
                   if ! [[ "$spec" =~ ^[~^]?[0-9]+\\.[0-9]+\\.[0-9]+$ ]]; then
                       echo "package.json's @sssb/tools is not a registry version (^x.y.z, ~x.y.z or x.y.z): $spec" >&2
                       exit 1

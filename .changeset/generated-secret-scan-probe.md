@@ -31,9 +31,10 @@ it. The step fetches `@sssb/tools` into the runner's temp directory instead, at 
 - uses: actions/setup-node@<the pin your workspace-checks job uses>
   with:
       node-version-file: .nvmrc
+      package-manager-cache: false
 - name: gitleaks allowlist check (sssb check-gitleaks)
   run: |
-      spec=$(node -p "require('./package.json').devDependencies?.['@sssb/tools'] ?? ''")
+      spec=$(node -p "JSON.parse(require('node:fs').readFileSync('package.json', 'utf8')).devDependencies?.['@sssb/tools'] ?? ''")
       if ! [[ "$spec" =~ ^[~^]?[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
           echo "package.json's @sssb/tools is not a registry version (^x.y.z, ~x.y.z or x.y.z): $spec" >&2
           exit 1
