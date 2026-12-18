@@ -1599,7 +1599,7 @@ its own link back to the app (`homeHref`), for a session pending a second factor
   on. It has run only with Clerk faked; cutover row `auth-dev` lists the live walk and what to note.
 - **To adopt it in an app generated before it existed**, copy the starter's `(account)/` directory, its
   `(protected)/frame-glue-props.tsx` with its test (the `(account)` layout imports it, and the `(protected)` layout uses
-  it too), the `[locale]/layout.tsx` entry of its `authz-exemptions.mjs`, and the two link lines described above. In simulated mode, apply the release's dev sign-in route and picker-glue change first (its release notes, "Scaffold changes to apply by hand"): without it, a person who sets up an app on the page is sent on still signed out at every later sign-in.
+  it too), the `[locale]/layout.tsx` entry of its `authz-exemptions.mjs`, and the two link lines described above. In simulated mode, mount the dev sign-in route and the sign-in picker from SSSB first (`devSignInPOST`, `@sssb/kit/server-lib/simulated-session-handlers`, and `SimulatedSignInPicker`, `@sssb/kit/components/auth/simulated-sign-in`, as the starter does): without it, a person who sets up an app on the page is sent on still signed out at every later sign-in.
   An app with a profile page passes `onSecurity` and the person's `secondFactor` to `ProfileScreen`.
 - **Requiring one** is the deployment's choice, `params.auth.secondFactor` (below), enforced in the auth port from the
   session itself; `hasSecondFactor(user)` (`@sssb/kit/core/second-factor`) says only that a person has one set up, never

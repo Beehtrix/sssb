@@ -548,8 +548,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
     The generated app's team page, `src/app/[locale]/(protected)/org/`, shows them through `OrgScreen` and
     `useTeamActions` (`@sssb/kit/components/team-actions`). An invitation's link lands on `src/app/[locale]/accept-invite/page.tsx`,
     which renders `AcceptInvitationPage` (`@sssb/kit/server-lib/accept-invite-page`), and in simulated mode posts to
-    `src/app/api/auth/accept-invite/route.ts`, which opens with the simulated-mode 404 and calls `acceptInvite`
-    (`@sssb/kit/adapters/fake/auth`): an app that invites mounts both. Who may do what is `Membership`'s and `Org`'s rule:
+    `src/app/api/auth/accept-invite/route.ts`, which mounts `acceptInvitePOST` from
+    `@sssb/kit/server-lib/simulated-session-handlers` (404 outside simulated mode): an app that invites mounts both. Who may do what is `Membership`'s and `Org`'s rule:
     - a team's managers act;
     - an admin acts on anyone and grants any role but `none`, admin included;
     - staff never acts on an admin and never grants admin;
@@ -570,6 +570,14 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
     A team's name lives in its row and in its identity provider's organization, so rename both with `renameTeam`
     (`@sssb/kit/server-lib/team`), never the row alone. Whatever reads a team's name without a session reads the row.
 
+- The session's own routes are the kit's too, one line each, under `src/app/api/auth/`: `org/route.ts` mounts
+  `switchTeamPOST` and `signout/route.ts` `signOutPOST` (`@sssb/kit/server-lib/session-handlers`); in simulated mode
+  `dev-signin/route.ts` mounts `devSignInPOST` and `accept-invite/route.ts` `acceptInvitePOST`
+  (`@sssb/kit/server-lib/simulated-session-handlers`), each 404 outside it. None calls `authorize(...)`: each passes the
+  check by the framework's exemption for its path, whose gate the check reads in the kit's body, so mounted at any other
+  path it fails. Their client halves are the kit's as well: the sign-in page renders `SimulatedSignInPicker` and
+  `SimulatedAccountRefused` (`@sssb/kit/components/auth/simulated-sign-in`) in simulated mode, and the security page
+  `SimulatedSecurityScreen` (`@sssb/kit/components/auth/simulated-security-screen`), which post to those paths.
 - In `appAbilityRules`, grant org-scoped access through the `sameOrg` you are handed, never by a role alone: `sameOrg` is
   false for a person without standing, and a rule that grants because a role is not some other role would grant
   `none` too.
@@ -680,8 +688,9 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   and makes the call once more. Its client is the security page's: `useRealSecondFactorClient()` from
   `@sssb/kit/adapters/real/security-form` in real mode, `simulatedSecondFactorClient()` in simulated mode. Where the
   real client must be loaded with `import()` (a component that also serves simulated mode), render
-  `RealSecondFactorClientBridge` from the same module and keep the client it hands back, as the generated app's
-  `src/app/[locale]/step-up-glue.tsx` does. SSSB's own personal-data helpers ask for one in the last ten minutes wherever the deployment requires a second
+  `RealSecondFactorClientBridge` from the same module and keep the client it hands back, as `useStepUp`
+  (`@sssb/kit/components/auth/step-up`) does: the generated app's glue calls it with `simulated` from the server and
+  the locale, which picks the client and points a person with no authenticator app at `/<locale>/security`. SSSB's own personal-data helpers ask for one in the last ten minutes wherever the deployment requires a second
   factor of the caller: asking for a copy and downloading it, and asking for, approving and resuming an erasure. A
   download is a navigation, which shows no dialog: have its route answer a `?check` request with
   `stepUpForPersonalData(user)` alone and a 204, after the same lookup and `authorize` as the download
@@ -706,8 +715,8 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
 - No hard-coded UI strings: all copy goes through next-intl, accessible names, placeholders, titles and alt text
   included (`sssb/no-jsx-literals`, `sssb/no-literal-a11y-copy`). The app's namespaces live in `messages/en.json` and
   `messages/es.json`; the framework ships its own catalog, and the two are composed wherever messages load, with
-  `composeMessages` from `@sssb/kit/i18n/messages` (the static demo's `src/demo-static/messages.ts`): the app's over the
-  framework's. The composed catalogs stay key- and placeholder-identical.
+  `composeMessages` from `@sssb/kit/i18n/messages` (the static demo's `src/demo-static/messages.ts`, through
+  `staticDemoMessages` from `@sssb/kit/demo-static/mount`): the app's over the framework's. The composed catalogs stay key- and placeholder-identical.
 - To change the framework's copy (the sign-in screen's subtitle, the team switcher's label), put the key in your own
   catalog under its framework namespace, `"auth": { "signInSubtitle": "…" }`, in every locale: your message wins on the
   server, in emails, in a person's copy of their data and in the static demo. An override names a message the
@@ -866,9 +875,10 @@ preset, SSSB's conformance suite or `sssb doctor`; keep the rest by hand.
   under e2e. The cron route (`src/app/api/webhooks/cron/route.ts`) stays behind `withWebhookSecret`: never add a
   bypass for the ticker.
 - The Simulator panel on `pnpm dev` is SSSB's: `src/app/api/simulator/[...path]/route.ts` serves it and the locale
-  layout renders it, both in simulated mode only. Each handler in that route file opens with the simulated-mode 404 and
-  imports SSSB's handler after it; that first line is what exempts the route from `authorize(...)`, and SSSB's handler
-  runs the cross-site guard itself. A simulated-only POST route of your own (a dev sign-in, a Simulator route you add)
+  layout renders it, both in simulated mode only. The route file is one line that mounts SSSB's handlers,
+  `simulatorGET` and `simulatorPOST` from `@sssb/kit/server-lib/simulator-routes`: each opens with the simulated-mode
+  404 and loads the Simulator after it, which is what exempts the route from `authorize(...)`, and SSSB's handler runs
+  the cross-site guard itself. A simulated-only POST route of your own (a dev sign-in, a Simulator route you add)
   returns `withPortErrors(request, …)` right after that first line, so the guard refuses what a page on another site
   sends to a developer's machine without a preflight. The check asks this of every mutation under
   `src/app/api/simulator/` but the catch-all's, whose guard is in SSSB's handler. A simulated-only stand-in for
