@@ -17858,8 +17858,13 @@ account it should have kept.
 
 - **The configured port filters the slugs, once, for every caller** (`boundSlugs` in
   `packages/kit/src/adapters/configured-auth.ts`): a slug stays only when the tenant's row for it is bound to the
-  provider organization holding the slug, which is the binding check `listMembers` and team management already make. One
-  row read per call, then the provider once per bound slug, one after another.
+  provider organization holding the slug, which is the binding check `listMembers` and team management already make.
+- **Only the person's own teams are checked.** `memberOrgs` and `deleteAccount` first ask the provider which of the
+  tenant's teams the account belongs to (the one `orgsOf` call they always made), then read those teams' rows and ask the
+  provider for each bound one's organization. The first version checked every team of the tenant, one provider call each,
+  before step 3's first deadline check; review found that a tenant of a few hundred teams would run the erasure past its
+  window on every retry. `removeFromOrgs` is handed that short list, and `revokeInvites` one team per call (a row read,
+  and a provider lookup Clerk's adapter remembers for 10 s).
     - In the port, not the personal-data service: the binding is the port's knowledge, and a later caller of these methods
       gets it without knowing.
     - An org left out of `deleteAccount`'s list counts as outside the tenant, so a membership there keeps the account.
@@ -17867,6 +17872,18 @@ account it should have kept.
     - The same list goes to `clearAppData`, so the remembered team is cleared only when it names a bound team of the
       tenant. A slug the tenant holds unbound may be another app's or another tenant's team on a shared instance, whose
       value is not this erasure's to clear.
+- **A team of the tenant that is not bound yet is skipped too, with a line in the server's log.** The filter cannot tell
+  the tenant's own team awaiting an operator's binding (cutover row `auth-org-binding`) from another tenant's twin, or
+  another product's organization on a shared instance that took the slug. So an erasure run before the binding leaves
+  the person's membership and invitations there, and under `delete` keeps the account. The log line names the tenant and
+  the team, never the person, so an operator can check that team's members before binding it.
+    - Rejected: acting on an unbound row's slug when no other row is bound to the provider organization holding it. It
+      would remove the person from, and revoke their invitations in, an organization nobody has shown is the tenant's,
+      and `deleteAccount` would read another product's membership as the tenant's and delete an account that product's
+      people hold.
+- **Left as it is:** Clerk's adapter checks the binding against an organization id it remembers for 10 s, then acts on
+  the slug looked up afresh. Acting on another tenant's team would need that slug's organization deleted, recreated and
+  rebound within those seconds, and nothing an operator controls brings that about.
 - **`revokeInvites` takes the tenant**, as an optional third argument (the others already take it), and the erasure
   passes it. Without it, under a multi tenancy, a slug two tenants hold is skipped, as #802's calls are.
 - **Under a fixed org source nothing changes:** those methods act on no provider organization already.

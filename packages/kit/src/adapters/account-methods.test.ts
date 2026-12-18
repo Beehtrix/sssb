@@ -848,7 +848,8 @@ describe('accountMethods', () => {
             orgId: async (slug: string) => `org_${slug}`,
             accounts: provider,
         }
-        // `depot` bound to the provider organization holding its slug; `annex` unbound, so the port leaves it out
+        // `depot` bound to the provider organization holding its slug; `annex` unbound. The account belongs to neither,
+        // so neither is a membership to check, and the remembered team is cleared over both, as before
         // (safeinsights/sssb#839).
         const rows = [
             { id: 'row-depot', tenantId: 'tenant-harbor', slug: 'depot', providerOrgId: 'org_depot' },
@@ -863,7 +864,7 @@ describe('accountMethods', () => {
         )
         expect((await auth.findAccount('harbor', { id: 'u1' }))?.id).toBe('u1')
         expect(await auth.deleteAccount('harbor', 'u1', ['depot', 'annex'])).toBe('kept')
-        expect(provider.calls).toEqual(['clearAppData:depot'])
+        expect(provider.calls).toEqual(['clearAppData:depot,annex'])
     })
 
     it('refuses an empty address, rather than matching every account with none', async () => {

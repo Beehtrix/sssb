@@ -379,6 +379,18 @@ describe("a personal-data request's provider operations act only on the tenant's
         expect(await auth.memberOrgs('harbor', 'user_a', ['depot', 'annex'])).toEqual(['depot'])
     })
 
+    it("asks the provider about the account's own teams only, and logs a team it leaves", async () => {
+        const { auth, base, source } = withAccountOps(MULTI)
+        vi.mocked(base.memberOrgs).mockResolvedValue(['depot'])
+        const warned = vi.spyOn(console, 'warn').mockImplementation(() => {})
+        expect(await auth.memberOrgs('lakeside', 'user_a', ['depot', 'wharf'])).toEqual([])
+        // `wharf` is bound, but the account is not in it: no provider lookup. `depot` is unbound: none either.
+        expect(source.orgId).not.toHaveBeenCalled()
+        expect(warned).toHaveBeenCalledWith(expect.stringMatching(/tenant lakeside .* team depot/))
+        expect(String(warned.mock.calls[0]?.[0])).not.toContain('user_a')
+        warned.mockRestore()
+    })
+
     it("under a single tenancy, acts only on the configured tenant's bound orgs", async () => {
         const { auth, source } = withAccountOps(SINGLE)
         vi.mocked(source.accounts.revokeInvites).mockImplementation(
