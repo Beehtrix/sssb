@@ -7,6 +7,7 @@ import {
     Group,
     localStorageColorSchemeManager,
     type MantineProviderProps,
+    type MantineThemeOverride,
     Stack,
     Text,
 } from '@mantine/core'
@@ -212,6 +213,19 @@ export interface DemoShellProps {
      * the app's own `cssVariablesResolver`, as its locale layout passes one, a `colorSchemeManager`, a style nonce.
      */
     themeProvider?: Omit<MantineProviderProps, 'theme' | 'children'> | undefined
+    /**
+     * The app's own theme override where it holds functions or class maps (a `variantColorResolver`, a component's `vars`
+     * function, `classNames` from a CSS module), which the identity seam's `themeOverride`, plain data, cannot carry:
+     * `getTenantTheme(tenant, { override })` merges it over the seam's before the text colours are derived. Pass one
+     * object for the app's life (a module-level constant): a new one on every render builds the theme again.
+     */
+    themeOverride?: MantineThemeOverride | undefined
+    /**
+     * The app's own overlays (a toast region, a floating help button), rendered once at the shell's root inside its
+     * theme provider, on every screen, signed out included. Keep them below the Simulator's layer (the guide's UI topic
+     * names the z-index bands).
+     */
+    overlays?: ReactNode
 }
 
 /**
@@ -265,6 +279,8 @@ export function DemoShell({
     coachmark,
     mailFrom,
     themeProvider,
+    themeOverride,
+    overlays,
 }: DemoShellProps) {
     const t = useTranslations('shell')
     const tRequests = useTranslations('personalDataRequests')
@@ -285,7 +301,7 @@ export function DemoShell({
     // server's `auth.getCurrentUser()` answers null for it): switching to a person of another tenant re-themes the page
     // and the Simulator alike (safeinsights/sssb#105).
     const themeTenant = pending ? undefined : person?.tenantSlug
-    const theme = useMemo(() => getTenantTheme(themeTenant), [themeTenant])
+    const theme = useMemo(() => getTenantTheme(themeTenant, { override: themeOverride }), [themeTenant, themeOverride])
     // One color scheme manager for this shell's life: Mantine's default is a new one on every render of the provider,
     // which the shell renders with every change to the world, so it would drop and add its storage listener each time;
     // and one per shell, since a manager holds one listener.
@@ -983,6 +999,7 @@ export function DemoShell({
                 />
                 {tours.overlay}
             </div>
+            {overlays}
         </ThemeProvider>
     )
 }
