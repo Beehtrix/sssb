@@ -203,8 +203,9 @@ interface SnapshotMeta {
 
 /**
  * The most snapshots a world keeps. Each one copies every live directory (the database and the store included), so a
- * simulated server that anyone can reach (a hosted demo, a dev server on a shared network) must not let a caller fill
- * its disk by saving under new names (safeinsights/sssb#203). Overwriting a saved name is always allowed.
+ * simulated server must not let a caller fill its disk by saving under new names: a dev server anyone on its network
+ * reaches by its address, say (a hosted demo saves none at all: safeinsights/sssb#203). Overwriting a saved name is
+ * always allowed.
  */
 export const MAX_SNAPSHOTS = 20
 

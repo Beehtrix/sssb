@@ -16979,8 +16979,8 @@ can grow. Decided overnight without the maintainer, as the batch's brief allows.
 
 - **The DNS-rebinding guard sits in `withAuthProxy`, not only in the Simulator's host.** A rebound page could also sign
   in through the dev sign-in route and read the showcase's own `webhook-secret`, `service-token` and `actors/*` routes,
-  and once signed in use every page and route as anyone. The proxy sees every page and `/api` route (the guide already
-  requires its matcher to), so one check covers them, an adopter's own simulated-only routes included. The host
+  and once signed in use every page and route as anyone. The proxy sees every `/api` route and every page without a dot in its path
+  (the guide already requires its matcher to), so one check covers them, an adopter's own simulated-only routes included. The host
   (`simulatorApi`) asks too, so the Simulator stays guarded if an app's matcher misses it; nothing checks the matcher
   yet (safeinsights/sssb#831). A spec in the showcase's e2e suite proves the wiring through Next.
     - It asks on every simulated server but a demo build (`guardsLocalHosts`: a developer's `next dev`, and an e2e
@@ -17029,5 +17029,5 @@ can grow. Decided overnight without the maintainer, as the batch's brief allows.
   `simulator-api.test.ts` (the issue's second comment): a later edit to the host's routes that served one without the
   route's own gates fails there.
 - **Reviews:** two Opus code rounds and one independent Fable security review. Round 1 and Fable agreed on the
-  guard's reach (then `next dev` only), the Origin check's weakness and the inbound write; round 2 found only lows in
-  round 1's fixes, which are fixed or recorded above.
+  guard's reach (then `next dev` only), the Origin check's weakness and the inbound write; round 2 found only lows, three
+  in round 1's fixes and one in the original work (`service-token`), which are fixed or recorded above.

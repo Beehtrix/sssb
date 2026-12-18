@@ -283,9 +283,10 @@ export async function simulatorApi(request: Request, context: SimulatorRouteCont
 /**
  * A POST whose `Origin` is not the origin the call was addressed to: 403 `cross-origin`. Asked only where the host guard
  * is (every simulated server but a hosted demo), since there `Host` is what the browser addressed, with no proxy in
- * front to rewrite it (`addressedOrigin`, @sssb/kit/adapters/edge-headers): the origin must name its host and port. `Origin: null` (a sandboxed frame, a `data:` page) names no origin, and is refused too. A call with
- * no `Origin` (curl, a test's request) passes: the cross-site guard has already asked a browser what it can. This
- * holds where `Sec-Fetch-Site` is not sent: plain HTTP to a dev server by its network address, an older browser.
+ * front to rewrite it (`addressedOrigin`, @sssb/kit/adapters/edge-headers): the origin must name its host and port.
+ * `Origin: null` (a sandboxed frame, a `data:` page) names no origin, and is refused too. A call with no `Origin`
+ * (curl, a test's request) passes: the cross-site guard has already asked a browser what it can. This holds where
+ * `Sec-Fetch-Site` is not sent: plain HTTP to a dev server by its network address, an older browser.
  */
 function refuseForeignOrigin(request: Request): Response | null {
     const origin = request.headers.get('origin')

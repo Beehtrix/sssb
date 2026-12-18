@@ -10,11 +10,11 @@ import { isSimulated } from './run-mode'
  * that, but not a page whose own hostname a DNS server it controls points at the developer's machine (`evil.example`
  * answered first with the attacker's address, then with `127.0.0.1`): to the browser that page and its requests are
  * one origin, so `Sec-Fetch-Site` says `same-origin`, a JSON POST needs no preflight, and the page reads every answer.
- * What such a request cannot change is the `Host` it carries: the attacker's own name. So a simulated dev server
- * answers only a request addressed to a name that cannot be rebound:
+ * What such a request cannot change is the `Host` it carries: the attacker's own name. So a guarded server
+ * ({@link guardsLocalHosts}) answers only a request addressed to a name that cannot be rebound:
  *
- * - `localhost`, or a name under it (`<name>.app.localhost`, as SSSB's guide serves dev and e2e hosts): browsers
- *   resolve these to the loopback address themselves, never through DNS;
+ * - `localhost`, or a name under it (`<name>.app.localhost`, as SSSB's guide serves dev and e2e hosts): RFC 6761
+ *   reserves them for the loopback address, and Chromium and Firefox resolve them there without asking DNS;
  * - an IP address (`127.0.0.1`, `[::1]`, the machine's LAN address for a phone on the same network): a page served
  *   from an address is that address's, not the attacker's.
  *
@@ -60,7 +60,7 @@ function warnOnce(host: string | null): void {
     if (warned.has(key) || warned.size >= MAX_WARNED) return
     warned.add(key)
     console.warn(
-        `SSSB dev server: refused a request addressed to ${JSON.stringify(key)}. A simulated dev server answers only ` +
+        `SSSB: refused a request addressed to ${JSON.stringify(key)}. A simulated server other than a hosted demo answers only ` +
             'localhost, a name under it (<name>.localhost) and IP addresses, so a page on a rebound DNS name cannot ' +
             'drive its world (safeinsights/sssb#203).',
     )
