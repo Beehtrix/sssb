@@ -157,7 +157,13 @@ ends as the signal asked.
   after the scan), which fails a `.gitleaks.toml` holding anything but `[extend]` and entries scoped to
   one value and one rule, fails a `.gitleaksignore`, and proves each entry with gitleaks: the value is skipped and a
   near-miss of it is reported. Each entry's value and rule needs a case in `.gitleaks-probe.json` (the generated
-  `.gitleaks.toml`'s comment shows one); a workspace with no entries needs no file.
+  `.gitleaks.toml`'s comment shows one); a workspace with no entries needs no file. The scan reads every changed line,
+  a file `.gitattributes` marks `-diff` or `binary` included (`--text`), and what a merge commit changed beyond git's
+  own merge of its parents (`--diff-merges=remerge`). It does not read the paths gitleaks' default rules skip, among
+  them `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `poetry.lock`, `node_modules/`, and `.pdf`, `.svg`,
+  `.png` and font files (gitleaks 8.30.1; SSSB's allowlist shape cannot turn that list off). The range script and the
+  workflow run as the pull request writes them, so review a change under `.github/` as you would the workflow itself:
+  `CODEOWNERS` is the place to require it.
 - **The owner files**, from `--repo` and `--owner`: `CODEOWNERS`, `SECURITY.md` (your own short policy, which
   points at SSSB only for a root cause in a shape SSSB gave the app), `CODE_OF_CONDUCT.md`, and under
   `.github/ISSUE_TEMPLATE/` a two-field bug form and a `config.yml` linking the security advisory form.

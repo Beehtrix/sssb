@@ -18071,3 +18071,36 @@ conformance suite's RLS proof check at a fixed 30 s.
   app's own file. The RLS proof check's own timeout is 60 s, up from 30.
 - **The tick test wakes the simulated database in `beforeAll`**, so the tick's wake is warm and its deadline is the
   tick's own; the unreachable-database test keeps its own rejecting `ready`.
+
+## The secret scan reads files marked `-diff` and a merge commit's own changes (2026-12-18, `fix/secret-scan-blind-spots`)
+
+safeinsights/sssb#902, from the security review of #827's branch: the `secret-scan` job (SSSB's and every generated
+workspace's) could pass a real secret with "no leaks found" and no change to `.gitleaks.toml`. Each blind spot was
+reproduced with gitleaks 8.30.1 in a scratch repository.
+
+- **`-diff` and `binary` attributes, and merge commits: closed in the scan itself.** gitleaks reads
+  `git log -p -U0 <log-opts>`, which shows a file `.gitattributes` marks `-diff` as "Binary files differ" and shows no
+  diff for a merge commit. Both steps now pass `--log-opts="--text --no-textconv --no-ext-diff --diff-merges=remerge
+${range:?}"`. `--text` shows every file's lines. `--no-textconv` and `--no-ext-diff` keep a diff driver from standing
+  in for them, though a pull request cannot configure one (the drivers live in `.git/config`). `remerge` shows what a
+  merge changed beyond git's own merge of its parents: the secret added while resolving it, and nothing the parents
+  already brought. Rejected: `-m` (each merge diffed against every parent, so main's changes were read again, twice
+  each); `--diff-merges=first-parent` (everything main brought in, read again); `--cc` (missed the planted secret); a
+  second `gitleaks dir` pass over the tree (it reads only what survives to the last commit, so a secret added in a merge
+  and removed later passes, and it scans untracked files such as the downloaded binary). SSSB's whole history passes
+  with the new options (about 19 s, 34 MB read). `tests/tooling/secret-scan-range.test.ts` runs the workflow's own line
+  over a repository with both, against real gitleaks where the pinned version is on the PATH, and the line without the
+  options, which finds neither. `remerge` needs git 2.36, which hosted runners have; an older git fails the step.
+- **The default path allowlist: written down as a limit, not closed.** `useDefault = true` brings gitleaks' own
+  allowlist of paths, which the shape `sssb check-gitleaks` holds the config to cannot remove. In the history scan,
+  measured: `pnpm-lock.yaml`, `package-lock.json`, `yarn.lock`, `go.sum`, `poetry.lock`, `node_modules/`, `.pdf`,
+  `.svg`, `.png` and `.woff2` files go unread, while `.env`, `dist/`, `vendor/`, `*.min.js`, `.jar` and the Cargo,
+  Gemfile and composer lockfiles are read. Turning it off means a config that does not extend the defaults, which is
+  every rule copied and kept in step by hand. pnpm and npm write no registry credentials into their lockfiles, so the
+  case that matters most (a token in a tarball URL) needs a hand-edited lockfile. `docs/adopting-reference.md` lists the
+  paths.
+- **The range script stays a file.** `.github/scripts/secret-scan-range.sh` can be changed by a pull request, but so can
+  the workflow that runs it: a `pull_request` run takes both from the pull request's head. Inlining it in the workflow
+  moves the same edit one file over and closes nothing, and a hash check in `sssb check-gitleaks` would be defeated by
+  editing the step that runs the check. What guards both is review of `.github/`, which `CODEOWNERS` can require; the
+  adopter reference says so.
