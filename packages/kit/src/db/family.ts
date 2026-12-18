@@ -3,7 +3,7 @@ import type { KeysetPosition } from '../core/keyset'
 import type { DbIsolation } from '../ports/db'
 import { jsonb } from './jsonb'
 import type { DB } from './schema'
-import { runWithTenant } from './with-tenant'
+import { runWithTenant, transactionKeepingWorkError } from './with-tenant'
 
 /**
  * The database family (ADR-0015, second addendum, point 3): what is specific to one database engine, gathered behind
@@ -78,6 +78,26 @@ export interface DbFamily {
      * any other it reads by value.
      */
     idKeyedTables(trx: Transaction<DB>, tables: readonly string[]): Promise<Set<string>>
+    /**
+     * Deletes at most `limit` of the tenant's audit rows older than `cutoff`, the oldest first, and returns how many it
+     * deleted in each org (safeinsights/sssb#982): in Postgres the `SECURITY DEFINER` function
+     * `sssb_purge_audit_events` (migration 0037), which only its owner may execute. So `db` is the raw handle, the
+     * owner's connection, never a `withTenant` one: the transaction names the tenant without switching to `app_user`,
+     * who may not call it. `then` runs in the same transaction after the delete, with the counts, so the purge's own
+     * audit rows commit with it or not at all.
+     */
+    purgeAuditEvents(
+        db: Kysely<DB>,
+        tenantId: string,
+        batch: AuditPurgeBatch,
+        then: (trx: Transaction<DB>, deletedByOrg: ReadonlyMap<string, number>) => Promise<void>,
+    ): Promise<ReadonlyMap<string, number>>
+}
+
+/** One call of the audit purge: rows written before `cutoff`, at most `limit` of them (1 to 10,000). */
+export interface AuditPurgeBatch {
+    readonly cutoff: Date
+    readonly limit: number
 }
 
 /** What every person eraser takes: the person, and the two replacements it writes (each `erased:<uuid>`). */
@@ -145,6 +165,35 @@ const postgresFamily: DbFamily = {
         `.execute(trx)
         return new Set(rows.map((row) => row.name))
     },
+    purgeAuditEvents: (db, tenantId, { cutoff, limit }, then) =>
+        transactionKeepingWorkError(db, async (trx) => {
+            // The tenant alone, transaction-locally, as `runWithTenant` sets it but with no role: the function's
+            // EXECUTE is its owner's, and `app_user` holds none. Every value is a bound parameter.
+            await sql`SELECT set_config('app.current_tenant', ${tenantId}, true)`.execute(trx)
+            const { rows } = await sql<{ counts: unknown }>`
+                SELECT public.sssb_purge_audit_events(${cutoff.toISOString()}::timestamptz, ${limit}::integer) AS counts
+            `.execute(trx)
+            const deleted = deletedByOrgOf(rows[0]?.counts)
+            await then(trx, deleted)
+            return deleted
+        }),
+}
+
+/** The purge's counts by org, as the function returns them: a JSON object of org ids to counts (the Data API's text too). */
+function deletedByOrgOf(raw: unknown): ReadonlyMap<string, number> {
+    const value: unknown = typeof raw === 'string' ? JSON.parse(raw) : raw
+    const counts = new Map<string, number>()
+    if (typeof value !== 'object' || value === null || Array.isArray(value)) {
+        throw new Error('SSSB db: sssb_purge_audit_events returned no object of counts')
+    }
+    for (const [orgId, count] of Object.entries(value)) {
+        const n = typeof count === 'string' ? Number(count) : count
+        if (typeof n !== 'number' || !Number.isInteger(n) || n < 0) {
+            throw new Error(`SSSB db: sssb_purge_audit_events returned a count that is not one for an org`)
+        }
+        if (n > 0) counts.set(orgId, n)
+    }
+    return counts
 }
 
 /**

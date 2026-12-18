@@ -53,6 +53,7 @@ export const FRAMEWORK_AUDIT_GROUPS = {
         'org.binding-refused',
         'org.time-zone-set',
         'org.renamed',
+        'audit.purged',
     ],
     jobs: ['job.submitted', 'schedule.fired', 'schedule.disabled'],
     integrations: [

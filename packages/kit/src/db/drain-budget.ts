@@ -244,6 +244,23 @@ export const PERSONAL_DATA_EXPORT_MIN_START_MS = PERSONAL_DATA_EXPORT_DEADLINE_M
 export const SECOND_FACTOR_SWEEP_WINDOW_MS = 24_000
 
 /**
+ * How long after the tick's start the audit purge (safeinsights/sssb#982, ./audit-retention.ts) may start a tenant's
+ * batch: 25 seconds, after everything else, the second-factor sweep included, on what they leave. A batch is one
+ * transaction: one bounded DELETE (`AUDIT_RETENTION_BATCH` rows at most, found by an index) and an audit row per org it
+ * purged, so the one started last is expected to end well inside the server's 30 seconds. What a tick leaves, the next
+ * purges: the rows stay old enough.
+ */
+export const AUDIT_RETENTION_WINDOW_MS = 25_000
+
+/**
+ * The most audit rows one batch deletes in one tenant (`sssb_purge_audit_events`'s limit, migration 0037, which takes
+ * at most 10,000): one tenant's turn in a tick. At one tick every five minutes that is 288,000 rows a day per tenant,
+ * far above what a team writes, so a trail falls behind its period only on the first ticks after the setting is turned
+ * on over years of rows, which then take days rather than one long statement.
+ */
+export const AUDIT_RETENTION_BATCH = 1_000
+
+/**
  * The share of a bounded drain's window, from the moment it starts to its deadline, in which it may list tenants: half.
  * Listing every tenant before running any row (one `withTenant` each, even a tenant with nothing due) could otherwise
  * spend the whole window once there are enough tenants, and the drain would start nothing, every tick. The other half

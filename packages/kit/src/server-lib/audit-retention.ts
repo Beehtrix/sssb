@@ -1,0 +1,155 @@
+import { recordLine } from '../core/log-terms'
+import { recordAuditEventIn } from '../db/audit'
+import {
+    AUDIT_RETENTION_BATCH,
+    beforeDeadline,
+    type DrainBudget,
+    type DrainStop,
+    resolveDrainBudget,
+    shuffled,
+} from '../db/drain-budget'
+import { family } from '../db/family'
+import { DatabaseUnavailableError } from '../ports/errors'
+import type { DbPort } from '../ports/db'
+
+/**
+ * AUDIT RETENTION (safeinsights/sssb#982): the scheduled tick deletes the audit rows older than the deployment's period
+ * (`AUDIT_RETENTION_DAYS`, ../adapters/audit-retention.ts), last of its work, on what the rest leaves
+ * (`AUDIT_RETENTION_WINDOW_MS`, ../db/drain-budget.ts). With no period set it does nothing at all.
+ *
+ * Each tenant's turn is one transaction over the raw handle, the database owner the server connects as: the family's
+ * `purgeAuditEvents` names the tenant, calls `sssb_purge_audit_events` (migration 0037), which deletes at most
+ * `AUDIT_RETENTION_BATCH` of the tenant's oldest rows past the cut-off, and records, in the same transaction, one
+ * `audit.purged` row in each org it purged, by `system:audit-retention`, saying how many and the period. `app_user`
+ * cannot call the function, so no request transaction can purge anything: this is the only caller.
+ *
+ * The tenants go in a fresh random order each tick, one batch each, until the window closes or `maxItems` tenants had
+ * their turn, so a tenant with years of rows costs the others one batch per tick. A tenant whose batch fails is skipped
+ * with a warning, and the rest go on; a database that is unavailable stops the run (a warning too, never the tick's
+ * failure: the tick's other work is done by then), since every tenant would fail the same way. What a tick leaves stays old enough, and a later tick takes it.
+ *
+ * A run that deleted anything says so in one line of the server's log, whose terms `@sssb/kit/core/log-terms` exports
+ * (`auditPurged`), so a deployment can count what its purges delete without depending on the wording.
+ */
+
+/** Who the purge's audit rows name as the actor. */
+export const AUDIT_RETENTION_ACTOR = 'system:audit-retention'
+
+/** What one tick's purge did. */
+export interface AuditRetentionResult {
+    /** The deployment's period, in days. */
+    retentionDays: number
+    /** Audit rows deleted in this tick, every tenant's together. */
+    deleted: number
+    /** Tenants that had their batch (whether or not it deleted anything). */
+    tenantsRead: number
+    /** Tenants whose batch deleted at least one row. */
+    tenantsPurged: number
+    /** Tenants whose batch failed (a warning each); their rows wait for a later tick. */
+    tenantsFailed: number
+    /**
+     * Whether rows past the period may remain: a tenant's batch was full, a batch failed, or the run stopped before every
+     * tenant had its turn. A later tick goes on.
+     */
+    more: boolean
+    /** What stopped the run before every tenant had its turn, or null when each did. */
+    stoppedBy: DrainStop | null
+}
+
+export interface AuditRetentionOptions {
+    /** The period in days (`auditRetentionDays()`), or null to keep the trail forever: then nothing runs. */
+    retentionDays: number | null
+    /** "Now", on the clock the audit rows were written by: the world clock in a simulated world, else the real one. */
+    now: Date
+    /** The run's bound: `maxItems` tenants, and the instant after which no batch starts. */
+    budget?: DrainBudget
+    /** The most rows a batch deletes, 1 to 10,000; `AUDIT_RETENTION_BATCH` unless a test passes its own. */
+    batch?: number
+}
+
+/** Runs the purge, or returns null when the deployment keeps its trail forever. */
+export async function runAuditRetention(
+    db: DbPort,
+    { retentionDays, now, budget: given, batch = AUDIT_RETENTION_BATCH }: AuditRetentionOptions,
+): Promise<AuditRetentionResult | null> {
+    if (retentionDays === null) return null
+    if (!Number.isInteger(retentionDays) || retentionDays < 1) {
+        throw new RangeError(`the audit retention period must be a whole number of days (got ${retentionDays})`)
+    }
+    const budget = resolveDrainBudget(given)
+    const cutoff = new Date(now.getTime() - retentionDays * 24 * 60 * 60 * 1000)
+    const result: AuditRetentionResult = {
+        retentionDays,
+        deleted: 0,
+        tenantsRead: 0,
+        tenantsPurged: 0,
+        tenantsFailed: 0,
+        more: false,
+        stoppedBy: null,
+    }
+    if (!beforeDeadline(budget)) {
+        result.stoppedBy = 'time'
+        result.more = true
+        return result
+    }
+    const raw = db.getDb()
+    const tenants = await raw.selectFrom('tenants').select('id').execute()
+    for (const tenant of shuffled(tenants, budget, (row) => row.id)) {
+        if (result.tenantsRead >= budget.maxItems) {
+            result.stoppedBy = 'items'
+            break
+        }
+        if (!beforeDeadline(budget)) {
+            result.stoppedBy = 'time'
+            break
+        }
+        result.tenantsRead += 1
+        try {
+            const deletedByOrg = await family.purgeAuditEvents(
+                raw,
+                tenant.id,
+                { cutoff, limit: batch },
+                async (trx, byOrg) => {
+                    for (const [orgId, deleted] of byOrg) {
+                        await recordAuditEventIn(db, trx, {
+                            orgId,
+                            actorUserId: AUDIT_RETENTION_ACTOR,
+                            action: 'audit.purged',
+                            subjectType: 'AuditEvent',
+                            subjectId: null,
+                            detail: { deleted, retentionDays },
+                        })
+                    }
+                },
+            )
+            let deleted = 0
+            for (const count of deletedByOrg.values()) deleted += count
+            result.deleted += deleted
+            if (deleted > 0) result.tenantsPurged += 1
+            if (deleted >= batch) result.more = true
+        } catch (error) {
+            result.tenantsFailed += 1
+            result.more = true
+            console.warn(
+                `SSSB audit retention: a tenant's purge failed and waits for a later tick: ${
+                    error instanceof Error ? error.message : String(error)
+                }`,
+            )
+            // The database is one for every tenant: the rest would fail the same way. The tick's other work is done, so
+            // this stops the purge alone, and the tick still answers for what it did.
+            if (error instanceof DatabaseUnavailableError) break
+        }
+    }
+    if (result.stoppedBy !== null) result.more = true
+    if (result.deleted > 0) {
+        console.info(
+            recordLine('auditPurged', {
+                deleted: result.deleted,
+                tenants: result.tenantsPurged,
+                retentionDays,
+                more: result.more,
+            }),
+        )
+    }
+    return result
+}
