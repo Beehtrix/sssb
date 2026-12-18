@@ -17,7 +17,7 @@ of each named kind (a team created later included), and the seeder does the same
 `job-schedules` check fails an app kind that only the seed schedules, and a `teamSchedules` entry that is not an app
 kind or whose schedule SSSB does not take. The `/sssb:new-job` command says which to use.
 
-**To adopt.** The check fails only a kind the seed schedules and `teamSchedules` does not name. If it fails, for a kind
+**To adopt.** Of your app kinds, the check fails only one the seed schedules and `teamSchedules` does not name. If it fails, for a kind
 every team runs, add to `src/app-config/jobs.ts`:
 
 ```ts

@@ -51,10 +51,11 @@ Read this before writing tests, running the app in development, ticking schedule
   `src/app/api/simulator/`, where the 404 also exempts it from `authorize(...)`. A simulated build can be hosted, which
   is why the cross-site rule stays.
 - A simulated world signs anyone in without a credential, so SSSB bounds who can drive it. On every simulated server
-  but a hosted demo (your `next dev`, an e2e build), `withAuthProxy` answers 403 `dev-host` to every page and route
-  addressed to a name other than `localhost`, a name under it (`<name>.app.localhost`) or an IP address, since a page
-  on a DNS name its owner points at your machine is same-origin to the browser and no other guard stops it: reach the
-  server by one of those, never by a `.local` name or a tunnel's. A world keeps at most 20 snapshots (a save under a
+  without `DEMO_MODE=1` (your `next dev`, an e2e build, a simulated build you host under any other name),
+  `withAuthProxy` answers 403 `dev-host` to every page and route addressed to a name other than `localhost`, a name
+  under it (`<name>.app.localhost`) or an IP address, since a page on a DNS name its owner points at your machine is
+  same-origin to the browser and no other guard stops it: reach the server by one of those, never by a `.local` name or
+  a tunnel's, and set `DEMO_MODE=1` on a simulated build you host. A world keeps at most 20 snapshots (a save under a
   new name past that is 409). A hosted demo (`DEMO_MODE=1`), which anyone who reaches it drives, saves and deletes no
   snapshot and takes at most 200 inbound messages from the Simulator; it still resets, restores and loads presets. Its
   world also has a size bound, `DEMO_WORLD_MAX_BYTES` of disk (512 MiB by default; set it below the host's free disk)

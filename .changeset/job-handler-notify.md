@@ -21,7 +21,7 @@ notifies.
 **To adopt.** In a handler that notifies, call `await ctx.notify?.member({ members, tenantId: ctx.tenantId, orgId,
 recipientUserId, kind, payload })` (or `.admins`, without `recipientUserId`), with `members` from
 `ctx.auth.listMembers(orgSlug)`. `ctx.orgId` is `string | null` (a job with no team), so narrow it first:
-`if (!ctx.orgId) return`, then pass `orgId: ctx.orgId`. Under the
+`if (ctx.orgId === null) return {}`, then pass `orgId: ctx.orgId`. Under the
 `codebuild` jobs runner your build harness builds the handler's context: set `notify` there, over `makeNotifyDeps()`
 (`@sssb/kit/server-lib/notify-deps`) with `notifyMember` and `notifyAdmins`, or the handler tells nobody.
 
