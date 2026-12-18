@@ -17527,6 +17527,7 @@ cannot do: the `chromium` and `destructive` projects still ran one after the oth
     230 s, from the original note) was not re-measured at low load: the machine did not drop below a load of 200 again
     during the session. The tests that failed or flaked under load (`simulator-snapshots`' presets, `simulator-webhooks`,
     the tours) failed the same way on the serial `next dev` run, so they are load-sensitive tests, not a world crossing.
+
 ## The people directory's rule on a server-only seam (2026-12-18, `fix/people-directory-server-rule`)
 
 safeinsights/sssb#558: under a fixed org source, admins a deployment configures were recorded in the people directory
