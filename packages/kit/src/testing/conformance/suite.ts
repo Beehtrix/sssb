@@ -64,6 +64,13 @@ export interface ConformanceOptions {
     appDir: string
     /** Checks this app leaves out, each with the reason: `{ '<check id>': '<why>' }`. */
     optOut?: Readonly<Record<string, string>>
+    /**
+     * The least time, in milliseconds, given to each test of a check that sets its own timeout (`rls-pglite`, `migration-order`,
+     * `app-roles`, `personal-data`, `demo-presets`); every other check keeps your Vitest
+     * `testTimeout`, which you raise in your Vitest config. Raise this where those time out on a slow or loaded machine,
+     * rather than opting a check out: `timeoutMs: 180_000`.
+     */
+    timeoutMs?: number
 }
 
 /** The nearest directory at or above `file` that holds a package.json, or null. */
@@ -103,9 +110,13 @@ export function appDirMismatch(appDir: string, testPath: string): string | null 
 
 /** Registers the conformance suite in the calling test file. Call it once, at the file's top level. */
 export function conformanceSuite(options: ConformanceOptions): void {
-    // Only the two published options are read: anything else an app passes is ignored, so nothing it writes can turn
+    // Only the published options are read: anything else an app passes is ignored, so nothing it writes can turn
     // the appDir check below off.
-    registerConformanceSuite({ appDir: options.appDir, ...(options.optOut ? { optOut: options.optOut } : {}) })
+    registerConformanceSuite({
+        appDir: options.appDir,
+        ...(options.optOut ? { optOut: options.optOut } : {}),
+        ...(options.timeoutMs === undefined ? {} : { timeoutMs: options.timeoutMs }),
+    })
 }
 
 /**
@@ -116,6 +127,13 @@ export function conformanceSuite(options: ConformanceOptions): void {
 export function registerConformanceSuite(options: ConformanceOptions & { appDirOutsideCaller?: string }): void {
     const optOut = options.optOut ?? {}
     checkOptOut('conformanceSuite', 'unit', optOut)
+    const timeoutMs = options.timeoutMs
+    // Node fires a timer longer than 2^31 - 1 ms at once, so a "practically none" timeout would fail every check.
+    if (timeoutMs !== undefined && !(Number.isFinite(timeoutMs) && timeoutMs > 0 && timeoutMs <= 2_147_483_647)) {
+        throw new Error(
+            `conformanceSuite: timeoutMs must be a number of milliseconds above zero and at most 2147483647 (got ${String(timeoutMs)})`,
+        )
+    }
     if (typeof options.appDir !== 'string' || options.appDir === '') {
         throw new Error('conformanceSuite: appDir must name the app directory')
     }
@@ -135,5 +153,12 @@ export function registerConformanceSuite(options: ConformanceOptions & { appDirO
     // checks' teardown, even under `isolate: false`, where the helper loads once per worker (../tmp-dir.ts).
     registerTestTmpDirCleanup()
     const context: CheckContext = { appDir: path.resolve(options.appDir) }
-    registerChecks({ caller: 'conformanceSuite', runner: 'unit', implementations: IMPLEMENTATIONS, optOut, context })
+    registerChecks({
+        caller: 'conformanceSuite',
+        runner: 'unit',
+        implementations: IMPLEMENTATIONS,
+        optOut,
+        context,
+        ...(timeoutMs === undefined ? {} : { minTimeoutMs: timeoutMs }),
+    })
 }

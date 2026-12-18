@@ -8,7 +8,14 @@ Read this before writing tests, running the app in development, ticking schedule
   contract runner on real Postgres). Leave a check out only by a named opt-out with its reason,
   `optOut: { '<check id>': '<why>' }`. `sssb doctor` fails when the Vitest config does not run them. The suite's
   `appDir` is the app's own directory: it refuses, while the file is collected, one that is not the package the suite
-  file sits in.
+  file sits in. Where a check that sets its own timeout (`rls-pglite`, `migration-order`, `app-roles`, `personal-data`,
+  `demo-presets`) times out on a slow or loaded machine, raise the suite's `timeoutMs` (the least time each of those tests gets, in
+  milliseconds; every other check keeps your Vitest `testTimeout`) rather than opting the check out.
+- A spec that opens a menu or a panel right after a navigation presses again until it is open: before React hydrates
+  the page, a press reaches no handler, and `next dev` compiles a page on its first visit. Press only while it is closed
+  (`aria-expanded` is not `true`), since a press on an opening menu closes it. The generated app's `openUserMenu`
+  (`tests/page-frame.ts`) is the pattern. Never repeat a press that does something (a submit, a create): wait for its
+  result instead.
 - A test that needs a scratch directory calls `makeTestTmpDir()` or `makeTestTmpDirAsync()` from
   `@sssb/tools/testing/tmp-dir`, never `mkdtemp` directly. A script that runs Vitest as a gate goes through
   `sssb check-tmpdir-leak`.
@@ -29,9 +36,10 @@ Read this before writing tests, running the app in development, ticking schedule
   under e2e. The cron route (`src/app/api/webhooks/cron/route.ts`) stays behind `withWebhookSecret`: never add a
   bypass for the ticker.
 - The Simulator panel on `pnpm dev` is SSSB's: `src/app/api/simulator/[...path]/route.ts` serves it and the locale
-  layout renders it, both in simulated mode only. Each handler in that route file opens with the simulated-mode 404 and
-  imports SSSB's handler after it; that first line is what exempts the route from `authorize(...)`, and SSSB's handler
-  runs the cross-site guard itself. A simulated-only POST route of your own (a dev sign-in, a Simulator route you add)
+  layout renders it, both in simulated mode only. The route file is one line that mounts SSSB's handlers,
+  `simulatorGET` and `simulatorPOST` from `@sssb/kit/server-lib/simulator-routes`: each opens with the simulated-mode
+  404 and loads the Simulator after it, which is what exempts the route from `authorize(...)`, and SSSB's handler runs
+  the cross-site guard itself. A simulated-only POST route of your own (a dev sign-in, a Simulator route you add)
   returns `withPortErrors(request, …)` right after that first line, so the guard refuses what a page on another site
   sends to a developer's machine without a preflight. The check asks this of every mutation under
   `src/app/api/simulator/` but the catch-all's, whose guard is in SSSB's handler. A simulated-only stand-in for

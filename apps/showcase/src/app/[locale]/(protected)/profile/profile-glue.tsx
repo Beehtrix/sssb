@@ -8,7 +8,7 @@ import { ProfileScreen, type ProfileValues } from '@sssb/kit/components/profile-
 import { NotificationPrefsSection } from '@sssb/kit/components/notifications/notification-prefs-section'
 import { YourDataSection } from '@sssb/kit/components/personal-data/your-data-section'
 import type { PersonalDataSelfView } from '@sssb/kit/core/personal-data-view'
-import { useStepUp } from '../../step-up-glue'
+import { useStepUp } from '@sssb/kit/components/auth/step-up'
 
 type Run = (call: () => Promise<Response>) => Promise<Response>
 

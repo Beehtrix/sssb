@@ -1,4 +1,5 @@
 import { expect, test, type Page } from '@playwright/test'
+import { clickUserMenuItem } from '../page-frame'
 
 /**
  * The claim this app exists to prove: an item written in one tenant is invisible from the other, through the
@@ -15,8 +16,7 @@ async function signInAs(page: Page, personId: string) {
 }
 
 async function signOut(page: Page) {
-    await page.getByTestId('user-menu').click()
-    await page.getByTestId('menu-signout').click()
+    await clickUserMenuItem(page, 'menu-signout')
     await page.waitForURL(/\/en\/?$/)
 }
 

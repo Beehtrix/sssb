@@ -9,7 +9,7 @@ import { useTeamActions } from '@sssb/kit/components/team-actions'
 import { OrgTimeZoneCard } from '@sssb/kit/components/time-zone'
 import { WebhookEndpointsCard, type WebhookEndpointItem } from '@sssb/kit/components/webhook-endpoints-card'
 import { WEBHOOK_EVENT_KINDS } from '@sssb/kit/core/webhook-events'
-import { useStepUp } from '../../step-up-glue'
+import { useStepUp } from '@sssb/kit/components/auth/step-up'
 
 export function OrgGlue({
     orgName,

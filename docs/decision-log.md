@@ -17487,6 +17487,58 @@ to fail stopped the rest, and a session fixed one failure, ran `verify` again, a
 - **`/sssb:verify` says how to read a red run**: fix every failure the group lists, and treat a step after the group
   that did not run, or a check that ends `SIGTERM`, as unknown, not passed.
 
+## The per-app route glue moves into the kit (2026-12-18, `feat/kit-route-glue`)
+
+safeinsights/sssb#114: the showcase and the starter each carried a copy of eleven files (the session's four routes, the
+Simulator's catch-all, the sign-in, security and step-up glue, the static demo's entry and catalog): nine byte for
+byte, the catch-all differing in its comment and the security glue in one prop and its import. Every app a workspace adds with
+`sssb add-app` carries another set; the issue counted eleven jscpd clone pairs between the two apps. Measured before
+(2026-12-18, `pnpm jscpd` at `int-p2-backlog` e4bba353): 58 clones, 1,096 duplicated lines of 101,342 (1.08%), 567
+files; after: 47 clones, 778 of 101,145 (0.77%), 554 files.
+
+- **Promoted, one line each in the app:** the routes `switchTeamPOST` and `signOutPOST`
+  (`@sssb/kit/server-lib/session-handlers`), `devSignInPOST` and `acceptInvitePOST`
+  (`@sssb/kit/server-lib/simulated-session-handlers`), `simulatorGET` and `simulatorPOST`
+  (`@sssb/kit/server-lib/simulator-routes`); the client glue `SimulatedSignInPicker`, `SimulatedAccountRefused`,
+  `SimulatedSecurityScreen` and `useStepUp` (`@sssb/kit/components/auth/*`); and the static demo's
+  `StaticDemo` with `staticDemoMessages` (`@sssb/kit/demo-static/entry`), which the app renders with its own
+  `react-dom`: the kit declares no `react-dom`, and pack and consume refuses an import its manifest leaves out. Seven new published subpaths, no new internal module.
+- **Three server modules, not one.** The simulated handlers import the fake auth adapter statically (the
+  `acceptInvite` gate needs a value import kept under its name), so they sit apart from the two routes real mode
+  serves; the Simulator's pair keeps its own module so its route still loads `simulatorApi` only by `import()` after
+  the 404.
+- **The exemptions stay keyed by path, and the scan judges the kit's body against them.** No new policy: a route that
+  re-exports `switchTeamPOST` at `auth/org/route.ts` passes by `auth.setActiveOrg`, read in the kit's source, and the
+  same re-export at a path with no exemption is an ordinary mutation and fails (seen red with a probe route in the starter, and
+  with the kit's handler stripped of its gate). The fixture's `auth/*` and `simulator/[...path]` routes now re-export
+  the kit's handlers instead of using stand-ins, so the kit's own scan proves them with no app present, and the
+  stand-ins they no longer need (`acceptInvite`, `auth.setActiveOrg`, `auth.signOut`) are gone.
+- **The four session handlers take the kit's `withPortErrors`, not the app's.** None of them throws an error an app
+  maps itself (the showcase's `InvalidTransitionError`), so nothing an app's `respond.ts` added is lost. Each refuses
+  another method (405), as the kit's other handlers do. The Simulator's pair still hands the request to `simulatorApi`
+  after the 404, which runs the guard itself.
+- **Left in the apps, deliberately:** the pages and layouts (`[locale]/layout.tsx`, `(account)/layout.tsx`,
+  `accept-invite/page.tsx`, the sign-in and security pages). They hold what is the app's (its title, which
+  `@sssb/create` renames; its frame glue and seed; its `legal` links), so a kit copy would take as many parameters as
+  the page has lines; whether the page scan would admit a page re-exported from the kit was not tried. The
+  remaining cross-app clones are these pages and layouts, the frame glue, and the RLS migration preamble the docs tell
+  an adopter to copy.
+- **What this does not fix: a third app that is still the starter.** Measured 2026-12-18 with the starter's `src`
+  copied in as a third app: this repository's gate reads 2.40% (80 clones) and fails. In a generated workspace, whose
+  `.jscpd.json` reads only `apps/*/src`, two apps that are both the starter are 50.00% duplicated before this change and
+  after it (1,978 lines of 3,956 before, 1,672 of 3,344 after). That is jscpd being right, and `sssb add-app` already
+  says so and names the interim ignore entry. What this change removes is the part an app cannot make its own: once
+  each app's domain has diverged, the session routes, the sign-in, security and step-up glue and the static demo's entry
+  no longer count against it, since they are one line or gone. So safeinsights/sssb#114's trigger is answered for the glue; a third app
+  in this repository would be an app of its own, not a copy of the starter.
+- **The starter's `respond.ts` no longer re-exports `readJsonObject`.** The auth routes were its importers beside the
+  Items route, so once they were one line and `sssb remove-items` deleted the Items route, the re-export was dead and
+  the adoption probe's `knip` failed on it. The Items route imports it from `@sssb/kit/server-lib/route-respond`, as
+  `respond.ts`'s comment now says a route does, and `remove-items`' code patch was regenerated for that route.
+- **`SimulatedSecurityScreen` takes the screen's layout keys** (`headingId`, `embedded`, the parts), so the
+  showcase's account page passes its heading's id as a literal from its server page, as it already did for the real
+  screen; its page test pins both screens to `ACCOUNT_HEADING_ID`.
+
 ## The parallel e2e runner: one build, both projects at once, a world per worker (2026-12-18, `feat/e2e-shard-runner`)
 
 safeinsights/sssb#113 asked for a local runner that shards the showcase's e2e across production-build servers, each
@@ -17899,3 +17951,106 @@ to fill the host's disk until a reset. Decided overnight without the maintainer,
   hosted demo's disk.
 - **Not done:** nothing tells a visitor the world is full but the 507 and the server's log; a notice in the panel is
   safeinsights/sssb#903.
+## Personal data's provider operations act only on the tenant's bound orgs (2026-12-18, `fix/personal-data-twin-slugs`)
+
+safeinsights/sssb#839, found in review of #802. An erasure handed the provider the tenant's org slugs as they were:
+`memberOrgs`, `removeFromOrgs`, `revokeInvites` and `deleteAccount`'s list of the tenant's orgs. Under a multi
+tenancy, a tenant holding an unbound twin of another tenant's team slug could revoke that team's invitations to an
+address, and its `deleteAccount` read a provider membership of the other team as one of its own, so `delete` erased an
+account it should have kept.
+
+- **The configured port filters the slugs, once, for every caller** (`boundSlugs` in
+  `packages/kit/src/adapters/configured-auth.ts`): a slug stays only when the tenant's row for it is bound to the
+  provider organization holding the slug, which is the binding check `listMembers` and team management already make.
+- **Only the person's own teams are checked.** `memberOrgs` and `deleteAccount` first ask the provider which of the
+  tenant's teams the account belongs to (the one `orgsOf` call `memberOrgs` always made; `deleteAccount` makes it as well now), then read those teams' rows and ask the
+  provider for each bound one's organization. The first version checked every team of the tenant, one provider call each,
+  before step 3's first deadline check; review found that a tenant of a few hundred teams would run the erasure past its
+  window on every retry. `removeFromOrgs` is handed that short list, and `revokeInvites` one team per call (a row read,
+  and a provider lookup Clerk's adapter remembers for 10 s).
+    - In the port, not the personal-data service: the binding is the port's knowledge, and a later caller of these methods
+      gets it without knowing.
+    - An org left out of `deleteAccount`'s list counts as outside the tenant, so a membership there keeps the account.
+      Keeping is what the tenant's operator would want for an account another tenant's team also holds.
+    - The same list goes to `clearAppData`, less the unbound teams the person belongs to, so the remembered team is
+      cleared over the tenant's other teams as before. A team the person is in whose row is not bound is left out, so
+      its value stays.
+- **A team of the tenant that is not bound yet is skipped too, with a line in the server's log.** The filter cannot tell
+  the tenant's own team awaiting an operator's binding (cutover row `auth-org-binding`) from another tenant's twin, or
+  another product's organization on a shared instance that took the slug. So an erasure run before the binding leaves
+  the person's membership and invitations there, and under `delete` keeps the account. The log line names the tenant and
+  the team, never the person, so an operator can check that team's members before binding it.
+    - Rejected: acting on an unbound row's slug when no other row is bound to the provider organization holding it. It
+      would remove the person from, and revoke their invitations in, an organization nobody has shown is the tenant's,
+      and `deleteAccount` would read another product's membership as the tenant's and delete an account that product's
+      people hold.
+- **Left as it is:** `deleteAccount` now reads the account and its teams at the provider in the port's check, then the
+  adapter reads the account again, and under `delete` its teams again: two calls more on each erasure's step 6, and a
+  team the person joins between the two reads is counted as before the change. Closing it needs the adapter's decision to take the port's list, which the port's
+  shape does not carry.
+- **Left as it is:** the configured port checks the binding against the organization id Clerk's adapter remembers for
+  10 s, and the adapter then acts on the slug looked up afresh. Acting on another tenant's team would need that slug's organization deleted, recreated and
+  rebound within those seconds, and nothing an operator controls brings that about.
+- **`revokeInvites` takes the tenant**, as an optional third argument (the others already take it), and the erasure
+  passes it. Without it, under a multi tenancy, a slug two tenants hold is skipped, as #802's calls are.
+- **Under a fixed org source nothing changes:** those methods act on no provider organization already.
+- **Proof:** `configured-auth.test.ts` (each operation under a multi tenancy, `revokeInvites` under a single one, a look-alike provider organization) and
+  `packages/kit/src/adapters/twin-org-slug.test.ts` (an invitation to `harbor`'s team survives `lakeside`'s revocation
+  and falls to `harbor`'s). Both go red with the filter removed.
+
+## A job handler notifies through `ctx.notify` (2026-12-18, `fix/notify-from-job`)
+
+safeinsights/sssb#851. A job handler that imported `notifyMember` statically crashed at boot: `server-lib/notify.ts`
+read `jobsSeam.appJobKinds` as it loaded, and the seam was still being evaluated (it imports the handler). The only
+workaround, an `await import()` and `NotifyDeps` built by hand, was in a kit comment.
+
+- **Both halves the issue proposed.** `notify.ts` now reads the seam when a job ends (`isNotifiedJobKind`), so a module
+  that imports it while the seam loads no longer throws; and `JobContext` carries `notify` (`JobNotifier`:
+  `member` and `admins`), which every runner builds, so a handler needs no import of the notification
+  modules at all.
+- **The handler must not import them, which the static import fix alone would have invited.** The jobs seam is bundled
+  into client code: `core/jobs.ts` reads its values for `isJobKind`, and the static demo and the Simulator import that.
+  `server-lib/notify` imports `next/server` (through `defer.ts`) and the adapter registry, which starts with
+  `import 'server-only'`, so a handler importing it would put the server's modules in the static demo's bundle. The
+  guide's jobs topic and `/sssb:new-job` say to use `ctx.notify` and why.
+- **`JobNotifier` is `member` and `admins`, bound to the runner's deps**, with the inputs `notifyMember` and
+  `notifyAdmins` take (`NotifyMemberInput`, `NotifyAdminsInput`, now exported). Rejected: carrying `NotifyDeps` on the
+  context, which would still have the handler import `notify.ts`. Rejected: binding the tenant and org for the handler,
+  which would make the job's two calls differ from the request path's for no saving.
+- **Built by whoever builds the runner, never by the runner** (`jobs/run-in-process.ts` passes `ports.notify` through):
+  the notification modules import the adapter registry, and no job path may reach it (`jobs/no-erasure-log.test.ts`,
+  which caught a first version that built the notifier in the shared runner). The registry gives the in-process runner
+  one over the request path's deps (`jobNotifierFromRegistry`, beside `notifyJobTerminalFromRegistry`), and the simulated
+  runner builds its own over the world's deps (its people's locales and zones); each imports the fan-out when a handler
+  first notifies. `notify` is optional in the type, so a test calling a handler directly need not build one, and an
+  adopter's tests that build a context by hand still compile.
+- **Tests, each seen red under its mutation:** `server-lib/notify-boot.test.ts` loads `notify.ts` against a seam
+  whose every read throws a not-yet-initialized `ReferenceError`; `jobs/job-notifier.test.ts` runs a fixture kind,
+  its handler replaced by one that notifies through `ctx.notify`, through the simulated runner (its own notifier) and
+  the in-process runner (handed one), and finds the in-app row.
+- **Review round 1 (Opus), two LOWs, both taken.** `ctx.notify` never throws: the registry's and the simulated
+  runner's notifiers catch a failure to load the fan-out and answer `false` (or `0`), as `notifyMember` and
+  `notifyAdmins` answer for a notice they could not deliver, so a notice never fails, or for a kind that retries repeats,
+  a job. And under the `codebuild` runner, where SSSB ships no code that runs a handler (the app's build harness does),
+  `ctx.notify` is the harness's to set: the guide's jobs topic and the changeset say how, from published modules.
+  Rejected: publishing a ready-made notifier for the harness, a new public subpath for a runner SSSB does not drive.
+- **Changeset:** Kind `seam` (the context's contract grows), Action `optional`, a `patch` naming `@sssb/create` too for
+  the plugin's `/sssb:new-job`.
+
+## The starter's own tests are load-safe, and the conformance suite takes `timeoutMs` (2026-12-18, `fix/starter-load-safe-tests`)
+
+safeinsights/sssb#852. Three of the generated app's own tests failed on a loaded machine and looked like the adopter's
+bug: an e2e press on the user menu before hydration, a tick test whose deadline a cold database wake spent, and the
+conformance suite's RLS proof check at a fixed 30 s.
+
+- **`openUserMenu` lives in each app's `tests/page-frame.ts`, not in `@sssb/kit/testing/e2e`.** That entry is built to
+  import nothing (Playwright included), and a helper without `expect().toPass()` would reimplement its retry. It presses
+  only while the trigger's `aria-expanded` is not `true` (Mantine's target toggles, so a press on an opening menu closes
+  it), scopes the menu to the user menu's own item, and takes the test's own time limit.
+- **`conformanceSuite({ timeoutMs })` raises only the checks that set their own timeout.** Passing a timeout to every
+  check's `it` would replace the app's Vitest `testTimeout`, lowering it where the app set it higher; the rest of the
+  checks already follow that setting. Refused unless finite, above zero and at most 2^31 - 1 ms (a longer timer fires at
+  once). Rejected: an environment variable, which the kit's sources may not read and which hides the setting from the
+  app's own file. The RLS proof check's own timeout is 60 s, up from 30.
+- **The tick test wakes the simulated database in `beforeAll`**, so the tick's wake is warm and its deadline is the
+  tick's own; the unreachable-database test keeps its own rejecting `ready`.

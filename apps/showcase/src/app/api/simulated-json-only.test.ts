@@ -11,7 +11,7 @@ vi.mock('@sssb/kit/adapters/index', () => ({ isSimulated: true, isSimulatedDevSe
  * Every simulated-mode-only POST refuses a request that is not `application/json` with 415, before it reads a body or
  * touches the world: a page on another origin can send a simple POST (text/plain, a form, or no body at all) with no
  * preflight. The list is not written by hand: it is every route file under this directory whose POST opens with the
- * simulated-mode 404, so a new one is covered the day it is added. The one exception is named with its reason.
+ * simulated-mode 404, or mounts one of SSSB's handlers that does, so a new one is covered the day it is added. The one exception is named with its reason.
  */
 const NOT_JSON: Record<string, string> = {
     'storage-upload/route.ts':
@@ -35,8 +35,14 @@ function routeFiles(dir: string): string[] {
     })
 }
 const SIMULATED_POST = /export async function POST\([^)]*\): Promise<Response> \{\s*if \(!isSimulated\) return/
+/** A route that mounts one of SSSB's simulated-only handlers, which open with the same 404, by re-exporting it as POST. */
+const SIMULATED_KIT_POST =
+    /export \{[^}]*\bas POST\b[^}]*\} from '@sssb\/kit\/server-lib\/(?:simulated-session-handlers|simulator-routes)'/
 const ROUTES = routeFiles(API)
-    .filter((file) => SIMULATED_POST.test(readFileSync(file, 'utf8')))
+    .filter((file) => {
+        const text = readFileSync(file, 'utf8')
+        return SIMULATED_POST.test(text) || SIMULATED_KIT_POST.test(text)
+    })
     .map((file) => path.relative(API, file).split(path.sep).join('/'))
     .filter((rel) => NOT_JSON[rel] === undefined)
     .sort()
@@ -64,6 +70,7 @@ it('finds the simulated-only POST routes (a walk that found none would pass vacu
     expect(ROUTES).toContain('simulator/[...path]/route.ts')
     expect(ROUTES).toContain('simulator/ticker/route.ts')
     expect(ROUTES).toContain('auth/dev-signin/route.ts')
+    expect(ROUTES).toContain('auth/accept-invite/route.ts')
 })
 
 describe('simulated-mode-only POSTs answer 415 to a cross-origin simple request', () => {

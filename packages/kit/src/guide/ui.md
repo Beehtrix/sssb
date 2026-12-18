@@ -5,7 +5,8 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
 - No hard-coded UI strings: all copy goes through next-intl, accessible names, placeholders, titles and alt text
   included (`sssb/no-jsx-literals`, `sssb/no-literal-a11y-copy`). The app's namespaces live in `messages/<locale>.json`, one
   per locale it serves (below); the framework ships its own catalog, and the two are composed wherever messages load, with
-  `composeMessages` from `@sssb/kit/i18n/messages` (the static demo's `src/demo-static/messages.ts`): the app's over the
+  `composeMessages` from `@sssb/kit/i18n/messages` (the static demo's `src/demo-static/messages.ts`, through
+  `staticDemoMessages` from `@sssb/kit/demo-static/entry`): the app's over the
   framework's. The composed catalogs stay key- and placeholder-identical.
 - The languages the app serves are the identity seam's `locales` and `defaultLocale` (`src/app-config/identity.ts`),
   chosen from those SSSB ships copy in (`SUPPORTED_LOCALES`, `@sssb/kit/core/locale`): `LOCALES`, `DEFAULT_LOCALE` and

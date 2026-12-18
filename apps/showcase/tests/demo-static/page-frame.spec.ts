@@ -1,7 +1,7 @@
 import path from 'node:path'
 import AxeBuilder from '@axe-core/playwright'
 import { expect, test, type Page } from '@playwright/test'
-import { expectHomeLink } from '../page-frame'
+import { clickUserMenuItem, expectHomeLink } from '../page-frame'
 
 /**
  * The showcase's sidebar frame (`src/components/app-frame.tsx`) in the static demo: the nav in a column from the `md`
@@ -104,8 +104,7 @@ test('the security page is inside the sidebar frame once signed in, with one lan
 }) => {
     await page.setViewportSize({ width: 1280, height: 800 })
     await signIn(page, 'person-admin')
-    await page.getByTestId('user-menu').click()
-    await page.getByTestId('menu-security').click()
+    await clickUserMenuItem(page, 'menu-security')
     await expect(page.getByTestId('security-screen')).toBeVisible()
     await expect(page.getByTestId('app-sidebar')).toBeVisible()
     await expect(page.getByTestId('user-menu')).toBeVisible()

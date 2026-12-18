@@ -6,8 +6,7 @@ import { listAllPeople } from '@sssb/kit/adapters/fake/auth'
 import { SignInScreen } from '@sssb/kit/components/auth/sign-in-screen'
 import { sameOriginPath } from '@sssb/kit/core/same-origin-path'
 import { findTenant } from '@/seed'
-import { PickerGlue } from './picker-glue'
-import { RefusedGlue } from './refused-glue'
+import { SimulatedAccountRefused, SimulatedSignInPicker } from '@sssb/kit/components/auth/simulated-sign-in'
 
 // Legal links (terms, privacy notice, copyright) are yours to add: give every `SignInScreen` below
 // `legal={<LegalLinks />}`, a `'use client'` component of your own under `src/components`, and the same to `DemoShell` in
@@ -38,7 +37,7 @@ export default async function SignInPage({
     if (refusal) {
         // Real mode signs out through the provider's client, which also clears the session token the page would
         // otherwise still see; simulated mode through the app's sign-out route.
-        if (isSimulated) return <SignInScreen body={<RefusedGlue reason={refusal.reason} />} />
+        if (isSimulated) return <SignInScreen body={<SimulatedAccountRefused reason={refusal.reason} />} />
         const { RealAccountRefused } = await import('@sssb/kit/adapters/real/account-refused-form')
         return <SignInScreen body={<RealAccountRefused reason={refusal.reason} />} />
     }
@@ -70,5 +69,5 @@ export default async function SignInPage({
             },
         ]
     })
-    return <SignInScreen body={<PickerGlue people={people} returnTo={target} />} />
+    return <SignInScreen body={<SimulatedSignInPicker people={people} returnTo={target} />} />
 }
