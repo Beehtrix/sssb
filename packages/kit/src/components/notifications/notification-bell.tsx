@@ -10,7 +10,8 @@ import {
     notificationCopy,
 } from '../../core/notifications'
 import { BellIcon } from '../auth/auth-icons'
-import { touchTarget, useFrameControls, type ControlSize } from '../frame-controls'
+import { touchTarget, type ControlSize } from '../control-size'
+import { useFrameControls } from '../frame-controls'
 import { formatWhen } from '../simulator/format-when'
 import { useDisplayTimeZone } from '../time-zone'
 

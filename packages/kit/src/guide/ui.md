@@ -56,7 +56,7 @@ Read this before writing a screen, a page, copy, the theme, the page frame, time
   same node: `<FrameControlsProvider userMenuItems={<MenuItems hrefFor={…} />} size="touch">`. The entries are Mantine
   `Menu.Item`s from a `'use client'` module of yours, shown before Sign out; a router-agnostic component taking
   `hrefFor`, as the nav does, serves both hosts. The provider reaches the user menu the server builds in real mode
-  (`RealUserMenu`), which cannot take a client node of yours as a prop. `size: 'touch'` gives the user menu's trigger
+  (`RealUserMenu`), whose props are written on the server, where the functions your entries take cannot be. `size: 'touch'` gives the user menu's trigger
   and rows and the notification bell's button a 44 px hit area; `UserMenu`, `RealUserMenu` and `NotificationBell` also
   take `items` and `size` as props, a prop winning over the provider.
 - SSSB's page screens (`SecurityScreen`, `ProfileScreen`, `OrgScreen`, `AuditListScreen`, `PersonalDataRequestsScreen`,

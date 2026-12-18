@@ -3,7 +3,8 @@
 import { Avatar, Menu, UnstyledButton, VisuallyHidden } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import type { ReactNode } from 'react'
-import { touchTarget, useFrameControls, type ControlSize } from '../frame-controls'
+import { touchTarget, type ControlSize } from '../control-size'
+import { useFrameControls } from '../frame-controls'
 import { ShieldIcon, SignOutIcon, UserIcon } from './auth-icons'
 import { avatarInitials } from './initials'
 import { PreviewRow } from './preview-row'
@@ -42,7 +43,8 @@ export function UserMenu({
 }) {
     const t = useTranslations('auth')
     const controls = useFrameControls()
-    const appItems = items ?? controls.userMenuItems
+    // `null` is a prop like any other: it wins, as an empty menu of the app's entries.
+    const appItems = items !== undefined ? items : controls.userMenuItems
     const target = touchTarget(size ?? controls.size)
 
     return (

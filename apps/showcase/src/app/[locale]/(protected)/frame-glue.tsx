@@ -65,7 +65,7 @@ export function FrameGlue({
     const nav = <AppNav showPersonalData={operator} hrefFor={(target) => `/${locale}/${target}`} />
 
     // The app's own user-menu entries and the touch size, for SSSB's menu (the real one the server built included) and
-    // the bell: given around the frame, since the server's menu cannot take a client node of the app's as a prop.
+    // the bell: given around the frame, since the server writes its menu's props, and cannot write the nav's hrefFor.
     return (
         <FrameControlsProvider
             userMenuItems={<AppMenuItems hrefFor={(target) => `/${locale}/${target}`} />}

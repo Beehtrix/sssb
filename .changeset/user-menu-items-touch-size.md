@@ -11,8 +11,7 @@
 **What changed.** SSSB's user menu now takes entries of your app's, shown before Sign out. The menu and the
 notification bell also take a touch size, which gives the menu's trigger, its rows and the bell's button a hit area of at
 least 44 px. You give both through `FrameControlsProvider` (`@sssb/kit/components/frame-controls`, new), wrapped around
-the frame in each host. That is how they reach the user menu the server builds in real mode (`RealUserMenu`), which
-cannot take a client node of yours as a prop. `UserMenu`, `RealUserMenu` and `NotificationBell` also take `items` and
+the frame in each host. That is how they reach the user menu the server builds in real mode (`RealUserMenu`), whose props are written on the server, where the functions your entries take cannot be. `UserMenu`, `RealUserMenu` and `NotificationBell` also take `items` and
 `size` as props; a prop wins over the provider.
 
 **To adopt.** Write your entries as Mantine `Menu.Item`s in a `'use client'` module, taking the page's address from

@@ -6,7 +6,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { RealUserMenu } from '../adapters/real/user-menu'
 import enFramework from '../i18n/messages/en.json'
 import { UserMenu } from './auth/user-menu'
-import { FrameControlsProvider, TOUCH_TARGET_PX } from './frame-controls'
+import { TOUCH_TARGET_PX } from './control-size'
+import { FrameControlsProvider } from './frame-controls'
 import { NotificationBell } from './notifications/notification-bell'
 import { DisplayTimeZoneProvider } from './time-zone'
 
@@ -87,9 +88,19 @@ describe("the user menu's app entries", () => {
         )
         await open('user-menu')
         expect(rows()).toEqual(['menu-from-prop', 'menu-signout'])
+        for (const unmount of unmounts.splice(0)) act(unmount)
+
+        // `null` is a prop too: a menu inside the provider with none of the app's entries.
+        await mount(
+            <FrameControlsProvider userMenuItems={appItems('menu-from-provider')}>
+                <UserMenu user={user} onSignOut={() => {}} items={null} />
+            </FrameControlsProvider>,
+        )
+        await open('user-menu')
+        expect(rows()).toEqual(['menu-signout'])
     })
 
-    it('reach the menu a server layout built, which takes no client node, through the provider', async () => {
+    it('reach the menu a server layout built, through the provider', async () => {
         await mount(
             <FrameControlsProvider userMenuItems={appItems('menu-app')} size="touch">
                 <RealUserMenu user={user} signedOutHref="/en" profileHref="/en/profile" />

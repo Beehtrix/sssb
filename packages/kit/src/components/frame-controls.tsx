@@ -1,16 +1,9 @@
 'use client'
 
 import { createContext, useContext, type ReactNode } from 'react'
+import type { ControlSize } from './control-size'
 
-/**
- * How large the page frame's controls are: `'default'` follows Mantine's sizes, `'touch'` gives each control (the
- * user menu's trigger and its rows, the notification bell's button) a hit area of at least `TOUCH_TARGET_PX`, the
- * size a finger needs on a phone (WCAG 2.5.5's 44 by 44 CSS pixels).
- */
-export type ControlSize = 'default' | 'touch'
-
-/** The least width and height of a control at the `'touch'` size, in CSS pixels. */
-export const TOUCH_TARGET_PX = 44
+export type { ControlSize } from './control-size'
 
 /** What an app adds to SSSB's frame controls. */
 export interface FrameControls {
@@ -20,7 +13,10 @@ export interface FrameControls {
      * `'use client'` module of the app's: a click handler cannot cross from a server component.
      */
     userMenuItems?: ReactNode
-    /** The frame controls' size (`ControlSize`); `'default'` when not set. */
+    /**
+     * The frame controls' size: `'touch'` gives the user menu's trigger and rows and the notification bell's button a
+     * hit area of at least 44 px (WCAG 2.5.5); `'default'`, the default, leaves Mantine's sizes.
+     */
     size?: ControlSize | undefined
 }
 
@@ -28,10 +24,11 @@ const FrameControlsContext = createContext<FrameControls>({})
 
 /**
  * Gives SSSB's frame controls the app's menu items and size, wherever they are rendered below it
- * (safeinsights/sssb#604). The user menu a server layout builds (`RealUserMenu`, from the frame glue's props) cannot take
- * a client node of the app's as a prop, but it renders inside the frame, so the app's client glue wraps the frame in
- * this provider and both hosts' menus read it: the Next app's frame glue around `AppFrame`, the static demo around
- * `DemoShell`. A component's own prop wins over the provider.
+ * (safeinsights/sssb#604). The user menu a server layout builds (`RealUserMenu`, from the frame glue's props) is
+ * handed its props on the server, where a function of the client's (an entry's click handler, a nav's `hrefFor`) cannot
+ * be written, but it renders inside the frame: so the app's client glue wraps the frame in this provider, and both
+ * hosts' menus read the same node, the Next app's frame glue around `AppFrame` and the static demo around `DemoShell`.
+ * A component's own prop wins over the provider; `items={null}` gives a menu with none of the app's entries.
  */
 export function FrameControlsProvider({ children, ...controls }: FrameControls & { children: ReactNode }) {
     return <FrameControlsContext.Provider value={controls}>{children}</FrameControlsContext.Provider>
@@ -40,9 +37,4 @@ export function FrameControlsProvider({ children, ...controls }: FrameControls &
 /** The nearest `FrameControlsProvider`'s value, or nothing. */
 export function useFrameControls(): FrameControls {
     return useContext(FrameControlsContext)
-}
-
-/** A control's least size at `size`: the touch target, or nothing at the default size. */
-export function touchTarget(size: ControlSize | undefined): { minWidth?: number; minHeight?: number } {
-    return size === 'touch' ? { minWidth: TOUCH_TARGET_PX, minHeight: TOUCH_TARGET_PX } : {}
 }

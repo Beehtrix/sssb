@@ -7,8 +7,7 @@ keeps a person menu of its own because SSSB's takes no entries, so SSSB's real-m
 never reaches it.
 
 - **A provider as well as the props the issue proposed.** In real mode the menu is `RealUserMenu`, which the frame
-  glue's server half builds (`frame-glue-props.tsx`) and hands to the client frame. A server component cannot pass a
-  client node holding the app's click handlers as a prop. So `FrameControlsProvider`
+  glue's server half builds (`frame-glue-props.tsx`) and hands to the client frame. Its props are written on the server, which cannot write a function of the client's: an entry's click handler, or the `hrefFor` that makes one router-agnostic component serve both hosts. (It could take a client component's element, but the app would then build the node twice, once per host, and pass it through a server helper that a test pins.) So `FrameControlsProvider`
   (`@sssb/kit/components/frame-controls`) carries `userMenuItems` and `size`, the app's client glue wraps the frame in
   it, and the menu reads it wherever it is rendered below. The static demo wraps `DemoShell` in the same provider, so
   `DemoShell` takes no new props. The precedent is `SecurityScreenContext`, which serves a screen a host renders through a
@@ -17,7 +16,7 @@ never reaches it.
 - **The entries sit before Sign out, after SSSB's Profile and Security.** They are Mantine `Menu.Item`s, so they take the
   menu's keyboard handling and its `styles.item`, which is how the touch size reaches them too.
 - **`'touch'` is a floor, not a size**: a 44 px minimum width and height on the menu's trigger and the bell's button,
-  and a 44 px minimum height on each row (`TOUCH_TARGET_PX`, WCAG 2.5.5). At the default nothing changes, so an app that
+  and on each row (`TOUCH_TARGET_PX`, WCAG 2.5.5). At the default nothing changes, so an app that
   does not ask sees the menu as before. One size for both controls, since both adopters asked for both.
 - **The showcase uses both in both hosts**: a team entry (`src/components/app-menu-items.tsx`, router-agnostic like its nav)
   and the touch size. One e2e helper is run by both hosts' page-frame specs. **The starter does not use them**: it has
