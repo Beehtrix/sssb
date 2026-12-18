@@ -503,8 +503,8 @@ export function listCaughtLlmRequests(purpose?: string): CaughtLlmRequest[] {
 
 /**
  * Simulated-mode-only: the `limit` most recent caught requests, newest first (NOT part of LlmPort). Reads only those
- * files, so the Simulator's poll costs the same however long the dev session has run; the file names are the ids,
- * which sort oldest-first as strings.
+ * files, however many a long dev session leaves (it still lists their names); the file names are the ids, which sort
+ * oldest-first as strings.
  */
 export function listRecentLlmRequests(limit: number): CaughtLlmRequest[] {
     const dir = dataDir('llm-requests')
