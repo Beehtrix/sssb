@@ -18,8 +18,8 @@ Read this before touching team management, member roles, or anything that shows 
     The generated app's team page, `src/app/[locale]/(protected)/org/`, shows them through `OrgScreen` and
     `useTeamActions` (`@sssb/kit/components/team-actions`). An invitation's link lands on `src/app/[locale]/accept-invite/page.tsx`,
     which renders `AcceptInvitationPage` (`@sssb/kit/server-lib/accept-invite-page`), and in simulated mode posts to
-    `src/app/api/auth/accept-invite/route.ts`, which opens with the simulated-mode 404 and calls `acceptInvite`
-    (`@sssb/kit/adapters/fake/auth`): an app that invites mounts both. Who may do what is `Membership`'s and `Org`'s rule:
+    `src/app/api/auth/accept-invite/route.ts`, which mounts `acceptInvitePOST` from
+    `@sssb/kit/server-lib/simulated-session-handlers` (404 outside simulated mode): an app that invites mounts both. Who may do what is `Membership`'s and `Org`'s rule:
     - a team's managers act;
     - an admin acts on anyone and grants any role but `none`, admin included;
     - staff never acts on an admin and never grants admin;
@@ -39,6 +39,16 @@ Read this before touching team management, member roles, or anything that shows 
 
     A team's name lives in its row and in its identity provider's organization, so rename both with `renameTeam`
     (`@sssb/kit/server-lib/team`), never the row alone. Whatever reads a team's name without a session reads the row.
+
+- The session's own routes are the kit's too, one line each, under `src/app/api/auth/`: `org/route.ts` mounts
+  `switchTeamPOST` and `signout/route.ts` `signOutPOST` (`@sssb/kit/server-lib/session-handlers`); in simulated mode
+  `dev-signin/route.ts` mounts `devSignInPOST` and `accept-invite/route.ts` `acceptInvitePOST`
+  (`@sssb/kit/server-lib/simulated-session-handlers`), each 404 outside it. None calls `authorize(...)`: each passes the
+  check by the framework's exemption for its path, whose gate the check reads in the kit's body, so mounted where no
+  exemption's gate holds it fails. Their client halves are the kit's as well: the sign-in page renders
+  `SimulatedSignInPicker` and `SimulatedAccountRefused` (`@sssb/kit/components/auth/simulated-sign-in`) in simulated
+  mode, and the security page `SimulatedSecurityScreen` (`@sssb/kit/components/auth/simulated-security-screen`), which
+  post to those paths.
 
 - A team's audit trail shown as a list is read on `AuditEvent`: the team's admins and staff, operators through the
   staff org, and nobody else. Its route calls `authorize(user, user.orgSlug, 'read', auditListSubjectFor(user))`
