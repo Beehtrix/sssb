@@ -2625,6 +2625,7 @@ now say so in their `AUTHORED — CUTOVER` headers. Their rows stay open.
 - **`ON CONFLICT DO NOTHING` with no target** skips a row any unique index refuses, the partial open index included,
   and a second row of the same `INSERT` that conflicts with an earlier one. `DO UPDATE` would fail on the latter
   ("cannot affect row a second time").
+
 ## A dynamic file walk in the kit ships the kit's source with a consumer's server (2026-12-18, `feat/demo-world-budget`)
 
 - **Mark every path a run-time walk builds, not only the `fs` call.** The demo world's size bound
