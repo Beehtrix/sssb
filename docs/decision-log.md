@@ -17531,6 +17531,10 @@ files; after: 47 clones, 778 of 101,145 (0.77%), 554 files.
   each app's domain has diverged, the session routes, the sign-in, security and step-up glue and the static demo's entry
   no longer count against it, since they are one line or gone. So safeinsights/sssb#114's trigger is answered for the glue; a third app
   in this repository would be an app of its own, not a copy of the starter.
+- **The starter's `respond.ts` no longer re-exports `readJsonObject`.** The auth routes were its importers beside the
+  Items route, so once they were one line and `sssb remove-items` deleted the Items route, the re-export was dead and
+  the adoption probe's `knip` failed on it. The Items route imports it from `@sssb/kit/server-lib/route-respond`, as
+  `respond.ts`'s comment now says a route does, and `remove-items`' code patch was regenerated for that route.
 - **`SimulatedSecurityScreen` takes the screen's layout keys** (`headingId`, `embedded`, the parts), so the
   showcase's account page passes its heading's id as a literal from its server page, as it already did for the real
   screen; its page test pins both screens to `ACCOUNT_HEADING_ID`.

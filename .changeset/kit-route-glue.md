@@ -48,5 +48,7 @@ whose behaviour you changed stays yours: keep it, and it is judged on its own bo
 **Now deletable.** A route under `src/app/api/auth/` (`org`, `signout`, `dev-signin`, `accept-invite`) or
 `src/app/api/simulator/[...path]/` whose body is SSSB's copy, and its colocated `route.test.ts` (the kit tests the
 handler); `src/app/[locale]/signin/picker-glue.tsx` and `refused-glue.tsx`;
-`src/app/[locale]/(account)/security/security-glue.tsx` and its test; `src/app/[locale]/step-up-glue.tsx`; and, in
-`src/demo-static/main.tsx`, the hand-built `Root` with its next-intl, time-zone and theme providers.
+`src/app/[locale]/(account)/security/security-glue.tsx` and its test; `src/app/[locale]/step-up-glue.tsx`; in
+`src/demo-static/main.tsx`, the hand-built `Root` with its next-intl, time-zone and theme providers; and the
+`readJsonObject` re-export in `src/app/api/respond.ts` once no route imports it from there (the generated app's Items
+route imports it from `@sssb/kit/server-lib/route-respond`, so `knip` finds it unused after `sssb remove-items`).
