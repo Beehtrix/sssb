@@ -2618,7 +2618,7 @@ now say so in their `AUTHORED — CUTOVER` headers. Their rows stay open.
 - **Measured** with `personal-data-replay-scale.contract.test.ts` at a million rows and a thousand entries (local
   Postgres, the `pg` driver, one-second windows, the replay's new bound of 1,000), on an idle laptop (load average
   about 10): 5 ticks. The scan took 4, as before. Then every entry ran in one 925 ms tick, which includes the tick's
-  listing and the read of the progress. With the old bound of 100, the entries ran at 100 a tick in 25 to 40 ms, so
+  listing and the read of the progress. With the old bound of 100, the entries ran at 100 a tick in 23 to 43 ms, so
   the bound, not the window, had become the limit.
 - **Under a load average near 60** the scan took 21 ticks and the entries 3 (50, 875 and 75). The scan is now what
   load slows.
