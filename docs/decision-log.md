@@ -17187,6 +17187,7 @@ never runs, and CLAUDE.md named some of those checks without saying which job ra
   already reads it from `packages/tools/src/commands/ci.js` for the generated workspace's `verify`.
 - **Rejected:** generating the table from the workflows (the "local command" and "covered" columns are judgement the
   workflow does not hold), and a doc-only change (a stale map is worse than none, as the issue says).
+
 ## The auth port reads an org slug in the caller's tenant (2026-12-17, `fix/multi-tenant-slugs`)
 
 safeinsights/sssb#802. Under a multi tenancy the configured auth port found an org's row by slug in every tenant, and a
