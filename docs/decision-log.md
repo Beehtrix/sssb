@@ -16992,14 +16992,19 @@ could name different days.
   outside a browser and is passed over, as the server's request config passes it over. Real mode has no
   `resolveTimeZone`, as it has no `resolveLocale`: the person's setting is on their identity provider account, which
   the auth port reads only for the person's own session, and a lookup per recipient would be a provider call per
-  notice. The team's zone covers the common case; a per-recipient lookup for locale and zone together is a follow-up.
+  notice. The team's zone covers the common case; a per-recipient lookup for locale and zone together is safeinsights/sssb#825.
   Each layer that cannot be read (the team's row, a malformed variable, the resolver throwing) is passed over with a
-  log line: a display setting never costs a notice its delivery. The zone is read inside the deferred send, so it adds
-  nothing to a request's latency, and only when an email or SMS is due.
+  log line: a display setting never costs a notice its delivery. The zone is read only for a kind whose copy names a
+  day (`notificationNamesDay`), only when an email or SMS is due, and inside the deferred send: after the response in
+  real mode, inline in simulated mode, where `deferAfterResponse` runs its work at once.
+- **The copy is still made before the hand-off** (review round 1): made only inside the deferred send, a copy that
+  throws (an app's, for a payload it cannot read) failed a send nobody counts, and a member whose preferences left only
+  email counted as reached. The fan-out makes the zone-free copy first, as it did, and remakes a day-naming kind's copy
+  with the zone inside the send.
 - **The static demo** formats its emails and SMS in the demo's one zone (its URL's), which stands for every
   recipient's there, as its screens do.
 - **App kinds are unchanged**: `appNotificationCopy` is handed its payload alone, and the seam's signature is not
   widened here (the conformance suite's stand-in call and every app's two-parameter function stay as they are). Handing
-  the app's copy the reader is a follow-up.
+  the app's copy the reader is safeinsights/sssb#826.
 - **Changeset:** Kind and Action `none`, a `patch`: no adopter has to do anything, and the two payload fields' new shape
   is named in it for an app that reads them.

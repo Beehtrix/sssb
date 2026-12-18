@@ -539,7 +539,8 @@ async function notifyHold(
     if (recipients.size === 0) return 0
     const notifyDeps = typeof deps.notify === 'function' ? await deps.notify() : deps.notify
     const { notifyMember } = await import('./notify')
-    // The instant, not its UTC day: each recipient's email and bell show the day in their own display zone.
+    // The instant, not its UTC day: the bell shows the day in its reader's display zone, and the email in the zone the
+    // fan-out resolves for its recipient (`server-lib/notify.ts`, `recipientDisplay`).
     const until = holdUntil.toISOString()
     for (const { orgId, member, email } of recipients.values()) {
         // `notifyMember` swallows its own failure and answers false; the member is the active one it was handed, so
