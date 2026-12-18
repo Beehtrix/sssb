@@ -2,7 +2,7 @@ import { defineConfig, devices } from '@playwright/test'
 import { originFor } from '@sssb/tools/ports'
 import { assertNoLiveDevTicker } from '@sssb/tools/ticker-marker'
 import { CHROMIUM_TEST_TIMEOUT, DESTRUCTIVE_TEST_TIMEOUT, E2E_BUILD, EXPECT_TIMEOUT } from './tests/e2e/support/budgets'
-import { E2E_WORKERS, workerServers, worldOrigin } from './tests/e2e/support/worlds'
+import { E2E_WORKERS, startsServers, workerServers, worldOrigin } from './tests/e2e/support/worlds'
 
 // A dev server started with `DEV_TICK_SECONDS` set would be ADOPTED by `reuseExistingServer` below and tick under the
 // suite; the ticker leaves a marker while it runs, and this refuses to load past it (@sssb/tools/ticker-marker).
@@ -65,7 +65,8 @@ export default defineConfig({
         // (seen on CI when it ran Playwright's default worker count). Playwright has no per-project worker count,
         // so `pnpm test:e2e` runs two passes and pins the destructive one to a single worker (`--no-deps`, since
         // the script already ordered them), as `sssb ci e2e --project destructive` does on CI. With a world per
-        // worker (./tests/e2e/support/worlds.ts) that pin could go; it stays while `workers` is 1 by default.
+        // worker (./tests/e2e/support/worlds.ts) that pin could go: the parallel runner (scripts/e2e-parallel.ts), which
+        // gives each of its workers a world, runs this project on four. It stays here while `workers` is 1 by default.
         { name: 'chromium', use: { ...devices['Desktop Chrome'] }, testIgnore: '**/destructive/**' },
         {
             name: 'destructive',
@@ -80,21 +81,28 @@ export default defineConfig({
             timeout: DESTRUCTIVE_TEST_TIMEOUT,
         },
     ],
+    // None at all for a run the parallel runner makes (`pnpm test:e2e:parallel`, scripts/e2e-parallel.ts): it built
+    // once and started a server for each of the run's worlds before Playwright loaded this (./tests/e2e/support/worlds.ts).
     webServer: [
-        {
-            command: E2E_BUILD ? 'pnpm run build:e2e && pnpm run start:e2e' : 'pnpm dev',
-            url: BASE_URL,
-            // Never reused with more than one world: the servers below serve the build this one makes, so a server adopted
-            // here (a dev server, or an earlier run's build) would leave them serving an older one.
-            reuseExistingServer: !process.env.CI && E2E_WORKERS === 1,
-            // `pnpm dev` ticks the scheduler on a timer when DEV_TICK_SECONDS is set (`sssb dev-tick`). The e2e suite expects a
-            // scheduler that does nothing until a test asks, so whatever is in the caller's shell, the server it starts is not ticked.
-            env: { DEV_TICK_SECONDS: '' },
-            // A production build has to compile before it can serve; dev serves immediately and compiles
-            // per-route as tests hit it. Build and start took 26 to 39 s on CI (five runs, 2026-11-27): 180 s is 4.6x that.
-            timeout: E2E_BUILD ? 180_000 : 120_000,
-        },
+        ...(startsServers ? [appServer()] : []),
         // A server and a world for each further worker, serving the build the one above made.
         ...workerServers(BASE_URL),
     ],
 })
+
+/** The first world's server, on the app's own port and over its own `.data`: the build's, or `next dev`. */
+function appServer() {
+    return {
+        command: E2E_BUILD ? 'pnpm run build:e2e && pnpm run start:e2e' : 'pnpm dev',
+        url: BASE_URL,
+        // Never reused with more than one world: the servers below serve the build this one makes, so a server adopted
+        // here (a dev server, or an earlier run's build) would leave them serving an older one.
+        reuseExistingServer: !process.env.CI && E2E_WORKERS === 1,
+        // `pnpm dev` ticks the scheduler on a timer when DEV_TICK_SECONDS is set (`sssb dev-tick`). The e2e suite expects a
+        // scheduler that does nothing until a test asks, so whatever is in the caller's shell, the server it starts is not ticked.
+        env: { DEV_TICK_SECONDS: '' },
+        // A production build has to compile before it can serve; dev serves immediately and compiles
+        // per-route as tests hit it. Build and start took 26 to 39 s on CI (five runs, 2026-11-27): 180 s is 4.6x that.
+        timeout: E2E_BUILD ? 180_000 : 120_000,
+    }
+}

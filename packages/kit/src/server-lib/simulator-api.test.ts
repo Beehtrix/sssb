@@ -10,6 +10,7 @@ import type {
     SimulatorFlags,
     SimulatorHooks,
     SimulatorInbound,
+    SimulatorLlm,
     SimulatorMessages,
     SimulatorMail,
     SimulatorSchedules,
@@ -491,6 +492,55 @@ describe('the subsystem tabs', () => {
         } as never)
         const body = (await (await call('messages')).json()) as SimulatorMessages
         expect(body.messages.map((message) => message.body)).toContain('The crane is fixed.')
+    })
+
+    test('llm shows which fixture answered each recent call, newest first, beside every fixture', async () => {
+        const { clearCaughtLlmRequests, fakeLlm } = await import('../adapters/fake/llm')
+        clearCaughtLlmRequests()
+        await fakeLlm.complete({ purpose: 'fixture-echo', messages: [{ role: 'user', content: 'first' }] })
+        await expect(
+            fakeLlm.complete({ purpose: 'fixture-unrecorded', messages: [{ role: 'user', content: 'second' }] }),
+        ).rejects.toThrow()
+        const body = (await (await call('llm')).json()) as SimulatorLlm
+        expect(body.calls.map((c) => [c.question, c.call])).toEqual([
+            ['second', 'complete'],
+            ['first', 'complete'],
+        ])
+        expect(body.calls[0]!.answer).toMatchObject({ error: expect.stringMatching(/fixture-unrecorded/) })
+        expect(body.calls[1]!.answer).toMatchObject({ entry: 'default', match: 'default', failure: null })
+        // The fixture's own directory (APP_FIXTURES_DIR, the `kit` project's), every purpose in it.
+        expect(body.fixtures.map((f) => f.purpose)).toEqual(['fixture-echo'])
+        expect(body.fixtures[0]!.entries.map((e) => e.name)).toEqual(['default'])
+        expect(Object.keys(body)).toEqual(['calls', 'fixtures', 'recordCommand'])
+    })
+
+    test('llm calls an unanswered call pending only while it is fresh, and never one from before answers', async () => {
+        const { clearCaughtLlmRequests } = await import('../adapters/fake/llm')
+        clearCaughtLlmRequests()
+        const dir = path.join(tmp, 'llm-requests')
+        const caught = (id: string, at: string, call?: string) => ({
+            id,
+            at,
+            purpose: 'fixture-echo',
+            ...(call ? { call } : {}),
+            system: null,
+            messages: [{ role: 'user', content: id }],
+            tools: null,
+        })
+        const { writeFileSync } = await import('node:fs')
+        const now = new Date().toISOString()
+        writeFileSync(
+            path.join(dir, '1-1-000001.json'),
+            JSON.stringify(caught('1-1-000001', '2026-01-01T00:00:00.000Z', 'complete')),
+        )
+        writeFileSync(path.join(dir, '1-1-000002.json'), JSON.stringify(caught('1-1-000002', now)))
+        writeFileSync(path.join(dir, '1-1-000003.json'), JSON.stringify(caught('1-1-000003', now, 'stream')))
+        const body = (await (await call('llm')).json()) as SimulatorLlm
+        expect(body.calls.map((c) => [c.question, c.pending])).toEqual([
+            ['1-1-000003', true],
+            ['1-1-000002', false],
+            ['1-1-000001', false],
+        ])
     })
 
     test('inbound offers the fixture handler, and compose takes mail in through it', async () => {
