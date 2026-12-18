@@ -57,6 +57,93 @@ test('an item created in one tenant is invisible from the other', async ({ page 
     await expect(page.getByTestId('items-list')).toContainText(secret)
 })
 
+/** A fresh item's title, and the rows that show it: an item added once must show once. */
+function freshItem(page: Page, name: string) {
+    const title = `${name}-${Date.now()}`
+    return { title, rows: page.getByTestId('item-row').filter({ hasText: title }) }
+}
+
+/** Waits until the card has settled the add: it clears its draft once `onAdd` has resolved. */
+async function addSettled(page: Page) {
+    await expect(page.getByTestId('item-input')).toHaveValue('')
+}
+
+/**
+ * True for a request for the list's first page (no cursor), the one the dashboard makes as it loads. Under `next dev`
+ * React runs the loading effect twice; each spec below lets only the first of those requests through and aborts the
+ * rest (the glue drops a page that fails), so the page whose timing the spec sets is the only one that lands.
+ */
+const isFirstPage = (url: string, method: string) => method === 'GET' && new URL(url).search === ''
+
+test('an item added while the first page loads shows once, when that page read it and lands first', async ({
+    page,
+}) => {
+    const { title, rows } = freshItem(page, 'read-after-insert')
+    await signInAs(page, seedPeople.teamAdmin.id)
+    // The reload's first page is held until the add has written its row, so it reads the row; the add's answer is
+    // held until that page is on screen, so the glue is handed a row it already shows.
+    let inserted!: () => void
+    const insertDone = new Promise<void>((resolve) => (inserted = resolve))
+    let firstPages = 0
+    await page.route('**/api/items', async (route) => {
+        const request = route.request()
+        if (isFirstPage(request.url(), request.method())) {
+            if (++firstPages > 1) return route.abort()
+            await insertDone
+            await route.continue()
+            return
+        }
+        const answer = await route.fetch()
+        inserted()
+        await rows.first().waitFor()
+        await route.fulfill({ response: answer })
+    })
+
+    await page.reload()
+    await addItem(page, title)
+    await addSettled(page)
+    await expect(rows).toHaveCount(1)
+})
+
+test('an item added while the first page loads stays, when that page read before it and lands last', async ({
+    page,
+}) => {
+    const { title, rows } = freshItem(page, 'read-before-insert')
+    await signInAs(page, seedPeople.teamAdmin.id)
+    // A row the first page is sure to hold, so the test can tell when that page has landed. Written outside the page,
+    // which `page.route` does not see.
+    const landmark = freshItem(page, 'landmark')
+    expect((await page.request.post('/api/items', { data: { title: landmark.title } })).ok()).toBe(true)
+    // The reload's first page is read at once and its answer held; the add is written after that read, so the page
+    // lacks the row, and it lands only once the glue has shown the row.
+    let firstRead!: () => void
+    const firstPageRead = new Promise<void>((resolve) => (firstRead = resolve))
+    let release!: () => void
+    const added = new Promise<void>((resolve) => (release = resolve))
+    let firstPages = 0
+    await page.route('**/api/items', async (route) => {
+        const request = route.request()
+        if (isFirstPage(request.url(), request.method())) {
+            if (++firstPages > 1) return route.abort()
+            const answer = await route.fetch()
+            firstRead()
+            await added
+            await route.fulfill({ response: answer })
+            return
+        }
+        await firstPageRead
+        await route.continue()
+    })
+
+    await page.reload()
+    await addItem(page, title)
+    await addSettled(page)
+    release()
+    // The held page has landed once its own row shows.
+    await expect(landmark.rows).toHaveCount(1)
+    await expect(rows).toHaveCount(1)
+})
+
 test('the items list pages, and the endpoint refuses a cursor it cannot read', async ({ page }) => {
     await signInAs(page, seedPeople.teamAdmin.id)
     await expect(page.getByTestId('items-card')).toBeVisible()
