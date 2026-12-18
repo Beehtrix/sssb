@@ -13,7 +13,8 @@ can see exactly where the line between "SSSB ships this" and "your instance buil
 drawn, and why.
 
 As with round 1, everything here is slice-level intent under the one-way/two-way door rule: each build
-slice makes its own detailed design decisions when it starts and records them in `docs/decision-log.md`.
+slice makes its own detailed design decisions when it starts and records them in `docs/decisions/` (in the frozen
+`docs/decision-log.md` before 2026-12-18).
 
 ## Method: app types until saturation
 

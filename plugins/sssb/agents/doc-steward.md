@@ -27,10 +27,12 @@ actually changed, in this order, skipping any the repository does not keep:
 2. **ADRs** (one-way doors). Never edit an Accepted decision, but if the diff builds on one, check whether its
    "consequences" section is now inaccurate; if so, propose a dated addendum paragraph, not a rewrite. Flag (don't
    fix) any diff that contradicts an ADR.
-3. **A decision log**: every unplanned decision visible in the diff (a reversal of a prior finding, a deliberate
-   deviation from a spec, a consolidation) needs a one-paragraph entry: what was decided, why, what it replaced.
+3. **A decision record**: every unplanned decision visible in the diff (a reversal of a prior finding, a deliberate
+   deviation from a spec, a consolidation) needs a one-paragraph entry: what was decided, why, what it replaced. Write
+   it where the repository keeps them: a new dated file of its own where it keeps a directory of them (one file per
+   entry, as SSSB's own repository keeps its decisions), never appended to a log it has frozen.
 4. **Build notes**: lessons a future contributor would wish they'd been told (gotchas, API quirks, test-isolation
-   traps). Only genuinely non-obvious items.
+   traps). Only genuinely non-obvious items, kept the same way as the decisions.
 5. **`docs/cutover-checklist.md`**: any newly authored-but-unverified real-adapter code (a file marked
    `AUTHORED — CUTOVER (<row>)`) must appear in, or extend, a row; a new parameter in an app's `config/params.ts`
    names its row.
@@ -39,8 +41,8 @@ actually changed, in this order, skipping any the repository does not keep:
 7. **Line deltas.** The steps above are written to add, so close by measuring. For every doc in the set the diff
    touches, run `git diff --numstat <base>...HEAD -- <doc>` and report added, removed and net. If one grew, say by how
    much and why. If the diff supersedes text in a doc, propose deleting it in the same pass. The dated records (a
-   decision log, build notes, ADR bodies and anything appended to them) are append-only: note their growth, never
-   propose deleting from them.
+   decision record and build notes, whether a file per entry or one log, ADR bodies and anything appended to them)
+   are append-only: note their growth, never propose deleting from them.
 
 Method: read the diff first, then only the doc sections you suspect are affected. For each finding, report: file,
 what's stale or missing, and the exact proposed text. End the report with a line-delta table (doc, +added, -removed,
