@@ -121,4 +121,25 @@ describe("the theme-contrast check, with the app's variant resolver", () => {
         expect(() => run({ appDir: '.', theme: { functions, variants: [] } })).toThrow(/below 4.5:1/)
         expect(() => run({ appDir: '.' })).not.toThrow()
     })
+
+    it("judges a button with no colour of its own: the resolver's filled text on the primary's fill", () => {
+        const pale: VariantColorsResolver = (input) =>
+            input.variant === 'filled'
+                ? { ...defaultVariantColorsResolver(input), background: '#f8f8f8', hover: '#f0f0f0', color: '#222222' }
+                : defaultVariantColorsResolver(input)
+        const failures = themeContrastFailures({ ...getTenantTheme(), variantColorResolver: pale })
+        expect(failures.map((failure) => failure.control)).toEqual(
+            expect.arrayContaining(['default button', 'default button, hover']),
+        )
+    })
+
+    it('leaves out an answer it cannot measure (a gradient), judging the rest', () => {
+        const gradient: VariantColorsResolver = (input) =>
+            input.variant === 'docket'
+                ? { background: 'linear-gradient(red, blue)', hover: 'red', color: '#ffffff', border: 'none' }
+                : defaultVariantColorsResolver(input)
+        const theme = { ...getTenantTheme(), variantColorResolver: gradient }
+        expect(appVariantPairs(providerTheme(theme), ['docket'])).toEqual([])
+        expect(themeContrastFailures(theme, ['docket'])).toEqual([])
+    })
 })

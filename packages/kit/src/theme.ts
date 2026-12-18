@@ -77,9 +77,10 @@ const PRIMARY_FILLED_OPTIONS: Readonly<Record<string, readonly string[]>> = {
  * `other.sssbText` (#787), which `ThemeProvider` (`@sssb/kit/components/theme-provider`) applies. Last, the identity
  * seam's optional `themeOverride` is merged over all of it, its own `primaryColor` beating a tenant's, before the text
  * colours are derived. The theme is plain data, so a server layout can hand it to the client provider.
-
- * The seam's `themeFunctions` (functions and class maps, which cannot cross from a server layout to the client) are not
- * here: SSSB's `ThemeProvider` merges them over this theme where it renders (`./theme-functions.ts`).
+ *
+ * The app's theme functions (functions and class maps, which cannot cross from a server layout to the client) are not
+ * here: SSSB's `ThemeProvider` takes them as `themeFunctions` and merges them over this theme where it renders
+ * (`./theme-functions.ts`).
  */
 export function getTenantTheme(tenantSlug?: string): MantineThemeOverride {
     const deployment = parseThemeTokens(seamThemeTokens())

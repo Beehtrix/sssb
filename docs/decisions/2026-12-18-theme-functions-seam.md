@@ -29,7 +29,10 @@ stylesheet, and since #105 the static demo lost them altogether. safeinsights/ss
   as text under more contrast for outline, light and subtle: an app's resolver does not lower the bar). The named
   variants are asked for in every colour, at rest and on hover, at 4.5:1, the bar of Mantine's filled controls, whose
   kind an app's variant most resembles. An answer without a text, a background or a hover fails the check, naming the
-  variant and the colour. A variant the app uses and does not name, and a `vars` or `styles` function that sets
+  variant and the colour; one the check cannot read a colour from (a gradient, `currentColor`) is left out in that
+  colour rather than failing every other proof of the theme. A button with no colour of its own is judged too (review
+  round 2): Mantine paints it with the resolver's filled text for the primary on the primary's own fill variables,
+  which an app's resolver need not match. A variant the app uses and does not name, and a `vars` or `styles` function that sets
   colours, are not judged: neither can be called without the component.
 - **The overlays slot from #954 stays**, unchanged.
 - **Held by** `packages/kit/src/theme-functions.test.ts` (the merge, a `styles` function over SSSB's),
