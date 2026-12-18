@@ -17201,6 +17201,7 @@ release notes on Opus). None found a HIGH. What was fixed before the branch's ma
   rough edges), #837 (a package shipped as committed `dist/`, and `check-fences --packages`'s output), and a
   comment on #813 (another app's code reached by name or alias). The uncited AWS fact in `aurora-force-ssl` was
   checked against AWS's reference by the infra reviewer and holds, so it is left as it is.
+
 ## An invitation finishes for an existing account that has a second factor (2026-12-17, `feat/accept-invite-second-factor`)
 
 safeinsights/sssb#194: the real accept-invite form signed an existing account in with the invitation's ticket and
