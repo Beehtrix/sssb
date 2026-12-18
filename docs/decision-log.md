@@ -17199,6 +17199,34 @@ safeinsights/sssb#848. An adoption probe's agent built a nightly job the way `/s
   forever, so such a pair takes a fresh id.
 - **Changeset:** Kind `seam`, Action `required`, a `minor`: the new check fails an app whose recurring kind exists only
   in its seed, which is the bug it names.
+## The map of what CI runs is a doc held to the workflows (2026-12-17, `docs/ci-checks-map`)
+
+safeinsights/sssb#110: sessions took a local `pnpm verify` green for a CI green, then went red on a check `verify`
+never runs, and CLAUDE.md named some of those checks without saying which job ran them.
+
+- **`docs/ci-checks.md`, linked from CLAUDE.md's `verify` paragraph and `docs/README.md`**, not a table inside
+  CLAUDE.md: the rows are long (what a job runs, its local command, whether `verify` covers it), and CLAUDE.md is read
+  every session. One row per job, under its workflow's heading, and the rule it supports above them: a local green is
+  evidence for the "yes" rows only. The e2e difference (`next dev` locally, a production build on CI) is stated beside
+  it.
+- **`tests/tooling/ci-checks-map.test.ts` holds it to `.github/workflows/checks.yml` and `app-checks.yml`, deny by
+  default.** Every command a job's steps run and every action they use is either named setup in the test (installs,
+  Playwright's browsers, git and the shell's own tools, the checkout, Node and cache actions, and
+  `.github/scripts/docs-only.sh`, which only decides whether a job skips) or named in the job's row, by a key the test
+  derives however the command is spelled (`pnpm -w`, `pnpm run`, `pnpm exec`, `npx`, `-F`/`--filter=`, `./`, a script
+  copied to `$RUNNER_TEMP`). It also fails a job with no row, a row for no job, a "yes" whose local command names no
+  root script or one `verify` does not run, a job that calls a workflow the map does not cover, and a workflow file
+  that is neither mapped nor named as one no pull request is judged on (`release.yml`, the issue-closing one). The first
+  version recognised a few command forms only, read no `uses:` step and skipped any reusable workflow; the review
+  showed a dozen spellings of a new check passing it. A second round found the same shape again (a command after `then`,
+  `do`, `{` or `!`; a `$(` inside double quotes; a pnpm script the root does not define; a key that a longer word in the
+  row contains; `git` allowed whole), so the remaining forms were swept as a class rather than by a third round: block
+  words are dropped from a command's front, `$(` is read inside double quotes, every `pnpm <word>` is a key, keys match
+  whole words, and git is allowed by plumbing subcommand only. Flags are not part of a key, by design: a row names what
+  runs, and `--only` or `--dry-run` changing under it is the review's to see. What each `sssb ci` command runs inside is described, not held: `create-generate.test.ts`
+  already reads it from `packages/tools/src/commands/ci.js` for the generated workspace's `verify`.
+- **Rejected:** generating the table from the workflows (the "local command" and "covered" columns are judgement the
+  workflow does not hold), and a doc-only change (a stale map is worse than none, as the issue says).
 
 ## The whole-branch review of `int-p2-security` (2026-12-17, `fix/p2-security-branch-review`)
 
