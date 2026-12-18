@@ -122,19 +122,35 @@ export function nearMiss(value) {
  * @returns {string[]}
  */
 function nearMisses(value) {
-    const positions = [...value].flatMap((char, i) => (/[A-Za-z0-9]/.test(char) ? [i] : []))
-    const at = (/** @type {number} */ i) => nearMiss(value.slice(0, i + 1)) + value.slice(i + 1)
-    const middle = positions[Math.floor(positions.length / 2)]
+    // positions in UTF-16 code units, as `slice` counts them
+    const positions = []
+    for (let i = 0; i < value.length; i++) if (/[A-Za-z0-9]/.test(/** @type {string} */ (value[i]))) positions.push(i)
+    const at = (/** @type {number} */ i) =>
+        value.slice(0, i) + bump(/** @type {string} */ (value[i])) + value.slice(i + 1)
     const lineEnds = []
-    let offset = 0
+    let start = 0
     for (const line of value.split('\n')) {
-        const last = [...line].findLastIndex((char) => /[A-Za-z0-9]/.test(char))
-        if (last >= 0) lineEnds.push(offset + last)
-        offset += line.length + 1
+        for (let i = line.length - 1; i >= 0; i--) {
+            if (/[A-Za-z0-9]/.test(/** @type {string} */ (line[i]))) {
+                lineEnds.push(start + i)
+                break
+            }
+        }
+        start += line.length + 1
     }
+    const middle = positions[Math.floor(positions.length / 2)]
     const candidates = [nearMiss(value)]
     for (const i of [positions.at(-1), middle, positions[0], ...lineEnds]) if (i !== undefined) candidates.push(at(i))
     return [...new Set(candidates)].filter((candidate) => candidate !== value)
+}
+
+/** A letter or digit changed to the next of its kind. @param {string} char @returns {string} */
+function bump(char) {
+    for (const alphabet of ['0123456789', 'abcdefghijklmnopqrstuvwxyz', 'ABCDEFGHIJKLMNOPQRSTUVWXYZ']) {
+        const at = alphabet.indexOf(char)
+        if (at >= 0) return /** @type {string} */ (alphabet[(at + 1) % alphabet.length])
+    }
+    return char
 }
 
 /** A failure that stops the check before it can judge the config (exit 2). */
@@ -157,7 +173,10 @@ export function readCases(text, name = CASES_FILE) {
     try {
         json = JSON.parse(text)
     } catch (error) {
-        return { cases: [], problems: [`${name}: not JSON: ${/** @type {Error} */ (error).message}`] }
+        // the parser's message quotes the file, raw line breaks included, which a CI runner could read as a command
+        // eslint-disable-next-line no-control-regex -- a control character is what this replaces
+        const message = /** @type {Error} */ (error).message.replace(/[\u0000-\u001f\u007f]/g, ' ')
+        return { cases: [], problems: [`${name}: not JSON: ${message}`] }
     }
     const list = isRecord(json) && Object.keys(json).join() === 'cases' ? json.cases : undefined
     if (!Array.isArray(list))
@@ -549,7 +568,7 @@ export function casesFileProblems({ gitleaks, config, workDir, text }) {
         (f) =>
             `${CASES_FILE}: the file itself holds a ${f.rule} finding, which the scan of the commit that adds it would ` +
             'report: give the case’s `allowed` or `line` as a list of strings, cut inside the text the rule matches ' +
-            '(between `-----` and `BEGIN`)',
+            '(for private-key, between `-----` and `BEGIN`)',
     )
 }
 

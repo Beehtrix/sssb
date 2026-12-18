@@ -367,6 +367,12 @@ describe('nearMiss and the canary', () => {
         expect(nearMiss('a\nb')).toBe('a\nc')
     })
 
+    it('refuses a cases file that is not JSON without passing its line breaks on to the log', () => {
+        const [problem] = readCases('{"cases":[\n::error::injected\n').problems
+        expect(problem).toMatch(/not JSON/)
+        expect(problem).not.toMatch(/[\n\r]/)
+    })
+
     it('makes a new Stripe-shaped canary for each run', () => {
         const [a, b] = [canaryCase(), canaryCase()]
         expect(a.allowed).toMatch(/^sk_live_[A-Za-z0-9]{24}$/)
