@@ -17199,6 +17199,7 @@ safeinsights/sssb#848. An adoption probe's agent built a nightly job the way `/s
   forever, so such a pair takes a fresh id.
 - **Changeset:** Kind `seam`, Action `required`, a `minor`: the new check fails an app whose recurring kind exists only
   in its seed, which is the bug it names.
+
 ## The map of what CI runs is a doc held to the workflows (2026-12-17, `docs/ci-checks-map`)
 
 safeinsights/sssb#110: sessions took a local `pnpm verify` green for a CI green, then went red on a check `verify`
