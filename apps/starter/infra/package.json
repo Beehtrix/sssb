@@ -3,7 +3,7 @@
     "version": "0.1.0",
     "private": true,
     "license": "MIT",
-    "description": "This app's deployment: SSSB's SssbApp construct in a stack of its own (ADR-0001, ADR-0014 D8). A draft you take over at cutover.",
+    "description": "This app's deployment: SSSB's SssbApp construct in a stack of its own. A draft you take over at cutover.",
     "scripts": {
         "synth": "cdk synth --quiet",
         "diff": "cdk diff"

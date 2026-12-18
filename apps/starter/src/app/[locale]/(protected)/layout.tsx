@@ -10,7 +10,7 @@ import { frameGlueProps } from './frame-glue-props'
  *
  * Deliberately shorter than SSSB's reference app's: no access-gate evaluation, because this app seeds no
  * agreements and registers no gates. The capability is not removed — it is simply unused, and an
- * unused capability needs no scaffolding (ADR-0012).
+ * unused capability needs no scaffolding.
  */
 export default async function ProtectedLayout({
     children,

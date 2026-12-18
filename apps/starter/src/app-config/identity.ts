@@ -1,7 +1,7 @@
 import type { Locale } from '@sssb/kit/core/locale'
 
 /**
- * Host identity — the app half of the seam the framework reads its slug through (ADR-0012).
+ * Host identity — the app half of the seam the framework reads its slug through.
  *
  * `APP_SLUG` is the ONE value an adopter changes to rename the app's mechanical identity: session and
  * viewpoint cookies, the fake-auth JWT issuer, the service-token audience, outbound webhook header

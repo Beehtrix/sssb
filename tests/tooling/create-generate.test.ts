@@ -225,6 +225,24 @@ describe('@sssb/create: the generated workspace', () => {
         expect(survivors).toEqual([])
     })
 
+    /**
+     * NOTHING CITES WHAT A WORKSPACE DOES NOT HAVE (safeinsights/sssb#861): an ADR or a spike is SSSB's, and an agent in
+     * the workspace can follow neither. A rule the starter's prose leans on is cited as SSSB's guide, which the
+     * workspace carries (`.claude/sssb-guide.md` and its topics).
+     */
+    it('cites no ADR or spike', () => {
+        const cites: string[] = []
+        for (const file of filesUnder(ws)) {
+            read(ws, file)
+                .split('\n')
+                .forEach((line, index) => {
+                    if (/\bADR-?\d{4}\b|\bADRs?\b|\bspikes?\b/i.test(line))
+                        cites.push(`${file}:${index + 1}: ${line.trim()}`)
+                })
+        }
+        expect(cites).toEqual([])
+    })
+
     it("is the app's identity throughout: slug, package names, display name", () => {
         expect(read(ws, 'apps/acme/config/app.ts')).toMatch(/export const APP_SLUG = 'acme'\n/)
         expect(read(ws, 'apps/acme/config/app.ts')).toContain('`acme_session`')

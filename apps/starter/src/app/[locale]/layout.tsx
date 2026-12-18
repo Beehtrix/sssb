@@ -48,7 +48,7 @@ export default async function LocaleLayout({
     if (!hasLocale(routing.locales, locale)) notFound()
     setRequestLocale(locale)
 
-    // The theming seam (ADR-0005): the ACTIVE tenant drives the theme. A signed-out page has no tenant:
+    // The theming seam (SSSB's guide, topic `ui`): the ACTIVE tenant drives the theme. A signed-out page has no tenant:
     // it takes the deployment's theme (`params.ui.theme`), else the first seeded tenant's.
     const user = await auth.getCurrentUser()
     const theme = getTenantTheme(user?.tenantSlug)

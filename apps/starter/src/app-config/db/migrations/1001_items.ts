@@ -1,7 +1,7 @@
 import { Kysely, sql } from 'kysely'
 
 /**
- * The `items` table — this app's only tenant-scoped table, carrying SSSB's RLS pattern (ADR-0004). It runs after every framework migration (name-sorted, 0001–0999
+ * The `items` table — this app's only tenant-scoped table, carrying SSSB's RLS pattern (SSSB's guide, topic `data`). It runs after every framework migration (name-sorted, 0001–0999
  * first), so it can reference `tenants` and `organizations` directly.
  *
  * Two deliberate differences from SSSB's reference app's `1001_tickets`: `org_id` is NOT NULL (this
@@ -23,7 +23,7 @@ export async function up(db: Kysely<any>): Promise<void> {
     await sql`ALTER TABLE items ENABLE ROW LEVEL SECURITY`.execute(db)
     await sql`ALTER TABLE items FORCE ROW LEVEL SECURITY`.execute(db)
     // NULLIF: unset tenant context must mean zero rows, never a cast error — a session that has
-    // ever SET LOCAL this GUC reports '' (not NULL) afterwards. See ADR-0002 spike findings.
+    // ever SET LOCAL this GUC reports '' (not NULL) afterwards.
     await sql`
         CREATE POLICY tenant_isolation ON items
         FOR ALL
