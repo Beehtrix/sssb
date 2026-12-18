@@ -3,6 +3,7 @@ import { afterAll, afterEach, beforeAll, describe, expect, test, vi } from 'vite
 import { makeTestTmpDir } from '../testing/tmp-dir'
 import type { DbPort } from '../ports/db'
 import { DatabaseUnavailableError } from '../ports/errors'
+import { logLineMatches } from '../core/log-terms'
 import type { JobsPort, SubmittedJob, SweepOutcome } from '../ports/jobs'
 
 // The registry is the one thing `runScheduledTick` takes from '../adapters/index' (a real import trips
@@ -405,6 +406,8 @@ describe('runScheduledTick', () => {
         expect(response.headers.get('retry-after')).toBe('5')
         expect(await response.json()).toEqual({ ok: false, error: 'database-unavailable', reason: 'resuming' })
         expect(warn).toHaveBeenCalled()
+        // An operator's alarm finds it by `@sssb/kit/core/log-terms`: a rewording that loses a term fails here.
+        expect(warn.mock.calls.some(([line]) => logLineMatches('tickDatabaseUnavailable', String(line)))).toBe(true)
 
         // Any other failure of the wake says the same: the database cannot be used now.
         state.db = await slowFirstQuery(() => {
@@ -708,6 +711,8 @@ describe('runScheduledTick', () => {
         expect(result.personalData).toMatchObject({ ran: 1, overdue: 1 })
         expect(result).toMatchObject({ personalDataShiftMs: 0, exportsLeftForTime: 0 })
         expect(warn).toHaveBeenCalledWith(expect.stringContaining('1 request(s) have been due for a day or more'))
+        // An operator's alarm finds it by `@sssb/kit/core/log-terms`: a rewording that loses a term fails here.
+        expect(warn.mock.calls.some(([line]) => logLineMatches('personalDataOverdue', String(line)))).toBe(true)
         expect(await erasureState(id), 'run all the same').toBe('settling')
     })
 
