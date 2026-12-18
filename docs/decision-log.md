@@ -18071,3 +18071,47 @@ conformance suite's RLS proof check at a fixed 30 s.
   app's own file. The RLS proof check's own timeout is 60 s, up from 30.
 - **The tick test wakes the simulated database in `beforeAll`**, so the tick's wake is warm and its deadline is the
   tick's own; the unreachable-database test keeps its own rejecting `ready`.
+
+## The generated app shows its bell, through kit handlers and a kit hook (2026-12-18, `feat/notification-handlers-565`)
+
+safeinsights/sssb#565, with #594's first half. SSSB tells a person in-app when a copy of their data is ready, and the
+generated app showed in-app notices nowhere: no notifications routes, no bell in its frame. An adoption probe that
+wanted a notice "in the app" copied about 60 lines from the showcase, rewriting around helpers only the showcase has.
+
+- **The issue's open question, answered: the bell ships in the generated app.** SSSB's own notices (a ready copy, and
+  where the app has operators, the stuck-erasure alarm) are sent in-app by default (`notificationChannels` names
+  `in_app` in the starter), so without a bell they reach nobody. An app that delivers no `in_app` drops the two
+  routes and the bell; the guide's notifications topic says to keep them while it does.
+- **One-line handlers, as team management and personal data have.** `@sssb/kit/server-lib/notification-handlers`:
+  `notificationsGET` and `markNotificationsReadPOST`, the showcase's two routes moved into the kit with its route tests
+  (in the fixture's vocabulary). Each opens with `withPortErrors` and refuses another method, authorizes the self-only
+  `Notification` subject on the session's org (as the showcase's did, so a person with the role `none` still reads
+  their own bell), and finds the tenant by the session's slug, a 404 where it names none (the showcase answered its own
+  `unknown tenant` 404). A new published subpath; the internal-module count does not change.
+- **The polling is a kit hook, not glue an app copies.** `useNotificationFeed(refreshKey)` in the bell's own module
+  (`@sssb/kit/components/notifications/notification-bell`): read on mount, every 30 seconds and when `refreshKey`
+  changes (the glue passes `usePathname()`, so a navigation reads it; the kit stays router-agnostic), mark-all-read on
+  open with the badge cleared at once. Unlike the showcase's glue it swallows a failed fetch, which the showcase left
+  as an unhandled rejection. Both apps use it; the showcase mounts the kit's handlers too, so the code lives once.
+- **Review round 1 (Opus), two LOWs in the hook, both taken.**
+    - A read answered after a later one is dropped (a counter in a ref): a poll begun before the bell opened no longer
+      brings back the badge the open cleared.
+    - Opening no longer marks unseen notices read when it need not. While the list holds every unread notice (the
+      feed's `unread` is no more than the listed unread rows), it marks those by id, so a notice that arrived since the
+      last read (an operator's alarm, say) stays unread and shows on the next read. When more are unread than the
+      newest 20 it lists, it still marks them all, as the recorded mark-all-on-open decision did. Rejected: marking only
+      the listed ids always, which the reviewer proposed: with no paging, a person with more than 20 unread could
+      never clear the badge. Paging the list, or saying how many more there are, stays with safeinsights/sssb#594.
+- **Links.** The starter's glue links a ready copy to the profile and a held erasure to nothing: it mounts none of the
+  operators' pages a team admin pauses one from. The static demo's `DemoShell` links a held erasure to its own page,
+  as before; the starter's demo has that page, its server does not.
+- **Specs.** Both hosts' page-frame specs expect the bell (one helper, `apps/starter/tests/page-frame.ts`); the
+  server's profile spec finds the ready copy's notice in the bell, linked to the profile, after the Simulator's
+  run-due makes it; the static demo's page-frame spec does the same through the demo's immediate copy.
+- **#594.** Its first ask (a generated app shows in-app notices, so an operator's alarm reaches someone) holds now for
+  the starter. Its second, the bell listing 20 rows while its badge counts every unread one, is unchanged and stays
+  open there.
+- **`sssb remove-items`.** Its diffs touch none of the files this changes, so they apply as they were
+  (`tests/tooling/remove-items.test.ts`).
+- **Changesets:** two, one per section. The handlers and the hook are Kind `seam` (an `exports` addition), Action
+  `optional`; the starter's bell is Kind `scaffold`, Action `optional`, with the three steps an existing app takes.
