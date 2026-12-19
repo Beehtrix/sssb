@@ -205,3 +205,47 @@ hatches over the construct's ids. The maintainer accepted an optional prop for i
   The runbook's order, migrations before traffic, holds on both paths.
 - A stack that ships its code must not also have it shipped with `update-function-code`: its next deploy puts its own
   code back (`docs/runbooks/deploy.md`).
+
+## Addendum (2026-12-18): the server's artifact and its check are SSSB's; uploading and deploying stay the pipeline's
+
+Until now the runbook was all an adopter had for the server's code (`docs/runbooks/deploy.md`, steps 1 and 2): zip the
+standalone build, put the static files beside its server.js, write a `run.sh`. An adopter wrote that, a check that
+loads the result with stand-in values, and scripts that invoke the Migrator and provision rows, and found on the way
+that a zip of a pnpm install cannot simply follow its links. Packaging is not bound to an account, as the pipeline is,
+so the maintainer accepted two commands for it (safeinsights/sssb#107 is the related issue), and declined the rest.
+
+**Decision.** `@sssb/tools` ships `sssb package-server` and `sssb check-server`:
+
+- `package-server` turns the app's `next build` (`output: 'standalone'`) into the artifact: a bundle with `run.sh` at
+  its root, the same bundle as a zip whose bytes the same build always makes, and the assets bucket's files at their
+  keys. The zip is what `update-function-code` takes, and what `serverCode` takes as `Code.fromAsset` of the zip
+  (addendum 2026-12-18 above): CDK uploads a `.zip` asset as it is.
+- `check-server` unpacks that zip as Lambda would, starts its `run.sh` under `APP_MODE=real` with stand-in values for
+  every variable a real deployment requires (pointing at nothing, no credential of the machine running it), and fails
+  unless the server answers a GET of `/api/health` with a 2xx. The starter now has that route, as the showcase did.
+- Neither uploads, invokes or deploys anything. The pipeline, its accounts and its approval gates stay the adopter's,
+  as the Decision says. Invoking the Migrator stays a pipeline step (or the stack's, under `serverCode`); provisioning
+  a fixed org source's rows belongs in the Migrator, not in a command.
+
+**The bundle has no links in it.** Under pnpm's isolated linker a package's dependencies are links beside its real
+directory, and Node resolves from the real directory. Following the links, as `cp -RL` or CDK's zip of a directory
+does, moves each package away from its dependencies: the starter's server died on its first `require`
+(`@swc/helpers` from `next`), and the bundle grew from 85 to 222 MB, near Lambda's 250 MB. `package-server` instead
+places each package where Node's walk up the directories finds it, once where one copy serves every user and nested
+where two versions meet, and `check-server` runs the result. The starter's bundle is 73 MB, zipped 25 MB.
+
+**Rejected.**
+
+- **Keeping the links in the zip.** The bundle would be exactly the build, but AWS documents nothing about links in a
+  deployment package, and `check-server` could not prove what Lambda would do with them.
+- **Bundling the server with esbuild into one file.** Next's standalone server loads its own modules by path at run
+  time; a bundle of it is a project of its own, against the Decision's "Next upgrades don't wait on an adapter".
+- **`sssb invoke` and provisioning commands.** Each needs credentials and an account, which is the pipeline's.
+
+**Costs, accepted.** A package Next's build reaches under a second name (its hashed alias for a server-external
+package, `pg-<hash>`, beside the name another package requires it by) is two copies in the bundle, so two instances
+where the links made one. `check-server` proves that the server boots and answers, not the deployment's own values,
+nor the network: the deployed `/api/health` and the sign-in page still do (the runbook's step 5). Building in real mode
+needs every required variable at build time (Next imports each route to collect its configuration, and the real
+registry refuses a missing one), so a pipeline builds with the deployment's environment or with stand-ins for its
+secrets, and with its own public values (`NEXT_PUBLIC_*`), which the build compiles in.

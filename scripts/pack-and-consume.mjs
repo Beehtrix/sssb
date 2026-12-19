@@ -15,7 +15,9 @@
 //              and `sssb ci synth`, `pnpm knip` and `pnpm jscpd` (the workspace's own CI job), `sssb check-gitleaks
 //              --no-scan` (its secret-scan job's check, without the binary), then that the workflow's
 //              pin, the plugin marketplace's in `.claude/settings.json` and the packed kit's release stamp are one
-//              commit, which holds the plugin, and that `sssb doctor` says they match. Then it runs `sssb remove-items --drop-migrations` on the app (after the untouched
+//              commit, which holds the plugin, and that `sssb doctor` says they match, and (unless
+//              --skip-build-and-e2e) builds the app in real mode with stand-ins and runs `sssb package-server` and
+//              `sssb check-server` over it. Then it runs `sssb remove-items --drop-migrations` on the app (after the untouched
 //              check, which it would trip, and before the partial installs) and the gates again over what is left. CI's `adoption-probe`
 //              job, a required check. A failure here is the generator's to fix, never this script's.
 //   (neither)  both, the multi-app shape first.
@@ -116,6 +118,7 @@ import {
     registryPackument,
 } from './pack-and-consume/checks.mjs'
 import { WORKAROUNDS, unusedWorkarounds } from './pack-and-consume/workarounds.mjs'
+import { standIns } from '../packages/tools/src/commands/check-server.js'
 import { candidateNotes } from './release.mjs'
 
 const REPO = path.resolve(import.meta.dirname, '..')
@@ -1913,6 +1916,24 @@ function generatedUntouched() {
 }
 
 /**
+ * THE SERVER'S ARTIFACT (ADR-0001, addendum 2026-12-18): the generated app built in real mode, as a deploy builds it,
+ * with `sssb check-server`'s stand-ins for every variable a real deployment requires, then the PACKED @sssb/tools'
+ * `sssb package-server` and `sssb check-server` over it. What this adds to the unit tests' fixture: the bundle is made
+ * from a pnpm install of the tarballs, laid out as an adopter's is, and its server answers its health route unpacked.
+ */
+function serverGenerated() {
+    const app = path.join(GEN, 'apps', GEN_APP)
+    // `next build` sets NODE_ENV itself.
+    const buildEnv = Object.fromEntries(Object.entries(standIns(0)).filter(([name]) => name !== 'NODE_ENV'))
+    run('pnpm', ['run', 'build'], {
+        cwd: app,
+        env: { ...generatedEnv(), ...buildEnv, CLERK_AUTHORIZED_PARTIES: 'https://app.sssb-check-server.invalid' },
+    })
+    run('pnpm', ['exec', 'sssb', 'package-server'], { cwd: app })
+    run('pnpm', ['exec', 'sssb', 'check-server'], { cwd: app })
+}
+
+/**
  * THE ITEMS SLICE COMES OUT (adoption follow-up 2). `sssb remove-items` on the generated app, as an adopter runs it
  * first: a dry run that changes nothing, then the whole slice (`--drop-migrations`: this workspace's database has never
  * run its migrations), then the gates an adopter runs next on what is left. The patch it applies is a diff of the
@@ -2238,6 +2259,9 @@ if (RUN_GENERATED) {
         gitleaksGenerated,
     )
     step('generated: the workflow and plugin pins are the kit’s release commit, and the plugin is there', pinsGenerated)
+    if (!SKIP_BUILD_AND_E2E) {
+        step('generated: a real-mode build, sssb package-server and sssb check-server', serverGenerated)
+    }
     step('generated: every file the generator wrote is unchanged', generatedUntouched)
     step(
         'generated: sssb remove-items takes the Items slice out, and the gates pass over what is left',
