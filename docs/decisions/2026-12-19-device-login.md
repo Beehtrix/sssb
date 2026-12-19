@@ -75,6 +75,6 @@ of networks and, for the page's lookups, of a person's id, whose window the eras
 **Second-factor mark.** The token-hardening slice of the same wave adds `issuePersonalToken`'s `secondFactor` and a
 column for it on phase 2's codes; whichever of the two merges second wires it through the device request's approval.
 
-**Migration 0043.** 0042 is the token-hardening slice's. If it also replaces `sssb_erase_person`, whichever of the two
-merges second rebuilds its eraser from the other's body, so neither step is dropped. Expired requests and rate windows
+**Migration 0043.** 0042 was held for the token-hardening slice, which landed after this one as 0044; 0042 is unused.
+0044 does not replace `sssb_erase_person`, so 0043's eraser stands. Expired requests and rate windows
 are swept by the scheduled tick in the next change (safeinsights/sssb#1003).

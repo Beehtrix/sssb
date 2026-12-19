@@ -13,7 +13,12 @@
 - After a database restore, the scheduled tick revokes every live token of a tenant where a revocation made since the
   backup had been counted by a tick (reason `restore`). It keeps a counter beside the erasure log, at
   `personal-data-log/personal-tokens/<tenant id>.json`, which a restore does not touch. With storage `none` there is no
-  counter, and a restore brings revoked tokens back, as it brings erased people back.
+  counter, and a restore brings revoked tokens back, as it brings erased people back. The guard misses a revocation no
+  tick had counted before the restore (one made after the guard last stepped the tenant). It fails safe the other way:
+  a database that has lost a tenant's counter row while the bucket keeps its counter reads as restored (one rebuilt or
+  recreated beside the bucket it used, the tenant's id the same, or migration 0044 rolled back and run again), and the
+  next tick revokes every token then live in each tenant where the guard had counted a revocation. When you reset a
+  database on purpose and keep its bucket, delete `personal-data-log/personal-tokens/` from the bucket with it.
 - A token minted before its person's current membership of its team began, by someone removed at the identity provider
   and added again since, is refused and revoked (`standing`). `MemberStanding` gains `memberSince`, which Clerk's
   adapter fills from the membership. `VerifiedPersonCredential` gains `issuedAt`, and `abilityActorFromCredential` takes
@@ -40,6 +45,9 @@
   now refused (403). Have the person do it from their session.
 - An app whose people act under a multi tenancy with an account that claims no tenant, or another tenant, loses their
   credentials' standing there. Write the claim the people's sessions already need.
+- A deployment whose database is reset on purpose beside a bucket it keeps (a staging database rebuilt, say) deletes
+  `personal-data-log/personal-tokens/` from the bucket in the same step, or the next tick revokes every live token.
 
-**Now deletable.** A hand-written step in a restore runbook that asks people to revoke and re-mint their tokens, and an
-app's own sweep that revokes a person's tokens when their tenant claim moves.
+**Now deletable.** An app's own sweep that revokes a person's tokens when their tenant claim moves. A restore runbook's
+step that asks people to revoke and re-mint their tokens narrows to the revocations the guard misses (above) and to a
+deployment with storage `none`; it does not go.
