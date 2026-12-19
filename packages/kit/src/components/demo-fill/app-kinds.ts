@@ -1,6 +1,6 @@
 import type { AppSecretKind, DemoFillKeeper, DemoFillSource } from './context'
 
-export type { AppSecretKind, DemoFillKeeper, DemoFillSource, DemoSecret } from './context'
+export type { AppSecretKind, DemoFillSource } from './context'
 
 declare const appKindsBrand: unique symbol
 
