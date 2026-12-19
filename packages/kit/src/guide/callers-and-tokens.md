@@ -130,7 +130,9 @@ Read this before accepting a personal API token, a service key, a machine upload
 - An inbound-email handler (`src/app-config/inbound-email.ts`) matches a person only by `ctx.fromEmail`, which is null
   unless the message's `From` header names one plain address and the mail provider verified a DKIM signature made by
   that address's domain itself (`ctx.senderAuthenticated`). File anything else `unmatched`, or attribute it to a system
-  actor of your own, never to a person found by `ctx.claimedFrom`, which anyone can write. A provider's webhook
+  actor of your own, never to a person found by `ctx.claimedFrom`, which anyone can write. A handler's static-demo half
+  (`DemoInboundHandler`, `@sssb/kit/demo-static/contracts`) gets the same three fields by the same rule, so it matches by
+  `fromEmail` too; the Simulator's compose can send mail whose sender is not authenticated. A provider's webhook
   signature proves only that the provider posted the message. A route that feeds intake passes the `From` header as
   `from` and the provider's verdict as `senderVerdict` (for Mailgun, `mailgunSenderVerdict(form)` from
   `@sssb/kit/service-auth/mailgun`), never the envelope sender, which no signature covers. It passes the message's
