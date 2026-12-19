@@ -9,8 +9,8 @@
 //   simply be followed), the app's `.next/static` and `public/` beside its server.js, as Next serves them, and a
 //   `run.sh` at its root that starts that server.js, for the Lambda Web Adapter. It sets no HOSTNAME or PORT: the
 //   function's environment does (`SssbApp`). A link in `public/` or `.next/static` that stands for something outside
-//   the app is refused, and so is a dotenv file or a link to one (../server-package/assets.js); a link inside the app is
-//   copied as the file it stands for.
+//   the app is refused, and so is a dotenv file, a link to one, and a link to the repository, the build output or a
+//   credential file (../server-package/assets.js); any other link inside the app is copied as the file it stands for.
 // - `server.zip`: `server/`, zipped the same way every time (../server-package/zip.js), for `update-function-code`, or
 //   for `SssbApp`'s `serverCode` as `aws_lambda.Code.fromAsset('<out>/server.zip')`, which uploads it as it is.
 // - `static/`: what the assets bucket serves, at its keys: `_next/static/…` from `.next/static`, and `public/`'s files
