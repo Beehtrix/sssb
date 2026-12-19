@@ -37,6 +37,7 @@ const { mintPersonalTokenPOST, personalTokensGET, revokePersonalTokenDELETE } =
     await import('./personal-token-handlers')
 const { PersonalTokenRefusedError } = await import('./personal-tokens')
 const { noteSessionOrg } = await import('../testing/session-org')
+const { setWorldClock } = await import('../db/family')
 
 const TENANT = 'a0000000-0000-4000-8000-000000000001'
 const ORG = 'b0000000-0000-4000-8000-000000000002'
@@ -121,6 +122,18 @@ describe('mintPersonalTokenPOST', () => {
             }),
         )
         expect(Math.round((input.expiresAt.getTime() - Date.now()) / 86_400_000)).toBe(90)
+    })
+
+    test('sets the expiry on the world clock in a simulated world, which judges it, so a token minted after an advance is not born expired', async () => {
+        const world = new Date(Date.now() + 10 * 86_400_000)
+        setWorldClock(() => world)
+        try {
+            expect((await mint({ label: 'laptop', expiresInDays: 7 })).status).toBe(201)
+        } finally {
+            setWorldClock(null)
+        }
+        const input = h.issue.mock.calls[0]![0] as { expiresAt: Date }
+        expect(input.expiresAt.getTime() - world.getTime()).toBe(7 * 86_400_000)
     })
 
     test('null is no expiry; anything but a whole number of days up to 366 is a 400', async () => {
