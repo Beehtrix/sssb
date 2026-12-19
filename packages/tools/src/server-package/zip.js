@@ -3,9 +3,9 @@
 // and read back by `sssb check-server` as Lambda unpacks it. No dependency: a zip of regular files is a few headers.
 //
 // Every entry is a regular file, in byte order of its path, dated 1980-01-01 (the format's first instant), with the
-// Unix mode 0755 or 0644 by the source's execute bit (Lambda runs `run.sh` only if it is executable). No directory
-// entries: an unzip makes each file's directories, as Lambda's does. Deflated, or stored where deflating would grow it.
-// The classic format only: at most 65,535 entries and 4 GiB, far past Lambda's own 250 MB unzipped.
+// Unix mode 0755 or 0644 by the source's execute bit (so `run.sh` stays executable). No directory entries, as CDK's own
+// zips have none (`writeZipFile` in the `aws-cdk` CLI: `onlyFiles`). Deflated, or stored where deflating would grow it.
+// The classic format only: at most 65,534 entries and 4 GiB, far past Lambda's own 250 MB unzipped.
 import {
     closeSync,
     mkdirSync,
@@ -132,7 +132,7 @@ export function writeZip(dir, zipFile) {
 }
 
 /**
- * Unpacks `zipFile` into `dir` as Lambda would, and refuses what this tool never writes: a link, a path that climbs
+ * Unpacks `zipFile` into `dir`, keeping each file's mode, and refuses what this tool never writes: a link, a path that climbs
  * out of `dir`, a damaged entry, the 64-bit format.
  * @param {string} zipFile
  * @param {string} dir

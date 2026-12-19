@@ -11,7 +11,7 @@
 
 **What changed.** `sssb package-server`, run in an app after its real-mode `next build`, writes the server's artifact
 under `.next/sssb-server/`: `server/` (the standalone build with no links in it, its static files beside its server.js,
-a `run.sh` at its root), `server.zip` (the same, the same bytes for the same build) and `static/` (the assets bucket's
+a `run.sh` at its root), `server.zip` (the same, the same bytes for the same build under the same Node) and `static/` (the assets bucket's
 files at their keys). `sssb check-server` unpacks the zip, starts it under `APP_MODE=real` with stand-in values and no
 credentials, and fails unless `GET /api/health` answers 2xx. Neither uploads or deploys anything. The starter gains
 that health route, `src/app/api/health/route.ts`.

@@ -1,8 +1,9 @@
 // @ts-check
-// `sssb package-server [--app <dir>] [--out <dir>]`: the server's deployable artifact, from the app's `next build`
+// `sssb package-server [--app <dir>] [--out <dir, from the app>]`: the server's deployable artifact, from the app's `next build`
 // (`output: 'standalone'`). SSSB builds the artifact and `sssb check-server` checks it; uploading it and deploying it
 // stay the adopter's pipeline (ADR-0001, addendum 2026-12-18). It writes, under `--out` (`.next/sssb-server` by
-// default, which the next `next build` clears with the rest of `.next`):
+// default, which the next `next build` clears with the rest of `.next`, unless the app's config turns `cleanDistDir`
+// off):
 //
 // - `server/`: the standalone tree with no links in it (../server-package/materialize.js says why pnpm's links cannot
 //   simply be followed), the app's `.next/static` and `public/` beside its server.js, as Next serves them, and a
@@ -14,7 +15,7 @@
 //   at the top (`/assets/*` is served from the bucket). `serverCode.staticAssets` takes it as
 //   `aws_s3_deployment.Source.asset('<out>/static')`.
 //
-// The same build makes the same bytes. It fails when the unzipped server is over Lambda's 250 MB, which no deploy
+// The same build makes the same bytes, under the same Node (whose zlib compresses). It fails when the unzipped server is over Lambda's 250 MB, which no deploy
 // would get past.
 import {
     chmodSync,
@@ -55,8 +56,8 @@ export function runScript(serverPath) {
 }
 
 /**
- * A path as the file system names it: its nearest existing ancestor's real path (links followed, and the case the disk
- * holds, on a file system that ignores case), with the rest appended.
+ * A path as the file system names it: its nearest existing ancestor's real path (links followed, and that part in the
+ * case the disk holds, on a file system that ignores case), with the rest appended as typed.
  * @param {string} p
  */
 function canonical(p) {

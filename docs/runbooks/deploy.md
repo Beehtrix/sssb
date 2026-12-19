@@ -13,8 +13,8 @@
   `sssb check-server` then unpacks the zip, starts it with stand-in values, and fails unless `GET /api/health` answers
   2xx. Both run offline, with no credentials. `run.sh` leaves `HOSTNAME` alone: `SssbApp` sets it to `0.0.0.0` in the
   function's environment, and a `run.sh` that exports another value (`sssb serve-standalone`'s `127.0.0.1`, say)
-  breaks requests through the auth provider's proxy (ADR-0001, addendum 2026-11-19); `check-server` hangs on such a
-  bundle and fails it.
+  breaks requests through the auth provider's proxy (ADR-0001, addendum 2026-11-19); `check-server` fails such a bundle:
+  its health request is never answered.
 - Stack: `apps/<app>/infra/`, one stack holding SSSB's `SssbApp` construct
   (`packages/cdk`) — server Lambda + Web Adapter layer, CloudFront, S3 assets, migrator Lambda, Aurora
   Serverless v2, in one of two network shapes (`apps/showcase/infra/README.md`: the Lambdas in the VPC with a

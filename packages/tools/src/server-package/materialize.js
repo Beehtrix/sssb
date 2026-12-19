@@ -16,12 +16,13 @@
 // an enclosing package's or app's entries), nearest first. A need the walk up from the copy already resolves to the
 // same package is met; one the walk resolves to nothing is placed at the top-level node_modules, where every later user
 // finds it too; one the walk resolves to another package is placed beside the copy, ahead of it. So a package used by
-// many is copied once, at the top, and a second version is nested under whatever needs it, as npm's hoisted layout
-// does. The tree's top levels, its own top-level entries and then pnpm's hoisting directory
+// many is copied once, at the top (unless another version took the top first), and a second version is nested under
+// whatever needs it, as npm's hoisted layout does. The tree's top levels, its own top-level entries and then pnpm's hoisting directory
 // (`node_modules/.pnpm/node_modules`, which serves dependencies a package uses without declaring them), go to the top
-// first. Two costs: a name a package resolved to nothing may now find a package placed at the top for another (an
-// optional `require` that found nothing finds it); and where the hoisting directory and the top-level entries hold
-// different versions of a name, a package that used it undeclared gets the top-level one.
+// first. The costs fall on names a package resolves without having them in its context: one that resolved to nothing
+// may now find a package placed at the top for another (an optional `require` that found nothing finds it), and one it
+// used undeclared may now resolve to another version (the top-level entry where pnpm's hoisting directory held
+// another, or the one its new neighbours depend on).
 //
 // A link that points outside the standalone tree is refused: the server would have read it from the build machine,
 // and it is not in the bundle. A link that points nowhere is dropped, as Node would find nothing there either.

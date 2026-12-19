@@ -1,16 +1,18 @@
 // @ts-check
-// `sssb check-server [--app <dir>] [--zip <file>] [--path <path>] [--env NAME=VALUE]... [--timeout <seconds>]`: unpacks
-// the zip `sssb package-server` wrote, as Lambda would, starts its `run.sh` with stand-in values for everything a real
+// `sssb check-server [--app <dir>] [--zip <file, from the app>] [--path <path>] [--env NAME=VALUE]... [--timeout <seconds>]`: unpacks
+// the zip `sssb package-server` wrote into a directory of its own, starts its `run.sh` with stand-in values for everything a real
 // deployment's server needs, and fails unless the server answers a GET of `--path` (`/api/health`) with a 2xx. What it
-// proves: the bundle is complete (every module its server loads is in it, where Node finds it), its run.sh starts it,
-// and the app's real adapters accept a deployment's shape of environment. What it cannot: that the deployment's own
+// proves: every module the server loads to start and answer that request is in the bundle, where Node finds it, its
+// run.sh starts it, and, where the route loads the real adapters (the starter's imports `@sssb/kit/adapters/index`,
+// which builds them), that they accept a deployment's shape of environment. What it cannot: that the deployment's own
 // values are right, which only the deployed server's `/api/health` and sign-in page show (docs/runbooks/deploy.md).
 //
 // It listens where the function's server does, on every address (HOSTNAME 0.0.0.0, below), for as long as the check
 // runs, and is asked on loopback.
 //
 // HERMETIC. The server is handed the stand-ins and nothing of this shell's environment but PATH (so `node` is found,
-// this Node first), so no credential of the machine running the check reaches it. The stand-ins point at nothing:
+// this Node first; HOME and TMPDIR point into the unpacked bundle), so no credential of the machine running the check
+// reaches it. The stand-ins point at nothing:
 // the database URL at a closed local port, Clerk's keys at a reserved `.invalid` name, AWS at no account. The health
 // route reads no data, so nothing is called; a server that reached out anyway would fail, not leak.
 //
@@ -34,7 +36,7 @@ const STANDIN_PUBLISHABLE_KEY = `pk_live_${Buffer.from('clerk.sssb-check-server.
 
 /**
  * Values in the shape a real deployment's server is given, pointing at nothing. Every variable `@sssb/kit` requires
- * of a `pg` deployment with its optional ports at their defaults is here (tests/tooling/check-server.test.ts holds
+ * of a `pg` deployment with its optional ports at their defaults is here (tests/tooling/server-package.test.ts holds
  * this to the kit's snapshot), so a kit that requires a new one fails that test, not an adopter's pipeline.
  * @param {number} port
  * @returns {Record<string, string>}
@@ -45,7 +47,7 @@ export function standIns(port) {
         NODE_ENV: 'production',
         NEXT_TELEMETRY_DISABLED: '1',
         DATABASE_TRANSPORT: 'pg',
-        // Port 9 (discard) on loopback: nothing listens, so a connection is refused at once.
+        // Port 9 (discard) on loopback, where nothing listens on a machine that runs no discard service.
         DATABASE_URL: 'postgres://sssb_check_server:stand-in@127.0.0.1:9/sssb_check_server',
         NEXT_PUBLIC_CLERK_PUBLISHABLE_KEY: STANDIN_PUBLISHABLE_KEY,
         CLERK_SECRET_KEY: 'sk_live_sssb-check-server-stand-in',

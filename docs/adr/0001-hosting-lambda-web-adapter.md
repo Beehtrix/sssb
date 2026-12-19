@@ -220,7 +220,7 @@ so the maintainer accepted two commands for it (safeinsights/sssb#107 is the rel
   its root, the same bundle as a zip whose bytes the same build always makes, and the assets bucket's files at their
   keys. The zip is what `update-function-code` takes, and what `serverCode` takes as `Code.fromAsset` of the zip
   (addendum 2026-12-18 above): CDK uploads a `.zip` asset as it is.
-- `check-server` unpacks that zip as Lambda would, starts its `run.sh` under `APP_MODE=real` with stand-in values for
+- `check-server` unpacks that zip into a directory of its own, starts its `run.sh` under `APP_MODE=real` with stand-in values for
   every variable a real deployment requires (pointing at nothing, no credential of the machine running it), and fails
   unless the server answers a GET of `/api/health` with a 2xx. The starter now has that route, as the showcase did.
 - Neither uploads, invokes or deploys anything. The pipeline, its accounts and its approval gates stay the adopter's,
@@ -231,20 +231,25 @@ so the maintainer accepted two commands for it (safeinsights/sssb#107 is the rel
 directory, and Node resolves from the real directory. Following the links, as `cp -RL` or CDK's zip of a directory
 does, moves each package away from its dependencies: the starter's server died on its first `require`
 (`@swc/helpers` from `next`), and the bundle grew from 85 to 222 MB, near Lambda's 250 MB. `package-server` instead
-places each package where Node's walk up the directories finds it, once where one copy serves every user and nested
-where two versions meet, and `check-server` runs the result. The starter's bundle is 73 MB, zipped 25 MB.
+copies each package with everything it resolved where it was, to the top-level `node_modules` where nothing else answers
+for its name and beside its user where another version does (`packages/tools/src/server-package/materialize.js`), and
+`check-server` runs the result. The starter's bundle is 73 MB, zipped 25 MB.
 
 **Rejected.**
 
 - **Keeping the links in the zip.** The bundle would be exactly the build, but AWS documents nothing about links in a
   deployment package, and `check-server` could not prove what Lambda would do with them.
-- **Bundling the server with esbuild into one file.** Next's standalone server loads its own modules by path at run
-  time; a bundle of it is a project of its own, against the Decision's "Next upgrades don't wait on an adapter".
+- **Bundling the server with esbuild into one file.** A bundle of Next's standalone server is a project of its own,
+  against the Decision's "Next upgrades don't wait on an adapter".
 - **`sssb invoke` and provisioning commands.** Each needs credentials and an account, which is the pipeline's.
 
 **Costs, accepted.** A package Next's build reaches under a second name (its hashed alias for a server-external
 package, `pg-<hash>`, beside the name another package requires it by) is two copies in the bundle, so two instances
-where the links made one. `check-server` proves that the server boots and answers, not the deployment's own values,
+where the links made one (a stub that forwarded to one copy would serve the alias's root, not the subpaths Next's
+chunks also require, `prettier-<hash>/standalone`). A name a package resolved to nothing may now find a package placed at
+the top for another, so an optional `require` that found nothing can find something; and a name a package uses without
+declaring it may now resolve to another version (the top-level entry where pnpm's hoisting directory held another, or
+the one its new neighbours depend on). `check-server` proves that the server boots and answers, not the deployment's own values,
 nor the network: the deployed `/api/health` and the sign-in page still do (the runbook's step 5). Building in real mode
 needs every required variable at build time (Next imports each route to collect its configuration, and the real
 registry refuses a missing one), so a pipeline builds with the deployment's environment or with stand-ins for its

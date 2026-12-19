@@ -178,10 +178,9 @@ describe('materialize', () => {
         materialize(path.join(scratch, 'standalone'), out)
         expect(linksUnder(out)).toEqual([])
         // Every name resolves to the same package. A package reached under a second name (Next's hashed alias of a
-        // server-external package) is a second copy, so a second instance, where the links made it one: no tree
-        // without links can do otherwise.
+        // server-external package) is a second copy, so a second instance, where the links made it one.
         // And a package placed at the top is found by code that never declared it, where pnpm's layout hid it
-        // (`appSeesB`): a name that resolved to nothing may now resolve; none resolves to another package.
+        // (`appSeesB`): a name that resolved to nothing may now resolve.
         expect(report(path.join(out, 'apps', 'web'))).toEqual({ ...before, oneA: false, appSeesB: true })
         // Each package once, at the top, hoisted by pnpm (`c`) or not (`h`); the second `b` under the package that
         // uses it.
