@@ -351,10 +351,11 @@ describe("checks.yml's call to it", () => {
     it('covers every app, and synthesizes every app’s infra', () => {
         expect(Object.keys(sssb.with ?? {}).sort()).toEqual(['coverage', 'docs-only', 'synth', 'unit-shards'])
         expect(sssb.with!['unit-shards']).toBe(2)
-        // Coverage on a push to `main` only: a pull request's unit run goes without. That holds only while nothing gates
+        // Coverage on a push to `main` only: a pull request's unit run, and an integration branch's push run, go without.
+        // That holds only while nothing gates
         // on coverage: with thresholds in the root config, a pull request would merge green and the push to `main`
         // that runs them would fail, holding the release. Thresholds and this setting change together.
-        expect(sssb.with!['coverage']).toBe("${{ github.event_name == 'push' }}")
+        expect(sssb.with!['coverage']).toBe("${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}")
         expect(readFileSync(path.join(ROOT, 'vitest.config.ts'), 'utf8')).not.toMatch(/\bthresholds\s*:/)
         const infra = readdirSync(path.join(ROOT, 'apps'))
             .filter((app) => existsSync(path.join(ROOT, 'apps', app, 'infra', 'package.json')))
@@ -387,6 +388,11 @@ describe("checks.yml's call to it", () => {
         )
     })
 })
+
+/** checks.yml's jobs with the integration fast path (.github/scripts/int-pr.sh), its skip step, and the gate of their work. */
+const INT_FAST = ['adoption-probe', 'pack-and-consume']
+const INT_SKIPPED = 'Skipped (pull request into an integration branch)'
+const HEAVY = "steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr != 'true'"
 
 // The docs-only fast path (.github/scripts/docs-only.sh; docs/decision-log.md, "A fast path for docs-only pull
 // requests"). Each job with one still RUNS, so every check reports under its own name, and gates every step but the one
@@ -464,7 +470,12 @@ describe('the docs-only fast path', () => {
         const job = checks.jobs[id]!
         expect(job.needs, id).toBeUndefined()
         expect(job.if, id).toBeUndefined()
-        const steps = (job.steps ?? []) as (Step & { id?: string; with?: Record<string, unknown> })[]
+        const all = (job.steps ?? []) as (Step & { id?: string; with?: Record<string, unknown> })[]
+        // A job with the integration fast path as well has its decision and skip step there too: the integration
+        // fast path's own describe below holds them, and its gate is the docs gate AND its own.
+        const int = INT_FAST.includes(id)
+        const steps = int ? all.filter((step) => step.id !== 'int' && step.name !== INT_SKIPPED) : all
+        const gate = int ? HEAVY : "steps.docs.outputs.docs-only != 'true'"
         const [checkout, decide, skip, ...rest] = steps
         expect(checkout?.uses).toMatch(/^actions\/checkout@/)
         // The merge commit and its first parent: depth 2, or the whole history.
@@ -485,7 +496,7 @@ describe('the docs-only fast path', () => {
                 expect(step.if, step.run).toBeUndefined()
                 continue
             }
-            expect(gated(step, "steps.docs.outputs.docs-only != 'true'"), `${id}: ${step.run ?? step.uses}`).toBe(true)
+            expect(gated(step, gate), `${id}: ${step.run ?? step.uses}`).toBe(true)
         }
     })
 
@@ -510,6 +521,99 @@ describe('the docs-only fast path', () => {
             expect(JSON.stringify(job), id).not.toContain('docs-only')
             expect(job.needs, id).toBeUndefined()
         }
+    })
+})
+
+// The integration fast path (.github/scripts/int-pr.sh; docs/decisions/2026-12-19-int-pr-fast-path.md). A pull request
+// into an integration branch skips the two whole-workspace jobs, which still RUN and report under their own names (both
+// are required checks), and every push to an integration branch runs everything, so the merged tree is proved after the
+// merge. The ways of getting it wrong: a job that skips more than these two, a gate that skips on a push or into
+// `main`, a push to an integration branch that does not trigger the workflow, or one push run cancelling another.
+describe('the integration fast path', () => {
+    type OwnStep = Step & { id?: string }
+    const stepsOf = (id: string) => (checks.jobs[id]!.steps ?? []) as OwnStep[]
+
+    it.each(INT_FAST)('%s decides straight after the docs-only decision, and skips with a step that says so', (id) => {
+        const steps = stepsOf(id)
+        const docs = steps.findIndex((step) => step.id === 'docs')
+        expect(docs).toBe(1)
+        expect(steps[2]).toMatchObject({
+            id: 'int',
+            run: 'bash .github/scripts/int-pr.sh',
+            env: { EVENT_NAME: '${{ github.event_name }}', BASE_REF: '${{ github.base_ref }}' },
+        })
+        // No continue-on-error: a script that fails fails the job, red rather than fast.
+        expect(steps[2]).not.toHaveProperty('continue-on-error')
+        expect(steps[2]!.if).toBeUndefined()
+        const skips = steps.filter((step) => step.name === INT_SKIPPED)
+        expect(skips).toHaveLength(1)
+        // Only when the docs-only skip step did not already say so.
+        expect(skips[0]!.if).toBe("steps.docs.outputs.docs-only != 'true' && steps.int.outputs.int-pr == 'true'")
+        expect(skips[0]!.run).toMatch(/^echo "/)
+        // Its gate is both answers: a step behind the docs gate alone would run on the integration fast path.
+        const work = steps.slice(3).filter((step) => step.name !== SKIPPED && step.name !== INT_SKIPPED)
+        expect(work.length).toBeGreaterThan(0)
+        for (const step of work) {
+            const cond = step.if ?? ''
+            expect(cond === HEAVY || cond.startsWith(`\${{ ${HEAVY} && `), `${id}: ${step.run ?? step.uses}`).toBe(true)
+        }
+    })
+
+    it('is used by no other job: every other required check runs in full into an integration branch', () => {
+        for (const [id, job] of Object.entries(checks.jobs)) {
+            if (INT_FAST.includes(id)) continue
+            expect(JSON.stringify(job), id).not.toMatch(/int-pr/)
+        }
+        // The reusable workflow's jobs (contract, e2e, the static demos, synth) take only the docs-only input.
+        expect(checks.jobs['sssb']!.with?.['docs-only']).toBe("${{ needs.changes.outputs.docs-only == 'true' }}")
+        expect(JSON.stringify(reusable)).not.toMatch(/int-pr|base_ref/)
+    })
+
+    // The script itself, as the runner runs it.
+    const decide = (env: Record<string, string>) => {
+        const result = spawnSync('bash', [path.join(ROOT, '.github/scripts/int-pr.sh')], {
+            env: { PATH: process.env['PATH'] ?? '', ...env },
+            encoding: 'utf8',
+        })
+        expect(result.status, result.stderr).toBe(0)
+        return /^int-pr=(\w+)$/m.exec(result.stdout)?.[1]
+    }
+
+    it.each(['int-p2-wave4', 'int-ports', 'integration', 'int-'])('takes it on a pull request into %s', (base) => {
+        expect(decide({ EVENT_NAME: 'pull_request', BASE_REF: base })).toBe('true')
+    })
+
+    it.each([
+        ['main', 'main'],
+        ['a branch under int-', 'int-a/b'],
+        ['a look-alike', 'integration-2'],
+        ['another case', 'Int-x'],
+        ['a prefix', 'int'],
+        ['no base', ''],
+    ])('does not take it on a pull request into %s', (_label, base) => {
+        expect(decide({ EVENT_NAME: 'pull_request', BASE_REF: base })).toBe('false')
+    })
+
+    it.each(['push', 'workflow_dispatch', ''])('never takes it on a %s event, whatever the base', (event) => {
+        expect(decide({ EVENT_NAME: event, BASE_REF: 'int-p2-wave4' })).toBe('false')
+    })
+
+    it('runs on every push to main and to an integration branch, as the ruleset names them', () => {
+        const on = checks.on as Record<string, { branches?: string[] } | null>
+        expect(on['push']).toEqual({ branches: ['main', 'integration', 'int-*'] })
+        expect(on['pull_request']).toBeNull()
+    })
+
+    // A push run is never cancelled: release.yml waits for `main`'s, and the manager reads an integration branch's. Its
+    // group is its branch and commit, so `main`'s run on a release commit and an integration branch cut at that commit
+    // each keep their own; a pull request's newer push still cancels its older run.
+    it('gives each pushed commit a run of its own, per branch, that nothing cancels', () => {
+        const concurrency = (checks as unknown as { concurrency: { group: string; 'cancel-in-progress': string } })
+            .concurrency
+        expect(concurrency).toEqual({
+            group: "checks-${{ github.event_name == 'push' && format('{0}@{1}', github.ref, github.sha) || github.ref }}",
+            'cancel-in-progress': "${{ github.event_name != 'push' }}",
+        })
     })
 })
 
