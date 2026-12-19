@@ -43,8 +43,8 @@ import {
  *
  * RATE. By network: the CLI's IPv4 address, or its IPv6 /64, by `clientAddress`. A request's polls are held by its own
  * interval (`slow_down` past it); polls of codes that name no request, at 120 a minute per network in the tenant.
- * Requests: 10 asked for a minute and 5 waiting at once per network, and 50 asked for a minute per IPv6 /48. No ceiling
- * is shared by known networks, so none can be filled for everyone. A request from an address the server cannot know
+ * Requests: 30 asked for a minute per network (with a backstop of 300 waiting), and 120 a minute per IPv6 /48; a NAT's
+ * or a /48's holders share those rates. No ceiling of waiting requests is shared across known networks. A request from an address the server cannot know
  * (`clientAddress` is `undefined` off `SssbApp`'s distribution) has no network: its polls are held by its interval,
  * and such requests share one ceiling, 1,000 waiting per tenant, which only they can fill, so run the device login
  * behind `SssbApp`'s distribution.
@@ -186,7 +186,7 @@ export interface StartedDeviceLogin {
  * public origin and `locale` the page's, for the address the person opens; `address` is `clientAddress(request)`.
  *
  * @throws DeviceLoginRefusedError `invalid-label`, `unknown-tenant` (none named and the deployment has several, or a
- *   slug that names none), or `too-many` (too many waiting from the network, or in the tenant).
+ *   slug that names none), or `too-many` (the network's or the IPv6 site's starts a minute, or too many waiting).
  */
 export async function startDeviceLogin(input: {
     tenant: unknown
@@ -348,8 +348,8 @@ export type DevicePollAnswer =
 /**
  * One poll by a CLI that is nobody yet, with its device code (RFC 8628 3.4, 3.5): the token once the person has
  * approved (`issuePersonalToken` with the approval's person, team, label and life, `via: 'device-login'`, while the
- * person is still a member of that team), else `authorization_pending`, `slow_down` (polled within its interval, or the
- * network's polls past 120 a minute), `expired_token`, `access_denied`, or `invalid_grant` (no such request: a code
+ * person is still a member of that team), else `authorization_pending`, `slow_down` (polled within its interval, or, for a code
+ * that names no request, the network's misses past 120 a minute), `expired_token`, `access_denied`, or `invalid_grant` (no such request: a code
  * that is malformed, another tenant's, already collected). Possession of the device code is what authorizes it: a
  * route that calls it is the device login's token route, exempt from `authorize(...)` by SSSB's exemption for
  * `cli-login/device/token/route.ts`, whose gate is a call to this function.

@@ -64,7 +64,8 @@ function refused(error: unknown): Response {
  * A CLI asks for a device login (mount as `POST` at `src/app/api/cli-login/device/route.ts`): body `{ label, tenant? }`,
  * `tenant` the tenant's slug where the deployment has several. Answers 200 `{ deviceCode, userCode, verificationUri,
  * expiresIn, interval }`, `no-store`: the CLI keeps the device code and shows the person the user code and the address.
- * 400 `invalid-label` or `unknown-tenant`; 429 `too-many` (too many waiting from its network, or in the tenant).
+ * 400 `invalid-label` or `unknown-tenant`; 429 `too-many`, with `Retry-After` (the network's or
+ * the IPv6 site's starts a minute, or too many waiting).
  */
 export async function startDeviceLoginPOST(request: Request): Promise<Response> {
     return withPortErrors(request, async () => {
@@ -89,7 +90,7 @@ export async function startDeviceLoginPOST(request: Request): Promise<Response> 
 /**
  * A CLI polls (mount as `POST` at `src/app/api/cli-login/device/token/route.ts`): body `{ deviceCode }`. Answers 200
  * `{ token, row }`, `no-store`, once the person has approved; else 400 `{ error }` with RFC 8628's codes:
- * `authorization_pending`, `slow_down` (wait the interval, now five seconds longer), `expired_token`, `access_denied`,
+ * `authorization_pending`, `slow_down` (wait the interval, now five seconds longer, or a minute after many misses from the network), `expired_token`, `access_denied`,
  * or `invalid_grant` (no such request). 409 `too-many` or `erasing`, 503 `late`, from issuing the token. Nobody is
  * signed in: the device code is the credential.
  */
@@ -135,7 +136,7 @@ export async function deviceLoginLookupPOST(request: Request): Promise<Response>
 
 /**
  * The person approves or denies the request their typed code names (mount as `POST` at
- * `src/app/api/cli-login/device/decide/route.ts`): body `{ userCode, approve, label, expiresInDays }` (`label` and
+ * `src/app/api/cli-login/device/decide/route.ts`): body `{ userCode, approve, label, expiresInDays, team }` (`label` and
  * `expiresInDays` when approving: the token's name, and a whole number of days from 1 to 366 or null for none).
  * `team` is the team the page showed (the session's active team's slug when it rendered); 409 `team-changed` when the
  * session's active team is no longer it. Approving asks for a recent second factor where the deployment requires one

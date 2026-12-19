@@ -31,7 +31,7 @@ const DEVICE_STEP = `
  * - `device_code_hash`, `user_code_hash`: SHA-256s of the device code (the CLI's secret) and of the user code (what the
  *   person types), 64 lowercase hex digits each (CHECK), both unique. Never the codes.
  * - `label`: what the CLI calls itself, 1 to 100 characters with something printable (CHECK), shown on the page.
- * - `network_key`: a SHA-256 of the network the CLI asked from (its IPv4 address, or its IPv6 /48), for the
+ * - `network_key`: a SHA-256 of the network the CLI asked from (its IPv4 address, or its IPv6 /64), for the
  *   per-network caps; null where the server cannot know the address.
  * - `interval_seconds`: how often the CLI may poll, 5 to 60 (CHECK); raised on `slow_down`.
  * - `created_at`, `expires_at`: a request lives at most fifteen minutes (CHECK); the service gives it ten.
@@ -46,12 +46,12 @@ const DEVICE_STEP = `
  * Fixed-window counters, TENANT-scoped the same way: `(tenant_id, bucket, window_start)` and `hits`. A bucket is
  * `start:<network key>` (requests asked for, per network), `poll:<network key>` (polls of codes that name no request,
  * per network) or `lookup:<hash of a person's id>` (the approval page's lookups, per person, deleted with the person).
- * No person's id or address in the clear. `app_user` gets SELECT, INSERT, DELETE and UPDATE of `hits`.
+ * No person's id or address in the clear, though an IPv4 address can be found from its hash by search. `app_user` gets SELECT, INSERT, DELETE and UPDATE of `hits`.
  *
  * ── `sssb_erase_person` ──────────────────────────────────────────────────────────────────────────────────────────
  * Replaced again, from the body 0040 wrote (0023 documents what it bounds and what it does per table), every guard,
  * its signature, its privileges and its other keys unchanged. One thing differs: it DELETES the person's
- * `device_logins` rows in the tenant, and counts them under `device_logins`.
+ * `device_logins` rows in the tenant, counted under `device_logins`, and their device page's `lookup:` rate window.
  *
  * It names the objects it touches (the order-independence rule in ./index.ts). `down` puts 0040's function back before
  * it drops the tables, since the function would otherwise name a table that no longer exists.

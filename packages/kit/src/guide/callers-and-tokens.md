@@ -44,8 +44,9 @@ Read this before accepting a personal API token, a service key, a machine upload
   page at `device/` under your locale segment, with the session's team and lookup and decide calls (the decision made
   through the step-up hook), outside a layout that drops the page's address on sign-in, and framed by no other origin.
   The page must never read a code from its address: the person types it, so a link someone sends cannot pre-fill it.
-  A request names its tenant (the CLI sends its slug) unless the deployment has one; it lives ten minutes; polls are
-  capped per network and per request (`slow_down`), and the page's lookups per person. The token's audit row says
+  A request names its tenant (the CLI sends its slug) unless the deployment has one; it lives ten minutes; a request's polls are
+  held by its interval (`slow_down`), requests asked for are capped per network, and the page's lookups and decisions
+  per person. The token's audit row says
   `via: 'device-login'`. SSSB's reference client has a device mode (SSSB's recipe `cli-login`).
 - A login your app approves itself issues its token with
   `issuePersonalToken({ tenantId, orgId, userId, label, expiresAt })` from `@sssb/kit/server-lib/personal-tokens`. The

@@ -20,9 +20,10 @@ authorization check by SSSB's new exemptions for `cli-login/device/route.ts` and
 (gates: their calls to `startDeviceLogin` and `pollDeviceLogin`), and `deviceLoginLookupPOST` and
 `deviceLoginDecidePOST`, the page's, which authorize the person and step up an approval where the deployment requires a
 second factor. The poll answers RFC 8628's `authorization_pending`, `slow_down`, `expired_token`, `access_denied` and
-`invalid_grant`. A request names its tenant by slug unless the deployment has one; it lives ten minutes; polls are
-capped per network (IPv4 address or IPv6 /64) and per request, waiting requests per network and per tenant, and the
-page's lookups per person. The person types the user code: SSSB hands out no link carrying it.
+`invalid_grant`. A request names its tenant by slug unless the deployment has one; it lives ten minutes; a request's polls are
+held by its interval, polls of codes that name no request are capped per network (IPv4 address or IPv6 /64), requests
+asked for per network and per IPv6 /48 (429 with `Retry-After`), requests from unknown addresses per tenant, and the
+page's lookups and decisions per person. The person types the user code: SSSB hands out no link carrying it.
 `@sssb/kit/components/cli-login/device-approval` is the page's screen. New audit verbs `device-login.approved` and
 `device-login.denied`; the token's row says `via: 'device-login'`. The migration names only the objects it creates or
 replaces, so it runs the same before or after your own migrations.

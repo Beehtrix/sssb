@@ -578,12 +578,13 @@ erased (a tick's sweep is safeinsights/sssb#1003). The decisions above apply:
 ## Addendum (2026-12-19): device logins (safeinsights/sssb#108)
 
 Migration 0043 adds `device_logins`: one row per device login request, which names a person only once they approve it
-(the person, their team, and the token's label and life, kept until the CLI collects the token, it expires, or a poll
-ends it), beside SHA-256s of its two codes, the CLI's own label and a hash of its network. `device_login_rates`, its
+(the person, their team, and the token's label and life, kept until the CLI collects the token or a poll ends it, or a sweep
+removes it once expired), beside SHA-256s of its two codes, the CLI's own label and a hash of its network. `device_login_rates`, its
 rate windows, names nobody: a person's lookups are counted under a hash of their id. The decisions above apply:
 
 - **Erasure.** A person's rows are deleted: an approval not yet collected would mint a token that acts as them. 0043
-  replaces `sssb_erase_person` from 0040's body with that statement added, filtering the tenant explicitly, and reports
+  replaces `sssb_erase_person` from 0040's body with that statement and one deleting their device page's `lookup:` rate
+  window added, filtering the tenant explicitly, and reports
   it as `device_logins`. The token's issue also refuses a running erasure.
 - **Export.** No section: a request lives minutes and becomes the token, which the copy lists.
 - **Replay.** Decision 7's candidates gain `device_logins.user_id`.

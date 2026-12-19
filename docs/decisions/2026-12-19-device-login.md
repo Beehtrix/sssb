@@ -29,19 +29,32 @@ requires one of the person (a denial does not).
 **Codes.** The device code is `sssb_dvc_<tenant>_<64 hex>`. The user code is eight of RFC 8628's consonants
 (`BCDF-GHJK`), 20^8 of them, typed in any case with or without the hyphen; its hash is of the tenant and the code. Both
 are stored as SHA-256s only. A request lives ten minutes (the CHECK allows fifteen); its decision is written once (a
-trigger refuses a second, and the CHECK ties an approval's person, team and label together); a poll after an approval,
-a denial or an expiry deletes the row, so a device code collects once.
+trigger refuses a second, and the CHECK ties an approval's person, team and label together); a poll after a denial or an
+expiry deletes the row, and an approval is claimed once (below), so a device code collects once.
 
-**Rate.** Polls: each request's own interval, five seconds, five more after each `slow_down` (to sixty), judged under a
-row lock so two polls at once are judged in turn; and per network, 120 a minute in the tenant, where the network is
-the CLI's IPv4 address or IPv6 /64 (`clientAddress` warns that one visitor holds a /64). Waiting requests: 10 per
-network, 1,000 per tenant. The page's lookups and decisions: 20 a minute per person, which bounds guessing user codes.
-Counters are fixed windows in `device_login_rates`, keyed `poll:<network hash>` or `lookup:<hash of the person's id>`.
+**Rate.** By network: the CLI's IPv4 address or IPv6 /64 (`clientAddress` warns that one visitor holds a /64). A
+request's polls are held by its own interval, five seconds, five more after each `slow_down` (to sixty), judged under a
+row lock so two polls at once are judged in turn. Polls of codes that name no request: 120 a minute per network in the
+tenant, charged only for such misses, so a neighbour on the same network cannot use up a real CLI's polls (they add
+load rather than shed it; a 256-bit device code needs no guessing bound). Requests asked for: 30 a minute per network
+and 120 per IPv6 /48 (a site that may split into many /64s), answered 429 with `Retry-After`. Waiting requests: a
+backstop of 300 per network (the start rate's most over a request's life), so a fleet of agents behind one gateway is
+held by the rate, and locking a network out takes sustained traffic rather than a few requests; those behind one NAT
+or in one /48 do share its rates. The page's lookups and decisions: 20 a minute per person, which bounds guessing user
+codes. Counters are fixed windows in `device_login_rates`, keyed `start:`, `poll:` (network hashes) or `lookup:` (a
+hash of the person's id, deleted with them). The caps are soft under concurrency, as phase 1's are. Whether a tenant
+slug exists can be learned from the start's answer: slugs are not secret (inbound addresses carry them).
 
-**An unknown address shares no bucket.** `clientAddress` is `undefined` off `SssbApp`'s distribution (its doc suggests
-one shared bucket for such callers). A shared bucket here would let anyone exhaust it for everyone else whose address
-is unknown, so such a request has no network bucket at all: its polls are held by its own interval and its requests by
-the tenant's ceiling of 1,000. Behind `SssbApp` every request has an address.
+**An unknown address has no network.** `clientAddress` is `undefined` off `SssbApp`'s distribution (its doc suggests
+one shared bucket for such callers). Such a request's polls are held by its own interval; such requests share one
+ceiling, 1,000 waiting per tenant, which requests from known networks never count against, so no known network can
+fill a pool everyone needs. Behind `SssbApp` every request has an address.
+
+**Collecting.** A poll answers an approval without taking it; the service re-checks the person's standing in the team
+and only then claims the request (`DELETE … RETURNING`), so a provider failure in between leaves the approval for the
+next poll, and of two polls that saw it one claims it. A decision is refused while an erasure of the person runs. The
+`device-login.approved` and `.denied` rows name the request (`detail.request`), so a token can be traced to its
+approval; the CLI's label is not recorded there, since the trail keeps what it holds.
 
 **The poll's errors** are RFC 8628's, as 400s: `authorization_pending`, `slow_down` (also past the network's cap),
 `expired_token`, `access_denied` (a denial, or a person no longer in the team when the CLI collects), and
@@ -56,9 +69,12 @@ inline, and have fixture routes too, so the kit's own scan holds them to it.
 
 **Personal data.** `device_logins` names a person only after they approve, until the CLI collects; the eraser deletes
 their rows (0043 replaces `sssb_erase_person` from 0040's body plus that step), the replay knows `user_id`, and the
-copy lists none (a request lives minutes and becomes the token, which is listed). `device_login_rates` names nobody.
+copy lists none (a request lives minutes and becomes the token, which is listed). `device_login_rates` holds hashes
+of networks and, for the page's lookups, of a person's id, whose window the eraser deletes too.
 
 **Second-factor mark.** The token-hardening slice of the same wave adds `issuePersonalToken`'s `secondFactor` and a
 column for it on phase 2's codes; whichever of the two merges second wires it through the device request's approval.
 
-**Migration 0043.** 0042 is the token-hardening slice's.
+**Migration 0043.** 0042 is the token-hardening slice's. If it also replaces `sssb_erase_person`, whichever of the two
+merges second rebuilds its eraser from the other's body, so neither step is dropped. Expired requests and rate windows
+are swept by the scheduled tick in the next change (safeinsights/sssb#1003).
