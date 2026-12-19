@@ -1,4 +1,4 @@
-import { type Transaction, sql } from 'kysely'
+import type { Transaction } from 'kysely'
 import type { Credential } from '../core/abilities'
 import type { DbPort } from '../ports/db'
 import { recordAuditEventIn } from './audit'
@@ -320,7 +320,7 @@ export async function findAndTouchLivePersonalToken(
  * something still holds it; past that, the same refusals say nothing new, and it is the long tail of dead tokens, kept
  * until their owner's erasure, that left the rows a holder could write with no bound (safeinsights/sssb#108's review).
  */
-export const DEAD_TOKEN_RECORDED_DAYS = 7
+const DEAD_TOKEN_RECORDED_DAYS = 7
 
 /** A token whose hash matched a row that is no longer live: whose it is, where it acted, and why it stopped. */
 export interface DeadPersonalToken extends LivePersonalToken {
@@ -329,7 +329,7 @@ export interface DeadPersonalToken extends LivePersonalToken {
     /** Why it was revoked (the row's `revoked_reason`), or null for a token that only expired. */
     revokedReason: PersonalTokenRevokedReason | null
     /**
-     * It stopped (was revoked, or expired) more than {@link DEAD_TOKEN_RECORDED_DAYS} days ago by the database's clock,
+     * It stopped (was revoked, or expired) more than {@link DEAD_TOKEN_RECORDED_DAYS} days ago by the server's clock,
      * whichever came first.
      */
     endedLongAgo: boolean
@@ -350,7 +350,8 @@ export async function findDeadPersonalToken(
             .selectFrom('personal_tokens')
             .select(['id', 'tenant_id', 'org_id', 'user_id', 'revoked_at', 'revoked_reason'])
             .select((eb) => {
-                const cutoff = sql<string>`${family.currentTime()} - make_interval(days => ${sql.lit(DEAD_TOKEN_RECORDED_DAYS)})`
+                // The server's clock: a skew of minutes moves nothing that matters at a week.
+                const cutoff = new Date(Date.now() - DEAD_TOKEN_RECORDED_DAYS * DAY_MS).toISOString()
                 return eb
                     .or([eb('revoked_at', '<=', cutoff), eb('expires_at', '<=', cutoff)])
                     .$castTo<boolean | null>()

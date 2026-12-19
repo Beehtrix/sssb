@@ -16,7 +16,7 @@ red on the code before it.
       servers may each pass by one. The outcome is `capped`, and the process logs it at most once a minute, naming no
       team, as the module logs nothing that identifies one.
     - **No row for a token that stopped more than 7 days ago** (`DEAD_TOKEN_RECORDED_DAYS`, `db/personal-tokens.ts`),
-      judged by the database's clock on `revoked_at` or `expires_at`, whichever came first. The first week of refusals
+      judged by the server's clock (a skew of minutes moves nothing at a week; the database family has no interval helper) on `revoked_at` or `expires_at`, whichever came first. The first week of refusals
       tells the person and the team that a forgotten script still holds the token. After that, the same refusals say
       nothing new.
     - **No row for a token revoked because its owner left the team** (`revoked_reason` `standing` or `member-removed`,
