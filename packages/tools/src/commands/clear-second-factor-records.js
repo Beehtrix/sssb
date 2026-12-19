@@ -24,6 +24,7 @@ const HELP = [
     '    "missing" and does not fail the run.',
     '  * --all-users instead lists and READS EVERY USER OF THE INSTANCE (Clerk cannot filter by metadata). Use it only on',
     '    an instance that this app alone uses, never one another product shares. It cannot be combined with targets.',
+    '    It pages by offset, so a user deleted during the run can make it miss one: run it again until it finds none.',
     '  * A DRY RUN by default: it reads and reports, and sends no write. Pass --apply to remove the keys.',
     `  * It touches only that one key, and only on users whose private metadata holds it. Every other user, and every`,
     '    other metadata key, is left as it is, so it is safe on a Clerk instance another product shares.',
@@ -44,6 +45,27 @@ const HELP = [
     'Calls are paced one at a time; 429 and 5xx answers are retried with backoff (up to 5 attempts). A 401 or 403',
     'stops the run. Exit code 0 when nothing failed, 1 when a user failed or the run stopped early.',
 ].join('\n')
+
+/**
+ * The origin `--api-url` names. The secret key goes to it, so only `https:`, or `http:` on a loopback host (a test's
+ * stand-in): a URL with a path, a query, user info or another scheme is refused.
+ * @param {string} value
+ */
+function apiOrigin(value) {
+    /** @type {URL} */
+    let url
+    try {
+        url = new URL(value)
+    } catch {
+        throw new UsageError(`sssb clear-second-factor-records: --api-url "${value}" is not a URL`)
+    }
+    const loopback = ['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && loopback))
+        throw new UsageError('sssb clear-second-factor-records: --api-url must be https: (http: only for localhost)')
+    if (url.username || url.password || url.search || url.hash || (url.pathname !== '/' && url.pathname !== ''))
+        throw new UsageError('sssb clear-second-factor-records: --api-url takes an origin only (https://host[:port])')
+    return url.origin
+}
 
 /** @param {unknown} value */
 function summarize(value) {
@@ -86,7 +108,7 @@ function parseArgs(args) {
         else if (a === '--help' || a === '-h') opts.help = true
         else if (a === '--api-url') {
             if (!args[++i]) throw new UsageError('sssb clear-second-factor-records: --api-url takes a URL')
-            opts.apiUrl = /** @type {string} */ (args[i]).replace(/\/+$/, '')
+            opts.apiUrl = apiOrigin(/** @type {string} */ (args[i]))
         } else if (a === '--page-size') opts.pageSize = intAt(a, ++i, 1, 500)
         else if (a === '--all-users') opts.allUsers = true
         else if (a === '--user') {
@@ -195,6 +217,8 @@ export async function run(args, io = {}) {
             : `scope: ${new Set(targets).size} named user(s) only; no listing`,
     )
     stdout(`Clerk instance key: ${kind}; API ${opts.apiUrl}`)
+    if (opts.apiUrl !== 'https://api.clerk.com')
+        stderr(`clear-second-factor-records: the secret key goes to ${opts.apiUrl}, not Clerk's own API`)
 
     /** @param {string} line */
     const record = (line) => {

@@ -23,9 +23,22 @@ writes into Clerk at all, when Clerk handles second factors itself.
     - `@clerk/shared` 4.50.0's `useReverification` hook catches the Frontend API error code
       `session_reverification_required`. That hook is how Clerk's own components wrap calls such as `createTOTP`, so the
       refusal comes from Clerk's server, not from its UI.
-    - Neither has been seen live. The instance type also has an instance-wide `authConfig.reverification` flag. The
-      cutover row `auth-second-factor` is now a go-live gate: the flag is on, and a session past its window is refused
-      each of these calls.
+    - Neither has been seen live. The instance type also has an instance-wide `authConfig.reverification` flag. Clerk's
+      changelog (2025-03-31) says reverification is on for applications created from then on, and that an older one
+      turns it on in the dashboard. So it can be off. The cutover row `auth-second-factor` is now a go-live gate, to be
+      walked on each instance: the flag is on, and a session past its window is refused each of these calls.
+- **An instance with reverification off is reported, not refused** (the security review, on Fable, raised it). The real
+  auth adapter reads the Frontend API's `/v1/environment` once per server process
+  (`packages/kit/src/adapters/real/clerk-reverification.ts`) and logs `SSSB auth: Clerk reverification is off` when
+  `auth_config.reverification` is not `true`, for an alarm.
+    - It does not refuse to serve, nor fail every step-up. Either would tie the app's availability to one read of
+      Clerk's API. And on an instance with reverification off, the failure the guard would have caught is already
+      possible through other changes (backup codes renewed, a replaced app), which the guard never saw.
+    - A read it cannot make is a warning under `NODE_ENV=production` only, since a development instance answers a
+      request without its browser token with an error.
+- **A step-up is only as tight as the instance's window.** Inside it, a stolen session can change the account's factors
+  and password, so the guide and the cutover row say to keep the window at or below the smallest `maxAgeMinutes` the
+  routes ask for.
 - **What the guard bought, given that.**
     - After the window, Clerk refuses to add a factor, so the guard stopped nothing.
     - Inside the window, a thief who stole the session already passes a step-up, since `fva` is fresh. In that same

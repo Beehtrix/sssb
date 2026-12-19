@@ -63,10 +63,13 @@ Read this before touching sign-in, the security page, the second-factor setting,
   hook's `run`.
 - A step-up proves only that the session passed a check recently, never that the factor is the person's own. That is
   the identity provider's to keep: Clerk asks a session for a check of its strongest factor, made within its
-  reverification window (10 minutes by default), before it adds or removes a second factor, a passkey or an email
-  address. So someone holding only a stolen session cannot add their own authenticator app, unless the session's last
-  check falls inside that window, when it passes a step-up anyway. SSSB does not check this itself: confirm it on your
-  instance before you go live (cutover row `auth-second-factor`).
+  reverification window (10 minutes by default), before it adds or removes a second factor, a passkey, an email address
+  or an external account, or sets a password. Outside the window someone holding only a stolen session cannot add their
+  own authenticator app; inside it they can change the account's factors and password, so keep the window at or below
+  the smallest `maxAgeMinutes` your routes ask for. Clerk has it on for applications created from 2025-03-31, and off
+  on an older one until it is switched on in Clerk's dashboard: confirm it on each instance before you go live (cutover
+  row `auth-second-factor`). The real auth adapter logs `SSSB auth: Clerk reverification is off` when the instance says
+  so: alert on it.
 - Turning the setting on revokes no token minted before, and credentials with no session, personal tokens and inbound
   mail, are not covered by it or by the step-up.
 - An account with no factor set up is protected only once its owner sets one up: whoever holds its password can sign

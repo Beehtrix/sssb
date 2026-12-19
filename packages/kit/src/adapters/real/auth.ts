@@ -33,6 +33,7 @@ import {
     type ProviderIdentitySource,
 } from '../configured-auth'
 import { assertClerkKeylessClosed } from './clerk-keyless'
+import { checkClerkReverificationOnce } from './clerk-reverification'
 
 /**
  * Clerk headless adapter (ADR-0003). Clerk organizations ARE our orgs
@@ -494,6 +495,8 @@ const clerkAccountMethods = () => accountMethods(clerkAccounts, authSettings())
 
 export const realAuth: AuthPort = {
     async getCurrentUser(): Promise<AuthUser | null> {
+        // Once per process, in the background: logs an error when the instance has reverification off.
+        checkClerkReverificationOnce()
         const { userId, factorVerificationAge } = await sessionAuth()
         if (!userId) return null
         // Both reads at once, each shared with the rest of the request.
@@ -807,6 +810,7 @@ export const realAuth: AuthPort = {
 export const clerkIdentitySource: ProviderIdentitySource = {
     accounts: clerkAccounts,
     async current() {
+        checkClerkReverificationOnce()
         const { userId, factorVerificationAge } = await sessionAuth()
         if (!userId) return null
         const user = await signedInAccount(userId)

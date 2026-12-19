@@ -41,11 +41,19 @@ to `RealSecondFactorClientBridge`, a `signInAgain` passed to `useSecondFactorSte
 catalog keys from your `messages/*.json`, or the `i18n-partition` check names it. If your glue calls `useStepUp`,
 nothing changes there.
 
-Before you go live, walk the new gate in the cutover row on your own Clerk instance:
+Clerk turned reverification on for applications created from 2025-03-31. An older application has it off until you
+switch it on in Clerk's dashboard, and each instance (development, production) has its own setting. The real auth
+adapter now reads the setting once per server process and logs `SSSB auth: Clerk reverification is off` when it is
+off: alert on that line. Keep the instance's reverification window (10 minutes by default) at or below the smallest
+`maxAgeMinutes` your routes ask for, since inside it a stolen session can change the account's factors and password.
+
+Before you go live, walk the new gate in the cutover row on each of your Clerk instances:
 
 - its Frontend API's `/v1/environment` says `"reverification": true`;
 - `createTOTP()` is refused from a session past the window, and so are `createBackupCode()`, `createEmailAddress()`,
-  `createPasskey()` and `disableTOTP()`.
+  `createPasskey()`, `updatePassword()` without the current password, `disableTOTP()`, and `createPhoneNumber()` and
+  `createExternalAccount()` where those strategies are on. Walk these as a person with an authenticator app, as one
+  whose only second factor is a phone, and as one with none.
 
 If you ran 0.32.0 or 0.33.0 against a Clerk instance, the `sssbSecondFactorsSeen` key it wrote stays in those users'
 private metadata until you remove it. SSSB never reads it again. Remove it with `sssb clear-second-factor-records`

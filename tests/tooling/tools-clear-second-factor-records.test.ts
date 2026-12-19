@@ -77,7 +77,7 @@ function harness(
 }
 
 const patches = (calls: Call[]) => calls.filter((c) => c.method === 'PATCH')
-const BASE = ['--api-url', 'http://clerk.test', '--page-size', '2']
+const BASE = ['--api-url', 'http://localhost:9', '--page-size', '2']
 const ARGS = [...BASE, '--all-users']
 const mixed = () => [withKey(1), without(1), withKey(2), without(2), withKey(3)]
 
@@ -88,7 +88,7 @@ describe('sssb clear-second-factor-records, named users', () => {
         expect(code).toBe(0)
         expect(h.singles).toEqual(['user_k1', 'user_p1', 'user_gone'])
         expect(h.calls.filter((c) => c.method === 'GET' && c.url.includes('/v1/users?'))).toEqual([])
-        expect(patches(h.calls).map((c) => c.url)).toEqual(['http://clerk.test/v1/users/user_k1/metadata'])
+        expect(patches(h.calls).map((c) => c.url)).toEqual(['http://localhost:9/v1/users/user_k1/metadata'])
         expect(h.out.some((l) => l.startsWith('missing') && l.includes('user_gone'))).toBe(true)
         expect(h.out.at(-1)).toBe(`summary: 2 users read, 1 with ${KEY}, 1 removed, 0 failed, 1 missing`)
     })
@@ -115,6 +115,18 @@ describe('sssb clear-second-factor-records, named users', () => {
         await expect(h.go([...BASE, '--user', 'x', '--offset', '2'])).rejects.toThrow(/only to --all-users/)
         expect(h.calls).toEqual([])
     })
+
+    it('sends the secret key only to an https origin (http only on localhost), and says when it is not Clerk', async () => {
+        const h = harness(mixed())
+        for (const url of ['http://api.clerk.example', 'https://api.clerk.com/v1', 'https://u:p@api.clerk.com', 'nope'])
+            await expect(h.go(['--api-url', url, '--user', 'x'])).rejects.toThrow(/--api-url/)
+        expect(h.calls).toEqual([])
+        await h.go(['--api-url', 'https://api.clerk.com/', '--user', 'user_k1'])
+        expect(h.calls[0]?.url).toBe('https://api.clerk.com/v1/users/user_k1')
+        expect(h.err.join('\n')).not.toContain('not Clerk')
+        await h.go([...BASE, '--user', 'user_k1'])
+        expect(h.err.join('\n')).toContain("not Clerk's own API")
+    })
 })
 
 describe('sssb clear-second-factor-records --all-users', () => {
@@ -134,9 +146,9 @@ describe('sssb clear-second-factor-records --all-users', () => {
         const h = harness(mixed())
         expect(await h.go([...ARGS, '--apply'])).toBe(0)
         expect(patches(h.calls).map((c) => c.url)).toEqual([
-            'http://clerk.test/v1/users/user_k1/metadata',
-            'http://clerk.test/v1/users/user_k2/metadata',
-            'http://clerk.test/v1/users/user_k3/metadata',
+            'http://localhost:9/v1/users/user_k1/metadata',
+            'http://localhost:9/v1/users/user_k2/metadata',
+            'http://localhost:9/v1/users/user_k3/metadata',
         ])
         for (const c of patches(h.calls)) expect(c.body).toBe(`{"private_metadata":{"${KEY}":null}}`)
         expect(h.out.at(-1)).toBe(`summary: 5 users read, 3 with ${KEY}, 3 removed, 0 failed`)
