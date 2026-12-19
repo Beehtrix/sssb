@@ -263,6 +263,24 @@ vi.mock('@sssb/app-config/tours', () => ({
             ],
         },
         {
+            // #1004: a lit step whose script presses a link, and a Next whose advance takes its time.
+            id: 'linking-lit',
+            titleKey: 'probe.title',
+            summaryKey: 'probe.summary',
+            steps: [
+                {
+                    textKey: 'probe.one',
+                    spotlight: '[data-testid="app-go"]',
+                    script: [
+                        ['click', '[data-testid="app-link"]'],
+                        ['click', '[data-testid="app-check"]'],
+                    ],
+                    advance: [['expect', '[data-testid="app-never"]']],
+                },
+                { textKey: 'probe.two' },
+            ],
+        },
+        {
             // #723: Back replays a step whose script presses a link to another document, as the ticket tour's step 4 does on
             // a server host.
             id: 'replay-link',
@@ -1287,6 +1305,60 @@ describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () =
             expect(byTestId('tour-bar')?.getAttribute('data-driving') ?? null).toBeNull()
         },
     )
+
+    /** Start `tourId`, wait for its first step's press on the link, then let the wait for the link's document run out. */
+    async function stayAfterLink(tourId: string, options: Parameters<typeof mount>[0] = {}) {
+        vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+        cleanups.push(() => vi.useRealTimers())
+        const mounted = await mount(options)
+        await act(async () => {
+            mounted.handle.current.tab!.onStart(tourId)
+        })
+        await until(() => marker()?.ran?.navigated === true)
+        await act(() => sleep(300))
+        return mounted
+    }
+    const settledOn = () => byTestId('tour-bar')?.getAttribute('data-step-settled') ?? null
+    const runOut = () =>
+        act(async () => {
+            vi.advanceTimersByTime(16_000)
+        })
+
+    it("asks for a lit step's light once its page stays, and settles the step on the light's verdict (#1004)", async () => {
+        const mounted = await stayAfterLink('linking-lit')
+        expect(byTestId('tour-spotlight')?.getAttribute('data-lit') ?? null).toBeNull()
+        await runOut()
+        await until(() => settledOn() === '1')
+        expect(byTestId('tour-spotlight')?.getAttribute('data-lit')).toBe('true')
+        expect(stepMisses()).toBe('1')
+        expect(mounted.counts.check).toBe(0)
+    })
+
+    it('records nothing for the press when Next was pressed during the wait (#1004)', async () => {
+        await stayAfterLink('linking-lit')
+        // The advance waits for a target that never comes: it is still running when the wait for the link runs out.
+        await press('tour-next')
+        await runOut()
+        await act(() => sleep(300))
+        expect(stepMisses()).toBe('0')
+        expect(byTestId('tour-bar')?.getAttribute('data-miss-list') ?? '').not.toContain('its page never left')
+        expect(byTestId('tour-spotlight')?.getAttribute('data-lit') ?? null).toBeNull()
+    })
+
+    it('takes the miss back, and carries on after the press, when the page goes after all (#1004)', async () => {
+        await stayAfterLink('linking')
+        await runOut()
+        await until(() => settledOn() === '1')
+        expect(marker()?.misses).toHaveLength(1)
+        expect(marker()?.place).toBeDefined()
+        // The press's document comes late: the page goes.
+        await act(async () => {
+            window.dispatchEvent(new Event('pagehide'))
+        })
+        expect(marker()?.misses).toEqual([])
+        expect(marker()?.place).toBeUndefined()
+        expect(marker()?.ran).toMatchObject({ idx: 0, done: 1, navigated: true })
+    })
 
     it("lets the wait for the link's document go when the engine unmounts, so no state is set after it (#785)", async () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })

@@ -20,5 +20,8 @@ has run out with the page still here, the engine now:
 - **clears the mark a `beforeunload` left** on a host whose world outlives a reload, which otherwise drops every miss as
   the outgoing document's: the page did not go.
 
-Only a run nothing has moved since the press finishes this way (`runTokenRef` one past the step's own, the press's
-bump): a Next, a Back, an Exit or a remount during the wait leaves it to whatever moved it.
+Only a story nothing has moved since the wait began finishes this way: the run token one past the step's own (the
+press's bump; a Back, an Exit or a remount moves it), no Next pressed since (an advance moves the run token only once
+it lands), and no derail. And if the page does go after all, later than the wait (a cold server's answer), the
+`pagehide` takes the record back: the marker loses the step's place and the miss, and keeps `ran`, so the new page
+carries on after the press as it did before this change.

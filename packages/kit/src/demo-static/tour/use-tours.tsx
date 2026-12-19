@@ -946,6 +946,17 @@ export function useTours(
     const [misses, setMisses] = useState<StepMiss[]>([])
     const [showProblems, setShowProblems] = useState(false)
     const [derailed, setDerailed] = useState(false)
+    /** `derailed` as of the last commit, for a wait that outlives the render it began in (`pageStayed`). */
+    const derailedRef = useRef(false)
+    useEffect(() => {
+        derailedRef.current = derailed
+    })
+    /**
+     * The step whose script press never left its page (`pageStayed`), and the miss it recorded: if the page does go after
+     * all, later than the wait for it (a cold server's answer), the new page carries on after the press, as it would have,
+     * and the miss is taken back.
+     */
+    const stayedRef = useRef<{ tourId: string; idx: number; miss: TourMiss } | null>(null)
     const [report, setReport] = useState<{ steps: number; misses: StepMiss[] } | null>(null)
     const [speed, setSpeed] = useState<TourSpeed>('normal')
     // The click guard's prompt (safeinsights/sssb#520): up after a stray click or Esc, until Continue or Leave.
@@ -1534,6 +1545,7 @@ export function useTours(
         const token = (runTokenRef.current += 1)
         setEntering(token)
         setSettledStep(-1)
+        stayedRef.current = null
         // A replay that was under way has handed over (or was abandoned): the veil lifts and the viewer's speed is back.
         setReplayTo(null)
         setReplayStep(-1)
@@ -1640,12 +1652,16 @@ export function useTours(
                 }
                 // A press's document that never comes (a declined `beforeunload`, a 204, a download) leaves this one
                 // in place: it is at rest after all, once the wait for an unload has run out.
-                if (leavingRef.current === token)
+                if (leavingRef.current === token) {
+                    // What the story is when the wait begins: a Next pressed or a derail meanwhile has moved it on, though
+                    // neither moves the run token until it lands.
+                    const presses = nextPressesRef.current
                     afterUnloadWait(() => {
                         clear()
-                        pageStayed(token + 1, target, step, next, lit)
+                        if (nextPressesRef.current === presses && !derailedRef.current)
+                            pageStayed(token + 1, target, step, next, lit)
                     })
-                else clear()
+                } else clear()
             })
     }
 
@@ -1709,13 +1725,12 @@ export function useTours(
         const press = at >= 0 ? step.script?.[at] : undefined
         const cut = (step.script?.length ?? 0) - (at + 1)
         const what = typeof press?.[1] === 'string' ? press[1] : (press?.[0] ?? 'a press')
-        addMiss(
-            {
-                action: press?.[0] ?? 'click',
-                target: `${what} (its page never left${at >= 0 && cut > 0 ? `; ${cut} later action(s) not run` : ''})`,
-            },
-            next,
-        )
+        const miss: TourMiss = {
+            action: press?.[0] ?? 'click',
+            target: `${what} (its page never left${at >= 0 && cut > 0 ? `; ${cut} later action(s) not run` : ''})`,
+        }
+        addMiss(miss, next)
+        stayedRef.current = { tourId: target.id, idx: next, miss }
         finishEntry(token, target, step, next, lit)
     }
 
@@ -2888,6 +2903,33 @@ export function useTours(
             navigation.removeEventListener('navigate', onNavigate)
             window.removeEventListener('pagehide', onPageHide)
         }
+    }, [touring])
+
+    useEffect(() => {
+        // A step whose press was taken for one that never left its page (`pageStayed`) whose page goes after all: the
+        // press did open its document, only late. The new page carries on after it (the marker's `ran` says how far, and
+        // that it navigated), with no place on this page and without the miss.
+        if (!touring) return
+        const onPageHide = () => {
+            const stayed = stayedRef.current
+            stayedRef.current = null
+            if (!stayed) return
+            const current = readResumeMarker()
+            if (!current || current.replay || current.tourId !== stayed.tourId || current.idx !== stayed.idx) return
+            const rest: ResumeMarker = { ...current }
+            delete rest.place
+            rest.misses = (current.misses ?? []).filter(
+                (miss) =>
+                    !(
+                        miss.step === stayed.idx &&
+                        miss.action === stayed.miss.action &&
+                        miss.target === stayed.miss.target
+                    ),
+            )
+            writeResumeMarker(rest)
+        }
+        window.addEventListener('pagehide', onPageHide)
+        return () => window.removeEventListener('pagehide', onPageHide)
     }, [touring])
 
     useEffect(() => {
