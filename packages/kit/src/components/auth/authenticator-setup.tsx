@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl'
 import { QRCodeSVG } from 'qrcode.react'
 import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react'
 import type { AuthenticatorKey } from '../../ports/second-factor'
-import { DemoFill } from '../demo-fill/demo-fill'
+import { DemoFill } from '../demo-fill'
 import { CopyButton } from './copy-button'
 
 /** Why a code was not taken, as `SecondFactorOutcome`'s refusals say it. */

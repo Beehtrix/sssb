@@ -4,7 +4,7 @@ import { Button, Stack, Text, TextInput, Title } from '@mantine/core'
 import { useTranslations } from 'next-intl'
 import { useEffect, useEffectEvent, useId, useRef, useState, type SubmitEvent } from 'react'
 import { normalizeBackupCode } from '../../core/second-factor'
-import { DemoFill } from '../demo-fill/demo-fill'
+import { DemoFill } from '../demo-fill'
 
 /** A second factor the step can take a code for, in this app's words, never the identity provider's. */
 export type SecondFactorKind = 'authenticator' | 'phone' | 'email' | 'backup'

@@ -1,9 +1,9 @@
 'use client'
 
 import { useContext } from 'react'
-import { DemoFillContext, type DemoFillProps } from './context'
+import { DemoFillContext, type DemoFillProps } from './demo-fill/context'
 
-export type { DemoFillProps, DemoSecret } from './context'
+export type { DemoFillProps, DemoSecret } from './demo-fill/context'
 
 /**
  * A demo's "fill it in" control for a secret field: in a simulated world (`pnpm dev`, a hosted demo, the static demo),

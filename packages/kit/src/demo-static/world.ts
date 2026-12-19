@@ -18,7 +18,7 @@ import { useCallback, useEffect, useMemo, useReducer, useRef, useState } from 'r
 import type { PickerChallenge, PickerVerifyResult } from '../components/auth/people-picker'
 import type { SecondFactorKind } from '../components/auth/second-factor-step'
 import type { DemoFillSources } from '../components/demo-fill/control'
-import type { DemoSecret } from '../components/demo-fill/demo-fill'
+import type { DemoSecret } from '../components/demo-fill'
 import { useDisplayTimeZone } from '../components/time-zone'
 import { NO_SECOND_FACTOR } from '../core/second-factor'
 import { demoRequiresSecondFactor } from './second-factor-requirement'

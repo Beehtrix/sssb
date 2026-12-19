@@ -5,7 +5,7 @@ import { useTranslations } from 'next-intl'
 import { useEffect, useId, useRef, useState, type SubmitEvent } from 'react'
 import { normalizeBackupCode } from '../../core/second-factor'
 import type { ProofNeeded, SecondFactorProof } from '../../ports/second-factor'
-import { DemoFill } from '../demo-fill/demo-fill'
+import { DemoFill } from '../demo-fill'
 
 /** Why a proof was not taken, in the words of `SecondFactorOutcome`'s refusals. */
 export type ConfirmIdentityError = 'invalid-code' | 'too-many-attempts' | 'failed'

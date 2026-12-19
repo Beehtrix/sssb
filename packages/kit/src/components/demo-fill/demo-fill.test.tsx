@@ -9,7 +9,7 @@ import { AuthenticatorSetup } from '../auth/authenticator-setup'
 import { ConfirmIdentityStep } from '../auth/confirm-identity-step'
 import { SecondFactorStep } from '../auth/second-factor-step'
 import { DemoFillProvider, type DemoFillSources } from './control'
-import { DemoFill, type DemoSecret } from './demo-fill'
+import { DemoFill, type DemoSecret } from '../demo-fill'
 
 /**
  * The demo fill: the slot each secret field renders (nothing without a simulated host), the control a host provides,

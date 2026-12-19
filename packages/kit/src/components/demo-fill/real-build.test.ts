@@ -9,7 +9,7 @@ import { describe, expect, it } from 'vitest'
  * reached by a value import only from the simulated hosts: SSSB's `SimulatorHost`, which an app's layout loads with
  * `import()` behind `isSimulated` (the Simulator's own rule), and the static demo (`demo-static/`), a simulated build.
  * This reads the kit's import graph: every value import, re-export, `import()` and `require()` of a shipped module (a
- * chunk split off is still in the build), never a type-only import, which the compiler drops. The published slot (./demo-fill.tsx), which SSSB's secret fields
+ * chunk split off is still in the build), never a type-only import, which the compiler drops. The published slot (../demo-fill.tsx), which SSSB's secret fields
  * and an app's render in every build, must not reach them, and nothing an `exports` entry names may either, but those
  * two hosts. An app cannot reach them by another path: they have no `exports` entry, and `sssb/no-path-into-kit` bars
  * a path into the package.
@@ -138,8 +138,8 @@ describe('the demo fill in a real build', () => {
 
     it('is not reached from the published slot, nor from any published module but those hosts', () => {
         const importers = importersOf(IMPLEMENTATION, GRAPH)
-        expect(importers.has('components/demo-fill/demo-fill.tsx')).toBe(false)
-        expect(EXPORTED).toContain('components/demo-fill/demo-fill.tsx')
+        expect(importers.has('components/demo-fill.tsx')).toBe(false)
+        expect(EXPORTED).toContain('components/demo-fill.tsx')
         expect(EXPORTED.filter((file) => importers.has(file) && !SIMULATED_HOSTS(file))).toEqual([])
     })
 
@@ -170,7 +170,7 @@ describe('the demo fill in a real build', () => {
     it("follows the kit's own published names, and refuses a path it cannot follow", () => {
         const from = 'components/auth/second-factor-step.tsx'
         expect(loadedModules(from, "import { DemoFill } from '@sssb/kit/components/demo-fill'")).toEqual([
-            'components/demo-fill/demo-fill.tsx',
+            'components/demo-fill.tsx',
         ])
         expect(() => loadedModules(from, "import { x } from '../demo-fill/nowhere'")).toThrow(/cannot follow/)
     })

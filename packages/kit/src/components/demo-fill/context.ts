@@ -26,7 +26,7 @@ export interface DemoFillProps {
 
 /**
  * What a simulated host provides (`DemoFillProvider`, ./control.tsx): the control to render, and the kinds it has a
- * source for. INTERNAL: the published slot (./demo-fill.tsx) reads it, and nothing in a real build provides it.
+ * source for. INTERNAL: the published slot (../demo-fill.tsx) reads it, and nothing in a real build provides it.
  */
 export interface DemoFillHost {
     Control: ComponentType<DemoFillProps>
