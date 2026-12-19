@@ -36,7 +36,7 @@ export interface TakenCliLoginCode {
 }
 
 /** How many command-line logins one person may approve in one team in a day: a loop of approvals is bounded. */
-export const CLI_LOGIN_APPROVALS_MAX_DAILY = 50
+const CLI_LOGIN_APPROVALS_MAX_DAILY = 50
 
 const DAY_MS = 86_400_000
 /** How long an approval may take, by the database's clock, before it stores nothing. */
