@@ -18,7 +18,7 @@ The kit judges every expiry (personal tokens, device logins, command-line login 
   write's deadline (`db/sign-ins.ts`, `db/cli-login-codes.ts`, `db/personal-tokens.ts`), which a world advanced by a day
   would put behind every write. Audit rows already take the world clock on their own (`db.now`).
 - **The webhook replay store gets `family.realTime()`, a new helper that is `now()` always.** Its claims expire at an epoch
-  taken from the verifier's real clock (a signature's timestamp), so judging them on the world clock would let a replayed
+  the verifier computes from its own clock (`service-auth/standard-webhooks.ts:279`), so judging them on the world clock would let a replayed
   webhook through after an advance. In a deployment its SQL is what it was.
 - **Column defaults and SQL functions stay real.** Moving them would mean shadowing `now()` on pglite's `search_path`, which
   is not worth what it would cost. The guide's dev-loop topic says which is which.

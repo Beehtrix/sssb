@@ -43,8 +43,8 @@ Read this before writing tests, running the app in development, ticking schedule
   past a personal token's, a device login's or a command-line login code's expiry refuses each, as production's clock
   would after the wait. It also moves schedules, retries, the personal-data routes and the `at` of audit rows. What it
   leaves on real time: a column default (`created_at DEFAULT now()`), every SQL function (the login sweep's `now()`, say),
-  and the database's `clock_timestamp()` (`family.writeTime()`), which a write's deadline and a webhook's expiry are
-  compared with. An expiry your own code sets (a token's `expiresAt`) is judged on the world
+  and the database's own clock for what the server's clock sets: `clock_timestamp()` (`family.writeTime()`), which a
+  write's deadline is compared with, and `now()` (`family.realTime()`), which a webhook replay claim's expiry is. An expiry your own code sets (a token's `expiresAt`) is judged on the world
   clock too, so take its starting instant from `db.now?.() ?? new Date()` (the database port's optional `now`, which
   the simulated database sets) and not from `Date.now()`: after a day's advance, `Date.now() + 1 hour` is already past. Real mode
   has no world clock: every expiry is Postgres's `now()`.

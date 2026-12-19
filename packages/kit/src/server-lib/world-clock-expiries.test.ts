@@ -124,8 +124,10 @@ describe('the world clock reaches the expiries the kit judges', () => {
     test('what is made after the advance is alive: its expiry is set on the same clock', async () => {
         realTime()
         advanceClockMs(3 * DAY)
-        const { token } = await mint(DAY)
+        const { token, row } = await mint(DAY)
         expect(await personalTokens.verify(token)).not.toBeNull()
+        // A column default is real time: the row was made now, though the world is three days on.
+        expect(Math.abs(Date.parse(row.createdAt) - Date.now())).toBeLessThan(MINUTE)
         const device = await deviceLogin(10 * MINUTE)
         expect((await pollDeviceLoginRow(fakeDb, harbor, device)).state).toBe('pending')
         const code = await cliCode(5 * MINUTE)
