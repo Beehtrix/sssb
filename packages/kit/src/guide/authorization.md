@@ -26,6 +26,12 @@ Read this before adding or changing any route handler, page, layout, Server Acti
   followed: a route that calls the handler from a function of its own is judged on that function, which must authorize
   itself and, for a mutation, open with the guard. A re-export of a handler
   from a module of your own is followed the same way and judged there.
+- SSSB exempts a few paths from `authorize(...)` because of one call the handler makes there, and the check knows that
+  call by the kit's file, never by its name: `profile/route.ts` (`auth.updateProfile`), `analytics/page-view/route.ts`
+  (`analytics.capture`), `auth/org/route.ts` (`auth.setActiveOrg`) and `auth/signout/route.ts` (`auth.signOut`), each
+  with `auth` or `analytics` imported from `@sssb/kit/adapters/index` itself, not through a module of your own;
+  `auth/accept-invite/route.ts` and `cli-login/token/route.ts` by re-exporting SSSB's handler. A function of your own
+  under the same name does not count, and the route then has to authorize.
 - The actor `authorize(...)` is handed is the caller the handler resolved for its own request, or the call does not
   count: `const user = await auth.requireUser()` (or `auth.getCurrentUser()`) in the handler, `abilityActorFromUser`
   over such a user, a service route's `withServiceCaller` `actor`, the `actor` of `requirePersonCaller` (the callers-and-tokens topic),

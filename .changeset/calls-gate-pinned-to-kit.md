@@ -20,10 +20,11 @@ publish, SSSB's own handler re-exported. An app's own `authz-exemptions.mjs` is 
 
 **To adopt.** Run the conformance suite. A route at one of those paths that now fails reaches its call some other way:
 import `auth` or `analytics` from `@sssb/kit/adapters/index` directly (not through a module of the app's own that
-re-exports it), and mount SSSB's handlers with one line each, as SSSB's own apps do:
+re-exports it), and mount SSSB's handlers with one line each, as SSSB's showcase does:
 `export { switchTeamPOST as POST } from '@sssb/kit/server-lib/session-handlers'` (and `signOutPOST`),
 `export { acceptInvitePOST as POST } from '@sssb/kit/server-lib/simulated-session-handlers'`,
 `export { cliLoginTokenPOST as POST } from '@sssb/kit/server-lib/cli-login-handlers'`. A route there that does
 something else calls `authorize(...)`.
 
-**Now deletable.** A module of the app's own that re-exports SSSB's `auth` or `analytics` for the routes above.
+**Now deletable.** A module of the app's own that re-exports SSSB's `auth` or `analytics` for the routes above, once
+nothing else imports it.

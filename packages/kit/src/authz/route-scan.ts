@@ -384,6 +384,11 @@ export interface KitCallee {
     kitFile: string
     name: string
     member?: string
+    /**
+     * How an app's route reaches it, as a failure says it (an import of a published subpath, or the kit's handler to
+     * re-export), since `kitFile` is a path an app never writes.
+     */
+    reach?: string
 }
 
 /** The key a pinned callee is recorded under in `HandlerFacts.kitCalls`: `src/adapters/index.ts#auth.updateProfile`. */
@@ -394,7 +399,7 @@ function kitCalleeKey(callee: KitCallee): string {
 /** A pinned callee as a failure names it. */
 function describeKitCallee(callee: KitCallee): string {
     const called = callee.member === undefined ? callee.name : `${callee.name}.${callee.member}`
-    return `${called}(…) from SSSB's ${callee.kitFile}`
+    return `${called}(…) from SSSB's ${callee.kitFile}${callee.reach === undefined ? '' : ` (${callee.reach})`}`
 }
 
 /**

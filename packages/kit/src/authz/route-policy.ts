@@ -57,7 +57,14 @@ const ADAPTERS = 'src/adapters/index.ts'
 /** A call to the member `member` of the port `port`, exported by the kit's adapter registry (ADAPTERS). */
 const portCall = (port: string, member: string): Gate => ({
     kind: 'calls',
-    callees: [{ kitFile: ADAPTERS, name: port, member } satisfies KitCallee],
+    callees: [
+        {
+            kitFile: ADAPTERS,
+            name: port,
+            member,
+            reach: `import \`${port}\` from @sssb/kit/adapters/index itself, not through a module of the app's own`,
+        } satisfies KitCallee,
+    ],
 })
 
 // No `service/` entry, deliberately. A service caller used to be exempt here as "org-scoped by
@@ -111,7 +118,18 @@ export const EXEMPT_FILES: Readonly<Record<string, Exemption>> = {
         reason: 'invite acceptance is authorized by possession of the invite token, before any membership exists',
         // The simulated identity provider's acceptance (`@sssb/kit/adapters/fake/auth`, published), which the kit's
         // `acceptInvitePOST` calls: the apps and the fixture re-export that handler.
-        mustMatch: { kind: 'calls', callees: [{ kitFile: 'src/adapters/fake/auth.ts', name: 'acceptInvite' }] },
+        mustMatch: {
+            kind: 'calls',
+            callees: [
+                {
+                    kitFile: 'src/adapters/fake/auth.ts',
+                    name: 'acceptInvite',
+                    reach:
+                        'export { acceptInvitePOST as POST } from @sssb/kit/server-lib/simulated-session-handlers, ' +
+                        'or import `acceptInvite` from @sssb/kit/adapters/fake/auth',
+                },
+            ],
+        },
     },
     'cli-login/token/route.ts': {
         reason:
@@ -121,7 +139,16 @@ export const EXEMPT_FILES: Readonly<Record<string, Exemption>> = {
             'approval is where authorize(...) and the step-up ran',
         // The kit's redeeming function, in a module the kit does not publish (safeinsights/sssb#1013): only the kit's
         // own `cliLoginTokenPOST`, which imports it relatively, reaches it, so the route re-exports that handler.
-        mustMatch: { kind: 'calls', callees: [{ kitFile: 'src/server-lib/cli-login.ts', name: 'redeemCliLoginCode' }] },
+        mustMatch: {
+            kind: 'calls',
+            callees: [
+                {
+                    kitFile: 'src/server-lib/cli-login.ts',
+                    name: 'redeemCliLoginCode',
+                    reach: 'export { cliLoginTokenPOST as POST } from @sssb/kit/server-lib/cli-login-handlers',
+                },
+            ],
+        },
     },
     'storage-upload/route.ts': {
         reason:
@@ -267,18 +294,29 @@ export function isGate(gate: unknown): gate is Gate {
 /** A JavaScript identifier, as an export's or a member's name is written. */
 const IDENTIFIER = /^[A-Za-z_$][\w$]*$/
 
+/** The fields a pinned callee may have. */
+const KIT_CALLEE_KEYS: readonly string[] = ['kitFile', 'name', 'member', 'reach']
+
+/** A source file's path in the kit's package directory: no package name, no `#`, and a source extension. */
+const KIT_SOURCE_FILE = /^[^@#]+\.[cm]?[jt]sx?$/
+
 /**
- * A `calls` gate's pinned callee (./route-scan.ts `KitCallee`): `kitFile` a path in the kit's package directory as
- * `isPin` allows one (`src/adapters/index.ts`), `name` an identifier, and `member`, when present, one too.
+ * A `calls` gate's pinned callee (./route-scan.ts `KitCallee`): `kitFile` a source file's path in the kit's package
+ * directory as `isPin` allows one (`src/adapters/index.ts`, never a subpath such as `@sssb/kit/adapters/index`, which
+ * no call's key can match), `name` an identifier, `member`, when present, one too, `reach` a non-empty string, and no
+ * other field.
  */
 function isKitCallee(callee: unknown): callee is KitCallee {
-    if (typeof callee !== 'object' || callee === null) return false
-    const { kitFile, name, member } = callee as Record<string, unknown>
+    if (typeof callee !== 'object' || callee === null || Array.isArray(callee)) return false
+    const { kitFile, name, member, reach } = callee as Record<string, unknown>
     return (
+        Object.keys(callee).every((key) => KIT_CALLEE_KEYS.includes(key)) &&
         isPin(kitFile) &&
+        KIT_SOURCE_FILE.test(kitFile) &&
         typeof name === 'string' &&
         IDENTIFIER.test(name) &&
-        (member === undefined || (typeof member === 'string' && IDENTIFIER.test(member)))
+        (member === undefined || (typeof member === 'string' && IDENTIFIER.test(member))) &&
+        (reach === undefined || (typeof reach === 'string' && reach.trim() !== ''))
     )
 }
 

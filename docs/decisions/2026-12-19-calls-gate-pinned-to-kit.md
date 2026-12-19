@@ -16,7 +16,7 @@ held for every framework `calls` gate (`profile/route.ts`, `analytics/page-view/
   local alias or a namespace import of the module counts; a barrel of the app's that re-exports it is the barrel.
 - **The pin is the kit's source path (`src/server-lib/cli-login.ts`), not a published subpath.** The redeeming
   function's module is not published, and publishing it only to name it in a gate would widen the kit's surface for
-  the scan's sake. Since an app cannot import that module, the only route that reaches it is SSSB's own
+  the scan's sake. Since no import of that module an app writes counts (an app whose tsconfig `paths` send `@sssb/kit/*` to the kit's source can import it, and the call still counts nothing), the only route that reaches it is SSSB's own
   `cliLoginTokenPOST`, re-exported: what #1013 proposed as "a one-line re-export the scan follows", reached by pinning
   rather than by a new gate kind. `auth`, `analytics` (`src/adapters/index.ts`) and `acceptInvite`
   (`src/adapters/fake/auth.ts`) are pinned the same way.

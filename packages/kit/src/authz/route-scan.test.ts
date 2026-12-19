@@ -6696,6 +6696,17 @@ describe("a framework calls gate is the kit's function, by the file its import l
     })
 
     it('pins every callee of every framework calls gate to a file of the kit', () => {
+        // Every map of the policy, so a calls gate added anywhere but EXEMPT_FILES is held to the pin too.
+        const { exemptPrefixes, requiredAlongside, mutationGuard } = FRAMEWORK_POLICY
+        for (const [key, exemption] of Object.entries({
+            ...exemptPrefixes,
+            ...requiredAlongside,
+            ...(mutationGuard?.exemptPrefixes ?? {}),
+            ...(mutationGuard?.exemptFiles ?? {}),
+        })) {
+            const gate = exemption.mustMatch
+            if (gate.kind === 'calls') for (const callee of gate.callees) expect(typeof callee, key).toBe('object')
+        }
         expect(pinned.map(({ rel }) => rel).sort()).toEqual([
             'analytics/page-view/route.ts',
             'auth/accept-invite/route.ts',
@@ -6774,10 +6785,11 @@ describe("a framework calls gate is the kit's function, by the file its import l
         },
     )
 
-    it('names the pinned file in the failure', () => {
+    it('names the pinned file in the failure, and how a route reaches it', () => {
         const callee = { kitFile: 'src/server-lib/cli-login.ts', name: 'redeemCliLoginCode' }
         expect(verdictAt('cli-login/token/route.ts', lookAlike(callee))).toContain(
-            "redeemCliLoginCode(…) from SSSB's src/server-lib/cli-login.ts",
+            "redeemCliLoginCode(…) from SSSB's src/server-lib/cli-login.ts " +
+                '(export { cliLoginTokenPOST as POST } from @sssb/kit/server-lib/cli-login-handlers)',
         )
     })
 
