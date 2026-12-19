@@ -18,7 +18,7 @@ prop on `SssbApp` alone would have lied about the windows, so the windows come f
 - **Every window but the sweep's moves by the extra time.** Under a limit of T, each window and deadline is the
   30-second one plus T less 30 (`tickWindowsFor`): schedules until T less 24 after the wake, retries T less 20,
   deliveries T less 14 from the tick's start, the personal-data windows T less 12, 10 and 9, the erasures' deadline T
-  less 11, an export's copy deadline T less 3, the second-factor sweep T less 6. Each keeps its distance from the end,
+  less 11, an export's copy deadline T less 3. Each keeps its distance from the end,
   which is what has to hold what follows its last start, and each gap between two drains stays what it is at 30
   seconds, so no drain can take more of another's time than it can today. The sweep keeps its 2 seconds after the
   wake: it is the small first slice of the schedules' window, and a longer limit gives it nothing more to do. The

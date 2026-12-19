@@ -1,5 +1,13 @@
 # @sssb/tools
 
+## 0.34.0
+
+### Patch Changes
+
+- `sssb clear-second-factor-records` removes the key 0.32.0 and 0.33.0 wrote into Clerk users
+
+The release notes: https://github.com/safeinsights/sssb/blob/v0.34.0/docs/releases/v0.34.0.md
+
 ## 0.33.0
 
 ### Minor Changes

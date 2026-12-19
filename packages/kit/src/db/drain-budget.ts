@@ -242,17 +242,6 @@ export const PERSONAL_DATA_EXPORT_DEADLINE_MS = SERVER_TIMEOUT_DEFAULT_MS - PERS
 export const PERSONAL_DATA_EXPORT_MIN_START_MS = PERSONAL_DATA_EXPORT_DEADLINE_MS - PERSONAL_DATA_EXPORTS_WINDOW_MS
 
 /**
- * How long after the tick's start the one-time second-factor sweep (safeinsights/sssb#956,
- * ../server-lib/second-factor-sweep.ts) may still record an account: 24 seconds, the last of the tick's work. It runs
- * on what the rest leaves (nothing, when an export's copy ran to its deadline), records one account at a time, each a fresh read
- * and a write to the identity provider, and starts none after this, so the call in flight and the progress it saves are
- * expected to end inside the server's limit (24 seconds and this window are a 30-second server's: `tickWindowsFor`);
- * nothing bounds a call that hangs, which loses that page's progress
- * only (it is saved after each page).
- */
-export const SECOND_FACTOR_SWEEP_WINDOW_MS = 24_000
-
-/**
  * How long after the tick's start the audit purge (safeinsights/sssb#982, ../server-lib/audit-retention.ts) may start a
  * tenant's batch: 25 seconds under the server's 30-second limit (later by as much as a longer limit exceeds it:
  * `tickWindowsFor`), after everything else the tick does, on what it leaves. A batch is one transaction: one bounded
@@ -284,7 +273,6 @@ export interface TickWindows {
     erasureReplayWindowMs: number
     personalDataExportsWindowMs: number
     personalDataExportDeadlineMs: number
-    secondFactorSweepWindowMs: number
     auditRetentionWindowMs: number
 }
 
@@ -309,7 +297,6 @@ export function tickWindowsFor(serverTimeoutMs: number): TickWindows {
         erasureReplayWindowMs: ERASURE_REPLAY_WINDOW_MS + later,
         personalDataExportsWindowMs: PERSONAL_DATA_EXPORTS_WINDOW_MS + later,
         personalDataExportDeadlineMs: PERSONAL_DATA_EXPORT_DEADLINE_MS + later,
-        secondFactorSweepWindowMs: SECOND_FACTOR_SWEEP_WINDOW_MS + later,
         auditRetentionWindowMs: AUDIT_RETENTION_WINDOW_MS + later,
     }
 }
