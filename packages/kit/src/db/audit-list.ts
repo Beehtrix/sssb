@@ -2,6 +2,7 @@ import type { Transaction } from 'kysely'
 import { PERSONAL_COPY_AUDIT_ACTIONS } from '../core/audit'
 import {
     AUDIT_LIST_MAX_IDS,
+    FAILED_SIGN_IN_ACTION,
     type AuditListRow,
     type AuditRowFilter,
     type AuditSubjectRef,
@@ -33,6 +34,8 @@ import type { DB } from './schema'
  *   longer one is a caller's bug, refused before any query.
  * - **What is never listed.** A person's own copy of their data (`PERSONAL_COPY_AUDIT_ACTIONS`): the rows stay in the
  *   table, as evidence, and a team's list leaves them out whatever its filters ask.
+ * - **What is listed only when asked.** Failed sign-ins (`sign-in.failed`), unless the filter's `failedSignIns` is
+ *   `true`.
  * - **No cursor carries the filters.** A page re-applies the filter it is given. A caller keeps the filter it walked
  *   with, and starts again from the top when the filter changes.
  */
@@ -131,6 +134,7 @@ export async function listAuditEvents(
             .where('tenant_id', '=', scope.tenantId)
             .where('org_id', '=', scope.orgId)
             .where('action', 'not in', PERSONAL_COPY_AUDIT_ACTIONS)
+        if (filter.failedSignIns !== true) query = query.where('action', '!=', FAILED_SIGN_IN_ACTION)
         if (verbs !== undefined) query = query.where('action', 'in', verbs)
         if (actorIds !== undefined) query = query.where('actor_user_id', 'in', actorIds)
         if (from !== undefined) query = query.where('at', '>=', from)

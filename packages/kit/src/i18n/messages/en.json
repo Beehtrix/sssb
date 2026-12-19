@@ -871,6 +871,10 @@
                 "created": "made a personal API token",
                 "revoked": "revoked a personal API token"
             },
+            "sign-in": {
+                "succeeded": "signed in",
+                "failed": "tried to use a personal API token that no longer works"
+            },
             "personal-data": {
                 "erasure-requested": "asked for a person's data to be erased",
                 "erasure-approved": "approved a person's erasure",
@@ -901,6 +905,7 @@
         },
         "groups": {
             "team": "Team",
+            "sign-ins": "Sign-ins",
             "jobs": "Jobs and schedules",
             "integrations": "Webhooks and inbound email",
             "personal-data": "Data erasures"
@@ -929,6 +934,7 @@
         "actorLabel": "Who",
         "shown": "{count, plural, one {# entry} other {# entries}} shown",
         "searchTooShort": "Type at least two characters.",
-        "selectedGroup": "Selected type"
+        "selectedGroup": "Selected type",
+        "showFailed": "Show failed sign-ins"
     }
 }

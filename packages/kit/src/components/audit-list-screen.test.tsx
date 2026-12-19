@@ -172,6 +172,37 @@ describe('AuditListScreen', () => {
         })
     })
 
+    it('leaves failed sign-ins out until asked, and hands the choice back with the other filters', async () => {
+        const { one, onQueryChange, container } = await mount({ query: { group: 'jobs' } })
+        const failed = one('audit-list-failed') as HTMLInputElement
+        expect(failed.type).toBe('checkbox')
+        expect(failed.checked).toBe(false)
+        expect(container.textContent).toContain('Show failed sign-ins')
+        await act(async () => {
+            failed.click()
+        })
+        // Applied with the form, as every filter is.
+        expect(onQueryChange).not.toHaveBeenCalled()
+        await submit(one('audit-list-filters')!)
+        expect(onQueryChange).toHaveBeenLastCalledWith({ group: 'jobs', failed: true })
+        await act(async () => {
+            failed.click()
+        })
+        await submit(one('audit-list-filters')!)
+        expect(onQueryChange).toHaveBeenLastCalledWith({ group: 'jobs' })
+    })
+
+    it('starts with failed sign-ins shown when the query asks, and clears that too', async () => {
+        const { one, onQueryChange } = await mount({ query: { failed: true } })
+        const failed = one('audit-list-failed') as HTMLInputElement
+        expect(failed.checked).toBe(true)
+        await act(async () => {
+            one('audit-list-clear')!.click()
+        })
+        expect(onQueryChange).toHaveBeenCalledWith({})
+        expect(failed.checked).toBe(false)
+    })
+
     it('starts from the query, offers to clear it, and keeps a chosen person who is not offered', async () => {
         const { one, onQueryChange } = await mount({ query: { actor: 'left-the-team', q: 'moor' }, actors: [] })
         const select = one('audit-list-actor') as HTMLSelectElement

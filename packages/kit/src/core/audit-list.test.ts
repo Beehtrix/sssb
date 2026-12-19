@@ -51,6 +51,7 @@ describe('the groups', () => {
             'app:tickets',
             'app:people',
             'framework:team',
+            'framework:sign-ins',
             'framework:jobs',
             'framework:integrations',
             'framework:personal-data',
@@ -121,6 +122,30 @@ describe('the query a page holds in its URL', () => {
             position: {},
         })
         expect(auditListQueryString({})).toBe('')
+    })
+
+    it('shows failed sign-ins only for failed=1, which it writes back after the filters and before the page', () => {
+        const c1 = cursorAt(1)
+        const parsed = parseAuditListQuery(new URLSearchParams(`group=sign-ins&failed=1&cursor=${c1}`))
+        expect(parsed).toEqual({
+            kind: 'query',
+            query: { group: 'sign-ins', failed: true },
+            position: { cursor: c1 },
+        })
+        if (parsed.kind !== 'query') throw new Error('unreachable')
+        expect(auditListQueryString(parsed.query, parsed.position)).toBe(`group=sign-ins&failed=1&cursor=${c1}`)
+        expect(parseAuditListQuery(new URLSearchParams(auditListQueryString(parsed.query, parsed.position)))).toEqual(
+            parsed,
+        )
+        // Absent, empty or false: not shown, and nothing written.
+        expect(parseAuditListQuery({ failed: '' })).toEqual({ kind: 'query', query: {}, position: {} })
+        expect(auditListQueryString({ failed: false })).toBe('')
+        for (const value of ['0', 'true', 'yes', '11'])
+            expect(parseAuditListQuery({ failed: value })).toEqual({ kind: 'invalid', field: 'failed' })
+        expect(parseAuditListQuery(new URLSearchParams('failed=1&failed=1'))).toEqual({
+            kind: 'invalid',
+            field: 'failed',
+        })
     })
 
     it('holds which page it shows: its cursor, and where the pages before it started', () => {
@@ -425,5 +450,22 @@ describe('filterAuditRowsInMemory', () => {
         expect(ids({ search: { subjects: [{ type: 'Job', id: 't-2' }] } })).toEqual([])
         expect(ids({ search: {} })).toEqual([])
         expect(ids({ verbs: ['personal-data.export-downloaded'] })).toEqual([])
+    })
+
+    it('leaves failed sign-ins out unless the filter asks, whatever its verbs or search name', () => {
+        const signIns = [
+            row({ id: 'in', at: '2026-12-04T10:00:00Z', action: 'sign-in.succeeded' }),
+            row({ id: 'refused', at: '2026-12-05T10:00:00Z', action: 'sign-in.failed' }),
+        ]
+        const listed = (filter: Parameters<typeof filterAuditRowsInMemory>[2]) =>
+            filterAuditRowsInMemory(signIns, { orgId: 'org-a' }, filter).map((r) => r.id)
+        const group = [...FRAMEWORK_AUDIT_GROUPS['sign-ins']]
+        expect(listed({})).toEqual(['in'])
+        expect(listed({ verbs: group })).toEqual(['in'])
+        expect(listed({ verbs: ['sign-in.failed'] })).toEqual([])
+        expect(listed({ search: { verbs: ['sign-in.failed'] } })).toEqual([])
+        expect(listed({ failedSignIns: false })).toEqual(['in'])
+        expect(listed({ failedSignIns: true })).toEqual(['refused', 'in'])
+        expect(listed({ failedSignIns: true, verbs: ['sign-in.failed'] })).toEqual(['refused'])
     })
 })

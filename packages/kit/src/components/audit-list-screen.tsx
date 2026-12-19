@@ -4,6 +4,7 @@ import {
     Anchor,
     Badge,
     Button,
+    Checkbox,
     Group,
     NativeSelect,
     Stack,
@@ -210,7 +211,7 @@ function Filters({
         setTooShort(false)
     }
 
-    const field = (name: keyof AuditListQuery, value: string) =>
+    const field = (name: Exclude<keyof AuditListQuery, 'failed'>, value: string) =>
         setDraft((previous) => ({ ...previous, [name]: value }))
 
     function submit(event: FormEvent) {
@@ -223,6 +224,7 @@ function Filters({
         if (q && Array.from(q).length < 2) return setTooShort(true)
         setTooShort(false)
         if (q) next.q = q
+        if (draft.failed === true) next.failed = true
         onQueryChange(next)
     }
 
@@ -287,6 +289,16 @@ function Filters({
                     maxLength={100}
                     value={draft.q ?? ''}
                     onChange={(event) => field('q', event.currentTarget.value)}
+                />
+                {/* Failed sign-ins are left out unless asked for: a refused token a script keeps sending would crowd the list. */}
+                <Checkbox
+                    label={t('showFailed')}
+                    data-testid="audit-list-failed"
+                    checked={draft.failed === true}
+                    onChange={(event) => {
+                        const checked = event.currentTarget.checked
+                        setDraft((previous) => ({ ...previous, failed: checked }))
+                    }}
                 />
                 <Button type="submit" data-testid="audit-list-apply" {...parts.button('primary')}>
                     {t('apply')}

@@ -96,6 +96,20 @@ describe('the static demo’s activity page', () => {
         expect(people.map((o) => o.textContent)).toEqual(['Anyone', 'Ada Keeper'])
     })
 
+    it('lists a failed sign-in only when the URL asks, as the server does', async () => {
+        const withSignIns = [
+            ...ENTRIES,
+            entry({ id: 'in', action: 'sign-in.succeeded', subjectType: 'User', subjectId: 'fixture-lead' }),
+            entry({ id: 'refused', action: 'sign-in.failed', subjectType: 'PersonalToken', subjectId: 'token-1' }),
+        ]
+        const hidden = await mount('group=sign-ins', withSignIns)
+        expect(hidden.rows()).toHaveLength(1)
+        expect(hidden.text()).toContain('Ada Keeper: signed in')
+        const shown = await mount('group=sign-ins&failed=1', withSignIns)
+        expect(shown.rows()).toHaveLength(2)
+        expect(shown.text()).toContain('Ada Keeper: tried to use a personal API token that no longer works')
+    })
+
     it('offers SSSB’s writers who acted in the team after its people, labelled as their rows read', async () => {
         const withWriter = [...ENTRIES, entry({ id: 'mail', actorUserId: 'system:inbound-email' })]
         const { container, rows } = await mount('', withWriter)

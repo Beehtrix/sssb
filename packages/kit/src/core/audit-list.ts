@@ -27,8 +27,9 @@ import { isFilterDay } from './time-zone'
  *
  * - **Groups.** SSSB groups its own verbs ({@link FRAMEWORK_AUDIT_GROUPS}); an app groups its own, and may claim one of
  *   SSSB's, on the audit seam's optional `auditVerbGroups`. A filter names a group, never a list of verbs.
- * - **The query** a page holds in its URL ({@link AuditListQuery}): a group, an actor, a range of days and a search
- *   term, parsed and written by the two functions here, so no screen or route parses it its own way.
+ * - **The query** a page holds in its URL ({@link AuditListQuery}): a group, an actor, a range of days, a search term
+ *   and whether failed sign-ins are shown, parsed and written by the two functions here, so no screen or route parses
+ *   it its own way.
  * - **The wire.** What a row becomes on its way to a browser ({@link AuditListItem}): its label's parts, never an
  *   actor's id, and never an erased person's pseudonym.
  * - **Hooks' input and output.** Which rows an app's detail hook may see ({@link auditHookRows}), and what of its answer
@@ -58,6 +59,8 @@ export const FRAMEWORK_AUDIT_GROUPS = {
         'personal-token.created',
         'personal-token.revoked',
     ],
+    // Failed sign-ins are listed only when the reader asks (`AuditListQuery.failed`), whatever group is chosen.
+    'sign-ins': ['sign-in.succeeded', 'sign-in.failed'],
     jobs: ['job.submitted', 'schedule.fired', 'schedule.disabled'],
     integrations: [
         'webhook-endpoint.created',
@@ -180,7 +183,16 @@ export interface AuditListQuery {
     from?: string
     to?: string
     q?: string
+    /**
+     * List failed sign-ins (`sign-in.failed`, a refused personal API token) too: `failed=1` in the URL. Without it they
+     * are left out, whatever the other filters say, the `sign-ins` group included: a token a script keeps sending after
+     * it was revoked would otherwise crowd out the team's activity.
+     */
+    failed?: boolean
 }
+
+/** The verb the list leaves out unless the reader asks for it (`AuditListQuery.failed`). */
+export const FAILED_SIGN_IN_ACTION = 'sign-in.failed' satisfies FrameworkAuditAction
 
 /** The shortest and longest search term, in code points, once trimmed. */
 const AUDIT_SEARCH_MIN = 2
@@ -219,6 +231,9 @@ type ParamSource = URLSearchParams | Readonly<Record<string, string | readonly s
 
 const QUERY_FIELDS = ['group', 'actor', 'from', 'to', 'q'] as const
 
+/** The URL's value for {@link AuditListQuery.failed}: the one value it takes. */
+const FAILED_ON = '1'
+
 /** Every value `params` holds for `name`. */
 function valuesOf(params: ParamSource, name: string): string[] {
     if (params instanceof URLSearchParams) return params.getAll(name)
@@ -232,8 +247,9 @@ const CONTROL = /\p{Cc}/u
  * The list's query and position from a page's `searchParams` or a route's `URLSearchParams`, total: an empty value is
  * an absent one, other parameters are ignored, and anything else malformed (a field given twice, a group that is not a
  * group's shape, an actor holding a `:` but one of SSSB's writers' `system:<name>`, a day that is no calendar day in
- * 1970..9998, `from` after `to`, a search term too short or too long, a cursor that is no keyset cursor, a `back`
- * without a cursor, or holding more than {@link AUDIT_LIST_BACK_MAX} or one that is no cursor) is `invalid`. Whether a
+ * 1970..9998, `from` after `to`, a search term too short or too long, a `failed` other than `1`, a cursor that is no
+ * keyset cursor, a `back` without a cursor, or holding more than {@link AUDIT_LIST_BACK_MAX} or one that is no cursor)
+ * is `invalid`. Whether a
  * group or an actor is one the reader is OFFERED is the server's to check, and whether a cursor's row id is one its
  * table holds (`parseDbKeysetCursor`): this reads shapes only.
  */
@@ -259,6 +275,10 @@ export function parseAuditListQuery(params: ParamSource): AuditListQueryParse {
     }
     if (query.from !== undefined && query.to !== undefined && query.from > query.to)
         return { kind: 'invalid', field: 'to' }
+    const failed = valuesOf(params, 'failed')
+    if (failed.length > 1 || (failed[0] !== undefined && failed[0] !== '' && failed[0] !== FAILED_ON))
+        return { kind: 'invalid', field: 'failed' }
+    if (failed[0] === FAILED_ON) query.failed = true
     const position = parsePosition(params)
     return 'field' in position ? { kind: 'invalid', field: position.field } : { kind: 'query', query, position }
 }
@@ -286,7 +306,7 @@ function parsePosition(params: ParamSource): AuditListPosition | { field: keyof 
 
 /**
  * The query, and the position when one is given, as a URL's search string without the `?`: the filters in a fixed
- * order, then `cursor` and `back`, absent ones left out. The first page has no position.
+ * order, then `failed`, then `cursor` and `back`, absent ones left out. The first page has no position.
  */
 export function auditListQueryString(query: AuditListQuery, position: AuditListPosition = {}): string {
     const params = new URLSearchParams()
@@ -294,6 +314,7 @@ export function auditListQueryString(query: AuditListQuery, position: AuditListP
         const value = query[field]
         if (value !== undefined && value !== '') params.set(field, value)
     }
+    if (query.failed === true) params.set('failed', FAILED_ON)
     if (position.cursor !== undefined && position.cursor !== '') {
         params.set('cursor', position.cursor)
         if (position.back !== undefined && position.back.length > 0)
@@ -347,6 +368,11 @@ export interface AuditRowFilter {
     from?: string
     /** An instant (ISO 8601, naming its zone): rows strictly before it. */
     to?: string
+    /**
+     * Whether failed sign-ins ({@link FAILED_SIGN_IN_ACTION}) are listed: only when this is `true`. Left out, they are
+     * not, whatever `verbs` or `search` hold (`AuditListQuery.failed`).
+     */
+    failedSignIns?: boolean
 }
 
 /** A row as the list reads it: the columns of `audit_events` a filter or a line needs. */
@@ -411,7 +437,7 @@ export function filterAuditRowsInMemory<Row extends AuditListRow>(
     scope: { orgId: string },
     filter: AuditRowFilter,
 ): Row[] {
-    const { verbs, actorIds, search, from, to } = filter
+    const { verbs, actorIds, search, from, to, failedSignIns } = filter
     for (const bound of [from, to])
         if (bound !== undefined && !isAuditInstant(bound))
             throw new Error('SSSB: filterAuditRowsInMemory: a bound is not an ISO 8601 instant with a zone')
@@ -427,6 +453,7 @@ export function filterAuditRowsInMemory<Row extends AuditListRow>(
             (row) =>
                 row.orgId === scope.orgId &&
                 !PERSONAL_COPY.has(row.action) &&
+                (failedSignIns === true || row.action !== FAILED_SIGN_IN_ACTION) &&
                 (verbs === undefined || verbs.includes(row.action)) &&
                 (actorIds === undefined || actorIds.includes(row.actorUserId)) &&
                 (fromAt === undefined || instantKey(row.at) >= fromAt) &&

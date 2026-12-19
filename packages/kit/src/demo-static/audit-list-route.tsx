@@ -77,7 +77,7 @@ export function AuditListRoute({
     // The team's actors, most recent first: its members by name, then SSSB's writers, as the server offers them.
     const offered = auditActorOptions([...new Set(listed.map((row) => row.actorUserId))], actors, translator)
 
-    const filter: AuditRowFilter = {}
+    const filter: AuditRowFilter = query.failed === true ? { failedSignIns: true } : {}
     // A query the server would answer with a 400 shows as refused, and lists nothing.
     let refused = false
     if (query.group !== undefined) {

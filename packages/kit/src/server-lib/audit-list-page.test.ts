@@ -193,6 +193,63 @@ describe('loadAuditPage', () => {
         expect(wire).not.toContain(world.annex)
     })
 
+    it('lists failed sign-ins only when asked, in every group and search, and on every page', async () => {
+        const { fakeDb } = await import('../adapters/fake/db')
+        const raw = fakeDb.getDb()
+        const tenant = await raw
+            .selectFrom('tenants')
+            .select('id')
+            .where('slug', '=', 'harbor')
+            .executeTakeFirstOrThrow()
+        const signIn = (minute: number, action: 'sign-in.succeeded' | 'sign-in.failed') => ({
+            tenant_id: tenant.id,
+            org_id: world.annex,
+            at: `2026-12-03T10:0${minute}:00.000Z`,
+            actor_user_id: 'fixture-lead',
+            action,
+            subject_type: action === 'sign-in.failed' ? 'PersonalToken' : 'User',
+            subject_id: action === 'sign-in.failed' ? 'token-1' : 'fixture-lead',
+            detail: JSON.stringify(
+                action === 'sign-in.failed' ? { reason: 'revoked' } : { session: 'a1b2c3d4e5f60718' },
+            ) as never,
+        })
+        const inserted = await raw
+            .insertInto('audit_events')
+            .values([signIn(1, 'sign-in.succeeded'), signIn(2, 'sign-in.failed'), signIn(3, 'sign-in.failed')])
+            .returning('id')
+            .execute()
+        try {
+            const actions = async (query: AuditListQuery, limit = 50) =>
+                (await walk(ADA_IN_ANNEX, query, limit)).map((item) => item.action)
+            expect(await actions({})).toEqual(['sign-in.succeeded', 'docket.created'])
+            expect(await actions({ group: 'sign-ins' })).toEqual(['sign-in.succeeded'])
+            expect(await actions({ q: 'personal API token' })).toEqual([])
+            expect(await actions({ failed: true })).toEqual([
+                'sign-in.failed',
+                'sign-in.failed',
+                'sign-in.succeeded',
+                'docket.created',
+            ])
+            expect(await actions({ failed: true }, 1)).toEqual(await actions({ failed: true }))
+            expect(await actions({ group: 'sign-ins', failed: true })).toEqual([
+                'sign-in.failed',
+                'sign-in.failed',
+                'sign-in.succeeded',
+            ])
+            const refused = (await page(ADA_IN_ANNEX, { failed: true })).items[0]
+            expect(refused?.which).toBe('revoked')
+        } finally {
+            await raw
+                .deleteFrom('audit_events')
+                .where(
+                    'id',
+                    'in',
+                    inserted.map((row) => row.id),
+                )
+                .execute()
+        }
+    })
+
     it('asks the member list once for a first page, however many people it names', async () => {
         listings.count = 0
         await page(ADA)

@@ -871,6 +871,10 @@
                 "created": "creó un token de API personal",
                 "revoked": "revocó un token de API personal"
             },
+            "sign-in": {
+                "succeeded": "inició sesión",
+                "failed": "intentó usar un token de API personal que ya no funciona"
+            },
             "personal-data": {
                 "erasure-requested": "pidió borrar los datos de una persona",
                 "erasure-approved": "aprobó el borrado de los datos de una persona",
@@ -901,6 +905,7 @@
         },
         "groups": {
             "team": "Equipo",
+            "sign-ins": "Inicios de sesión",
             "jobs": "Trabajos y programaciones",
             "integrations": "Webhooks y correo entrante",
             "personal-data": "Borrado de datos"
@@ -929,6 +934,7 @@
         "actorLabel": "Quién",
         "shown": "{count, plural, one {# entrada} other {# entradas}} en pantalla",
         "searchTooShort": "Escribe al menos dos caracteres.",
-        "selectedGroup": "Tipo seleccionado"
+        "selectedGroup": "Tipo seleccionado",
+        "showFailed": "Mostrar los inicios de sesión fallidos"
     }
 }

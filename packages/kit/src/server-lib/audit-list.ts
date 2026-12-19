@@ -266,6 +266,7 @@ function plainIds(ids: readonly string[]): string[] {
  * - **Filters.** A group is the verbs the list offers under it; an actor must be a person the reader's people source
  *   names, or one of SSSB's writers the catalog names, who acted in the org (`auditActorActsIn`), on every page, so no
  *   pseudonym, machine or unnamed id is a filter; a day range is turned into instants in `request.timeZone` here, never in SQL.
+ *   Failed sign-ins are listed only when the query asks for them (`failed`), in every group.
  * - **Search** resolves the term to lists of values first, then filters the log by them: the verbs whose label (in
  *   the reader's language) or name holds it, the offered people whose shown label holds it, SSSB's writers whose label
  *   holds it, and the subjects the app's `subjectSearch` finds. It never reads a row's `detail` or a hook's line, and
@@ -292,7 +293,8 @@ export async function loadAuditPage<Verb extends string = string>(
     const people = cachedPeople(peopleSourceFor(deps, user, parts.appPeople), scope.orgId)
     const context = hookContext(deps.db, scope, locale, people)
 
-    const filter: AuditRowFilter = {}
+    // Failed sign-ins only when the reader asks, in any group: the `sign-ins` group alone still leaves them out.
+    const filter: AuditRowFilter = query.failed === true ? { failedSignIns: true } : {}
     if (query.group !== undefined) {
         const group = groups.find((each) => each.id === query.group)
         if (group === undefined) throw new AuditListQueryError('group')
