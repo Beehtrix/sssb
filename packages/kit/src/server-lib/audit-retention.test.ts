@@ -224,6 +224,7 @@ describe('the audit purge', () => {
         await seed('harbor', [400])
         await seed('lakeside', [400])
         vi.spyOn(console, 'info').mockImplementation(() => {})
+        const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
         const one = await runAuditRetention(db, {
             retentionDays: 30,
             now: NOW,
@@ -236,6 +237,7 @@ describe('the audit purge', () => {
             budget: { maxItems: 10, deadline: 5, clock: () => 5 },
         })
         expect(late).toMatchObject({ deleted: 0, tenantsRead: 0, stoppedBy: 'time', more: true })
+        expect(warn.mock.calls.flat().join('\n')).toContain('no time was left in this tick to purge any tenant')
     })
 
     it('skips a tenant whose batch fails, with a warning, and goes on with the others', async () => {

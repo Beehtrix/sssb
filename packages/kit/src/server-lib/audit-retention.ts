@@ -104,6 +104,7 @@ export async function runAuditRetention(
     if (!beforeDeadline(budget)) {
         result.stoppedBy = 'time'
         result.more = true
+        console.warn('SSSB audit retention: no time was left in this tick to purge any tenant; a later tick will')
         return result
     }
     const raw = db.getDb()
@@ -169,6 +170,11 @@ export async function runAuditRetention(
         }
     }
     if (result.stoppedBy !== null) result.more = true
+    // A tick whose earlier work left the purge no time purged nobody: said, so a deployment where that recurs, and whose
+    // trail therefore outlives its period, sees it in the log rather than only in the tick's answer.
+    if (result.stoppedBy === 'time' && result.tenantsRead === 0) {
+        console.warn('SSSB audit retention: no time was left in this tick to purge any tenant; a later tick will')
+    }
     if (result.deleted > 0) {
         console.info(
             recordLine('auditPurged', {

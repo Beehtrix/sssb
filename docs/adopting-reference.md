@@ -850,7 +850,7 @@ already hold and may show, build the names with `auditActorsOf(orgId, members)`:
 
 ### Keeping the audit trail for a period: `params.audit.retentionDays`
 
-By default the trail is kept forever. Set `params.audit.retentionDays` in `config/params.ts` to a whole number of days
+By default the trail is kept forever. Set `params.audit.retentionDays` in `apps/<app>/config/params.ts` to a whole number of days
 from 30 to 36,500, and `SssbApp` sets `AUDIT_RETENTION_DAYS` on the server (a deployment not built by `SssbApp` sets
 the variable itself; one outside those bounds purges nothing, and every tick says so as an error line). The scheduled
 tick then deletes the rows written before that many days ago, last of its work: in each tenant, in a fresh random order,
