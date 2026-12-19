@@ -1255,6 +1255,39 @@ describe('useTours, a press that reloads the page (safeinsights/sssb#567)', () =
         expect(byTestId('tour-bar')?.getAttribute('data-driving')).toBe('true')
     })
 
+    it.each([
+        ['a host whose world lives in the page', {}],
+        ["a server host, after the link's beforeunload", { worldSurvivesReload: true, linkUnloads: true }],
+    ])(
+        "names the press as the step's miss once its page stays, and settles the step, on %s (#1004)",
+        async (_host, options) => {
+            vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
+            cleanups.push(() => vi.useRealTimers())
+            const mounted = await mount(options)
+            await act(async () => {
+                mounted.handle.current.tab!.onStart('linking')
+            })
+            await until(() => marker()?.ran?.navigated === true)
+            await act(() => sleep(300))
+            // Still waiting for the link's document: neither settled nor a miss yet.
+            const settled = () => byTestId('tour-bar')?.getAttribute('data-step-settled') ?? null
+            expect(settled()).toBeNull()
+            expect(stepMisses()).toBe('0')
+            // The wait for an unload runs out with the page still here.
+            await act(async () => {
+                vi.advanceTimersByTime(16_000)
+            })
+            await until(() => settled() === '1')
+            expect(stepMisses()).toBe('1')
+            expect(byTestId('tour-bar')?.getAttribute('data-miss-list')).toBe(
+                'step 1: click [data-testid="app-link"] (its page never left; 1 later action(s) not run)',
+            )
+            // The actions after the press are reported, not run.
+            expect(mounted.counts.check).toBe(0)
+            expect(byTestId('tour-bar')?.getAttribute('data-driving') ?? null).toBeNull()
+        },
+    )
+
     it("lets the wait for the link's document go when the engine unmounts, so no state is set after it (#785)", async () => {
         vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'], shouldAdvanceTime: true })
         cleanups.push(() => vi.useRealTimers())

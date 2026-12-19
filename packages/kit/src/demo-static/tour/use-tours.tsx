@@ -1631,42 +1631,7 @@ export function useTours(
             })
             .then(() => {
                 if (runTokenRef.current !== token) return
-                // The baseline for the derail guard is where the STEP left the viewer, not where it
-                // started — a step whose script navigates has moved the story on purpose.
-                stepLocationRef.current = window.location.href
-                settleDerail()
-                // And the resume marker keeps it: an engine that mounts somewhere else comes up derailed (#665). Only while
-                // the marker still names this step: a Next pressed as the script ended has already moved it on.
-                settledRef.current = { idx: next, at: window.location.href }
-                const current = readResumeMarker()
-                if (current?.tourId === tourId && current.idx === next && !current.intro && !current.replay)
-                    writeResumeMarker({ ...current, place: window.location.href })
-                // A lit target the script replaced is found again by the light itself (./spotlight.tsx).
-                setSpotlight(lit)
-                // The script is over: only a switch scene still to open holds the backdrop now.
-                if (!step.switchTo) setStageHold(null)
-                if (step.switchTo) {
-                    // A host that has just reloaded may not have its people yet: the scene waits for them a moment.
-                    const presses = nextPressesRef.current
-                    const open = (tries: number): void => {
-                        void peopleLoaded().then(() => {
-                            // Not once the viewer has pressed Next: the switch is then under way, and its own stage is up.
-                            if (runTokenRef.current !== token || nextPressesRef.current !== presses) return
-                            // People still to come (a slow first summary): wait a while longer, then call the pick missing.
-                            if ((sourceRef.current?.people().length ?? 1) === 0 && tries > 1) open(tries - 1)
-                            else {
-                                openScene(target, step, next)
-                                // The scene is up, or its pick is the step's miss: nothing more comes before Next.
-                                settleStep(token, next)
-                            }
-                        })
-                    }
-                    open(SCENE_PEOPLE_TRIES)
-                } else if (lit === null) settleStep(token, next)
-                else settleOnLight(token, next, lit)
-                // The ghost leaves focus where it typed. Take it back to the page, so a key the viewer presses next
-                // scrolls rather than reaching the app's field (the guard holds it either way); the value stays.
-                releaseAppFocus()
+                finishEntry(token, target, step, next, lit)
             })
             // The entry is over, run or abandoned; a later step's own entry is not this one's to clear.
             .finally(() => {
@@ -1675,11 +1640,83 @@ export function useTours(
                 }
                 // A press's document that never comes (a declined `beforeunload`, a 204, a download) leaves this one
                 // in place: it is at rest after all, once the wait for an unload has run out.
-                // It does not settle the step: its script was cut at the press and its light never asked, so a walk
-                // that waits for the step fails rather than reading the step as clean.
-                if (leavingRef.current === token) afterUnloadWait(clear)
+                if (leavingRef.current === token)
+                    afterUnloadWait(() => {
+                        clear()
+                        pageStayed(token + 1, target, step, next, lit)
+                    })
                 else clear()
             })
+    }
+
+    /**
+     * The rest of a step's entry once its script has ended (or was cut, `pageStayed`): where the step left the viewer, its
+     * light or its switch scene, then settled. `token` is the run the step is in now.
+     */
+    function finishEntry(token: number, target: TourDefinition, step: TourStep, next: number, lit: string | null) {
+        const tourId = target.id
+        // The baseline for the derail guard is where the STEP left the viewer, not where it
+        // started — a step whose script navigates has moved the story on purpose.
+        stepLocationRef.current = window.location.href
+        settleDerail()
+        // And the resume marker keeps it: an engine that mounts somewhere else comes up derailed (#665). Only while
+        // the marker still names this step: a Next pressed as the script ended has already moved it on.
+        settledRef.current = { idx: next, at: window.location.href }
+        const current = readResumeMarker()
+        if (current?.tourId === tourId && current.idx === next && !current.intro && !current.replay)
+            writeResumeMarker({ ...current, place: window.location.href })
+        // A lit target the script replaced is found again by the light itself (./spotlight.tsx).
+        setSpotlight(lit)
+        // The script is over: only a switch scene still to open holds the backdrop now.
+        if (!step.switchTo) setStageHold(null)
+        if (step.switchTo) {
+            // A host that has just reloaded may not have its people yet: the scene waits for them a moment.
+            const presses = nextPressesRef.current
+            const open = (tries: number): void => {
+                void peopleLoaded().then(() => {
+                    // Not once the viewer has pressed Next: the switch is then under way, and its own stage is up.
+                    if (runTokenRef.current !== token || nextPressesRef.current !== presses) return
+                    // People still to come (a slow first summary): wait a while longer, then call the pick missing.
+                    if ((sourceRef.current?.people().length ?? 1) === 0 && tries > 1) open(tries - 1)
+                    else {
+                        openScene(target, step, next)
+                        // The scene is up, or its pick is the step's miss: nothing more comes before Next.
+                        settleStep(token, next)
+                    }
+                })
+            }
+            open(SCENE_PEOPLE_TRIES)
+        } else if (lit === null) settleStep(token, next)
+        else settleOnLight(token, next, lit)
+        // The ghost leaves focus where it typed. Take it back to the page, so a key the viewer presses next
+        // scrolls rather than reaching the app's field (the guard holds it either way); the value stays.
+        releaseAppFocus()
+    }
+
+    /**
+     * A press in the step's script started a move to another document, and the page is still here once the wait for its
+     * unload has run out (a 204, an attachment, a declined `beforeunload`; safeinsights/sssb#1004). The press ended the
+     * script and moved the run on (`onPress`), so `token` is the run after it: if nothing has moved the story since, the
+     * press is the step's miss, naming it and how many actions after it did not run, and the step finishes as one whose
+     * script ended, so it settles with that miss.
+     */
+    function pageStayed(token: number, target: TourDefinition, step: TourStep, next: number, lit: string | null) {
+        if (!engineMountedRef.current || runTokenRef.current !== token) return
+        // The page did not go: a `beforeunload` it sent on the way is not a page leaving, and the miss is the tour's.
+        unloadingRef.current = false
+        const ran = ranRef.current
+        const at = ran?.idx === next ? ran.done - 1 : -1
+        const press = at >= 0 ? step.script?.[at] : undefined
+        const cut = (step.script?.length ?? 0) - (at + 1)
+        const what = typeof press?.[1] === 'string' ? press[1] : (press?.[0] ?? 'a press')
+        addMiss(
+            {
+                action: press?.[0] ?? 'click',
+                target: `${what} (its page never left${at >= 0 && cut > 0 ? `; ${cut} later action(s) not run` : ''})`,
+            },
+            next,
+        )
+        finishEntry(token, target, step, next, lit)
     }
 
     /** The step entered under `token` has settled (`settledStep`), unless the story has moved on since. */
