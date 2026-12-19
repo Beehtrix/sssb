@@ -1,6 +1,10 @@
 import { auth } from '../adapters/index'
 import { AuthRequiredError } from '../ports/errors'
-import { markSessionPasswordPassed, markSessionSecondFactorPassed, sessionLastCheckMs } from '../adapters/fake/auth'
+import {
+    markSessionPasswordPassed,
+    markSessionSecondFactorPassed,
+    sessionFirstFactorCheckMs,
+} from '../adapters/fake/auth'
 import {
     checkProof,
     confirmAuthenticator,
@@ -23,8 +27,8 @@ import type { SecondFactorProof } from '../ports/second-factor'
  *
  * - GET `second-factor/state`: `{ factors, backupCodes }`.
  * - POST `second-factor/start` `{ proof? }`: a new pending authenticator secret, `{ status: 'done', value: { secret, uri } }`.
- *   Clerk's reverification, as SSSB models it: a person with no second factor whose session's last check (its sign-in,
- *   or a password or a code it proved since) is older than the window (`reverificationWindowMinutes`, 10 minutes by
+ *   Clerk's reverification, as SSSB models it: a person with no second factor whose session's last check of their first
+ *   factor (its sign-in, or a password it proved since; a code does not count) is older than the window (`reverificationWindowMinutes`, 10 minutes by
  *   default) is first asked for their password, `{ status: 'confirm', needs: ['password'] }`, and sets up once
  *   `{ proof: { password } }` is their simulated password (`simulatedPassword`), which the session's `ff` claim then
  *   records. A wrong one is `invalid-code`, as the real client reports Clerk's, and is not counted towards a lockout (Clerk's
@@ -148,7 +152,7 @@ async function start(request: Request): Promise<Response> {
     if (password === null) return invalidPayload()
     const due =
         secondFactorStateFor(user.id).factors.length === 0 &&
-        reverificationDue(await sessionLastCheckMs(user.id), Date.now(), reverificationWindowMinutes())
+        reverificationDue(await sessionFirstFactorCheckMs(user.id), Date.now(), reverificationWindowMinutes())
     if (due) {
         if (password === undefined) return answer({ status: 'confirm', needs: ['password'] })
         if (password !== simulatedPassword(user.id)) return answer({ status: 'refused', reason: 'invalid-code' })

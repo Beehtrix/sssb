@@ -83,8 +83,8 @@ export interface DemoSecondFactors {
     setupCode(personId: string): string | null
     /**
      * When the demo's session of `personId` last passed a second factor (epoch milliseconds), or null: its sign-in's
-     * second step (`verifySignIn`), a step-up (`client(...).verify`) and the Simulator's `standIn` set it; `endSession`
-     * (which its host calls at sign-out), a removal and `forget` clear it. The twin of the fake session's `sf` claim and
+     * second step (`verifySignIn`), a step-up (`client(...).verify`), the code a removal or a renewal takes, and the
+     * Simulator's `standIn` set it; `endSession` (which its host calls at sign-in and sign-out) and `forget` clear it. The twin of the fake session's `sf` claim and
      * of Clerk's `fva`.
      */
     passedAt(personId: string): number | null
@@ -137,17 +137,16 @@ export function createDemoSecondFactors(
     const entries = new Map<string, Entry>()
     const listeners = new Set<() => void>()
     const passed = new Map<string, number>()
-    /** When each person's session last proved it was them otherwise: its sign-in, or a password (the `sst`, `ff` twins). */
-    const checked = new Map<string, number>()
+    /** When each person's session last proved their first factor: its sign-in, or a password (the `sst`, `ff` twins). */
+    const firstFactorAt = new Map<string, number>()
     const windowMinutes = options.reverificationMinutes ?? DEFAULT_REVERIFICATION_MINUTES
 
-    /** Whether `personId` must prove their password before a set-up: no factor, and their last check past the window. */
+    /**
+     * Whether `personId` must prove their password before a set-up: no factor, and their last first-factor check (sign-in
+     * or password) past the window. A code does not count, as in the fake's `sessionFirstFactorCheckMs`.
+     */
     function reverify(personId: string): boolean {
-        const last = Math.max(checked.get(personId) ?? -Infinity, passed.get(personId) ?? -Infinity)
-        return (
-            !entries.get(personId)?.secret &&
-            reverificationDue(last === -Infinity ? undefined : last, now(), windowMinutes)
-        )
+        return !entries.get(personId)?.secret && reverificationDue(firstFactorAt.get(personId), now(), windowMinutes)
     }
 
     function changed(): void {
@@ -272,10 +271,10 @@ export function createDemoSecondFactors(
     function remove(personId: string, proof: SecondFactorProof): Outcome<void> {
         const checked = checkProof(personId, proof, false)
         if (!checked.ok) return { status: 'refused', reason: checked.reason }
-        // Everything goes: the secret, any pending one, the replay floor and every backup code, and what the session
-        // passed with it, so a later step-up starts again from a code.
+        // Everything goes: the secret, any pending one, the replay floor and every backup code. The code just taken is the
+        // session's fresh check, as the fake's route counts it (`sf`) and Clerk's `fva` does.
         entries.delete(personId)
-        passed.delete(personId)
+        passed.set(personId, now())
         changed()
         return { status: 'done', value: undefined }
     }
@@ -285,6 +284,8 @@ export function createDemoSecondFactors(
         const entry = entries.get(personId)
         if (!checked.ok || !entry) return { status: 'refused', reason: checked.ok ? 'failed' : checked.reason }
         const backupCodes = issueBackupCodes(entry)
+        // The code just taken is the session's fresh check, as the fake's route counts it.
+        passed.set(personId, now())
         changed()
         return { status: 'done', value: { backupCodes } }
     }
@@ -372,7 +373,7 @@ export function createDemoSecondFactors(
                     if (!again) return failed
                     if (proof.password !== simulatedPassword(again.id))
                         return { status: 'refused', reason: 'invalid-code' }
-                    checked.set(again.id, now())
+                    firstFactorAt.set(again.id, now())
                     return start(again.id, again.email)
                 }
                 return { status: 'confirm', needs: ['password'], confirm: withPassword, cancel: () => undefined }
@@ -418,13 +419,13 @@ export function createDemoSecondFactors(
         setupCode,
         passedAt: (personId) => passed.get(personId) ?? null,
         standIn(personId) {
-            checked.set(personId, now())
+            firstFactorAt.set(personId, now())
             if (!entries.get(personId)?.secret) return
             passed.set(personId, now())
             changed()
         },
         endSession(personId) {
-            checked.set(personId, now())
+            firstFactorAt.set(personId, now())
             if (passed.delete(personId)) changed()
         },
         client,
@@ -440,7 +441,7 @@ export function createDemoSecondFactors(
             changed()
         },
         forget(personId) {
-            checked.delete(personId)
+            firstFactorAt.delete(personId)
             const had = entries.delete(personId)
             if (passed.delete(personId) || had) changed()
         },

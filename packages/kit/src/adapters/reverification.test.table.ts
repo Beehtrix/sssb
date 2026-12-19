@@ -21,7 +21,8 @@ export interface ReverificationScenario {
     /** What the person has set up: an authenticator app (and its backup codes), or no second factor at all. */
     person: 'authenticator' | 'none'
     age: keyof typeof SESSION_AGE_MINUTES
-    action: 'set up' | 'remove' | 'renew'
+    /** `remove, then set up`: a removal, then a set-up in the same session, the first factor's check unchanged. */
+    action: 'set up' | 'remove' | 'renew' | 'remove, then set up'
     /** What the client asks for, step by step, before the change is done: each step's `needs`. */
     asks: readonly (readonly ProofNeeded[])[]
 }
@@ -33,6 +34,10 @@ export const REVERIFICATION_SCENARIOS: readonly ReverificationScenario[] = [
     { person: 'authenticator', age: 'outside', action: 'remove', asks: [['code']] },
     { person: 'authenticator', age: 'inside', action: 'renew', asks: [['code']] },
     { person: 'authenticator', age: 'outside', action: 'renew', asks: [['code']] },
+    // The removal's code is a second factor's check: the set-up after it is measured from the first factor's, as Clerk
+    // measures a person with no second factor's.
+    { person: 'authenticator', age: 'inside', action: 'remove, then set up', asks: [['code']] },
+    { person: 'authenticator', age: 'outside', action: 'remove, then set up', asks: [['code'], ['password']] },
 ]
 
 /** A scenario's name, for `it.each`. */
@@ -49,6 +54,12 @@ export async function walk(
     action: ReverificationScenario['action'],
     proofFor: (needs: readonly ProofNeeded[]) => SecondFactorProof,
 ): Promise<{ asked: ProofNeeded[][]; ended: SecondFactorOutcome<unknown>['status'] }> {
+    if (action === 'remove, then set up') {
+        const removed = await walk(client, 'remove', proofFor)
+        if (removed.ended !== 'done') return removed
+        const setUp = await walk(client, 'set up', proofFor)
+        return { asked: [...removed.asked, ...setUp.asked], ended: setUp.ended }
+    }
     let outcome: SecondFactorOutcome<unknown> =
         action === 'set up'
             ? await client.startAuthenticator()

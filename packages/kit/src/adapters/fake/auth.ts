@@ -371,16 +371,15 @@ export async function markSessionPasswordPassed(personId: string): Promise<boole
 }
 
 /**
- * When the session of `personId` last proved it was the person, in epoch milliseconds: the latest of its sign-in
- * (`sst`), a password (`ff`) and a second factor (`sf`); undefined when the browser holds no such session, or one that
- * names none of them. What the reverification window is measured from (`../../core/simulated-identity.ts`).
+ * When the session of `personId` last proved the person's first factor, in epoch milliseconds: the later of its
+ * sign-in (`sst`) and a password (`ff`); undefined when the browser holds no such session, or one that names neither.
+ * What the reverification window of a person with no second factor is measured from, as Clerk measures it from the
+ * first factor's half of `fva` (`../../core/simulated-identity.ts`): a code given before a removal does not count.
  */
-export async function sessionLastCheckMs(personId: string): Promise<number | undefined> {
+export async function sessionFirstFactorCheckMs(personId: string): Promise<number | undefined> {
     const session = await readSession()
     if (!session || session.person.id !== personId) return undefined
-    const checks = [session.session?.startedAt, session.firstFactorAt, session.secondFactorAt].filter(
-        (at): at is number => at !== undefined,
-    )
+    const checks = [session.session?.startedAt, session.firstFactorAt].filter((at): at is number => at !== undefined)
     return checks.length === 0 ? undefined : Math.max(...checks) * 1000
 }
 

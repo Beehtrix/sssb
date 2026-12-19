@@ -272,16 +272,17 @@ describe("the session's second factor", () => {
         expect(s.store.passedAt('ben')).toBeNull()
     })
 
-    it('removing the factor forgets what the session passed with it', async () => {
+    it("the code a removal or a renewal takes is the session's fresh check, as the fake's route counts it", async () => {
         const s = setup()
         const { secret } = await enrol(s)
         nextStep(s)
-        s.store.verifySignIn('ana', 'authenticator', totpCode(secret, s.clock.now))
-        expect(s.store.passedAt('ana')).not.toBeNull()
+        const renewal = asConfirm(await s.client.regenerateBackupCodes())
+        await renewal.confirm({ code: totpCode(secret, s.clock.now) })
+        expect(s.store.passedAt('ana')).toBe(s.clock.now)
         nextStep(s)
         const removal = asConfirm(await s.client.removeAuthenticator())
         await removal.confirm({ code: totpCode(secret, s.clock.now) })
-        expect(s.store.passedAt('ana')).toBeNull()
+        expect(s.store.passedAt('ana')).toBe(s.clock.now)
     })
 
     it('a person with nothing set up is refused a step-up, and passes nothing', async () => {
