@@ -11,10 +11,12 @@
 **What changed.** The server-only seam (`src/app-config/server.ts`) may now export `auditListSubject`
 (`ServerAuditListSubjectOf` from `@sssb/kit/core/audit-list`), which may answer with a promise, so an app under a fixed
 org source can name the audit list's readers from its deployment's parameters or its own data. The audit seam's
-`auditListSubject` keeps working; an app that exports it from both seams has the list refused. So
+`auditListSubject` keeps working; an app that exports it from both seams has the list refused, and so does a server
+seam that fails to load, where `canReadAuditList` answers false. So
 `auditListSubjectFor(user)` and `canReadAuditList(user)` from `@sssb/kit/server-lib/audit-list` now return promises.
 The conformance suite's `audit-seam` check judges the server seam's export too, and takes a new `auditListSubject`
-option for a server seam that does not load under Vitest.
+option for a server seam that does not load under Vitest: without it, such a seam whose source exports
+`auditListSubject` fails the check.
 
 **To adopt.** Await both wherever you call them: `authorize(user, user.orgSlug, 'read', await auditListSubjectFor(user))`
 in the audit list's route and page, and `if (!(await canReadAuditList(user))) redirect(...)`. A link that reads

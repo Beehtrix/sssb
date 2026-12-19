@@ -6,7 +6,8 @@ import { family } from './family'
 /**
  * The sign-in rows of the audit trail (safeinsights/sssb#959, safeinsights/sssb#108), each written inside `withTenant`
  * as `app_user`, with the INSERT the trail grants and nothing more. Internal: the auth port's sign-in recorder
- * (../adapters/sign-in-audit.ts) and the person caller (../server-lib/person-caller.ts) are the only callers.
+ * (../adapters/sign-in-audit.ts) and SSSB's personal API tokens' refusal recorder (../server-lib/failed-sign-ins.ts)
+ * are the only callers.
  */
 
 /** The verb of a browser session first seen acting in a team. */

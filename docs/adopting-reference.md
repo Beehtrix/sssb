@@ -836,8 +836,8 @@ The trail records sign-ins, which the list groups under "Sign-ins" (`sign-ins`, 
   simulated world does; Clerk's session token does not). Under the provider's organizations it is written for a person
   with standing in a team bound to its provider organization; under a fixed org source, for everyone the port places
   in the home org. Migration 0041's partial unique index keeps it to one row however many servers see the session at
-  once, and a process asks the database once per session per team; the write holds a request at most a second and
-  never fails one.
+  once, and a process asks the database once per session per team (again only after a write that failed or came too
+  late); the write holds a request at most a second and never fails one.
 - **`sign-in.failed`**, a personal API token refused against its own stored token ("People who call with a personal
   API token"). The list leaves these out unless the reader asks: the screen's "Show failed sign-ins", `failed=1` in the
   URL, which `parseAuditListQuery` reads as `query.failed` and `auditListQueryString` writes. That holds in every group,

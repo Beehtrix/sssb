@@ -68,7 +68,7 @@ export const FRAMEWORK_AUDIT_ACTIONS = [
     // hex digits of the SHA-256 of the identity provider's session id (never the id itself), and `startedAt`, when the
     // session began, where the provider says.
     'sign-in.succeeded',
-    // A personal API token that matches its row was refused (safeinsights/sssb#108, ../server-lib/person-caller.ts):
+    // A personal API token that matches its row was refused (safeinsights/sssb#108, ../server-lib/failed-sign-ins.ts):
     // by the token's owner, with the token as its credential, the subject `PersonalToken` and its id; detail `reason`
     // (`revoked`, `expired`, or `standing`: its owner is no longer a member of its team). At most one per token in 15
     // minutes. A token that matches no row names no team, and writes nothing. The list hides these unless asked.

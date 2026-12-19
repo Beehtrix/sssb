@@ -16,13 +16,18 @@ it.
 - **So the helpers are async.** `auditListSubjectFor` and `canReadAuditList` return promises: the server seam is loaded
   with `import()`, which a synchronous function cannot wait for. Callers `await` them (a breaking change, filed `minor`).
 - **A server seam that fails to load refuses the list.** The read fails closed rather than falling back to the audit
-  seam or to `AuditEvent`, which would judge the reader by a subject the app did not choose.
+  seam or to `AuditEvent`, which would judge the reader by a subject the app did not choose: `auditListSubjectFor` and
+  `authorizeAuditList` throw. `canReadAuditList`, which only decides whether a link is offered, answers false instead,
+  with a warning in the log, so the page that offers the link is not turned into a 500.
 - **One judgement, in an unpublished module.** `server-lib/audit-list-subject.ts` judges both seams' answers by the same
   rules (never one of SSSB's subjects but `AuditEvent`, a plain object, a copy with the judged type), so the
   conformance suite applies exactly those rules to a seam it substitutes.
 - **The conformance option stands in only for a seam that cannot load.** Under Vitest a server seam that imports the
   app's registry cannot load (`server-only`); the `audit-seam` check then judges the suite's `auditListSubject` option
-  when given, else the audit seam's export alone. A seam that loads is judged as it is.
+  when given. Without it, a seam whose source may export `auditListSubject` (read with TypeScript: a declaration, an
+  `export { … }` naming it, an `export * from`, a destructured export) fails the check, since its subject would go
+  unjudged; one whose source names none leaves the audit seam's export to be judged alone. A seam that loads is judged
+  as it is.
 
 ## The credential badge
 
@@ -68,12 +73,18 @@ it.
 (detail->>'session'))` for the verb, and an insert with `ON CONFLICT DO NOTHING`, which needs only the INSERT
   `app_user` holds. The conflict has no target: Kysely's builder cannot name an expression column, and the only other
   unique key a new row can meet is its fresh random id. The insert is one statement that also declines while an erasure
-  of the person runs and past a two-minute deadline by the database's clock, as the people directory's sightings do.
-- **A process remembers what it settled**, at most 10,000 keys, then forgets them all, so a session costs one write per
-  team per process. A write holds the request at most a second; one that fails or runs over is not remembered, so the
-  session's next request tries again, and one the database could not take holds the process off for 30 seconds, as the
-  directory does. A write still on its way when its second runs out is let go, so a hung connection is not joined by
-  every later request.
+  of the person runs or settles, and past a two-minute deadline by the database's clock (or one more than three minutes
+  ahead of it), as the people directory's sightings do. It answers `written`, `exists`, `erasing` or `late`.
+- **A process remembers what it settled** (`written`, `exists`, `erasing`), at most 10,000 keys, then forgets them
+  all, so a session costs one write per team per process. A write holds the request at most a second; one that fails,
+  runs over or comes back `late` is not remembered, so the session's next request tries again, and one the database
+  could not take holds the process off for 30 seconds, as the directory does. A write still on its way when its second
+  runs out is let go, so a hung connection is not joined by every later request. Under the provider's organizations a
+  session with no standing in a bound team is not remembered either (the next request may have gained it; deciding
+  costs no database call); under a fixed org source, a home org that cannot be found is.
+- **Clock skew pauses the writes.** A write that comes back `late` within its one-second budget was not held up, so the
+  database's clock differs from the server's by more than the window, and every later write would meet the same: the
+  process logs it once and tries nothing for 30 seconds, then tries again.
 - **The session's id.** `AuthUser.session` (`{ id, startedAt? }`). Clerk's adapter fills the id from the session
   token's `sid` and leaves the start out: the token does not carry it, and reading the session from Clerk on every
   request to learn it costs a call the row does not need. The simulated sign-in writes a random `sid` and its start into
@@ -90,6 +101,12 @@ it.
   that matches no row names no tenant: a log line at most once a minute, with a count.
 - **The same 401.** The refusal's answer does not depend on whether a row was written, and the recording holds it at
   most a second, the lookup included.
+- **Its timing may say a token was once real.** A refused token that matches a revoked or expired row is answered once
+  its row is written (up to the one-second budget, the lookup included; a refusal of a token this process already recorded
+  inside its window does not wait), while one that matches no row is answered as
+  soon as the lookup finds nothing (and a malformed one at once), so a holder of a leaked token's text can tell from
+  the delay that it was once a real token. Accepted: the caller already holds the secret, and a write left to run
+  after the response would be lost where a serverless process is frozen once it has answered.
 - **Hidden unless asked, in every group.** The `sign-ins` group holds both verbs, but failed sign-ins are listed only
   with `failed=1` (`AuditListQuery.failed`, the screen's checkbox), whatever group or search: one rule for the URL, the
   filter and the search, and a dead token a script keeps sending cannot crowd the list. Choosing the group shows the
