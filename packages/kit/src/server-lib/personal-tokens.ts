@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from 'node:crypto'
-import { db } from '../adapters/index'
+import { auth, db } from '../adapters/index'
 import type { Credential } from '../core/abilities'
+import { orgIdentityForId } from '../db/org-lookup'
 import {
     type PersonalTokenRow,
     insertPersonalToken,
@@ -47,13 +48,13 @@ export { PERSONAL_TOKENS_MAX_LIVE } from '../db/personal-tokens'
 export const PERSONAL_TOKEN_HEADER = 'x-sssb-token'
 
 /** The credential kind a token's actor carries, recorded on its audit rows. */
-export const PERSONAL_TOKEN_KIND = 'api-token'
+const PERSONAL_TOKEN_KIND = 'api-token'
 
 /** The longest a token may be asked to live: a year. Longer, and no expiry (null) says it more honestly. */
 export const PERSONAL_TOKEN_MAX_DAYS = 366
 
 /** The longest label a person may give a token. */
-export const PERSONAL_TOKEN_LABEL_MAX = 100
+const PERSONAL_TOKEN_LABEL_MAX = 100
 
 const PREFIX = 'sssb_pat_'
 const TOKEN = /^sssb_pat_([0-9a-f]{32})_([0-9a-f]{64})$/
@@ -227,8 +228,9 @@ export function revokeMemberPersonalTokens(input: {
  * SSSB's verifier for its personal API tokens, for `requirePersonCaller(request, personalTokens)`. A token in
  * {@link PERSONAL_TOKEN_HEADER} verifies while its row is live (not revoked, not expired by the database's clock), and
  * moves its last use to now (at most once a minute). When `requirePersonCaller` then finds its person no longer a
- * member of its team, `standingLost` revokes every live token of theirs in that team (reason `standing`, recorded by
- * `system:personal-tokens`), so the list shows why it stopped.
+ * member of its team, the caller is refused, and `standingLost` revokes every live token of theirs in that team
+ * (reason `standing`, recorded by `system:personal-tokens`) once the team's member list confirms they are gone, so the
+ * list shows why it stopped.
  */
 export const personalTokens: PersonCredentialVerifier = {
     header: PERSONAL_TOKEN_HEADER,
@@ -245,6 +247,15 @@ export const personalTokens: PersonCredentialVerifier = {
         }
     },
     async standingLost(verified: VerifiedPersonCredential): Promise<void> {
+        // The member read answers null for states that end without the person leaving: a team row not yet bound to
+        // its provider organization (a cutover), a ban lifted later, a provider that briefly cannot find the
+        // organization. A revocation cannot be undone, so it waits for the team's own member list, read without
+        // error and naming someone, to lack the person (a banned member is still listed). Otherwise the 401 stands
+        // and the token is judged again next time.
+        const org = await orgIdentityForId(db, verified.tenantId, verified.orgId)
+        if (!org) return
+        const members = await auth.listMembers(org.slug, { tenantId: verified.tenantId })
+        if (members.length === 0 || members.some((m) => m.status === 'active' && m.id === verified.userId)) return
         await revokePersonalTokensInTeam(db, {
             tenantId: verified.tenantId,
             orgId: verified.orgId,

@@ -82,11 +82,17 @@ export async function removeTeamMember(
         subjectId: input.userId,
         detail: { role: input.role },
     })
+    // After the removal, which has happened: a failure here is logged, not answered as a failed removal (a retry would
+    // find no member). Their tokens fail the standing check on their next use either way.
     await revokeMemberPersonalTokens({
         tenantId: scope.tenantId,
         orgId: scope.orgId,
         userId: input.userId,
         actorUserId: input.actorUserId,
+    }).catch((error: unknown) => {
+        console.error(
+            `[personal-tokens] revoking a removed member's tokens failed: ${error instanceof Error ? error.name : 'error'}`,
+        )
     })
 }
 

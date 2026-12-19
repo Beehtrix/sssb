@@ -642,6 +642,7 @@ describe('the export run', () => {
                     'notificationPreferences',
                     'notifications',
                     'peopleDirectory',
+                    'personalTokens',
                     'schedules',
                     'webhookEndpoints',
                 ].map((section) => `sections/${section}.json`),

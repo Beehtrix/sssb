@@ -55,5 +55,5 @@ it is the minimum an adopter keeps, and tokens are an offer an app chooses, whic
 capability, with no twin yet: safeinsights/sssb#986), and its copy of a person's data has an empty `personalTokens`
 section.
 
-**Migration 0038.** 0037 is left to the audit-retention slice of the same wave, written at the same time, so neither
-renumbers; the gap is harmless (0002, 0006, 0007 and 0022 are gaps already).
+**Migration 0038.** 0037 is a hotfix's on `main` (0.34.0). The audit-retention slice of the same wave adds a framework
+migration too; whichever of the two merges second takes the next number when it merges the base in.

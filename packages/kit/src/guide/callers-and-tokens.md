@@ -4,9 +4,9 @@ Read this before accepting a personal API token, a service key, a machine upload
 
 - SSSB ships personal API tokens: a person mints one from their profile, through their session, and a command-line
   tool, a script or an agent sends it in `x-sssb-token`, acting as that person in the team they were acting in when
-  they minted it. Mount the kit's handlers, one line each, from `@sssb/kit/server-lib/personal-token-handlers`:
-  `src/app/api/personal-tokens/route.ts` re-exports `personalTokensGET` as GET and `mintPersonalTokenPOST` as POST, and
-  `src/app/api/personal-tokens/[id]/route.ts` `revokePersonalTokenDELETE` as DELETE; render `PersonalTokensSection`
+  they minted it. Mount the kit's handlers, one line each, from `@sssb/kit/server-lib/personal-token-handlers`, under
+  `src/app/api/`: `personal-tokens/route.ts` re-exports `personalTokensGET` as GET and `mintPersonalTokenPOST` as POST,
+  and `personal-tokens/[id]/route.ts` `revokePersonalTokenDELETE` as DELETE; render `PersonalTokensSection`
   (`@sssb/kit/components/personal-tokens/personal-tokens-section`) on the profile, its mint call made through the
   step-up hook (the second-factor topic), since minting asks for a recent second factor where the deployment requires
   one. A route that takes a token resolves its caller with `requirePersonCaller(request, personalTokens)` (below),

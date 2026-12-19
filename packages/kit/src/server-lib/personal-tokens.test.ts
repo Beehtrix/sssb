@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, test, vi } from 'vitest'
 import { makeTestTmpDir } from '../testing/tmp-dir'
-import type { MemberStanding } from '../ports/auth'
+import type { MemberStanding, Membership } from '../ports/auth'
 import { AuthRequiredError } from '../ports/errors'
 
 // The token service and its verifier against the fake database (the fixture seam's world: tenant `harbor`, its org
@@ -14,12 +14,13 @@ afterAll(() => {
     delete process.env['APP_DATA_DIR']
 })
 
-const standing: { member: MemberStanding | null } = { member: null }
+const standing: { member: MemberStanding | null; listed: Membership[] } = { member: null, listed: [] }
 vi.mock('../adapters/index', async () => ({
     db: (await import('../adapters/fake/db')).fakeDb,
     auth: {
         requireUser: () => Promise.reject(new AuthRequiredError()),
         getMember: () => Promise.resolve(standing.member),
+        listMembers: () => Promise.resolve(standing.listed),
     },
 }))
 
@@ -42,6 +43,8 @@ beforeEach(async () => {
     depot = (await orgIdForSlug(fakeDb, harbor, 'depot'))!
     lakeside = (await tenantIdForSlug(fakeDb, 'lakeside'))!
     standing.member = { role: 'member', restricted: false } as MemberStanding
+    // The team's member list, as the identity provider gives it: someone else, never this case's person.
+    standing.listed = [{ id: 'fixture-lead', name: null, email: 'lead@example.test', role: 'admin', status: 'active' }]
     who = `tok-person-${++n}`
 })
 
@@ -159,6 +162,20 @@ describe('a token at a route (requirePersonCaller with personalTokens)', () => {
         }
         expect(await tokens.revokeOwnPersonalToken({ tenantId: harbor, userId: who, id: row.id })).toBe(true)
         await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+    })
+
+    test("a refused token is not revoked while the team's member list still names its person, or names nobody", async () => {
+        const { token } = await issue()
+        standing.member = null
+        // A member read that answers null while the person is listed (a ban, say), or an empty list (a team row not
+        // yet bound to its provider organization): refused now, and judged again next time.
+        standing.listed = [{ id: who, name: null, email: `${who}@example.test`, role: 'member', status: 'active' }]
+        await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        standing.listed = []
+        await expect(requirePersonCaller(call(token), personalTokens)).rejects.toBeInstanceOf(AuthRequiredError)
+        expect((await tokens.listOwnPersonalTokens(harbor, who)).map((t) => t.revokedAt)).toEqual([null])
+        standing.member = { role: 'member', restricted: false } as MemberStanding
+        expect((await requirePersonCaller(call(token), personalTokens)).actor.userId).toBe(who)
     })
 
     test('a person no longer in the team is refused, and their tokens there are revoked for it', async () => {

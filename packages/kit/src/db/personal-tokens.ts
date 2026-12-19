@@ -1,7 +1,8 @@
-import { type Transaction, sql } from 'kysely'
+import type { Transaction } from 'kysely'
 import type { Credential } from '../core/abilities'
 import type { DbPort } from '../ports/db'
 import { recordAuditEventIn } from './audit'
+import { family } from './family'
 import type { DB } from './schema'
 
 /**
@@ -36,7 +37,13 @@ export interface LivePersonalToken {
 }
 
 /** How long a token's `last_used_at` is left alone after it is written: a busy CLI is not a write per request. */
-const LAST_USED_GRANULARITY = '1 minute'
+const LAST_USED_GRANULARITY_MS = 60_000
+
+/** How long a mint may take, by the database's clock, before it stores nothing (see {@link insertPersonalToken}). */
+const MINT_DEADLINE_MS = 2 * 60 * 1_000
+
+/** The furthest ahead of the database's clock a mint's deadline may be: a server clock running ahead cannot stretch it. */
+const MINT_DEADLINE_LEAD_MAX_MS = 3 * 60 * 1_000
 
 function iso(value: Date | string | null): string | null {
     if (value === null) return null
@@ -68,7 +75,7 @@ function rowOf(row: {
 }
 
 /** The most rows a person's list holds. */
-export const PERSONAL_TOKENS_LISTED = 200
+const PERSONAL_TOKENS_LISTED = 200
 
 const LISTED = [
     'id',
@@ -103,9 +110,13 @@ export const PERSONAL_TOKENS_MAX_LIVE = 25
 /**
  * Stores a minted token and its `personal-token.created` audit row, in one transaction, and returns the row as its
  * owner's list shows it. It stores nothing, and returns:
- * - `'erasing'` while an erasure of the person in the tenant is running or settling: a mint racing the erasure's
- *   start must not put back what it deletes (the same guard as the people directory's sightings);
- * - `'too-many'` when the person already holds {@link PERSONAL_TOKENS_MAX_LIVE} live tokens in the team.
+ * - `'erasing'` while an erasure of the person in the tenant is running or settling, or once two minutes have passed
+ *   by the database's clock since the mint began: a mint racing the erasure's start must not put back what it
+ *   deletes. The same guard as the people directory's sightings (./people-directory.ts): the check and the insert
+ *   are one statement, which also sets `idle_in_transaction_session_timeout` for its transaction, so a server frozen
+ *   before its commit is cut off within seconds, long before the erasure's settle pass runs the eraser again;
+ * - `'too-many'` when the person already holds {@link PERSONAL_TOKENS_MAX_LIVE} live tokens in the team. The count
+ *   runs after the person's live tokens in the team are locked, so two mints at once cannot both pass it.
  *
  * A team of another tenant is refused by the foreign key (0038's pair), so `orgId` must be the tenant's.
  */
@@ -114,30 +125,67 @@ export async function insertPersonalToken(
     token: NewPersonalToken,
 ): Promise<PersonalTokenRow | 'erasing' | 'too-many'> {
     const { tenantId, orgId, userId } = token
+    const deadline = new Date(Date.now() + MINT_DEADLINE_MS)
     return db.withTenant(tenantId, async (trx) => {
-        const erasing = await trx
-            .selectFrom('personal_data_requests')
+        // Serialize mints of one person in one team on their live rows (none yet: nothing to race over a cap of 25).
+        await trx
+            .selectFrom('personal_tokens')
             .select('id')
             .where('tenant_id', '=', tenantId)
-            .where('kind', '=', 'erase')
-            .where('state', 'in', ['running', 'settling'])
-            .where('subject_user_id', '=', userId)
-            .executeTakeFirst()
-        if (erasing) return 'erasing'
+            .where('org_id', '=', orgId)
+            .where('user_id', '=', userId)
+            .where('revoked_at', 'is', null)
+            .$call((query) => family.lockRow(query))
+            .execute()
+        // A statement of its own, after the lock: under READ COMMITTED it sees a mint that committed while this waited.
         const live = await liveCount(trx, tenantId, orgId, userId)
         if (live >= PERSONAL_TOKENS_MAX_LIVE) return 'too-many'
+        const source = trx
+            .selectNoFrom((eb) => [
+                eb.cast<string>(eb.val(tenantId), 'uuid').as('tenant_id'),
+                eb.cast<string>(eb.val(orgId), 'uuid').as('org_id'),
+                eb.cast<string>(eb.val(userId), 'text').as('user_id'),
+                eb.cast<string>(eb.val(token.label), 'text').as('label'),
+                eb.cast<string>(eb.val(token.hash), 'text').as('token_hash'),
+                eb.cast<string | null>(eb.val(token.expiresAt?.toISOString() ?? null), 'timestamptz').as('expires_at'),
+            ])
+            .where(({ not, exists, selectFrom }) =>
+                not(
+                    exists(
+                        selectFrom('personal_data_requests')
+                            .select('id')
+                            .where('tenant_id', '=', tenantId)
+                            .where('kind', '=', 'erase')
+                            .where('state', 'in', ['running', 'settling'])
+                            .where('subject_user_id', '=', userId),
+                    ),
+                ),
+            )
+            .where((eb) => eb(eb.fn('clock_timestamp'), '<', eb.cast(eb.val(deadline.toISOString()), 'timestamptz')))
+            .where((eb) =>
+                eb(
+                    eb.fn('clock_timestamp'),
+                    '>',
+                    eb.cast(
+                        eb.val(new Date(deadline.getTime() - MINT_DEADLINE_LEAD_MAX_MS).toISOString()),
+                        'timestamptz',
+                    ),
+                ),
+            )
+            .where((eb) =>
+                eb(
+                    eb.fn('set_config', [eb.val('idle_in_transaction_session_timeout'), eb.val('10s'), eb.lit(true)]),
+                    'is not',
+                    null,
+                ),
+            )
         const row = await trx
             .insertInto('personal_tokens')
-            .values({
-                tenant_id: tenantId,
-                org_id: orgId,
-                user_id: userId,
-                label: token.label,
-                token_hash: token.hash,
-                expires_at: token.expiresAt,
-            })
+            .columns(['tenant_id', 'org_id', 'user_id', 'label', 'token_hash', 'expires_at'])
+            .expression(source)
             .returning(LISTED)
-            .executeTakeFirstOrThrow()
+            .executeTakeFirst()
+        if (!row) return 'erasing'
         await recordAuditEventIn(db, trx, {
             orgId,
             actorUserId: token.audit.actorUserId,
@@ -159,7 +207,7 @@ async function liveCount(trx: Transaction<DB>, tenantId: string, orgId: string, 
         .where('org_id', '=', orgId)
         .where('user_id', '=', userId)
         .where('revoked_at', 'is', null)
-        .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', sql<Date>`now()`)]))
+        .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))
         .executeTakeFirstOrThrow()
     return Number(counted.n)
 }
@@ -181,19 +229,20 @@ export async function findAndTouchLivePersonalToken(
             .where('tenant_id', '=', tenantId)
             .where('token_hash', '=', hash)
             .where('revoked_at', 'is', null)
-            .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', sql<Date>`now()`)]))
+            .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))
             .executeTakeFirst()
         if (!found) return null
         await trx
             .updateTable('personal_tokens')
-            .set((eb) => ({ last_used_at: eb.fn('now') }))
+            .set({ last_used_at: family.currentTime() })
             .where('tenant_id', '=', tenantId)
             .where('id', '=', found.id)
             .where('revoked_at', 'is', null)
             .where((eb) =>
                 eb.or([
                     eb('last_used_at', 'is', null),
-                    eb('last_used_at', '<', sql<Date>`now() - ${LAST_USED_GRANULARITY}::interval`),
+                    // The server's clock, for a write that only saves writes: a skew moves when the next one lands.
+                    eb('last_used_at', '<', new Date(Date.now() - LAST_USED_GRANULARITY_MS)),
                 ]),
             )
             .execute()
@@ -258,7 +307,7 @@ export async function revokePersonalToken(
     return db.withTenant(tenantId, async (trx) => {
         const revoked = await trx
             .updateTable('personal_tokens')
-            .set((eb) => ({ revoked_at: eb.fn('now'), revoked_reason: input.reason }))
+            .set({ revoked_at: family.currentTime(), revoked_reason: input.reason })
             .where('tenant_id', '=', tenantId)
             .where('user_id', '=', userId)
             .where('id', '=', id)
@@ -289,12 +338,12 @@ export async function revokePersonalTokensInTeam(
     return db.withTenant(tenantId, async (trx) => {
         const revoked = await trx
             .updateTable('personal_tokens')
-            .set((eb) => ({ revoked_at: eb.fn('now'), revoked_reason: input.reason }))
+            .set({ revoked_at: family.currentTime(), revoked_reason: input.reason })
             .where('tenant_id', '=', tenantId)
             .where('org_id', '=', orgId)
             .where('user_id', '=', userId)
             .where('revoked_at', 'is', null)
-            .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', sql<Date>`now()`)]))
+            .where((eb) => eb.or([eb('expires_at', 'is', null), eb('expires_at', '>', family.currentTime())]))
             .returning(['id', 'org_id'])
             .execute()
         for (const row of revoked) await recordRevocation(db, trx, row, input.reason, input.by, userId)
