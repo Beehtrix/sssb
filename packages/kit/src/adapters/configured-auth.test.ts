@@ -77,8 +77,11 @@ function orgRowsOver(table: OrgBinding[], orgName?: (tenantSlug: string, orgSlug
                         orgSlugs.includes(row.slug) &&
                         (tenantSlug === undefined || TENANT_OF_ROW[row.tenantId] === tenantSlug),
                 )
-                // Each row names its tenant's slug, as SSSB's do, unless a case writes one without it.
-                .map((row) => ('tenantSlug' in row ? row : { ...row, tenantSlug: TENANT_OF_ROW[row.tenantId] })),
+                // Each row names its tenant's slug, as SSSB's do, where the stand-in knows the tenant.
+                .map((row): OrgBinding => {
+                    const tenantSlug = TENANT_OF_ROW[row.tenantId]
+                    return tenantSlug === undefined ? row : { ...row, tenantSlug }
+                }),
         ),
         refused: vi.fn<(refusal: OrgBindingRefusal) => Promise<void>>(async () => {}),
     }
@@ -149,7 +152,7 @@ function setup(
             byEmail: vi.fn(async () => []),
             revokeInvites: vi.fn(async () => 0),
             removeFromOrgs: vi.fn(async () => 0),
-            orgsOf: vi.fn(async () => []),
+            orgsOf: vi.fn(async (): Promise<string[]> => []),
             clearAppData: vi.fn(async () => {}),
             deleteAccount: vi.fn(async () => 'absent' as const),
         },
@@ -370,13 +373,8 @@ describe('a credential under a multi tenancy stands only in a tenant its account
     })
 
     it("has none where the team's row does not name its tenant (a stand-in written before rows did)", async () => {
-        const nameless = BOUND_ROWS.map(({ id, tenantId, slug, providerOrgId }) => ({
-            id,
-            tenantId,
-            slug,
-            providerOrgId,
-            tenantSlug: undefined,
-        }))
+        // A tenant the stand-in has no slug for: its rows carry none.
+        const nameless = BOUND_ROWS.map((row) => ({ ...row, tenantId: 'tenant-unnamed' }))
         expect(await multi({ user_a: 'harbor' }, nameless).auth.getMember('depot', 'user_a')).toBeNull()
     })
 })
