@@ -192,8 +192,17 @@ export async function decideDeviceLogin(
 }
 
 /**
+ * The longest rate window there may be: ten minutes (the service's are a minute). The scheduled tick's login sweep
+ * deletes a window fifteen minutes after it began (`sssb_sweep_logins`, migration 0045, safeinsights/sssb#1003), so a
+ * window this long has been closed five minutes by then, and a longer one could lose its count while it was still
+ * counting: it is refused rather than swept early.
+ */
+export const RATE_WINDOW_MAX_MS = 600_000
+
+/**
  * Counts one hit in `bucket`'s fixed window of `windowMs` (on the server's clock) and answers whether it is within
- * `max`. One statement: the count and its check are the upsert's.
+ * `max`. One statement: the count and its check are the upsert's. A window longer than {@link RATE_WINDOW_MAX_MS}
+ * throws a RangeError before anything is counted.
  */
 async function hit(
     trx: Transaction<DB>,
@@ -202,6 +211,9 @@ async function hit(
     windowMs: number,
     max: number,
 ): Promise<boolean> {
+    if (!Number.isInteger(windowMs) || windowMs < 1 || windowMs > RATE_WINDOW_MAX_MS) {
+        throw new RangeError(`a device login rate window must be 1 to ${RATE_WINDOW_MAX_MS} ms (got ${windowMs})`)
+    }
     const windowStart = new Date(Math.floor(Date.now() / windowMs) * windowMs).toISOString()
     const row = await trx
         .insertInto('device_login_rates')

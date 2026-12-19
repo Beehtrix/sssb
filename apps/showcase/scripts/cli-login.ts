@@ -175,7 +175,7 @@ export interface DeviceLoginOptions {
  * more after each `slow_down`) until the person approves on the page, denies, or the request expires.
  */
 export async function startDeviceLogin(options: DeviceLoginOptions): Promise<DeviceLogin> {
-    const origin = options.origin.replace(/\/+$/, '')
+    const origin = withoutTrailingSlashes(options.origin)
     refuseCleartext(origin)
     const post = (path: string, body: unknown) =>
         fetch(`${origin}${path}`, {

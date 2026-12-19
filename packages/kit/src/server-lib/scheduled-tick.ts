@@ -7,6 +7,7 @@ import {
     DEFAULT_DRAIN_MAX_ITEMS,
     DEFAULT_ERASURE_REPLAY_MAX_ITEMS,
     DELIVERIES_WINDOW_MS,
+    LOGIN_SWEEP_SLICE_MS,
     PERSONAL_DATA_EXPORT_MIN_START_MS,
     PERSONAL_DATA_MAX_SHIFT_MS,
     PERSONAL_DATA_WINDOW_MS,
@@ -28,6 +29,7 @@ import type { PersonalDataRunDeps } from './personal-data'
 import type { ErasureReplayResult } from './personal-data-replay'
 import { runPersonalDataTick } from './personal-data-tick'
 import { type AuditRetentionResult, runAuditRetention } from './audit-retention'
+import { type LoginSweepResult, runLoginSweep } from './login-sweep'
 import type { RestoreGuardResult } from './personal-token-restore-guard'
 import { dispatchWebhook } from './webhook-dispatch'
 
@@ -58,6 +60,9 @@ import { dispatchWebhook } from './webhook-dispatch'
  * after the replay so that one a restore brought back meets the erasure the replay reopened, and is cancelled; where
  * the replay did not reach its tenant, the export's run replays that tenant's log itself before it makes a copy
  * (`runPersonalDataTick`, ./personal-data-tick.ts, safeinsights/sssb#388).
+ *
+ * Then it sweeps the command-line logins' dead rows (`runLoginSweep`, ./login-sweep.ts, safeinsights/sssb#1003), and
+ * last, where the deployment keeps its audit trail for a period, it purges what is older (./audit-retention.ts).
  *
  * A tick is BOUNDED (safeinsights/sssb#97): each drain starts at most a set number of rows and none after its window,
  * taking each tenant's due rows in turn so one tenant's backlog or slow endpoint cannot starve the rest
@@ -128,6 +133,11 @@ export interface ScheduledTickResult {
      * that is up, the resume on one that was paused (safeinsights/sssb#361).
      */
     wakeMs: number
+    /**
+     * What the login sweep did in this tick (safeinsights/sssb#1003, ./login-sweep.ts): absent only where it could not
+     * list the tenants (a warning says so).
+     */
+    loginSweep?: LoginSweepResult
     /**
      * What the audit purge did in this tick (safeinsights/sssb#982, ./audit-retention.ts): present only where the
      * deployment sets a period (`AUDIT_RETENTION_DAYS`) and the purge ran.
@@ -284,6 +294,10 @@ export interface TickBudget {
      * optional, as `maxSweep`.
      */
     erasureReplayWindowMs?: number
+    /** The most tenants one tick's login sweep gives a batch (safeinsights/sssb#1003); optional, as `maxSweep`. */
+    maxLoginSweep?: number
+    /** Milliseconds from the tick's start after which the login sweep starts no batch; optional, as `maxSweep`. */
+    loginSweepWindowMs?: number
     /** The most tenants one tick's audit purge gives a batch (safeinsights/sssb#982); optional, as `maxSweep`. */
     maxAuditRetention?: number
     /** Milliseconds from the tick's start after which the audit purge starts no batch; optional, as `maxSweep`. */
@@ -312,6 +326,8 @@ function defaultTickBudget(serverTimeoutMs: number): Required<TickBudget> {
         personalDataExportsWindowMs: windows.personalDataExportsWindowMs,
         maxErasureReplay: DEFAULT_ERASURE_REPLAY_MAX_ITEMS,
         erasureReplayWindowMs: windows.erasureReplayWindowMs,
+        maxLoginSweep: DEFAULT_DRAIN_MAX_ITEMS,
+        loginSweepWindowMs: windows.loginSweepWindowMs,
         maxAuditRetention: DEFAULT_DRAIN_MAX_ITEMS,
         auditRetentionWindowMs: windows.auditRetentionWindowMs,
     }
@@ -337,7 +353,8 @@ export interface ScheduledTickOptions {
 /**
  * Runs one tick: the wake, then the jobs port's sweep, then the due schedules, then the due job retries, then the due
  * deliveries, then the due personal-data erasures, the replay after a backup restore, the due exports and the personal
- * API tokens' restore guard (in the audit purge's window), then the one-time second-factor sweep and the audit purge, each drain bounded by `options.budget` (the defaults, for any value
+ * API tokens' restore guard (in the audit purge's window), then the login sweep and the audit purge, each drain
+ * bounded by `options.budget` (the defaults, for any value
  * left out) and fair across tenants.
  * `options.clock` is the wall clock the wake and the windows are read against, `Date.now` unless a test passes its own;
  * it never sets "now" for what is due. `options.random` is the draws that shuffle the tenants and their rows,
@@ -375,6 +392,8 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         personalDataExportsWindowMs: given.personalDataExportsWindowMs ?? defaults.personalDataExportsWindowMs,
         maxErasureReplay: given.maxErasureReplay ?? defaults.maxErasureReplay,
         erasureReplayWindowMs: given.erasureReplayWindowMs ?? defaults.erasureReplayWindowMs,
+        maxLoginSweep: given.maxLoginSweep ?? defaults.maxLoginSweep,
+        loginSweepWindowMs: given.loginSweepWindowMs ?? defaults.loginSweepWindowMs,
         maxAuditRetention: given.maxAuditRetention ?? defaults.maxAuditRetention,
         auditRetentionWindowMs: given.auditRetentionWindowMs ?? defaults.auditRetentionWindowMs,
     }
@@ -389,6 +408,7 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         [budget.maxPersonalData, budget.personalDataWindowMs],
         [budget.maxErasureReplay, budget.erasureReplayWindowMs],
         [budget.maxPersonalDataExports, budget.personalDataExportsWindowMs],
+        [budget.maxLoginSweep, budget.loginSweepWindowMs],
         [budget.maxAuditRetention, budget.auditRetentionWindowMs],
     ] as const) {
         resolveDrainBudget({ maxItems, deadline: startedAt + windowMs })
@@ -497,10 +517,27 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
             tokenRestoreGuard: { maxItems: 1, deadline: startedAt + budget.auditRetentionWindowMs, clock, ...random },
         },
     )
+    // Then the command-line logins' dead rows (safeinsights/sssb#1003), in a window of their own that closes a second
+    // before the purge's. Like the purge it never fails the tick: a sweep that stopped is a line in the log, and a later
+    // tick sweeps what this one left.
+    // Where the purge will run after it, at most `LOGIN_SWEEP_SLICE_MS` of it, from where it starts: an empty tenant's
+    // batch still costs a transaction, so many tenants would otherwise take the purge's time. Where it will not (no
+    // period, or one that does not parse), nothing after the sweep needs that time, and it keeps its whole window.
+    const retentionDays = auditRetentionSetting()
+    const loginSweepWindowEnd = startedAt + budget.loginSweepWindowMs
+    const loginSweep = await sweepLogins({
+        maxItems: budget.maxLoginSweep,
+        deadline:
+            retentionDays === null
+                ? loginSweepWindowEnd
+                : Math.min(loginSweepWindowEnd, clock() + LOGIN_SWEEP_SLICE_MS),
+        clock,
+        ...random,
+    })
     // Last, on whatever time the rest left: the audit purge, where the deployment keeps its trail for a period
     // (safeinsights/sssb#982). It never fails the tick: a period that does not parse, or a purge that stopped, is a line
     // in the log, and a later tick purges what this one left.
-    const auditRetention = await purgeAuditTrail(now, {
+    const auditRetention = await purgeAuditTrail(retentionDays, now, {
         maxItems: budget.maxAuditRetention,
         deadline: startedAt + budget.auditRetentionWindowMs,
         clock,
@@ -519,6 +556,7 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
         exportsLeftForTime: personal.exportsLeftForTime,
         personalDataShiftMs: shift,
         wakeMs,
+        ...(loginSweep && { loginSweep }),
         ...(auditRetention && { auditRetention }),
         ...(personal.tokenRestoreGuard && { tokenRestoreGuard: personal.tokenRestoreGuard }),
     }
@@ -545,20 +583,44 @@ export async function runScheduledTick(options: ScheduledTickOptions = {}): Prom
 }
 
 /**
+ * The login sweep (./login-sweep.ts) over the registry's database, or null when it could not list the tenants (it
+ * isolates each tenant's failures itself, so only that can throw): a warning, which costs the tick's answer nothing.
+ */
+async function sweepLogins(budget: DrainBudget): Promise<LoginSweepResult | null> {
+    try {
+        return await runLoginSweep(db, { budget })
+    } catch (error) {
+        console.warn(`SSSB tick: the login sweep stopped: ${error instanceof Error ? error.message : String(error)}`)
+        return null
+    }
+}
+
+/**
+ * The deployment's audit retention period in days (`auditRetentionDays()`), or null where it keeps its trail forever or
+ * its setting does not parse: the purge does not run then, and a setting that does not parse says so on every tick, as
+ * an error line.
+ */
+function auditRetentionSetting(): number | null {
+    try {
+        return auditRetentionDays()
+    } catch (error) {
+        console.error(`SSSB tick: no audit purge: ${error instanceof Error ? error.message : String(error)}`)
+        return null
+    }
+}
+
+/**
  * The audit purge (./audit-retention.ts) over the registry's database, with the deployment's period, or null when it
  * keeps its trail forever. A period that does not parse (`AUDIT_RETENTION_DAYS` set by hand: `SssbApp` checks the one it
  * sets) purges nothing and says so on every tick, as an error line; a purge that throws (it isolates each tenant's
  * failures itself, so only listing the tenants can) is a warning. Neither costs the tick's answer: the rest of its work
  * is done by then.
  */
-async function purgeAuditTrail(now: Date, budget: DrainBudget): Promise<AuditRetentionResult | null> {
-    let retentionDays: number | null
-    try {
-        retentionDays = auditRetentionDays()
-    } catch (error) {
-        console.error(`SSSB tick: no audit purge: ${error instanceof Error ? error.message : String(error)}`)
-        return null
-    }
+async function purgeAuditTrail(
+    retentionDays: number | null,
+    now: Date,
+    budget: DrainBudget,
+): Promise<AuditRetentionResult | null> {
     if (retentionDays === null) return null
     try {
         return await runAuditRetention(db, { retentionDays, now, budget })
