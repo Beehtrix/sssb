@@ -118,7 +118,7 @@ signature, which reached spans and error events verbatim (safeinsights/sssb#992)
 
 Decision: Sentry keeps only the request and response headers on `COLLECTED_HEADERS`
 (`packages/kit/src/observability/scrub.ts`), by exact name. `scrubEvent` deletes the rest from an error event, and
-`scrubSpan`, both inits' `beforeSendSpan`, deletes them from every span, with the user's email and IP. The baseline sets
+`scrubSpan`, both inits' `beforeSendSpan`, deletes them from every streamed span it sends, with the user's email and IP. The baseline sets
 `traceLifecycle: 'stream'`, since left unset the Node and edge SDKs read `SENTRY_TRACE_LIFECYCLE`, and `'static'`
 ignores that callback. The `dataCollection` literal is unchanged. `credential-headers.test.ts` runs the installed SDK's own header collection,
 span capture and request-data processing with what the inits pass, and checks no credential is left in what they would send.

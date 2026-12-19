@@ -72,6 +72,13 @@ describe('scrubSpan', () => {
         expect(span.attributes).toStrictEqual({ 'user.id': 'fixture-lead' })
     })
 
+    test('scrubs a span whose attributes are frozen, without throwing', () => {
+        const span = scrubSpan(
+            Object.freeze({ attributes: Object.freeze({ 'http.request.header.x-fixture-credential': ['s'] }) }),
+        )
+        expect(span.attributes).toStrictEqual({})
+    })
+
     test('passes through a span without attributes', () => {
         expect(scrubSpan({ name: 'plain' })).toEqual({ name: 'plain' })
     })
@@ -82,7 +89,6 @@ test('the header allowlist is exactly this literal: adding a header is a privacy
         ...['accept', 'accept-encoding', 'accept-language', 'age', 'cache-control', 'content-encoding'],
         ...['content-language', 'content-length', 'content-type', 'etag', 'expires', 'host', 'if-modified-since'],
         ...['if-none-match', 'last-modified', 'next-action', 'next-router-prefetch', 'origin', 'pragma', 'rsc'],
-        ...['sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'user-agent', 'vary', 'x-forwarded-host'],
-        'x-forwarded-proto',
+        ...['sec-fetch-dest', 'sec-fetch-mode', 'sec-fetch-site', 'user-agent', 'vary'],
     ])
 })

@@ -13,7 +13,7 @@ app's `PersonCredentialVerifier` names, which is any `x-` name (`x-acme-pat`, `x
 provider's webhook signature (`x-hub-signature-256`, `stripe-signature`). Both went onto spans verbatim, and onto
 error events too, since `scrubEvent` removed only the names SSSB knew. The browser SDK records XHR request headers,
 but only hands them to opt-in features (Replay, `HttpClient`, `onRequestSpanStart`) that SSSB does not enable, its
-`HttpContext` puts only `referer` on a span, and no breadcrumb the SDK writes carries a header.
+`HttpContext` puts no header but `referer` on a span, and no breadcrumb the SDK writes carries a header.
 
 - **An allowlist, by exact name, not more deny snippets.** A deny list cannot name a header an app has not chosen
   yet. `COLLECTED_HEADERS` (`packages/kit/src/observability/scrub.ts`) keeps content negotiation, caching, fetch
@@ -21,7 +21,13 @@ but only hands them to opt-in features (Replay, `HttpClient`, `onRequestSpanStar
   error event, and the new `scrubSpan` every other `http.request.header.*` and `http.response.header.*` attribute
   from a span. The same reasoning made the baseline's integrations an allowlist. It also leaves out `referer`,
   `location` and `next-url`, which can carry a query string, the reason `scrubEvent` cuts the query off
-  `request.url`.
+  `request.url`. A query string elsewhere (a span's `url.full`, `url.query` and `http.target`, a breadcrumb's URL)
+  is not handled here: safeinsights/sssb#1028.
+- **What it costs.** An app's own harmless headers no longer reach Sentry, and neither do the correlation headers
+  (`x-amz-cf-id`, `x-amzn-trace-id`, `x-request-id`, `traceparent`): allowlisting one, `x-amz-cf-id` say, to match a
+  Sentry issue to CloudFront's logs, is a privacy decision taken in `scrub.ts` and its test. It also drops
+  `x-sssb-viewer-address`, the viewer's IP that `SssbApp`'s CloudFront function writes, which no SDK snippet
+  matched, so it reached Sentry before.
 - **`scrubSpan` is a streamed-span callback, and the lifecycle is pinned.** 11.x's default `traceLifecycle` is
   `'stream'`, under which `beforeSendSpan` gets the span's `attributes` and a callback wrapped in `withStaticSpan` is
   ignored; under `'static'` the reverse holds. Left unset, the Node and edge SDKs read the lifecycle from

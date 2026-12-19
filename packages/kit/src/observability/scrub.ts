@@ -15,8 +15,9 @@
 /**
  * The headers Sentry may keep, request or response: content negotiation, caching, the fetch metadata, Next.js's
  * navigation markers, and the client. Nothing here carries a credential, an address, or a URL that could hold a query
- * (so not `referer`, `location` or `next-url`). A header is dropped unless it is here; adding one is a privacy
- * decision (ADR-0010), and `scrub.test.ts` pins this list.
+ * (so not `referer`, `location` or `next-url`), or a name the baseline's own deny list already filters (`x-forwarded-*`).
+ * A header is dropped unless it is here; adding one is a privacy decision (ADR-0010), and `scrub.test.ts` pins this
+ * list. Query strings elsewhere on a span or a breadcrumb are not this module's yet (safeinsights/sssb#1028).
  */
 export const COLLECTED_HEADERS: readonly string[] = Object.freeze([
     'accept',
@@ -44,8 +45,6 @@ export const COLLECTED_HEADERS: readonly string[] = Object.freeze([
     'sec-fetch-site',
     'user-agent',
     'vary',
-    'x-forwarded-host',
-    'x-forwarded-proto',
 ])
 
 const COLLECTED = new Set(COLLECTED_HEADERS)
@@ -96,14 +95,17 @@ const USER_ATTRIBUTES = ['user.email', 'user.ip_address']
  * Generic over the SDK's span type so Sentry's beforeSendSpan signature typechecks unchanged. It reads the streamed
  * span's `attributes`, the shape Sentry 11 passes a `beforeSendSpan` that is not wrapped in `withStaticSpan`, under
  * `traceLifecycle: 'stream'`, which the baseline sets; `baseline.test.ts` pins both.
+ *
+ * It builds a new span rather than deleting in place: a `beforeSendSpan` that throws makes the SDK send the span it was
+ * given, unscrubbed (`applyBeforeSendSpanCallback`, @sentry/core), and a frozen attributes object would make a delete
+ * throw in strict mode.
  */
 export function scrubSpan<T extends object>(span: T): T {
     const attributes = (span as { attributes?: Record<string, unknown> }).attributes
     if (!attributes) return span
-    for (const key of Object.keys(attributes)) {
+    const kept = Object.entries(attributes).filter(([key]) => {
         const header = HEADER_ATTRIBUTE.exec(key)?.[1]
-        if ((header !== undefined && !isCollectedHeader(header)) || USER_ATTRIBUTES.includes(key))
-            delete attributes[key]
-    }
-    return span
+        return !((header !== undefined && !isCollectedHeader(header)) || USER_ATTRIBUTES.includes(key))
+    })
+    return { ...span, attributes: Object.fromEntries(kept) }
 }
