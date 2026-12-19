@@ -56,6 +56,7 @@ export const FRAMEWORK_AUDIT_GROUPS = {
         'audit.purged',
         'personal-token.created',
         'personal-token.revoked',
+        'cli-login.approved',
     ],
     jobs: ['job.submitted', 'schedule.fired', 'schedule.disabled'],
     integrations: [

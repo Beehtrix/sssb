@@ -364,6 +364,25 @@ interface PersonalTokensTable {
     revoked_reason: ColumnType<string | null, string | null | undefined, string | null>
 }
 
+/** A command-line login's one-time code (migration 0040, safeinsights/sssb#108): its hash, never the code. */
+interface CliLoginCodesTable {
+    id: Generated<string>
+    tenant_id: string
+    org_id: string
+    user_id: string
+    /** SHA-256 of the whole code, 64 lowercase hex digits (CHECK), unique across tenants. */
+    code_hash: string
+    /** The PKCE `S256` challenge, 43 base64url characters (CHECK). */
+    code_challenge: string
+    /** The loopback redirect the person approved. */
+    redirect_uri: string
+    label: string
+    /** The token's life in days, 1 to 366, or null for none. */
+    expires_in_days: number | null
+    created_at: ColumnType<Date | string, Date | string | undefined, never>
+    expires_at: ColumnType<Date | string, Date | string, never>
+}
+
 interface ServiceKeysTable {
     id: Generated<string>
     tenant_id: string
@@ -396,6 +415,7 @@ export interface DB extends AppTables {
     personal_data_requests: PersonalDataRequestsTable
     people_directory: PeopleDirectoryTable
     personal_tokens: PersonalTokensTable
+    cli_login_codes: CliLoginCodesTable
     personal_data_replay_scans: PersonalDataReplayScansTable
     personal_data_replay_targets: PersonalDataReplayTargetsTable
     webhook_replay_claims: WebhookReplayClaimsTable

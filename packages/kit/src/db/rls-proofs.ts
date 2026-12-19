@@ -8,6 +8,7 @@ import { jsonb } from './jsonb'
 import { keysetPage, parseDbKeysetCursor } from './keyset'
 import { peopleDirectoryProofs } from './people-directory-proofs'
 import { personalTokensProofs } from './personal-tokens-proofs'
+import { cliLoginCodesProofs } from './cli-login-codes-proofs'
 import { personalDataReplayProofs } from './personal-data-replay-proofs'
 import { personalDataProofs } from './personal-data-proofs'
 import { auditRetentionProofs } from './audit-retention-proofs'
@@ -1646,6 +1647,12 @@ export const frameworkRlsProofs: RlsProofSuite = async (context) => {
     // Tenant isolation, the column grant and the stay-revoked trigger, no DELETE, the CHECKs, and the store's own
     // statements as app_user. In its own module (./personal-tokens-proofs.ts); its erasure is proved with the eraser's.
     await personalTokensProofs(context)
+
+    // ---- the command-line login's codes: `cli_login_codes` (0040, safeinsights/sssb#108) ----
+    //
+    // Tenant isolation, DELETE but no UPDATE, the CHECKs, and the store's approval and once-only take as app_user. In
+    // its own module (./cli-login-codes-proofs.ts); its erasure is proved with the eraser's.
+    await cliLoginCodesProofs(context)
 
     // ---- the replay's progress: `personal_data_replay_scans`, `personal_data_replay_targets` (0034, #401) ----
     //
