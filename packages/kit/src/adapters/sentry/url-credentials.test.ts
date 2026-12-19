@@ -21,6 +21,8 @@ const TICKET = `__clerk_ticket=${SECRET}-ticket&cursor=${SECRET}-cursor`
 const USER_IP = '192.0.2.7'
 
 const envelopes: string[] = []
+// The `baggage` header each request to the upstream carried: the trace context, propagated beside the request.
+const baggage: string[] = []
 let ingest: http.Server
 let app: http.Server
 let upstream: http.Server
@@ -49,7 +51,10 @@ beforeAll(async () => {
     const { initServerSentry } = await import('./init')
     initServerSentry()
 
-    upstream = http.createServer((_request, response) => response.end('ok'))
+    upstream = http.createServer((request, response) => {
+        baggage.push(String(request.headers['baggage'] ?? ''))
+        response.end('ok')
+    })
     await listen(upstream)
     app = http.createServer(async (request, response) => {
         await Sentry.startSpan(
@@ -76,16 +81,14 @@ beforeAll(async () => {
         }),
     )
     const signed = `http://127.0.0.1:${portOf(upstream)}/fixture-bucket/docket.pdf?X-Amz-Signature=${SECRET}-next`
-    await Sentry.startSpan(
-        {
-            name: `fetch GET ${signed}`,
-            forceTransaction: true,
-            attributes: { 'next.span_name': `fetch GET ${signed}` },
-        },
-        async () => {
-            await fetch(signed)
-            Sentry.captureException(new Error('fixture failure outside a request'))
-        },
+    await Sentry.startNewTrace(() =>
+        Sentry.startSpan(
+            { name: `fetch GET ${signed}`, attributes: { 'next.span_name': `fetch GET ${signed}` } },
+            async () => {
+                await fetch(signed)
+                Sentry.captureException(new Error('fixture failure outside a request'))
+            },
+        ),
     )
     Sentry.setUser({ email: `${SECRET}@example.test`, username: `${SECRET}-username`, ip_address: USER_IP })
     Sentry.startSession()
@@ -128,10 +131,16 @@ describe('the server init keeps secrets in URLs out of what it sends to Sentry',
             expect(payload, `a ${type} item`).not.toContain(USER_IP)
         }
         for (const envelope of envelopes) expect(envelope.split('\n')[0], 'an envelope header').not.toContain(SECRET)
+        for (const header of baggage) expect(decodeURIComponent(header), 'a baggage header').not.toContain(SECRET)
     })
 
-    it("carried the fetch segment's name into the envelope headers' trace context (the search there is not of nothing)", () => {
-        const headers = envelopes.map((envelope) => envelope.split('\n')[0]!)
-        expect(headers.some((header) => header.includes('"transaction":"fetch GET http://127.0.0.1'))).toBe(true)
+    it("carried the fetch segment's name in its trace context, to the span envelope and the upstream's baggage", () => {
+        // The searches above are not of nothing: the name is there, cut at its query.
+        const name = `fetch GET http://127.0.0.1:${portOf(upstream)}/fixture-bucket/docket.pdf`
+        const spanEnvelopes = envelopes.filter((envelope) => envelope.includes('{"type":"span"'))
+        expect(spanEnvelopes.some((envelope) => envelope.split('\n')[0]!.includes(`"transaction":"${name}"`))).toBe(
+            true,
+        )
+        expect(baggage.some((header) => decodeURIComponent(header).includes(`sentry-transaction=${name}`))).toBe(true)
     })
 })
