@@ -572,7 +572,8 @@ describe('the integration fast path', () => {
     // The script itself, as the runner runs it.
     const decide = (env: Record<string, string>) => {
         const result = spawnSync('bash', [path.join(ROOT, '.github/scripts/int-pr.sh')], {
-            env: { PATH: process.env['PATH'] ?? '', ...env },
+            // The runner's environment, with the script's two inputs only as each case gives them.
+            env: { ...process.env, EVENT_NAME: '', BASE_REF: '', ...env },
             encoding: 'utf8',
         })
         expect(result.status, result.stderr).toBe(0)
